@@ -163,6 +163,20 @@ def test_glinting_pixels_do_not_set_the_quicklooks_stretch(
     assert "without the glinting pixels" in stretch["description"]
 
 
+def test_a_blurred_runs_glint_record_is_of_the_frame(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blurred run traces a margin around the frame; glint is counted in the frame alone."""
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    sensor = sensor_document(pixels=16)
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 1.0}
+    path = write_run(_mirrored_scene(), sensor, samples_per_pixel=4, outputs=["radiance", "dn"])
+    run_file(path, tmp_path / "out")
+    glint = json.loads((tmp_path / "out" / "summary.json").read_text())["glint"]
+    assert glint["pixels"] == glint["of_pixels"] == 256
+    assert 0 <= glint["saturated_pixels"] <= 256
+
+
 def test_a_run_without_glass_says_nothing_about_glint(write_run: RunWriter, tmp_path: Path) -> None:
     run_file(write_run(plate_scene(), sensor_document(pixels=16)), tmp_path / "out")
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
