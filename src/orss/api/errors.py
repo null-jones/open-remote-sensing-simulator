@@ -42,6 +42,7 @@ _CONFLICT = (
     "run_output",
 )
 _INVALID = (
+    "render_error",
     "invalid_project",
     "invalid_document_name",
     "invalid_patch",

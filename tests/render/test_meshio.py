@@ -182,3 +182,29 @@ def test_gltf_with_data_uri_and_external_buffer():
 def test_refusals(data, path, what):
     with pytest.raises(RenderError, match=what):
         load_mesh(data, path)
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "message"),
+    [
+        (b"", "a.stl", "must be"),
+        (b"v 0 0 0\n", "a.obj", "no faces"),
+        (b"v 0 0 0\nv 1 0 0\nf 1 2\n", "a.obj", "fewer than three"),
+        (b"v 0 0 0\nf 1 2 3\n", "a.obj", "element 2 of 1"),
+        (b"hello", "a.ply", "not a PLY"),
+        (b"ply\nformat ascii 1.0\nend_header\n", "a.ply", "vertex and face"),
+        (b"ply\nformat other 1.0\nend_header\n", "a.ply", "not a readable ply"),
+        (b"glTF" + bytes(40), "a.glb", "binary glTF"),
+        (b'{"extensionsRequired": ["KHR_draco_mesh_compression"]}', "a.gltf", "draco"),
+        (b'{"asset": {}}', "a.gltf", "no triangles"),
+        (b'{"nodes": [{"children": [1]}, {"children": [1]}]}', "a.gltf", "too many nodes"),
+        (
+            b'{"meshes": [{"primitives": [{"mode": 5, "attributes": {}}]}]}',
+            "a.gltf",
+            "plain triangles",
+        ),
+    ],
+)
+def test_unusable_files_are_refused_by_reason(data, name, message):
+    with pytest.raises(RenderError, match=message):
+        load_mesh(data, name)
