@@ -36,7 +36,7 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 | WP-1.16e Native ray hits | **Only if** ray hits take over a quarter of the CPU time after d. Same hits as Embree within stated tolerances on hostile and real meshes, several levels of instances, no slower than Embree through Python | d2 | B |
 | WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
 
-Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (proposed); measurements: [spikes/rust-core/RESULT.md](../spikes/rust-core/RESULT.md).
+Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (accepted); measurements: [spikes/rust-core/RESULT.md](../spikes/rust-core/RESULT.md).
 
 ### Large scenes: documents and services (WP-2.11)
 

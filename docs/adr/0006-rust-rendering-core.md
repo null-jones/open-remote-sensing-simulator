@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, 2026-12-22 (WP-1.16a) |
+| Status | Accepted, 2026-12-22 (WP-1.16a); the owner approved Rust and the packages below the same day |
 | Affects | tracer, layered surfaces, path histories, truth layers, build and packaging, CI |
 | Evidence | [spikes/rust-core/RESULT.md](../../spikes/rust-core/RESULT.md); figures are CPU time on an Apple M2 unless marked. **Guess** marks what was not measured |
 
@@ -166,7 +166,7 @@ The toolchain is here (rustc 1.100.1, about 500 MB with rustfmt and clippy, MIT 
 | libm 0.2.16 (for decision 4) | 164 243 | MIT | yes |
 | maturin 1.17.0, a wheel from PyPI | 21 357 305 (macOS), 11 519 271 (Linux) | MIT or Apache-2.0 | build tool |
 
-The list was worked out from the crates' declared dependencies, not by a resolver; `Cargo.lock` will be the final word, and `cargo` also reads the crates.io index. pyo3 has one more dependency, `portable-atomic`, only for processors without 64-bit atomics. Not needed: `rust-numpy`, `rayon`, any crate for ray hits. Nothing here is GPL or LGPL.
+Resolved on 2026-12-22, `Cargo.lock` holds these versions and one more, `portable-atomic` 1.15.0 (Apache-2.0 or MIT), which pyo3 uses only on processors without 64-bit atomics; it is not compiled on ours. Not needed: `rust-numpy`, `rayon`, any crate for ray hits. Nothing here is GPL or LGPL.
 
 **Pinning with mise** (proposal, not tried):
 
