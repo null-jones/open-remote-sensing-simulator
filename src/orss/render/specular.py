@@ -4,7 +4,7 @@ The BSDF of a :class:`~orss.render.materials.Specular` material is, about the no
 
     f = D(h) G(o, i) F(o.h) / (4 cos_o cos_i)                       the lobe
       + g(cos_o) g(cos_i) / (pi n) F_ms                             what single scattering lost
-      + T(cos_o) T(cos_i) rho / pi                                  a pane's interior
+      + T(cos_o) T(cos_i) rho / (pi (1 - rho Fbar))                 a pane's interior
 
 ``D`` is GGX and ``G`` the separable Smith term (Walter et al., EGSR 2007, eqs. 33, 34), ``h``
 the half vector. ``g = 1 - E`` with ``E`` the lobe's directional albedo for ``F = 1``, and
@@ -203,6 +203,14 @@ def _g1(cos: np.ndarray, a2: np.ndarray) -> FloatArray:
     return out
 
 
+def _seen(normal: np.ndarray, wo: np.ndarray) -> FloatArray:
+    """``wo``, lifted to just above the shading normal's horizon where a smooth normal faces
+    away from the viewer, so that sampling and density see the same direction."""
+    n, o = _unit(normal), _unit(wo)
+    low = np.maximum(1e-4 - _dot(n, o), 0.0)[:, None]
+    return np.where(low > 0, _unit(o + low * n), o)
+
+
 class _Hit:
     """The flat factors of the three terms for one pair of directions per vertex."""
 
@@ -217,7 +225,8 @@ class _Hit:
     ) -> None:
         self.row = table.gloss_row[material]
         self.spec = table.spec_row[material]
-        n, o, i = _unit(normal), _unit(wo), _unit(wi)
+        n, i = _unit(normal), _unit(wi)
+        o = _seen(n, wo)
         h = _unit(o + i)
         self.cos_o = np.maximum(np.asarray(cos_o, np.float64), 1e-4)
         self.cos_i = _dot(n, i)
@@ -234,7 +243,8 @@ class _Hit:
         cosine = np.where(up, self.cos_i, 0.0) / math.pi
         self.multiple = np.where(norm > 1e-6, both, 0.0) * cosine
         self.pane = table.node_through[self.spec, 0] >= 0
-        self.interior = np.where(self.pane, cosine, 0.0)
+        scale = table.interior_scale[self.spec]
+        self.interior = np.where(self.pane, cosine * scale, 0.0)
         share_multiple, share_interior = _shares(table, self.spec, g_o)
         self.pdf = (
             np.where(up, (1 - share_multiple - share_interior) * visible, 0.0)
@@ -342,7 +352,7 @@ def sample(
     the path.
     """
     alpha = table.alpha[material].astype(np.float64)
-    o = _unit(wo)
+    o = _seen(normal, wo)
     h = _visible_normal(normal, o, alpha, np.asarray(u[:, :2], np.float64))
     reflected = 2.0 * _dot(o, h)[:, None] * h - o
     g_o = lookup_g(table, table.gloss_row[material], np.maximum(cos_o, 1e-4).astype(np.float64))

@@ -30,6 +30,7 @@ from orss.render.camera import direction_vector
 from orss.render.fresnel import fresnel_reflectance, node_reflectance, node_slab
 from orss.render.fresnel import slab_reflectance_transmittance as slab
 from orss.render.materials import (
+    Curve,
     Gloss,
     Lambertian,
     MaterialTable,
@@ -267,7 +268,9 @@ def test_the_smoothest_surfaces_reflect_a_uniform_sky_by_fresnel(angle):
     x, w = (x + 1) / 2, w / 2
     hemispherical = 2 * np.sum(w * x * slab(x, 550.0, 1.52, 0.0, 4.0)[1])
     reflected, through = slab(mu, 550.0, 1.52, 0.0, 4.0)
-    want = reflected + 0.3 * through * hemispherical
+    # light goes back and forth between the interior and the pane's inner face
+    inner = 2 * np.sum(w * x * slab(x, 550.0, 1.52, 0.0, 4.0)[0])
+    want = reflected + 0.3 * through * hemispherical / (1 - 0.3 * inner)
     _, k_sky = renders(
         lambda seed: plate(pane(0.01, 0.3, WL), seed, samples=256, view_zenith_deg=angle), 4, 155
     )
@@ -437,13 +440,113 @@ def test_an_unused_fresnel_material_changes_no_byte():
     assert images[0] == images[1]
 
 
+def _diffuse(n: float, k: float = 0.0, thickness_mm: float = 4.0) -> tuple[float, float]:
+    """``(2 int R mu dmu, 2 int T mu dmu)`` of the exact slab at 550 nm."""
+    x, w = np.polynomial.legendre.leggauss(200)
+    x, w = (x + 1) / 2, w / 2
+    r, t = slab(x, 550.0, n, k, thickness_mm)
+    return float(2 * np.sum(w * x * r)), float(2 * np.sum(w * x * t))
+
+
+@pytest.mark.parametrize("n", [1.3, 1.52])
+@pytest.mark.parametrize("rho", [0.05, 0.2, 0.5, 1.0])
+def test_light_between_the_pane_and_its_interior(rho, n):
+    """The closed form of a slab over a matt floor: ``R + T Td rho / (1 - rho Rd)``, with
+    ``Rd``, ``Td`` the slab's diffuse reflectance and transmittance. 0.005 is the node bound."""
+    table, spectra = table_of(pane(0.01, rho, n=n))
+    reflected_d, through_d = _diffuse(n)
+    for angle in (0.0, 45.0, 60.0):
+        mu = math.cos(math.radians(angle))
+        reflected, through = slab(mu, 550.0, n, 0.0, 4.0)
+        want = reflected + through * through_d * rho / (1 - rho * reflected_d)
+        found = albedo(table, spectra, mu)[1]
+        assert found == pytest.approx(want, abs=0.005)
+        assert found <= 1.001
+
+
+@pytest.mark.parametrize("value", [1.5, -0.3, np.inf, 1.0 + 1e-6])
+@pytest.mark.parametrize("name", ["reflectance_nodes", "transmittance_nodes"])
+def test_node_values_outside_zero_to_one_are_refused(value, name):
+    fine = np.full((24, 3), 0.1)
+    given = {"reflectance_nodes": fine, "transmittance_nodes": fine, name: np.full((24, 3), value)}
+    with pytest.raises(RenderError, match=name):
+        Specular("x", WL, alpha=0.1, interior=constant_curve(0.1), **given)
+
+
+def test_missing_node_values_pass():
+    nodes = np.full((24, 3), 0.1)
+    nodes[:, 1] = np.nan
+    MaterialTable([Specular("x", WL, nodes, 0.1)])
+
+
+def test_the_label_keeps_the_detail_of_the_interior():
+    """An interior with a narrow feature between the wavelengths of the material."""
+    inside = Curve(
+        "in", np.array([400.0, 690.0, 700.0, 710.0, 900.0]), np.array([0.1, 0.1, 0.9, 0.1, 0.1])
+    )
+    material = Specular.pane("p", SODA_LIME_GLASS, 0.1, WL, thickness_mm=4.0, interior=inside)
+    table = MaterialTable([material])
+    label = table.spectra(np.array([700.0, 800.0]))[table.first[0]]
+    assert label[0] > label[1] + 0.5
+
+
+def test_a_normal_that_faces_away_is_sampled_as_its_density_says():
+    """Smooth normals on a coarse mesh can face away from the viewer. The share of samples in a
+    cap must still be the integral of the density over it."""
+    table, _ = table_of(metal("steel-like", 0.4))
+    wo = np.array([math.sqrt(1 - 0.15**2), 0.0, -0.15])
+    count = 400_000
+    rng = np.random.default_rng(np.random.SeedSequence(159))
+    u, v = rng.random((count, 3)), rng.random((count, 3))
+    r, phi = np.sqrt(u[:, 0]), 2 * math.pi * u[:, 1]
+    cosine = np.stack([r * np.cos(phi), r * np.sin(phi), np.sqrt(1 - u[:, 0])], axis=1)
+    flat = np.broadcast_to([0.0, 0.0, 1.0], (count, 3))
+    views, material = np.broadcast_to(wo, (count, 3)), np.zeros(count, np.int64)
+    clamped = np.full(count, 1e-4)
+    towards = specular.sample(table, material, flat, views, clamped, u, cosine, v)[0]
+    # a uniform grid over the hemisphere, for the integral
+    z = (np.arange(1200) + 0.5) / 1200
+    angle = (np.arange(720) + 0.5) * 2 * math.pi / 720
+    zz, aa = (a.ravel() for a in np.meshgrid(z, angle, indexing="ij"))
+    ring = np.sqrt(1 - zz**2)
+    grid = np.stack([ring * np.cos(aa), ring * np.sin(aa), zz], axis=1)
+    m = len(grid)
+    pdf = specular.density(
+        table,
+        np.zeros(m, np.int64),
+        np.broadcast_to([0.0, 0.0, 1.0], (m, 3)),
+        np.broadcast_to(wo, (m, 3)),
+        grid,
+        np.full(m, 1e-4),
+    )
+    for low, high in ((0.0, 0.1), (0.1, 0.4), (0.4, 1.0)):
+        for side in (-1, 1):
+            want = (
+                float(
+                    (
+                        pdf * ((grid[:, 2] >= low) & (grid[:, 2] < high) & (grid[:, 0] * side > 0))
+                    ).sum()
+                )
+                * 2
+                * math.pi
+                / m
+            )
+            found = np.mean(
+                (towards[:, 2] >= low) & (towards[:, 2] < high) & (towards[:, 0] * side > 0)
+            )
+            assert found == pytest.approx(want, abs=0.004), (low, high, side)
+
+
 def test_the_first_symbol_is_the_normal_incidence_reflectance():
     """What the surface-reflectance truth reads: head-on, the interior included."""
     table, spectra = table_of(pane(0.1, 0.5, WL))
     n_glass = SODA_LIME_GLASS.evaluate(WL)[0] * 0 + 1.52
     r = ((n_glass - 1) / (n_glass + 1)) ** 2
     reflected, through = 2 * r / (1 + r), (1 - r) / (1 + r)
-    assert spectra[table.first[0]] == pytest.approx(reflected + through**2 * 0.5, abs=1e-9)
+    bounces = 1 - 0.5 * _diffuse(n_glass[0])[0]
+    assert spectra[table.first[0]] == pytest.approx(
+        reflected + through**2 * 0.5 / bounces, rel=1e-3
+    )
     table, spectra = table_of(metal("aluminium-like", 0.1, WL))
     n, k = (np.interp(WL, GRID, v) for v in METALS["aluminium-like"])
     assert spectra[table.first[0]] == pytest.approx(((n - 1) ** 2 + k**2) / ((n + 1) ** 2 + k**2))
@@ -455,8 +558,10 @@ def test_built_from_optical_constants_and_refusals():
     )
     n_glass = SODA_LIME_GLASS.evaluate(WL)[0]
     r = ((n_glass - 1) / (n_glass + 1)) ** 2
-    want = 2 * r / (1 + r) + 0.05 * ((1 - r) / (1 + r)) ** 2
-    assert made.normal_incidence() == pytest.approx(want, abs=1e-9)
+    inner = np.array([_diffuse(n)[0] for n in n_glass])
+    # 4 mm of this glass absorbs a little, which the label includes and this leaves out
+    want = 2 * r / (1 + r) + 0.05 * ((1 - r) / (1 + r)) ** 2 / (1 - 0.05 * inner)
+    assert made.normal_incidence().evaluate(WL) == pytest.approx(want, rel=0.02)
     assert Specular.metal("g", SODA_LIME_GLASS, 0.5, WL).transmittance_nodes is None
     nodes = np.full((24, 3), 0.6)
     with pytest.raises(RenderError, match="both"):
@@ -483,4 +588,6 @@ def test_the_surface_reflectance_label_is_the_normal_incidence_reflectance():
         settings=settings(surface_reflectance=True),
     )
     label = next(iter(renderer.tiles())).surface_reflectance(WL)
-    assert label == pytest.approx(np.broadcast_to(material.normal_incidence(), label.shape), 1e-5)
+    assert label == pytest.approx(
+        np.broadcast_to(material.normal_incidence().evaluate(WL), label.shape), 1e-5
+    )
