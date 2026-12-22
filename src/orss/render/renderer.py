@@ -75,6 +75,8 @@ class RenderSettings:
     buffer_limit: int = 2_000_000
     backend: str = "auto"
     workers: int = 0
+    #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
+    memory_budget_bytes: int = 0
 
     def __post_init__(self) -> None:
         for name in (
@@ -102,6 +104,74 @@ def transfer_grid(start_nm: float, stop_nm: float, step_nm: float = 5.0) -> NDAr
         raise RenderError("need 0 < start_nm < stop_nm and step_nm > 0")
     count = int(np.ceil((stop_nm - start_nm) / step_nm - 1e-9)) + 1
     return np.linspace(start_nm, stop_nm, count)
+
+
+#: share of paths cut at ``max_depth`` above which :attr:`Renderer.issues` says so
+TRUNCATED_SHARE_REPORTED = 0.01
+#: interpreter and libraries, bytes
+_PROCESS_BYTES = 300 * 2**20
+#: tracing state of one tile per pixel of it, bytes (measured; see docs/physics/rendering.md)
+_TRACE_BYTES_PER_PIXEL = 14_000
+#: one flattened triangle in the intersector and the scene arrays, bytes
+_TRIANGLE_BYTES = 200
+#: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
+_SAMPLES_PER_SECOND = 1.0e6
+
+
+def memory_budget(settings: RenderSettings) -> int:
+    """Bytes allowed for tiles in flight."""
+    if settings.memory_budget_bytes:
+        return settings.memory_budget_bytes
+    try:
+        physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):  # pragma: no cover - not POSIX
+        physical = 8 * 2**30
+    return int(min(physical // 4, 2 * 2**30))
+
+
+def tile_bytes(
+    settings: RenderSettings, rows: int, cols: int, n_sky_bases: int, n_wavelengths: int
+) -> int:
+    """Peak memory of one tile being traced and turned into its block, bytes.
+
+    The block is ``pixels * (1 + bases) * wavelengths`` values, 4 bytes as shaded plus 8 in
+    the block; tracing takes a measured number of bytes per pixel.
+    """
+    pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
+    return pixels * (_TRACE_BYTES_PER_PIXEL + 12 * (1 + n_sky_bases) * n_wavelengths)
+
+
+@dataclass(frozen=True)
+class RenderEstimate:
+    """What a render will need. ``seconds`` is an order of magnitude only."""
+
+    peak_bytes: int
+    seconds: float
+    tiles_in_flight: int
+
+
+def estimate_render(
+    scene: RenderScene,
+    camera: Camera,
+    settings: RenderSettings,
+    n_sky_bases: int,
+    n_wavelengths: int,
+) -> RenderEstimate:
+    """Peak memory and rough time, before anything is traced.
+
+    ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
+    does not cover what the caller keeps of the finished blocks.
+    """
+    each = tile_bytes(settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths)
+    tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
+    workers = settings.workers or min(os.cpu_count() or 1, 8)
+    in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
+    triangles = sum(len(scene.meshes[i.mesh].faces) for i in scene.instances)
+    peak = _PROCESS_BYTES + triangles * _TRIANGLE_BYTES + in_flight * each
+    samples = camera.rows * camera.cols * settings.samples_per_pixel
+    speedup = min(in_flight, workers, 8) / 8
+    seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
+    return RenderEstimate(int(peak), float(seconds), int(in_flight))
 
 
 @dataclass(frozen=True, eq=False)
@@ -155,7 +225,8 @@ class Tile:
                 raise RenderError("spectra must be (symbols, wavelengths)")
             self.renderer.scene.materials.check_spectra(table)
         rows, cols = self.missed.shape
-        cube = self.histories.expand(table).astype(np.float64)
+        # float32 as shaded: the block makes the one float64 copy
+        cube = self.histories.expand(table)
         cube = cube.reshape(self.histories.n_channels, rows, cols, wavelength.size)
         cube[:, self.missed] = np.nan
         return TransferBlock(
@@ -197,8 +268,8 @@ class Renderer:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
         self.scene, self.camera = scene, camera
         self.required_nm = required_nm
-        #: what the user should know about the result (also in :meth:`provenance`)
-        self.issues: list[str] = list(scene.issues)
+        self._notes: list[str] = list(scene.issues)
+        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
         self.sky_bases = tuple(sky_bases) if sky_bases is not None else (IsotropicSky(),)
@@ -221,6 +292,20 @@ class Renderer:
             len(scene.labels.classes),
             float(geometry.bounds()[1][2]),
         )
+
+    @property
+    def issues(self) -> list[str]:
+        """What the user should know about the result so far (also in :meth:`provenance`)."""
+        traced = list(self._truncated.values())
+        pixels = sum(n for _, n in traced)
+        share = sum(f * n for f, n in traced) / pixels if pixels else 0.0
+        if share <= TRUNCATED_SHARE_REPORTED:
+            return list(self._notes)
+        return [
+            *self._notes,
+            f"{share:.1%} of light paths were cut at max_depth={self.settings.max_depth}, so "
+            "the image is too dark where light bounces often; raise max_depth",
+        ]
 
     @property
     def files(self) -> Mapping[str, str]:
@@ -264,6 +349,7 @@ class Renderer:
         result = trace_block(
             self._trace_scene, self.camera, self.sun, self.sky_bases, trace_settings, rng, block
         )
+        self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         shape = (rows, cols)
         material = result.material_abundance.reshape(*shape, -1).astype(np.float32)
         classes = result.class_abundance.reshape(*shape, -1).astype(np.float32)
@@ -294,12 +380,25 @@ class Renderer:
             result.vertices_per_path,
         )
 
+    def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
+        """How many tiles to trace and shade at once, at least 1.
+
+        No more than ``settings.workers`` (default: the cores, up to 8), one for an
+        intersector that is not thread safe, and no more than fit ``memory_budget_bytes``
+        with blocks of ``n_wavelengths``. The image does not depend on it.
+        """
+        workers = self.settings.workers or min(os.cpu_count() or 1, 8)
+        if not self.intersector.thread_safe:
+            return 1
+        each = tile_bytes(
+            self.settings, self.camera.rows, self.camera.cols, len(self.sky_bases), n_wavelengths
+        )
+        return max(1, min(workers, memory_budget(self.settings) // each))
+
     def tiles(self) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time."""
         blocks = self.blocks()
-        workers = self.settings.workers or min(os.cpu_count() or 1, 8)
-        if not self.intersector.thread_safe:
-            workers = 1
+        workers = self.tiles_in_flight()
         if workers == 1:
             for block in blocks:
                 yield self.trace_tile(block)
@@ -330,8 +429,8 @@ class Renderer:
                 f"spectrum {name!r} has no value from {missing[0]:g} to {missing[-1]:g} nm "
                 "(outside what the sensor's bands need); the transfer is NaN there"
             )
-            if note not in self.issues:
-                self.issues.append(note)
+            if note not in self._notes:
+                self._notes.append(note)
 
     def provenance(self) -> dict[str, Any]:
         """What the image depends on besides the documents: JSON serialisable."""
@@ -346,5 +445,5 @@ class Renderer:
             "sky": [{"name": b.name, "spec": b.to_spec()} for b in self.sky_bases],
             "spectra": list(self.labels.spectra),
             "files": dict(self.files),
-            "issues": list(self.issues),
+            "issues": self.issues,
         }
