@@ -18,10 +18,12 @@ from typing import Any
 
 import numpy as np
 
+from orss.errors import SceneTooLargeError
 from orss.osm.features import Building, Features, Source
 from orss.osm.model import OsmExtract
 from orss.scene.polygon import PolygonError, make_polygon
 from orss.scene.spec.common import MAX_CORNERS, MAX_HOLES
+from orss.scene.spec.models import MAX_OBJECTS
 from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES, MAX_STROKES
 from orss.services.osm_scene import assumptions, geometry
 from orss.services.osm_scene.materials import Materials
@@ -320,6 +322,38 @@ def _punch(outline: Solid, parts: Sequence[Solid]) -> bool:
     return all_cut
 
 
+def _refuse_at_once(buildings: Sequence[Building]) -> None:
+    """Refuse a scene certainly over the object limit, before the costly work on its solids.
+
+    Counted: the parts, and the outlines whose parts' areas together cannot cover them (nine
+    tenths, to leave room for the sampled test that drops a covered outline).
+    """
+    if sum(len(b.polygons) for b in buildings) <= MAX_OBJECTS:
+        return
+    standing = [b for b in buildings if not (b.source.underground or b.source.tunnel)]
+    outlines = [p.outer for b in standing if not b.part for p in b.polygons if len(p.outer) >= 3]
+    parts = [p.outer for b in standing if b.part for p in b.polygons if len(p.outer) >= 3]
+    grid = geometry.Grid()
+    for number, outline in enumerate(outlines):
+        grid.add(number, geometry.bounds(outline))
+    covered: dict[int, float] = {}
+    for part in parts:
+        point = geometry.interior_point(part)
+        for n in grid.at(point):
+            if geometry.inside(point, outlines[n]):
+                covered[n] = covered.get(n, 0.0) + geometry.ring_area(part)
+                break
+    least = len(parts) + sum(
+        covered.get(n, 0.0) < 0.9 * geometry.ring_area(outline)
+        for n, outline in enumerate(outlines)
+    )
+    if least > MAX_OBJECTS:
+        raise SceneTooLargeError(
+            f"at least {least} buildings are above the limit of {MAX_OBJECTS} objects a scene: "
+            "use a smaller bbox"
+        )
+
+
 def prepare_buildings(
     features: Features,
     seed: int,
@@ -335,6 +369,7 @@ def prepare_buildings(
         for a in features.areas
         if a.parking == "multi-storey" and (a.source.kind, a.source.id) not in present
     ]
+    _refuse_at_once([*features.buildings, *parking])
     solids = _solids([*features.buildings, *parking], report)
     if terraces is None:
         terraces = _terraces_by_walls(solids)
@@ -456,7 +491,7 @@ def _roofs(use: Materials, outlines: dict[str, list[tuple[Ring, list[Ring]]]]) -
             for start in range(0, len(strokes), MAX_STROKES):
                 layers.append(
                     {"type": "markings", "name": f"seams_{start // MAX_STROKES + 1}",
-                     "material": grime, "wear": 0.3,
+                     "material": grime, "wear": 0.1,
                      "strokes": strokes[start : start + MAX_STROKES]}
                 )  # fmt: skip
         else:
@@ -482,9 +517,17 @@ def _roofs(use: Materials, outlines: dict[str, list[tuple[Ring, list[Ring]]]]) -
                     {"type": "noise", "name": name, "material": grime, "coverage": 0.25,
                      "scales_m": [1.5, 0.4, 0.1], "softness": 0.9, "masks": near}
                 )  # fmt: skip
+        even = {"cv": 0.03, "scales_m": [3.0, 0.8, 0.2]}
+        surface: dict[str, Any] = {"material": base, "brightness": even}
+        if role == "metal_light":  # weathered: paint with mineral dust, evenly mixed
+            surface = {
+                "scales_m": [1.0, 0.2], "sharpness": 0.0,
+                "blend": [{"material": base, "share": 0.65, "brightness": even},
+                          {"material": use("aggregate"), "share": 0.35}],
+            }  # fmt: skip
         use.table[f"roof_{role}"] = {
             "type": "layered",
-            "base": {"material": base, "brightness": {"cv": 0.03, "scales_m": [3.0, 0.8, 0.2]}},
+            "base": surface,
             "layers": layers,
         }
 

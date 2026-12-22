@@ -70,8 +70,13 @@ def valid(built: BuiltScene) -> SceneSpec:
     return SceneSpec.model_validate(built.document)
 
 
+def buildings(built: BuiltScene) -> dict[str, Any]:
+    """The objects that are buildings: scenes also hold assumed plants."""
+    return {k: v for k, v in built.document["objects"].items() if k.startswith("building")}
+
+
 def heights(built: BuiltScene) -> dict[str, float]:
-    return {k: v["geometry"]["top_m"] for k, v in built.document["objects"].items()}
+    return {k: v["geometry"]["top_m"] for k, v in buildings(built).items()}
 
 
 def town() -> Map:
@@ -134,9 +139,9 @@ def test_a_building_is_the_same_in_a_larger_rectangle() -> None:
     made = town()
     made.box(150, 150, 160, 160, building="house")
     small, large = made.build(half_m=100), made.build(half_m=200)
-    assert len(large.document["objects"]) == len(small.document["objects"]) + 1
-    for name, found in small.document["objects"].items():
-        other = large.document["objects"][name]
+    assert len(buildings(large)) == len(buildings(small)) + 1
+    for name, found in buildings(small).items():
+        other = buildings(large)[name]
         # the origin is the centre of the box, so coordinates differ by millimetres
         assert found["geometry"]["top_m"] == other["geometry"]["top_m"]
         assert found["slots"] == other["slots"]
@@ -169,7 +174,7 @@ def test_a_courtyard_that_touches_the_outline_is_moved_in() -> None:
     )
     built = made.build()
     valid(built)
-    (found,) = built.document["objects"].values()
+    (found,) = buildings(built).values()
     assert len(found["geometry"]["holes_m"]) == 1
     assert any("moved 1 cm" in line for line in built.report)
 
@@ -236,7 +241,7 @@ def test_provenance_lists_elements_and_what_was_assumed() -> None:
     assert found is not None
     assert found.licence == "ODbL 1.0"
     assert set(found.objects) == set(built.document["objects"])
-    given = [k for k, v in built.document["objects"].items() if v["geometry"]["top_m"] == 9]
+    given = [k for k, v in buildings(built).items() if v["geometry"]["top_m"] == 9]
     assert "height" not in found.objects[given[0]].assumed
     assert found.objects[given[0]].elements[0].startswith("w")
     road = next(v for k, v in found.layers.items() if k.startswith("road"))
@@ -254,7 +259,7 @@ def houses(count: int) -> Map:
 @pytest.mark.exhaustive
 def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
     built = houses(3500).build(half_m=400)
-    assert len(built.document["objects"]) == 3500
+    assert len(buildings(built)) == 3500
     with pytest.raises(SceneTooLargeError, match="smaller bbox"):
         houses(4900).build(half_m=400)
 
@@ -262,9 +267,12 @@ def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
 @pytest.mark.parametrize(
     ("path", "steps"),
     [
-        # too costly: the wear first; too large: the element ids first
-        ("/materials/ground_surface/layers", ["wear is left out", "by up to 0.1", "by up to 0.3"]),
-        ("/objects", ["element ids", "by up to 0.1", "by up to 0.3"]),
+        # too costly: the edges, then the wear; too large: the trees, then the element ids
+        (
+            "/materials/ground_surface/layers",
+            ["by up to 0.1", "by up to 0.3", "wear is left out"],
+        ),
+        ("/objects", ["assumed trees", "element ids", "by up to 0.1", "by up to 0.3"]),
     ],
 )
 def test_detail_is_given_up_as_the_problem_asks_and_then_refused(
@@ -301,7 +309,7 @@ def test_simplified_neighbours_keep_their_common_side() -> None:
     from orss.services.osm_scene.report import BuildReport
 
     features = made.features()
-    found, _, _ = ground.build_ground(
+    found, _, _, _ = ground.build_ground(
         features,
         (-50, -50, 50, 50),
         BuilderOptions(),
@@ -324,7 +332,7 @@ def test_a_lone_wiggle_is_simplified() -> None:
     assert found == [[0.0, 0.0], [0.0, 20.0]]
 
 
-def test_unmapped_ground_by_a_car_park_is_paved_and_large_shops_have_light_roofs() -> None:
+def test_large_shops_have_light_roofs() -> None:
     made = Map()
     made.box(0, 0, 30, 30, amenity="parking")
     made.box(-60, -40, -20, 0, building="yes")  # 1600 m2
@@ -332,15 +340,10 @@ def test_unmapped_ground_by_a_car_park_is_paved_and_large_shops_have_light_roofs
     built = made.build()
     valid(built)
     names = [layer["name"] for layer in built.document["materials"]["ground_surface"]["layers"]]
-    assert names[0] == "aprons"
-    found = shares(built)
-    assert found["paved"] > 0.2
-    roofs = {
-        v["slots"]["roof"] for k, v in built.document["objects"].items() if k.startswith("building")
-    }
+    assert "aprons" not in names
+    roofs = {v["slots"]["roof"] for k, v in buildings(built).items() if k.startswith("building")}
     assert "roof_metal_light" in roofs
     assert roofs & {"roof_clay_tile", "roof_concrete_tile"}
-    assert any("assumed paved" in line for line in built.report)
     other = made.build(options=BuilderOptions(unmapped_ground="soil")).document
     assert "aprons" not in str(other["materials"]["ground_surface"]["layers"])
 

@@ -41,7 +41,7 @@ def test_bays_lie_along_the_mapped_aisle_inside_the_outline() -> None:
     valid(built)
     # 50 m of aisle, 2.5 m bays on both sides: at most 40, one pair widened for wheelchairs
     found = cars(built)
-    assert 20 <= len(found) <= 40 * 0.7 + 1
+    assert 15 <= len(found) <= 40 * 0.5 + 1
     for entry in found.values():
         x, y, _ = entry["transform"]["translation_m"]
         assert abs(x) < 25

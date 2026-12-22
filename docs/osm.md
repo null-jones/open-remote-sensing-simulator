@@ -160,31 +160,41 @@ lists what was assumed and what was left out.)
 
 - The origin is the centre of the bbox. Every feature that touches it is kept, buildings whole.
   Tunnels and underground parts are not drawn, and are reported.
-- The ground is flat and painted in layers: aprons of paving by parking areas and large or
-  commercial buildings, land use, parks and gardens, green and paved areas, pitches and
-  playgrounds, water, pavements, paths and roads with their wear. Trees, hedges, walls, fences
-  and standing things are not built yet, and are counted.
+- The ground is flat and painted in layers: land use, what is assumed around buildings, parks
+  and gardens, green and paved areas, pitches and playgrounds, water (dark green-brown, drawn),
+  pavements, paths and roads with their wear (cracks only for ground pixels up to 0.1 m).
+- Where the map says nothing (`unmapped_ground="auto"`): a gap up to 15 m between paving and a
+  building, or enclosed by paving, takes the paving beside it; ground within 15 m of a
+  commercial building is a yard; within 12 m of another building, garden; the rest rough grass
+  with bare soil. All of it is named as assumed.
+- Mapped trees, tree rows, hedges and street lamps stand at their places (lamps mapped on a
+  road's centre line are counted and left out). Assumed: trees in woods and gardens and, with
+  `assume_planting`, a strip between rows of bays that touch back to back. No car or stem
+  stands on another, in water or in a building. Walls, fences and other standing things are
+  not built yet, and are counted.
 - Buildings are flat-roofed solids. Where the map gives no height, level count or material,
   one is assumed (`services/osm_scene/assumptions.py` holds every value with its basis; widths
   and heights can be changed in `BuilderOptions`) and the report counts it. Metal roofs have
   sheet joints 1 m apart (assumed) and a weak grime along their edges; the roof of a large
-  commercial building is light metal.
-- Asphalt is `slum:A002`. Every aged-asphalt spectrum in the pack is brownish (red over blue
-  1.21 to 1.58, mean 1.43); this one is both greyer (1.33) and lighter (mean level 0.17 against
-  0.13) than the mean.
+  commercial building is light metal, 65 % paint and 35 % dust (granite, as a stand-in).
+  Rooflights and roof plant are not mapped, and none are drawn.
+- Asphalt is worn: the bitumen surface `slum:A008`, the most neutral aged-asphalt spectrum of
+  the pack, with 40 % of its area exposed stone (a neutral granite). Both are measured; the
+  share is assumed.
 - Parking areas on the ground get bays along the mapped service roads inside them (else
   assumed rows along the longest side), Dutch bay sizes, limited by `capacity` and turned by
-  `orientation`, and cars (`BuilderOptions.occupancy`). The bays, lines and cars are invented,
-  not mapped, and the report, the provenance and the scene's description say so. Vehicle
+  `orientation`, and cars (`BuilderOptions.occupancy`, default 0.5; rows nearer the door
+  fuller). The bays, lines, drips and cars are invented, not mapped, and the report, the provenance and the scene's description say so. Vehicle
   models come from the asset library given to the builder, else boxes.
 - `provenance` in the scene names the source, licence and extract time, and for each object and
   ground layer its element ids and assumed properties. It changes neither the image nor the
   input hash, and is credited in the products. Heights the map does not give are counted in the
   run's key warnings.
-- A scene beyond the limits gives up detail and says so (roads' wear; element ids; outlines
-  and building outlines simplified, shared corners kept), else it is refused: use a smaller
-  bbox. About 3 500 plain houses fit one scene. Any other failed check is an error naming the
-  element.
+- A scene beyond the limits gives up detail and says so, else it is refused: use a smaller
+  bbox. Too costly to evaluate: outlines and lines simplified (shared corners kept), then the
+  roads' wear. Too large: the assumed trees, the element ids, then the outlines. About 3 500
+  plain houses fit one scene (without their gardens' trees). Any other failed check is an
+  error naming the element.
 
 ## Attribution and licence
 

@@ -17,6 +17,7 @@ CLASSES: dict[str, str] = {
     "loam": "soil.dry.loam",
     "sand": "sand.dry",
     "cobble": "rock.granite",
+    "aggregate": "rock.granite",
     "timber": "timber.weathered",
     "brick_wall": "wall.brick",
     "concrete_wall": "pavement.concrete",
@@ -28,11 +29,12 @@ CLASSES: dict[str, str] = {
 
 # Named spectra where a class holds colours that do not fit: the paver class includes a yellow
 # block, and the painted metal class dark and blue paint.
-# Asphalt: every aged-asphalt spectrum of the pack is brownish (red over blue 1.21 to 1.58, mean
-# 1.43). slum:A002 is the only one both greyer (1.33) and lighter (level 0.17 against 0.13) than
-# the mean.
+# Asphalt: the aged-asphalt spectra of the pack are all brownish; slum:A008 is the most neutral.
+# Worn asphalt is painted as it with its stone showing (ground.ASPHALT_MIX): both are measured.
+# Aggregate is the most neutral granite, not the whole class.
 SPECTRA: dict[str, tuple[str, ...]] = {
-    "asphalt": ("slum:A002_sw",),
+    "asphalt": ("slum:A008_sw",),
+    "aggregate": ("ecostress:rock.igneous.felsic.solid.vswir.ward13.jpl.perkin",),
     "concrete_paver": (
         "slum:C008_sw",
         "slum:C002_sw",
@@ -40,9 +42,9 @@ SPECTRA: dict[str, tuple[str, ...]] = {
     "metal_light": ("usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF",),
 }
 
-# Drawn by hand, not measured: water, loose stone, crack shade, sealant, oil, moss.
+# Drawn by hand, not measured: turbid green-brown water, loose stone, cracks, sealant, oil, moss.
 DRAWN: dict[str, tuple[float, ...]] = {
-    "water": (0.03, 0.045, 0.040, 0.025, 0.012, 0.005, 0.004, 0.004),
+    "water": (0.018, 0.025, 0.045, 0.035, 0.012, 0.006, 0.005, 0.004),
     "gravel": (0.10, 0.14, 0.18, 0.21, 0.25, 0.30, 0.27, 0.24),
     "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),

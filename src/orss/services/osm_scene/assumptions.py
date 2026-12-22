@@ -19,12 +19,14 @@ _AISLE = "docs/research/surface-variation.md, section 3"
 LANE_WIDTH_M = Assumed(3.0, _LANE)
 LEVEL_HEIGHT_M = Assumed(3.0, _LEVELS)
 PAVEMENT_WIDTH_M = Assumed(1.8, _A)
-APRON_M = Assumed(
-    15.0, "assumed: unmapped ground this near a parking area or a commercial building is paved"
+GAP_M = Assumed(
+    15.0, "assumed: a narrower gap between paving and a building takes the paving beside it"
 )
+YARD_M = Assumed(15.0, "assumed: unmapped ground this near a commercial building is a yard")
+GARDEN_M = Assumed(12.0, "assumed: unmapped ground this near another building is a garden")
 LARGE_ROOF_M2 = Assumed(1000.0, "assumed: a larger flat roof of a commercial building is light")
 SEAM_SPACING_M = Assumed(1.0, "assumed: the cover width of profiled metal roof sheets")
-SEAM_WIDTH_M = 0.06
+SEAM_WIDTH_M = 0.1
 SLAB_M = 0.25
 """Thickness of a carport or open roof."""
 MIN_LINE_M = 0.2

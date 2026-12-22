@@ -19,7 +19,7 @@ from orss.scene.spec.surfaces import (
     MAX_MASK_CORNERS,
     MAX_WIDTH_LINES,
 )
-from orss.services.osm_scene import assumptions, geometry
+from orss.services.osm_scene import assumptions, geometry, unmapped
 from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
@@ -55,12 +55,12 @@ _BUILT_LAND = frozenset(
 )
 _EARTH_LAND = frozenset(["farmland", "farmyard", "brownfield", "construction", "greenfield"])
 _MIXES: dict[str, tuple[tuple[str, float], ...]] = {
-    "gardens": (("concrete_paver", 0.4), ("lawn", 0.3), ("soil", 0.15), ("brick_paver", 0.15)),
-    "yards": (("concrete_paver", 0.55), ("asphalt", 0.25), ("lawn", 0.1), ("soil", 0.1)),
-    "grass": (("lawn", 0.55), ("pasture", 0.25), ("dry_grass", 0.12), ("litter", 0.08)),
-    "rough": (("pasture", 0.35), ("lawn", 0.25), ("soil", 0.25), ("dry_grass", 0.15)),
+    "gardens": (("concrete_paver", 0.45), ("lawn", 0.35), ("soil", 0.2)),
+    "yards": (("concrete_paver", 0.55), ("asphalt", 0.3), ("soil", 0.15)),
+    "grass": (("lawn", 0.65), ("pasture", 0.35)),
+    "rough": (("pasture", 0.4), ("lawn", 0.3), ("soil", 0.3)),
     "earth": (("soil", 0.55), ("loam", 0.3), ("dry_grass", 0.15)),
-    "floor": (("litter", 0.45), ("loam", 0.3), ("leaves", 0.25)),
+    "floor": (("litter", 0.6), ("leaves", 0.4)),
 }
 _RANKS = {"land_use": 0, "park": 1, "sand": 2, "wetland": 3, "grass": 4, "wood": 5, "paved": 6,
           "parking": 7, "leisure": 8, "hedge": 9}  # fmt: skip
@@ -74,6 +74,12 @@ _CLASSES = {
     "wetland": "wetland",
     "leisure": "leisure",
 }
+CELL_M = 1.0
+"""The raster unmapped ground is worked out on (coarser for very large scenes)."""
+CRACK_PIXEL_M = 0.1
+"""Cracks are painted only for ground pixels up to this."""
+_WORN = {"cv": 0.04, "scales_m": [8.0, 2.0, 0.4]}
+ASPHALT_MIX = (("asphalt", 0.6), ("aggregate", 0.4))
 _WETLAND_MIX = (("pasture", 0.45), ("lawn", 0.25), ("litter", 0.15), ("water", 0.15))
 ElementKey = tuple[str, int]
 Assumes = Callable[[Source], Iterable[str]]
@@ -90,6 +96,8 @@ class Layers:
     sources: dict[str, list[Source]] = field(default_factory=dict)
     assumed: dict[str, set[str]] = field(default_factory=dict)
     """What is assumed in each layer, by its name."""
+    roles: dict[str, str | None] = field(default_factory=dict)
+    """The one material of each layer painted by place, ``None`` for a mix."""
     tolerance_m: float = 0.0
     shared: frozenset[tuple[float, float]] = frozenset()
     """Corners of more than one outline or line: simplification keeps them."""
@@ -103,10 +111,15 @@ class Layers:
 
     def paint(self, roles: str | tuple[tuple[str, float], ...]) -> dict[str, Any]:
         """The material fields of a noise layer (a role) or a blend layer (a mix)."""
+        if roles == "asphalt":
+            # worn: the bitumen with its stone showing, finely mixed
+            return {"type": "blend", "coverage": 1, "scales_m": [0.3, 0.08], "sharpness": 0.0,
+                    "blend": [{"material": self.use(role), "share": share, "brightness": _WORN}
+                              for role, share in ASPHALT_MIX]}  # fmt: skip
         if isinstance(roles, str):
             return {"type": "noise", "material": self.use(roles), "coverage": 1,
                     "scales_m": [1.0]}  # fmt: skip
-        mottle = {"cv": 0.1, "scales_m": [0.7, 0.25, 0.08]}
+        mottle = {"cv": 0.05, "scales_m": [0.7, 0.25, 0.08]}
         return {
             "type": "blend",
             "coverage": 1,
@@ -182,8 +195,10 @@ class Layers:
         for chunk in _chunks(items, MAX_AREAS):
             mask = {"type": "inside_areas", "areas": [item for _, item, _ in chunk]}
             sources = [s for s, _, _ in chunk]
-            self.add(name, {**self.paint(roles), **(extra or {})}, [mask, self.rectangle()],
-                     semantic_class, sources, _union(assumes, sources))  # fmt: skip
+            added = self.add(
+                name, _merged(self.paint(roles), extra), [mask, self.rectangle()],
+                semantic_class, sources, _union(assumes, sources))  # fmt: skip
+            self.roles[added] = roles if isinstance(roles, str) else None
 
     def lines(
         self,
@@ -206,14 +221,23 @@ class Layers:
             names.append(
                 self.add(
                     name,
-                    {**self.paint(role), **(extra or {})},
+                    _merged(self.paint(role), extra),
                     [mask],
                     semantic_class,
                     sources,
                     _union(assumes, sources),
                 )
             )
+            self.roles[names[-1]] = role
         return names
+
+
+def _merged(fields: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
+    """A blend carries its brightness in each of its materials, not on the layer."""
+    extra = dict(extra or {})
+    if fields["type"] == "blend":
+        extra.pop("brightness", None)
+    return {**fields, **extra}
 
 
 def _union(assumes: Assumes | None, sources: Sequence[Source]) -> set[str]:
@@ -522,7 +546,7 @@ def _roads(features: Features, out: Layers, report: BuildReport,
     asphalt: dict[str, list[_Way]] = {}
     for (bridge, _, label, role), ways in sorted(groups.items()):
         name = f"{'bridge' if bridge else label}_{role}"
-        mottle = {"brightness": {"cv": 0.08, "scales_m": [8.0, 2.0, 0.4]}}
+        mottle = {"brightness": {"cv": 0.04, "scales_m": [8.0, 2.0, 0.4]}}
         names = out.lines(
             name, role, [(w.source, w.line, w.width) for w in ways], label, mottle,
             assumes=lambda s: assumed.get((s.kind, s.id), set()),
@@ -549,13 +573,15 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
             {"type": "patches", "material": out.use("asphalt"),
              "coverage": round(curve(c, 0.03, 0.1), 4),
              "size_m": [0.4, 4.5], "aspect_min": 0.18, "ragged_m": 0.12,
-             "rotation_jitter_deg": 90.0, "strength": [0.6, 1.0],
-             "brightness": {"cv": 0.14, "scales_m": [2.5, 0.8]},
+             "rotation_jitter_deg": 90.0, "strength": [0.3, 0.55],
+             "brightness": {"cv": 0.07, "scales_m": [2.5, 0.8]},
              "seam": {"material": out.use("crack"), "width_m": 0.02}},
             region,
             assumed=["wear"],
             after=name,
         )  # fmt: skip
+        if options.pixel_m > CRACK_PIXEL_M:
+            continue  # a crack is a few millimetres to centimetres wide: not seen, and costly
         wanted = curve(c, 0.25, 1.0)
         # One set of cracks, sealed and open together: a second layer costs as much again.
         spacing = min(2 * 0.75 * 0.71 / wanted, 1000.0)
@@ -570,33 +596,63 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
         )  # fmt: skip
 
 
-def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
-    """Paving on unmapped ground near parking areas and commercial buildings. It lies under
-    everything that is mapped, so it shows only where the map says nothing."""
-    shapes: list[tuple[Source, Sequence[Polygon]]] = [
-        (a.source, a.polygons)
-        for a in features.areas
-        if a.category == "parking" and not _buried(a.source) and a.parking is None
-    ]
-    for building in features.buildings:
-        if _buried(building.source):
-            continue
+def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[list[list[float]]]:
+    """Paint gaps, yards and gardens directly above the land use, under all else that is
+    mapped; returns the rectangles of the gardens."""
+    buildings = [b for b in features.buildings if not _buried(b.source)]
+    commercial = []
+    for building in buildings:
         area = sum(geometry.ring_area(geometry.clean_ring(p.outer)) for p in building.polygons)
-        if building.value in assumptions.COMMERCIAL or is_large_commercial(building, area):
-            shapes.append((building.source, building.polygons))
-    width = 2 * assumptions.APRON_M.value
-    lines = []
-    for source, polygons in shapes:
-        for polygon in polygons:
-            ring = out.ring(polygon.outer)
-            if len(ring) >= 3:
-                lines.append((source, [*ring, ring[0]], width))
-    if lines:
-        out.lines("aprons", "concrete_paver", lines, "paved", assumes=lambda s: ["paving"])
-        report.note(
-            f"unmapped ground within {assumptions.APRON_M.value:g} m of {len(shapes)} parking "
-            "area(s) and commercial building(s) is assumed paved"
+        commercial.append(
+            building.value in assumptions.COMMERCIAL or is_large_commercial(building, area)
         )
+    painted = [
+        unmapped.Painted(out.roles.get(layer["name"]), mask)
+        for layer in out.layers
+        for mask in layer["masks"]
+        if ("areas" in mask or "lines" in mask)
+        and not (
+            layer["name"].startswith("land_use")
+            and not any(s.tags.get("landuse") in _EARTH_LAND for s in out.sources[layer["name"]])
+        )
+    ]
+    found = unmapped.classify(out.rect_m, CELL_M, painted, buildings, commercial)
+    raster = found.raster
+    at = 1 + max(
+        (i for i, x in enumerate(out.layers) if x["name"].startswith("land_use")), default=-1
+    )
+    after = out.layers[at - 1]["name"] if at else None
+    gardens = raster.rectangles(found.gardens, found.hidden)
+    kinds: list[tuple[str, str | tuple[tuple[str, float], ...], list[Any], str | None]] = [
+        ("garden_ground", _MIXES["gardens"], gardens, None),
+        ("yard_ground", _MIXES["yards"], raster.rectangles(found.yards, found.hidden), "paved"),
+    ]
+    kinds += [
+        (f"gap_{role}", role, raster.rectangles(cells, found.hidden), "paved")
+        for role, cells in found.gaps.items()
+    ]
+    top = after
+    for name, roles, rectangles, semantic_class in kinds:
+        for start in range(0, len(rectangles), MAX_AREAS):
+            areas = [{"outer_m": r, "holes_m": []} for r in rectangles[start : start + MAX_AREAS]]
+            fields = out.paint(roles)
+            mask = {"type": "inside_areas", "areas": areas}
+            if top is None:  # nothing to lie above: the lowest layers
+                top = out.add(name, fields, [mask], semantic_class, assumed=["ground cover"])
+                out.layers.insert(0, out.layers.pop())
+            else:
+                top = out.add(
+                    name, fields, [mask], semantic_class, assumed=["ground cover"], after=top
+                )
+    areas_m2 = {
+        "paving taken from beside it": sum(int(c.sum()) for c in found.gaps.values()),
+        "commercial yard": int(found.yards.sum()),
+        "garden": int(found.gardens.sum()),
+    }
+    listed = ", ".join(f"{n * raster.cell_m**2:.0f} m2 {what}" for what, n in areas_m2.items() if n)
+    if listed:
+        report.note(f"unmapped ground is assumed: {listed}; the rest rough grass with bare soil")
+    return gardens
 
 
 def base_surface(options: BuilderOptions, use: Materials) -> dict[str, Any]:
@@ -610,7 +666,7 @@ def base_surface(options: BuilderOptions, use: Materials) -> dict[str, Any]:
     mottle = {"cv": 0.1, "scales_m": [0.7, 0.25, 0.08]}
     return {
         "scales_m": [9.0, 2.5, 0.7, 0.22],
-        "sharpness": 0.55,
+        "sharpness": 0.8 if options.unmapped_ground == "auto" else 0.55,
         "blend": [
             {"material": use(role), "share": share, "brightness": mottle} for role, share in mix
         ],
@@ -644,15 +700,17 @@ def build_ground(
     report: BuildReport,
     tolerance_m: float = 0.0,
     shared: frozenset[tuple[float, float]] = frozenset(),
-) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]]]:
-    """The ground's layered material, the elements each layer draws and what it assumes."""
+) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]], list[Any]]:
+    """The ground's layered material, the elements each layer draws, what it assumes, and the
+    rectangles of the assumed gardens."""
     out = Layers(use, rect_m, tolerance_m=tolerance_m, shared=shared)
     base = base_surface(options, use)
-    if options.unmapped_ground == "auto":
-        _aprons(features, out, report)
     _ground_areas(features, out, report, options)
     _water(features, out, report, options)
     _wear(_roads(features, out, report, options), out, options)
+    gardens = []
+    if options.unmapped_ground == "auto":
+        gardens = _unmapped(features, out, report)
     x0, y0, x1, y1 = rect_m
     material = {
         "type": "layered",
@@ -664,4 +722,4 @@ def build_ground(
             "size_m": [geometry.mm(math.fabs(x1 - x0)), geometry.mm(math.fabs(y1 - y0))],
         },
     }
-    return material, out.sources, out.assumed
+    return material, out.sources, out.assumed, gardens
