@@ -357,7 +357,8 @@ named in a set (`mix`) is one of the scene's materials.
 ```yaml
 details:
   saloon:
-    interior: {map: {path: assets/vehicles/saloon.1a2b3c4d5e/maps/interior.png, sha256: <64 hex>}, brightness: 0.2}
+    interior:
+      brightness: {max_change: 0.2, map: {path: assets/vehicles/saloon.1a2b3c4d5e/maps/interior.png, sha256: <64 hex>}}
 objects:
   car_001: {geometry: {...}, detail: saloon, ...}
   car_002: {geometry: {...}, detail: none, ...}
