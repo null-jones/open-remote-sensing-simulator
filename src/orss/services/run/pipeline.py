@@ -59,7 +59,17 @@ from orss.services.run.accuracy import (
     view_angle_error,
     view_angle_text,
 )
+from orss.services.run.colour import (
+    GAMMA,
+    LOWEST_WHITE,
+    TRUE_COLOUR_NM,
+    irradiance_factor,
+    quicklook_bands,
+    to_pixels,
+    white_level,
+)
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
+from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
     brief_notes,
     key_notes,
@@ -99,11 +109,6 @@ LAYER_NOTES = {
         "reflectance of the image: shadow, shading and slopes are not in it."
     ),
 }
-_GAMMA = 2.2
-#: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
-#: among dark ground keep their colour.
-_LOWEST_WHITE = 0.4
-_TRUE_COLOUR_NM = (640.0, 550.0, 460.0)
 
 Progress = Callable[[float, str], None]
 TileOrder = Callable[[Sequence[Window]], Iterable[Window]]
@@ -217,6 +222,7 @@ def execute_run(
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
     tile_order: TileOrder | None = None,
+    live: PreviewSink | None = None,
 ) -> RunReport:
     """Run a plan and write its products.
 
@@ -229,6 +235,9 @@ def execute_run(
         check_cancelled: called at least every few tenths of a second between tiles, strips and
             while the atmosphere is computed; raises to stop the run.
         tile_order: reorders the render tiles (the result does not depend on it).
+        live: where to send pictures of the run while it works (see
+            :mod:`orss.services.run.live`); None, or a quick (``preview``) run: none are made.
+            The products are the same bytes with or without.
 
     Raises:
         RunOutputError: the output directory is in use, or there is not enough disk or memory.
@@ -243,7 +252,7 @@ def execute_run(
     place = output if into_existing else output.parent
     stem = "" if into_existing else f".{output.name}"
     with staging_directory(place / f"{stem}.partial-{token}") as staging:
-        report = _execute(plan, staging, output, progress, check_cancelled, tile_order)
+        report = _execute(plan, staging, output, progress, check_cancelled, tile_order, live)
         release_lock(staging)
         if into_existing:
             for name in (PRODUCT_NAME, QUICKLOOK_NAME, SUMMARY_NAME):
@@ -319,6 +328,7 @@ def _execute(
     progress: Progress | None,
     check_cancelled: Callable[[], None] | None,
     tile_order: TileOrder | None,
+    sink: PreviewSink | None,
 ) -> RunReport:
     clock = _Clock()
 
@@ -330,9 +340,10 @@ def _execute(
 
     scratch = staging / "scratch"
     scratch.mkdir()
-    made = _simulate(plan, scratch, clock, tell, check_cancelled, tile_order)
-    tell(0.95, "writing")
-    report = _write(plan, made, staging, output, clock)
+    with live_preview(plan, sink, check_cancelled) as live:
+        made = _simulate(plan, scratch, clock, tell, check_cancelled, tile_order, live)
+        tell(0.95, "writing")
+        report = _write(plan, made, staging, output, clock)
     shutil.rmtree(scratch)
     return report
 
@@ -344,6 +355,7 @@ def _simulate(
     tell: Progress,
     check_cancelled: Callable[[], None] | None,
     tile_order: TileOrder | None,
+    live: LivePreview | None,
 ) -> _Simulated:
     """Atmosphere, render, assembly and instrument."""
     outputs = _outputs(plan)
@@ -378,9 +390,19 @@ def _simulate(
         ),
     )
     transfer, truth, accumulator, samples = _render(
-        plan, renderer, scratch, len(tables.sky_bases), outputs, tell, check_cancelled, tile_order
+        plan,
+        renderer,
+        scratch,
+        len(tables.sky_bases),
+        outputs,
+        tell,
+        check_cancelled,
+        tile_order,
+        None if live is None else live.started(renderer, tables),
     )
     clock.lap("render")
+    if live is not None:
+        live.stage("assembling")
 
     environment = _environment(plan, tables, accumulator)
     spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
@@ -557,6 +579,7 @@ def _render(
     tell: Progress,
     check_cancelled: Callable[[], None] | None,
     tile_order: TileOrder | None,
+    live: LivePreview | None,
 ) -> tuple[NDArray[Any], dict[str, NDArray[Any]], EnvironmentAccumulator, _NoiseScratch | None]:
     rows, columns = plan.camera.rows, plan.camera.columns
     nodes = plan.transfer_nm.size
@@ -576,6 +599,7 @@ def _render(
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
     workers = renderer.workers
+    render = renderer.render if live is None else live.watch(renderer.render)
     pool = ThreadPoolExecutor(workers)
     try:
         for start in range(0, len(order), workers):
@@ -584,7 +608,7 @@ def _render(
                 f"rendering tile {start + 1} of {len(order)}",
             )
             group = order[start : start + workers]
-            pending = [pool.submit(renderer.render, window) for window in group]
+            pending = [pool.submit(render, window) for window in group]
             while check_cancelled and wait(pending, timeout=0.2).not_done:
                 check_cancelled()
             for window, future in zip(group, pending, strict=True):
@@ -652,12 +676,6 @@ def _to_grid(values: NDArray[Any], plan: RunPlan) -> NDArray[np.float64]:
     )
 
 
-def _irradiance_factor(plan: RunPlan, tables: AtmosphereTables) -> NDArray[np.float64]:
-    """``pi / (E_toa cos(solar zenith))`` per band: radiance to apparent reflectance."""
-    irradiance = _band_mean(tables.solar_irradiance_toa_w_m2_nm, plan)
-    return math.pi / (irradiance * tables.geometry.cos_solar_zenith)
-
-
 def _assemble(
     plan: RunPlan,
     tables: AtmosphereTables,
@@ -681,7 +699,7 @@ def _assemble(
             scratch / "surface_bands.npy", np.float32, (rows, columns, bands)
         )
     dn_seed = np.random.SeedSequence([plan.bundle.run.seed, 0x444E])
-    factor = _irradiance_factor(plan, tables)
+    factor = irradiance_factor(plan, tables)
     step = max(1, STRIP_BYTES // (columns * plan.grid.size * 8 * 4))
     for start in range(0, rows, step):
         tell(0.8 + 0.15 * start / rows, f"assembling rows {start + 1} to {min(rows, start + step)}")
@@ -870,26 +888,23 @@ def _quicklook(
 ) -> tuple[dict[str, Any], NDArray[np.uint8]]:
     """True colour: apparent reflectance, one linear stretch for all three, gamma."""
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
-    chosen = [int(np.argmin(np.abs(centres - w))) for w in _TRUE_COLOUR_NM]
-    factor = _irradiance_factor(plan, tables)[chosen]
+    chosen = quicklook_bands(plan)
+    factor = irradiance_factor(plan, tables)[chosen]
     image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
-    finite = image[np.isfinite(image)]
-    white = max(float(np.percentile(finite, 99.0)), _LOWEST_WHITE) if finite.size else 1.0
-    scaled = np.clip(np.nan_to_num(image / white), 0.0, 1.0) ** (1.0 / _GAMMA)
-    pixels = np.floor(255.0 * scaled + 0.5).astype(np.uint8)
-    pixels[~np.isfinite(image).all(axis=-1)] = (255, 0, 255)
-    shown = zip(chosen, _TRUE_COLOUR_NM, strict=True)
+    white = white_level(image)
+    pixels = to_pixels(image, white)
+    shown = zip(chosen, TRUE_COLOUR_NM, strict=True)
     true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in shown)
     stretch = {
         "description": (
             f"{'true' if true_colour else 'false'} colour: apparent reflectance at "
             f"{', '.join(f'{centres[i]:g}' for i in chosen)} nm (red, green, blue), 0 to "
             f"{white:.3f} (the 99th percentile of the three together, at least "
-            f"{_LOWEST_WHITE:g}) shown with gamma {_GAMMA}; "
+            f"{LOWEST_WHITE:g}) shown with gamma {GAMMA}; "
             "no atmospheric correction; magenta marks values that are missing"
         ),
         "white": round(white, 6),
-        "gamma": _GAMMA,
+        "gamma": GAMMA,
         "wavelength_nm": [float(centres[i]) for i in chosen],
     }
     return stretch, pixels

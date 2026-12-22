@@ -489,6 +489,7 @@ changed once released) and may carry structured data in `details`.
 | `idempotency_conflict` | `IdempotencyConflictError` | An idempotency key was already used for a job with a different operation, parameters, inputs or output location. `details`: `existing_job_id`, `idempotency_key`. |
 | `job_error` | `JobError` | Base class for errors raised by the job runner. |
 | `job_storage_error` | `JobStorageError` | The jobs directory cannot be read or written (deleted, read-only, disk full, no permission). `details`: `path`, `os_error`. |
+| `preview_not_available` | `PreviewNotAvailableError` | The job has no picture to show: none published yet, it ended without succeeding, or it makes none. |
 | `job_not_finished` | `JobNotFinishedError` | A result was asked for a job that has not reached a final state; poll its status or wait for it first. |
 | `unknown_job` | `UnknownJobError` | No job with this id exists in the jobs directory. |
 | `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |

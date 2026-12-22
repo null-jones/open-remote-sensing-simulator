@@ -441,6 +441,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/jobs/{job_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview
+         * @description What the job looks like. Ask again after each `status` event of the job's event stream:
+         *     a new picture counts as a change of the job.
+         */
+        get: operations["getJobPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/jobs/{job_id}/preview.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Image
+         * @description The live picture while the job runs, the product's quicklook once it has succeeded.
+         */
+        get: operations["getJobPreviewImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/products": {
         parameters: {
             query?: never;
@@ -1669,6 +1710,94 @@ export interface components {
              */
             wavelength_nm: number[] | null;
         };
+        /**
+         * LiveState
+         * @description What the live picture shows.
+         */
+        LiveState: {
+            /** Height */
+            height: number;
+            /** Image Height */
+            image_height: number;
+            /**
+             * Image Width
+             * @description of the image being simulated
+             */
+            image_width: number;
+            noise?: components["schemas"]["NoiseEstimate"] | null;
+            /**
+             * Preview Samples
+             * @description extra camera samples spent on the coarse picture
+             */
+            preview_samples: number;
+            /**
+             * Samples Done
+             * @description camera samples of finished tiles
+             */
+            samples_done: number;
+            /**
+             * Samples Per Pixel
+             * @description of a finished tile
+             */
+            samples_per_pixel: number;
+            /** Samples Total */
+            samples_total: number;
+            /**
+             * Schema Version
+             * @default 0
+             * @constant
+             */
+            schema_version: 0;
+            /**
+             * Seconds Left
+             * @description rough; None until the first tile is finished
+             */
+            seconds_left?: number | null;
+            /**
+             * Stage
+             * @description coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; assembling: all tiles are finished and the product is being made
+             * @enum {string}
+             */
+            stage: "coarse" | "rendering" | "assembling";
+            /** Tile Columns */
+            tile_columns: number;
+            /**
+             * Tile Px
+             * @description side of a tile in pixels of the simulated image
+             */
+            tile_px: number;
+            /** Tile Rows */
+            tile_rows: number;
+            /**
+             * Tiles
+             * @description one per tile, row by row
+             */
+            tiles: ("coarse" | "finished")[];
+            /** Tiles Done */
+            tiles_done: number;
+            /** Tiles Total */
+            tiles_total: number;
+            /**
+             * Updated Utc
+             * Format: date-time
+             */
+            updated_utc: string;
+            /**
+             * Version
+             * @description counts the pictures of this job, from 1
+             */
+            version: number;
+            /**
+             * White
+             * @description apparent reflectance shown as white; may change
+             */
+            white: number;
+            /**
+             * Width
+             * @description of the picture, at most 1024 pixels a side
+             */
+            width: number;
+        };
         /** LocatedProblem */
         LocatedProblem: {
             /** Code */
@@ -1682,6 +1811,16 @@ export interface components {
              * @default []
              */
             objects: components["schemas"]["ObjectSource"][];
+        };
+        /** NoiseEstimate */
+        NoiseEstimate: {
+            /**
+             * Relative Standard Error
+             * @description upper estimate of the standard error over the radiance: the median over each finished tile, averaged over the finished pixels
+             */
+            relative_standard_error: number;
+            /** Wavelength Nm */
+            wavelength_nm: number;
         };
         /**
          * ObjectCounts
@@ -1847,6 +1986,22 @@ export interface components {
             kind: "sensor" | "atmosphere";
             /** Text */
             text: string;
+        };
+        /**
+         * PreviewStatus
+         * @description The answer to "what does this job look like?".
+         */
+        PreviewStatus: {
+            /** Job Id */
+            job_id: string;
+            job_state: components["schemas"]["JobState"];
+            live?: components["schemas"]["LiveState"] | null;
+            /**
+             * Picture
+             * @description none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
+             * @enum {string}
+             */
+            picture: "none" | "live" | "final";
         };
         /**
          * Problem
@@ -3682,6 +3837,98 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["JobStatus"];
                 };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getJobPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getJobPreviewImage: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-none-match"?: string | null;
+            };
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused. */
             "4XX": {

@@ -6,9 +6,10 @@ it window by window. :func:`default_backend` is the only place that names the im
 
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -44,6 +45,9 @@ TILE_PX = 128
 #: Pixel samples of a tile at most, so that a tile takes about a second whatever the samples
 #: per pixel and a run can be stopped between tiles (128 x 128 pixels at 64 samples).
 _TILE_SAMPLES = 128 * 128 * 64
+#: Side of the tiles of a :meth:`_PathHistories.variant`, pixels: small, so that the preview
+#: changes often.
+_VARIANT_TILE_PX = 64
 #: Sub-pixel grid (per side) of the surface-reflectance truth.
 _TRUTH_SIDE = 8
 
@@ -241,6 +245,33 @@ class _PathHistories:
         self._spectra = (
             scene.materials.spectra(request.wavelength_nm) if request.surface_reflectance else None
         )
+
+    def variant(
+        self, camera: Camera, samples_per_pixel: int, seed: int, wavelength_nm: FloatArray
+    ) -> _PathHistories:
+        """The same scene, sun and sky through another camera over the same target, with its
+        own seed and settings: for a live preview. The intersector and materials are shared;
+        this renderer and its random numbers are not touched."""
+        other = copy.copy(self)
+        other.request = replace(
+            self.request,
+            camera=camera,
+            samples_per_pixel=samples_per_pixel,
+            seed=seed,
+            wavelength_nm=wavelength_nm,
+            surface_reflectance=False,
+            noise_wavelength_nm=(),
+        )
+        other.camera = render_camera(camera)
+        other.renderer = copy.copy(self.renderer)
+        other.renderer.camera = other.camera
+        other.renderer.settings = replace(
+            _settings(samples_per_pixel, seed, ()), tile_size=_VARIANT_TILE_PX
+        )
+        other.renderer._truncated = {}
+        other.renderer._notes = []
+        other._geometry = other._spectra = None
+        return other
 
     def windows(self) -> list[Window]:
         return [Window(*block) for block in self.renderer.blocks()]

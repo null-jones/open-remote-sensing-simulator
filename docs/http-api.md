@@ -76,6 +76,41 @@ them are not sent, and `log_tail` holds only the last lines. `GET /jobs/{job_id}
 reads the whole log: pass `next_offset` back until `complete`. At most 64 streams are open at once; browsers allow about six per
 origin over HTTP/1.1, so open one only for jobs on screen and otherwise poll the job list.
 
+## Live preview
+
+While a `render.run` job works, the server has a picture of the whole frame.
+
+| Route | Answer |
+|---|---|
+| `GET /projects/{slug}/jobs/{job_id}/preview` | JSON (`PreviewStatus`): `job_state`, `picture` and, for a live picture, `live` |
+| `GET /projects/{slug}/jobs/{job_id}/preview.png` | the picture, with an `ETag`; `If-None-Match` answers 304 |
+
+`picture` is `live` while the job runs (once something has been published), `final` once it has
+succeeded (the same route then serves the product's `quicklook.png`, so a page switches without a
+gap), and `none` otherwise: queued, not yet published, cancelled, failed, a quick `preview` run, or
+`live_preview: false`. `preview.png` answers 404 `preview_not_available` for `none`. A job of
+another project, or an unknown id, is 404 `unknown_job`.
+
+A new picture counts as a change of the job, so it arrives as a `status` event of the job's event
+stream; fetch the preview then. A client that reconnects just asks again, and so does one after a
+server restart.
+
+The live state says:
+
+- `stage`: `coarse` (no tile finished), `rendering`, `assembling`;
+- `tiles`, one per tile row by row, `coarse` or `finished`, with `tile_px`, `tile_columns`,
+  `tile_rows` in pixels of the simulated image (`image_width` x `image_height`; the picture is
+  `width` x `height`, at most 1024 a side);
+- `tiles_done`/`tiles_total`, `samples_done`/`samples_total` (finished tiles), `preview_samples`
+  (spent on the coarse picture);
+- `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
+  noise; `seconds_left`: rough, null until the first tile; `white`: the stretch in use;
+  `version`, `updated_utc`.
+
+Finished tiles use the quicklook's bands and gamma. Two things are only known at the end and are
+estimated until then: the white level (the 99th percentile) and the light from the surroundings,
+taken from the coarse pass unless the run gives `surroundings`.
+
 ## Products
 
 A product is a Zarr store under a project's `outputs/`; its `product_id` is that path with `~`
