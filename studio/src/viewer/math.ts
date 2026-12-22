@@ -117,7 +117,16 @@ export function presetsFor(wavelengths: number[]) {
   });
 }
 
-export const unitLabel = (unit: string) =>
+/** The unit as written on screen. Unit "1" is a fraction only for reflectance. */
+export const unitLabel = (unit: string, kind?: string) =>
   unit === '1'
-    ? 'fraction'
+    ? kind === 'reflectance'
+      ? 'fraction'
+      : 'dimensionless'
     : unit.replaceAll('m-2', 'm⁻²').replaceAll('sr-1', 'sr⁻¹').replaceAll('nm-1', 'nm⁻¹');
+
+/** The size on screen of a bitmap whose pixels each cover `downsample` source pixels. */
+export const drawnSize = (bitmap: Size, downsample: number, scale: number): Size => ({
+  width: bitmap.width * downsample * scale,
+  height: bitmap.height * downsample * scale,
+});

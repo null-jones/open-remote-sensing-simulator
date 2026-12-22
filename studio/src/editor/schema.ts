@@ -132,7 +132,8 @@ function expand(
     const target = root.$defs?.[node.$ref.replace('#/$defs/', '')];
     return target ? expand(target, root, siblings, depth + 1) : [];
   }
-  const union = node.oneOf ?? node.anyOf;
+  // Beside `properties`, `anyOf` and `oneOf` only say which of them must be given.
+  const union = node.properties ? undefined : (node.oneOf ?? node.anyOf);
   if (union) {
     let options = union.flatMap((o) => expand(o, root, siblings, depth + 1));
     const tag = siblings?.get('type');

@@ -44,7 +44,41 @@ export const connection = {
   },
 };
 
+/** Waits before asking again of a server that says it is busy (503 "busy"): 8 s in all. */
+const BUSY_WAITS_MS = [250, 500, 1000, 2000, 4000];
+
+const pause = (ms: number, signal: AbortSignal | null | undefined) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason as Error);
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason as Error);
+      },
+      { once: true },
+    );
+  });
+
 export async function send(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  for (let attempt = 0; ; attempt += 1) {
+    // A request's body can be read once, so each attempt sends a copy.
+    const response = await once(input instanceof Request ? input.clone() : input, init);
+    const wait = BUSY_WAITS_MS[attempt];
+    if (response.status !== 503 || wait === undefined) return response;
+    const body = (await response
+      .clone()
+      .json()
+      .catch(() => undefined)) as ErrorInfo | undefined;
+    // Only "busy" promises that nothing was done.
+    if (body?.code !== 'busy') return response;
+    await pause(wait, signal);
+  }
+}
+
+async function once(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(input, init);

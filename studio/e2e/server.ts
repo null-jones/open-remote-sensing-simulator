@@ -42,7 +42,12 @@ export class Server {
         (r) => r.ok,
         () => false,
       );
-      if (up) return;
+      if (up) {
+        // Works round a fault in the server, not in the Studio: two first requests that import
+        // orss.materials at the same moment both answer 500. Remove once the service is fixed.
+        await fetch(`${this.url}/api/v1/schemas/scene`);
+        return;
+      }
       await new Promise((r) => setTimeout(r, 200));
     }
     throw new Error('orss serve did not start');
@@ -61,6 +66,20 @@ export class Server {
 
   dispose() {
     rmSync(this.workspace, { recursive: true, force: true });
+  }
+
+  /** Delete a project from under the running server, as another program might. */
+  remove(slug: string) {
+    rmSync(path.join(this.workspace, slug), { recursive: true, force: true });
+  }
+
+  /** Write the position-coded products of e2e/cube.py into a project. */
+  cubes(slug: string) {
+    const done = spawnSync(PYTHON, ['studio/e2e/cube.py', path.join(this.workspace, slug)], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    });
+    if (done.status !== 0) throw new Error(done.stderr);
   }
 
   /** Write a synthetic cube into a project (studio/scripts/make_sample_products.py). */

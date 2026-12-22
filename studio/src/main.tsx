@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 
 import { ApiFailure } from './api/client';
 import { App } from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { claimDrafts } from './editor/drafts';
 import './styles.css';
 
 const client = new QueryClient({
@@ -19,10 +21,15 @@ const client = new QueryClient({
   },
 });
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <QueryClientProvider client={client}>
-      <App />
-    </QueryClientProvider>
-  </StrictMode>,
+// Drafts written before a reload are taken back before anything reads them.
+void claimDrafts().finally(() =>
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <ErrorBoundary>
+        <QueryClientProvider client={client}>
+          <App />
+        </QueryClientProvider>
+      </ErrorBoundary>
+    </StrictMode>,
+  ),
 );

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import {
+  drawnSize,
   fit,
   inside,
   rectFrom,
@@ -21,10 +22,48 @@ export interface Mark extends Rect {
 
 export type Tool = 'inspect' | 'pan';
 
+export interface Picture {
+  bitmap: ImageBitmap;
+  /** Source pixels per bitmap pixel along each side. */
+  downsample: number;
+}
+
+/** Diagonal stripes, drawn under the image so that pixels without data are not taken for black. */
+function hatch(g: CanvasRenderingContext2D): CanvasPattern | null {
+  const style = getComputedStyle(document.documentElement);
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 8;
+  const t = tile.getContext('2d')!;
+  t.fillStyle = style.getPropertyValue('--nodata-a');
+  t.fillRect(0, 0, 8, 8);
+  t.strokeStyle = style.getPropertyValue('--nodata-b');
+  t.lineWidth = 2;
+  t.beginPath();
+  for (const offset of [-8, 0, 8]) {
+    t.moveTo(offset, 8);
+    t.lineTo(offset + 8, 0);
+  }
+  t.stroke();
+  return g.createPattern(tile, 'repeat');
+}
+
+/** Redraw when the theme changes. */
+function useTheme() {
+  const [theme, setTheme] = useState(document.documentElement.dataset['theme']);
+  useEffect(() => {
+    const observer = new MutationObserver(() =>
+      setTheme(document.documentElement.dataset['theme']),
+    );
+    observer.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
+  return theme;
+}
+
 interface Props {
   image: Size;
-  bitmap: ImageBitmap | undefined;
-  overlay: ImageBitmap | undefined;
+  picture: Picture | undefined;
+  overlay: Picture | undefined;
   opacity: number;
   marks: Mark[];
   tool: Tool;
@@ -40,6 +79,7 @@ type Drag =
 
 export function ImageCanvas(props: Props) {
   const { image, view, onView } = props;
+  useTheme();
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState<Size>({ width: 0, height: 0 });
@@ -104,13 +144,28 @@ export function ImageCanvas(props: Props) {
       g.clearRect(0, 0, size.width, size.height);
       const w = image.width * view.scale;
       const h = image.height * view.scale;
-      g.imageSmoothingEnabled = view.scale < 1;
-      if (props.bitmap) g.drawImage(props.bitmap, view.x, view.y, w, h);
-      if (props.overlay) {
-        g.globalAlpha = props.opacity;
-        g.imageSmoothingEnabled = false;
-        g.drawImage(props.overlay, view.x, view.y, w, h);
-        g.globalAlpha = 1;
+      // Clipped to the image: the last block of a downsampled row or column may be partial.
+      const draw = (picture: Picture, smooth: boolean) => {
+        const at = drawnSize(picture.bitmap, picture.downsample, view.scale);
+        g.imageSmoothingEnabled = smooth;
+        g.drawImage(picture.bitmap, view.x, view.y, at.width, at.height);
+      };
+      if (props.picture) {
+        g.save();
+        g.beginPath();
+        g.rect(view.x, view.y, w, h);
+        g.clip();
+        const stripes = hatch(g);
+        if (stripes) {
+          g.fillStyle = stripes;
+          g.fillRect(view.x, view.y, w, h);
+        }
+        draw(props.picture, view.scale * props.picture.downsample < 1);
+        if (props.overlay) {
+          g.globalAlpha = props.opacity;
+          draw(props.overlay, false);
+        }
+        g.restore();
       }
       // Every outline is dark under light, to be seen on any image.
       const outline = (rect: Rect, color: string, dash: number[] = []) => {

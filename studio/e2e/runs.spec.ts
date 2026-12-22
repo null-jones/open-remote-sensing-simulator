@@ -46,3 +46,21 @@ test('a reload during a run keeps following it', async ({ page, request }) => {
   await page.reload();
   await expect(page.getByTestId('job').locator('.badge')).toHaveText('succeeded');
 });
+
+test('a finished run shows everything it logged', async ({ page, request }) => {
+  await createProject(request, 'logs');
+  const submitted = await request.post('/api/v1/projects/logs/jobs', {
+    data: { operation: 'test.sleep_count', parameters: { steps: 60, step_interval_s: 0 } },
+  });
+  const job = (await submitted.json()) as { job_id: string };
+  await expect
+    .poll(async () => (await (await request.get(`/api/v1/jobs/${job.job_id}`)).json()).state)
+    .toBe('succeeded');
+  await page.goto(`/p/logs/runs/${job.job_id}`);
+  const log = page.getByLabel('Log', { exact: true });
+  // The status carries only the last lines, the list none: all sixty come from the log route.
+  await expect(log).toContainText('finished step 1\n');
+  await expect(log).toContainText('finished step 60');
+  await expect(page.getByRole('heading', { name: 'Log', exact: true })).toBeVisible();
+  await shot(page, '25-finished-run-log');
+});

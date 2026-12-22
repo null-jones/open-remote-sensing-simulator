@@ -1,11 +1,18 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  keepPreviousData,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 
 import { api, ApiFailure, unwrap, type Kind, type Schema } from '../api/client';
 import { describe, Dialog, Failure, Loading, when } from '../components/ui';
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
+import { hasComments } from './comments';
 import { Conflict } from './Conflict';
-import { drafts, type Draft } from './drafts';
+import { drafts, useDraft, useOtherDrafts, type Draft, type OtherDraft } from './drafts';
 import { History } from './History';
 import type { SchemaNode } from './schema';
 
@@ -20,14 +27,19 @@ function useDebounced<T>(value: T, ms: number): T {
   return out;
 }
 
+/** Revisions this tab saved, so that they are not announced as someone else's. */
+const savedHere = new Set<string>();
+
 export function DocumentEditor(props: {
   slug: string;
+  project: string;
   kind: Kind;
   name: string;
   documents: Summary[];
 }) {
   const { slug, kind, name } = props;
   const path = { slug, kind, name };
+  const where = { project: props.project, kind, name };
   const client = useQueryClient();
 
   const head = useQuery({
@@ -53,6 +65,8 @@ export function DocumentEditor(props: {
     queryKey: ['content', slug, kind, name, headId],
     enabled: !!headId,
     staleTime: Infinity,
+    // The revision on screen stays until the next one has arrived.
+    placeholderData: keepPreviousData,
     queryFn: () =>
       unwrap(
         api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
@@ -61,42 +75,56 @@ export function DocumentEditor(props: {
       ),
   });
 
-  const [draft, setDraft] = useState<Draft | null>(() => drafts.read(slug, kind, name));
+  // Unsaved text lives in the draft store; without any, the editor shows the saved revision.
+  const draft = useDraft(where);
+  const others = useOtherDrafts(where);
   const [notice, setNotice] = useState<string>();
   const [showHistory, setShowHistory] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [warning, setWarning] = useState(false);
   const editor = useRef<EditorHandle>(null);
 
-  const theirs =
-    content.data && content.data.revision.revision_id === headId ? content.data : undefined;
-  const dirty = !!draft && (!draft.base || draft.text !== draft.base.text);
-  const behind = !!draft && !!theirs && theirs.revision.revision_id !== draft.base?.id;
+  const stored = content.data;
+  const theirs = stored && stored.revision.revision_id === headId ? stored : undefined;
+  const shown = draft?.text ?? stored?.text;
+  const dirty = !!draft;
+  const saveKey = ['save', props.project, kind, name];
+  // A save keeps going when its page is left, and its outcome is not somebody else's change.
+  const saving = useIsMutating({ mutationKey: saveKey }) > 0;
+  const behind = !saving && !!draft && !!theirs && theirs.revision.revision_id !== draft.base?.id;
 
-  const adopt = useCallback((revision: Schema<'RevisionInfo'>, text: string) => {
-    setDraft({ text, base: { id: revision.revision_id, number: revision.number, text } });
-  }, []);
+  const baseOf = (document: typeof stored): Draft['base'] =>
+    document
+      ? {
+          id: document.revision.revision_id,
+          number: document.revision.number,
+          text: document.text,
+        }
+      : null;
 
-  // First load, and following other writers while there is nothing of ours to lose.
+  const edit = (text: string) => {
+    const now = drafts.own(where);
+    if (now ? now.text === text : text === stored?.text) return;
+    setNotice(undefined);
+    const base = now ? now.base : baseOf(stored);
+    if (base && text === base.text) drafts.remove(where);
+    else drafts.write(where, { text, base });
+  };
+
+  // A draft that says what was saved meanwhile is not an unsaved change.
+  useEffect(() => {
+    if (!saving && theirs && drafts.own(where)?.text === theirs.text) drafts.remove(where);
+  });
+
+  const seen = useRef<number>(undefined);
   useEffect(() => {
     if (!theirs) return;
-    if (!draft) adopt(theirs.revision, theirs.text);
-    else if (behind && !dirty) {
-      // A save of ours can be one step ahead of the polled head: never go backwards.
-      if (draft.base && theirs.revision.number < draft.base.number) return;
-      adopt(theirs.revision, theirs.text);
-      setNotice(
-        `Updated to revision ${theirs.revision.number}, saved by ${theirs.revision.author}.`,
-      );
-    } else if (behind && draft.text === theirs.text) adopt(theirs.revision, theirs.text);
-  }, [theirs, draft, dirty, behind, adopt]);
-
-  // Keep unsaved text across reloads and server outages.
-  useEffect(() => {
-    if (!draft) return;
-    if (dirty) drafts.write(slug, kind, name, draft);
-    else drafts.remove(slug, kind, name);
-  }, [draft, dirty, slug, kind, name]);
+    const { number, author, revision_id } = theirs.revision;
+    if (!draft && seen.current && number > seen.current && !savedHere.has(revision_id))
+      setNotice(`Updated to revision ${number}, saved by ${author}.`);
+    seen.current = number;
+  }, [theirs, draft]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -121,7 +149,7 @@ export function DocumentEditor(props: {
   });
 
   // The service validates; the editor only shows where it pointed.
-  const text = useDebounced(draft?.text, 350);
+  const text = useDebounced(shown, 350);
   const check = useQuery({
     queryKey: ['check', slug, kind, name, headId, text],
     enabled: text !== undefined && head.data !== undefined,
@@ -141,6 +169,8 @@ export function DocumentEditor(props: {
         }),
       ),
   });
+  // "No problems" may only be said of the text that is on screen.
+  const checked = text === shown && !check.isFetching && !check.isPlaceholderData;
   const issues = check.data?.issues ?? [];
   const problems: Problem[] = issues.map((i) => ({
     line: i.line,
@@ -153,6 +183,7 @@ export function DocumentEditor(props: {
   const errors = problems.filter((p) => p.severity === 'error').length;
 
   const save = useMutation({
+    mutationKey: saveKey,
     mutationFn: async (submitted: Draft) => {
       const result = await unwrap(
         api.PUT('/api/v1/projects/{slug}/documents/{kind}/{name}', {
@@ -167,34 +198,40 @@ export function DocumentEditor(props: {
           },
         }),
       );
-      const stored = await unwrap(
+      const revision = result.revision!;
+      savedHere.add(revision.revision_id);
+      // The save has happened. Failing to read it back must not say otherwise.
+      const back = await unwrap(
         api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
-          params: { path, query: { revision: result.revision!.revision_id } },
+          params: { path, query: { revision: revision.revision_id } },
         }),
-      );
-      return { result, stored, submitted };
-    },
-    onSuccess: ({ result, stored, submitted }) => {
-      const base = {
-        id: stored.revision.revision_id,
-        number: stored.revision.number,
-        text: stored.text,
-      };
-      // Text typed while the save was under way is kept as a new edit.
-      setDraft((now) => ({
-        text: !now || now.text === submitted.text ? stored.text : now.text,
-        base,
-      }));
-      client.setQueryData(['content', slug, kind, name, base.id], stored);
-      client.setQueryData(['head', slug, kind, name], stored.revision);
+      ).catch(() => undefined);
+      const contentKey = ['content', slug, kind, name, revision.revision_id];
+      const now = back ?? { ...(stored as NonNullable<typeof stored>), revision };
+      if (!back) now.text = submitted.text;
+      client.setQueryData(contentKey, now);
+      if (!back) void client.invalidateQueries({ queryKey: contentKey });
+      await client.cancelQueries({ queryKey: ['head', slug, kind, name] });
+      client.setQueryData(['head', slug, kind, name], revision);
+      // Text typed while the save was under way is kept as a new edit on the saved revision.
+      const typed = drafts.own(where);
+      if (typed && typed.text !== submitted.text)
+        drafts.write(where, { text: typed.text, base: baseOf(now) });
+      else drafts.remove(where);
       void client.invalidateQueries({ queryKey: ['documents', slug] });
-      const rewritten = stored.text !== submitted.text;
+      return { result, rewritten: now.text !== submitted.text };
+    },
+    onSuccess: ({ result, rewritten }, submitted) => {
+      const number = result.revision!.number;
+      const lost = hasComments(submitted.text);
       setNotice(
         result.created
-          ? `Saved as revision ${base.number}.${
-              rewritten ? ' Stored in standard form: comments are not kept.' : ''
+          ? `Saved as revision ${number}.${
+              lost ? ' Comments were removed.' : rewritten ? ' Stored in standard form.' : ''
             }`
-          : 'Nothing changed, so no new revision was made.',
+          : lost
+            ? 'No new revision: apart from comments, which are not kept, nothing had changed.'
+            : 'Nothing changed, so no new revision was made.',
       );
     },
     onError: (error) => {
@@ -206,9 +243,11 @@ export function DocumentEditor(props: {
   });
 
   const onSave = () => {
-    if (!draft || save.isPending) return;
-    if (behind && dirty) setReviewing(true);
-    else save.mutate(draft);
+    const now = drafts.own(where);
+    if (!now || saving) return;
+    if (behind) setReviewing(true);
+    else if (hasComments(now.text)) setWarning(true);
+    else save.mutate(now);
   };
 
   // Ctrl or Cmd + S saves wherever the focus is, not only inside the text.
@@ -247,7 +286,28 @@ export function DocumentEditor(props: {
     return [];
   };
 
-  if (!draft) {
+  const abandoned = others.filter(
+    (o) => o.open === false && o.draft.text !== stored?.text && o.draft.text !== draft?.text,
+  );
+  const elsewhere = others.some((o) => o.open);
+  const left = (o: OtherDraft) => (
+    <div className="banner warn recovery" role="alert" key={o.owner}>
+      <span>
+        <b>A closed tab left unsaved edits</b> to this document
+        {o.draft.base ? ` of revision ${o.draft.base.number}` : ''},{' '}
+        {when(new Date(o.draft.at).toISOString())}.
+        {dirty && ' Save or discard what you have here to open them.'}
+      </span>
+      <button type="button" disabled={dirty} onClick={() => drafts.restore(where, o.owner)}>
+        Open them
+      </button>
+      <button type="button" onClick={() => drafts.discard(where, o.owner)}>
+        Throw them away
+      </button>
+    </div>
+  );
+
+  if (shown === undefined) {
     const error = head.error ?? content.error;
     if (error)
       return (
@@ -258,8 +318,11 @@ export function DocumentEditor(props: {
     if (head.data === null)
       return (
         <div className="page">
+          {abandoned.map(left)}
           <div className="notice">
-            There is no {kind} called <code>{name}</code> in this project.
+            {elsewhere
+              ? `The ${kind} “${name}” is being written in another tab and is not saved yet.`
+              : `There is no ${kind} called “${name}” in this project.`}
           </div>
         </div>
       );
@@ -270,11 +333,12 @@ export function DocumentEditor(props: {
     );
   }
 
-  const state = !draft.base
+  const number = draft ? draft.base?.number : stored?.revision.number;
+  const state = !number
     ? 'Not saved yet'
     : dirty
-      ? `Unsaved changes to revision ${draft.base.number}`
-      : `Saved · revision ${draft.base.number}`;
+      ? `Unsaved changes to revision ${number}`
+      : `Saved · revision ${number}`;
 
   return (
     <div className="editor">
@@ -308,15 +372,24 @@ export function DocumentEditor(props: {
         <button
           type="button"
           className="primary"
-          disabled={!dirty || save.isPending}
+          disabled={!dirty || saving}
           onClick={onSave}
           title="Save (Ctrl or ⌘ + S)"
         >
-          {save.isPending ? 'Saving…' : 'Save'}
+          {saving ? 'Saving…' : 'Save'}
         </button>
       </div>
 
-      {behind && dirty && theirs && (
+      {abandoned.map(left)}
+      {elsewhere && (
+        <div className="banner" role="status">
+          <span>
+            Another tab has unsaved edits to this document too. Each tab keeps its own; the second
+            to save will be asked to combine them.
+          </span>
+        </div>
+      )}
+      {behind && theirs && (
         <div className="banner warn" role="alert">
           <span>
             <b>{theirs.revision.author}</b> saved revision {theirs.revision.number} while you were
@@ -355,11 +428,8 @@ export function DocumentEditor(props: {
           <CodeEditor
             handle={editor}
             label={`${kind} ${name}, YAML`}
-            value={draft.text}
-            onChange={(value) => {
-              setNotice(undefined);
-              setDraft((d) => (d && d.text !== value ? { ...d, text: value } : d));
-            }}
+            value={shown}
+            onChange={edit}
             onSave={onSave}
             problems={problems}
             schema={() => client.ensureQueryData(schema)}
@@ -369,7 +439,7 @@ export function DocumentEditor(props: {
             <h2>
               {check.error
                 ? 'Not checked'
-                : !check.data
+                : !check.data || (!checked && !errors)
                   ? 'Checking…'
                   : errors
                     ? `${errors} problem${errors > 1 ? 's' : ''}`
@@ -403,8 +473,8 @@ export function DocumentEditor(props: {
             head={head.data}
             dirty={dirty}
             onRestored={(revision) => {
+              savedHere.add(revision.revision_id);
               setNotice(`Restored as revision ${revision.number}.`);
-              setDraft(null);
               void head.refetch();
               void client.invalidateQueries({ queryKey: ['documents', slug] });
             }}
@@ -412,7 +482,7 @@ export function DocumentEditor(props: {
         )}
       </div>
 
-      {reviewing && theirs && behind && (
+      {reviewing && draft && theirs && behind && (
         <Conflict
           mine={draft.text}
           base={draft.base?.text ?? ''}
@@ -420,14 +490,8 @@ export function DocumentEditor(props: {
           revision={theirs.revision}
           onClose={() => setReviewing(false)}
           onUse={(merged) => {
-            setDraft({
-              text: merged,
-              base: {
-                id: theirs.revision.revision_id,
-                number: theirs.revision.number,
-                text: theirs.text,
-              },
-            });
+            if (merged === theirs.text) drafts.remove(where);
+            else drafts.write(where, { text: merged, base: baseOf(theirs) });
             setReviewing(false);
             save.reset();
             setNotice(
@@ -438,7 +502,31 @@ export function DocumentEditor(props: {
           }}
         />
       )}
-      {discarding && (
+      {warning && draft && (
+        <Dialog title="Saving removes the comments" onClose={() => setWarning(false)}>
+          <p>
+            This text has comments (lines or endings that start with <code>#</code>). Documents are
+            stored in a standard form, so the comments will be removed and cannot be brought back.
+          </p>
+          <footer>
+            <button type="button" onClick={() => setWarning(false)} data-autofocus>
+              Keep editing
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setWarning(false);
+                const now = drafts.own(where);
+                if (now) save.mutate(now);
+              }}
+            >
+              Save without comments
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {discarding && draft && (
         <Dialog title="Discard unsaved changes?" onClose={() => setDiscarding(false)}>
           <p>
             {draft.base
@@ -455,11 +543,9 @@ export function DocumentEditor(props: {
               onClick={() => {
                 setDiscarding(false);
                 save.reset();
-                if (theirs) adopt(theirs.revision, theirs.text);
-                else {
-                  drafts.remove(slug, kind, name);
-                  window.history.back();
-                }
+                const unsaved = !draft.base;
+                drafts.remove(where);
+                if (unsaved) window.history.back();
               }}
             >
               Discard

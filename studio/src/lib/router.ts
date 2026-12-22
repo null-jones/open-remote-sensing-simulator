@@ -30,7 +30,12 @@ export type Route =
 
 export function parseRoute(location: string): Route {
   const [path = ''] = location.split('?');
-  const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  let parts: string[];
+  try {
+    parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+  } catch {
+    return { page: 'missing' }; // A stray % is not a valid address.
+  }
   if (parts.length === 0) return { page: 'projects' };
   const [p, slug, section, a, b] = parts;
   if (p !== 'p' || !slug) return { page: 'missing' };

@@ -24,7 +24,13 @@ Runs page.
 
 `mise exec -- pnpm dev` (in `studio/`) serves with hot reload and proxies `/api` to
 `http://127.0.0.1:8000` (`ORSS_API` changes it). `pnpm run api` regenerates the typed client from
-`docs/openapi.json`. `mise run studio-check` and `mise run studio-e2e` are the checks.
+`docs/openapi.json`. `mise run studio-check` and `mise run studio-e2e` are the checks; CI runs the
+first when the Studio, the API description or the schemas change. The journeys need Google Chrome.
+
+## Unsaved edits
+
+Unsaved text is kept in the browser, per tab and per project (by the project's id). A tab only
+changes its own draft. A draft left by a closed tab is offered on its document.
 
 ## Keys
 

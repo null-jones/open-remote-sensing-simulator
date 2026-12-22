@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-import { format, nearestBand, ticks, unitLabel } from './math';
+import { format, nearestBand, ticks } from './math';
 
 export interface Curve {
   id: string;
@@ -10,6 +10,7 @@ export interface Curve {
   slot: number;
   values: (number | null)[];
   std?: (number | null)[];
+  count?: number[];
 }
 
 export const DASHES = ['', '7 3', '2 3', '9 3 2 3', '14 4', '4 2', '1 2', '10 2 3 2 3 2'];
@@ -31,6 +32,7 @@ function runs(values: (number | null)[]): number[][] {
 export function SpectrumChart(props: {
   x: number[];
   xLabel: string;
+  /** The unit as it is to be written. */
   unit: string;
   curves: Curve[];
   shown: number[];
@@ -142,7 +144,7 @@ export function SpectrumChart(props: {
           transform={`translate(13,${(top + height - bottom) / 2}) rotate(-90)`}
           textAnchor="middle"
         >
-          {unitLabel(props.unit)}
+          {props.unit}
         </text>
         {props.shown.map((b, i) => (
           <line

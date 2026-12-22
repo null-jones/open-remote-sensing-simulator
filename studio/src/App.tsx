@@ -1,8 +1,9 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState } from 'react';
 
-import { api, connection } from './api/client';
-import { Empty, Link, Loading, projectHref } from './components/ui';
+import { api, ApiFailure, connection, unwrap } from './api/client';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Empty, Failure, Link, Loading, projectHref } from './components/ui';
 import { parseRoute, useLocation } from './lib/router';
 import { Projects } from './pages/Projects';
 
@@ -51,6 +52,17 @@ function useOffline() {
   return offline;
 }
 
+/** The open project; asked again now and then, because it can be removed while it is shown. */
+function useProject(slug: string | undefined) {
+  return useQuery({
+    queryKey: ['project', slug],
+    enabled: !!slug,
+    refetchInterval: 4_000,
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/projects/{slug}', { params: { path: { slug: slug! } } })),
+  });
+}
+
 const SECTIONS = [
   ['documents', 'Documents'],
   ['runs', 'Runs'],
@@ -58,10 +70,14 @@ const SECTIONS = [
 ] as const;
 
 export function App() {
-  const route = parseRoute(useLocation());
+  const location = useLocation();
+  const route = parseRoute(location);
   const [theme, setTheme] = useTheme();
   const offline = useOffline();
   const slug = 'slug' in route ? route.slug : undefined;
+  const project = useProject(slug);
+  const gone = project.error instanceof ApiFailure && project.error.status === 404;
+  const projectId = project.data?.manifest.project_id;
 
   useEffect(() => {
     const section = SECTIONS.find(([id]) => id === route.page)?.[1];
@@ -118,19 +134,47 @@ export function App() {
             </div>
           }
         >
-          {route.page === 'projects' && <Projects />}
-          {route.page === 'documents' && (
-            <Documents key={route.slug} slug={route.slug} kind={route.kind} name={route.name} />
-          )}
-          {route.page === 'runs' && <Runs key={route.slug} slug={route.slug} job={route.job} />}
-          {route.page === 'images' && (
-            <Images key={route.slug} slug={route.slug} product={route.product} />
-          )}
-          {route.page === 'missing' && (
-            <Empty title="There is nothing at this address">
-              <Link to="/">Go to the projects</Link>
-            </Empty>
-          )}
+          <ErrorBoundary resetKey={location}>
+            {route.page === 'projects' && <Projects />}
+            {slug && gone && (
+              <Empty title="This project is not there">
+                <p>
+                  There is no project called <code>{slug}</code>. It may have been removed or
+                  renamed while it was open. Unsaved edits are still kept in this browser.
+                </p>
+                <Link to="/">Go to the projects</Link>
+              </Empty>
+            )}
+            {route.page === 'documents' && !gone && projectId && (
+              <Documents
+                key={route.slug}
+                slug={route.slug}
+                project={projectId}
+                kind={route.kind}
+                name={route.name}
+              />
+            )}
+            {route.page === 'documents' && !gone && !projectId && (
+              <div className="page">
+                {project.error ? (
+                  <Failure error={project.error} retry={() => void project.refetch()} />
+                ) : (
+                  <Loading what="the project" />
+                )}
+              </div>
+            )}
+            {route.page === 'runs' && !gone && (
+              <Runs key={route.slug} slug={route.slug} job={route.job} />
+            )}
+            {route.page === 'images' && !gone && (
+              <Images key={route.slug} slug={route.slug} product={route.product} />
+            )}
+            {route.page === 'missing' && (
+              <Empty title="There is nothing at this address">
+                <Link to="/">Go to the projects</Link>
+              </Empty>
+            )}
+          </ErrorBoundary>
         </Suspense>
       </main>
     </div>

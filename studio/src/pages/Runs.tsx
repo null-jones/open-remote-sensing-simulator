@@ -5,6 +5,7 @@ import { api, connection, unwrap, type Schema } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { navigate } from '../lib/router';
 import { useDocuments } from './Documents';
+import { JobLog } from './JobLog';
 
 type Job = Schema<'JobStatus'>;
 type Listing = Schema<'JobListing'>;
@@ -235,10 +236,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
               <pre className="log">{job.error.detail}</pre>
             </details>
           )}
-          <h3>Log</h3>
-          <pre className="log" tabIndex={0}>
-            {job.log_tail.join('\n') || 'Nothing was logged.'}
-          </pre>
+          <JobLog job={job.job_id} ended={!active} tail={job.log_tail} />
           {!active && (
             <button type="button" onClick={() => setConfirming(true)}>
               Remove this run…

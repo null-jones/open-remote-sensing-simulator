@@ -27,9 +27,10 @@ export function useDocuments(slug: string) {
   });
 }
 
-export function Documents({ slug, kind, name }: { slug: string; kind?: string; name?: string }) {
+export function Documents(props: { slug: string; project: string; kind?: string; name?: string }) {
+  const { slug, project, kind, name } = props;
   const documents = useDocuments(slug);
-  const unsaved = useDraftList(slug);
+  const unsaved = useDraftList(project);
   const [creating, setCreating] = useState<Kind>();
   const [filter, setFilter] = useState('');
   const current = KINDS.includes(kind as Kind) && name ? { kind: kind as Kind, name } : undefined;
@@ -113,6 +114,7 @@ export function Documents({ slug, kind, name }: { slug: string; kind?: string; n
         <DocumentEditor
           key={`${current.kind}/${current.name}`}
           slug={slug}
+          project={project}
           {...current}
           documents={saved}
         />
@@ -137,6 +139,7 @@ export function Documents({ slug, kind, name }: { slug: string; kind?: string; n
       {creating && (
         <NewDocument
           slug={slug}
+          project={project}
           kind={creating}
           taken={[
             ...saved.filter((d) => d.kind === creating).map((d) => d.name),
@@ -149,8 +152,14 @@ export function Documents({ slug, kind, name }: { slug: string; kind?: string; n
   );
 }
 
-function NewDocument(props: { slug: string; kind: Kind; taken: string[]; onClose: () => void }) {
-  const { slug, kind } = props;
+function NewDocument(props: {
+  slug: string;
+  project: string;
+  kind: Kind;
+  taken: string[];
+  onClose: () => void;
+}) {
+  const { slug, project, kind } = props;
   const client = useQueryClient();
   const [name, setName] = useState('');
   const [start, setStart] = useState('');
@@ -197,7 +206,7 @@ function NewDocument(props: { slug: string; kind: Kind; taken: string[]; onClose
         );
         text = found.text;
       }
-      drafts.write(slug, kind, name, { text, base: null });
+      drafts.write({ project, kind, name }, { text, base: null });
       props.onClose();
       navigate(projectHref(slug, 'documents', kind, name));
     } catch (e) {
