@@ -79,6 +79,12 @@ def run_path(write_run: RunWriter) -> Path:
     )
 
 
+@pytest.fixture
+def small_path(write_run: RunWriter) -> Path:
+    """140 x 140 pixels (four tiles) without atmosphere: for what is not about the picture."""
+    return write_run(varied_scene(), sensor_document(pixels=140), name="small", samples_per_pixel=4)
+
+
 def _plan(path: Path) -> RunPlan:
     bundle, pack = load_run(path, None)
     return plan_run(bundle, path.parent, pack=pack)
@@ -115,7 +121,7 @@ def test_c1_the_product_is_the_same_bytes_with_the_preview_on_and_off(
 
 
 def test_c1_a_job_writes_the_same_products_whatever_live_preview_says(
-    run_path: Path, tmp_path: Path
+    small_path: Path, tmp_path: Path
 ) -> None:
     registry = OperationRegistry()
     register_run_operation(registry, run_files=True)
@@ -124,7 +130,7 @@ def test_c1_a_job_writes_the_same_products_whatever_live_preview_says(
     for on in (True, False):
         out = tmp_path / f"job-{on}"
         job = runner.submit(
-            "render.run", {"run_path": str(run_path), "live_preview": on}, output_dir=out
+            "render.run", {"run_path": str(small_path), "live_preview": on}, output_dir=out
         )
         while (waited := runner.wait(job.job_id, 60.0)).timed_out:
             pass
@@ -301,13 +307,13 @@ def _boom(*args: Any, **kwargs: Any) -> Any:
     ids=["disk-full", "encoding", "preparing", "tile"],
 )
 def test_c7_a_failing_preview_changes_nothing_and_says_so_once(
-    run_path: Path,
+    small_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     break_it: Callable[[pytest.MonkeyPatch], None],
     request: pytest.FixtureRequest,
 ) -> None:
-    _execute(run_path, tmp_path / "off", None)
+    _execute(small_path, tmp_path / "off", None)
     sink: Sink = _Failing()
     with monkeypatch.context() as patch:
         # preparing and shading must be broken for the preview only; encoding too, so the
@@ -316,13 +322,15 @@ def test_c7_a_failing_preview_changes_nothing_and_says_so_once(
             patch.setattr(live, "Image", type("Broken", (), {"fromarray": staticmethod(_boom)}))
         else:
             break_it(patch)
-        _execute(run_path, tmp_path / "on", sink)
+        _execute(small_path, tmp_path / "on", sink)
     assert files_of(tmp_path / "on") == files_of(tmp_path / "off")
     assert len(sink.lines) == 1
     assert "live preview stopped" in sink.lines[0]
 
 
-def test_c6_cancelling_during_the_coarse_pass_stops_the_run(run_path: Path, tmp_path: Path) -> None:
+def test_c6_cancelling_during_the_coarse_pass_stops_the_run(
+    small_path: Path, tmp_path: Path
+) -> None:
     def check() -> None:
         import threading
 
@@ -330,29 +338,27 @@ def test_c6_cancelling_during_the_coarse_pass_stops_the_run(run_path: Path, tmp_
             raise JobCancelledError("stop")
 
     with pytest.raises(JobCancelledError):
-        _execute(run_path, tmp_path / "out", Sink(), check_cancelled=check)
+        _execute(small_path, tmp_path / "out", Sink(), check_cancelled=check)
     assert not (tmp_path / "out").exists()
 
 
-def test_a_quick_preview_run_and_the_switch_make_no_pictures(
-    run_path: Path, tmp_path: Path
-) -> None:
-    bundle, pack = load_run(run_path, None)
+def test_a_quick_preview_run_makes_no_pictures(small_path: Path, tmp_path: Path) -> None:
+    bundle, pack = load_run(small_path, None)
     sink = Sink()
-    plan = plan_run(bundle, run_path.parent, pack=pack, preview=True)
+    plan = plan_run(bundle, small_path.parent, pack=pack, preview=True)
     execute_run(plan, tmp_path / "quick", live=sink)
     assert not sink.pictures
 
 
 def test_orss_run_makes_no_live_preview(
-    run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    small_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from typer.testing import CliRunner
 
     from orss.cli.main import app
 
     monkeypatch.setattr(live, "LivePreview", _boom)
-    result = CliRunner().invoke(app, ["run", str(run_path), "-o", str(tmp_path / "out")])
+    result = CliRunner().invoke(app, ["run", str(small_path), "-o", str(tmp_path / "out")])
     assert result.exit_code == 0, result.output
 
 
