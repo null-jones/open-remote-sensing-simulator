@@ -947,7 +947,7 @@ tests.
 The solves at a wavelength (or gas point) do not depend on the direction of view: PythonicDISORT
 returns a function of `mu`, optical depth and `phi`. `compute_views` evaluates it at the lattice
 of `orss.atmosphere.views` (view zenith 0, 5, ..., 75 degrees; relative azimuth
-`view - sun` 0, 15, ..., 180 degrees, the rest following by symmetry about the principal plane)
+`view - sun` 0, 7.5, 15, 30, ..., 150, 165, 172.5, 180 degrees, the rest following by symmetry about the principal plane)
 and returns ordinary tables for the nodes asked for. Irradiances, the sky and the spherical
 albedo are shared; path radiance, the upward transmittances and, with gases, the two-way,
 adjacency and coupling products differ from node to node.
@@ -960,10 +960,11 @@ plane-parallel solution and serve interpolation only. `compute` itself is unchan
 
 ### Between the nodes
 
-`view_stencil` and `interpolate_tables` use cubic convolution (Catmull-Rom; Keys 1981, IEEE
-Trans. ASSP 29, 1153) in view zenith and relative azimuth, four nodes each way, so values pass
-through the nodes and the first derivative has no jump. Through nadir the stencil continues at
-the azimuth 180 degrees away, and at relative azimuth 0 and 180 it is mirrored. At zenith 0 one
+`view_stencil` and `interpolate_tables` use a cubic Hermite in view zenith and relative azimuth,
+four nodes each way, with slopes from the parabola through a node and its neighbours (on equal
+spacing Catmull-Rom; Keys 1981, IEEE Trans. ASSP 29, 1153), so values pass through the nodes and
+the first derivative has no jump. Through nadir the stencil continues at the azimuth 180 degrees
+away, and at relative azimuth 0 and 180 it is mirrored. At zenith 0 one
 node is used, so nothing depends on the azimuth there. The blended variables are:
 
 * `T_up`: `-mu ln T_up`, the vertical depth, which does not change with view without gas lines;
@@ -979,14 +980,28 @@ no sharp hot spot: the backscatter direction is smooth. With both zeniths at mos
 upwelling scattering angle is at least 40 degrees, so the forward peak of the aerosol itself
 never enters the path radiance. Surface glint is computed per pixel and is not interpolated.
 
-**Error against `compute`**, at seeded random views and at the backscatter, the most forward and
-the near-mirror directions, none of them used to choose the scheme. Without gas lines (840
-comparisons; three atmospheres, one with g 0.85 and optical depth 1; sun 30, 45, 60, 70 degrees;
-sensor at 3 km and in space; 450 to 1650 nm), relative error in percent, maximum / 95th
-percentile: path radiance 0.14 / 0.05 (0.02 to view zenith 45, 0.05 to 60), `t_d` 0.05 / 0.02,
-`T_up + t_d` 0.03 / 0.01, `T_up` and two-way products exact to rounding.
+**Error against `compute`**, path radiance, relative. The largest errors are on the side away from
+the sun at large view zenith, with little aerosol, at long wavelengths and a low sun. With the
+shipped aerosol types (g up to 0.76; AOD 0.1 and 0.5; sun 65 and 70 degrees; sensor at 3 km and
+in space; 450, 865 and 2300 nm; eight views chosen for the worst places):
 
-With the HITRAN table in O2, water and CO2 bands (two cases, 16 views, so a small sample):
-`T_up` 0.04 / 0.004, path radiance 0.13 / 0.12, `t_d` 0.08 / 0.04, two-way direct 0.06 / 0.006,
-two-way sky 0.69 / 0.25, adjacency 0.14 / 0.04, direct coupling 0.39 / 0.03. The two-way sky
-figure is above 0.5 percent; it is inside the 1 percent budget.
+| view zenith, relative azimuth | 69, 170 | 68, 172.5 | 69, 157 | 69, 8 | 57.5, 172.5 |
+|---|---|---|---|---|---|
+| percent | 0.07 | 0.05 | 0.17 | 0.06 | 0.01 |
+
+At (69, 170) a lattice without the azimuths at 172.5 and 7.5 is 0.40 percent off (maritime, sun
+70, 2300 nm), which is why they are there. On views drawn at random, with a lattice of 15 degrees
+throughout (840 comparisons, sun 30 to 70), path radiance was within 0.14 percent, `t_d` 0.05 and
+`T_up + t_d` 0.03; those samples missed the worst place. `T_up` and the two-way products are
+exact to rounding without gas lines.
+
+With the HITRAN table in O2, water and CO2 bands (two cases, 16 views, a small sample), maximum /
+95th percentile: `T_up` 0.04 / 0.004, path radiance 0.13 / 0.12, `t_d` 0.08 / 0.04, two-way direct
+0.06 / 0.006, adjacency 0.14 / 0.04, direct coupling 0.39 / 0.03. The total two-way sky term is
+within 0.07 percent (independent review). Single sky shapes can be off far more (0.69 percent
+seen) while carrying under 0.001 percent of the light.
+
+**Sharp aerosol.** Above `|g|` 0.85 the streams do not resolve the forward peak: interpolation
+is off by up to 20 percent at 0.95 and `compute` itself by about 8 percent. `compute_views`
+refuses such a state and `compute` says so in its `approximation`. No aerosol type offered
+exceeds 0.76.

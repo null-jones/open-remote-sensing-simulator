@@ -12,10 +12,13 @@ from orss.atmosphere import (
     AtmosphereTables,
     DiscreteOrdinatesBackend,
     SunViewGeometry,
+    TableCache,
     ViewNode,
     synthetic_solar_irradiance,
 )
+from orss.atmosphere.views import VIEW_LATTICE_VERSION
 from orss.core import SpectralGrid
+from orss.errors import CacheStoreError, CacheStoreWarning
 from orss.services import table_cache
 from orss.services.table_cache import (
     cache_problem,
@@ -137,7 +140,7 @@ def test_a_cache_folder_that_cannot_be_made_is_reported(
 
 
 VIEWS = DiscreteOrdinatesBackend(synthetic_solar_irradiance())
-NODES = (ViewNode(0, 0), ViewNode(4, 6), ViewNode(9, 12))
+NODES = (ViewNode(0, 0), ViewNode(4, 7), ViewNode(9, 14))
 
 
 def test_view_nodes_are_stored_singly_and_only_missing_ones_computed(
@@ -174,3 +177,39 @@ def test_view_nodes_without_a_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     for value in ("off", str(tmp_path / "file")):
         monkeypatch.setenv("ORSS_TABLE_CACHE", value)
         assert cached_views(VIEWS, STATE, GEOMETRY, GRID, NODES[:1]) == fresh
+
+
+def test_nodes_stored_by_another_lattice_are_computed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path))
+    cached_views(VIEWS, STATE, GEOMETRY, GRID, [ViewNode(1, 0)])
+    monkeypatch.setattr(table_cache, "VIEW_LATTICE_VERSION", VIEW_LATTICE_VERSION + 1)
+    cached_views(VIEWS, STATE, GEOMETRY, GRID, [ViewNode(1, 0)])
+    assert len(entries(tmp_path)) == 2
+
+
+def test_the_size_limit_holds_for_views_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path))
+    nodes = [ViewNode(i, 0) for i in range(6)]
+    cached_views(VIEWS, STATE, GEOMETRY, GRID, nodes)
+    size = entries(tmp_path)[0].stat().st_size
+    monkeypatch.setenv("ORSS_TABLE_CACHE_MB", str(2.5 * size / 1e6))
+    cached_views(VIEWS, STATE, GEOMETRY, GRID, nodes[:1])
+    assert len(entries(tmp_path)) <= 2
+
+
+def test_a_cache_that_cannot_store_views_still_returns_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path))
+
+    def full(*_: object) -> None:
+        raise CacheStoreError("disk full")
+
+    monkeypatch.setattr(TableCache, "put", full)
+    with pytest.warns(CacheStoreWarning, match="disk full"):
+        got = cached_views(VIEWS, STATE, GEOMETRY, GRID, [ViewNode(1, 0)])
+    assert list(got) == [ViewNode(1, 0)]
