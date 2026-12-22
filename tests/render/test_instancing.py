@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import hashlib
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -122,9 +124,168 @@ def test_a_placement_without_an_inverse_is_written_out():
     linear[1, :, 1] = linear[1, :, 0]  # sheared into a plane
     linear[2] *= -1.0  # mirrored: has an inverse
     linear[3, 2, 2] = 1e-4  # very thin: has one
+    linear[4] *= 1e-7  # too small for float32 to invert
+    linear[5] = _sheared(0.09)
+    linear[6] = _sheared(0.11)
     plan = plan_storage([600_000], [0] * 12, linear)
-    assert plan.instanced.tolist() == [False, False] + [True] * 10
-    assert plan.flat_triangles == 2 * 600_000
+    written = [i for i in range(12) if not plan.instanced[i]]
+    assert written == [0, 1, 4, 5]
+    assert plan.flat_triangles == 4 * 600_000
+
+
+def _sheared(volume: float) -> np.ndarray:
+    """Axes of length 1 that span ``volume`` (the sine of the angle between x and y)."""
+    return np.array([(1.0, np.sqrt(1 - volume**2), 0.0), (0, volume, 0), (0, 0, 1)])
+
+
+def _nearest_in_float64(triangles, origin, direction) -> np.ndarray:
+    """Distance to the nearest of ``(n, 3, 3)`` triangles for each ray; inf where none."""
+    a, e1, e2 = triangles[:, 0], triangles[:, 1] - triangles[:, 0], triangles[:, 2]
+    e2 = e2 - a
+    nearest = np.full(len(origin), np.inf)
+    for start in range(0, len(origin), 500):
+        o, d = origin[start : start + 500, None], direction[start : start + 500, None]
+        p = np.cross(d, e2)
+        det = np.sum(e1 * p, axis=-1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            s = o - a
+            u = np.sum(s * p, axis=-1) / det
+            q = np.cross(s, e1)
+            v = np.sum(d * q, axis=-1) / det
+            t = np.sum(e2 * q, axis=-1) / det
+        hit = (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
+        nearest[start : start + 500] = np.where(hit, t, np.inf).min(axis=1)
+    return nearest
+
+
+@pytest.mark.parametrize("volume", [0.11, 0.09, 1e-3])
+def test_sheared_placements_agree_with_float64(instance_everything, volume):
+    """Instanced down to the limit, written out below it, and right either way."""
+    ball = sphere_mesh(3)
+    matrices = []
+    for k in range(3):
+        turned = transform_matrix((3.0 * k - 3, 0, 1), (20 * k, 30, 40 * k))
+        matrices.append(np.column_stack([turned[:, :3] @ _sheared(volume), turned[:, 3]]))
+    geometry = Geometry([ball], [Instance(0, m, (0,)) for m in matrices])
+    assert intersect._plan(geometry).placements == (3 if volume >= 0.1 else 0)
+    rng = np.random.default_rng(9)
+    origin = rng.uniform((-6, -3, -2), (6, 3, 5), (4000, 3))
+    aim = rng.uniform((-4, -1, 0), (4, 1, 2), (4000, 3))
+    direction = aim - origin
+    direction /= np.linalg.norm(direction, axis=1, keepdims=True)
+    o, d = origin.astype(np.float32), direction.astype(np.float32)
+    triangles = np.concatenate(
+        [(ball.vertices @ m[:, :3].T + m[:, 3])[ball.faces] for m in matrices]
+    )
+    expected = _nearest_in_float64(triangles, o.astype(float), d.astype(float))
+    hits = make_intersector(geometry).intersect(o, d)
+    found = np.full(len(o), np.inf)
+    found[hits.index] = hits.t
+    assert np.isfinite(expected).sum() > 500
+    np.testing.assert_array_equal(np.isfinite(found), np.isfinite(expected))
+    both = np.isfinite(expected)
+    # float32 rays and vertices a few metres from the origin
+    np.testing.assert_allclose(found[both], expected[both], rtol=0, atol=2e-3)
+
+
+def test_both_routes_agree_with_many_copies_written_out_beside_instanced_ones(monkeypatch):
+    """The owners of the written-out triangles, for more than one of them."""
+    monkeypatch.setattr(intersect, "FLAT_TRIANGLES", 0)
+    monkeypatch.setattr(intersect, "MIN_SAVED_TRIANGLES", 2000)
+    geometry = _hostile()
+    plan = intersect._plan(geometry)
+    assert plan.placements > 20
+    assert len(geometry.instances) - plan.placements > 50
+    found = compare(geometry, *_rays(30_000, 3))
+    assert found.differing < 6e-3 * found.rays
+
+
+def test_every_scene_is_built_in_robust_mode(monkeypatch, instance_everything):
+    """Watertightness at shared edges rests on the flag, on both levels."""
+    made: list[embree_c.Scene] = []
+    build = embree_c.Scene.commit
+
+    def commit(scene):
+        made.append(scene)
+        build(scene)
+
+    monkeypatch.setattr(embree_c.Scene, "commit", commit)
+    InstancedEmbreeIntersector(_hostile())
+    ask = embree_c._library.rtcGetSceneFlags
+    ask.restype, ask.argtypes = ctypes.c_int, [ctypes.c_void_p]
+    assert len(made) > 3
+    assert all(ask(scene._handle) & 4 for scene in made)  # RTC_SCENE_FLAG_ROBUST
+
+
+def test_embree_has_no_kernel_that_traces_packets_together():
+    """With one (AVX-512), a ray's last bits depend on the other rays of its packet."""
+    assert embree_c.problem() is None
+    ask = embree_c._library.rtcGetDeviceProperty
+    assert ask(embree_c._device, 34) == 0  # RTC_DEVICE_PROPERTY_NATIVE_RAY16_SUPPORTED
+
+
+def test_a_write_past_a_packet_is_noticed():
+    scene = embree_c.Scene()
+    scene.commit()
+
+    def overrun(valid, handle, packet, arguments):
+        ctypes.c_uint.from_address(packet + 4 * embree_c._HIT_STRIDE - 4).value = 0
+
+    packets = embree_c._aligned((2, embree_c._HIT_STRIDE))
+    packets[:] = 0
+    packets[:, -embree_c._SPARE :] = embree_c._GUARD
+    with pytest.raises(RenderError, match="past the end"):
+        scene._trace(overrun, packets, 17)
+
+
+def test_an_error_while_tracing_is_raised(monkeypatch):
+    scene = embree_c.Scene()
+    scene.commit()
+    real = embree_c._library
+    broken = SimpleNamespace(rtcIntersect16=real.rtcIntersect16, rtcGetDeviceError=lambda _: 2)
+    monkeypatch.setattr(embree_c, "_library", broken)
+    with pytest.raises(RenderError, match="Embree failed"):
+        scene.intersect(np.zeros((1, 3), np.float32), np.ones((1, 3), np.float32))
+    monkeypatch.setattr(embree_c, "_library", real)
+
+
+def test_the_note_of_a_scene_written_out_reaches_the_renderer(monkeypatch, instance_everything):
+    from tests.render.render_helpers import settings, small_camera
+
+    from orss.render.materials import Lambertian, constant_curve
+    from orss.render.renderer import Renderer
+    from orss.render.scene import build_scene
+
+    monkeypatch.setattr(embree_c, "_problem", ["not here"])
+    grey = Lambertian(constant_curve(0.5))
+    placed = [Instance(0, transform_matrix((x, 0, 0.5)), (0,)) for x in (-1.0, 1.0)]
+    renderer = Renderer(
+        build_scene([box_mesh()], placed, [grey], ground_material=0),
+        small_camera(),
+        40.0,
+        120.0,
+        settings=settings(samples_per_pixel=1),
+    )
+    assert any("could not be stored once (not here)" in note for note in renderer.issues)
+    assert renderer.provenance()["intersector"] == "embree"
+
+
+def test_the_estimate_without_instancing_counts_every_copy(monkeypatch):
+    from orss.render.camera import Camera
+    from orss.render.materials import Lambertian, constant_curve
+    from orss.render.renderer import RenderSettings, estimate_render
+    from orss.render.scene import build_scene
+
+    ball = sphere_mesh(6)
+    placed = [Instance(0, transform_matrix((x, 0, 1)), (0,)) for x in range(70)]
+    scene = build_scene([ball], placed, [Lambertian(constant_curve(0.5))], ground_material=0)
+
+    def peak() -> int:
+        return estimate_render(scene, Camera(8, 8, 1.0, 100.0), RenderSettings(), 1, 3).peak_bytes
+
+    shared = peak()
+    monkeypatch.setattr(embree_c, "_problem", ["not here"])
+    assert peak() - shared == 70 * 81920 * 200 - (81920 * 700 + 70 * 2000)
 
 
 def test_the_limit_counts_stored_triangles_and_placements(monkeypatch, instance_everything):
@@ -233,7 +394,8 @@ def test_threads_and_processes_get_the_same_bytes(instance_everything):
     expected = _digest(found, *rays)
     with ThreadPoolExecutor(4) as pool:
         assert set(pool.map(lambda _: _digest(found, *rays), range(8))) == {expected}
-    environment = {**os.environ, "PYTHONPATH": str(ROOT)}
+    paths = [os.environ.get("PYTHONPATH"), str(ROOT)]
+    environment = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in paths if p)}
     children = [
         subprocess.Popen(
             [sys.executable, "-c", _CHILD],
@@ -364,8 +526,6 @@ def test_the_estimate_counts_a_repeated_mesh_once():
 
 
 def test_large_mesh_files_count_towards_the_memory_before_a_run(tmp_path):
-    from types import SimpleNamespace
-
     from orss.scene.spec.models import Mesh
     from orss.services.run.estimate import mesh_memory_bytes
 

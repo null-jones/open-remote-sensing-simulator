@@ -28,6 +28,7 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
+from orss.render import embree_c
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector, plan_storage
@@ -273,9 +274,12 @@ def estimate_render(
         [i.mesh for i in scene.instances],
         np.array([i.matrix[:, :3] for i in scene.instances]).reshape(-1, 3, 3),
     )
-    flat = plan.flat_triangles + (0 if terrain is None else terrain.triangle_count)
+    flat, shared, placements = plan.flat_triangles, plan.shared_triangles, plan.placements
+    if placements and embree_c.problem() is not None:  # every copy will be written out
+        flat, shared, placements = plan.placed_triangles, 0, 0
+    flat += 0 if terrain is None else terrain.triangle_count
     peak = _PROCESS_BYTES + flat * _TRIANGLE_BYTES + in_flight * each
-    peak += plan.shared_triangles * _SHARED_TRIANGLE_BYTES + plan.placements * _PLACEMENT_BYTES
+    peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))

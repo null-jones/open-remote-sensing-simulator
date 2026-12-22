@@ -289,7 +289,11 @@ the machine or its load:
    before (about 1 GB at the limit).
 2. Otherwise a mesh is *shared* if it has two or more placements with an inverse and sharing it
    saves at least 100 000 triangles. Its other placements, the placements of other meshes, and
-   placements that squash a mesh flat are flattened into one mesh.
+   placements that squash a mesh flat are flattened into one mesh. "With an inverse" means: no
+   axis shorter than 1e-6, and the three axes, each scaled to length 1, spanning a volume of at
+   least 0.1. Rotation and scaling, however uneven, give 1; only shear (from the Python API, a
+   scene document cannot) lowers it, and below the limit the carried ray loses digits (at 0.01
+   a sheared sphere already had missed hits against float64).
 3. What is stored (flattened triangles, plus each shared mesh once, plus one per placement of
    a shared mesh) is at most 20 million.
 
@@ -319,8 +323,11 @@ face at a hit.
 **How it is called.** `embreex` does not wrap instances, so `orss.render.embree_c` calls the
 Embree library it bundles through `ctypes`, after checking the version (4.4) and tracing known
 rays through a self-test; where that fails every copy is written out and the run says so. Rays
-go in packets of 16 (`rtcIntersect16`), packed by NumPy; a ray's result does not depend on the
-other rays of its packet.
+go in packets of 16 (`rtcIntersect16`), packed by NumPy. Guaranteed: the same bytes on one
+machine for any number of threads and any order of tiles, and a ray's result does not depend on
+the other rays of its packet. The second needs Embree to trace each lane alone: its 16-wide
+AVX-512 kernels choose a ray's code path by how many of its neighbours are still active, so on
+x86 the device is made with `max_isa=avx2`. Last bits may differ between machines.
 
 **Trap (Embree 4.4 and earlier; seen with 4.4 on macOS arm64).** Without a 16-wide kernel (any
 arm64 build, x86 without AVX-512), `rtcOccluded16` reads and writes back 576 bytes behind its `RTCRay16`:

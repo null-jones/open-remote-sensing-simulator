@@ -234,9 +234,15 @@ def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
 
 
 def estimate_run(
-    bundle: RunBundle, *, preview: bool = False, settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    settings: PreviewSettings | None = None,
+    scene_dir: Path | None = None,
 ) -> RunEstimate:
-    """The needs of a loaded run."""
+    """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
+    memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
+    a run gives it, so that such a scene is refused before the meshes are loaded."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
@@ -296,6 +302,8 @@ def estimate_run(
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
+    if scene_dir is not None:
+        memory += mesh_memory_bytes(bundle, scene_dir)
     return RunEstimate(
         camera.rows,
         camera.columns,

@@ -28,6 +28,7 @@ import contextlib
 import ctypes
 import importlib.util
 import itertools
+import platform
 import threading
 from collections import deque
 from collections.abc import Iterator
@@ -51,6 +52,7 @@ _TESTED = ((4, 4),)
 
 # values of embree4/rtcore*.h
 _VERSION_PROPERTY = 0
+_NATIVE_RAY16_PROPERTY = 34
 _TRIANGLE, _INSTANCE = 0, 121
 _INDEX_BUFFER, _VERTEX_BUFFER = 0, 1
 _UINT3, _FLOAT3, _FLOAT3X4_COLUMN_MAJOR = 0x5003, 0x9003, 0x9234
@@ -124,7 +126,8 @@ _PRIMITIVE, _GEOMETRY, _INSTANCE_ID = (
 #: words between packets: the structure and 64 spare bytes, so that a library with a larger
 #: hit (more levels of instancing) writes into the spare, which the self-test sees. Packets for
 #: ``rtcOccluded16`` have the room of a ray *and* a hit too: where Embree has no 16-wide kernel
-#: (arm64), its ray-by-ray fallback reads the hit fields behind the ray and writes them back.
+#: (all here, see :func:`_open`), its ray-by-ray fallback reads the hit fields behind the ray
+#: and writes them back.
 #: In a packet of rays only, that rewrote 512 bytes of whatever followed the last packet, which
 #: undoes another thread's write to those bytes made in between (Embree issue 648, fixed 4.5.0).
 _SPARE = 16
@@ -182,7 +185,11 @@ def _open() -> None:
     for name, (result, arguments) in _SIGNATURES.items():
         function = getattr(library, name)
         function.restype, function.argtypes = result, arguments
-    device = library.rtcNewDevice(None)
+    # Embree's 16-wide kernels (AVX-512) leave packet traversal for single rays according to
+    # how many lanes are still active, so that a ray's last bits depend on its neighbours.
+    # Without them every lane is traced alone, as on arm64 and on x86 with AVX2.
+    x86 = platform.machine().lower() in ("x86_64", "amd64")
+    device = library.rtcNewDevice(b"max_isa=avx2" if x86 else None)
     if not device:
         raise RenderError(f"Embree could not start (error {library.rtcGetDeviceError(None)})")
     number = int(library.rtcGetDeviceProperty(device, _VERSION_PROPERTY))
@@ -193,6 +200,8 @@ def _open() -> None:
             f"the bundled Embree is {version[0]}.{version[1]}; instancing was tested with "
             f"{tested}: install the embreex version in uv.lock"
         )
+    if library.rtcGetDeviceProperty(device, _NATIVE_RAY16_PROPERTY):
+        raise RenderError("Embree would trace packets of 16 together, not ray by ray")
     _library, _device = library, device
 
 

@@ -60,9 +60,12 @@ rays trace copies of small meshes faster when they are written out."""
 
 #: fewest placements of a mesh for it to be instanced
 MIN_COPIES = 2
-#: a placement with a column shorter than this, or axes this close to lying in a plane, has no
-#: usable inverse, so the copy is written out
+#: a placement with a column shorter than this has no usable inverse, so it is written out
 _SINGULAR = 1e-6
+#: a placement is written out if its axes, each scaled to length 1, span less volume than this:
+#: it is sheared, and the ray carried into its mesh's frame loses digits (against float64, a
+#: sphere at 0.01 had missed and wrong hits and at 0.1 none). Rotation and scaling give 1.
+_MIN_AXIS_VOLUME = 0.1
 
 
 @dataclass(frozen=True, eq=False)
@@ -96,8 +99,8 @@ def plan_storage(
     ``linear`` the ``(n, 3, 3)`` part of each placement. A scene of at most
     :data:`FLAT_TRIANGLES` with its copies written out is flattened whole. In a larger one a
     mesh is instanced if it has two or more usable placements and sharing it saves
-    :data:`MIN_SAVED_TRIANGLES`; a placement that squashes a mesh flat (no inverse) is written
-    out.
+    :data:`MIN_SAVED_TRIANGLES`; a placement that squashes a mesh flat (no inverse) or shears
+    it strongly is written out.
     """
     of = np.asarray(mesh_of, np.int64)
     counts = np.asarray(face_counts, np.int64)
@@ -107,7 +110,8 @@ def plan_storage(
         a = np.asarray(linear, np.float64).reshape(-1, 3, 3)
         length = np.linalg.norm(a, axis=1)
         volume = np.abs(np.linalg.det(a))
-        usable = (length.min(axis=1) > _SINGULAR) & (volume > _SINGULAR * length.prod(axis=1))
+        square_enough = volume >= _MIN_AXIS_VOLUME * length.prod(axis=1)
+        usable = (length.min(axis=1) > _SINGULAR) & square_enough
         copies = np.bincount(of[usable], minlength=counts.size)
         shared = (copies >= MIN_COPIES) & ((copies - 1) * counts >= MIN_SAVED_TRIANGLES)
         instanced = usable & shared[of]
