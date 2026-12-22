@@ -1,0 +1,135 @@
+# Large pictures without a scratch file for the whole image (WP-1.17): plan
+
+Status: proposal, 2026-12-22, against main 3e5207f. No production code yet.
+
+## 1. Today
+
+`_render` (`services/run/pipeline.py:612-660`) writes memory-mapped `.npy` files that all grow
+with the pixels: `transfer.npy` (float32, rows x cols x 10 x transfer nodes), `surface.npy`
+(nodes), `noise_transfer.npy` (4 groups x 10 x 2 wavelengths) and the truth layers. `_assemble`
+(`:719-780`) reads them back in full-width strips into band cubes (also scratch), `_write` copies
+the cubes into Zarr, and only then is scratch removed (`:352`).
+
+Measured (scratch directory listed just before removal; car park, all truth layers and noise),
+equal to `RunEstimate.scratch_bytes` to the byte: 5 bands, 95 nodes, 320 x 240: **4628 B/pixel**
+(transfer 3800); 421 bands, 425 nodes, 64 x 64: **24140 B/pixel** (transfer 17000, surface 1700,
+each of three band cubes 1684). Scaled:
+
+| Case | Pixels | Scratch | of it transfer |
+|---|---|---|---|
+| Car park demo as shipped, 1280 x 960, 5 bands | 1.2 M | 5.7 GB | 4.7 GB |
+| Airborne spectrometer as shipped, 640 x 640, 421 bands | 0.41 M | 9.9 GB | 7.0 GB |
+| 2 x 2 km at 0.3 m, 5 bands | 44 M | 206 GB | 169 GB |
+| 2 x 2 km at 0.3 m, 421 bands | 44 M | 1073 GB | 756 GB |
+
+**Streaming removes the scratch, not the product.** The 421-band radiance layer at 44 M pixels
+is 75 GB raw, above `ReadLimits.max_layer_bytes` = 32 GiB (`io/limits.py:60`). The limit is
+checked only in `write_zarr` (`io/zarr_io.py:467`), so today such a run renders for hours and
+is then refused. With all layers that product is about 140 GB compressed.
+
+## 2. What assembly needs from the whole image
+
+Only the mean transfer `<K>` per channel and node (10 spectra, exact fixed-point sums over
+valid pixels), used in the adjacency terms and the coupled sky `dL_sky`. The other accumulations
+(glint clip statistics, saturation counts, terrain edge shares) are only reported. A run with
+`surroundings` in its document needs **nothing** from the image (`_environment`, `:688`), and
+can be assembled tile by tile today, with no approximation. The detector does not need
+full-width strips: `simulate_dn_block` takes `column_start`, a multiple of 256.
+
+## 3. Proposal: a frozen first pass
+
+For image-mean runs, render the frame first at reduced size (`renderer.variant`, all transfer
+nodes, own seed tag `SeedSequence([seed, TAG])`), take its `<K>` as the environment, freeze it,
+then trace, assemble, write and drop each tile. The first pass covers the frame only, as
+today's mean does (a margin would change the physics; separate decision). Budget:
+`min(4 M, max(0.2 M, 2 % of the run's camera samples))` samples at no more than 16 per pixel.
+
+**Bound.** The environment enters radiance through non-negative terms linear in `<K>`, and
+through `dL_sky = s <L_surf> / (1 - s <K_iso>)`. If every channel of `<K>` is within a
+relative `e`, then to first order `|dL/L| <= e g A/L`, with `A/L` the adjacency share of the
+pixel's radiance and `g = 1/(1 - s <K_iso>)`.
+
+**Measured** (421 bands 400-2500 nm with gas tables, 192 x 144, ground about 110 x 146 m;
+reference: today's assembly at 64 samples; four independent first passes each; largest
+`|dL/L|` over about 1700 pixels and all bands with radiance above 1 % of the median):
+
+| First pass (samples) | dark ground | bright (snow-like) ground |
+|---|---|---|
+| 64 px x 4 (12 k) | 3.2e-3 | 2.5e-3 |
+| 64 px x 16 (49 k) | 5.9e-4 | 7.7e-4 |
+| 192 px x 4 (111 k) | 5.4e-4 | 4.7e-4 |
+| 128 px x 16 (197 k) | 1.5e-4 | 2.8e-4 |
+
+`A/L` reached 0.41 (in water-vapour bands), `g` 1.02 (dark) and 1.11 (bright). The bound holds
+with a margin of 3 to 10. At the 4 M budget, 1/sqrt(N) scaling gives about 6e-5 (not
+measured). The pixel noise of a run is around 1e-2.
+
+**The common offset is reported, exactly.** The full-size tiles still feed an
+`EnvironmentAccumulator`, so at the end the true `<K>` is known. Assemble two probe pixels
+(`K = 0`, and `K_iso = 1`) under both environments: the difference per band bounds what every
+pixel with `K_iso <= 1` got wrong. Summary and provenance state it, per band and as a fraction
+of the band's mean radiance; above 1e-3 it becomes a warning. This is a measurement of the
+error, not an estimate of the noise, and needs no replicates.
+
+**Which runs.** Stream when today's scratch would exceed 8 GB (computed from the documents,
+never from the machine) or `surroundings` is given. All other runs keep today's code: same
+bytes, same time. Above the threshold the first pass adds at most about 2 % of samples.
+
+**Risks, not measured.** (a) Glint branch: the clip of `K_dir` at 1/pi acts per pixel, so
+larger first-pass pixels clip less; the report will show it; if large, make the first pass
+full-size pixels at 4 samples (about 6 % extra). (b) NaN pixels (sky, terrain edge) are
+excluded per pixel, the same kind of bias. (c) My scenes were small and uniform next to a
+town.
+
+## 4. Alternatives
+
+- **Render twice** (mean only, then again with output): no approximation, no disk, about twice
+  the render time (1.6 h more for 44 M pixels at 64 samples). The fallback if (a) or (b) bite.
+- **Correct the written products at the end** (radiance is linear before noise): the constant
+  part is removable, but the `K_iso` part is per pixel and on bright ground it is most of the
+  error (5.6e-4 of 7.7e-4). It rewrites the whole product, and DN would have to be redone from
+  photon radiance. Not worth it at 1e-4.
+- **Running mean, tile by tile**: depends on tile order and is badly wrong for a town with a
+  park on one side. Rejected.
+- **Keep histories or band-space transfer**: still grows with pixels. Transfer in bands is 40
+  bytes per pixel and band, no gain for a spectrometer (nodes about equal to bands).
+
+## 5. Everything else
+
+- **Live picture**: reuses the first pass's `<K>` (its own coarse mean today), so it matches
+  the final colours. The pictures still do not feed the products.
+- **Cancel**: checks as today, in both passes. The store grows inside staging, which is removed.
+  Disk fills during the run, so `check_resources` checks the product size at the start.
+- **Truth layers**: written from the tile. Surface reflectance is band-averaged and the noise
+  layer computed per tile, so `surface.npy` and `noise_transfer.npy` go away.
+- **Sensor blur** (wp/1.7d): `apply_blur` is a local convolution, so hold the last tile row
+  plus the margin of *sharp* band radiance and photons in memory, emit pixels whose
+  neighbourhood is complete, starting on multiples of the band's block. Margin tiles are not in
+  `<K>`, as on that branch.
+- **View layers** (wp/1.14c): need only a strip's heights; compute when a tile row completes.
+- **DN**: output blocks start on 256 columns (times the blur block). Band values wait for their
+  block: at most one tile row, 1.4 GB at 44 M pixels and 421 bands.
+- **Determinism**: first-pass sums are exact, tiles are seeded by position, blocks and chunks
+  are fixed by the run. Same bytes for any worker count and tile order. A random tile order
+  (the test hook) holds more in memory.
+- **Small runs**: untouched.
+
+**Whole-image reads that remain**: quicklook, three bands as float64 plus two copies
+(`pipeline.py:919-921`, `colour.py:53`; about 3 GB at 44 M pixels); noise summary
+(`pipeline.py:814`, `accuracy.py:257`); saturation count on the glint branch (row by row,
+fine); `products._relative_noise` (`services/products.py:568`) and `_label_plane` (`:704`);
+`factory/chip.py:85` loads every layer (chips are small). Chunked or bounded already:
+`write_zarr` (16 MiB blocks, chunk by chunk), ENVI export, `render_quicklook`,
+`region_spectrum`, the live canvas. Also check: `job_picture`'s 100 MiB cap on the PNG.
+
+## 6. Steps, each landing alone (after glint, terrain, blur and view layers)
+
+| Step | Acceptance a test can check |
+|---|---|
+| 1. Refuse an unreadable product at planning (and decide about the 32 GiB limit) | The 44 M x 421 run is refused before the atmosphere is computed, naming the limit |
+| 2. Incremental Zarr writer in `orss.io` | Same file bytes as `write_zarr` for any block order; reader accepts; memory bounded by open chunks; nothing at the target if aborted |
+| 3. Quicklook and noise summary by rows | Same PNG and summary; added peak memory does not grow with rows |
+| 4. Tile-wise assembly for runs with `surroundings` | Radiance within 1e-6 relative of the old path, DN equal where radiance is; same bytes for 1 and 2 workers and reversed order; no scratch file grows with pixels |
+| 5. Frozen first pass and its report | `abs(dL/L) < 1e-3` against the old path on the dark and bright scenes; reported bound >= observed; runs under the threshold give identical bytes and are within 3 % in time |
+| 6. Blur halo, view layers, glint, live picture | Each layer equal to the old path within 1e-6 relative (noise from the same seeds) |
+| 7. 4000 x 4000 acceptance (by hand, `slow`) | Peak disk <= final product + 1 GB; peak memory <= the estimate and <= 6 GB (5 bands); 1 sample per pixel is enough |
