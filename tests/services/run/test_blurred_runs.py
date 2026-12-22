@@ -1,0 +1,171 @@
+"""WP-1.7d: blur and coarser bands through whole runs.
+
+Oracles: the block structure of a coarse band; a uniform scene (which no blur changes); the
+unblurred run of the same scene, whose pixel grid the traced margin must not move; and the same
+run in other strips and tile orders.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from orss.io import read_zarr
+from orss.services.run import pipeline, run_file, run_simulation
+from orss.services.run.api import load_run_bundle
+
+from .conftest import RunWriter, files_of, plate_scene, sensor_document
+
+OUTPUTS = ["radiance", "toa_reflectance", "surface_reflectance", "dn", "class_mask"]
+#: 25 x 25 pixels: not a multiple of the 2 pixel blocks
+PIXELS = 25
+
+
+def _scene() -> dict[str, Any]:
+    scene = plate_scene(0.1)
+    scene["materials"]["white"] = {"reflectance": 0.8}
+    scene["objects"] = {
+        "slab": {
+            "geometry": {"type": "box", "size_m": [1.4, 1.4, 0.05]},
+            "material": "white",
+            "semantic_class": "building",
+            "instance_id": 1,
+        }
+    }
+    return scene
+
+
+def _sensor(blur: dict[str, Any] | None, native: float | None = None) -> dict[str, Any]:
+    sensor = sensor_document(pixels=PIXELS, gsd_m=0.25)
+    if blur is not None:
+        sensor["optics"]["blur"] = blur
+    if native is not None:
+        sensor["bands"]["items"][2]["native_gsd_m"] = native
+    return sensor
+
+
+def _run(
+    write_run: RunWriter,
+    tmp_path: Path,
+    name: str,
+    sensor: dict[str, Any],
+    scene: dict[str, Any] | None = None,
+    **options: Any,
+) -> Path:
+    path = write_run(
+        scene or _scene(),
+        sensor,
+        name=f"case-{name}",
+        samples_per_pixel=8,
+        outputs=OUTPUTS,
+    )
+    out = tmp_path / name
+    if options:
+        run_simulation(load_run_bundle(path), path.parent, out, **options)
+    else:
+        run_file(path, out)
+    return out
+
+
+def _read(out: Path, name: str) -> Any:
+    return np.asarray(read_zarr(out / "product.zarr")[name].read_block(slice(None), slice(None)))
+
+
+def _summary(out: Path) -> dict[str, Any]:
+    return dict(json.loads((out / "summary.json").read_text()))
+
+
+BLUR = {"type": "parts", "gaussian_px": 0.8}
+
+
+def test_a_blurred_coarse_run(write_run: RunWriter, tmp_path: Path) -> None:
+    sharp = _run(write_run, tmp_path, "sharp", _sensor(None))
+    soft = _run(write_run, tmp_path, "soft", _sensor(BLUR, native=0.5))
+    for name in [*OUTPUTS, "radiance_noise_560nm"]:
+        assert _read(soft, name).shape[:2] == (PIXELS, PIXELS), name
+
+    before = np.asarray(_read(sharp, "radiance"), np.float64)
+    after = np.asarray(_read(soft, "radiance"), np.float64)
+    # the step at the slab's side is spread: the largest step between neighbours falls
+    for band in (0, 1):
+        assert (
+            np.abs(np.diff(after[12, :, band])).max()
+            < 0.7 * np.abs(np.diff(before[12, :, band])).max()
+        )
+    # nothing moved: each edge of the slab stays where it was (half way up the step)
+    for axis in (0, 1):
+        profiles = [np.moveaxis(image, axis, 1)[12, :, 0] for image in (before, after)]
+        middle = [
+            np.average(np.arange(PIXELS - 1) + 1, weights=np.abs(np.diff(p))) for p in profiles
+        ]
+        assert middle[1] == pytest.approx(middle[0], abs=0.15)
+    # truth is geometric: the same classes but for the random camera samples of edge pixels
+    assert (_read(soft, "class_mask") == _read(sharp, "class_mask")).mean() > 0.97
+
+    # the coarse band: whole blocks from the top left, radiance, DN and flags alike
+    for name in ("radiance", "toa_reflectance", "dn", "saturated"):
+        band = _read(soft, name)[:, :, 2]
+        blocks = np.repeat(np.repeat(band[::2, ::2], 2, 0), 2, 1)[:PIXELS, :PIXELS]
+        np.testing.assert_array_equal(band, blocks, err_msg=name)
+    fine = _read(soft, "surface_reflectance")[:, :, 2]
+    assert not np.array_equal(fine[:, 1:-1:2], fine[:, 2::2])  # labels keep the image grid
+
+    product = read_zarr(soft / "product.zarr")
+    assert product["radiance"].bands.native_gsd_m == (0.25, 0.25, 0.5)  # type: ignore[union-attr]
+    assert "blur" in product["radiance"].description
+    record = product.provenance.extra["blur"]
+    assert list(record["block_px"]) == [1, 1, 2]
+    assert record["margin_px"] >= record["kernel_half_width_px"] + 1
+    # MTF at the band's own Nyquist: exp(-2 (pi sigma f)^2) |sinc(f B)|, sigma = 0.8 B pixels
+    for block, stated in zip([1, 1, 2], record["mtf_at_native_nyquist"], strict=True):
+        f = 0.5 / block
+        expected = np.exp(-2 * (np.pi * 0.8 * block * f) ** 2) * np.sinc(f * block)
+        assert stated == pytest.approx([expected, expected], rel=1e-9, abs=0)
+    assert not _summary(soft)["warnings"] or "optics.blur" not in str(_summary(soft)["warnings"])
+
+
+def test_a_uniform_scene_is_unchanged(write_run: RunWriter, tmp_path: Path) -> None:
+    """Without an atmosphere every pixel of a flat grey ground has the same radiance."""
+    sharp = _run(write_run, tmp_path, "sharp", _sensor(None), plate_scene(0.3))
+    soft = _run(write_run, tmp_path, "soft", _sensor(BLUR, native=0.5), plate_scene(0.3))
+    np.testing.assert_allclose(_read(soft, "radiance"), _read(sharp, "radiance"), rtol=1e-6)
+
+
+def test_the_products_do_not_depend_on_strips_or_tile_order(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """(The tile *size* is part of the renderer's random numbers, blurred or not.)"""
+
+    def backwards(windows: Sequence[Any]) -> list[Any]:
+        return list(reversed(windows))
+
+    sensor = _sensor(BLUR, native=0.5)
+    whole = _run(write_run, tmp_path, "whole", sensor)
+    monkeypatch.setattr(pipeline, "STRIP_BYTES", 1)  # one row at a time
+    pieces = _run(write_run, tmp_path, "pieces", sensor, tile_order=backwards)
+    for name in [*OUTPUTS, "saturated", "radiance_noise_560nm", "radiance_noise_840nm"]:
+        np.testing.assert_array_equal(_read(pieces, name), _read(whole, name), err_msg=name)
+
+
+def test_without_a_statement_the_product_is_as_before_and_the_run_says_so(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """A blur of nothing states what a silent document does not: the same arrays, and only the
+    silent one warns, in the summary and not in the product."""
+    silent = _run(write_run, tmp_path, "silent", _sensor(None))
+    stated = _run(write_run, tmp_path, "stated", _sensor({"type": "parts"}))
+    for name in OUTPUTS:
+        np.testing.assert_array_equal(_read(silent, name), _read(stated, name), err_msg=name)
+    said = [w for w in _summary(silent)["warnings"] if "optics.blur" in w]
+    assert len(said) == 1
+    assert any(n.startswith("Sharpness:") for n in _summary(silent)["key_warnings"])
+    product = read_zarr(silent / "product.zarr")
+    assert "blur" not in product.provenance.extra
+    assert "optics.blur" not in json.dumps(product.provenance.to_dict())
+    assert product["radiance"].bands.native_gsd_m is None  # type: ignore[union-attr]
+    assert files_of(silent / "product.zarr").keys() == files_of(stated / "product.zarr").keys()

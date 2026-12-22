@@ -205,7 +205,8 @@ def estimate_run(
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
     frame_pixels = camera.rows * camera.columns
-    traced = traced_camera(camera, run_blur(bundle, camera).margin(camera.rows, camera.columns))
+    blur = run_blur(bundle, camera)
+    traced = traced_camera(camera, blur.margin(camera.rows, camera.columns))
     pixels = traced.rows * traced.columns
     samples, step = run.samples_per_pixel, run.transfer_step_nm
     if preview:
@@ -242,6 +243,9 @@ def estimate_run(
         # four estimates of every channel, the shadow map and the layer itself
         scratch += noisy * 4 * (4 * (1 + bases) + 1) + 4
         output += noisy * 4
+    if not blur.is_identity:
+        # the sharp band images, and the blurred light and noise estimates
+        scratch += 8 * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
