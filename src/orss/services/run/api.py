@@ -37,6 +37,7 @@ def run_simulation(
     output_dir: str | os.PathLike[str],
     *,
     pack: MaterialPack | None = None,
+    leaves: MaterialPack | str | os.PathLike[str] | None = None,
     preview: bool = False,
     overwrite: bool = False,
     into_existing: bool = False,
@@ -55,7 +56,7 @@ def run_simulation(
         SpecValidationError: the run asks for something that cannot be done.
         RunOutputError: the output directory cannot be used.
     """
-    plan = plan_run(bundle, base_dir, pack=pack, preview=preview, backend=backend)
+    plan = plan_run(bundle, base_dir, pack=pack, leaves=leaves, preview=preview, backend=backend)
     return execute_run(
         plan,
         output_dir,
@@ -72,6 +73,7 @@ def run_file(
     output_dir: str | os.PathLike[str] | None = None,
     *,
     materials: MaterialPack | str | os.PathLike[str] | None = None,
+    leaves: MaterialPack | str | os.PathLike[str] | None = None,
     preview: bool = False,
     overwrite: bool = False,
     into_existing: bool = False,
@@ -101,6 +103,7 @@ def run_file(
         Path(run_path).parent,
         output_dir,
         pack=pack,
+        leaves=leaves,
         preview=preview,
         overwrite=overwrite,
         into_existing=into_existing,

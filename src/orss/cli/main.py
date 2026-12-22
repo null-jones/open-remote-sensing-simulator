@@ -192,6 +192,14 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
                 "$ORSS_OPENSPECLIB_DIR.",
             ),
         ] = None,
+        leaf_pack: Annotated[
+            Path | None,
+            typer.Option(
+                "--leaf-pack",
+                help="Leaf transmittance pack; default $ORSS_LEAF_PACK, or built from "
+                "$ORSS_OPENSPECLIB_DIR.",
+            ),
+        ] = None,
         quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress lines.")] = False,
     ) -> None:
         """Simulate a run: a spectral image (Zarr), a true-colour picture and labels.
@@ -218,6 +226,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
                     run_file_path,
                     output,
                     materials=pack,
+                    leaves=leaf_pack,
                     preview=preview,
                     overwrite=overwrite,
                     progress=progress,

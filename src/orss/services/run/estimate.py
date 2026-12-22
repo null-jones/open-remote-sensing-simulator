@@ -87,6 +87,11 @@ def _duration(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h"
 
 
+def memory_beside_renderer(pixels: int) -> int:
+    """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
+    return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+
+
 def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | None = None) -> Camera:
     """The run's camera; a preview sees the same ground with fewer, larger pixels."""
     camera = Camera.of(bundle.sensor, bundle.acquisition)
@@ -159,9 +164,7 @@ def estimate_run(
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + assembly
     workers = min(os.cpu_count() or 1, 8)
-    memory = (
-        _PROCESS_BYTES + workers * _TILE_BYTES + 4 * STRIP_BYTES + pixels * 3 * 8 * 2  # the picture
-    )
+    memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     return RunEstimate(
         camera.rows,
         camera.columns,
