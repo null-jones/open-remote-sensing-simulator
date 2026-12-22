@@ -9,6 +9,8 @@ from typer.testing import CliRunner
 
 from orss.api import server as api_server
 from orss.cli.main import app as cli
+from orss.services.geometry.models import GeometryProblem
+from orss.services.geometry.report import _lines, _locate
 
 DOCUMENTS = "/projects/survey/documents"
 RUN = "/projects/survey/runs/s2"
@@ -205,3 +207,24 @@ def test_serve_says_how_to_build_the_studio(
     built = CliRunner().invoke(cli, arguments)
     assert "has not been built" not in built.output
     assert "Web Studio: http://127.0.0.1:8000/" in built.output
+
+
+def test_copies_and_groups_are_found_where_they_are_written() -> None:
+    scene = """objects:
+  body:
+    group: car
+  wheel:
+    group: car
+scatter:
+  trees: {}
+"""
+    problem = GeometryProblem(
+        code="x", message="y", count=4, objects=("wheel", "car", "trees-0002", "gone")
+    )
+    found = _locate(problem, _lines(scene)).objects
+    assert [(o.section, o.key, o.line) for o in found] == [
+        ("objects", "wheel", 4),
+        ("objects", "body", 2),
+        ("scatter", "trees", 7),
+        (None, None, None),
+    ]

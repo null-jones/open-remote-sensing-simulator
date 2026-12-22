@@ -82,33 +82,40 @@ class RunReport(_Model):
     key: str = Field(description="Changes when the plan picture may have changed.")
 
 
-def _lines(text: str) -> dict[tuple[str, str], int]:
-    """Line of every entry of ``objects`` and ``scatter`` in a scene document's text."""
-    found: dict[tuple[str, str], int] = {}
+_Place = tuple[str, str, int]  # section, entry id, line
+
+
+def _lines(text: str) -> dict[tuple[str, str], _Place]:
+    """Where every entry of ``objects`` and ``scatter`` is written in a scene document's
+    text, by ``(section, id)``; a ``("group", id)`` is at its first member."""
+    found: dict[tuple[str, str], _Place] = {}
     root = yaml.compose(text, Loader=yaml.SafeLoader)
     if not isinstance(root, yaml.MappingNode):
         return found
     for section, body in root.value:
         if section.value in ("objects", "scatter") and isinstance(body, yaml.MappingNode):
-            for key, _ in body.value:
-                found[(section.value, str(key.value))] = key.start_mark.line + 1
+            for key, entry in body.value:
+                place = (str(section.value), str(key.value), key.start_mark.line + 1)
+                found[(place[0], place[1])] = place
+                if isinstance(entry, yaml.MappingNode):
+                    for field, value in entry.value:
+                        if field.value == "group":
+                            found.setdefault(("group", str(value.value)), place)
     return found
 
 
-def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], int]) -> LocatedProblem:
+def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> LocatedProblem:
     sources = []
     for name in problem.objects:
-        # A scatter copy is called "<entry>-0001".
-        places = (("objects", name), ("scatter", name), ("scatter", name.rpartition("-")[0]))
-        place = next((p for p in places if p in lines), None)
-        sources.append(
-            ObjectSource(
-                id=name,
-                section=None if place is None else place[0],
-                key=None if place is None else place[1],
-                line=None if place is None else lines[place],
-            )
+        # A scatter copy is called "<entry>-0001"; a problem may name a group.
+        places = (
+            ("objects", name),
+            ("scatter", name),
+            ("group", name),
+            ("scatter", name.rpartition("-")[0]),
         )
+        section, key, line = next((lines[p] for p in places if p in lines), (None, None, None))
+        sources.append(ObjectSource(id=name, section=section, key=key, line=line))
     return LocatedProblem(
         code=problem.code, message=problem.message, count=problem.count, objects=tuple(sources)
     )
@@ -139,7 +146,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         raise RevisionConflictError("the documents of the run kept changing; try again")
 
     inputs = []
-    lines: dict[tuple[str, str], int] = {}
+    lines: dict[tuple[str, str], _Place] = {}
     for pin in (snapshot.scene, snapshot.sensor, snapshot.atmosphere):
         name = None
         if pin.revision is not None:
