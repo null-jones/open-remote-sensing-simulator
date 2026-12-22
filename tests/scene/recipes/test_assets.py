@@ -74,7 +74,7 @@ def test_an_asset_used_a_little_below_its_pixel_is_recorded(library: AssetLibrar
 
 
 def test_no_model_is_much_more_than_a_fifth(library: AssetLibrary) -> None:
-    document = car_park(library, bays=300, occupancy=1.0, seed=5)
+    document = car_park(library, bays=300, occupancy=1.0, seed=5, standard="us")
     ids = [c["geometry"]["path"].split("/")[2] for c in meshes(document, "vehicle")]
     # five models fit, so each is expected at most 0.2; 4 standard errors above, n = 300
     assert max(ids.count(i) for i in set(ids)) / len(ids) < 0.2 + 4 * (0.2 * 0.8 / 300) ** 0.5

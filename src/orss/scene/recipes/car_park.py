@@ -814,6 +814,8 @@ _MIX = {
 """Shares of kinds of vehicle in a European and a North American car park, chosen."""
 _OVERHANG_M = 0.7
 """How far a long vehicle may stick out of its bay into the aisle (chosen)."""
+_CLEARANCE_M = 0.02
+"""Least width of the bay a footprint leaves free, so that neighbours never touch."""
 
 
 def _models(library: AssetLibrary | None, std: _Standard, pixel_m: float) -> dict[str, list[Asset]]:
@@ -827,7 +829,7 @@ def _models(library: AssetLibrary | None, std: _Standard, pixel_m: float) -> dic
             for a in (library.get(i, pixel_m) for i in ids)
             if a is not None
             and a.length_m <= std.bay_depth_m + _OVERHANG_M
-            and a.width_m <= std.bay_width_m + 0.1
+            and a.width_m <= std.bay_width_m - _CLEARANCE_M
         ]
         if fitting:
             out[kind] = fitting
@@ -925,7 +927,10 @@ def _cars(
             length, width, height = asset.length_m, asset.width_m, asset.height_m
         towards_back = 90.0 if bay.y_back > bay.y_open else 270.0
         heading = (towards_back if at_back[index] else towards_back + 180.0) % 360.0
-        heading = round(heading + float(yaw[index]), 2)
+        # a long, wide vehicle cannot stand as far out of line without crossing its bay
+        spare = max(0.0, bay.x1 - bay.x0 - _CLEARANCE_M - width)
+        limit = max(0.0, math.degrees(math.asin(min(1.0, spare / length))) - 0.005)
+        heading = round(heading + float(np.clip(yaw[index], -limit, limit)), 2)
         turn = math.radians(heading)
         cos, sin = abs(math.cos(turn)), abs(math.sin(turn))
         reach_x = (length * cos + width * sin) / 2

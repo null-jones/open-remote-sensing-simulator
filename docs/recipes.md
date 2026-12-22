@@ -44,7 +44,9 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 * `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail (L1 up to
   0.15 m, else L0). An asset is used down to 0.75 of its `finest_pixel_m`, which is a judgement
   and no cliff; the description names those used below it. Finer than that it is left out.
-* Vehicles that do not fit a bay (with 0.7 m of overhang into the aisle) are not parked. Kinds
+* Every footprint stays within its bay's width; long vehicles may stick up to 0.7 m into the
+  aisle. Models that cannot are not parked (on the 2.4 m `uk` bay that leaves out the widest
+  vans, whose width includes the mirrors). Kinds
   are mixed differently for `uk` and `us`; the shares are chosen, and no model is expected to be
   more than a fifth of the cars when five or more qualify. Paint colours follow the Axalta
   Global Automotive Color Popularity Report 2025 (see `car_park._PAINTS`).
