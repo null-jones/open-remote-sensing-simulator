@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -193,13 +193,19 @@ def materials_problem() -> str | None:
 
 def open_materials(
     source: MaterialPack | str | os.PathLike[str] | None,
+    *,
+    progress: Callable[[float | None], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+    wait: bool = True,
 ) -> MaterialPack | None:
     """The pack a run takes spectra from.
 
     ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
     names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
     (under a minute; the built pack is
-    cached, see :mod:`orss.services.pack_cache`), or there is none.
+    cached, see :mod:`orss.services.pack_cache`), or there is none. ``progress``,
+    ``check_cancelled`` and ``wait`` are those of
+    :func:`~orss.services.pack_cache.cached_pack`, used only where a pack is built.
 
     Raises:
         MaterialError: the file or folder cannot be read.
@@ -213,7 +219,7 @@ def open_materials(
     from orss.services.pack_cache import cached_starter_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return cached_starter_pack()
+        return cached_starter_pack(progress=progress, check_cancelled=check_cancelled, wait=wait)
     return None
 
 

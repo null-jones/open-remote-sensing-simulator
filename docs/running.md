@@ -33,6 +33,8 @@ under a second. An entry is named by the release files' contents, the code and p
 library versions, so a changed one of these builds anew; a damaged entry is built again.
 `ORSS_PACK_CACHE` names another directory or `off` (`ORSS_TABLE_CACHE=off` turns it off too), and
 `ORSS_PACK_CACHE_MB` bounds its size (default 200).
+One process builds it at a time (server, simulation or command line); the others wait and then
+read what it saved.
 
 | Option | Meaning |
 |---|---|
