@@ -952,3 +952,99 @@ test('buildings from outlines are solid, with courts, wall and roof colours, and
   await expect(selected).toContainText('cm per texel');
   await shot(page, '3d-town-top-picked-dark');
 });
+
+// WP-2.3g: lawns and pavements lie on the ground, or a centimetre or two above it.
+const flat = (name: string, size: Vec, north: number, up: number, material: string, id: number) =>
+  `  ${name}:
+    geometry: {type: plane, size_m: [${size[0]}, ${size[1]}]}
+    transform: {translation_m: [${size[2]}, ${north}, ${up}]}
+    material: ${material}
+    semantic_class: ${name}
+    instance_id: ${id}
+`;
+
+const LAWNS = `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}
+ground: {material: grey}
+objects:
+${flat('lawn_north', [300, 34, 0], 56, 0.02, 'green', 1)}${flat('lawn_south', [300, 34, 0], -57, 0.02, 'green', 2)}${flat('walk', [300, 3, 0], 37.5, 0.03, 'blue', 3)}${flat('level', [80, 20, 0], 0, 0, 'red', 4)}materials:
+  grey: {reflectance: 0.5}
+  red: {${colour('red')}}
+  blue: {${colour('blue')}}
+  green: {${colour('green')}}
+`;
+
+/** How many of a grid of points on a flat rectangle do not show its colour, of how many. */
+async function wrong(
+  page: Page,
+  [east, north]: [number, number],
+  [width, depth]: [number, number],
+  up: number,
+  expected: string,
+) {
+  await page.waitForTimeout(150); // a frame after the last change
+  const found = await canvas(page).evaluate(
+    (element, [e, n, w, d, u]) => {
+      const source = element as HTMLCanvasElement & {
+        orssStage: { project(p: Vec): [number, number] };
+      };
+      const copy = document.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      const context = copy.getContext('2d')!;
+      context.drawImage(source, 0, 0);
+      const scale = source.width / source.clientWidth;
+      const seen: Vec[] = [];
+      // Away from the edges, where a pixel is partly something else.
+      for (let i = 0; i <= 40; i += 1)
+        for (let j = 0; j <= 10; j += 1) {
+          const [x, y] = source.orssStage.project([
+            e! + w! * 0.9 * (i / 40 - 0.5),
+            n! + d! * 0.6 * (j / 10 - 0.5),
+            u!,
+          ]);
+          if (x < 0 || y < 0 || x >= source.clientWidth || y >= source.clientHeight) continue;
+          seen.push([...context.getImageData(x * scale, y * scale, 1, 1).data].slice(0, 3) as Vec);
+        }
+      return seen;
+    },
+    [east, north, width, depth, up],
+  );
+  return { of: found.length, wrong: found.filter((p) => dominant(p) !== expected).length };
+}
+
+test('what lies on or just above the ground is drawn over it at every distance', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'lawns');
+  await put(request, 'lawns', 'scene', 'lawns', LAWNS);
+  await page.goto('/p/lawns/view3d/scene/lawns');
+  await drawn(page);
+  const zoom = (factor: number) =>
+    canvas(page).evaluate(
+      (e, f) => (e as unknown as { orssStage: { zoom(f: number): void } }).orssStage.zoom(f),
+      factor,
+    );
+  const look = async (name: string) => {
+    for (const [what, centre, size, up, colourName] of [
+      ['the south lawn', [0, -57], [120, 34], 0.02, 'green'],
+      ['the north lawn', [0, 56], [120, 34], 0.02, 'green'],
+      ['the pavement', [0, 37.5], [120, 3], 0.03, 'blue'],
+      ['the patch exactly on the ground', [0, 0], [80, 20], 0, 'red'],
+    ] as const) {
+      const got = await wrong(page, [...centre], [...size], up, colourName);
+      expect(got.of, `${what}, ${name}: points in the picture`).toBeGreaterThan(50);
+      expect(got.wrong, `${what}, ${name}: of ${got.of} points`).toBe(0);
+    }
+    await shot(page, `3d-lawns-${name}`);
+  };
+  await look('first');
+  await zoom(0.6);
+  await look('near');
+  await zoom(4);
+  await look('far');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await look('top');
+});

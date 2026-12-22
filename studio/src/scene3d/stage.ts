@@ -80,6 +80,25 @@ const STAND_IN = 0xff9a1f;
 const MAX_STAND_IN_OUTLINES = 500;
 /** How far the ground fades out past what is drawn, in its own longer sides. */
 const SKIRT = 2;
+/** How far behind, in units of the depth buffer, the ground is drawn: a few of its 24 bits. */
+const GROUND_BEHIND = 4e-7;
+
+/**
+ * Draw this behind whatever lies exactly on it: in the simulation an object on the ground wins
+ * over the ground. Only the drawing moves, by about a millimetre at 500 m and less nearer.
+ * (The renderer writes its own depth, so `polygonOffset` would have no effect.)
+ */
+function behind<M extends Material>(material: M): M {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <logdepthbuf_fragment>',
+      `#include <logdepthbuf_fragment>
+      gl_FragDepth += ${GROUND_BEHIND.toExponential()};`,
+    );
+  };
+  material.customProgramCacheKey = () => 'behind';
+  return material;
+}
 
 export class Stage {
   private renderer: WebGLRenderer;
@@ -118,6 +137,10 @@ export class Stage {
       antialias: true,
       alpha: true,
       preserveDrawingBuffer: true,
+      // Lawns and pavements lie a centimetre or two above the ground, and the fading ground
+      // around it reaches behind the camera, so no near plane keeps an ordinary depth buffer
+      // fine enough at every distance. A logarithmic one resolves under 1 mm at 1 km.
+      logarithmicDepthBuffer: true,
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
@@ -220,6 +243,7 @@ export class Stage {
     for (const copy of this.copies)
       if (copy.extras.ground) {
         copy.mesh.castShadow = false;
+        behind(copy.mesh.material as Material);
       }
     this.light();
     this.drawSurround();
@@ -453,13 +477,14 @@ export class Stage {
           colours.set(mesh, mesh.instanceColor);
           mesh.instanceColor = null;
         }
-        mesh.material = new MeshBasicMaterial({
+        const flat = new MeshBasicMaterial({
           side: DoubleSide,
           toneMapped: false,
           // Only the cut-outs of a mask may remove pixels, not the colours of a texture.
           map: own.alphaTest > 0 ? own.map : null,
           alphaTest: own.alphaTest,
         });
+        mesh.material = extras.ground ? behind(flat) : flat;
       }
       const id = extras.ground ? 0 : extras.instance_id;
       const colour = new Color().setRGB(
@@ -537,10 +562,11 @@ export class Stage {
       if (!done.has(mesh)) {
         done.add(mesh);
         if (mesh.material !== natural) (mesh.material as Material).dispose();
-        mesh.material = new MeshLambertMaterial({
+        const plain = new MeshLambertMaterial({
           side: DoubleSide,
           flatShading: natural.flatShading,
         });
+        mesh.material = extras.ground ? behind(plain) : plain;
       }
       const colour = new Color(colours.get(mode === 'class' ? extras.class : extras.material)!);
       if (mesh instanceof InstancedMesh) {
@@ -630,7 +656,6 @@ export class Stage {
     this.ortho.updateProjectionMatrix();
   }
 
-  /** Near and far planes that hold everything drawn, as tight as the depth buffer needs. */
   /** Outline these objects and bring them into the picture, keeping the direction of view. */
   frameObjects(ids: string[]) {
     if (!this.info || !ids.length) return;
@@ -667,6 +692,7 @@ export class Stage {
     this.render();
   }
 
+  /** Near and far planes that hold everything drawn. */
   private depthRange() {
     const info = this.info!;
     const camera = this.camera;
