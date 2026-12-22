@@ -79,7 +79,7 @@ within 5 mm (or a tenth of `gsd_m`) of the sphere, from 320 to 20480 triangles.
 
 `settings.memory_budget_bytes` (default: a quarter of the machine's memory, at most 2 GiB) limits
 the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile costs about
-`pixels * (14 kB + 12 B * (1 + sky bases) * wavelengths)` and is never split, so one tile can
+`pixels * (3 kB + 20 B * (1 + sky bases) * wavelengths)` on top of about 0.8 GiB for the process and is never split, so one tile can
 exceed a small budget. `estimate_render(...)` gives peak bytes and an order of magnitude for the
 time before tracing. The image does not depend on the budget.
 

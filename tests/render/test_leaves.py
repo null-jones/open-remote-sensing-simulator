@@ -14,6 +14,7 @@ from tests.render.render_helpers import (
     z_of_means,
 )
 
+from orss.errors import RenderError
 from orss.render.materials import BiLambertian, Lambertian
 from orss.render.renderer import Renderer
 from orss.render.scene import compile_scene
@@ -78,9 +79,9 @@ class Paired:
         return curve(f"t-{reflectance.key}", *TAU)
 
 
-def test_only_thin_geometry_becomes_a_leaf():
-    name = "sp:s0000000"
-    scene = SceneSpec.model_validate(
+def leaf_scene(name: str) -> SceneSpec:
+    """A sheet (two-sided) and a box of one library material."""
+    return SceneSpec.model_validate(
         {
             "kind": "scene",
             "schema_version": 0,
@@ -104,6 +105,10 @@ def test_only_thin_geometry_becomes_a_leaf():
             },
         }
     )
+
+
+def test_only_thin_geometry_becomes_a_leaf():
+    scene = leaf_scene("sp:s0000000")
     compiled = compile_scene(scene, resolver=Paired())
     by_instance = {
         i.instance_id: compiled.materials.materials[i.materials[0]] for i in compiled.instances
@@ -112,3 +117,24 @@ def test_only_thin_geometry_becomes_a_leaf():
     assert isinstance(by_instance[2], Lambertian)
     # an endless ground has nothing below it: opaque
     assert isinstance(compiled.materials.materials[compiled.ground_material], Lambertian)
+
+
+class SameKey(Paired):
+    """A wrong resolver: the transmittance carries the reflectance's key."""
+
+    def transmittance(self, reflectance):
+        return curve(reflectance.key, *TAU)
+
+
+def test_one_key_for_two_different_spectra_is_refused_naming_both_uses():
+    with pytest.raises(RenderError, match="key 'sp:x'") as failure:
+        compile_scene(leaf_scene("sp:x"), resolver=SameKey())
+    message = str(failure.value)
+    assert "the reflectance of material 'leafy'" in message
+    assert "the transmittance of material 'leafy'" in message
+
+
+def test_equal_spectra_may_share_a_key():
+    leaf = BiLambertian(curve("same", *RHO), curve("same", *RHO))
+    built = parts_scene([(*plane(1.0, 1.0), [0])], [leaf])
+    assert built.labels.spectra.count("same") == 1

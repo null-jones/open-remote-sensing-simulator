@@ -83,6 +83,16 @@ class Curve:
             )
         object.__setattr__(self, "wavelength_nm", wavelength)
 
+    def same_values(self, other: Curve) -> bool:
+        """Whether both are the same function: same wavelengths and values (NaN equal NaN)."""
+        if (self.wavelength_nm is None) != (other.wavelength_nm is None):
+            return False
+        if self.wavelength_nm is not None and not np.array_equal(
+            self.wavelength_nm, np.asarray(other.wavelength_nm)
+        ):
+            return False
+        return np.array_equal(self.values, other.values, equal_nan=True)
+
     def evaluate(self, wavelength_nm: ArrayLike) -> FloatArray:
         """Values at ``wavelength_nm`` (nm); NaN where unknown."""
         wanted = np.asarray(wavelength_nm, np.float64)
@@ -174,6 +184,8 @@ class MaterialTable:
     """Materials packed into arrays for vectorised shading."""
 
     materials: Sequence[Material]
+    #: a name per material, for error messages
+    names: Sequence[str] | None = None
 
     def __post_init__(self) -> None:
         n = len(self.materials)
@@ -192,6 +204,8 @@ class MaterialTable:
         norms: list[float] = []
         self.curves: list[Curve] = []
         self._symbols: dict[str, int] = {}
+        self._uses: list[str] = []  # who first used each symbol
+        self._names = list(self.names or [f"material_{i}" for i in range(n)])
         for i, material in enumerate(self.materials):
             self._pack(i, material)
             if isinstance(material, Gloss):
@@ -204,11 +218,18 @@ class MaterialTable:
         self.gloss_g = np.array(tables).reshape(len(tables), TABLE_SIZE)
         self.gloss_norm = np.array(norms)
 
-    def _symbol(self, curve: Curve) -> int:
+    def _symbol(self, i: int, role: str, curve: Curve) -> int:
+        use = f"the {role} of material {self._names[i]!r}"
         symbol = self._symbols.get(curve.key)
+        if symbol is not None and not self.curves[symbol].same_values(curve):
+            raise RenderError(
+                f"two different spectra have the key {curve.key!r}: {self._uses[symbol]} and "
+                f"{use}. A key names one spectrum; give the resolver's curves distinct keys"
+            )
         if symbol is None:
             symbol = self._symbols[curve.key] = len(self.curves)
             self.curves.append(curve)
+            self._uses.append(use)
             if len(self.curves) > MAX_SYMBOLS:
                 raise RenderError(f"a scene may use at most {MAX_SYMBOLS} distinct spectra")
         return symbol
@@ -219,16 +240,16 @@ class MaterialTable:
 
     def _pack(self, i: int, material: Material) -> None:
         if isinstance(material, Lambertian):
-            self.first[i] = self._symbol(material.reflectance)
+            self.first[i] = self._symbol(i, "reflectance", material.reflectance)
             if material.scale is not None:
                 self.scale_texture[i] = self._texture(material.scale)
         elif isinstance(material, BiLambertian):
             self.kind[i] = LEAF
-            self.first[i] = self._symbol(material.reflectance)
-            self.second[i] = self._symbol(material.transmittance)
+            self.first[i] = self._symbol(i, "reflectance", material.reflectance)
+            self.second[i] = self._symbol(i, "transmittance", material.transmittance)
         elif isinstance(material, Mixture):
-            self.first[i] = self._symbol(material.first)
-            self.second[i] = self._symbol(material.second)
+            self.first[i] = self._symbol(i, "first spectrum", material.first)
+            self.second[i] = self._symbol(i, "second spectrum", material.second)
             if isinstance(material.weight, Texture):
                 if material.weight.values.max() > 1:
                     raise RenderError("a mixture's weight map must lie in [0, 1]")
@@ -241,8 +262,8 @@ class MaterialTable:
             if not MIN_ALPHA <= material.alpha <= 1:
                 raise RenderError(f"gloss alpha must lie in [{MIN_ALPHA}, 1]: {material.alpha}")
             self.kind[i] = GLOSS
-            self.first[i] = self._symbol(material.diffuse)
-            self.second[i] = self._symbol(material.f0)
+            self.first[i] = self._symbol(i, "diffuse reflectance", material.diffuse)
+            self.second[i] = self._symbol(i, "f0", material.f0)
             self.alpha[i] = material.alpha
         else:
             raise RenderError(

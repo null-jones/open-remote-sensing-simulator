@@ -258,9 +258,17 @@ class _Gltf:
             raise RenderError(f"refers to a file that may not be read: {uri[:80]!r}")
         return self.read(name)
 
+    def entry(self, kind: str, index: object) -> Any:
+        """``document[kind][index]``; a negative index would count from the end in Python."""
+        items = self.doc.get(kind)
+        at = _natural(index, f"an index into {kind}")
+        if not isinstance(items, list) or at >= len(items):
+            raise RenderError(f"refers to {kind}[{at}], which it does not have")
+        return items[at]
+
     def buffer(self, index: int) -> bytes:
         if index not in self.buffers:
-            uri = self.doc["buffers"][index].get("uri")
+            uri = self.entry("buffers", index).get("uri")
             if uri is None:
                 if self.binary is None:
                     raise RenderError("has a buffer without data")
@@ -270,7 +278,7 @@ class _Gltf:
         return self.buffers[index]
 
     def view(self, index: int) -> tuple[bytes, int | None]:
-        view = self.doc["bufferViews"][index]
+        view = self.entry("bufferViews", index)
         data = self.buffer(view["buffer"])
         start = _natural(view.get("byteOffset", 0), "a bufferView's byteOffset")
         length = _natural(view["byteLength"], "a bufferView's byteLength")
@@ -284,7 +292,7 @@ class _Gltf:
         return data[start : start + length], stride
 
     def accessor(self, index: int) -> np.ndarray:
-        a = self.doc["accessors"][_natural(index, "an accessor index")]
+        a = self.entry("accessors", index)
         if "sparse" in a or "bufferView" not in a:
             raise RenderError("uses sparse accessors, which are not supported")
         data, stride = self.view(a["bufferView"])
@@ -311,14 +319,14 @@ class _Gltf:
         return np.asarray(values)
 
     def mask(self, material: int) -> AlphaMask | None:
-        entry = self.doc["materials"][material]
+        entry = self.entry("materials", material)
         if entry.get("alphaMode") != "MASK":
             return None
         if material not in self.masks:
             from PIL import Image
 
             texture = entry["pbrMetallicRoughness"]["baseColorTexture"]["index"]
-            image = self.doc["images"][self.doc["textures"][texture]["source"]]
+            image = self.entry("images", self.entry("textures", texture)["source"])
             data = (
                 self.uri(image["uri"])
                 if "uri" in image
@@ -343,7 +351,7 @@ class _Gltf:
         children = {c for n in nodes for c in n.get("children", [])}
         roots = [i for i in range(len(nodes)) if i not in children]
         if doc.get("scenes"):
-            roots = doc["scenes"][doc.get("scene", 0)].get("nodes", [])
+            roots = self.entry("scenes", doc.get("scene", 0)).get("nodes", [])
         stack = [(i, np.eye(4)) for i in roots]
         placed: list[tuple[int, np.ndarray]] = []
         walked = 0
@@ -352,7 +360,7 @@ class _Gltf:
             walked += 1
             if walked > MAX_NODES:
                 raise RenderError("has too many nodes or a cycle")
-            node = nodes[index]
+            node = self.entry("nodes", index)
             matrix = parent @ _node_matrix(node)
             if "mesh" in node:
                 placed.append((node["mesh"], matrix))
@@ -367,7 +375,7 @@ class _Gltf:
         # to z up
         axes = np.array([[1.0, 0, 0], [0, 0, -1], [0, 1, 0]])
         for mesh, matrix in placed:
-            for primitive in doc["meshes"][mesh]["primitives"]:
+            for primitive in self.entry("meshes", mesh)["primitives"]:
                 if primitive.get("mode", 4) != 4:
                     raise RenderError("uses strips or fans; export plain triangles")
                 attributes = primitive["attributes"]
@@ -398,7 +406,7 @@ class _Gltf:
                 name = None
                 mask = -1
                 if material is not None:
-                    name = doc["materials"][material].get("name") or None
+                    name = self.entry("materials", material).get("name") or None
                     found = self.mask(material)
                     if found is not None:
                         if uvs is None:
