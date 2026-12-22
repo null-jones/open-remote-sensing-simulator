@@ -25,6 +25,8 @@ from orss.scene.surface.markings import (
     Polyline,
     RectangleOutline,
     Segment,
+    paint_left,
+    wear_for_paint_left,
 )
 from orss.scene.surface.masks import (
     Footprint,
@@ -83,7 +85,9 @@ __all__ = [
     "derive_seed",
     "fractal_noise",
     "layer_weights",
+    "paint_left",
     "seed_from",
     "uniform_noise",
     "warp_points",
+    "wear_for_paint_left",
 ]

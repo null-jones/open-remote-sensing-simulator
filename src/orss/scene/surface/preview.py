@@ -7,7 +7,7 @@ the author's choice. Scene recipes proper are a later work package.
 
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -128,33 +128,40 @@ def save_png(image: npt.NDArray[np.uint8], path: Path) -> None:
 
 
 def car_park_demo() -> tuple[PreviewBase, list[PreviewLayer], tuple[float, float]]:
-    """A 40 m by 30 m car park: three rows of bays, two aisles."""
-    width, depth = 40.0, 30.0
-    bay_w, bay_l = 2.5, 5.0
-    first_x, bays = 2.5, 14
+    """A 40 m by 31.6 m car park: a row of bays, an aisle, a double row, an aisle, a row.
+
+    UK sizes (docs/research/surface-variation.md): bays 2.4 m by 4.8 m, aisles 6 m, lines 0.1 m.
+    """
+    width, depth = 40.0, 31.6
+    bay_w, bay_l = 2.4, 4.8
+    first_x, bays = 3.2, 14
+    lower_aisle, upper_aisle = 8.0, 23.6
     strokes: list[Stroke] = []
     bay_centres: list[tuple[float, float, float]] = []
     # (line at one end of the bays, direction in which the bays extend from it)
-    for y, sign in ((0.3, 1.0), (12.4, 1.0), (17.4, 1.0), (29.7, -1.0)):
+    for y, sign in ((0.2, 1.0), (11.0, 1.0), (15.8, 1.0), (31.4, -1.0)):
         for n in range(bays + 1):
             x = first_x + n * bay_w
             strokes.append(Segment((x, y), (x, y + sign * bay_l), 0.1))
         for n in range(bays):
             bay_centres.append((first_x + (n + 0.5) * bay_w, y + sign * bay_l / 2, sign))
-    strokes.append(Segment((first_x, 17.4), (first_x + bays * bay_w, 17.4), 0.1))
+    strokes.append(Segment((first_x, 15.8), (first_x + bays * bay_w, 15.8), 0.1))
     strokes += [
-        Arrow((11.0, 8.9), 0.0, 2.4),
-        Arrow((27.0, 8.9), 0.0, 2.4),
-        Arrow((29.0, 25.9), 180.0, 2.4),
-        Arrow((13.0, 25.9), 180.0, 2.4),
-        Crossing((38.4, 8.9), 90.0, span_m=6.0, length_m=2.2),
-        RectangleOutline((1.25, 25.9), 2.0, 4.0, 0.0, 0.1),
-        Polyline(((0.2, 6.0), (0.2, 11.9)), 0.12),
+        Arrow((11.0, lower_aisle), 0.0, 2.4),
+        Arrow((27.0, lower_aisle), 0.0, 2.4),
+        Arrow((29.0, upper_aisle), 180.0, 2.4),
+        Arrow((13.0, upper_aisle), 180.0, 2.4),
+        Crossing((38.5, lower_aisle), 90.0, span_m=6.0, length_m=2.2),
+        RectangleOutline((1.6, upper_aisle), 2.2, 4.0, 0.0, 0.1),
+        Polyline(((0.3, 5.4), (0.3, 10.6)), 0.12),
     ]
-    aisles = (((-2.0, 8.9), (42.0, 8.9)), ((-2.0, 25.9), (42.0, 25.9)))
+    aisles = (
+        ((-2.0, lower_aisle), (42.0, lower_aisle)),
+        ((-2.0, upper_aisle), (42.0, upper_aisle)),
+    )
     turning = (
-        ((-2.0, 8.9), (14.0, 9.1), (17.5, 8.2), (19.2, 5.8), (19.6, 2.5)),
-        ((42.0, 25.9), (26.0, 25.7), (23.0, 24.6), (21.6, 22.0), (21.4, 19.0)),
+        ((-2.0, 8.0), (14.0, 8.2), (17.5, 7.3), (19.0, 5.0), (19.2, 2.2)),
+        ((42.0, 23.6), (26.0, 23.4), (23.0, 22.4), (21.8, 20.0), (21.6, 17.4)),
     )
     tyres = Paths(
         11, aisles, width_m=0.55, softness_m=0.7, strength=0.9, gauge_m=1.6, patchiness=0.35
@@ -170,13 +177,19 @@ def car_park_demo() -> tuple[PreviewBase, list[PreviewLayer], tuple[float, float
         front = -1.0 if uniform_from_hash(h, 2)[0] < 0.7 else 1.0
         at = (
             float(x + 0.5 * (uniform_from_hash(h, 3)[0] - 0.5)),
-            float(y + front * sign * 1.3 + 0.6 * (uniform_from_hash(h, 4)[0] - 0.5)),
+            float(y + front * sign * (bay_l / 2 - 1.0) + 0.6 * (uniform_from_hash(h, 4)[0] - 0.5)),
         )
         if use < 0.45:
             stains.append(at)
         if use < 0.85:
             drips.append(at)
     outline = ((0.0, 0.0), (width, 0.0), (width, depth), (0.0, depth))
+    old_repairs = Patches(
+        4, density_per_m2=0.006, size_m=(0.8, 5.0), aspect_min=0.25, ragged_m=0.05
+    )
+    new_repairs = Patches(
+        16, density_per_m2=0.004, size_m=(0.5, 3.0), aspect_min=0.3, ragged_m=0.06
+    )
     paint = Markings(
         tuple(strokes),
         wear=0.38,
@@ -202,18 +215,11 @@ def car_park_demo() -> tuple[PreviewBase, list[PreviewLayer], tuple[float, float
             ),
         ),
         PreviewLayer((66, 64, 62), Scale(turns, 0.4)),
-        # Repairs: an old, greyed set and a newer black set.
-        PreviewLayer(
-            (83, 83, 84),
-            Scale(Patches(4, density_per_m2=0.006, size_m=(0.8, 5.0), aspect_min=0.25), 0.8),
-        ),
-        PreviewLayer(
-            (63, 63, 66),
-            Scale(
-                Patches(16, density_per_m2=0.004, size_m=(0.5, 3.0), aspect_min=0.3, ragged_m=0.05),
-                0.9,
-            ),
-        ),
+        # Repairs: an old, greyed set and a newer black set, each with its sealed seam.
+        PreviewLayer((83, 83, 84), Scale(old_repairs, 0.8)),
+        PreviewLayer((54, 53, 54), Scale(replace(old_repairs, seam_m=0.05), 0.75)),
+        PreviewLayer((65, 65, 68), Scale(new_repairs, 0.9)),
+        PreviewLayer((46, 46, 48), Scale(replace(new_repairs, seam_m=0.045), 0.9)),
         # Aggregate: fine light and dark stones, over old surface and repairs alike.
         PreviewLayer((158, 154, 146), NoiseCover(0.07, 1, (0.09, 0.035), softness=0.4)),
         PreviewLayer((52, 52, 53), NoiseCover(0.07, 2, (0.14, 0.05), softness=0.4)),
@@ -262,20 +268,32 @@ def car_park_demo() -> tuple[PreviewBase, list[PreviewLayer], tuple[float, float
             ),
         ),
         PreviewLayer((212, 210, 200), paint),
-        # Grit, soil and weeds along the edges and kerbs, heaped unevenly.
+        # Grit, soil and weeds along the edges and kerbs: heaped in places, swept in others.
         PreviewLayer(
             (128, 120, 104),
             Scale(
                 NoiseCover(
-                    0.8,
+                    0.85,
                     17,
                     (4.0, 1.3, 0.4, 0.12, 0.04),
                     softness=1.0,
                     amount=Product(
-                        (NearEdge(outline, 1.3), NoiseCover(0.7, 20, (9.0, 3.0), softness=1.0))
+                        (NearEdge(outline, 0.7), NoiseCover(0.6, 20, (5.0, 1.5), softness=0.8))
                     ),
                 ),
                 0.85,
+            ),
+        ),
+        PreviewLayer(
+            (122, 113, 96),
+            NoiseCover(
+                0.6,
+                23,
+                (0.8, 0.25, 0.08, 0.03),
+                softness=0.8,
+                amount=Product(
+                    (NearEdge(outline, 2.4), NoiseCover(0.25, 24, (6.0, 2.0), softness=0.3))
+                ),
             ),
         ),
         PreviewLayer(

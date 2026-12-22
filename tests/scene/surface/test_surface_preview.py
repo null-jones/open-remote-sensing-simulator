@@ -40,7 +40,7 @@ def test_render_rejects_bad_arguments() -> None:
 def test_demonstrations_are_written(tmp_path: Path) -> None:
     main([str(tmp_path), "0.5"])
     with Image.open(tmp_path / "car_park.png") as car_park:
-        assert car_park.size == (80, 60)
+        assert car_park.size == (80, 63)
         assert np.asarray(car_park).std() > 3  # not a flat picture
     with Image.open(tmp_path / "lawn.png") as lawn:
         assert lawn.size == (80, 80)

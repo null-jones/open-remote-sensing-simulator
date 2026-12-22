@@ -2,6 +2,549 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/scene.schema.json",
   "$defs": {
+    "ArcStroke": {
+      "additionalProperties": false,
+      "description": "Part of a circle.",
+      "properties": {
+        "type": {
+          "const": "arc",
+          "description": "Selects an arc.",
+          "title": "Type",
+          "type": "string"
+        },
+        "center_m": {
+          "description": "Centre of the circle.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Center (m)",
+          "type": "array"
+        },
+        "radius_m": {
+          "description": "Radius of the middle of the line.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Radius (m)",
+          "type": "number"
+        },
+        "start_deg": {
+          "default": 0.0,
+          "description": "Where it starts, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Start (degrees)",
+          "type": "number"
+        },
+        "sweep_deg": {
+          "default": 360.0,
+          "description": "How far it turns, counter-clockwise.",
+          "exclusiveMinimum": 0,
+          "maximum": 360,
+          "title": "Sweep (degrees)",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 0.1,
+          "description": "Width of the painted line in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "center_m",
+        "radius_m"
+      ],
+      "title": "ArcStroke",
+      "type": "object"
+    },
+    "ArrowStroke": {
+      "additionalProperties": false,
+      "description": "A filled arrow.",
+      "properties": {
+        "type": {
+          "const": "arrow",
+          "description": "Selects a direction arrow.",
+          "title": "Type",
+          "type": "string"
+        },
+        "tail_m": {
+          "description": "Where the arrow starts.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Tail (m)",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Direction it points, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        },
+        "length_m": {
+          "default": 2.0,
+          "description": "Tail to tip.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Length (m)",
+          "type": "number"
+        },
+        "shaft_width_m": {
+          "default": 0.18,
+          "description": "Width of the shaft.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Shaft width (m)",
+          "type": "number"
+        },
+        "head_length_m": {
+          "default": 0.7,
+          "description": "Length of the head.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Head length (m)",
+          "type": "number"
+        },
+        "head_width_m": {
+          "default": 0.6,
+          "description": "Width of the head.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Head width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "tail_m"
+      ],
+      "title": "ArrowStroke",
+      "type": "object"
+    },
+    "Base": {
+      "additionalProperties": false,
+      "description": "What lies under all layers: one material, or a blend of several.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        },
+        {
+          "required": [
+            "blend"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "blend": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/BlendPart"
+              },
+              "maxItems": 8,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Materials that alternate smoothly over the ground, each with its mean share.",
+          "title": "Blend"
+        },
+        "scales_m": {
+          "default": [
+            12.0,
+            4.0,
+            1.2
+          ],
+          "description": "Sizes in metres of the areas where one material prevails.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "sharpness": {
+          "default": 2.0,
+          "description": "0 mixes everywhere in the given shares; larger values give distinct areas.",
+          "maximum": 50,
+          "minimum": 0,
+          "title": "Sharpness",
+          "type": "number"
+        }
+      },
+      "title": "Base",
+      "type": "object"
+    },
+    "BaysStroke": {
+      "additionalProperties": false,
+      "description": "A row of parking bays: the dividing lines, and optionally the line at their back.\n\nThe row runs from ``start_m`` towards ``rotation_deg``; the bays extend to the left of\nthat direction (counter-clockwise), so a row along east opens to the north, and\n``rotation_deg: 180`` from the east end opens to the south.",
+      "properties": {
+        "type": {
+          "const": "bays",
+          "description": "Selects a row of parking bays.",
+          "title": "Type",
+          "type": "string"
+        },
+        "start_m": {
+          "description": "Corner where the row starts.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Start (m)",
+          "type": "array"
+        },
+        "count": {
+          "description": "Number of bays (count + 1 lines).",
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "bay_width_m": {
+          "default": 2.4,
+          "description": "Along the row.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Bay width (m)",
+          "type": "number"
+        },
+        "depth_m": {
+          "default": 4.8,
+          "description": "Length of a bay.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Depth (m)",
+          "type": "number"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Direction of the row, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 0.1,
+          "description": "Width of the painted line in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        },
+        "back_line": {
+          "default": false,
+          "description": "Also paint the line along the far side.",
+          "title": "Back line",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "start_m",
+        "count"
+      ],
+      "title": "BaysStroke",
+      "type": "object"
+    },
+    "BlendLayer": {
+      "additionalProperties": false,
+      "description": "Several materials of one kind alternating slowly (age, mix, wear).",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "blend",
+          "description": "Selects a blend.",
+          "title": "Type",
+          "type": "string"
+        },
+        "blend": {
+          "description": "Materials that alternate smoothly over the ground, each with its mean share.",
+          "items": {
+            "$ref": "#/$defs/BlendPart"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Blend",
+          "type": "array"
+        },
+        "coverage": {
+          "default": 1.0,
+          "description": "Fraction of what lies below replaced.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Coverage",
+          "type": "number"
+        },
+        "scales_m": {
+          "default": [
+            12.0,
+            4.0,
+            1.2
+          ],
+          "description": "Sizes in metres of the areas where one material prevails.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "sharpness": {
+          "default": 2.0,
+          "description": "0 mixes everywhere in the given shares; larger values give distinct areas.",
+          "maximum": 50,
+          "minimum": 0,
+          "title": "Sharpness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "blend"
+      ],
+      "title": "BlendLayer",
+      "type": "object"
+    },
+    "BlendPart": {
+      "additionalProperties": false,
+      "description": "One material of a blend and its mean share of the area.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "share": {
+          "description": "Mean fraction of the blended area; the shares of a blend add to 1.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Share",
+          "type": "number"
+        }
+      },
+      "required": [
+        "share"
+      ],
+      "title": "BlendPart",
+      "type": "object"
+    },
     "Box": {
       "additionalProperties": false,
       "description": "A rectangular box centred on the object origin, edges along the local axes.",
@@ -42,6 +585,40 @@
         "size_m"
       ],
       "title": "Box",
+      "type": "object"
+    },
+    "Brightness": {
+      "additionalProperties": false,
+      "description": "A slow change of brightness at the same spectral shape.\n\nThe material is split by area into a darker and a lighter copy, its reflectance times\n``1 - d`` and ``1 + d`` with ``d = sqrt(3) cv``. The lighter share is uniform noise, so the\nmean factor is 1 and the coefficient of variation is ``cv``. A spectrum times ``1 + d``\nmust not exceed 1.",
+      "properties": {
+        "cv": {
+          "description": "Coefficient of variation of the brightness over the ground; airborne asphalt shows 0.08 to 0.32.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.35,
+          "title": "Cv",
+          "type": "number"
+        },
+        "scales_m": {
+          "default": [
+            15.0,
+            2.0
+          ],
+          "description": "Feature sizes of the variation in metres.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cv"
+      ],
+      "title": "Brightness",
       "type": "object"
     },
     "ClassSpectrum": {
@@ -104,6 +681,312 @@
       "title": "ConstantSpectrum",
       "type": "object"
     },
+    "CracksLayer": {
+      "additionalProperties": false,
+      "description": "Cracks and sealed joints: lines (``linear``) or fatigue polygons (``block``).",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "cracks",
+          "description": "Selects cracks.",
+          "title": "Type",
+          "type": "string"
+        },
+        "pattern": {
+          "default": "linear",
+          "description": "'linear': wandering lines. 'block': small polygons.",
+          "enum": [
+            "linear",
+            "block"
+          ],
+          "title": "Pattern",
+          "type": "string"
+        },
+        "spacing_m": {
+          "description": "Linear: typical distance between cracks (at least 0.5). Block: size of the polygons.",
+          "maximum": 1000,
+          "minimum": 0.05,
+          "title": "Spacing (m)",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 0.01,
+          "description": "Typical crack width, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        },
+        "area_fraction": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Block only: the fraction of the ground that is cracked.",
+          "title": "Area fraction"
+        },
+        "broken": {
+          "default": 0.25,
+          "description": "Linear only: fraction of the length that is missing.",
+          "exclusiveMaximum": 1,
+          "minimum": 0,
+          "title": "Broken",
+          "type": "number"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Linear only: main direction, from east; also across it.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        },
+        "rotation_jitter_deg": {
+          "default": 12.0,
+          "description": "Linear only: spread of the direction.",
+          "maximum": 180,
+          "minimum": 0,
+          "title": "Rotation jitter (degrees)",
+          "type": "number"
+        },
+        "random_fraction": {
+          "default": 0.2,
+          "description": "Linear only: share of cracks in any direction.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Random fraction",
+          "type": "number"
+        },
+        "branching": {
+          "default": 0.5,
+          "description": "Linear only: chance of a side branch.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Branching",
+          "type": "number"
+        },
+        "jagged_m": {
+          "default": 0.035,
+          "description": "Linear only: small wandering.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Jagged (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "spacing_m"
+      ],
+      "title": "CracksLayer",
+      "type": "object"
+    },
+    "CrossingStroke": {
+      "additionalProperties": false,
+      "description": "A zebra crossing.",
+      "properties": {
+        "type": {
+          "const": "crossing",
+          "description": "Selects a zebra crossing.",
+          "title": "Type",
+          "type": "string"
+        },
+        "center_m": {
+          "description": "Middle of the crossing.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Center (m)",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Walking direction, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        },
+        "span_m": {
+          "default": 6.0,
+          "description": "Length walked (the road's width).",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Span (m)",
+          "type": "number"
+        },
+        "length_m": {
+          "default": 3.0,
+          "description": "Length of a stripe (along the road).",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Length (m)",
+          "type": "number"
+        },
+        "stripe_m": {
+          "default": 0.5,
+          "description": "Width of a stripe.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Stripe (m)",
+          "type": "number"
+        },
+        "gap_m": {
+          "default": 0.5,
+          "description": "Gap between stripes.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Gap (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "center_m"
+      ],
+      "title": "CrossingStroke",
+      "type": "object"
+    },
     "Cylinder": {
       "additionalProperties": false,
       "description": "A closed cylinder centred on the object origin with its axis along local +z.",
@@ -135,6 +1018,166 @@
         "height_m"
       ],
       "title": "Cylinder",
+      "type": "object"
+    },
+    "Dirt": {
+      "additionalProperties": false,
+      "description": "Dirt on an object: this fraction of its surface, evenly mixed.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "amount": {
+          "description": "Fraction of the surface that is dirt.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Amount",
+          "type": "number"
+        }
+      },
+      "required": [
+        "amount"
+      ],
+      "title": "Dirt",
+      "type": "object"
+    },
+    "DirtRange": {
+      "additionalProperties": false,
+      "description": "Dirt on scattered objects, a different amount on each.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "amount": {
+          "description": "Range [minimum, maximum] of the dirt fraction.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "title": "Amount",
+          "type": "array"
+        }
+      },
+      "required": [
+        "amount"
+      ],
+      "title": "DirtRange",
       "type": "object"
     },
     "FlatGround": {
@@ -172,6 +1215,64 @@
       "title": "FlatGround",
       "type": "object"
     },
+    "FootprintSpec": {
+      "additionalProperties": false,
+      "description": "An oriented rectangle on the ground.",
+      "properties": {
+        "center_m": {
+          "description": "Centre [east, north] in metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Center (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "description": "Length (along rotation_deg) and width in metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Degrees counter-clockwise from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "center_m",
+        "size_m"
+      ],
+      "title": "FootprintSpec",
+      "type": "object"
+    },
     "GeodeticOrigin": {
       "additionalProperties": false,
       "description": "WGS 84 position of the scene frame's origin (the point x = y = z = 0).",
@@ -206,6 +1307,54 @@
       "title": "GeodeticOrigin",
       "type": "object"
     },
+    "InsidePolygonMask": {
+      "additionalProperties": false,
+      "description": "Inside a polygon.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "inside_polygon",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "polygon_m": {
+          "description": "Corners [east, north] in metres, in order.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 100,
+          "minItems": 3,
+          "title": "Polygon (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "polygon_m"
+      ],
+      "title": "InsidePolygonMask",
+      "type": "object"
+    },
     "LambertianBrdf": {
       "additionalProperties": false,
       "description": "Ideal diffuse reflection: radiance is the same in every direction.",
@@ -219,6 +1368,100 @@
         }
       },
       "title": "LambertianBrdf",
+      "type": "object"
+    },
+    "LayeredMaterial": {
+      "additionalProperties": false,
+      "description": "A surface made of a base and layers that cover it, bottom first (ADR-0002).\n\nEach layer covers a fraction ``c`` of every point, hiding that fraction of what is below:\n``w_top = c_n``, ``w_k = c_k prod_{j>k} (1 - c_j)``, and the rest is the base. The\nweights are area fractions and add to 1.",
+      "properties": {
+        "type": {
+          "const": "layered",
+          "description": "Selects a layered surface.",
+          "title": "Type",
+          "type": "string"
+        },
+        "base": {
+          "$ref": "#/$defs/Base",
+          "description": "What lies under all layers.",
+          "title": "Base"
+        },
+        "layers": {
+          "default": [],
+          "description": "Layers from the bottom up.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "blend": "#/$defs/BlendLayer",
+                "cracks": "#/$defs/CracksLayer",
+                "markings": "#/$defs/MarkingsLayer",
+                "noise": "#/$defs/NoiseLayer",
+                "patches": "#/$defs/PatchesLayer",
+                "paths": "#/$defs/PathsLayer",
+                "spots": "#/$defs/SpotsLayer"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/NoiseLayer"
+              },
+              {
+                "$ref": "#/$defs/BlendLayer"
+              },
+              {
+                "$ref": "#/$defs/PatchesLayer"
+              },
+              {
+                "$ref": "#/$defs/CracksLayer"
+              },
+              {
+                "$ref": "#/$defs/MarkingsLayer"
+              },
+              {
+                "$ref": "#/$defs/PathsLayer"
+              },
+              {
+                "$ref": "#/$defs/SpotsLayer"
+              }
+            ]
+          },
+          "maxItems": 32,
+          "title": "Layers",
+          "type": "array"
+        },
+        "area": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "polygon": "#/$defs/PolygonRegion",
+                  "rectangle": "#/$defs/RectangleRegion"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/RectangleRegion"
+                },
+                {
+                  "$ref": "#/$defs/PolygonRegion"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the surface is meant to be, for checking markings and cost. The ground itself is unbounded.",
+          "title": "Area"
+        }
+      },
+      "required": [
+        "type",
+        "base"
+      ],
+      "title": "LayeredMaterial",
       "type": "object"
     },
     "LibrarySpectrum": {
@@ -250,6 +1493,221 @@
         "spectrum_ids"
       ],
       "title": "LibrarySpectrum",
+      "type": "object"
+    },
+    "MarkingsLayer": {
+      "additionalProperties": false,
+      "description": "Painted lines and symbols.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "markings",
+          "description": "Selects markings.",
+          "title": "Type",
+          "type": "string"
+        },
+        "strokes": {
+          "description": "What is painted.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "arc": "#/$defs/ArcStroke",
+                "arrow": "#/$defs/ArrowStroke",
+                "bays": "#/$defs/BaysStroke",
+                "crossing": "#/$defs/CrossingStroke",
+                "polyline": "#/$defs/PolylineStroke",
+                "rectangle": "#/$defs/RectangleStroke",
+                "segment": "#/$defs/SegmentStroke"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/SegmentStroke"
+              },
+              {
+                "$ref": "#/$defs/PolylineStroke"
+              },
+              {
+                "$ref": "#/$defs/ArcStroke"
+              },
+              {
+                "$ref": "#/$defs/RectangleStroke"
+              },
+              {
+                "$ref": "#/$defs/ArrowStroke"
+              },
+              {
+                "$ref": "#/$defs/CrossingStroke"
+              },
+              {
+                "$ref": "#/$defs/BaysStroke"
+              }
+            ]
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Strokes",
+          "type": "array"
+        },
+        "wear": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "0 new, 1 nearly gone. Or paint_left. Default 0.",
+          "title": "Wear"
+        },
+        "paint_left": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0.17,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Instead of wear: the mean fraction of the painted area still covered.",
+          "title": "Paint left"
+        }
+      },
+      "required": [
+        "type",
+        "strokes"
+      ],
+      "title": "MarkingsLayer",
       "type": "object"
     },
     "Material": {
@@ -382,6 +1840,929 @@
       "title": "Metadata",
       "type": "object"
     },
+    "NearEdgeMask": {
+      "additionalProperties": false,
+      "description": "Near the edge of a polygon (dirt along a kerb).",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "distance_m": {
+          "description": "How far the mask reaches, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Distance (m)",
+          "type": "number"
+        },
+        "fade_m": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Width of the soft outer part, at most distance_m; 0 is a hard edge. Default: the whole distance.",
+          "title": "Fade (m)"
+        },
+        "type": {
+          "const": "near_edge",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "polygon_m": {
+          "description": "Corners [east, north] in metres, in order.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 100,
+          "minItems": 3,
+          "title": "Polygon (m)",
+          "type": "array"
+        },
+        "inside_only": {
+          "default": true,
+          "description": "Nothing outside the polygon.",
+          "title": "Inside only",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "distance_m",
+        "type",
+        "polygon_m"
+      ],
+      "title": "NearEdgeMask",
+      "type": "object"
+    },
+    "NearFootprintsMask": {
+      "additionalProperties": false,
+      "description": "Under and around rectangles given here.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "distance_m": {
+          "default": 0.0,
+          "description": "How far beyond the outlines the mask reaches, metres.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Distance (m)",
+          "type": "number"
+        },
+        "fade_m": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Width of the soft outer part; 0 is a hard edge.",
+          "title": "Fade (m)"
+        },
+        "type": {
+          "const": "near_footprints",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "footprints": {
+          "description": "The outlines.",
+          "items": {
+            "$ref": "#/$defs/FootprintSpec"
+          },
+          "maxItems": 5000,
+          "minItems": 1,
+          "title": "Footprints",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "footprints"
+      ],
+      "title": "NearFootprintsMask",
+      "type": "object"
+    },
+    "NearObjectsMask": {
+      "additionalProperties": false,
+      "description": "Under and around the scene's objects of some label classes (stains under parked cars).\n\nOutlines are the footprints of the (scattered) boxes, planes, spheres and cylinders, turned\nby their rotation about the vertical; spheres and cylinders count as squares.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "distance_m": {
+          "default": 0.0,
+          "description": "How far beyond the outlines the mask reaches, metres.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Distance (m)",
+          "type": "number"
+        },
+        "fade_m": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Width of the soft outer part; 0 is a hard edge.",
+          "title": "Fade (m)"
+        },
+        "type": {
+          "const": "near_objects",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "semantic_classes": {
+          "description": "Label classes of the objects, for example [vehicle].",
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Semantic classes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "semantic_classes"
+      ],
+      "title": "NearObjectsMask",
+      "type": "object"
+    },
+    "NearPolylineMask": {
+      "additionalProperties": false,
+      "description": "Near lines (a kerb, a drain, a fence).",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "distance_m": {
+          "description": "How far the mask reaches, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Distance (m)",
+          "type": "number"
+        },
+        "fade_m": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Width of the soft outer part, at most distance_m; 0 is a hard edge. Default: the whole distance.",
+          "title": "Fade (m)"
+        },
+        "type": {
+          "const": "near_polyline",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "polylines_m": {
+          "description": "Lines, each a list of [east, north] points.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 1000,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Polylines (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "distance_m",
+        "type",
+        "polylines_m"
+      ],
+      "title": "NearPolylineMask",
+      "type": "object"
+    },
+    "NoiseLayer": {
+      "additionalProperties": false,
+      "description": "Irregular blotches: dirt, moss, dry or thin grass, bare soil, litter.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "noise",
+          "description": "Selects noise blotches.",
+          "title": "Type",
+          "type": "string"
+        },
+        "coverage": {
+          "description": "Mean fraction of the ground covered (within the masks, where they are 1).",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Coverage",
+          "type": "number"
+        },
+        "scales_m": {
+          "default": [
+            6.0,
+            2.0,
+            0.6,
+            0.2
+          ],
+          "description": "Sizes of the blotches, large to small.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "softness": {
+          "default": 0.2,
+          "description": "0 hard edges, 1 a gradual haze.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Softness",
+          "type": "number"
+        },
+        "warp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WarpSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Make the shapes ragged.",
+          "title": "Warp"
+        }
+      },
+      "required": [
+        "type",
+        "coverage"
+      ],
+      "title": "NoiseLayer",
+      "type": "object"
+    },
+    "PatchesLayer": {
+      "additionalProperties": false,
+      "description": "Repairs, resurfaced areas, replaced slabs, placed at random.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "patches",
+          "description": "Selects patches.",
+          "title": "Type",
+          "type": "string"
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mean fraction of the ground covered. Or density_per_m2.",
+          "title": "Coverage"
+        },
+        "density_per_m2": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Patches per square metre. Or coverage.",
+          "title": "Density per m2"
+        },
+        "size_m": {
+          "default": [
+            0.5,
+            3.0
+          ],
+          "description": "Range of the long side, metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        },
+        "shape": {
+          "default": "rectangle",
+          "description": "Cut repairs are rectangles; wear and spills are not.",
+          "enum": [
+            "rectangle",
+            "irregular"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "aspect_min": {
+          "default": 0.3,
+          "description": "Least ratio of the short side to the long one.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Aspect min",
+          "type": "number"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Direction of the long side, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        },
+        "rotation_jitter_deg": {
+          "default": 2.0,
+          "description": "Spread of the direction.",
+          "maximum": 180,
+          "minimum": 0,
+          "title": "Rotation jitter (degrees)",
+          "type": "number"
+        },
+        "ragged_m": {
+          "default": 0.03,
+          "description": "How far edges wander, metres.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Ragged (m)",
+          "type": "number"
+        },
+        "seam": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seam"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A sealed seam round each patch.",
+          "title": "Seam"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "PatchesLayer",
+      "type": "object"
+    },
+    "PathsLayer": {
+      "additionalProperties": false,
+      "description": "Worn tracks, tyre wear, desire lines.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "paths",
+          "description": "Selects paths.",
+          "title": "Type",
+          "type": "string"
+        },
+        "polylines_m": {
+          "description": "Middle lines, each a list of [east, north] points.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 1000,
+            "minItems": 2,
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Polylines (m)",
+          "type": "array"
+        },
+        "width_m": {
+          "default": 0.8,
+          "description": "Width of a track.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        },
+        "softness_m": {
+          "default": 0.3,
+          "description": "Width of the soft edge.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Softness (m)",
+          "type": "number"
+        },
+        "strength": {
+          "default": 0.9,
+          "description": "Coverage in the middle of a track.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Strength",
+          "type": "number"
+        },
+        "gauge_m": {
+          "default": 0.0,
+          "description": "Above 0: two tracks this far apart, as wheels leave.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Gauge (m)",
+          "type": "number"
+        },
+        "ragged_m": {
+          "default": 0.15,
+          "description": "Irregularity of the edges.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Ragged (m)",
+          "type": "number"
+        },
+        "patchiness": {
+          "default": 0.3,
+          "description": "0 even wear; 1 the track disappears in places.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Patchiness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "polylines_m"
+      ],
+      "title": "PathsLayer",
+      "type": "object"
+    },
     "Plane": {
       "additionalProperties": false,
       "description": "A rectangle in the local xy plane, centred on the object origin, facing +z.",
@@ -459,6 +2840,56 @@
         "vertices_m"
       ],
       "title": "PolygonRegion",
+      "type": "object"
+    },
+    "PolylineStroke": {
+      "additionalProperties": false,
+      "description": "Straight lines through points, with rounded corners.",
+      "properties": {
+        "type": {
+          "const": "polyline",
+          "description": "Selects connected lines.",
+          "title": "Type",
+          "type": "string"
+        },
+        "points_m": {
+          "description": "Points [east, north] in order.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "minItems": 2,
+          "title": "Points (m)",
+          "type": "array"
+        },
+        "width_m": {
+          "default": 0.1,
+          "description": "Width of the painted line in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "points_m"
+      ],
+      "title": "PolylineStroke",
       "type": "object"
     },
     "RandomLayout": {
@@ -544,6 +2975,79 @@
         "size_m"
       ],
       "title": "RectangleRegion",
+      "type": "object"
+    },
+    "RectangleStroke": {
+      "additionalProperties": false,
+      "description": "The outline of a rectangle.",
+      "properties": {
+        "type": {
+          "const": "rectangle",
+          "description": "Selects a rectangle outline.",
+          "title": "Type",
+          "type": "string"
+        },
+        "center_m": {
+          "description": "Centre [east, north].",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Center (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "description": "Side lengths, to the middle of the line.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        },
+        "rotation_deg": {
+          "default": 0.0,
+          "description": "Turn of the first side from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Rotation (degrees)",
+          "type": "number"
+        },
+        "width_m": {
+          "default": 0.1,
+          "description": "Width of the painted line in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "center_m",
+        "size_m"
+      ],
+      "title": "RectangleStroke",
       "type": "object"
     },
     "RowsLayout": {
@@ -840,6 +3344,11 @@
           "required": [
             "slots"
           ]
+        },
+        {
+          "required": [
+            "materials"
+          ]
         }
       ],
       "description": "One kind of object a scatter can place.",
@@ -915,6 +3424,37 @@
           "default": null,
           "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
           "title": "Slots"
+        },
+        "materials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/WeightedMaterial"
+              },
+              "maxItems": 50,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Instead of 'material': each copy draws one of these by weight (from the scene seed, the scatter seed and the copy's id).",
+          "title": "Materials"
+        },
+        "dirt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DirtRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Dirt on each copy, an amount drawn from the range.",
+          "title": "Dirt"
         },
         "semantic_class": {
           "description": "Label class of each copy, for example 'vehicle'.",
@@ -1079,6 +3619,19 @@
           "minimum": 1,
           "title": "Instance ID",
           "type": "integer"
+        },
+        "dirt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Dirt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Dirt over this fraction of the object, evenly mixed in.",
+          "title": "Dirt"
         }
       },
       "required": [
@@ -1087,6 +3640,143 @@
         "instance_id"
       ],
       "title": "SceneObject",
+      "type": "object"
+    },
+    "Seam": {
+      "additionalProperties": false,
+      "description": "The sealed joint around a patch.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "width_m": {
+          "default": 0.04,
+          "description": "Width of the seam, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "title": "Seam",
+      "type": "object"
+    },
+    "SegmentStroke": {
+      "additionalProperties": false,
+      "description": "A straight painted line with flat ends.",
+      "properties": {
+        "type": {
+          "const": "segment",
+          "description": "Selects a straight line.",
+          "title": "Type",
+          "type": "string"
+        },
+        "start_m": {
+          "description": "One end [east, north].",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Start (m)",
+          "type": "array"
+        },
+        "end_m": {
+          "description": "The other end.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "End (m)",
+          "type": "array"
+        },
+        "width_m": {
+          "default": 0.1,
+          "description": "Width of the painted line in metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "start_m",
+        "end_m"
+      ],
+      "title": "SegmentStroke",
       "type": "object"
     },
     "Sphere": {
@@ -1112,6 +3802,287 @@
         "radius_m"
       ],
       "title": "Sphere",
+      "type": "object"
+    },
+    "SpotsLayer": {
+      "additionalProperties": false,
+      "description": "Oil and rust stains, drips, litter, weeds.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "type": {
+          "const": "spots",
+          "description": "Selects spots.",
+          "title": "Type",
+          "type": "string"
+        },
+        "centers_m": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 5000,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where spots may be. Or density_per_m2.",
+          "title": "Centers (m)"
+        },
+        "density_per_m2": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Random spots per square metre. Or centers_m.",
+          "title": "Density per m2"
+        },
+        "diameter_m": {
+          "default": [
+            0.15,
+            0.8
+          ],
+          "description": "Range of diameters.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000,
+              "type": "number"
+            }
+          ],
+          "title": "Diameter (m)",
+          "type": "array"
+        },
+        "strength": {
+          "default": [
+            0.4,
+            0.95
+          ],
+          "description": "Range of peak coverage, above 0.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "title": "Strength",
+          "type": "array"
+        },
+        "share": {
+          "default": 1.0,
+          "description": "Chance that each place has its spot (share of bays stained).",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Share",
+          "type": "number"
+        },
+        "softness": {
+          "default": 0.5,
+          "description": "0 sharp edge, 1 very soft.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Softness",
+          "type": "number"
+        },
+        "irregularity": {
+          "default": 1.0,
+          "description": "0 round discs.",
+          "maximum": 1.5,
+          "minimum": 0,
+          "title": "Irregularity",
+          "type": "number"
+        },
+        "core": {
+          "default": 0.3,
+          "description": "How much darker the middle is than the rim.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Core",
+          "type": "number"
+        },
+        "droplets": {
+          "default": 0,
+          "description": "Small satellite drops per spot.",
+          "maximum": 40,
+          "minimum": 0,
+          "title": "Droplets",
+          "type": "integer"
+        },
+        "scatter_m": {
+          "default": 0.0,
+          "description": "Random shift of listed places.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Scatter (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "SpotsLayer",
       "type": "object"
     },
     "SunAngles": {
@@ -1317,6 +4288,59 @@
       },
       "title": "Transform",
       "type": "object"
+    },
+    "WarpSpec": {
+      "additionalProperties": false,
+      "description": "Domain warping, which turns round blobs into ragged ones.",
+      "properties": {
+        "amplitude_m": {
+          "description": "How far positions are moved, metres.",
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Amplitude (m)",
+          "type": "number"
+        },
+        "scale_m": {
+          "description": "Size of the distortion, metres.",
+          "maximum": 10000,
+          "minimum": 0.005,
+          "title": "Scale (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "amplitude_m",
+        "scale_m"
+      ],
+      "title": "WarpSpec",
+      "type": "object"
+    },
+    "WeightedMaterial": {
+      "additionalProperties": false,
+      "description": "One of the materials a scattered object may have.",
+      "properties": {
+        "material": {
+          "description": "Id of a material.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1.0,
+          "description": "Relative frequency.",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000.0,
+          "title": "Weight",
+          "type": "number"
+        }
+      },
+      "required": [
+        "material"
+      ],
+      "title": "WeightedMaterial",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -1393,6 +4417,14 @@
       ],
       "title": "Sun"
     },
+    "seed": {
+      "default": 0,
+      "description": "Seed of the scene's random surfaces and per-object draws.",
+      "maximum": 9223372036854775807,
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
     "ground": {
       "$ref": "#/$defs/FlatGround",
       "description": "The ground under the scene.",
@@ -1428,7 +4460,14 @@
     },
     "materials": {
       "additionalProperties": {
-        "$ref": "#/$defs/Material"
+        "oneOf": [
+          {
+            "$ref": "#/$defs/Material"
+          },
+          {
+            "$ref": "#/$defs/LayeredMaterial"
+          }
+        ]
       },
       "description": "Materials keyed by material id (id rule). Kept sorted by id.",
       "maxProperties": 1000,
