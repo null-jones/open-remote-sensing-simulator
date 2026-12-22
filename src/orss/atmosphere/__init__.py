@@ -13,6 +13,8 @@
   backend and the default (:func:`default_backend`), with its tabulated sky shapes
   :class:`~orss.atmosphere.sky.TabulatedSky`; and
   :class:`~orss.atmosphere.analytic.AnalyticBackend`, the single-scattering **preview**.
+  :meth:`DiscreteOrdinatesBackend.solve_points` returns a :class:`PointSolution` for the
+  monochromatic points of an absorbing gas (:mod:`orss.atmosphere.points`).
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
   :func:`sky_basis_from_spec`: the angular sky shapes, identified by name and spec.
 

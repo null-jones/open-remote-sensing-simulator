@@ -808,7 +808,7 @@ interpolated between the anchors' 32-stream skies, so their error on a shaded su
 bounded only on synthetic points (5 % of the diffuse irradiance, depths below 3).
 `points_in_intervals(table, band_supports)` selects the cells a sensor uses.
 
-Measured on the table of WP-1.9b (10,281 points in 2101 cells; standard profile, AOD 0.2, sun 30
+Measured on the first table of WP-1.9b, since being rebuilt (10,281 points in 2101 cells; standard profile, AOD 0.2, sun 30
 degrees, nadir):
 
 | 32 streams at every point, 300 random points | median | 99th percentile | largest |
