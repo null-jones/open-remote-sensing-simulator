@@ -398,6 +398,47 @@ test('the view refits to its new width until the camera has been moved', async (
   expect(await camera()).toBe(turned);
 });
 
+test('the sun is moved along its arc by keys or by dragging, saved once', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'su-dial');
+  const before = await document(request, 'su-dial', 'run', RUN);
+  await request.patch(`/api/v1/projects/su-dial/documents/run/${RUN}`, {
+    data: {
+      patch: {
+        acquisition: {
+          time_utc: '2024-06-21T10:30:00Z',
+          place: { latitude_deg: 51.5, longitude_deg: -0.1 },
+        },
+      },
+      patch_format: 'merge_patch',
+      base_revision: before.revision.revision_id,
+      author: 'test',
+    },
+  });
+  await page.goto('/p/su-dial');
+  const dial = page.getByRole('slider', { name: 'Time of day' });
+  await expect(dial).toHaveAttribute('aria-valuetext', /^10:30 UTC, sun \d+° high$/);
+  const stored = async () => document(request, 'su-dial', 'run', RUN);
+  const start = (await stored()).revision.number;
+  await dial.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(async () => (await stored()).data.acquisition.time_utc).toContain('10:40');
+  expect((await stored()).revision.number).toBe(start + 1);
+  // Dragged: only where it is let go is saved.
+  const box = (await dial.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.3);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5, { steps: 8 });
+  await expect(dial).toHaveAttribute('aria-valuenow', /\d+/);
+  expect((await stored()).revision.number).toBe(start + 1);
+  await page.mouse.up();
+  await expect.poll(async () => (await stored()).revision.number).toBe(start + 2);
+  expect(Number((await stored()).data.acquisition.time_utc.slice(11, 13))).toBeGreaterThan(13);
+  await still(page, '75-dial');
+});
+
 test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'su-words');
