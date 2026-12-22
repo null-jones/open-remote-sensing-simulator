@@ -59,7 +59,7 @@ export function RunChecks(props: {
   );
 }
 
-function SimpleShapes() {
+export function SimpleShapes() {
   return (
     <div className="notice row" role="note" aria-label="Vehicle models">
       <span>Cars here are simple shapes.</span>

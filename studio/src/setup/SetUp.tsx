@@ -121,7 +121,9 @@ function Controls(props: {
   const save = useSave(slug);
   const times = useTimes(slug, run, stamp);
   const [quality, setQuality] = useQuality(slug, props.project, report.data);
-  const shownGsdM = quality === 'quick' ? times.data?.preview_gsd_m : times.data?.full_gsd_m;
+  // A pixel size of the documents before the last change would be shown under the sensor after it.
+  const estimate = times.isPlaceholderData ? undefined : times.data;
+  const shownGsdM = quality === 'quick' ? estimate?.preview_gsd_m : estimate?.full_gsd_m;
   const drafts = useDraftList(props.project);
 
   const sun =
@@ -141,7 +143,7 @@ function Controls(props: {
           slug={slug}
           run={run}
           data={data}
-          gsdM={report.data?.summary.pixel.nadir_gsd_m}
+          gsdM={report.isPlaceholderData ? undefined : report.data?.summary.pixel.nadir_gsd_m}
           shownGsdM={shownGsdM}
           view={props.view}
           disabled={disabled}

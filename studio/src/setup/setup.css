@@ -15,9 +15,14 @@ main:has(> .setup) {
 main > .setup {
   flex: 1;
 }
-/* News stands over the picture, clear of the button. */
+/* News stands over the picture, clear of the cards and the button. Named through .ui's own
+ * selector, which would otherwise win and stretch it to its bottom edge as well. */
+.setup > :is(.ui, #ui) > .ui-toasts {
+  top: 96px;
+  bottom: auto;
+}
 @media (min-width: 801px) {
-  .setup > .ui > .ui-toasts {
+  .setup > :is(.ui, #ui) > .ui-toasts {
     right: 320px;
   }
 }
@@ -383,12 +388,6 @@ main > .setup {
   /* The row above already says the sun's height. */
   .setup .setup-fold .ui-panel-end {
     display: none;
-  }
-  /* Over the picture, not over the button. */
-  .setup .ui .ui-toasts,
-  .setup > .ui > .ui-toasts {
-    top: 60px;
-    bottom: auto;
   }
   .setup-side:is(.ui, #ui) {
     flex: 0 1 auto;

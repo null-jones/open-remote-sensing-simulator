@@ -296,6 +296,55 @@ for (const [width, height] of [
   });
 }
 
+for (const [width, height] of [
+  [1440, 900],
+  [720, 450],
+  [390, 844],
+] as const) {
+  test(`at ${width} px the news is one line, clear of the button`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height });
+    await flat(request, `su-news-${width}`);
+    await page.goto(`/p/su-news-${width}`);
+    await expect(simulate(page)).toBeEnabled();
+    if (width < 800) await page.locator('.setup-fold > button', { hasText: 'Air' }).click();
+    await choose(page, 'Hazy');
+    await expect(toast(page)).toContainText('Saved');
+    await still(page, `80-news-${width}`);
+    const news = (await toast(page).boundingBox())!;
+    const button = (await simulate(page).boundingBox())!;
+    expect(news.height).toBeLessThan(60);
+    // Above the button or below it: never over it.
+    expect(news.y + news.height <= button.y || news.y >= button.y + button.height).toBe(true);
+    // Beside a wide window's strip too.
+    if (width === 1440) {
+      const strip = (await page.locator('.setup-strip').boundingBox())!;
+      expect(news.y + news.height).toBeLessThanOrEqual(strip.y);
+    }
+  });
+}
+
+test('a sensor just chosen never shows the pixels of the one before', async ({ page, request }) => {
+  await flat(request, 'su-stale');
+  await page.goto('/p/su-stale');
+  await expect(card(page, 'uav_multispectral')).toBeEnabled();
+  await card(page, 'uav_multispectral').click();
+  await expect(page.locator('.setup-strip')).toContainText('1 px = 33 cm');
+  // The check and the estimate of the next change are held back: a large scene takes seconds.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/runs\/[^/]+\/(check|estimate)/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await card(page, 'sentinel2a_msi').click();
+  await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
+  await expect(card(page, 'sentinel2a_msi')).toContainText('10 m');
+  await expect(card(page, 'sentinel2a_msi').locator('canvas')).toHaveAttribute('width', '5');
+  await expect(page.locator('.setup-strip')).toContainText('1 px = 10 m');
+  await still(page, '81-held');
+  release();
+});
+
 test('each sensor card shows the ground at its own pixel size', async ({ page, request }) => {
   await flat(request, 'su-cards');
   await page.goto('/p/su-cards');
@@ -699,6 +748,20 @@ test('an empty project starts from a scene card; a scene of its own shows itself
     .toBe(true);
 });
 
+test('without an asset library Set up says the cars are simple shapes', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'su-shapes');
+  await page.goto('/p/su-shapes');
+  await page.getByRole('button', { name: 'Car park' }).click();
+  const note = page.getByRole('note', { name: 'Vehicle models' });
+  await expect(note).toContainText('Cars here are simple shapes.', { timeout: 60_000 });
+  await note.getByRole('button', { name: 'About Vehicle models' }).click();
+  await expect(note).toContainText('ORSS_ASSET_LIBRARY');
+  await still(page, '82-simple-shapes');
+});
+
 test('Undo never writes over somebody else’s later change', async ({ page, request }) => {
   await flat(request, 'su-later');
   await page.goto('/p/su-later');
@@ -759,14 +822,14 @@ test('a typed value is applied by browser Back, and a reload is held while it sa
   page,
   request,
 }) => {
-  await flat(request, 'su-back');
-  await page.goto('/p/su-back/images');
+  await flat(request, 'su-history');
+  await page.goto('/p/su-history/images');
   await page.getByRole('link', { name: 'Set up', exact: true }).click();
   const zenith = page.getByRole('textbox', { name: 'Zenith' });
   await zenith.fill('44');
   await page.goBack();
   await expect
-    .poll(async () => (await document(request, 'su-back', 'scene', 'flat_site')).data.sun)
+    .poll(async () => (await document(request, 'su-history', 'scene', 'flat_site')).data.sun)
     .toMatchObject({ solar_zenith_deg: 44 });
 
   await page.goForward();

@@ -312,7 +312,15 @@ export function Cards(props: {
   const inUse = sceneCards.find((c) => c.current);
 
   const at = sensors.findIndex((s) => chosen(s, data.sensor));
-  const gsd = props.gsdM ?? facts[at]?.data?.gsd;
+  // Until the check of the saved run arrives, the sensor's own figure at the run's altitude.
+  const sensorGsd = facts[at]?.data?.gsd;
+  const sensorAltitude = facts[at]?.data?.altitude;
+  const flown = data.acquisition?.sensor_altitude_m;
+  const gsd =
+    props.gsdM ??
+    (sensorGsd !== undefined && flown && sensorAltitude
+      ? (sensorGsd * flown) / sensorAltitude
+      : sensorGsd);
 
   return (
     <div className="ui setup-strip">

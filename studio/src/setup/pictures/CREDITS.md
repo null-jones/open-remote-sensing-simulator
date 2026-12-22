@@ -20,10 +20,12 @@ illustrative curves, not measurements.
 ### Notices of the spectral libraries
 
 Spectra of ecostress come from the ECOSTRESS Spectral Library (NASA Jet Propulsion Laboratory), which is free to use under the terms published at https://speclib.jpl.nasa.gov and asks for a citation. Cite every publication listed in 'citations' wherever these spectra, or results derived from them, are published or redistributed.
+
 - Meerdink, S.K., Hook, S.J., Roberts, D.A., Abbott, E.A., 2019. The ECOSTRESS spectral library version 1.0. Remote Sensing of Environment, 230, 111196. https://doi.org/10.1016/j.rse.2019.05.015.
 - Baldridge, A.M., Hook, S.J., Grove, C.I., Rivera, G., 2009. The ASTER spectral library version 2.0. Remote Sensing of Environment, 113, 711-715. https://doi.org/10.1016/j.rse.2008.11.007.
 
 Spectra of slum remain under the Mozilla Public License 2.0 (https://www.mozilla.org/en-US/MPL/2.0/). MPL-2.0 is a file-level copyleft licence: this pack file contains those spectra, so a file that contains them must be distributed under MPL-2.0 with this notice kept, and recipients must be told where the source form is available (https://doi.org/10.5281/zenodo.4263842). Files distributed alongside it, such as other packs, are not affected. Cite the publications listed in 'citations'.
+
 - Kotthaus, S., Smith, T., Wooster, M. and Grimmond, S. (2013). Spectral Library of Impervious Urban Materials (Version 1.0) [Data set]. Zenodo. https://doi.org/10.5281/zenodo.4263842. And: Kotthaus, S., Smith, T.E.L., Wooster, M.J. and Grimmond, C.S.B. (2014). Derivation of an urban materials spectral library through emittance and reflectance spectroscopy. ISPRS Journal of Photogrammetry and Remote Sensing, 94, 194-212. https://doi.org/10.1016/j.isprsjprs.2014.05.005.
 
 ## orchard.webp
