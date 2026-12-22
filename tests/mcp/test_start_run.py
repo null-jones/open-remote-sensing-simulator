@@ -108,3 +108,32 @@ def test_a_job_for_a_run_too_large_to_write_fails_before_rendering(
             return said
 
     assert "a run can have at most" in anyio.run(go)
+
+
+@pytest.mark.usefixtures("yard")
+def test_a_thermal_band_is_refused_by_the_check_and_the_start(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    """WP-6.0b: a model is told which band, the limit, the reason and what to do."""
+    sensor = sensor_document(pixels=16)
+    sensor["bands"] = {
+        "type": "list",
+        "items": [{"id": "lwir", "center_nm": 10_900, "fwhm_nm": 590}],
+    }
+    save_document(workspace.path("yard"), "sensor", "main", sensor, base_revision=1)
+    server = build_server(workspace, runner)
+
+    async def go() -> tuple[Reply, Reply]:
+        async with Client(server) as client:
+            checked = await client.call_tool("check_documents", {"project": "yard"})
+            started = await client.call_tool("start_run", {"project": "yard", "run": "main"})
+            return Reply(checked), Reply(started)
+
+    checked, started = anyio.run(go)
+    assert not checked.data["valid"]
+    (issue,) = checked.data["runs"][0]["issues"]
+    assert issue["code"] == "thermal_not_simulated"
+    assert "job_id" not in started.data
+    for said in ("'lwir'", "2600 nm", "thermal emission", "remove the band"):
+        assert said in issue["message"]
+        assert said in str(started.data)

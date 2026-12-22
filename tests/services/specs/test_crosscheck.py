@@ -128,7 +128,7 @@ def test_derived_grid_failure_is_an_issue() -> None:
         {
             "type": "list",
             "items": [
-                {"id": "x", "center_nm": 99_990, "fwhm_nm": 2.9},
+                {"id": "x", "center_nm": 2500, "fwhm_nm": 0.06},
                 {"id": "y", "center_nm": 110, "fwhm_nm": 2.9},
             ],
         }
@@ -143,7 +143,7 @@ def test_derived_grid_failure_is_an_issue() -> None:
         AtmosphereSpec.model_validate(ATMOSPHERE),
     )
     # The message gives the span, the narrowest band, the step and the number of points.
-    for fragment in ("99994.35", "x", "2.9", "0.9666666667", "103", "100000"):
+    for fragment in ("105.65", "2500.09", "'x'", "0.06", "0.02 nm", "11972", "100000"):
         assert fragment in issue.message
 
 
@@ -542,7 +542,7 @@ def test_cross_document_checks_stop_collecting_at_the_cap() -> None:
     """WP-1.2b: 4 096 bands all outside the grid give MAX_ISSUES + 1 band issues, not 4 096."""
     from orss.specs.issues import MAX_ISSUES
 
-    items = [{"id": f"b{i}", "center_nm": 5000 + i, "fwhm_nm": 1} for i in range(4096)]
+    items = [{"id": f"b{i}", "center_nm": 1100 + 0.3 * i, "fwhm_nm": 1} for i in range(4096)]
     sensor = with_bands({"type": "list", "items": items})
     issues = validate_run_documents(
         make_run(grid=(400, 1000, 1)),
@@ -559,7 +559,7 @@ def test_bundle_with_thousands_of_band_issues_is_capped_with_a_lower_bound(
     project: Path,
 ) -> None:
     """WP-1.2b: a bundle whose sensor has 4 096 uncovered bands lists 1000 issues, "at least"."""
-    items = [{"id": f"b{i}", "center_nm": 5000 + i, "fwhm_nm": 1} for i in range(4096)]
+    items = [{"id": f"b{i}", "center_nm": 1100 + 0.3 * i, "fwhm_nm": 1} for i in range(4096)]
     write(
         project / "docs" / "sensor.yaml", with_bands({"type": "list", "items": items}), SensorSpec
     )

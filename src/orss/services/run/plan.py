@@ -64,6 +64,7 @@ from orss.services.run.terrain import RunGround, load_run_ground
 from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
+from orss.services.specs.optical_range import thermal_issues
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.hashing import INPUT_HASH, hashed_form
 from orss.specs.issues import Issue
@@ -658,6 +659,8 @@ def plan_run(
     """
     base = Path(base_dir)
     run, sensor = bundle.run, bundle.sensor
+    if thermal := thermal_issues(run, sensor):  # also for a bundle that was not loaded from files
+        raise SpecValidationError(thermal)
     scene = bundle.expanded_scene
     scene_dir = run.scene.path.rpartition("/")[0]
     backend = backend or default_backend()
