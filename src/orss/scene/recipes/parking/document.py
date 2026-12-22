@@ -231,10 +231,25 @@ def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     return layers
 
 
+def _road_first(site: Site, drive: Polygon) -> Polygon:
+    """A drive's or plot's corners with the road side first: ``(road, back, back, road)``."""
+
+    def off(p: Point) -> float:
+        def distance(a: Aisle) -> float:
+            t = unit(a.a, a.b)
+            s = min(max((p[0] - a.a[0]) * t[0] + (p[1] - a.a[1]) * t[1], 0), math.dist(a.a, a.b))
+            return math.dist(p, add(a.a, t, s))
+
+        return min(distance(a) for a in site.aisles)
+
+    a, b, c, d = drive
+    return drive if off(a) <= off(b) else (b, a, d, c)
+
+
 def _frontage(site: Site) -> list[Document]:
     """The footway before the houses: along each straight stretch that has drives."""
     stretches: dict[tuple[float, float], list[Polygon]] = {}
-    for drive in site.drives:
+    for drive in (_road_first(site, d) for d in site.drives):
         t = unit(drive[0], drive[3])
         stretches.setdefault((round(t[0], 3), round(t[1], 3)), []).append(drive)
     out = []
@@ -281,13 +296,13 @@ def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]
             1.0,
             [1.0],
             masks=masks,
-            brightness=curve(c, 0.08, 0.12, new=0.03),
+            brightness=curve(c, 0.05, 0.08, new=0.03),
         )
     ]
-    grime = curve(c, 0.25, 0.6)
+    grime = curve(c, 0.12, 0.35)
     if grime > 0:  # footways age with the lot
         layers.append(
-            _grass.noise("footway_grime", use("grime"), grime, [2.0, 0.5, 0.12], softness=1.0,
+            _grass.noise("footway_grime", use("grime"), grime, [6.0, 1.5, 0.3], softness=1.0,
                          masks=masks)
         )  # fmt: skip
     moss = curve(c, 0.04, 0.15)
@@ -322,7 +337,7 @@ def _joints(site: Site, slabs: list[Document]) -> list[Document]:
             at = add((x, y), u, float(s))
             p, q = add(at, n, -width / 2), add(at, n, width / 2)
             if not any(overlaps(segment_box(p, q, 0.05), d) for d in driven):
-                out.append(_segment(p, q))
+                out.append(_segment(p, q, 0.02))
     return out
 
 
@@ -740,8 +755,8 @@ def _houses(
     rng = stream(params.seed, "houses")
     out = []
     for plot in site.buildings:
-        a, b, c, _ = plot  # front corner, back corner, far back corner
-        deep, wide = math.dist(a, b), math.dist(b, c)
+        a, b, _, d = _road_first(site, plot)
+        deep, wide = math.dist(a, b), math.dist(a, d)
         model = models[int(rng.integers(len(models)))]
         roof = ("roof_shingle", "roof_tile", "roof_slab")[int(rng.integers(3))]
         front = unit(b, a)  # towards the road
@@ -752,7 +767,8 @@ def _houses(
         else:
             across, along = model.width_m, model.length_m
         grown = min(1.0, (wide + 1.0) / across, (deep + 2.0) / along)
-        x, y = centre(plot)
+        # near the front of the plot, where the drive ends
+        x, y = add(((a[0] + d[0]) / 2, (a[1] + d[1]) / 2), front, -(grown * along / 2 + 0.5))
         entry = mesh_object(
             model, params.pixel_m, use, (x, y, 0.0), heading, "building", scale=grown
         )
@@ -765,13 +781,13 @@ def _roof(params: CarParkParams, use: Materials, box: _Box, kind: str) -> Docume
     """The surface of one flat roof, with its seams or ribs."""
     c = params.condition
     cv, scales = {
-        "roof_gravel": (0.14, [1.2, 0.3, 0.1]),
+        "roof_gravel": (0.06, [2.0, 0.3, 0.1]),
         "roof_membrane": (0.04, [4.0, 1.0]),
         "roof_bitumen": (0.08, [3.0, 0.6]),
         "roof_metal": (0.05, [6.0, 1.5]),
     }[kind]
     layers = [
-        _grass.noise("stains", use("grime"), curve(c, 0.05, 0.2), [3.0, 0.8, 0.2], softness=1.0)
+        _grass.noise("stains", use("grime"), curve(c, 0.03, 0.12), [8.0, 2.5, 0.8], softness=1.0)
     ]
     seam = {
         "roof_membrane": (2.0, "grime"),

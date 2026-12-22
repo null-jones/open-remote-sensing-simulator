@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.scene.recipes.fake_library import make_library
+from tests.scene.recipes.fake_library import add_asset, make_library
 from tests.scene.recipes.helpers import spec_of
 
 from orss.errors import InvalidRecipeParameterError
@@ -119,3 +119,23 @@ def test_wp113k_two_car_parks_share_one_scene() -> None:
             "objects": objects,
         }
     )
+
+
+def test_wp113k_roadside_houses_come_from_the_library(tmp_path: Path) -> None:
+    root = make_library(tmp_path / "lib")
+    slots = [
+        {"name": "roof", "material_class": "roof.asphalt_shingle"},
+        {"name": "walls", "material_class": "wall.timber_cladding"},
+    ]
+    add_asset(root, "buildings", "farmhouse_american", (15.5, 19.5, 8.6), 0.1, slots)
+    document = car_park(AssetLibrary.open([root]), layout="roadside", bays=20, seed=2)
+    spec_of(document)
+    site = make_site("roadside", 20, "uk", 2)
+    houses = [o for n, o in document["objects"].items() if n.startswith("house")]
+    assert len(houses) == len(site.buildings) > 0
+    for house in houses:
+        at = (house["transform"]["translation_m"][0], house["transform"]["translation_m"][1])
+        assert any(contains_point(plot, at) for plot in site.buildings)
+        assert not contains_point(site.outline, at)
+    bare = car_park(layout="roadside", bays=20, seed=2)["objects"]
+    assert not any(o["semantic_class"] == "building" for o in bare.values())
