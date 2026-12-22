@@ -335,7 +335,8 @@ main > .setup {
     & .setup-card {
       width: 96px;
       & > span {
-        padding-inline: var(--ui-2);
+        padding-inline: var(--ui-1);
+        font-size: var(--ui-small);
       }
       & > img,
       & > canvas {
