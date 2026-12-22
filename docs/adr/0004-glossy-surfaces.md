@@ -1,6 +1,6 @@
 # ADR-0004: Glass and bare metal
 
-**Status:** proposed (WP-1.15, design only). **Date:** 2026-12-22.
+**Status:** accepted (WP-1.15). **Date:** 2026-12-22.
 
 Windows, windscreens and bare metal reflect by Fresnel's equations on a rough (GGX) surface. ADR-0001 Amendment 2 needs every path to be a wavelength-independent weight times a product of spectra, and Fresnel reflectance depends on wavelength and angle together. It refused exact conductor Fresnel for that reason; this record removes the refusal.
 
@@ -50,7 +50,7 @@ The sun has a radius of 0.266°. With `alpha ≥ 0.01` the lobe is much wider th
 
 **Limit:** real panes are sharper than `alpha` = 0.01, so their glint is smaller and brighter than ours. Flux is kept. Sharper surfaces would need the disc and the BSDF sampled together; not now.
 
-**Fireflies** come only from diffuse → glossy → sun (a caustic). After a diffuse bounce, use `alpha' = max(alpha, 0.1)`. This is **biased**: it blurs caustics, nearly keeping their energy. It goes in the provenance. Mirror-to-mirror reflections stay sharp.
+**Fireflies** come only from diffuse → glossy → sun (a caustic). After a diffuse bounce, use `alpha' = max(alpha, 0.1)`. This is **biased**: it blurs caustics, nearly keeping their energy. It goes in the run's provenance and notes, and a test measures the flux on a diffuse floor beside a small mirror with and without it, to state how nearly the energy is kept. Mirror-to-mirror reflections stay sharp.
 
 **Noise estimate:** correct for a glint that fills part of a flat facet. It cannot see a glint that every sample missed (curved bodywork, a thin edge): all four groups read 0 and so does the estimate. Say so in the run notes whenever a scene has `alpha < 0.1`.
 
@@ -86,7 +86,7 @@ These work wherever a material id does, including as layers (dirt on glass): ADR
 
 **Recommend the thin pane over a dark interior, opaque to rays.**
 
-- Reflectance: the incoherent slab `R = r + r(1−r)²τ²/(1−r²τ²)`, `τ = exp(−4πkd/(λ cos θt))`. It is one `F(θ, λ)`, so it uses the nodes. For clear 4 mm glass it is 0.081 at 550 nm and 0.066 at 1000 nm at normal incidence, about twice as much at 60°.
+- Reflectance: the incoherent slab `R = r + r(1−r)²τ²/(1−r²τ²)` for each polarisation, then averaged, `τ = exp(−4πkd/(λ cos θt))`. It is one `F(θ, λ)`, so it uses the nodes. For clear 4 mm glass it is 0.080 at 550 nm and 0.066 at 1000 nm at normal incidence, about 1.9 times as much at 60°.
 - Interior: a diffuse term `T(θi) T(θo) ρ_int/π`, `T` also on the nodes. Internal bounces between pane and interior are dropped (under 1% of the term at `ρ_int` = 0.05, up to 60°).
 - Both are reciprocal, and `R + T²ρ_int ≤ 1`.
 
@@ -138,4 +138,9 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 - Histories grow where many glossy bounces combine (up to 24 symbols per material). 1.15b measures memory on the car park scene and adjusts `estimate` if needed.
 - The existing `Gloss` (paint) is untouched.
 
-**For the owner or orchestrator to decide:** (a) downloading the CC0 tables; (b) accepting the biased caustic roughening; (c) thin pane, no real transmission, for now.
+## Decisions (2026-12-22)
+
+- **Accepted:** caustic roughening to `alpha` 0.1 after a diffuse bounce, with the test, provenance and notes of section 2.
+- **Accepted for now:** thin pane over a dark interior, no real transmission.
+- **Open:** downloading the CC0 tables (asked of the owner). Until then only the published glass formula is built in.
+- 1.15b starts when layered surfaces are on main, since both change the renderer's materials.
