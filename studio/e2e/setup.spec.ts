@@ -437,6 +437,12 @@ test('the sun is moved along its arc by keys or by dragging, saved once', async 
   await expect.poll(async () => (await stored()).revision.number).toBe(start + 2);
   expect(Number((await stored()).data.acquisition.time_utc.slice(11, 13))).toBeGreaterThan(13);
   await still(page, '75-dial');
+  // On a phone the dial is in the Light row, and Simulate stays in reach.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.setup-fold > button', { hasText: 'Light' }).click();
+  await expect(dial).toBeVisible();
+  await still(page, '76-dial-390');
+  await expect(simulate(page)).toBeInViewport({ ratio: 1 });
 });
 
 test('the sensor’s pixels are drawn on the ground', async ({ page, request }) => {
