@@ -180,6 +180,8 @@ export function Spectra(props: {
               >
                 <PinMark slot={s.slot} area={s.area} />
                 <span className="look-name" title={props.names[i]}>
+                  {/* With too many bands for numbers, the mark stands by the name. */}
+                  {count > 8 && approx.has(s.slot) && <span className="look-caution">≈ </span>}
                   {props.names[i]}
                 </span>
                 <span className="look-values">

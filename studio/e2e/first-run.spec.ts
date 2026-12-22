@@ -122,10 +122,15 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await expect(page.getByRole('radio', { name: 'True colour' })).toBeChecked();
     // What it was made with, from the run's own record, and three pixels picked from its labels.
-    for (const text of ['Sentinel', 'UTC'])
+    // The example gives the sun by its angles, so there is no clock time to show.
+    for (const text of ['Flat calibration site', 'Sentinel-2A', 'Sun 55° high', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
     await expect(page.locator('.look-pins li')).toHaveCount(3);
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
+    // Its spectra were typed into the scene: each pin says so, by its name where no numbers fit.
+    for (const row of await page.locator('.look-pins li').all())
+      await expect(row).toContainText('≈');
+    await expect(page.getByLabel('Picked pixel', { exact: true })).toContainText('≈ Not measured');
     await shot(page, '33-flat-site-true-colour');
   } finally {
     await server.stop();
@@ -157,9 +162,9 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.locator('.look-pins li')).toHaveCount(3);
     for (const text of ['Car park', 'UAV', 'UTC', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
-    for (const name of ['Thin grass', 'White car', 'Asphalt'])
+    for (const name of ['Lawn', 'White paint', 'Concrete'])
       await expect(page.locator('.look-pins')).toContainText(name);
-    // The white car's spectrum was typed in, the grass's measured.
+    // The white paint's spectrum was typed in, the lawn's measured.
     await expect(page.locator('.look-pins li').nth(1)).toContainText('≈');
     await expect(page.locator('.look-pins li').nth(0)).not.toContainText('≈');
     await expect(page.getByLabel('Picked pixel', { exact: true })).not.toContainText(
@@ -172,7 +177,7 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
     await shot(page, '32-first-picture');
     await page.getByRole('button', { name: /caveats?, worst/ }).click();
-    await page.getByRole('group').filter({ hasText: 'Preview quality' }).locator('summary').click();
+    await page.locator('summary', { hasText: 'Preview quality' }).click();
     await expect(page.getByText(/Preview: coarse pixels/)).toBeVisible();
     await page.keyboard.press('Escape');
     await openDisplay(page);

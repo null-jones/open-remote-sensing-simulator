@@ -8,7 +8,7 @@ const TITLES: [RegExp, string, Severity][] = [
   [/^Leaf transmittance/, 'Leaf transmittance', 'note'],
   [/^Renderer:/, 'Renderer warnings', 'caution'],
   [/^Typed-in leaves/, 'Opaque leaves', 'caution'],
-  [/^Typed-in spectra/, 'Typed-in spectra', 'caution'],
+  [/^Typed-in spectra|^Illustrative spectra/, 'Typed-in spectra', 'caution'],
   [/^Noise|noise/, 'Noise', 'note'],
   [/[Ff]ill(ed)? /, 'Filled spectra', 'note'],
   [/^No gas absorption/, 'No gas absorption', 'caution'],

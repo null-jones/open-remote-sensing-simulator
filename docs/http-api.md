@@ -159,7 +159,8 @@ for more. Each pixel is lit, away from the others, among the purest of its surfa
 it. Images over 1024 px are searched on every n-th pixel. A product with no spectra gives none.
 
 **What made it.** A run writes `provenance.extra.settings`: the names of its `scene`, `sensor` and
-`air`, and `typed_materials`, the materials whose spectra were typed in rather than measured.
+`air`, `typed_materials`, the materials whose spectra were typed in rather than measured, and
+`typed_classes`, for each label class the typed-in ones it wears.
 Products written before this have no `settings`.
 
 **Order.** Products are listed newest first, by when their store was written.

@@ -2,7 +2,13 @@
 import type { Schema } from '../api/client';
 
 interface Extra {
-  settings?: { scene?: string; sensor?: string; air?: string; typed_materials?: string[] };
+  settings?: {
+    scene?: string;
+    sensor?: string;
+    air?: string;
+    typed_materials?: string[];
+    typed_classes?: Record<string, string[]>;
+  };
   acquisition?: { time_utc?: string | null; solar_zenith_deg?: number | null };
   labels?: { abundance?: string[] };
   assets?: {

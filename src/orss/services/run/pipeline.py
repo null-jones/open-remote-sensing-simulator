@@ -51,6 +51,7 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
@@ -1158,8 +1159,16 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
             (bundle.atmosphere.metadata.name, bundle.run.atmosphere),
         )
     )
-    typed = sorted(n for n, t in materials.items() if t.startswith(ILLUSTRATIVE))
-    return {"scene": scene, "sensor": sensor, "air": air, "typed_materials": typed}
+    typed = {n for n, t in materials.items() if t.startswith(ILLUSTRATIVE)}
+    # For products with no material layer: which classes wear a typed-in spectrum.
+    by_class = {c: sorted(n & typed) for c, n in class_spectra(bundle.expanded_scene).items()}
+    return {
+        "scene": scene,
+        "sensor": sensor,
+        "air": air,
+        "typed_materials": sorted(typed),
+        "typed_classes": {c: n for c, n in by_class.items() if n},
+    }
 
 
 def _provenance(

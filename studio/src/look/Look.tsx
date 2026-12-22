@@ -143,13 +143,16 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
     );
 
   const typed = new Set(extraOf(product).settings?.typed_materials ?? []);
+  const typedClasses = extraOf(product).settings?.typed_classes ?? {};
+  // Without a material or abundance layer a pixel is known only by its class.
+  const byClass = picks?.label_layer === 'class_mask';
   // The materials of each pin that were typed in: its curve is then an estimate.
   const unmeasured = picked.selections.map((_, i) => {
     const pin = facts[i];
     const of = pin?.shares.length ? pin.shares.map((m) => m.material) : [pin?.material];
-    return curveLayer.name === 'surface_reflectance'
-      ? of.filter((m): m is string => !!m && typed.has(m))
-      : [];
+    if (curveLayer.name !== 'surface_reflectance') return [];
+    if (byClass) return typedClasses[pin?.material ?? ''] ?? [];
+    return of.filter((m): m is string => !!m && typed.has(m));
   });
   const approx = new Set(
     picked.selections.flatMap((s, i) => (unmeasured[i]!.length ? [s.slot] : [])),
@@ -343,6 +346,7 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
             name={named[at]!}
             facts={facts[at] ?? { shares: [] }}
             unmeasured={unmeasured[at] ?? []}
+            byClass={byClass}
             picture={images.picture}
           />
         )}
