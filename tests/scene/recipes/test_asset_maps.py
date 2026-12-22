@@ -1,0 +1,131 @@
+"""Library assets carry their surface maps into the scene's ``details``."""
+
+import hashlib
+import io
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+from tests.scene.recipes.fake_library import add_asset, make_library
+from tests.scene.recipes.helpers import spec_of
+
+from orss.errors import AssetLibraryError, InvalidRecipeParameterError
+from orss.scene.recipes import car_park
+from orss.scene.recipes.assets import AssetLibrary, install_assets
+
+
+def map_entry(root: Path, asset: str, name: str, side: int = 64) -> dict[str, str]:
+    values = np.tile(np.arange(side, dtype=np.uint8) * (255 // side), (side, 1))
+    out = io.BytesIO()
+    Image.fromarray(values, "L").save(out, "PNG")
+    folder = root / asset / "third_party" / "maps"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(out.getvalue())
+    return {
+        "file": f"third_party/maps/{name}",
+        "sha256": hashlib.sha256(out.getvalue()).hexdigest(),
+    }
+
+
+@pytest.fixture
+def library(tmp_path: Path) -> AssetLibrary:
+    """The fake library and a building with a wall of two maps, a roof and a mapped leaf."""
+    root = make_library(tmp_path / "lib")
+    buildings = root / "buildings"
+    add_asset(root, "buildings", "block_brick", (18.0, 12.0, 9.0), 0.1, [])
+    manifest = buildings / "block_brick" / "asset.yaml"
+    wall = {
+        "name": "wall",
+        "material_class": "wall.brick",
+        "detail": {
+            "kind": "mix",
+            "mix_class": "glass.window",
+            "maps": [map_entry(buildings, "block_brick", "wall.png")],
+            "brightness": {
+                "limit": 0.3,
+                "maps": [map_entry(buildings, "block_brick", "wall_brightness.png")],
+            },
+        },
+    }
+    roof = {
+        "name": "roof",
+        "material_class": "roof.bitumen_membrane",
+        "detail": {
+            "kind": "brightness",
+            "limit": 0.2,
+            "maps": [map_entry(buildings, "block_brick", "roof.png")],
+        },
+    }
+    leaf = {
+        "name": "ivy",
+        "material_class": "vegetation.leaf_broadleaf",
+        "detail": {
+            "kind": "brightness",
+            "limit": 0.2,
+            "maps": [map_entry(buildings, "block_brick", "ivy.png")],
+        },
+    }
+    import yaml
+
+    loaded = yaml.safe_load(manifest.read_text())
+    loaded["slots"] = [wall, roof, leaf]
+    manifest.write_text(yaml.safe_dump(loaded))
+    return AssetLibrary.open([root])
+
+
+def test_one_set_for_each_model_and_the_building_names_it(library: AssetLibrary) -> None:
+    document = car_park(library, bays=20, seed=1)
+    building = document["objects"]["building"]
+    assert building["detail"] == "block_brick"
+    assert not [name for name in document["objects"] if name.startswith("roof_unit")]
+    found = document["details"]["block_brick"]
+    assert sorted(found) == ["roof", "wall"]  # leaves are never mapped
+    assert found["wall"]["mix"] == "illustrative_glass"
+    assert found["wall"]["brightness"] == 0.3
+    assert found["wall"]["brightness_map"]["path"].endswith("/maps/wall_brightness.png")
+    assert found["roof"] == {
+        "map": found["roof"]["map"],
+        "brightness": 0.2,
+    }
+    spec_of(document)
+
+
+@pytest.mark.parametrize("side", [None, 16])
+def test_the_maps_are_copied_as_the_document_names_them(
+    library: AssetLibrary, tmp_path: Path, side: int | None
+) -> None:
+    document = car_park(library, bays=20, seed=1, map_max_side=side)
+    written = install_assets(document, library, tmp_path / "out")
+    for entry in document["details"]["block_brick"].values():
+        for key in ("map", "brightness_map"):
+            if key not in entry:
+                continue
+            path = entry[key]["path"]
+            assert path in written
+            data = (tmp_path / "out" / path).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == entry[key]["sha256"]
+            with Image.open(io.BytesIO(data)) as image:
+                assert image.size == ((64, 64) if side is None else (16, 16))
+            assert path.endswith(".16.png") == (side == 16)
+    assert not [p for p in written if p.endswith("ivy.png")]
+
+
+def test_maps_and_the_library_building_can_be_left_out(library: AssetLibrary) -> None:
+    plain = car_park(library, bays=20, seed=1, maps=False)
+    assert "details" not in plain
+    assert "detail" not in plain["objects"]["building"]
+    box = car_park(library, bays=20, seed=1, building="box")
+    assert box["objects"]["building"]["geometry"]["type"] == "box"
+    with pytest.raises(InvalidRecipeParameterError, match="building"):
+        car_park(library, bays=20, building="hatchback_compact")
+
+
+def test_a_map_that_changed_since_the_manifest_is_refused(
+    library: AssetLibrary, tmp_path: Path
+) -> None:
+    (
+        tmp_path / "lib" / "buildings" / "block_brick" / "third_party" / "maps" / "roof.png"
+    ).write_bytes(b"changed")
+    with pytest.raises(AssetLibraryError, match="does not match the SHA-256"):
+        car_park(library, bays=20, seed=1)
