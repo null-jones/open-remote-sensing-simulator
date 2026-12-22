@@ -12,11 +12,12 @@ from view_helpers import run_text, save
 from orss.core import SpectralGrid
 from orss.materials import MaterialPack
 from orss.render.scene import compile_scene
+from orss.services.geometry.run import check_project_run
 from orss.services.projects import Workspace
 from orss.services.run.materials import RunSpectra
 from orss.services.scene3d import build_view, view_revision
 from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
-from orss.services.scene3d.spectra import VISIBLE_NM
+from orss.services.scene3d.spectra import VISIBLE_NM, PackSpectra, run_draws
 from orss.services.specs.crosscheck import expand_scene
 from orss.services.specs.documents import load_text
 
@@ -201,3 +202,49 @@ def test_a_layered_surface_without_a_pack_is_placeholder_greys_and_names_its_cla
     assert "vegetation.leaf_grass" in info.material_notice
     assert info.ground.colour is not None
     assert not any("magenta" in n for n in info.notes)
+
+
+def short_pack() -> MaterialPack:
+    """One soil unmeasured from 400 to 420 nm."""
+    w = GRID.wavelength_nm
+    values = np.where((w >= 400) & (w <= 420), np.nan, 0.3)
+    return make_pack(GRID, [Spec(values, class_name="soil.dry.loam")])
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_colour_from_estimated_visible_values_is_said_and_strict_refuses_it(
+    project: Path, strict: bool
+) -> None:
+    save(project, "scene", "c", scene_of("{type: class, class: soil.dry.loam}", 1))
+    lookup = PackSpectra(
+        short_pack(), transfer_nm=GRID.wavelength_nm, needed_nm=[(800.0, 900.0)], strict=strict
+    )
+    info = build_view(project, scene="c", spectra=lookup).info
+    said = [n for n in info.notes if "estimated in part of the visible" in n]
+    if strict:
+        # complete for the run, so drawn; not measured over the visible, so no colour
+        assert info.objects[0].colour is None
+        assert "not measured over the visible" in str(info.objects[0].no_colour)
+        assert said == []
+    else:
+        assert info.objects[0].colour == hex_of(np.full(VISIBLE_NM.size, 0.3))
+        (note,) = said
+        assert note.endswith(": m")
+
+
+def test_a_strict_view_draws_nothing_the_run_would_refuse(project: Path) -> None:
+    save(project, "scene", "c", scene_of("{type: class, class: soil.dry.loam}", 1))
+    for strict in (False, True):
+        lookup = PackSpectra(short_pack(), needed_nm=[(405.0, 450.0)], strict=strict)
+        o = build_view(project, scene="c", spectra=lookup).info.objects[0]
+        assert (o.colour is None) == strict
+        if strict:
+            assert "no spectrum of class" in str(o.no_colour)
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_the_view_of_a_run_takes_its_strict_spectra(project: Path, strict: bool) -> None:
+    save(project, "scene", "s", scene_of(PER_INSTANCE, 1))
+    save(project, "run", "r", run_text("s") + ("strict_spectra: true\n" if strict else ""))
+    check = check_project_run(project, "r")
+    assert run_draws(check.bundle)[3] is strict
