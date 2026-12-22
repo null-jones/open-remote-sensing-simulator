@@ -47,7 +47,7 @@ are seldom drawn (0.015 % at 0.95).
 | Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; Python only, no scene document yet |
 
 Alpha-masked mesh cards are holes where the map is below the cut-off. The ground is the endless
-plane `z = 0`.
+plane `z = 0`, unless the render has terrain.
 
 ### Gloss
 
@@ -68,6 +68,45 @@ scatter twice between microfacets: with `alpha` = 1 and `f0` = 1 the lobe return
 
 `E` is tabulated at 128 cosines by quadrature over the visible normals (Heitz, JCGT 7(4), 2018),
 with 0.001 added so that the tabulation error cannot create energy.
+
+## Terrain
+
+`Renderer(..., terrain=TerrainSurface)` puts the mesh of `orss.geo` (two triangles a cell of
+elevation posts) where the plane was, with the ground's material and class and instance id 0.
+Facets are flat: cells larger than pixels give uniform facets, not smoothed relief. The sun and
+sky are the same at every height (one atmosphere, ADR-0003, decision 5).
+
+- **Camera.** `camera.on_terrain(terrain)` puts the target on the ground, so `altitude_m` is the
+  height above it. The renderer refuses a target off the ground, a camera not above the highest
+  terrain, and a frame that sees past the mesh (naming how far).
+- **Beyond the mesh** there is nothing: below the horizon it is dark, above it is sky. Rays to
+  the sun or sky that hit nothing and cross the mesh's outline lower than its highest point are
+  counted (`Renderer.edge_shares`, in the provenance); above 1% `issues` says so. The count is
+  no bound either way: on open slopes much of it looks at lower ground, and ground beyond the
+  mesh that is higher than anything in it could shade rays that are not counted. Camera rays
+  that pass the edge leave their pixel missing, and `issues` counts them.
+- **Memory.** The intersector is built from float32 posts and uint32 faces and nothing else is
+  stored. Measured at 0.5, 2 and 4 million triangles (macOS arm64, 2026-12-22): peak of the
+  build 140 to 145 bytes a triangle, nearly all Embree's, and 578 MB at 4 million, plus 50 MB
+  for the surface itself. `estimate_render` counts 200; the terrain is shared by the workers.
+- **Single precision.** The frame's origin is the camera's target, height included. Embree's
+  error grows with the coordinates and with the size of the triangle, so a ray leaving a
+  surface starts 2⁻²⁰ (1 m + its largest coordinate + the terrain's largest facet edge) off it:
+  0.3 mm with 300 m cells at the target, 4 mm 4 km from it. Light can leak only past a wall or
+  crest thinner than that. An object wins over the terrain if it is less than
+  10⁻⁶ of the ray's length plus the same distance behind it, measured along the ray.
+- **Layers.** `height_m` is above the terrain under each point, and `ground_elevation_m` is that
+  terrain's elevation in its vertical datum.
+
+Tests (`tests/render/test_terrain_render.py`), for a ground of albedo ρ under a sun of unit
+irradiance and a sky of unit radiance:
+
+| Case | Closed form |
+|---|---|
+| Plane of slope a | `K_dir = ρ max(0, cos i)/π`, `K_sky = ρ (1 + cos a)/2` |
+| Ridge of height H, sun zenith θ, δ from the crest's normal | shadow ends `H tan θ cos δ` from the crest |
+| Floor of a valley, walls seen to elevation e | `K_sky = ρ cos e` (first bounce) |
+| V valley, two bounces | 2-D view factors, integrated numerically in the test |
 
 ## Missing values and repaired inputs
 
@@ -213,3 +252,11 @@ Frame cameras only (no pushbroom motion); triangle meshes are flattened for Embr
 20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy. The
 cut-out texture of a mesh is a PNG or JPEG of at most 4096 pixels on a side, four such textures'
 worth per file; the size is read from the header before anything is decoded.
+
+**Large triangles in ordinary meshes can shade themselves.** A ray leaving a surface starts
+2⁻²⁰ (1 m + its largest coordinate) off it, which does not grow with the triangle's size as
+Embree's error does (terrain adds its facet edge; see above). Measured on a mesh of two triangles
+L wide with the middle 5 m up at the frame's origin, 5 cm pixels and the sun at 40° from the
+zenith: with L = 300 m, a 35° slope loses 7.1% of `K_dir` (worst pixel 23%) and a 60° slope 0.9%
+(worst 7.8%); at 10° there is no loss, and none at any of these slopes for L up to 100 m. The same
+applies to a large object standing in a scene with terrain.

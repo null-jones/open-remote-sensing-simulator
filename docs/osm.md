@@ -65,29 +65,51 @@ characters. Escape them before showing them, and never use them raw in file name
 
 `features_from_extract(extract, LocalFrame(lat, lon))` gives buildings (and `building:part`),
 roads and paths, areas (parking, paved, grass, wood, leisure, other land use), water areas and
-water lines, trees and tree rows, in metres east and north of the frame's origin. Each keeps
+water lines, trees and tree rows, barriers (hedge, wall, fence) and standing things mapped as
+nodes (towers, masts, power poles and pylons, street lamps, traffic signals, signs, bins,
+benches, bicycle stands, hydrants, gates, bollards), in metres east and north of the frame's origin. Each keeps
 its element's kind, id and tags, and `layer`, `level`, `tunnel`, `bridge`, `covered` and
 `underground`. Only what a tag states is set; anything else is `None`.
 
-- **Positions** more than 50 km from the origin are refused. Extracts that cross the
-  antimeridian work.
+- **Ground.** Also swimming pools (water), sand, beach, wetland and `landcover`; a canal with
+  `area=yes` is water. An element can be several things, listed ground first: `landuse=residential`
+  with `natural=wood` is both. `building` and `building:part` on one element are one building.
+- **Not there.** `highway` or `building` values such as `proposed`, `construction`, `razed` or
+  `disused` build nothing. Closed `highway=services`, `rest_area` and `platform` are paved areas.
+- **Positions** more than 50 km from the origin are left out and named; the extract is refused
+  only if nothing is nearer. Extracts that cross the antimeridian work.
 - **Selection.** `select_m=(min_x, min_y, max_x, max_y)` keeps the features that touch the
-  rectangle and leaves their shapes alone. Cutting areas to the scene is the scene builder's job.
-- **Outlines** are closed ways and `type=multipolygon` relations. Member ways are joined by
-  shared node ids (by position where the file gives no ids). Rings that touch at a node are
-  split there; which ring is a hole follows from nesting, and roles that contradict it are
-  reported.
-- **Left out and named** in `Features.skipped` and `report()`: outlines that are not closed,
-  cross themselves, run along an edge twice, touch without a shared node, enclose under
-  0.01 m², or have missing members or nodes. A road or water line with missing nodes keeps its
-  unbroken stretches. For complete multipolygons, query with `out geom;` or recurse down the
-  relation (`(._;>;); out body;`).
-- An outer way of a multipolygon is not drawn again as the same kind of thing; other tags on it
-  make their own features.
+  rectangle, leaves their shapes alone, and reports only what reaches it. Cutting areas to the
+  scene is the scene builder's job.
+- **Outlines** are closed ways and `type=multipolygon` relations (a multipolygon is an area, so
+  its `highway` is paved). Member ways are joined by shared node ids (by position where the file
+  gives no ids); nodes at one position are one. Rings that touch at a node are split there; a
+  side that two member ways share is counted even-odd, so that two adjoining holes are one.
+  Which ring is a hole follows from nesting, and roles that contradict it are reported. Member
+  relations are not read.
+- **Tags of a multipolygon.** What only an outer way says (height, levels, layer, name...)
+  belongs to the outer ring the way is on, if it says the same thing as the relation or nothing;
+  the relation's own tags come first. If the outer rings differ in what they are or in such tags,
+  each makes a feature of its own (`Source.index` numbers them); else they make one. Where the
+  relation's tags are on the ways (the old style), each ring says what it is. An outer way is not
+  drawn again as the same thing with the same value; anything else on it makes its own features.
+- **Repaired or contradictory**, in `Features.notes`: joined nodes, shared sides, rings under
+  0.01 m² dropped, outer ways that differ, `min_height` not below `height`.
+- **Left out and named** in `Features.skipped`: outlines that are not closed, cross themselves,
+  run along an edge twice within one way, touch without a shared node, enclose nothing, or have
+  missing members or nodes. A road or water line with missing nodes keeps its unbroken
+  stretches. For complete multipolygons, query with `out geom;` or recurse down the relation
+  (`(._;>;); out body;`). `Features.unused` counts the other elements with a tag for something
+  physical, by tag, so that `report()` says what is not in the scene.
 - A closed `highway` is a line (a roundabout), and an area only with `area=yes` or
   `place=square`.
-- **Lengths** are read from `3.5`, `3.5 m`, `3,5`, `10 ft`, `12'6"` and `2 mi`. Other values
-  are counted, with examples, and left `None`. `building:levels` is not turned into a height.
+- **Lengths** are read from `3.5`, `3.5 m`, `3,5`, `1.5 km`, `10 ft`, `12'6"`, `yd`, `mi` and
+  `nmi`. Zero, values beyond reason (buildings above 1 000 m, more than 200 levels, roads wider
+  than 200 m) and other text are counted once per element, with examples, and left `None`.
+  `building:levels` is not turned into a height.
+- **Heights.** `height` is to the top, roof included; `min_height` is counted from the ground,
+  not from the building's foot or floor.
+- `parking=multi-storey` and `rooftop` are marked on parking areas.
 - `type=building` relations are not read; the outline way carries the building.
 
 ## Checked against real files
@@ -110,6 +132,9 @@ and a budget of decoding work (`MAX_PBF_FIELDS`), which bounds the time a small 
 can take to about a minute.
 
 A PBF file is compact: about 35 MB of real data already reaches the limit of 2 million elements.
+Features have their own limits: 2 million positions, 1 million edges of areas and a budget of
+crossing tests, so that the worst case takes about a minute or two and about 1 GB.
+
 For a larger area, cut it down first, to a smaller box or to the kinds of thing you need, with
 a tool that reads PBF (for example `osmium extract` or `osmium tags-filter`).
 
