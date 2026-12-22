@@ -42,6 +42,7 @@ from orss.scene.spec.models import (
 )
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, rectangle_corners
 from orss.scene.spec.surfaces import LayeredMaterial
+from orss.scene.terrain import refuse_terrain
 from orss.services._common import escape_text
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
@@ -604,6 +605,7 @@ def view_of(
     """
     if scene.scatter:
         raise ValueError("expand the scene's scatter first")
+    refuse_terrain(scene, "the 3D view")
     texture_px = min(max(texture_px, 64), MAX_TEXTURE_PX)
     items = instances_of(scene, mesh_bounds)
     index_of = {n: i for i, n in enumerate(items.names)}

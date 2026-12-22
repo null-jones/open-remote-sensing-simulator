@@ -141,6 +141,11 @@ class IssueCode(StrEnum):
     OVERLAP_POSSIBLE = "overlap_possible"
     """A scatter's spacing is smaller than its objects, so copies may overlap (warning)."""
 
+    MISSING_CREDIT = "missing_credit"
+    """A terrain scene does not say who made its elevation data (warning)."""
+    SURFACE_MODEL = "surface_model"
+    """Objects stand on a surface model, which already contains buildings and trees (warning)."""
+
     # ------------------------------------------------------------ resolving for a backend
     NOT_HONOURED = "not_honoured"
     """The chosen atmosphere backend ignores this value (warning)."""

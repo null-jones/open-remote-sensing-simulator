@@ -248,6 +248,7 @@ def estimate_render(
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
     triangles = sum(len(scene.meshes[i.mesh].faces) for i in scene.instances)
+    terrain = terrain or scene.terrain
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
     peak = _PROCESS_BYTES + triangles * _TRIANGLE_BYTES + ground + in_flight * each
     samples = camera.rows * camera.cols * settings.samples_per_pixel
@@ -428,7 +429,8 @@ class Renderer:
         required_nm: the range over which every spectrum must be known. A transfer that
             needs a missing value inside it is an error; missing values outside it give NaN
             and an entry in :attr:`issues`. Default: every wavelength asked for.
-        terrain: the ground, instead of the plane z = 0. The camera's target must be on it
+        terrain: the ground, instead of the plane z = 0; a scene compiled with terrain brings
+            its own. The camera's target must be on it
             (:meth:`~orss.render.camera.Camera.on_terrain`), the camera above all of it and
             the whole frame over it.
     """
@@ -447,6 +449,10 @@ class Renderer:
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
+        if scene.terrain is not None:
+            if terrain is not None and terrain is not scene.terrain:
+                raise RenderError("the scene's objects are seated on other terrain than given")
+            terrain = scene.terrain
         self.scene, self.camera = scene, camera
         self.required_nm = required_nm
         self._notes: list[str] = list(scene.issues)

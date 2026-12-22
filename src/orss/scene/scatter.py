@@ -513,6 +513,7 @@ def _copy(
         slots=choice.slots,
         semantic_class=choice.semantic_class,
         instance_id=instance_id,
+        seat=choice.seat,
     )
 
 

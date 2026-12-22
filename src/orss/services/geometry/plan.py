@@ -318,12 +318,24 @@ def draw_plan(
     sun: tuple[float, float] | None,
     report: GeometryReport,
     ground_class: str = "ground",
+    note: str | None = None,
 ) -> bytes:
     """A PNG (1140 x 800) of the footprint, the ground, the objects by class (a group as one),
     the heights of tall and stacked ones, the sun and shadows, the camera, a scale bar and
     north. Objects with a problem are outlined red and numbered; the numbers are listed beside
-    the map."""
-    return _png(_compose(items, camera, sun, report, ground_class)[0])
+    the map. ``note`` is written under the map."""
+    image = _compose(items, camera, sun, report, ground_class)[0]
+    if note:
+        draw = ImageDraw.Draw(image)
+        draw.text(
+            (_MAP + _MARGIN, image.height - 24),
+            note,
+            fill=(0, 0, 0),
+            font=ImageFont.load_default(15),
+            stroke_width=3,
+            stroke_fill=(255, 255, 255),
+        )
+    return _png(image)
 
 
 def _compose(

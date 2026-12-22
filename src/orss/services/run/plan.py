@@ -26,6 +26,7 @@ from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec import SceneSpec
+from orss.scene.terrain import refuse_terrain
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
@@ -120,7 +121,14 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = spec.model_dump(mode="json", by_alias=True)
-        # An unset heading is left out, so that runs without one hash as before it existed.
+        # Unset fields added since are left out, so that runs without them hash as before.
+        objects = list((data.get("objects") or {}).values())
+        for entry in (data.get("scatter") or {}).values():
+            objects += entry.get("choices") or []
+        for obj in objects:
+            for name in ("seat", "level_with"):
+                if obj.get(name) is None:
+                    obj.pop(name, None)
         acquisition = data.get("acquisition")
         if acquisition and acquisition.get("image_top_azimuth_deg") is None:
             acquisition.pop("image_top_azimuth_deg", None)
@@ -356,6 +364,7 @@ def plan_run(
     base = Path(base_dir)
     run, sensor = bundle.run, bundle.sensor
     scene = bundle.expanded_scene
+    refuse_terrain(scene, "a run")
     scene_dir = run.scene.path.rpartition("/")[0]
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()

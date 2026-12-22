@@ -200,6 +200,45 @@ noisy measurements are rejected in v0 (clip them before use).
 
 A plain number is a constant: `reflectance: 0.05` means `{type: constant, value: 0.05}`.
 
+### Terrain
+
+`ground` is the plane z = 0 unless it has `type: terrain`, and then the ground follows an
+elevation file ([ADR-0003](adr/0003-georeferencing-and-terrain.md)):
+
+```yaml
+origin: {latitude_deg: 39.95, longitude_deg: -105.29}   # required; no height_m
+ground:
+  type: terrain
+  material: soil
+  elevation:
+    path: dem/USGS_1_n40w106.tif     # beside the scene document, as meshes are
+    sha256: cdc09ccee50f0f4f2c7d69e044f4dc91c667d6563a53bb39462cc3c276e2755f
+    vertical_datum: NAVD88           # and unit: m, when the file does not say
+    unit: m
+    credit: usgs-3dep                # or copernicus-glo-30, or your own text
+```
+
+Optional: `nodata`, `fill_holes_m`, `max_triangles` and `extent_m`. **Heights in the document
+are above the ground** under each thing: a box resting on the ground has `z` = half its height,
+as on flat ground. Objects are placed by `seat`:
+
+| `seat` | Placed | Default for |
+|---|---|---|
+| `lowest` | upright, on the lowest ground under the footprint, so no corner stands clear | box, cylinder, extruded polygon |
+| `centre` | upright, on the ground under its position | mesh, sphere |
+| `tilt` | turned to the plane fitted to the ground under it | plane |
+
+A building's `top_m` is therefore measured from the lowest point where it meets the ground, as
+OpenStreetMap's
+[`height`](https://wiki.openstreetmap.org/wiki/Key:height) is. `level_with: <object>` puts an
+object on the level of an extruded polygon, for the other parts of one building: the level is
+the lowest ground under all of them that reach the ground. The named object may not itself have
+`level_with`. Objects of one `group` are seated as one thing.
+
+So far a terrain scene can be validated, checked and drawn as a plan. A run and the 3D view
+refuse it (`terrain_unsupported`). `check` warns when `credit` is missing, and when objects stand
+on Copernicus GLO-30, which is a surface model that already contains buildings and trees.
+
 ### Materials by class
 
 ```yaml
@@ -820,7 +859,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, seat, level_with, dirt", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -984,6 +1023,9 @@ with north at the top of the image as nearly as the line of sight allows.
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
 | `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |
 | `horizon_in_view`, `sun_below_horizon` | The footprint is unbounded; the image is dark |
+| `buried_by_slope` | Terrain: the ground under an object rises above its top |
+| `steep_terrain` | Terrain: ground round the objects is steeper than 30 degrees |
+| `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the elevation file does not cover the point looked at; the camera is not above the highest ground read |
 
 Occlusion is not considered. Boxes, planes and the footprints of extruded polygons are exact, spheres and upright cylinders are round
 where two of them or the camera are concerned, and meshes are their oriented bounding boxes.

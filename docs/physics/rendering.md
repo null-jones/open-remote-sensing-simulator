@@ -130,6 +130,9 @@ the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile costs abo
 `pixels * (3 kB + 20 B * (1 + sky bases) * wavelengths)` on top of about 0.8 GiB for the process and is never split, so one tile can
 exceed a small budget. `estimate_render(...)` gives peak bytes and an order of magnitude for the
 time before tracing. The image does not depend on the budget.
+It counts 550 bytes for each triangle of an ordinary mesh, instances expanded: 526 measured as
+the peak of building the geometry and Embree's scene for 1 002 528 triangles (macOS arm64,
+2026-12-22).
 
 ## Noise
 

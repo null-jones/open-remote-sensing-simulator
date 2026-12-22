@@ -1,0 +1,153 @@
+"""The terrain surface of a scene document: its elevation file, read and checked."""
+
+import math
+import stat
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+
+from orss.errors import TerrainError, TerrainUnsupportedError
+from orss.geo import (
+    LocalFrame,
+    TerrainSurface,
+    build_terrain,
+    geographic_box,
+    read_elevation,
+)
+from orss.geo.terrain import MAX_TRIANGLES
+from orss.scene.placement import objects_extent
+from orss.scene.scatter import MeshBounds
+from orss.scene.spec.models import SceneSpec, TerrainGround
+
+__all__ = ["COVER_MARGIN_M", "first_hit", "load_terrain", "refuse_terrain"]
+
+COVER_MARGIN_M = 30.0
+"""Ground read beyond what has to be covered, so that nothing stands on the last post."""
+
+
+def refuse_terrain(scene: SceneSpec, what: str) -> None:
+    """Refuse a terrain scene where only flat ground is handled, rather than show it flat.
+
+    Raises:
+        TerrainUnsupportedError: the scene has terrain; the document itself is not at fault.
+    """
+    if isinstance(scene.ground, TerrainGround):
+        raise TerrainUnsupportedError(
+            "ground.type",
+            f"'terrain' is not handled by {what} yet. The scene document is valid and can be "
+            "checked and drawn as a plan; support here is still to come",
+        )
+
+
+def load_terrain(
+    scene: SceneSpec,
+    directory: Path,
+    *,
+    cover_m: tuple[float, float, float, float] | None = None,
+    mesh_bounds: MeshBounds | None = None,
+) -> TerrainSurface:
+    """The ground of an expanded terrain scene, read from the file beside its document.
+
+    What is read holds the origin, the footprints of the objects,
+    ``ground.elevation.extent_m`` and ``cover_m`` (what a camera sees), each in scene metres,
+    and 30 m more, as far as the file reaches; whoever uses a point the file does not reach
+    is refused then.
+
+    Raises:
+        TerrainError: the scene has flat ground, the path leaves the folder through a link, or
+            the file does not say what it measures from and the document does not either.
+        ElevationError: as :func:`~orss.geo.read_elevation` (a missing or changed file among
+            them).
+    """
+    ground, origin = scene.ground, scene.origin
+    if not isinstance(ground, TerrainGround) or origin is None:
+        raise TerrainError("ground.type", "must be 'terrain' for there to be an elevation file")
+    elevation = ground.elevation
+    path = directory
+    for part in elevation.path.split("/"):
+        path = path / part
+        if path.is_symlink():
+            raise TerrainError("ground.elevation.path", "goes through a symbolic link")
+    if not path.exists() or not stat.S_ISREG(path.stat().st_mode):
+        raise TerrainError(
+            "ground.elevation.path",
+            f"names no file: there is no {elevation.path!r} beside the scene",
+        )
+
+    boxes = [(0.0, 0.0, 0.0, 0.0)]
+    for box in (cover_m, elevation.extent_m, objects_extent(scene, mesh_bounds)):
+        if box is not None:
+            boxes.append(box)
+    low_x, low_y = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    high_x, high_y = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    frame = LocalFrame(origin.latitude_deg, origin.longitude_deg)
+    wide = COVER_MARGIN_M
+    grid = read_elevation(
+        path,
+        crop=geographic_box(frame, low_x - wide, low_y - wide, high_x + wide, high_y + wide),
+        require_cover=False,
+        expected_sha256=elevation.sha256,
+        elevation_unit=elevation.unit,
+        vertical_datum=elevation.vertical_datum,
+        nodata=elevation.nodata,
+    )
+    if grid.vertical_datum is None:
+        raise TerrainError(
+            "ground.elevation.vertical_datum",
+            "is required: the file does not say what its heights are measured from; give "
+            " ('NAVD88' for USGS 3DEP, 'EGM2008' for "
+            "Copernicus GLO-30)",
+        )
+    return build_terrain(
+        grid,
+        frame,
+        fill_holes_m=elevation.fill_holes_m,
+        max_triangles=elevation.max_triangles or MAX_TRIANGLES,
+    )
+
+
+def first_hit(
+    surface: TerrainSurface, origin_m: NDArray[np.float64], direction: NDArray[np.float64]
+) -> NDArray[np.float64] | None:
+    """Where a ray first meets the terrain, ``[x, y, z]`` in scene metres, or ``None``.
+
+    For the figures of a check (footprint, pixel size), not for rendering: the ray is followed
+    in steps of a quarter cell and the crossing then halved to 1 mm, so a ridge thinner than a
+    step along the ray can be passed. ``origin_m`` must be above the highest post and
+    ``direction`` a unit vector that points downwards.
+    """
+    top = float(surface.vertices_m[..., 2].max())
+    bottom = float(surface.vertices_m[..., 2].min())
+    if not direction[2] < 0 or origin_m[2] < top:
+        return None
+    near = (top - origin_m[2]) / direction[2]
+    far = (bottom - 1.0 - origin_m[2]) / direction[2]
+    rows, cols = surface.vertices_m.shape[:2]
+    cell = min(
+        abs(float(surface.vertices_m[0, -1, 0] - surface.vertices_m[0, 0, 0])) / (cols - 1),
+        abs(float(surface.vertices_m[0, 0, 1] - surface.vertices_m[-1, 0, 1])) / (rows - 1),
+    )
+    along = (far - near) * math.hypot(direction[0], direction[1])
+    steps = min(math.ceil(along / (cell / 4)) + 2, 2_000_000)
+    t = np.linspace(near, far, steps)
+
+    def above(t_m: NDArray[np.float64]) -> NDArray[np.float64]:
+        x, y, z = (origin_m[i] + t_m * direction[i] for i in range(3))
+        return np.asarray(z - surface.height(x, y, outside_nan=True))
+
+    height = above(t)
+    under = np.flatnonzero(height <= 0)
+    if not under.size:
+        return None
+    first = int(under[0])
+    if first == 0:
+        low = high = float(t[0])
+    else:
+        if not np.isfinite(height[first - 1]):
+            return None  # it came in under the edge
+        low, high = float(t[first - 1]), float(t[first])
+        while high - low > 1e-3:
+            middle = 0.5 * (low + high)
+            low, high = (low, middle) if above(np.array([middle]))[0] <= 0 else (middle, high)
+    return np.asarray(origin_m + high * direction, np.float64)

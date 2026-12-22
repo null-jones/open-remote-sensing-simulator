@@ -1597,6 +1597,12 @@ class OutsideTerrainError(GeoError):
     code = "outside_terrain"
 
 
+class TerrainUnsupportedError(GeoError):
+    """A terrain scene was given to something that only handles flat ground so far."""
+
+    code = "terrain_unsupported"
+
+
 class OsmError(OrssError, ValueError):
     """An OpenStreetMap extract cannot be read (:mod:`orss.osm`). The message names the file,
     the place in it and what is wrong."""
