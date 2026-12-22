@@ -151,8 +151,9 @@ def test_a_rectangle_polygon_gets_the_checks_of_a_box(
             ]
         )
     assert found[0] == found[1]
-    # something is found wherever something is wrong: a shared wall is not
-    assert bool(found[0]) is not (east in (6.0, 20.0) and up == 0.0)
+    # something is found wherever something is wrong; a shared wall (unturned) is not
+    fine = up == 0.0 and (east == 20.0 or (east == 6.0 and turn == 0.0))
+    assert bool(found[0]) is not fine
 
 
 def test_a_polygon_below_the_ground_is_not_called_centred() -> None:
