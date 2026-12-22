@@ -107,6 +107,10 @@ Markers are strict: a typo in a marker name is an error. Coverage is measured on
 - Keep commits small and focused. Each should leave `mise run check` passing.
 - Pull requests target `main`. CI runs `mise run check` on Ubuntu for every pull request (`mise run check-docs` if only documentation changed: Markdown at the root, or Markdown and images under `docs/` and `spikes/`); a macOS run is available on manual dispatch from the Actions tab.
 
+## Licence and file headers
+
+Contributions are under Apache-2.0, the project's licence ([LICENSE](LICENSE)). Source files carry no licence or copyright header; [NOTICE](NOTICE) covers them. Third-party code, data or fonts added to the repository keep their own notices and are listed in `NOTICE`. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+
 ## How work is organised
 
 ORSS is developed in work packages with testable acceptance criteria ([docs/WORK_PACKAGES.md](docs/WORK_PACKAGES.md)) and reviewed for scientific accuracy, code quality and robustness ([docs/ORCHESTRATION.md](docs/ORCHESTRATION.md)). Each acceptance criterion has a test whose docstring names it, for example `"""WP-0.1 AC5: ..."""`.
