@@ -6,7 +6,7 @@ import type { APIRequestContext, Page } from '@playwright/test';
 
 import { createProject, endOfLine, expect, saveExample, shot, test, type Server } from './server';
 
-const SCENE = 'solar_zenith_deg: 35.0';
+const SCENE = 'solar_zenith_deg: 35';
 
 async function project(request: APIRequestContext, slug: string) {
   await createProject(request, slug);
@@ -72,7 +72,7 @@ test('a run shows its summary and plan, and follows the documents', async ({ pag
 
   // Someone else moves a panel out of the picture: the check and plan follow, unasked.
   const before = await plan.getAttribute('src');
-  await theirs(request, 'check', (t) => t.replace('[-40.0, 0.0, 0.01]', '[9000.0, 0.0, 0.01]'));
+  await theirs(request, 'check', (t) => t.replace('[-40, 0, 0.01]', '[9000, 0, 0.01]'));
   await expect(panel.getByRole('heading', { name: '1 layout problem' })).toBeVisible();
   await expect.poll(() => plan.getAttribute('src')).not.toBe(before);
   await page.emulateMedia({ colorScheme: 'light' });
@@ -126,9 +126,9 @@ test('a problem that names a group, and objects partly in view', async ({ page, 
     t
       // Two panels made one thing, far outside the picture; the third across its edge.
       .replace(/^( +)instance_id: [12]$/gm, '$1instance_id: 1\n$1group: target')
-      .replace('[-40.0, 0.0, 0.01]', '[9000.0, 0.0, 0.01]')
-      .replace('[0.0, 0.0, 0.01]', '[9020.0, 0.0, 0.01]')
-      .replace('[40.0, 0.0, 0.01]', '[1280.0, 0.0, 0.01]'),
+      .replace('[-40, 0, 0.01]', '[9000, 0, 0.01]')
+      .replace('[0, 0, 0.01]', '[9020, 0, 0.01]')
+      .replace('[40, 0, 0.01]', '[1280, 0, 0.01]'),
   );
   const panel = checks(page);
   await expect(panel.getByRole('heading', { name: '1 layout problem' })).toBeVisible();
@@ -150,7 +150,7 @@ test('a hand edit is shown and taken in, by keyboard', async ({ page, request, s
   await project(request, 'take');
   await openRun(page, 'take');
   await expect(banner(page)).toHaveCount(0);
-  editByHand(server, 'take', (t) => t.replace(SCENE, 'solar_zenith_deg: 50.0'));
+  editByHand(server, 'take', (t) => t.replace(SCENE, 'solar_zenith_deg: 50'));
   await expect(banner(page)).toContainText('documents/scenes/flat_site.yaml');
   await shot(page, '36-hand-edit-banner');
 
@@ -159,7 +159,7 @@ test('a hand edit is shown and taken in, by keyboard', async ({ page, request, s
     .focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: /Change to documents/ });
-  await expect(dialog).toContainText('+  solar_zenith_deg: 50.0');
+  await expect(dialog).toContainText('+  solar_zenith_deg: 50');
   await expect(dialog).toContainText('you can get it back from the history');
   await expect(dialog.getByRole('button', { name: 'Decide later' })).toBeFocused();
   await shot(page, '37-hand-edit-review');
@@ -168,13 +168,13 @@ test('a hand edit is shown and taken in, by keyboard', async ({ page, request, s
   await expect(page.getByRole('status').filter({ hasText: 'revision 2' })).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
   await page.goto('/p/take/documents/scene/flat_site');
-  await expect(page.locator('.cm-content')).toContainText('solar_zenith_deg: 50.0');
+  await expect(page.locator('.cm-content')).toContainText('solar_zenith_deg: 50');
 });
 
 test('a discarded edit comes back from the history', async ({ page, request, server }) => {
   await project(request, 'discard');
   await openRun(page, 'discard');
-  editByHand(server, 'discard', (t) => t.replace(SCENE, 'solar_zenith_deg: 50.0'));
+  editByHand(server, 'discard', (t) => t.replace(SCENE, 'solar_zenith_deg: 50'));
   await banner(page)
     .getByRole('button', { name: /Review the change/ })
     .click();

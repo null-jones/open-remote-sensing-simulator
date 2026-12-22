@@ -784,7 +784,9 @@ read through one descriptor, at most 4 MiB + 1 byte, and must be a regular file.
 sorted by id, no anchors, strings that another reader might retype (`"yes"`, `"1e3"`, `"null"`)
 quoted, lists of numbers in flow style, and floats written with Python's `repr`, so they read
 back exactly. Reading a dump and dumping it again gives identical text, and YAML and JSON dumps
-read back to equal documents.
+read back to equal documents. A [project](projects.md#comments-and-layout) stores the YAML a
+person wrote, comments and layout included, and uses this canonical form only to say what the
+document means.
 
 ---
 
