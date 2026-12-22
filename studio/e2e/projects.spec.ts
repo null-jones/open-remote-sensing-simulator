@@ -12,13 +12,16 @@ test('an empty workspace offers an example, and projects can be created and open
   await shot(page, '01-projects-empty');
 
   await page.getByRole('button', { name: 'Car park example' }).click();
-  await expect(page).toHaveURL(/\/p\/example\/documents\/run\/car_park_demo/);
+  await expect(page).toHaveURL(/\/p\/example\/view3d\/run\/car_park_demo/);
+  await page.goto('/p/example/documents/run/car_park_demo');
   await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
   await expect(page.getByRole('heading', { name: /^No problems/ })).toBeVisible();
 
   await page.getByRole('link', { name: 'ORSS Studio' }).click();
   await page.getByRole('button', { name: 'Flat site example' }).click();
-  await expect(page).toHaveURL(/\/p\/example-2\/documents\/run\/flat_site_sentinel2/);
+  await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site_sentinel2/);
+  await page.getByRole('link', { name: 'ORSS Studio' }).click();
+  await page.goto('/p/example-2/documents/run/flat_site_sentinel2');
   await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
 
   await page.getByRole('link', { name: 'ORSS Studio' }).click();
@@ -33,7 +36,7 @@ test('an empty workspace offers an example, and projects can be created and open
   await expect(page.getByRole('link', { name: 'Harbour survey' })).toBeVisible();
   await shot(page, '03-projects');
   await page.getByRole('link', { name: 'Harbour survey' }).click();
-  await expect(page).toHaveURL(/\/p\/harbour-survey$/);
+  await expect(page).toHaveURL(/\/p\/harbour-survey\/view3d$/);
 });
 
 test('a project is created and a scene written by keyboard alone', async ({ page }) => {

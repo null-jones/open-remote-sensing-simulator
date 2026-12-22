@@ -65,7 +65,7 @@ test('a large project stays usable, in both themes and on a tablet', async ({
   await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
   console.log(`large cube: spectrum after ${Date.now() - started} ms`);
 
-  await page.getByLabel('Theme').selectOption('light');
+  await page.getByRole('button', { name: 'Light theme' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await shot(page, '16-viewer-light');
 

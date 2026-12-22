@@ -46,7 +46,7 @@ test('two tabs never lose each other’s unsaved edits', async ({ page, context,
   // B has nothing unsaved and follows the other writer; A's edit is none of its business.
   await theirs(request, 'tabs', (t) => t.replace(/solar_azimuth_deg: .*/, 'solar_azimuth_deg: 99'));
   await expect(content(b)).toContainText('solar_azimuth_deg: 99');
-  await a.getByRole('link', { name: 'Runs', exact: true }).click();
+  await a.getByRole('link', { name: 'Simulate', exact: true }).click();
   await a.goBack();
   await expect(content(a)).toContainText('(from A)');
 
@@ -93,7 +93,7 @@ test('a slow save keeps what is typed meanwhile and makes no conflict of itself'
 
   // Leaving while the save is under way, and coming back before it has finished.
   await page.getByRole('button', { name: 'Save' }).click();
-  await page.getByRole('link', { name: 'Runs', exact: true }).click();
+  await page.getByRole('link', { name: 'Simulate', exact: true }).click();
   await page.goBack();
   await expect(page.getByRole('button', { name: 'Saving…' })).toBeVisible();
   await expect(page.getByText('while you were editing')).toHaveCount(0);
