@@ -54,6 +54,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `get_guide` | Start here: workflow, conventions, where the camera looks, the projects |
 | `open_project` | List projects, or one project's documents with revision numbers and hand-edited files |
 | `create_project` | Make an empty project |
+| `new_scene` | A car park or lawn scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
 | `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
 | `describe_preset` | The shipped sensors and atmospheres |
 | `get_document` | A document as YAML, paged by character `offset` when long |

@@ -37,6 +37,7 @@ from orss.services.projects import (
     snapshot_run,
     take_in_edits,
 )
+from orss.services.recipes import recipe_document, save_recipe
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
@@ -126,6 +127,28 @@ class WriteDocument(_Args):
     base_revision: int | str | None = Base
     dry_run: bool = Field(default=False, description="Only validate; save nothing.")
     message: str = Message
+
+
+class NewScene(_Args):
+    recipe: Literal["car_park", "lawn"]
+    parameters: dict[str, Any] = Field(
+        default_factory=dict,
+        description="All optional. Both: condition (0 new to 1 neglected), seed, spectra. "
+        "car_park: bays, rows, occupancy, standard (uk or us) and single effects such as "
+        "paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, depth_m, trees, dry_grass, "
+        "bare_soil, desire_width_m. A wrong name is answered with the list.",
+    )
+    project: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Save into this project; omit to only get the document.",
+    )
+    name: str = Field(default="main", description="Scene name, with project.")
+    base_revision: int | str | None = Base
+    dry_run: bool = Field(default=False, description="With project: validate only.")
+    message: str = Message
+    offset: int = Field(default=0, ge=0, description="Without project: character to start at.")
+    max_chars: int = Field(default=20_000, ge=100, le=100_000)
 
 
 class PatchDocument(_Args):
@@ -730,6 +753,35 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
     return results.result(_saved(root, saved))
 
 
+def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
+    if args.project is None:
+        built = recipe_document(args.recipe, args.parameters)
+        page = built.text[args.offset : args.offset + args.max_chars]
+        end = args.offset + len(page)
+        return results.result(
+            {
+                "total_chars": len(built.text),
+                "next_offset": end if end < len(built.text) else None,
+                **results.issues(built.issues),
+            },
+            results.Stored("the generated scene", page),
+        )
+    root = context.workspace.path(args.project)
+    saved = save_recipe(
+        root,
+        args.name,
+        args.recipe,
+        args.parameters,
+        base_revision=args.base_revision,
+        author=context.author,
+        message=args.message,
+        dry_run=args.dry_run,
+    )
+    is_new = args.dry_run and not _exists(root, "scene", args.name)
+    text = recipe_document(args.recipe, args.parameters).text if args.dry_run else None
+    return results.result(_saved(root, saved, text, is_new))
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     """One tool: what a model reads about it, its arguments and its handler."""
@@ -783,6 +835,15 @@ TOOLS: tuple[ToolSpec, ...] = (
         "Make a new empty project. Returns its slug.",
         CreateProject,
         _create_project,
+        read_only=False,
+    ),
+    ToolSpec(
+        "new_scene",
+        "Write a realistic car park or lawn scene (markings, cars, wear, dirt, worn grass) from a "
+        "few numbers, as an ordinary scene you can then edit. Start here instead of writing "
+        "these by hand.",
+        NewScene,
+        _new_scene,
         read_only=False,
     ),
     ToolSpec(
