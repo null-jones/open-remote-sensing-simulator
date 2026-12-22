@@ -115,6 +115,11 @@ class _Shape:
     cos: float = 1.0
     sin: float = 0.0
 
+    @property
+    def corner_cost(self) -> int:
+        """Comparisons an exact test of this shape counts as, beyond the one for looking."""
+        return 0
+
     def distance(self, x: float, y: float) -> float:
         dx, dy = x - self.x, y - self.y
         u = abs(dx * self.cos + dy * self.sin) - self.half_x
@@ -221,19 +226,26 @@ class _Outline(_Shape):
         super().__init__(float(middle[0]), float(middle[1]), float(half[0]), float(half[1]), 0.0)
         object.__setattr__(self, "rings", rings)
 
+    @property
+    def corner_cost(self) -> int:
+        return len(self.rings.points)
+
     def distance(self, x: float, y: float) -> float:
         from orss.scene.footprints import distance
 
         return distance(self.rings, x, y)
 
     def overlaps(self, other: _Shape) -> bool:
-        from orss.scene.footprints import Rings, boundary_distance, distance, shared_area
+        from orss.scene.footprints import Rings, boundary_distance, distance, meets_rectangle
 
         if other.half_x > 0 and other.half_y > 0:
-            rectangle = Rings.of(other.corners())
-            if shared_area(self.rings, rectangle) > 0:
+            box = (other.x, other.y, other.half_x, other.half_y, other.cos, other.sin)
+            if meets_rectangle(self.rings, *box):
                 return True
-            return other.radius > 0 and boundary_distance(self.rings, rectangle) < other.radius
+            return (
+                other.radius > 0
+                and boundary_distance(self.rings, Rings.of(other.corners())) < other.radius
+            )
         return distance(self.rings, other.x, other.y) < other.radius
 
 
@@ -244,7 +256,7 @@ def _polygon_obstacle(geometry: ExtrudedPolygon, obj: SceneObject) -> _Shape:
     from orss.scene.polygon import make_polygon
 
     t = obj.transform
-    shape = make_polygon(geometry.outline_m, geometry.holes_m)
+    shape = make_polygon(geometry.outer_m, geometry.holes_m)
     local = Rings.of(*(shape.ring(k) for k in range(shape.rings)))
     rx, ry, rz = t.rotation_deg
     if rx or ry:  # tilted: the circle that holds the whole shape
@@ -373,6 +385,11 @@ class _Placer:
         """Whether a point is at least ``clearance`` from every obstacle."""
         for obstacle in self.obstacles:
             self.checks -= 1
+            if obstacle.corner_cost:
+                # nothing is nearer than the box round it
+                if _Shape.distance(obstacle, x, y) >= clearance:
+                    continue
+                self.checks -= obstacle.corner_cost
             if obstacle.distance(x, y) < clearance:
                 return False
         return True
@@ -388,8 +405,10 @@ class _Placer:
                 + obstacle.radius
             )
             near = math.hypot(shape.x - obstacle.x, shape.y - obstacle.y) < reach
-            if near and obstacle.overlaps(shape):
-                return False
+            if near:
+                self.checks -= obstacle.corner_cost
+                if obstacle.overlaps(shape):
+                    return False
         return True
 
     def add(self, x: float, y: float, spacing: float) -> None:

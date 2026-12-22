@@ -24,7 +24,7 @@ RED = {"reflectance": {"type": "tabulated", "wavelength_nm": [350, 590, 610, 110
 def prism(
     outline: list[list[float]], number: int, *, at: tuple[float, float] = (0, 0), **more: Any
 ) -> dict[str, Any]:
-    geometry = {"type": "extruded_polygon", "outline_m": outline, "top_m": 5}
+    geometry = {"type": "extruded_polygon", "outer_m": outline, "top_m": 5}
     if holes := more.pop("holes", None):
         geometry["holes_m"] = holes
     return {

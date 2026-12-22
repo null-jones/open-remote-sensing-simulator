@@ -356,7 +356,7 @@ def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
 def prism_mesh(geometry: ExtrudedPolygon) -> TriangleMesh:
     """The mesh of an extruded polygon in its own frame, slots ``walls`` and ``roof``."""
     prism = extrude(
-        make_polygon(geometry.outline_m, geometry.holes_m), geometry.base_m, geometry.top_m
+        make_polygon(geometry.outer_m, geometry.holes_m), geometry.base_m, geometry.top_m
     )
     return TriangleMesh(
         prism.vertices,

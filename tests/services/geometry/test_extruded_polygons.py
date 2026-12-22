@@ -20,7 +20,7 @@ ELL = [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
 
 
 def house(outline: list, top: float = 6.0, holes: list | None = None) -> dict[str, Any]:
-    return {"type": "extruded_polygon", "outline_m": outline, "holes_m": holes or [], "top_m": top}
+    return {"type": "extruded_polygon", "outer_m": outline, "holes_m": holes or [], "top_m": top}
 
 
 def rect(x0: float, y0: float, x1: float, y1: float) -> list[list[float]]:

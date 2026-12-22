@@ -15,7 +15,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from orss.instrument.spec.models import SensorSpec
-from orss.scene.footprints import contains, shared_area
+from orss.scene.footprints import contains
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec
 from orss.services.geometry.camera import Camera, azimuth_deg
@@ -300,12 +300,15 @@ def _overlapping(
     limit = np.maximum(OVERLAP_M, share * size[smaller].min(axis=1))
     things = np.array(items.things, dtype=object)
     deep = reach > limit
-    for n in np.flatnonzero(~np.isnan(shared)).tolist():
-        smallest = 0.0
-        if shared[n] > 0:
-            areas = [_ground_area(items, int(k)) for k in (i[n], j[n])]
-            smallest = min(OVERLAP_AREA_M2, float(share[n]) * min(areas))
-        deep[n] = reach[n] > OVERLAP_M and shared[n] > smallest
+    outlined = np.flatnonzero(~np.isnan(shared))
+    touched = outlined[shared[outlined] > 0]
+    ground = np.zeros(len(items))
+    for k in np.union1d(i[touched], j[touched]).tolist():
+        ground[k] = footprint_of(items, k).area_m2
+    smallest = np.minimum(OVERLAP_AREA_M2, share * np.minimum(ground[i], ground[j]))
+    deep[outlined] = (reach[outlined] > OVERLAP_M) & (
+        shared[outlined] > np.where(shared[outlined] > 0, smallest[outlined], 0.0)
+    )
     bad = deep & ~patch[i] & ~patch[j] & (things[i] != things[j]).astype(bool)
     low, high = items.low[:, 2], items.high[:, 2]
     higher = np.where(items.center[i, 2] >= items.center[j, 2], i, j)
@@ -352,11 +355,6 @@ def _overlapping(
         count=len(pairs),
         lines=[(f"{a} overlaps {b}", (a, b)) for a, b in list(pairs)[:_NAMED]],
     )
-
-
-def _ground_area(items: Instances, k: int) -> float:
-    footprint = footprint_of(items, k)
-    return shared_area(footprint, footprint)
 
 
 def _how_to_part(
@@ -696,7 +694,12 @@ def check_geometry(
             )
         reach = depths(items, i, j, CONTACT_TOLERANCE_M)
         sub = items if looked == total else _head(items, looked)
-        i, j, reach, shared = meeting_footprints(sub, i, j, reach, CONTACT_TOLERANCE_M)
+        i, j, reach, shared, unjudged = meeting_footprints(sub, i, j, reach, CONTACT_TOLERANCE_M)
+        if unjudged:
+            notes.append(
+                f"outlines are piled so thickly or are so complex that {unjudged} pairs of "
+                "neighbouring objects were not checked for overlap: simplify the outlines"
+            )
         _floating(sub, i, j, found, reach >= -CONTACT_TOLERANCE_M)
         _overlapping(sub, i, j, reach, shared, found)
         if camera is not None:

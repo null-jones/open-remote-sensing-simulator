@@ -23,7 +23,7 @@ def _rect(x0: float, y0: float, x1: float, y1: float) -> list[list[float]]:
 
 
 def _prism(outline: list, top: float, holes: list | None = None) -> dict[str, Any]:
-    return {"type": "extruded_polygon", "outline_m": outline, "holes_m": holes or [], "top_m": top}
+    return {"type": "extruded_polygon", "outer_m": outline, "holes_m": holes or [], "top_m": top}
 
 
 def _scene(objects: dict[str, dict[str, Any]], rho: float = RHO, offset: float = 0.0) -> Any:

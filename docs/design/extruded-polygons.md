@@ -2,7 +2,7 @@
 
 **1. Document form.** A new `geometry` of an object, `extra="forbid"`, coordinates in metres in the object's own frame:
 ```yaml
-geometry: {type: extruded_polygon, outline_m: [[x, y], ...], holes_m: [[[x, y], ...]], base_m: 0.0, top_m: 6.2}
+geometry: {type: extruded_polygon, outer_m: [[x, y], ...], holes_m: [[[x, y], ...]], base_m: 0.0, top_m: 6.2}
 material: brick             # every face not named below
 slots: {roof: clay_tiles}   # optional; names are exactly `roof` and `walls`; each may be a layered surface
 ```

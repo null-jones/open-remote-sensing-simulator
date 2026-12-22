@@ -136,7 +136,7 @@ objects:
   yard:
     geometry:
       type: extruded_polygon
-      outline_m: [[0, 0], [19, 0], [19, 21], [0, 21]]
+      outer_m: [[0, 0], [19, 0], [19, 21], [0, 21]]
       holes_m: [[[5, 5], [14, 5], [14, 16], [5, 16]]]
       top_m: 8
     material: brick

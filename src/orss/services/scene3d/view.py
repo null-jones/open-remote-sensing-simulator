@@ -824,7 +824,7 @@ def view_of(
         if shape == "polygon":
             g = obj.geometry
             assert isinstance(g, ExtrudedPolygon)  # noqa: S101
-            outline = (g.outline_m, g.holes_m, g.base_m, g.top_m)
+            outline = (g.outer_m, g.holes_m, g.base_m, g.top_m)
             # "mesh:" keys are drawn part by part, by slot
             key = prisms.setdefault(outline, f"mesh:polygon{len(prisms)}")
             if key not in shared:

@@ -174,7 +174,7 @@ Giving fields of both forms is an `unknown_field` error on the extra field.
 | `sphere` | `radius_m` | Sphere |
 | `cylinder` | `radius_m`, `height_m` | Closed cylinder, axis along local +z |
 | `mesh` | `path` | Triangle mesh file: `.obj`, `.ply`, `.gltf` or `.glb`, coordinates in metres |
-| `extruded_polygon` | `outline_m`, `holes_m`, `base_m`, `top_m` | A solid with vertical walls and a flat roof over an outline, such as a building; see below. Objects only, not `scatter` choices |
+| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m` | A solid with vertical walls and a flat roof over an outline, such as a building; see below. Objects only, not `scatter` choices |
 
 Sizes are > 0 and at most 1 000 000 m; coordinates are within ±1 000 000 m. A scene has at most
 5000 objects (larger scenes will use instancing in the scene contract) and 1000 materials.
@@ -336,7 +336,7 @@ several threads; see the module docstring.
 block:
   geometry:
     type: extruded_polygon
-    outline_m: [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
+    outer_m: [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
     holes_m: [[[2, 2], [5, 2], [5, 5], [2, 5]]]   # optional courtyards
     top_m: 6.2                                    # base_m defaults to 0
   material: brick
@@ -349,7 +349,7 @@ Corners are `[x, y]` metres in the object's own frame, in either winding order; 
 first at the end is allowed. Edges may not cross or touch, within a ring or between rings, not
 even at one point. Neighbouring corners are at least 1 mm apart, `top_m` at least 1 cm above
 `base_m`. An object has at most 2 000 corners and 100 holes and is at most 10 km wide; a scene
-has at most 100 000 corners. Neighbours that share a wall give the same corners.
+has at most 60 000 corners. Neighbours that share a wall give the same corners.
 
 The roof takes a layered surface like the top of a box. The walls take a material with a
 `reflectance` for now (layered surfaces on walls are refused), and so does `material` when
@@ -358,7 +358,9 @@ The roof takes a layered surface like the top of a box. The walls take a materia
 Geometry checks judge a polygon by the ground it covers, not by its bounding box: two objects
 overlap when their heights share more than 5 cm and their footprints more than 0.5 m² (or, if
 less, 10% of the smaller footprint; 25% for a mesh). A shared wall covers no area, and a car in
-the yard of an L-shaped block is clear of it. The 3D view draws the triangles
+the yard of an L-shaped block is clear of it. A polygon that is tilted (turned about x or y)
+is checked by its bounding box instead. Holes must lie inside the outline; the ground mask
+`inside_areas` accepts a hole outside its outline and ignores it, polygons refuse it. The 3D view draws the triangles
 the renderer traces, with the walls and the roof in their own colours; a layered roof is baked
 to a texture, as the top of a box is. Polygons of one shape share one mesh, and a view over its
 size limits shows the smallest and farthest as their boxes, as with meshes. A shape the view

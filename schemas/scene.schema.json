@@ -1261,7 +1261,7 @@
           "title": "Type",
           "type": "string"
         },
-        "outline_m": {
+        "outer_m": {
           "description": "Corners [x, y] of the outline in the object's own frame, metres, in order round the boundary (either way; repeating the first at the end is allowed). Edges may not cross or touch. Outline and holes together have at most 2000 corners.",
           "items": {
             "maxItems": 2,
@@ -1282,7 +1282,7 @@
           },
           "maxItems": 2001,
           "minItems": 3,
-          "title": "Outline (m)",
+          "title": "Outer (m)",
           "type": "array"
         },
         "holes_m": {
@@ -1332,7 +1332,7 @@
       },
       "required": [
         "type",
-        "outline_m",
+        "outer_m",
         "top_m"
       ],
       "title": "ExtrudedPolygon",

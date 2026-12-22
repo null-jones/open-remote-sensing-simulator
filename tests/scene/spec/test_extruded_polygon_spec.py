@@ -3,17 +3,21 @@
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
+from orss.errors import SpecLoadError
 from orss.scene.scatter import expand_scatter
 from orss.scene.spec import SceneSpec
+from orss.scene.spec.common import MAX_SCENE_CORNERS
 from orss.services.specs.documents import check_data
+from orss.services.specs.serialization import parse_yaml
 
 SQUARE = [[0, 0], [4, 0], [4, 4], [0, 4]]
 
 
 def _scene(obj: dict[str, Any] | None = None, **extra: Any) -> dict[str, Any]:
     house = {
-        "geometry": {"type": "extruded_polygon", "outline_m": SQUARE, "top_m": 3},
+        "geometry": {"type": "extruded_polygon", "outer_m": SQUARE, "top_m": 3},
         "material": "plain",
         "semantic_class": "building",
         "instance_id": 1,
@@ -43,7 +47,7 @@ def _problems(data: dict[str, Any]) -> dict[str, str]:
 
 def _geometry(**values: Any) -> dict[str, Any]:
     return _scene(
-        {"geometry": {"type": "extruded_polygon", "outline_m": SQUARE, "top_m": 3} | values}
+        {"geometry": {"type": "extruded_polygon", "outer_m": SQUARE, "top_m": 3} | values}
     )
 
 
@@ -58,10 +62,10 @@ def test_valid_with_holes_slots_and_a_layered_roof() -> None:
 @pytest.mark.parametrize(
     ("values", "path", "words"),
     [
-        ({"outline_m": [[0, 0], [4, 4], [4, 0], [0, 4]]}, "outline_m/0", "crosses or touches"),
-        ({"outline_m": [[0, 0], [1, 0]]}, "outline_m", "3"),
+        ({"outer_m": [[0, 0], [4, 4], [4, 0], [0, 4]]}, "outer_m/0", "crosses or touches"),
+        ({"outer_m": [[0, 0], [1, 0]]}, "outer_m", "3"),
         ({"holes_m": [[[5, 5], [6, 5], [6, 6]]]}, "holes_m/0", "outside"),
-        ({"holes_m": [[[0, 1], [1, 1], [1, 2]]]}, "outline_m/3", "rings may not cross or touch"),
+        ({"holes_m": [[[0, 1], [1, 1], [1, 2]]]}, "holes_m/0/0", "move the hole at least 1 mm"),
         ({"top_m": 0}, "top_m", "above base_m"),
         ({"height_m": 4}, "height_m", ""),
     ],
@@ -88,6 +92,39 @@ def test_materials_of_walls_and_roof(obj: dict[str, Any], path: str, words: str)
 
 def test_both_slots_need_no_material() -> None:
     assert not _problems(_scene({"material": None, "slots": {"roof": "worn", "walls": "plain"}}))
+
+
+def test_the_old_name_of_the_outline_is_answered_with_the_new() -> None:
+    data = _geometry()
+    geometry = data["objects"]["house"]["geometry"]
+    geometry["outline_m"] = geometry.pop("outer_m")
+    problems = _problems(data)
+    assert "did you mean 'outer_m'" in problems["/objects/house/geometry/outline_m"]
+
+
+def test_holes_that_touch_are_named_with_a_remedy() -> None:
+    holes = [[[1, 1], [2, 1], [2, 2]], [[2, 1], [3, 1], [3, 2]]]
+    (message,) = _problems(_geometry(holes_m=holes)).values()
+    assert "hole 1" in message
+    assert "hole 0" in message
+    assert "make one hole" in message
+
+
+def test_corners_are_counted_in_holes_given_as_tuples(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("orss.scene.spec.models.MAX_SCENE_CORNERS", 6)
+    data = _geometry(holes_m=(((1, 1), (2, 1), (2, 2)),))
+    geometry = data["objects"]["house"]["geometry"]
+    geometry["outer_m"] = tuple(tuple(p) for p in geometry["outer_m"])
+    with pytest.raises(ValidationError, match="7 corners together"):
+        SceneSpec.model_validate(data)
+
+
+def test_too_many_values_are_explained_in_corners() -> None:
+    ring = ", ".join(f"[{k}, 0]" for k in range(70_000))
+    with pytest.raises(SpecLoadError) as refused:
+        parse_yaml(f"a: [{ring}]")
+    assert "corner [x, y]" in str(refused.value)
+    assert str(MAX_SCENE_CORNERS) in str(refused.value)
 
 
 def test_too_many_corners_in_a_scene(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,7 +160,7 @@ def test_scattered_objects_stand_in_the_yard_but_not_in_the_building(turn: float
     }
     data = _scene(
         {
-            "geometry": {"type": "extruded_polygon", "outline_m": ell, "top_m": 3},
+            "geometry": {"type": "extruded_polygon", "outer_m": ell, "top_m": 3},
             "transform": {"rotation_deg": [0, 0, turn]},
         },
         scatter={"cars": {"choices": [car], "region": region, "count": 40, "seed": 2}},

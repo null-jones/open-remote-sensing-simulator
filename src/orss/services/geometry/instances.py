@@ -129,7 +129,7 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
             half = ((high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2)
             offset = ((high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2)
         elif isinstance(g, ExtrudedPolygon):
-            shape = make_polygon(g.outline_m, g.holes_m)
+            shape = make_polygon(g.outer_m, g.holes_m)
             west, south = shape.ring(0).min(axis=0).tolist()
             east, north = shape.ring(0).max(axis=0).tolist()
             kind = POLYGON

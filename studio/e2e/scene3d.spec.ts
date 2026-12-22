@@ -898,7 +898,7 @@ objects:
   ell:
     geometry:
       type: extruded_polygon
-      outline_m: [[-20, -10], [0, -10], [0, -2], [-12, -2], [-12, 10], [-20, 10]]
+      outer_m: [[-20, -10], [0, -10], [0, -2], [-12, -2], [-12, 10], [-20, 10]]
       top_m: 6
     material: brick
     slots: {roof: tiles}
@@ -907,7 +907,7 @@ objects:
   yard:
     geometry:
       type: extruded_polygon
-      outline_m: [[3, -12], [22, -12], [22, 9], [3, 9]]
+      outer_m: [[3, -12], [22, -12], [22, 9], [3, 9]]
       holes_m: [[[8, -7], [17, -7], [17, 4], [8, 4]]]
       top_m: 8
     material: brick

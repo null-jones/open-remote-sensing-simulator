@@ -145,7 +145,7 @@ def _where(ring: int) -> str:
 
 
 def make_polygon(
-    outline_m: Sequence[Sequence[float]], holes_m: Sequence[Sequence[Sequence[float]]] = ()
+    outer_m: Sequence[Sequence[float]], holes_m: Sequence[Sequence[Sequence[float]]] = ()
 ) -> Polygon:
     """Check the rings and put them in the standard winding order.
 
@@ -161,7 +161,7 @@ def make_polygon(
         raise PolygonError(f"has {len(holes_m)} holes; at most {MAX_HOLES} are allowed", 1)
     rings: list[FloatArray] = []
     grids: list[IntArray] = []
-    for k, given in enumerate((outline_m, *holes_m)):
+    for k, given in enumerate((outer_m, *holes_m)):
         ring = np.array(given, np.float64).reshape(-1, 2)
         if len(ring) > 1 and np.array_equal(ring[0], ring[-1]):
             ring = ring[:-1]
@@ -220,12 +220,23 @@ def _check_edges(rings: list[FloatArray], grids: list[IntArray]) -> None:
     size = np.array([len(g) for g in grids])[ring_of]
 
     def fail(i: int, j: int, what: str) -> None:
+        if ring_of[i] == 0 and ring_of[j] != 0:
+            i, j = j, i  # name the hole, which is what there is to move
         k, m = int(ring_of[i]), int(ring_of[j])
         at = rings[k][number[i]]
         other = f"edge {number[j]}" if k == m else f"edge {number[j]} of {_where(m)}"
+        if k == m:
+            remedy = "a ring may not cross or touch itself: move or remove a corner"
+        elif m == 0:
+            remedy = (
+                "a hole may not cross or touch the outline: move the hole at least 1 mm inside "
+                "it, or cut the outline there so that the hole becomes part of it"
+            )
+        else:
+            remedy = "holes may not cross or touch: move them at least 1 mm apart, or make one hole"
         raise PolygonError(
             f"edge {number[i]} of {_where(k)} (from point {number[i]} at east {at[0]:g}, north "
-            f"{at[1]:g}) {what} {other}; rings may not cross or touch",
+            f"{at[1]:g}) {what} {other}; {remedy}",
             k,
             int(number[i]),
         )
