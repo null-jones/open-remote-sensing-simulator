@@ -32,7 +32,6 @@ from orss.render.camera import Camera
 from orss.services.geometry.run import check_project_run
 from orss.services.projects import Workspace
 from orss.services.run.api import run_simulation
-from orss.services.run.materials import RunSpectra
 from orss.services.scene3d import build_view
 from orss.services.scene3d.colour import reflectance_to_linear_rgb
 from orss.services.scene3d.spectra import PackSpectra
