@@ -67,6 +67,25 @@ directory is removed: by the run, by a small watcher process if the run is kille
 run into the same place. The same documents,
 seed and pack give identical files.
 
+## Reading the products
+
+**`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
+reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+
+**One view angle.** The atmosphere is computed for the view angle at the image centre and used for
+every pixel. The run computes the atmosphere again for the view directions of the frame's corners
+and edges and records the largest error for a dark target (reflectance 0.05) near 450 nm in
+`summary.json` (`view_angle_error`); above 1 % it warns and says at which part of the image. Wide
+fields of view in haze are affected most, bright targets and long wavelengths least.
+
+**Leaves.** A leaf transmits light only if its spectrum is a `library` or `class` spectrum of a
+leaf (`vegetation.leaf_broadleaf`, `vegetation.leaf_grass`, `vegetation.leaf_needle`), it is on a
+plane or a mesh, and there is a leaf pack. A number or a table typed into a document cannot state a
+transmittance, so such a surface is opaque, and foliage made that way is far too dark in the near
+infrared; the run names materials worth checking. Solid shapes (box, sphere, cylinder) are
+opaque by intent.
+
 ## As a job
 
 The operation `render.run` runs the same simulation in the background, with progress by tile,
