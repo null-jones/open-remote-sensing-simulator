@@ -475,8 +475,9 @@ class WarpSpec(SpecModel):
 class _LayerCommon(SpecModel):
     name: Id | None = Field(
         default=None,
-        description="A name, unique in the surface. It fixes the layer's random pattern, so a "
-        "named layer keeps its pattern when others are added or its own numbers change.",
+        description="A name, unique in the surface. It fixes the layer's random seed, so a "
+        "named layer keeps its pattern when others are added. Random patches, spots and cracks "
+        "are placed anew when their density or size changes.",
     )
     seed: Seed | None = Field(
         default=None,

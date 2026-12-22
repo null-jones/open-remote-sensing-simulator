@@ -130,6 +130,16 @@ class _Paint:
 
     def fill(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         """Add ``cover`` (the layer's final weight) to the rows of ``out``."""
+        if len(self.split) > 1 or any(self.split):
+            here = np.flatnonzero(cover)  # the noise that shares it out is only needed there
+            if len(here) < len(cover):
+                some = np.zeros((len(out), len(here)))
+                self._share(points[here], cover[here], some)
+                out[:, here] += some
+                return
+        self._share(points, cover, out)
+
+    def _share(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         shares = None
         if len(self.split) > 1:
             shares = blend_weights(
@@ -195,6 +205,31 @@ class CompiledSurface:
                 out[number] = field.evaluate(points)
         return out
 
+    def _showing(self, points: FloatArray) -> FloatArray:
+        """:meth:`coverages`, but 0 where a higher layer hides everything: from the top down,
+        each layer is worked out only where something of it could still be seen."""
+        out = np.zeros((len(self._fields), len(points)))
+        left = np.arange(len(points))
+        number = len(self._fields) - 1
+        while number >= 0 and len(left):
+            field = self._fields[number]
+            seen = points[left]
+            if number and _is_seam_of(field, self._fields[number - 1]):
+                number -= 1
+                below = self._fields[number].evaluate(seen)
+                out[number, left] = below
+                inside = below > 0.0
+                seam = np.zeros(len(seen))
+                seam[inside] = field.evaluate(seen[inside])
+                out[number + 1, left] = seam
+                left = left[(below < 1.0) & (seam < 1.0)]
+            else:
+                value = field.evaluate(seen)
+                out[number, left] = value
+                left = left[value < 1.0]
+            number -= 1
+        return out
+
     def weights(self, points_m: npt.ArrayLike) -> FloatArray:
         """The area fraction of each material of the surface, ``(len(indices), n)``."""
         points = np.asarray(points_m, dtype=np.float64)
@@ -202,7 +237,7 @@ class CompiledSurface:
             raise InvalidSurfaceParameterError(
                 "points_m", f"must have shape (n, 2), got {points.shape}"
             )
-        by_layer = layer_weights(self.coverages(points))
+        by_layer = layer_weights(self._showing(points))
         out = np.zeros((len(self.indices), len(points)))
         for paint, cover in zip(self._paints, by_layer, strict=True):
             paint.fill(points, cover, out)
@@ -569,7 +604,7 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             cluster=_cluster(layer),
             edge_m=layer.edge_m,
         )
-    return Product((field, *masks)) if masks else field
+    return Product((*masks, field)) if masks else field
 
 
 def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
@@ -614,7 +649,7 @@ def _layered(
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
-                seam = Product((seam, *(_mask(m, table.scene) for m in layer.masks)))
+                seam = Product((*(_mask(m, table.scene) for m in layer.masks), seam))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
             paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))

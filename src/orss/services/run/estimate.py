@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, replace
 
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
+from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
@@ -42,6 +43,8 @@ _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: tracing threads evaluate them together.
 _HITS_PER_SAMPLE = 1.5
 _SURFACE_THREADS = 2.0
+#: Memory a thread takes while it builds and looks up the shapes of a surface.
+_SURFACE_WORK_BYTES = 100_000_000
 #: Rays per pixel of the surface-reflectance truth, which also evaluates the surfaces.
 _TRUTH_RAYS = 64
 #: The range quoted around the modelled time: a little faster on a quiet machine (the car park
@@ -207,6 +210,8 @@ def estimate_run(
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    if surfaces:  # the shapes kept, and those being built
+        memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     return RunEstimate(
         camera.rows,
         camera.columns,

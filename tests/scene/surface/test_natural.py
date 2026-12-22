@@ -20,9 +20,9 @@ def scattered(seed: int, count: int = 60_000, side_m: float = 500.0) -> np.ndarr
     return np.random.default_rng(np.random.SeedSequence([seed, 1])).uniform(0, side_m, (count, 2))
 
 
-def mean_over_seeds(make: Any) -> tuple[float, float]:
+def mean_over_seeds(make: Any, count: int = 60_000, side_m: float = 500.0) -> tuple[float, float]:
     """(mean coverage, its standard error) over independent seeds."""
-    means = np.array([make(seed).evaluate(scattered(seed)).mean() for seed in SEEDS])
+    means = np.array([make(seed).evaluate(scattered(seed, count, side_m)).mean() for seed in SEEDS])
     return float(means.mean()), float(means.std(ddof=1) / np.sqrt(len(means)))
 
 
@@ -43,6 +43,24 @@ def mean_over_seeds(make: Any) -> tuple[float, float]:
             0.04,
             0.004,
         ),
+        # options combined: a broad rise and fall on top of a gathering cuts nothing off,
+        # and overlapping soft edges add up as the patches do
+        (
+            lambda s: NoiseCover(
+                0.25, s, (3.0, 1.0), cluster=Cluster(20.0, 1.0), modulation=Cluster(10.0, 1.0)
+            ),
+            0.25,
+            0.008,
+        ),
+        (
+            lambda s: NoiseCover(
+                0.8, s, (3.0, 1.0), cluster=Cluster(20.0, 1.0), modulation=Cluster(10.0, 0.7)
+            ),
+            0.8,
+            0.008,
+        ),
+        (lambda s: Patches(s, coverage=0.3, size_m=(0.6, 2.0), edge_m=0.6), 0.3, 0.006),
+        (lambda s: Patches(s, coverage=0.6, size_m=(0.6, 2.0), edge_m=0.6), 0.6, 0.006),
     ],
 )
 def test_requested_coverage_is_met(make: Any, expected: float, tolerance: float) -> None:
@@ -51,15 +69,32 @@ def test_requested_coverage_is_met(make: Any, expected: float, tolerance: float)
     assert mean == pytest.approx(expected, abs=tolerance)
 
 
-def test_gathering_keeps_the_density_of_spots_and_cracks() -> None:
-    for make in (
+@pytest.mark.parametrize("coverage", [0.3, 0.6])
+def test_requested_coverage_is_met_when_gathered_no_wider_than_the_patches(coverage: float) -> None:
+    """A patch then averages the slow field over its own footprint."""
+    gathered = Cluster(3.0, 1.0)
+    mean, error = mean_over_seeds(
+        lambda s: Patches(s, coverage=coverage, size_m=(0.6, 2.0), cluster=gathered), 20_000, 150.0
+    )
+    assert abs(mean - coverage) < 5 * error + 1e-12
+    assert mean == pytest.approx(coverage, abs=0.008)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
         lambda c: lambda s: Spots(s, density_per_m2=0.05, diameter_m=(0.3, 1.0), cluster=c),
         lambda c: lambda s: Cracks(s, spacing_m=6.0, width_m=0.2, broken=0.0, cluster=c),
-    ):
-        even, even_error = mean_over_seeds(make(None))
-        gathered, gathered_error = mean_over_seeds(make(GATHERED))
-        # where shapes overlap, gathering them covers a little less: allow 6 % for that
-        assert abs(gathered - even) < 5 * np.hypot(even_error, gathered_error) + 0.06 * even
+    ],
+    ids=["spots", "cracks"],
+)
+def test_gathering_keeps_the_density_of_spots_and_cracks(make: Any) -> None:
+    # a smaller area than elsewhere, so that the points share what is built; the standard
+    # error, and with it the z bound, is that of these points
+    even, even_error = mean_over_seeds(make(None), 20_000, 150.0)
+    gathered, gathered_error = mean_over_seeds(make(GATHERED), 20_000, 150.0)
+    # where shapes overlap, gathering them covers a little less: allow 6 % for that
+    assert abs(gathered - even) < 5 * np.hypot(even_error, gathered_error) + 0.06 * even
 
 
 def block_variation(field: Any, block_m: float = 20.0, blocks: int = 20) -> float:
@@ -303,3 +338,11 @@ def test_a_spread_of_zero_changes_nothing() -> None:
     )
     with pytest.raises(InvalidSurfaceParameterError, match="spread"):
         NoiseCover(0.3, 8, spread=11.0)
+
+
+def test_placed_spots_look_the_same_however_their_centre_is_written() -> None:
+    points = scattered(3, 5000, 2.0) - 1.0
+    one = Spots(4, centres=((0.0, 0.3),), diameter_m=(0.6, 0.6))
+    two = Spots(4, centres=((-0.0, 0.1 + 0.2),), diameter_m=(0.6, 0.6))
+    assert one.evaluate(points) == pytest.approx(two.evaluate(points), abs=1e-9)
+    assert one.evaluate(points).max() > 0

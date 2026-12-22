@@ -19,6 +19,7 @@ from orss.scene.catalog import MaterialCatalog
 from orss.scene.layered import CompiledScene, CompiledSurface, compile_scene
 from orss.scene.scatter import expand_scatter
 from orss.scene.spec.models import SceneSpec
+from orss.scene.surface import layer_weights
 from orss.services.specs.documents import check_data
 
 REPO = Path(__file__).resolve().parents[2]
@@ -109,6 +110,7 @@ def test_same_document_gives_same_weights_in_another_process() -> None:
 import hashlib, sys, numpy as np, yaml
 from orss.scene.layered import compile_scene
 from orss.scene.spec.models import SceneSpec
+from orss.scene.surface import layer_weights
 c = compile_scene(SceneSpec.model_validate(yaml.safe_load(open(sys.argv[1]))))
 at = np.random.default_rng(1).uniform(0.0, 22.0, (20000, 2))
 for i in sorted({a[2] for a in c.assignments}):
@@ -621,3 +623,17 @@ def test_a_layers_class_does_not_change_its_pattern_and_has_its_own_rows() -> No
     assert set(a.row_classes) == {None}
     assert sorted(set(b.row_classes), key=str) == [None, "road_marking"]
     np.testing.assert_allclose(a.weights(at), b.weights(at), atol=1e-12)
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_skipping_what_higher_layers_hide_changes_no_weight(name: str) -> None:
+    surface = compiled(example(name)).surface(0)
+    at = points(20_000, 22.0)
+    by_layer = layer_weights(surface.coverages(at))
+    plain = np.zeros((len(surface.indices), len(at)))
+    for paint, cover in zip(surface._paints, by_layer, strict=True):
+        paint._share(at, cover, plain)
+    if surface._dirt_row >= 0:
+        plain *= 1.0 - surface._dirt
+        plain[surface._dirt_row] += surface._dirt
+    np.testing.assert_allclose(surface.weights(at), plain, rtol=0, atol=1e-12)
