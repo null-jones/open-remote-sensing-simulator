@@ -1,0 +1,241 @@
+"""What the recipes share: parameters, condition curves, random streams and spectra.
+
+Every amount follows ``condition``, from 0 (new) through 0.5 (worn) to 1 (neglected), as a
+straight line between those three anchors. The anchors come from the presets of
+``docs/research/surface-variation.md`` (section 4) unless a recipe says "chosen"; at 0 every
+degradation is exactly zero (chosen: the report's "new" column keeps a little dirt and oil).
+"""
+
+import hashlib
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from orss.errors import InvalidRecipeParameterError
+
+Document = dict[str, Any]
+Point = tuple[float, float]
+
+WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0)
+"""Where the illustrative spectra are tabulated."""
+
+
+def curve(condition: float, worn: float, neglected: float, new: float = 0.0) -> float:
+    """The amount at ``condition``: linear from ``new`` (0) to ``worn`` (0.5) to ``neglected``."""
+    if condition <= 0.5:
+        return float(new + (worn - new) * condition / 0.5)
+    return float(worn + (neglected - worn) * (condition - 0.5) / 0.5)
+
+
+def pick(
+    override: float | None, condition: float, worn: float, neglected: float, new: float = 0.0
+) -> float:
+    """``override`` if given, else the curve of ``condition``."""
+    return round(curve(condition, worn, neglected, new=new) if override is None else override, 4)
+
+
+def stream(seed: int, effect: str) -> np.random.Generator:
+    """A generator for one effect, so that changing one effect leaves the others' draws alone."""
+    digest = hashlib.sha256(effect.encode()).digest()
+    return np.random.default_rng(
+        np.random.SeedSequence([seed, int.from_bytes(digest[:8], "little")])
+    )
+
+
+def mm(value: float) -> float:
+    """Round to a millimetre, so that documents are readable and the same everywhere."""
+    return round(float(value), 3) + 0.0
+
+
+def xy(x: float, y: float) -> list[float]:
+    return [mm(x), mm(y)]
+
+
+class RecipeParams(BaseModel):
+    """What every recipe takes."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    condition: float = Field(
+        default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected; drives every effect."
+    )
+    seed: int = Field(default=0, ge=0, le=2**53, description="Same seed, same document.")
+    spectra: Literal["natural", "illustrative", "measured"] = Field(
+        default="natural",
+        description="'natural': measured classes for soil and vegetation, hand-drawn for "
+        "the rest. 'illustrative': spectra written into the document, drawn by hand, not "
+        "measured. 'measured': material classes and ids of the material pack where one "
+        "exists; the rest stays illustrative.",
+    )
+    classes: dict[str, str] | None = Field(
+        default=None,
+        description="With spectra='measured': bind a role to another material class "
+        "('pavement.concrete') or spectral-library id ('slum:A002_sw').",
+    )
+
+
+def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
+    """Validate parameters.
+
+    Raises:
+        InvalidRecipeParameterError: naming the first bad parameter and what is valid; the
+            message lists every bad one.
+    """
+    try:
+        return model.model_validate(dict(values))
+    except ValidationError as exc:
+        found: list[tuple[str, str]] = []
+        for error in exc.errors():
+            name = ".".join(str(part) for part in error["loc"]) or "parameters"
+            text = error["msg"]
+            if error["type"] == "extra_forbidden":
+                text = f"is not a parameter; the parameters are {', '.join(model.model_fields)}"
+            found.append((name, text))
+        name, text = found[0]
+        rest = "".join(f"; {n}: {t}" for n, t in found[1:])
+        raise InvalidRecipeParameterError(name, text + rest) from None
+
+
+# --------------------------------------------------------------------------- spectra
+
+_ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
+    # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
+    # 450-2200 nm in docs/research/surface-variation.md, section 1. Not measurements.
+    "asphalt_dark": (0.05, 0.060, 0.070, 0.078, 0.088, 0.109, 0.106, 0.09),
+    "asphalt_aged": (0.12, 0.146, 0.176, 0.189, 0.197, 0.201, 0.178, 0.16),
+    "concrete": (0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.30, 0.27),
+    "concrete_new": (0.20, 0.26, 0.33, 0.36, 0.38, 0.40, 0.36, 0.33),
+    "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
+    "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
+    "white_paint": (0.24, 0.38, 0.43, 0.45, 0.47, 0.43, 0.34, 0.28),
+    "yellow_paint": (0.08, 0.10, 0.42, 0.55, 0.60, 0.52, 0.40, 0.33),
+    "oil": (0.035, 0.038, 0.042, 0.048, 0.062, 0.095, 0.090, 0.080),
+    "dirt": (0.07, 0.10, 0.14, 0.19, 0.27, 0.38, 0.33, 0.29),
+    "grime": (0.050, 0.065, 0.082, 0.100, 0.135, 0.185, 0.170, 0.150),
+    "soil": (0.06, 0.09, 0.13, 0.18, 0.25, 0.36, 0.31, 0.27),
+    "litter": (0.45, 0.62, 0.66, 0.68, 0.70, 0.55, 0.45, 0.40),
+    "grass_lush": (0.03, 0.040, 0.085, 0.050, 0.48, 0.30, 0.17, 0.09),
+    "grass_thin": (0.04, 0.060, 0.110, 0.095, 0.42, 0.33, 0.20, 0.12),
+    "grass_dry": (0.06, 0.075, 0.135, 0.160, 0.38, 0.35, 0.21, 0.16),
+    "thatch": (0.07, 0.09, 0.16, 0.23, 0.33, 0.38, 0.26, 0.21),
+    "weeds": (0.03, 0.045, 0.095, 0.055, 0.45, 0.30, 0.17, 0.09),
+    "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
+    "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
+    "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
+    "glass": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
+    "car_dirt": (0.08, 0.11, 0.15, 0.20, 0.27, 0.36, 0.31, 0.27),
+    "car_white": (0.45, 0.72, 0.76, 0.77, 0.76, 0.45, 0.20, 0.15),
+    "car_black": (0.030, 0.032, 0.032, 0.033, 0.040, 0.050, 0.050, 0.050),
+    "car_grey": (0.14, 0.17, 0.18, 0.18, 0.20, 0.18, 0.12, 0.10),
+    "car_silver": (0.35, 0.45, 0.47, 0.47, 0.46, 0.38, 0.22, 0.18),
+    "car_blue": (0.10, 0.22, 0.09, 0.05, 0.38, 0.22, 0.12, 0.10),
+    "car_red": (0.04, 0.045, 0.050, 0.40, 0.62, 0.30, 0.15, 0.10),
+    "car_green": (0.04, 0.06, 0.16, 0.07, 0.40, 0.23, 0.12, 0.09),
+}
+
+MEASURED: dict[str, str] = {
+    # Ids and classes of the starter pack (catalog/starter_pack.yaml); the asphalt ids are the
+    # report's "new" and "neglected" choices.
+    "asphalt_dark": "slum:A009_sw",
+    "asphalt_aged": "slum:A002_sw",
+    "concrete": "pavement.concrete",
+    "soil": "soil.dry.loam",
+    "dirt": "soil.dry.sandy_loam",
+    "grass_lush": "surface.lawn",
+    "grass_thin": "surface.pasture",
+    "grass_dry": "surface.dry_grassland",
+    "thatch": "vegetation.dry_litter",
+    "leaves": "vegetation.leaf_broadleaf",
+}
+"""Roles that have measured spectra; all others stay illustrative."""
+
+NATURAL = ("soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves")
+"""The roles drawn from measured classes by default: the illustrative greens look blue."""
+
+
+class Materials:
+    """The materials table of a document, filled as roles are used."""
+
+    def __init__(self, params: RecipeParams) -> None:
+        self.table: Document = {}
+        self.illustrative: list[str] = []
+        self._ids: dict[str, str] = {}
+        self._classes = params.classes or {}
+        if params.classes and params.spectra == "illustrative":
+            raise InvalidRecipeParameterError("classes", "needs spectra='natural' or 'measured'")
+        unknown = sorted(set(self._classes) - set(_ILLUSTRATIVE))
+        if unknown:
+            raise InvalidRecipeParameterError(
+                "classes",
+                f"has no role {unknown[0][:40]!r}; the roles are "
+                f"{', '.join(sorted(_ILLUSTRATIVE))}",
+            )
+        self._measured = params.spectra == "measured"
+        self._roles = {
+            "measured": MEASURED,
+            "natural": {k: v for k, v in MEASURED.items() if k in NATURAL},
+            "illustrative": {},
+        }[params.spectra]
+
+    @property
+    def measured(self) -> bool:
+        return self._measured
+
+    def tone(self, name: str, role: str, other: str | None = None, share: float = 0.0,
+             factor: float = 1.0) -> str:  # fmt: skip
+        """An illustrative material between the spectra of two roles: ``role`` moved ``share``
+        of the way to ``other``, then times ``factor``."""
+        key = f"illustrative_{name}"
+        if key not in self.table:
+            values = np.asarray(_ILLUSTRATIVE[role])
+            if other is not None:
+                values = values + share * (np.asarray(_ILLUSTRATIVE[other]) - values)
+            self.table[key] = {
+                "reflectance": {
+                    "type": "tabulated",
+                    "wavelength_nm": list(WAVELENGTHS_NM),
+                    "values": [round(float(v), 4) for v in np.clip(values * factor, 0.0, 1.0)],
+                }
+            }
+            self.illustrative.append(key)
+        return key
+
+    def __call__(self, role: str) -> str:
+        """The id of the material of a role, adding it to the table."""
+        if role in self._ids:
+            return self._ids[role]
+        source = self._classes.get(role, self._roles.get(role))
+        if source is None:
+            name = f"illustrative_{role}"
+            self.illustrative.append(name)
+            spectrum: Document = {
+                "type": "tabulated",
+                "wavelength_nm": list(WAVELENGTHS_NM),
+                "values": list(_ILLUSTRATIVE[role]),
+            }
+        else:
+            name = role
+            if ":" in source:
+                spectrum = {"type": "library", "spectrum_ids": [source]}
+            else:
+                spectrum = {"type": "class", "class": source, "draw": "per_scene"}
+        self.table[name] = {"reflectance": spectrum}
+        self._ids[role] = name
+        return name
+
+
+def description(lines: Sequence[str], materials: Materials) -> str:
+    """The document's description, naming every illustrative material."""
+    note = (
+        "Spectra of materials whose id starts with 'illustrative_' were drawn by hand: "
+        "they are not measurements."
+    )
+    return "\n".join([*lines, note if materials.illustrative else "All spectra are measured."])
+
+
+def illustrative_colour(role: str) -> tuple[float, float, float]:
+    """Reflectance of a role at 650, 550 and 450 nm (for previews)."""
+    values = _ILLUSTRATIVE[role]
+    return values[3], values[2], values[1]

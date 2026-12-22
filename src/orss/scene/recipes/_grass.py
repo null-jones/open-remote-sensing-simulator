@@ -1,0 +1,62 @@
+"""Turf, shared by the lawn and the car park's verge and islands.
+
+Turf is one blend of thick grass, thin grass, dry grass and thatch that mixes everywhere in
+the given shares, so that dry ground is a change of mixture and not a solid blotch of another
+material. The airborne images in docs/recipes.md show turf this way: little contrast at
+metres, more at decimetres.
+"""
+
+from orss.scene.recipes._common import Document, Materials
+
+_MOTTLE = {"cv": 0.07, "scales_m": [0.7, 0.25, 0.08]}
+
+
+def noise(
+    name: str,
+    material: str,
+    coverage: float,
+    scales: list[float],
+    *,
+    softness: float = 0.8,
+    masks: list[Document] | None = None,
+    brightness: float = 0.0,
+    warp: tuple[float, float] | None = None,
+) -> Document:
+    """A noise layer of the scene format."""
+    layer: Document = {
+        "type": "noise",
+        "name": name,
+        "material": material,
+        "coverage": round(coverage, 4),
+        "scales_m": scales,
+        "softness": softness,
+    }
+    if warp:
+        layer["warp"] = {"amplitude_m": warp[0], "scale_m": warp[1]}
+    if masks:
+        layer["masks"] = masks
+    if brightness:
+        layer["brightness"] = {"cv": round(brightness, 4), "scales_m": [1.5, 0.25, 0.06]}
+    return layer
+
+
+def turf(use: Materials, thin_share: float, dry: float = 0.0, thatch: float = 0.0) -> Document:
+    """A blend in which ``dry`` and ``thatch`` are the shares of the whole and ``thin_share``
+    is the share of thin grass in the rest, which is green. Returns the fields of a blend."""
+    green = max(1.0 - dry - thatch, 0.0)
+    thin_share = min(max(thin_share, 0.0), 1.0)
+    parts = [
+        ("grass_lush", green * (1.0 - thin_share)),
+        ("grass_thin", green * thin_share),
+        ("grass_dry", dry),
+        ("thatch", thatch),
+    ]
+    used = [(role, share) for role, share in parts if share > 1e-4]
+    if len(used) < 2:  # a blend needs two parts
+        used = [("grass_lush", 0.5), ("grass_thin", 0.5)]
+    total = sum(share for _, share in used)
+    blend = [
+        {"material": use(role), "share": round(share / total, 4), "brightness": _MOTTLE}
+        for role, share in used
+    ]
+    return {"scales_m": [9.0, 2.5, 0.7, 0.22, 0.07], "sharpness": 0.55, "blend": blend}

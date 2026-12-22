@@ -39,6 +39,7 @@ async def _session(target: Any) -> None:
         assert not made.is_error
         saved = await client.call_tool(
             "write_document",
+            "new_scene",
             {
                 "project": "p",
                 "kind": "scene",
