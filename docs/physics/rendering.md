@@ -215,10 +215,8 @@ hundred faces given glass or metal would have dark rims.
 that do not depend on wavelength. So `f` is reciprocal and one trace still serves every
 wavelength. The error against exact Fresnel is below 0.004 for the indices named in optics.md.
 
-`g` is tabulated as for gloss but with points clustered at the ends. The 128 midpoints that gloss
-uses are off by up to 0.0026 (high, at `alpha` = 0.05) and 0.0035 (low, near 0.063). Where they are
-low, gloss with `f0 = 1` over a white substrate has an albedo of 1.0025; for paint, `f0` about
-0.04, the error is about 1e-4.
+`g` is tabulated as for gloss, by a quadrature with points clustered at the ends (equally spaced
+points are off by up to 0.0035).
 
 Albedo is at most 1 at every angle, roughness and wavelength (checked by quadrature, up to the
 brightest interior). A white metal returns 0.999.
