@@ -193,20 +193,25 @@ def test_abandoned_image_requests_do_not_stall_the_server(
     gate = server.app.state.context.heavy
     path = f"/api/v1{PICTURE_URL}/image.png?max_dim="
     held = [_send_and_hold(server, f"{path}{100 + i}") for i in range(2 + gate.max_waiting)]
-    _until(lambda: len(started) == 2 and gate.waiting == gate.max_waiting)
-    full = client.get(f"{PICTURE_URL}/image.png")
-    assert (full.status_code, full.json()["code"]) == (503, "busy")
-    for connection in held:
-        connection.close()
-    _until(lambda: gate.waiting == 0)  # the waiting ones are dropped while two still render
-    begun = time.perf_counter()
-    assert client.get("/info").status_code == 200
-    assert client.get(f"{PICTURE_URL}/pixel", params={"row": 0, "col": 0}).status_code == 200
-    assert time.perf_counter() - begun < 5.0
-    release.set()
-    after = client.get(f"{PICTURE_URL}/image.png")
-    assert after.status_code == 200
-    assert len(started) == 3  # the two already running, then this one: no abandoned render ran
+    try:
+        _until(lambda: len(started) == 2 and gate.waiting == gate.max_waiting)
+        full = client.get(f"{PICTURE_URL}/image.png")
+        assert (full.status_code, full.json()["code"]) == (503, "busy")
+        for connection in held:
+            connection.close()
+        _until(lambda: gate.waiting == 0)  # the waiting ones are dropped while two still render
+        begun = time.perf_counter()
+        assert client.get("/info").status_code == 200
+        assert client.get(f"{PICTURE_URL}/pixel", params={"row": 0, "col": 0}).status_code == 200
+        assert time.perf_counter() - begun < 5.0
+        release.set()
+        after = client.get(f"{PICTURE_URL}/image.png")
+        assert after.status_code == 200
+        assert len(started) == 3  # the two already running, then this one: no abandoned render ran
+    finally:  # a failure here must not leave open sockets for a later test to report
+        release.set()
+        for connection in held:
+            connection.close()
 
 
 def test_errors_table_covers_every_code() -> None:
