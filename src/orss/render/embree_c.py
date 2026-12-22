@@ -64,11 +64,23 @@ _WIDTH = 16
 class _Ray16(ctypes.Structure):
     """``RTCRay16``."""
 
-    _fields_ = [  # noqa: RUF012
+    _fields_ = [
         (name, ctypes.c_float * _WIDTH if kind == "f" else ctypes.c_uint * _WIDTH)
         for name, kind in zip(
-            ("org_x", "org_y", "org_z", "tnear", "dir_x", "dir_y", "dir_z", "time", "tfar")
-            + ("mask", "id", "flags"),
+            (
+                "org_x",
+                "org_y",
+                "org_z",
+                "tnear",
+                "dir_x",
+                "dir_y",
+                "dir_z",
+                "time",
+                "tfar",
+                "mask",
+                "id",
+                "flags",
+            ),
             "fffffffffuuu",
             strict=True,
         )
@@ -79,7 +91,7 @@ class _Hit16(ctypes.Structure):
     """``RTCHit16`` of Embree 4.4 with one level of instancing (``instPrimID`` is last and
     exists only in builds with instance arrays)."""
 
-    _fields_ = [  # noqa: RUF012
+    _fields_ = [
         (name, ctypes.c_float * _WIDTH if kind == "f" else ctypes.c_uint * _WIDTH)
         for name, kind in zip(
             ("Ng_x", "Ng_y", "Ng_z", "u", "v", "primID", "geomID", "instID", "instPrimID"),
@@ -90,7 +102,7 @@ class _Hit16(ctypes.Structure):
 
 
 class _RayHit16(ctypes.Structure):
-    _fields_ = [("ray", _Ray16), ("hit", _Hit16)]  # noqa: RUF012
+    _fields_ = [("ray", _Ray16), ("hit", _Hit16)]
 
 
 def _word(structure: type[ctypes.Structure], name: str) -> int:
@@ -190,7 +202,7 @@ def _self_test() -> None:
     top = Scene(_checked=True)
     # x and y doubled, moved 10 along x: the instance's triangle spans (10..12, 0..2) at z 0
     top.add_instance(7, child, np.array([(2.0, 0, 0, 10), (0, 2, 0, 0), (0, 0, 1, 0)]))
-    top.add_triangles(3, triangle + np.float32((0, 0, -5)), np.array([(0, 1, 2)]))
+    top.add_triangles(3, triangle + np.array((0, 0, -5), np.float32), np.array([(0, 1, 2)]))
     top.commit()
     lane = np.arange(_WIDTH)
     u, v = 0.02 + 0.03 * lane, 0.9 - 0.055 * lane
@@ -199,7 +211,7 @@ def _self_test() -> None:
     y = np.where(kind == 0, 2 * v, v)
     z = 1.0 + 0.25 * lane
     origin = np.stack([x, y, z], axis=1).astype(np.float32)
-    direction = np.tile(np.float32((0, 0, -1)), (_WIDTH, 1))
+    direction = np.tile(np.array((0, 0, -1), np.float32), (_WIDTH, 1))
     # 17 rays: a full packet and one lane of the next
     origin = np.concatenate([origin, origin[:1]])
     direction = np.concatenate([direction, direction[:1]])

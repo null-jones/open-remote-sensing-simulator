@@ -1,13 +1,13 @@
 """Comparing the flattened and the instanced Embree routes ray by ray.
 
-The two keep float32 numbers in different frames (an error of position of rounding size moves the
-crossing of a grazing ray along the surface by that error over the cosine of incidence), so a ray that passes within rounding of an
-edge may meet one triangle on one route and its neighbour (or nothing) on the other. Every such
-ray must be explained by a float64 intersection with the triangles involved; anything else is a
-fault. For rays that meet the same triangle on both, the hit points must agree within
-``tolerance``: 2e-6 of the coordinates involved (float32 keeps about 6e-8, and a distance goes
-through a few such operations), divided by the cosine of incidence (at least 0.01), since a
-grazing ray slides along the surface.
+The two keep float32 numbers in different frames, so a ray that passes within rounding of an
+edge may meet one triangle on one route and its neighbour (or nothing) on the other. An error of
+position of rounding size moves the crossing of a grazing ray along the surface by that error
+over the cosine of incidence. Every differing ray must be explained by a float64 intersection
+with the triangles involved; anything else is a fault. For rays that meet the same triangle on
+both, the hit points must agree within ``tolerance``: 2e-6 of the coordinates involved (float32
+keeps about 6e-8, and a distance goes through a few such operations), divided by the cosine of
+incidence (at least 0.01).
 """
 
 from __future__ import annotations
@@ -88,7 +88,8 @@ def _explained(geometry, origin, direction, hit_a, hit_b, scale: float) -> bool:
     # the crossing lies within rounding of an edge or of the ray's start, or the ray runs along
     # the surface
     grazed = [
-        f is not None and (abs(f[1]) <= eps / max(f[2], 0.01) or f[2] <= 1e-3 or abs(f[0]) * f[2] <= eps)
+        f is not None
+        and (abs(f[1]) <= eps / max(f[2], 0.01) or f[2] <= 1e-3 or abs(f[0]) * f[2] <= eps)
         for f in found
     ]
     if any(grazed):
@@ -126,8 +127,7 @@ def compare(geometry: Geometry, origin: np.ndarray, direction: np.ndarray) -> Co
     rows = np.flatnonzero(same)
     if rows.size:
         surfaces = [
-            geometry.surface(ia[rows], fa[rows], u[rows], v[rows])
-            for u, v in ((ua, va), (ub, vb))
+            geometry.surface(ia[rows], fa[rows], u[rows], v[rows]) for u, v in ((ua, va), (ub, vb))
         ]
         apart = np.linalg.norm(surfaces[0].point - surfaces[1].point, axis=1)
         cosine = np.abs(np.einsum("ij,ij->i", surfaces[0].geometric, d[rows]))
@@ -143,7 +143,10 @@ def compare(geometry: Geometry, origin: np.ndarray, direction: np.ndarray) -> Co
         turned = np.abs(surfaces[0].shading - surfaces[1].shading).max(axis=1)
         squash = _squash(geometry, ia[rows])
         worst = int(np.argmax(turned - 4 * squash * moved))
-        assert turned[worst] <= 1e-6 + 4 * squash[worst] * moved[worst], (turned[worst], moved[worst])
+        assert turned[worst] <= 1e-6 + 4 * squash[worst] * moved[worst], (
+            turned[worst],
+            moved[worst],
+        )
     occluded = [x.occluded(origin, direction) for x in (flat, instanced)]
     np.testing.assert_array_equal(occluded[0], ia >= 0)
     np.testing.assert_array_equal(occluded[1], ib >= 0)

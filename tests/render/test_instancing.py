@@ -53,7 +53,7 @@ def _slivers() -> TriangleMesh:
 
 def _far_from_its_origin() -> TriangleMesh:
     ball = sphere_mesh(2)
-    return TriangleMesh(ball.vertices + (4000.0, -3000.0, 0.0), ball.faces)
+    return TriangleMesh(np.add(ball.vertices, (4000.0, -3000.0, 0.0)), ball.faces)
 
 
 def _hostile(offset_m: float = 0.0, flat_last: bool = True) -> Geometry:
@@ -73,15 +73,17 @@ def _hostile(offset_m: float = 0.0, flat_last: bool = True) -> Geometry:
         mesh = k % 4
         placed.append((mesh, transform_matrix(at, rng.uniform(0, 360, 3), scale)))
     for size in (8.0, 6.0, 4.0):  # nested: a ray starts inside all of them
-        placed.append((0, transform_matrix(shift + (0, 0, size / 2), (0, 0, size), (size,) * 3)))
+        placed.append(
+            (0, transform_matrix(np.add(shift, (0, 0, size / 2)), (0, 0, size), (size,) * 3))
+        )
     for x in (-3.0, 0.0, 3.0):  # exactly on the ground
-        placed.append((0, transform_matrix(shift + (x, 7.0, 0.5))))
-        placed.append((2, transform_matrix(shift + (x, -7.0, 0.0), scale=(2, 2, 1))))
-    ball = transform_matrix(shift + (-4000.0 + 2, 3000.0 + 2, 1.5))
-    placed += [(4, ball), (4, transform_matrix(shift + (-4000.0 - 2, 3000.0, 1.0)))]
+        placed.append((0, transform_matrix(np.add(shift, (x, 7.0, 0.5)))))
+        placed.append((2, transform_matrix(np.add(shift, (x, -7.0, 0.0)), scale=(2, 2, 1))))
+    ball = transform_matrix(np.add(shift, (-4000.0 + 2, 3000.0 + 2, 1.5)))
+    placed += [(4, ball), (4, transform_matrix(np.add(shift, (-4000.0 - 2, 3000.0, 1.0))))]
     if flat_last:
         meshes.append(sphere_mesh(1))  # placed once: written out beside the instances
-        placed.append((5, transform_matrix(shift + (5.0, 5.0, 1.0))))
+        placed.append((5, transform_matrix(np.add(shift, (5.0, 5.0, 1.0)))))
     return Geometry(meshes, [Instance(m, matrix, (0,)) for m, matrix in placed])
 
 
@@ -109,7 +111,8 @@ def test_the_route_depends_on_the_triangles_and_their_repetition():
     # nothing repeats, or too little is saved: written out
     assert plan_storage([3_000_000, 3_000_000], [0, 1], linear[:2]).placements == 0
     mixed = plan_storage([tree, 12], [0] * 9 + [1] * 1000, np.tile(np.eye(3), (1009, 1, 1)))
-    assert mixed.instanced[:9].all() and not mixed.instanced[9:].any()
+    assert mixed.instanced[:9].all()
+    assert not mixed.instanced[9:].any()
     assert mixed.stored == tree + 9 + 12 * 1000
 
 
@@ -338,3 +341,43 @@ def test_memory_is_steady_over_50_builds_and_the_scene_survives_garbage_collecti
     for _ in range(40):
         np.testing.assert_array_equal(cycle(), first)
     assert _resident_bytes() - before < 200 * 2**20
+
+
+def test_the_estimate_counts_a_repeated_mesh_once():
+    from orss.render.camera import Camera
+    from orss.render.materials import Lambertian, constant_curve
+    from orss.render.renderer import RenderSettings, estimate_render
+    from orss.render.scene import build_scene
+
+    ball = sphere_mesh(6)  # 81920 triangles
+    grey = [Lambertian(constant_curve(0.5))]
+
+    def peak(copies: int) -> int:
+        placed = [Instance(0, transform_matrix((x, 0, 1)), (0,)) for x in range(copies)]
+        scene = build_scene([ball], placed, grey, ground_material=0)
+        camera = Camera(8, 8, 1.0, 100.0)
+        return estimate_render(scene, camera, RenderSettings(), 1, 3).peak_bytes
+
+    # written out: 60 copies are 4.9 million triangles at 200 bytes; shared: one mesh
+    assert peak(60) - peak(1) == 59 * 81920 * 200
+    assert peak(70) - peak(1) == 81920 * (700 - 200) + 70 * 2000
+
+
+def test_large_mesh_files_count_towards_the_memory_before_a_run(tmp_path):
+    from types import SimpleNamespace
+
+    from orss.scene.spec.models import Mesh
+    from orss.services.run.estimate import mesh_memory_bytes
+
+    (tmp_path / "tree.glb").write_bytes(bytes(10_000_000))
+    (tmp_path / "pebble.glb").write_bytes(bytes(1000))
+
+    def bundle(*paths: str) -> SimpleNamespace:
+        objects = {
+            f"o{i}": SimpleNamespace(geometry=Mesh(type="mesh", path=p))
+            for i, p in enumerate(paths)
+        }
+        return SimpleNamespace(expanded_scene=SimpleNamespace(objects=objects))
+
+    assert mesh_memory_bytes(bundle("tree.glb", "tree.glb"), tmp_path) == 150_000_000
+    assert mesh_memory_bytes(bundle("pebble.glb", "absent.glb"), tmp_path) == 0

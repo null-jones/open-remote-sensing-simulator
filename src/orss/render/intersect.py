@@ -58,6 +58,8 @@ MIN_SAVED_TRIANGLES = 100_000
 """A mesh is instanced when storing it once saves at least this many triangles (about 20 MB);
 rays trace copies of small meshes faster when they are written out."""
 
+#: fewest placements of a mesh for it to be instanced
+MIN_COPIES = 2
 #: a placement with a column shorter than this, or axes this close to lying in a plane, has no
 #: usable inverse, so the copy is written out
 _SINGULAR = 1e-6
@@ -107,7 +109,7 @@ def plan_storage(
         volume = np.abs(np.linalg.det(a))
         usable = (length.min(axis=1) > _SINGULAR) & (volume > _SINGULAR * length.prod(axis=1))
         copies = np.bincount(of[usable], minlength=counts.size)
-        shared = (copies >= 2) & ((copies - 1) * counts >= MIN_SAVED_TRIANGLES)
+        shared = (copies >= MIN_COPIES) & ((copies - 1) * counts >= MIN_SAVED_TRIANGLES)
         instanced = usable & shared[of]
     flat = int(counts[of[~instanced]].sum()) if of.size else 0
     once = int(counts[np.unique(of[instanced])].sum()) if of.size else 0

@@ -11,7 +11,9 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 
+from orss.scene.spec.models import Mesh
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
@@ -25,6 +27,7 @@ __all__ = [
     "RunEstimate",
     "estimate_run",
     "memory_budget_bytes",
+    "mesh_memory_bytes",
     "run_camera",
 ]
 
@@ -156,6 +159,30 @@ def _surface_seconds(bundle: RunBundle, hits: float) -> float:
         default=0.0,
     )
     return hits * per_million / 1e6 / _SURFACE_THREADS
+
+
+#: Memory for each byte of a mesh file (a model is read and held once, whatever its copies):
+#: 600 000 triangles of a 29 MB library tree take about 400 MB.
+_BYTES_PER_MESH_BYTE = 15
+#: Below this the mesh files are within the figure for the process.
+_MESH_BYTES_NOTED = 100_000_000
+
+
+def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
+    """Memory the scene's mesh files will take, judged from their sizes before any is read;
+    0 when they are small or cannot be found."""
+    paths = {
+        o.geometry.path
+        for o in bundle.expanded_scene.objects.values()
+        if isinstance(o.geometry, Mesh)
+    }
+    total = 0
+    for path in paths:
+        try:
+            total += (scene_dir / path).stat().st_size * _BYTES_PER_MESH_BYTE
+        except OSError:
+            continue
+    return total if total >= _MESH_BYTES_NOTED else 0
 
 
 def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:

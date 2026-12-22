@@ -18,6 +18,7 @@ from typing import Protocol
 import numpy as np
 
 from orss.errors import RenderError, SpecValidationError
+from orss.render import intersect
 from orss.render.assets import AssetFiles
 from orss.render.geometry import (
     Geometry,
@@ -29,7 +30,6 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
-from orss.render import intersect
 from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
 from orss.render.materials import (
     BiLambertian,

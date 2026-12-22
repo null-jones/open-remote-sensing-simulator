@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from orss.materials.pack import MaterialPack
-from orss.services.run.estimate import RunEstimate, estimate_run
+from orss.services.run.estimate import RunEstimate, estimate_run, mesh_memory_bytes
 from orss.services.run.live import PreviewSink
 from orss.services.run.output import check_output
 from orss.services.run.pipeline import (
@@ -96,7 +97,12 @@ def run_file(
         check_output(Path(output_dir).resolve(), overwrite)
     if progress:
         progress(0.0, "reading the documents")
-    estimate = estimate_run(load_run_bundle(Path(run_path)), preview=preview)
+    documents = load_run_bundle(Path(run_path))
+    estimate = estimate_run(documents, preview=preview)
+    scene_dir = Path(run_path).parent / documents.run.scene.path.rpartition("/")[0]
+    estimate = replace(
+        estimate, memory_bytes=estimate.memory_bytes + mesh_memory_bytes(documents, scene_dir)
+    )
     check_resources(estimate, Path(output_dir).resolve())
     if on_estimate:
         on_estimate(estimate)
