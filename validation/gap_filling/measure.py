@@ -24,6 +24,7 @@ import yaml
 from numpy.typing import NDArray
 
 from orss.materials import (
+    OPAQUE_WATER_VAPOUR_NM,
     GapBridge,
     MaterialPack,
     bridging,
@@ -33,6 +34,9 @@ from orss.materials import (
 
 COLLECTIONS = ("usgs_splib07", "ecostress", "slum", "madlib", "ecosis")
 END_WIDTHS_NM = (25, 55, 75, 100)
+START_WIDTHS_NM = (10, 25)
+#: the stretches that field spectrometers in the release leave out around the water bands
+VAPOUR_GAPS_NM = {1400: (1340.0, 1450.0), 1900: (1790.0, 1970.0)}
 GAP_WIDTHS_NM = (10, 25, 50)
 GAP_CENTRES_NM = (500.0, 700.0, 765.0, 937.5, 1100.0, 1250.0, 1650.0, 2100.0, 2250.0)
 CLASS_OF_CATEGORY = {
@@ -64,25 +68,38 @@ def population(folder: Path) -> tuple[MaterialPack, NDArray[np.intp]]:
     return pack, np.flatnonzero(np.isfinite(pack.values[:, ~water]).all(axis=1))
 
 
+def class_of(pack: MaterialPack, row: int) -> str:
+    record = pack.get(pack.ids[row]).record
+    # concrete is a mineral surface: its guards apply, and it has its own row
+    if record.material_category == "man_made" and "concrete" in record.material_name.lower():
+        return "pavement.concrete"
+    return CLASS_OF_CATEGORY[record.material_category]
+
+
 def errors(
-    pack: MaterialPack, rows: NDArray[np.intp], cut: NDArray[np.bool_], rule: GapBridge
-) -> dict[str, list[NDArray[np.float64]]]:
-    """Absolute error of every filled value, by error group."""
-    found: dict[str, list[NDArray[np.float64]]] = defaultdict(list)
+    pack: MaterialPack,
+    rows: NDArray[np.intp],
+    cut: NDArray[np.bool_],
+    rule: GapBridge,
+    left_out: NDArray[np.bool_] | None = None,
+) -> dict[str, list[tuple[NDArray[np.float64], NDArray[np.float64]]]]:
+    """``(absolute error, truth)`` over the cut, one pair per filled spectrum, by error
+    group."""
+    found: dict[str, list[tuple[NDArray[np.float64], NDArray[np.float64]]]] = defaultdict(list)
     w = pack.grid.wavelength_nm
-    outside = np.zeros(w.size, dtype=bool)
+    outside = np.zeros(w.size, dtype=bool) if left_out is None else left_out
     for row in rows.tolist():
         truth = pack.values[row].astype(np.float64)
         if not np.isfinite(truth[cut]).all():
             continue
         short = truth.copy()
         short[cut] = np.nan
-        class_name = CLASS_OF_CATEGORY[pack.get(pack.ids[row]).record.material_category]
-        green = bridging._ndvi(short, w) >= rule.green_ndvi
-        if bridging.bridge_row(short, pack.grid, cut, outside, class_name, rule) is None:
+        class_name = class_of(pack, row)
+        green = bridging._is_green(short, w, class_name, rule)
+        if bridging.bridge_row(short, pack.grid, cut & ~outside, outside, class_name, rule) is None:
             continue
         group = bridging.error_group(class_name, green)
-        found[group].append(np.abs(short[cut] - truth[cut]))
+        found[group].append((np.abs(short[cut] - truth[cut]), truth[cut]))
     return found
 
 
@@ -90,32 +107,60 @@ def cuts(w: NDArray[np.float64]) -> dict[tuple[str, int], list[NDArray[np.bool_]
     out: dict[tuple[str, int], list[NDArray[np.bool_]]] = {}
     for width in END_WIDTHS_NM:
         out["end", width] = [w > 2500 - width]
+    for width in START_WIDTHS_NM:
+        out["start", width] = [w < 400 + width]
     for width in GAP_WIDTHS_NM:
         count = width // 5
         out["gap", width] = [(w >= c - 2.5 * count) & (w < c + 2.5 * count) for c in GAP_CENTRES_NM]
     return out
 
 
-def table(
-    pack: MaterialPack, rows: NDArray[np.intp], rule: GapBridge
-) -> dict[str, dict[str, dict[int, tuple[float, float, float, int]]]]:
-    """``kind -> group -> width -> (bias-free mean, p95, worst, spectra)``."""
-    result: dict[str, dict[str, dict[int, tuple[float, float, float, int]]]] = {}
+Table = dict[str, dict[str, dict[int, tuple[float, float, float, int]]]]
+
+
+def _summary(cells: list[tuple[float, float]]) -> tuple[float, float, float, int]:
+    """``(median level, p95 error, worst error, fills)`` of ``(error, level)`` pairs."""
+    e, level = np.array(cells).T
+    return float(np.median(level)), float(np.percentile(e, 95)), float(e.max()), len(cells)
+
+
+def table(pack: MaterialPack, rows: NDArray[np.intp], rule: GapBridge) -> Table:
+    """``kind -> group -> width -> (median level, p95, worst, fills)``. The error of a fill is
+    the one at the far edge of an end, and at the worst point of a gap."""
+    result: Table = {}
     # limits are lifted so that every width is measured for every group
     free = replace(rule, max_end_nm=100.0)
     for (kind, width), masks in cuts(pack.grid.wavelength_nm).items():
-        together: dict[str, list[NDArray[np.float64]]] = defaultdict(list)
+        together: dict[str, list[tuple[float, float]]] = defaultdict(list)
         for cut in masks:
             for group, found in errors(pack, rows, cut, free).items():
-                together[group] += found
-        for group, found in together.items():
-            e = np.concatenate(found)
-            result.setdefault(kind, {}).setdefault(group, {})[width] = (
-                float(e.mean()),
-                float(np.percentile(e, 95)),
-                float(e.max()),
-                len(found),
-            )
+                for e, truth in found:
+                    at = {"end": e.size - 1, "start": 0, "gap": int(np.argmax(e))}[kind]
+                    together[group].append((float(e[at]), float(truth[at])))
+        for group, cells in together.items():
+            result.setdefault(kind, {}).setdefault(group, {})[width] = _summary(cells)
+    return result
+
+
+def vapour_table(pack: MaterialPack, rows: NDArray[np.intp], rule: GapBridge) -> Table:
+    """Gaps over a water-vapour band, on spectra measured inside it too: the worst error in the
+    needed part (outside the band a run leaves out) and inside it. Keyed by the band."""
+    w = pack.grid.wavelength_nm
+    left_out = np.zeros(w.size, dtype=bool)
+    for low, high in OPAQUE_WATER_VAPOUR_NM:
+        left_out |= (w > low) & (w < high)
+    everywhere = rows[np.isfinite(pack.values[rows]).all(axis=1)]
+    _say(f"complete inside the water bands too: {everywhere.size}")
+    result: Table = {}
+    for band, (low, high) in VAPOUR_GAPS_NM.items():
+        cut = (w >= low) & (w <= high)
+        for group, found in errors(pack, everywhere, cut, rule, left_out).items():
+            for kind, part in (("vapour_needed", ~left_out[cut]), ("vapour_inside", left_out[cut])):
+                cells = []
+                for e, truth in found:
+                    at = int(np.flatnonzero(part)[np.argmax(e[part])])
+                    cells.append((float(e[at]), float(truth[at])))
+                result.setdefault(kind, {}).setdefault(group, {})[band] = _summary(cells)
     return result
 
 
@@ -136,9 +181,8 @@ def noisy_ends(pack: MaterialPack, rows: NDArray[np.intp]) -> None:
                     truth = pack.values[row].astype(np.float64)
                     short = truth * (1.0 + noise * rng.standard_normal(truth.size))
                     short[cut] = np.nan
-                    record = pack.get(pack.ids[row]).record
-                    name = CLASS_OF_CATEGORY[record.material_category]
-                    group = bridging.error_group(name, bridging._ndvi(short, w) >= rule.green_ndvi)
+                    name = class_of(pack, row)
+                    group = bridging.error_group(name, bridging._is_green(short, w, name, rule))
                     if bridging.bridge_row(short, pack.grid, cut, outside, name, rule) is not None:
                         found[group].append(np.abs(short[cut] - truth[cut]))
                 cells = ", ".join(
@@ -148,17 +192,15 @@ def noisy_ends(pack: MaterialPack, rows: NDArray[np.intp]) -> None:
                 _say(f"noise {noise:.2f} width {width} nm window {window:.0f} nm: {cells}")
 
 
-def show(
-    title: str, result: dict[str, dict[str, dict[int, tuple[float, float, float, int]]]]
-) -> None:
-    _say(f"\n## {title}: mean / p95 / worst absolute error (fills measured)")
+def show(title: str, result: Table) -> None:
+    _say(f"\n## {title}: median level / p95 / worst absolute error (fills measured)")
     for kind, groups in result.items():
         for group, widths in sorted(groups.items()):
             cells = [
                 f"{w} nm {m:.3f}/{p:.3f}/{x:.2f} ({n})"
                 for w, (m, p, x, n) in sorted(widths.items())
             ]
-            _say(f"{kind:3s} {group:17s} " + "; ".join(cells))
+            _say(f"{kind:13s} {group:17s} " + "; ".join(cells))
 
 
 def main(argv: list[str]) -> int:
@@ -176,7 +218,7 @@ def main(argv: list[str]) -> int:
     cut = pack.grid.wavelength_nm > 2425
     for window in (10.0, 25.0, 50.0, 100.0):
         rule = replace(GapBridge(), end_slope_nm=window, max_end_nm=100.0)
-        found = errors(pack, a, cut, rule)
+        found = {g: [e for e, _ in f] for g, f in errors(pack, a, cut, rule).items()}
         _say(
             f"{window:5.0f} nm "
             + ", ".join(
@@ -187,6 +229,7 @@ def main(argv: list[str]) -> int:
     show("half A (choices made here)", table(pack, a, GapBridge()))
     show("half B (held out)", table(pack, b, GapBridge()))
     everything = table(pack, rows, GapBridge())
+    everything.update(vapour_table(pack, rows, GapBridge()))
     show("all", everything)
 
     if "--write" in argv:
@@ -199,10 +242,11 @@ def main(argv: list[str]) -> int:
         target = Path(bridging.__file__).parent / "catalog" / "fill_errors.yaml"
         target.write_text(
             "# 95th percentile of the absolute reflectance error of a filled value, by group and\n"
-            "# width in nm. Written by validation/gap_filling/measure.py (OpenSpecLib v0.3.0).\n"
+            "# width in nm (vapour_*: by water band): at the far edge of an end, at the worst\n"
+            "# point of a gap. Written by validation/gap_filling/measure.py (OpenSpecLib v0.3.0).\n"
             + yaml.safe_dump({"p95": p95}, sort_keys=True)
         )
-        _say("written", target)
+        _say(f"written {target}")
     return 0
 
 

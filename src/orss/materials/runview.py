@@ -129,12 +129,15 @@ class SkippedSpectrum:
         ranges_nm: the needed ranges ``(low, high)`` it is not measured over: for a spectrum
             that fails on the pack grid, those where a pack value is NaN; for one that passes
             there and fails on the run grid, those where a resampled value is NaN.
+        detail: what the spectrum lacks and, with a bridge, why it was not estimated; empty
+            for the other reasons.
     """
 
     spectrum_id: str
     class_name: str
     reason: SkipReason
     ranges_nm: tuple[tuple[float, float], ...]
+    detail: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -631,6 +634,7 @@ def make_run_view(
         )
     usable = pack_ok_by_range.all(axis=0)
     completed: dict[int, tuple[NDArray[np.float64], tuple[BridgedRange, ...]]] = {}
+    refused: dict[int, list[str]] = {}
     if bridge is not None:
         need = np.logical_or.reduce(pack_masks)
         outside = np.zeros(pack.grid.size, dtype=bool)
@@ -639,7 +643,15 @@ def make_run_view(
         for short in np.flatnonzero(~usable & keep).tolist():
             values = pack.values[short].astype(np.float64)
             class_name = pack.records[short].class_name
-            estimated = bridge_row(values, pack.grid, need, outside, class_name, bridge)
+            estimated = bridge_row(
+                values,
+                pack.grid,
+                need,
+                outside,
+                class_name,
+                bridge,
+                why=refused.setdefault(short, []),
+            )
             if estimated is not None:
                 completed[short] = (values, estimated)
                 usable[short] = True
@@ -657,7 +669,11 @@ def make_run_view(
             effective[k] for k in range(len(effective)) if not pack_ok_by_range[k, failed_row]
         )
         skipped[failed_row] = SkippedSpectrum(
-            record.spectrum_id, record.class_name, SkipReason.UNMEASURED_IN_NEEDED_RANGE, failed
+            record.spectrum_id,
+            record.class_name,
+            SkipReason.UNMEASURED_IN_NEEDED_RANGE,
+            failed,
+            "".join(refused.get(failed_row, [])[:1]),
         )
 
     # 2. The run grid: resample the candidates in blocks, keep those finite where needed.

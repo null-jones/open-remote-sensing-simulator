@@ -1,50 +1,117 @@
 # 95th percentile of the absolute reflectance error of a filled value, by group and
-# width in nm. Written by validation/gap_filling/measure.py (OpenSpecLib v0.3.0).
+# width in nm (vapour_*: by water band): at the far edge of an end, at the worst
+# point of a gap. Written by validation/gap_filling/measure.py (OpenSpecLib v0.3.0).
 p95:
   end:
+    concrete:
+      25: 0.014
+      55: 0.014
+      75: 0.037
+      100: 0.046
     dry_vegetation:
-      25: 0.017
-      55: 0.012
+      25: 0.021
+      55: 0.017
       75: 0.03
-      100: 0.068
-    green_vegetation:
-      25: 0.009
-      55: 0.012
-      75: 0.011
-      100: 0.009
-    man_made:
-      25: 0.011
-      55: 0.013
-      75: 0.022
-      100: 0.025
-    snow:
-      25: 0.005
-      55: 0.005
-      75: 0.005
-      100: 0.006
-    soil_rock:
-      25: 0.015
-      55: 0.032
-      75: 0.048
       100: 0.081
+    green_vegetation:
+      25: 0.014
+      55: 0.021
+      75: 0.02
+      100: 0.017
+    man_made:
+      25: 0.02
+      55: 0.027
+      75: 0.04
+      100: 0.057
+    snow:
+      25: 0.006
+      55: 0.008
+      75: 0.009
+      100: 0.011
+    soil_rock:
+      25: 0.027
+      55: 0.045
+      75: 0.077
+      100: 0.137
   gap:
+    concrete:
+      10: 0.0
+      25: 0.001
+      50: 0.003
     dry_vegetation:
       10: 0.001
-      25: 0.004
-      50: 0.009
+      25: 0.005
+      50: 0.013
     green_vegetation:
       10: 0.002
-      25: 0.007
-      50: 0.018
+      25: 0.008
+      50: 0.025
     man_made:
-      10: 0.001
-      25: 0.005
-      50: 0.012
-    snow:
       10: 0.002
-      25: 0.007
-      50: 0.017
+      25: 0.008
+      50: 0.022
+    snow:
+      10: 0.003
+      25: 0.009
+      50: 0.023
     soil_rock:
       10: 0.003
-      25: 0.004
-      50: 0.006
+      25: 0.005
+      50: 0.007
+  start:
+    concrete:
+      10: 0.013
+      25: 0.027
+    dry_vegetation:
+      10: 0.023
+      25: 0.042
+    green_vegetation:
+      10: 0.009
+      25: 0.018
+    man_made:
+      10: 0.053
+      25: 0.077
+    snow:
+      10: 0.003
+      25: 0.005
+    soil_rock:
+      10: 0.024
+      25: 0.048
+  vapour_inside:
+    concrete:
+      1400: 0.007
+      1900: 0.057
+    dry_vegetation:
+      1400: 0.084
+      1900: 0.109
+    green_vegetation:
+      1400: 0.088
+      1900: 0.097
+    man_made:
+      1400: 0.068
+      1900: 0.069
+    snow:
+      1400: 0.225
+      1900: 0.181
+    soil_rock:
+      1400: 0.104
+      1900: 0.087
+  vapour_needed:
+    concrete:
+      1400: 0.001
+      1900: 0.022
+    dry_vegetation:
+      1400: 0.004
+      1900: 0.035
+    green_vegetation:
+      1400: 0.006
+      1900: 0.028
+    man_made:
+      1400: 0.003
+      1900: 0.02
+    snow:
+      1400: 0.025
+      1900: 0.022
+    soil_rock:
+      1400: 0.006
+      1900: 0.021
