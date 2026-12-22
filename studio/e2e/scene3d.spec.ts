@@ -1034,6 +1034,8 @@ test('what lies on or just above the ground is drawn over it at every distance',
       ['the pavement', [0, 37.5], [120, 3], 0.03, 'blue'],
       ['the patch exactly on the ground', [0, 0], [80, 20], 0, 'red'],
     ] as const) {
+      // From low down the pavement is a line about a pixel wide.
+      if (name === 'low' && colourName === 'blue') continue;
       const got = await wrong(page, [...centre], [...size], up, colourName);
       expect(got.of, `${what}, ${name}: points in the picture`).toBeGreaterThan(50);
       expect(got.wrong, `${what}, ${name}: of ${got.of} points`).toBe(0);
@@ -1045,6 +1047,31 @@ test('what lies on or just above the ground is drawn over it at every distance',
   await look('near');
   await zoom(4);
   await look('far');
+  // And from low down.
+  await canvas(page).evaluate((e) =>
+    (e as unknown as { orssStage: { orbit(a: number, p: number): void } }).orssStage.orbit(0, 0.4),
+  );
+  await look('low');
   await page.getByRole('button', { name: 'Top' }).click();
   await look('top');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, hasTouch: true });
+  test('what lies on the ground is drawn over it', async ({ page, request }) => {
+    await project(request, 'lawns-phone');
+    await put(request, 'lawns-phone', 'scene', 'lawns', LAWNS);
+    await page.goto('/p/lawns-phone/view3d/scene/lawns');
+    await drawn(page);
+    for (const factor of [1, 0.6, 4]) {
+      await canvas(page).evaluate(
+        (e, f) => (e as unknown as { orssStage: { zoom(f: number): void } }).orssStage.zoom(f),
+        factor,
+      );
+      const got = await wrong(page, [0, -57], [60, 34], 0.02, 'green');
+      expect(got.of, `points in the picture, zoom ${factor}`).toBeGreaterThan(20);
+      expect(got.wrong, `zoom ${factor}: of ${got.of} points`).toBe(0);
+    }
+    await shot(page, '3d-lawns-phone');
+  });
 });
