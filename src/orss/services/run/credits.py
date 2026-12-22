@@ -130,13 +130,16 @@ def attribution_text(
         "What the picture and data in this directory were made from. Keep this file with them.",
     ]
     if data is not None:
-        url = f" ({data.licence_url})" if data.licence_url else ""
-        when = f" Data as of {data.extract_time}." if data.extract_time else ""
-        lines += ["", "## Scene data", ""]
-        lines.append(
+        line = (
             f"- {_clean(data.source, 200)}: {_clean(data.attribution, 500)}. Licence: "
-            f"{_clean(data.licence, 100)}{_clean(url, 510)}.{_clean(when, 80)}"
+            f"{_clean(data.licence, 100)}"
         )
+        if data.licence_url:
+            line += f" ({_clean(data.licence_url, 500)})"
+        line += "."
+        if data.extract_time:
+            line += f" Data as of {_clean(data.extract_time, 40)}."
+        lines += ["", "## Scene data", "", line]
     if assets:
         lines += ["", "## 3D models"]
         for asset in assets:

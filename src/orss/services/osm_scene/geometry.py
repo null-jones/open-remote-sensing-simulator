@@ -2,7 +2,7 @@
 
 import itertools
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Sequence, Set
 
 Point = tuple[float, float]
 
@@ -84,3 +84,32 @@ def distance_to_segment(point: Sequence[float], a: Sequence[float], b: Sequence[
     if length:
         t = min(max(((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length, 0.0), 1.0)
     return math.dist(point, (a[0] + t * dx, a[1] + t * dy))
+
+
+def simplify(
+    points: Sequence[Sequence[float]], keep: Set[tuple[float, float]], tolerance_m: float
+) -> list[list[float]]:
+    """Douglas-Peucker on each stretch between the points in ``keep`` (and the two ends), so
+    that a corner two shapes share stays in both and their common side stays common."""
+    out = [list(points[0])]
+    start = 0
+    for end in range(1, len(points)):
+        if end == len(points) - 1 or (points[end][0], points[end][1]) in keep:
+            out += _stretch(points[start : end + 1], tolerance_m)[1:]
+            start = end
+    return out
+
+
+def _stretch(points: Sequence[Sequence[float]], tolerance_m: float) -> list[list[float]]:
+    kept = {0, len(points) - 1}
+    todo = [(0, len(points) - 1)]
+    while todo:
+        first, last = todo.pop()
+        if last - first < 2:
+            continue
+        a, b = points[first], points[last]
+        far = max(range(first + 1, last), key=lambda i: distance_to_segment(points[i], a, b))
+        if distance_to_segment(points[far], a, b) > tolerance_m:
+            kept.add(far)
+            todo += [(first, far), (far, last)]
+    return [list(points[i]) for i in sorted(kept)]

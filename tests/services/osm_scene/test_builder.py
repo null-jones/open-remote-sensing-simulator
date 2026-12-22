@@ -1,17 +1,23 @@
 """WP-2.10b: features of a hand-made map to a scene."""
 
+import json
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import pytest
 
+from orss.errors import SceneTooLargeError
 from orss.geo.frames import LocalFrame
 from orss.osm import parse_osm
+from orss.osm.features import Features, features_from_extract
 from orss.scene.layered import compile_scene
 from orss.scene.spec.models import SceneSpec
 from orss.services.osm_scene import BuilderOptions, BuiltScene, scene_from_extract
-from orss.services.specs.documents import check_data
+from orss.services.osm_scene.geometry import simplify
+from orss.services.specs.documents import CheckResult, check_data
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue
 
 ORIGIN = (52.0, 5.0)
 FRAME = LocalFrame(*ORIGIN)
@@ -38,20 +44,25 @@ class Map:
         self.ways.append(f'<way id="{self.next_way}">{inner}</way>')
         return self.next_way
 
+    def extract_xml(self) -> bytes:
+        nodes = []
+        for (x, y), i in self.nodes.items():
+            lat, lon = FRAME.from_local(x, y)
+            nodes.append(f'<node id="{i}" lat="{float(lat):.7f}" lon="{float(lon):.7f}"/>')
+        return f'<osm version="0.6">{"".join(nodes)}{"".join(self.ways)}</osm>'.encode()
+
+    def features(self) -> Features:
+        return features_from_extract(parse_osm(self.extract_xml()), FRAME)
+
     def box(self, x0: float, y0: float, x1: float, y1: float, **tags: str) -> int:
         return self.way([(x0, y0), (x1, y0), (x1, y1), (x0, y1)], closed=True, **tags)
 
     def build(
         self, half_m: float = 100, seed: int = 1, options: BuilderOptions | None = None
     ) -> BuiltScene:
-        nodes = []
-        for (x, y), i in self.nodes.items():
-            lat, lon = FRAME.from_local(x, y)
-            nodes.append(f'<node id="{i}" lat="{float(lat):.7f}" lon="{float(lon):.7f}"/>')
-        xml = f'<osm version="0.6">{"".join(nodes)}{"".join(self.ways)}</osm>'
         lat, lon = FRAME.from_local([-half_m, half_m], [-half_m, half_m])
         bbox = (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1]))
-        return scene_from_extract(parse_osm(xml.encode()), bbox, seed, options)
+        return scene_from_extract(parse_osm(self.extract_xml()), bbox, seed, options)
 
 
 def valid(built: BuiltScene) -> SceneSpec:
@@ -80,7 +91,7 @@ def town() -> Map:
     return town
 
 
-@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize("seed", range(50))
 def test_a_town_is_a_valid_scene_for_every_seed(seed: int) -> None:
     valid(town().build(seed=seed))
 
@@ -215,3 +226,104 @@ def test_the_document_names_the_source_and_licence() -> None:
     text: Any = town().build().document["metadata"]["description"]
     assert "OpenStreetMap contributors" in text
     assert "ODbL" in text
+
+
+# --------------------------------------------------------------------------- limits and record
+
+
+def test_provenance_lists_elements_and_what_was_assumed() -> None:
+    built = town().build()
+    found = valid(built).provenance
+    assert found is not None
+    assert found.licence == "ODbL 1.0"
+    assert set(found.objects) == set(built.document["objects"])
+    given = [k for k, v in built.document["objects"].items() if v["geometry"]["top_m"] == 9]
+    assert "height" not in found.objects[given[0]].assumed
+    assert found.objects[given[0]].elements[0].startswith("w")
+    road = next(v for k, v in found.layers.items() if k.startswith("road"))
+    assert road.assumed == ("surface", "width")
+
+
+def test_the_record_of_5000_objects_costs_what_is_said() -> None:
+    entry = {"elements": ["w1059391053"], "assumed": ["height", "roof material", "wall material"]}
+    record = {f"building_w{i + 1059391053}": entry for i in range(5000)}
+    size = len(json.dumps(record))
+    # about 130 bytes an object: 0.66 MB of the 4 MiB a document may hold
+    assert 500_000 < size < 800_000
+
+
+def test_detail_is_given_up_in_order_and_then_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    from orss.services.osm_scene import builder
+
+    refusals: list[int] = []
+    real = builder.check_data
+
+    def strict(document: Any, kind: Any) -> Any:
+        ground = document["materials"]["ground_surface"]
+        ids = any("elements" in v for v in document["provenance"]["objects"].values())
+        refusals.append(1)
+        worn = any(layer["type"] == "cracks" for layer in ground["layers"])
+        limit = Issue("scene", "/x", IssueCode.TOO_MANY, "too much")
+        if ids or worn:
+            return CheckResult(None, (limit,))
+        return real(document, kind)
+
+    monkeypatch.setattr(builder, "check_data", strict)
+    built = town().build()
+    assert len(refusals) == 5
+    assert any("element ids are left out" in line for line in built.report)
+    assert any("wear is left out" in line for line in built.report)
+
+    def always(document: Any, kind: Any) -> Any:
+        return CheckResult(None, (Issue("scene", "/x", IssueCode.TOO_MANY, "too much"),))
+
+    monkeypatch.setattr(builder, "check_data", always)
+    with pytest.raises(SceneTooLargeError, match="smaller bbox"):
+        town().build()
+
+
+def test_simplified_neighbours_keep_their_common_side() -> None:
+    made = Map()
+    wiggle = [(0.0, y / 2) for y in range(0, 41)]
+    wiggle = [(0.05 if i % 2 else 0.0, y) for i, (_, y) in enumerate(wiggle)]
+    made.way([(-20, 0), *wiggle, (-20, 20)], closed=True, landuse="grass")
+    made.way([(20, 0), *wiggle, (20, 20)], closed=True, natural="water")
+    from orss.services.osm_scene import ground
+    from orss.services.osm_scene.materials import Materials
+    from orss.services.osm_scene.report import BuildReport
+
+    features = made.features()
+    found, _ = ground.build_ground(
+        features, (-50, -50, 50, 50), BuilderOptions(), Materials(), BuildReport(), 0.3
+    )
+    rings = [
+        {tuple(p) for p in layer["masks"][0]["areas"][0]["outer_m"]} for layer in found["layers"]
+    ]
+    assert len(rings) == 2
+    common = rings[0] & rings[1]
+    assert len(common) == len(wiggle)  # shared corners all stay
+
+
+def test_a_lone_wiggle_is_simplified() -> None:
+    wiggle = [(0.05 if i % 2 else 0.0, i / 2) for i in range(41)]
+    found = simplify(wiggle, frozenset(), 0.3)
+    assert found == [[0.0, 0.0], [0.0, 20.0]]
+
+
+def test_unmapped_ground_by_a_car_park_is_paved_and_large_shops_have_light_roofs() -> None:
+    made = Map()
+    made.box(0, 0, 30, 30, amenity="parking")
+    made.box(-60, -40, -20, 0, building="yes")  # 1600 m2
+    made.box(50, 50, 60, 60, building="house")
+    built = made.build()
+    valid(built)
+    names = [layer["name"] for layer in built.document["materials"]["ground_surface"]["layers"]]
+    assert names[0] == "aprons"
+    found = shares(built)
+    assert found["paved"] > 0.2
+    roofs = {v["slots"]["roof"] for v in built.document["objects"].values()}
+    assert roofs & {"roof_metal_light", "roof_membrane"}
+    assert roofs & {"roof_clay_tile", "roof_concrete_tile"}
+    assert any("assumed paved" in line for line in built.report)
+    other = made.build(options=BuilderOptions(unmapped_ground="soil")).document
+    assert "aprons" not in str(other["materials"]["ground_surface"]["layers"])

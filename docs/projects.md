@@ -560,6 +560,7 @@ changed once released) and may carry structured data in `details`.
 | `run_output` | `RunOutputError` | A run's output directory is in use, or there is not enough disk space. |
 | `run_request` | `RunRequestError` | A simulation was asked for in a way that cannot work. |
 | `view_too_large` | `ViewTooLargeError` | A scene is too large for the 3D view (triangles, textures or bytes); the message says what to change. The simulation is not affected. |
+| `osm_scene_too_large` | `SceneTooLargeError` | The scene built from a map is beyond the limits of a scene even without detail; use a smaller bbox. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |

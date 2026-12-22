@@ -250,6 +250,12 @@ class ViewTooLargeError(OrssError, ValueError):
     code = "view_too_large"
 
 
+class SceneTooLargeError(OrssError, ValueError):
+    """A scene built from a map is beyond the limits of a scene; use a smaller area."""
+
+    code = "osm_scene_too_large"
+
+
 class SpectralError(OrssError, ValueError):
     """Base class for invalid values given to the spectral core (:mod:`orss.core`)."""
 

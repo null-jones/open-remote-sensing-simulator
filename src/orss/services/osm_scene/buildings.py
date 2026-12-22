@@ -186,7 +186,7 @@ def _set_heights(solids: list[_Solid], seed: int, options: BuilderOptions,
         if solid.top_m - solid.base_m < 0.01 or solid.top_m > 1000:
             report.note(f"{source.kind} {source.id}: height {solid.top_m:g} m not above its base")
             continue
-        report.tally("buildings: height", solid.assumed)
+        report.tally("buildings: height", solid.assumed, (source.kind, source.id))
         built.append(solid)
     return built
 
@@ -281,7 +281,7 @@ def build_objects(
             name = f"{name}_part"
         tags = source.tags
         role = ROOF_ROLES.get(tags.get("roof:material", ""))
-        report.tally("buildings: roof material", role is None)
+        report.tally("buildings: roof material", role is None, (source.kind, source.id))
         if role is None:
             if is_large_commercial(building, geometry.ring_area(solid.outline)):
                 stock = "large_commercial"
@@ -290,7 +290,7 @@ def build_objects(
             roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
             role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
         wall = WALL_ROLES.get(tags.get("building:material", ""))
-        report.tally("buildings: wall material", wall is None)
+        report.tally("buildings: wall material", wall is None, (source.kind, source.id))
         if wall is None:
             industrial = building.value in ("industrial", "warehouse")
             wall = "concrete_wall" if industrial else "brick_wall"

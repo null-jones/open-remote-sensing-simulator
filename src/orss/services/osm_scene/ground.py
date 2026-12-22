@@ -70,6 +70,9 @@ class Layers:
     rect_m: tuple[float, float, float, float]
     layers: list[dict[str, Any]] = field(default_factory=list)
     sources: dict[str, list[Source]] = field(default_factory=dict)
+    tolerance_m: float = 0.0
+    shared: frozenset[tuple[float, float]] = frozenset()
+    """Corners of more than one outline or line: simplification keeps them."""
 
     def _name(self, name: str) -> str:
         found, n = name, 1
@@ -111,6 +114,19 @@ class Layers:
             self.sources[layer["name"]] = list(sources)
         return str(layer["name"])
 
+    def ring(self, points: Sequence[geometry.Point]) -> list[list[float]]:
+        ring = geometry.clean_ring(points)
+        if self.tolerance_m and len(ring) > 4:
+            closed = geometry.simplify([*ring, ring[0]], self.shared, self.tolerance_m)[:-1]
+            return closed if len(closed) >= 3 else ring
+        return ring
+
+    def line(self, points: Sequence[Sequence[float]]) -> list[list[float]]:
+        line = geometry.clean_line(points)
+        if self.tolerance_m and len(line) > 2:
+            return geometry.simplify(line, self.shared, self.tolerance_m)
+        return line
+
     def rectangle(self) -> dict[str, Any]:
         x0, y0, x1, y1 = self.rect_m
         corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
@@ -128,10 +144,10 @@ class Layers:
         items: list[tuple[Source, dict[str, Any], int]] = []
         for source, polygons in shapes:
             for polygon in polygons:
-                outer = geometry.clean_ring(polygon.outer)
+                outer = self.ring(polygon.outer)
                 if len(outer) < 3:
                     continue
-                holes = [r for h in polygon.holes if len(r := geometry.clean_ring(h)) >= 3]
+                holes = [r for h in polygon.holes if len(r := self.ring(h)) >= 3]
                 size = len(outer) + sum(map(len, holes))
                 items.append((source, {"outer_m": outer, "holes_m": holes}, size))
         for chunk in _chunks(items, MAX_AREAS):
@@ -249,10 +265,10 @@ def _ground_areas(features: Features, out: Layers, report: BuildReport,
         elif area.category == "hedge":
             key = "floor"
         elif area.category == "parking":
-            report.tally("parking areas: surface", role is None)
+            report.tally("parking areas: surface", role is None, (source.kind, source.id))
             key = f"={role or 'asphalt'}"
         elif area.category == "paved":
-            report.tally("paved areas: surface", role is None)
+            report.tally("paved areas: surface", role is None, (source.kind, source.id))
             key = f"={role or 'concrete_paver'}"
         else:  # leisure
             if role is None and area.value not in ("pitch", "playground", "garden", "park",
@@ -280,10 +296,12 @@ def _water(features: Features, out: Layers, report: BuildReport, options: Builde
         if _buried(water.source):
             report.note(f"{water.source.kind} {water.source.id}: water in a culvert, not drawn")
             continue
-        report.tally("waterways: width", water.width_m is None)
+        report.tally(
+            "waterways: width", water.width_m is None, (water.source.kind, water.source.id)
+        )
         kind = water.value if water.value in assumptions.WATER_WIDTHS_M else "other"
         width = water.width_m if water.width_m is not None else options.water_width(kind)
-        lines.append((water.source, geometry.clean_line(water.line), width))
+        lines.append((water.source, out.line(water.line), width))
     out.lines("waterways", "water", lines, "water")
 
 
@@ -337,12 +355,12 @@ def _roads(features: Features, out: Layers, report: BuildReport,
             continue
         width, width_assumed = road_width(road, options)
         role, surface_assumed = road_material(road)
-        report.tally("roads and paths: width", width_assumed)
-        report.tally("roads and paths: surface", surface_assumed)
+        report.tally("roads and paths: width", width_assumed, (source.kind, source.id))
+        report.tally("roads and paths: surface", surface_assumed, (source.kind, source.id))
         label = "path" if road.value in FOOT else "road"
         rank = (1 if source.bridge else 0, 0 if label == "path" else 1)
         stack = (rank[0], (source.layer or 0) * 2 + rank[1], label, role)
-        groups.setdefault(stack, []).append(_Way(source, geometry.clean_line(road.line), width))
+        groups.setdefault(stack, []).append(_Way(source, out.line(road.line), width))
         if not source.bridge:
             pavements += _pavements(road, width, options, report)
     out.lines("pavements", "concrete_paver", pavements, "pavement")
@@ -438,15 +456,34 @@ def base_surface(options: BuilderOptions, use: Materials) -> dict[str, Any]:
     }
 
 
+def _shared_corners(features: Features) -> frozenset[tuple[float, float]]:
+    seen: set[tuple[float, float]] = set()
+    shared: set[tuple[float, float]] = set()
+    outlines: list[list[list[float]]] = []
+    areas: list[tuple[Polygon, ...]] = [a.polygons for a in features.areas]
+    areas += [w.polygons for w in features.water_areas]
+    for polygons in areas:
+        for polygon in polygons:
+            outlines += [geometry.clean_ring(r) for r in (polygon.outer, *polygon.holes)]
+    lines = [r.line for r in features.roads] + [w.line for w in features.water_lines]
+    outlines += [geometry.clean_line(line) for line in lines]
+    for outline in outlines:
+        for point in {(p[0], p[1]) for p in outline}:
+            (shared if point in seen else seen).add(point)
+    return frozenset(shared)
+
+
 def build_ground(
     features: Features,
     rect_m: tuple[float, float, float, float],
     options: BuilderOptions,
     use: Materials,
     report: BuildReport,
+    tolerance_m: float = 0.0,
 ) -> tuple[dict[str, Any], dict[str, list[Source]]]:
     """The ground's layered material, and the elements each layer draws."""
-    out = Layers(use, rect_m)
+    shared = _shared_corners(features) if tolerance_m else frozenset()
+    out = Layers(use, rect_m, tolerance_m=tolerance_m, shared=shared)
     base = base_surface(options, use)
     if options.unmapped_ground == "auto":
         _aprons(features, out, report)

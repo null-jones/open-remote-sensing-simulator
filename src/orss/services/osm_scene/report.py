@@ -22,9 +22,13 @@ class BuildReport:
 
     tallies: dict[str, Tally] = field(default_factory=dict)
     lines_left_out: list[str] = field(default_factory=list)
+    assumed_of: dict[tuple[str, int], set[str]] = field(default_factory=dict)
+    """The properties assumed for each element, by (kind, id)."""
 
-    def tally(self, what: str, assumed: bool) -> None:
+    def tally(self, what: str, assumed: bool, element: tuple[str, int] | None = None) -> None:
         self.tallies.setdefault(what, Tally()).add(assumed)
+        if assumed and element is not None:
+            self.assumed_of.setdefault(element, set()).add(what.split(": ")[1])
 
     def note(self, line: str) -> None:
         self.lines_left_out.append(line)
