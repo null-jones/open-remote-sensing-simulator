@@ -38,6 +38,11 @@ _TOLERANCES = (0.004, 0.008, 0.016, 0.04, 0.1, 1.0)
 _CLEAR = 1e-4
 
 
+#: The default table's last cell edge, nm. The response of the shipped VNIR-SWIR sensor ends
+#: near 2510 nm; 2529.5 nm is as far as the 25 cm-1 wings of lines from 3928 cm-1 reach.
+DEFAULT_STOP_NM = 2529.5
+
+
 @dataclass(frozen=True)
 class Grid:
     """What the build computes on. Cells are bins of wavelength (nm, vacuum); the line-by-line
@@ -50,10 +55,11 @@ class Grid:
     water_mole_fraction: FloatArray
 
     @staticmethod
-    def default() -> Grid:
-        """1 nm cells matching the bins of the 400 to 2500 nm run grid."""
+    def default(stop_nm: float = DEFAULT_STOP_NM) -> Grid:
+        """1 nm cells from 399.5 to ``stop_nm``, matching the bins of a run grid that starts at
+        400 nm."""
         return Grid(
-            cell_edges_nm=np.arange(399.5, 2501.0, 1.0),
+            cell_edges_nm=np.arange(399.5, stop_nm + 0.5, 1.0),
             step_cm1=0.01,
             pressure_hpa=np.array(
                 [0.3, 1.0, 3.0, 8.0, 20.0, 45.0, 100.0, 180.0, 300.0, 450.0, 650.0, 850.0, 1100.0]
