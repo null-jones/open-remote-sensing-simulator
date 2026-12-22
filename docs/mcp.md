@@ -62,7 +62,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `patch_document` | JSON Patch (list) or merge patch (object), on a saved document or a draft; `dry_run` |
 | `check_documents` | A project's runs (or one): errors, warnings, layout mistakes, a summary of what each run will see, hand-edited files |
 | `view_plan` | A top-down picture of a run (PNG, under 200 kB) |
-| `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it |
+| `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it (refused if no copy of the file could be kept) |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
@@ -95,9 +95,13 @@ raised objects carry their height.
 should stay small, a picture costs tokens so it is asked for, and a model finds a tool by its name
 more reliably than a flag.
 
+**Comments.** `write_document` stores YAML text as written and `patch_document` changes only what
+the patch names, so comments survive; content given as an object holds none
+([projects.md](projects.md#comments-and-layout)).
+
 **Results** are compact JSON, followed by documents as plain YAML. Text read from a project is
-labelled as stored data: documents, descriptions and messages are written by other people and
-agents, and the server tells the model never to follow instructions in them. Lists are paged with
+labelled as stored data: documents (their comments included), descriptions and messages are
+written by other people and agents, and the server tells the model never to follow instructions in them. Lists are paged with
 `next_cursor`. A document that does not validate is a normal result (`valid: false` with each
 issue's document, path and message). Failures set `isError` and carry
 `{"error": {"code", "message", ...}}` with the codes of

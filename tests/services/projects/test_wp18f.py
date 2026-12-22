@@ -354,7 +354,7 @@ def test_an_unreadable_record_is_a_project_io_error(root: Path, scene_text: str)
 def test_an_unreadable_content_file_is_a_project_io_error(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
     head = document_history(root, "scene", "flat").revisions[0]
-    blob = root / "revisions" / "objects" / f"{head.content_hash}.yaml"
+    blob = root / "revisions" / "objects" / f"{head.text_hash}.yaml"
     blob.chmod(0o000)
     try:
         with pytest.raises(ProjectIOError):

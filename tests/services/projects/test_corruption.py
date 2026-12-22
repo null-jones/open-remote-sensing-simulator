@@ -34,7 +34,7 @@ def three(root: Path, scene_text: str) -> Path:
 
 
 def _blob(root: Path, number: int) -> Path:
-    h = document_history(root, "scene", "flat").revisions[3 - number].content_hash
+    h = document_history(root, "scene", "flat").revisions[3 - number].text_hash
     return root / "revisions" / "objects" / f"{h}.yaml"
 
 
