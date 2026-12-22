@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from orss.errors import InvalidBuildRequestError
+from orss.materials._progress import ProgressCallback
 from orss.materials.build import build_pack as _build_pack
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicencePolicy
 from orss.materials.request import BuildRequest, parse_build_request
@@ -34,6 +35,7 @@ def build_pack(
     class_rules: Sequence[ClassRule] = (),
     created: str | None = None,
     request: BuildRequest | dict[str, object] | str | bytes | None = None,
+    progress: ProgressCallback | None = None,
 ) -> MaterialPack:
     """Build a material pack from OpenSpecLib Format v1 collection files.
 
@@ -58,6 +60,7 @@ def build_pack(
             processing=processing,
             class_rules=class_rules,
             created=created,
+            progress=progress,
         )
     clash = [
         name
@@ -83,4 +86,5 @@ def build_pack(
         processing=arguments.processing,
         class_rules=arguments.class_rules,
         created=created if created is not None else arguments.created,
+        progress=progress,
     )

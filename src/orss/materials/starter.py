@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from orss.core import SpectralGrid
 from orss.errors import StarterPackDataError
 from orss.materials._build_entry import build_pack
+from orss.materials._progress import ProgressCallback
 from orss.materials._ranges import subtract_ranges
 from orss.materials.pack import MaterialPack
 from orss.materials.plausibility import PLAUSIBILITY_TESTS
@@ -301,7 +302,10 @@ def _missing_above(pack: MaterialPack, cuts: dict[str, float]) -> MaterialPack:
 
 
 def starter_pack(
-    openspeclib_dir: str | os.PathLike[str] | None = None, *, created: str | None = None
+    openspeclib_dir: str | os.PathLike[str] | None = None,
+    *,
+    created: str | None = None,
+    progress: ProgressCallback | None = None,
 ) -> MaterialPack:
     """Build the starter reflectance pack (takes about a minute; save it with ``pack.save``).
 
@@ -314,6 +318,7 @@ def starter_pack(
         openspeclib_dir: folder holding the OpenSpecLib v0.3.0 ``*.parquet`` files; default
             the environment variable ``ORSS_OPENSPECLIB_DIR``.
         created: optional RFC 3339 timestamp recorded in the pack.
+        progress: called while the files are read (:data:`ProgressCallback`).
 
     Returns:
         A :class:`MaterialPack` holding exactly the spectra of
@@ -331,7 +336,7 @@ def starter_pack(
     )
     with tempfile.TemporaryDirectory() as scratch:
         greys = write_grey_panels(Path(scratch) / f"{_SYNTHETIC}.parquet", definition.greys_percent)
-        full = build_pack([*paths, greys], definition.grid(), request=request)
+        full = build_pack([*paths, greys], definition.grid(), request=request, progress=progress)
     wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
     cuts = {i: nm for c in definition.classes.values() for i, nm in c.missing_above_nm.items()}
     return _missing_above(_listed(full, wanted, folder), cuts)
