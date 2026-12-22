@@ -33,6 +33,7 @@ __all__ = [
     "apply_merge_patch",
     "load_patch_text",
     "parse_pointer",
+    "same_json",
 ]
 
 MAX_PATCH_OPERATIONS = 500
@@ -394,14 +395,14 @@ def _replace(doc: Any, tokens: list[str], value: Any, op: _Op, budget: _Budget) 
     return doc
 
 
-def _same(a: Any, b: Any) -> bool:
+def same_json(a: Any, b: Any) -> bool:
     """JSON equality: numbers compare by value, but ``true`` is not ``1``."""
     if isinstance(a, bool) or isinstance(b, bool):
         return isinstance(a, bool) and isinstance(b, bool) and a == b
     if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b, strict=True))
     return bool(a == b)
 
 
@@ -471,7 +472,7 @@ def apply_json_patch(document: object, operations: object, *, label: str = "the 
         elif op.name == "test":
             _checked(spec["value"], op)
             found = _get(doc, tokens, op)
-            if not _same(found, spec["value"]):
+            if not same_json(found, spec["value"]):
                 raise PatchTestFailedError(
                     f"{op.who}: the value at {spec['path']!r} is {_show(found)}, "
                     f"not the expected {_show(spec['value'])}",

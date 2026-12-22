@@ -809,9 +809,9 @@ TOOLS: tuple[ToolSpec, ...] = (
         "Create or replace a whole document. It is validated first and saved only if valid; "
         "returns valid, saved, revision, any issues with their paths, and runs that stopped "
         "being valid or gained a layout problem (dry_run says which would). A rejected one "
-        "gets a draft_id to patch instead of resending. The stored YAML is normalised: "
-        "comments and values equal to their default are dropped (put notes in "
-        "metadata.description). To change a few values use patch_document.",
+        "gets a draft_id to patch instead of resending. YAML text is stored as written, "
+        "comments included; content given as an object is stored in canonical form, without "
+        "comments. To change a few values use patch_document.",
         WriteDocument,
         _write_document,
         read_only=False,
@@ -820,8 +820,9 @@ TOOLS: tuple[ToolSpec, ...] = (
         "patch_document",
         "Change part of a saved document without resending it. Validated first and saved only if "
         "valid. Returns valid, saved, revision, issues and the runs that are now invalid or "
-        "gained a layout problem; dry_run=true says which would, without saving. With draft_id "
-        "it fixes a rejected write.",
+        "gained a layout problem; dry_run=true says which would, without saving. Comments and "
+        "layout of everything the patch does not change stay. With draft_id it fixes a "
+        "rejected write.",
         PatchDocument,
         _patch_document,
         read_only=False,

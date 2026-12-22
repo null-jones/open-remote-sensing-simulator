@@ -2,7 +2,8 @@
 
 A :class:`DraftStore` lives in one server process (nothing is written to disk). A document that
 did not validate is put in it and gets a ``draft_id``; :func:`patch_draft` applies a patch to
-the draft and saves it when it validates.
+the draft and saves it when it validates. A draft written as text keeps its comments and
+layout through those patches.
 """
 
 import os
@@ -14,12 +15,15 @@ from typing import Any
 
 from orss.errors import DraftNotFoundError, InvalidPatchError, OrssError
 from orss.services.projects import SaveResult, save_document
+from orss.services.projects.content import normalise_text
 from orss.services.projects.documents import PatchFormat, RevisionRef
 from orss.services.projects.patching import (
     apply_json_patch,
     apply_merge_patch,
     load_patch_text,
+    same_json,
 )
+from orss.services.projects.textpatch import patch_text
 from orss.services.specs.documents import parse_text
 
 __all__ = ["DRAFT_TTL_S", "MAX_DRAFTS", "MAX_DRAFT_CHARS", "Draft", "DraftStore", "patch_draft"]
@@ -34,7 +38,8 @@ MAX_DRAFT_CHARS = 4 * 1024 * 1024
 
 @dataclass(frozen=True, slots=True)
 class Draft:
-    """A rejected document: where it was meant to go and its content as plain data."""
+    """A rejected document: where it was meant to go, its content as plain data and, if it was
+    written as text, that text."""
 
     draft_id: str
     root: str
@@ -43,6 +48,7 @@ class Draft:
     data: Any
     base_revision: RevisionRef | None
     expires_s: float
+    text: str | None = None
 
 
 class DraftStore:
@@ -67,6 +73,7 @@ class DraftStore:
         """Keep a rejected ``content`` (text or a mapping) and return its id; ``None`` if it
         cannot be patched (unreadable text, not a mapping, or too large)."""
         data = content
+        text = None
         if isinstance(content, str | bytes):
             if len(content) > MAX_DRAFT_CHARS:
                 return None
@@ -74,6 +81,7 @@ class DraftStore:
                 data = parse_text(content, "yaml").data
             except OrssError:
                 return None
+            text = normalise_text(content)
         if not isinstance(data, dict):
             return None
         with self._lock:
@@ -92,6 +100,7 @@ class DraftStore:
                 data,
                 base_revision,
                 self._clock() + DRAFT_TTL_S,
+                text,
             )
         return draft_id
 
@@ -148,11 +157,12 @@ def patch_draft(
         raise InvalidPatchError("patch_format must be 'json_patch' or 'merge_patch'")
     apply = apply_json_patch if patch_format == "json_patch" else apply_merge_patch
     patched = apply(draft.data, patch, label=f"{kind} draft {name!r}")
+    content = _patched_text(draft, patch, patch_format, patched)
     saved = save_document(
         root,
         kind,
         name,
-        patched,
+        content,
         base_revision=draft.base_revision if base_revision is None else base_revision,
         author=author,
         message=message,
@@ -163,5 +173,20 @@ def patch_draft(
             store.drop(draft_id)
         else:
             base = draft.base_revision if base_revision is None else base_revision
-            store.keep(root, kind, name, patched, base, draft_id=draft_id)
+            store.keep(root, kind, name, content, base, draft_id=draft_id)
     return saved
+
+
+def _patched_text(draft: Draft, patch: object, patch_format: PatchFormat, patched: Any) -> Any:
+    """The draft's text with the patch applied, if it says exactly what ``patched`` does;
+    else ``patched`` itself."""
+    if draft.text is None:
+        return patched
+    text = patch_text(draft.text, patch, draft.data, patch_format=patch_format)
+    if text is None:
+        return patched
+    try:
+        data = parse_text(text, "yaml").data
+    except OrssError:
+        return patched
+    return text if same_json(data, patched) else patched

@@ -58,7 +58,9 @@ def test_a_draft_is_patched_until_it_saves(root: Path) -> None:
         [{"op": "replace", "path": "/sun/solar_zenith_deg", "value": 30}],
     )
     assert saved.created
-    assert "solar_zenith_deg: 30.0" in get_document(root, "scene", "main").text
+    assert (
+        "solar_zenith_deg: 30, solar_azimuth_deg: 180}" in get_document(root, "scene", "main").text
+    )
     with pytest.raises(DraftNotFoundError, match="send the whole document"):
         store.get(root, "scene", "main", draft)
 
