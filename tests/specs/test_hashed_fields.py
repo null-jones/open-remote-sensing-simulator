@@ -15,7 +15,15 @@ from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.spec.models import SceneSpec
 from orss.services.specs.run import RunSpec
-from orss.specs.hashing import INPUT_HASH, LAYER_IDENTITY, NEW_FIELD, Added, hashed_form
+from orss.specs.hashing import (
+    INPUT_HASH,
+    LAYER_IDENTITY,
+    NEW_FIELD,
+    NOT_IN_IMAGE,
+    Added,
+    NotInImage,
+    hashed_form,
+)
 
 ROOTS = (SceneSpec, SensorSpec, AtmosphereSpec, RunSpec)
 LISTED = Path(__file__).with_name("hashed_fields.txt")
@@ -49,7 +57,9 @@ def _problems(roots: Iterable[type[BaseModel]], listed: set[str]) -> list[str]:
     for model in _models(roots):
         for name, info in model.model_fields.items():
             field = f"{model.__name__}.{name}"
-            marks = [m for m in info.metadata if isinstance(m, Added)]
+            marks = [m for m in info.metadata if isinstance(m, Added | NotInImage)]
+            if marks == [NOT_IN_IMAGE]:
+                continue
             if not marks:
                 if field in listed:
                     continue
@@ -65,14 +75,19 @@ def _problems(roots: Iterable[type[BaseModel]], listed: set[str]) -> list[str]:
                         f"{field} is new and unmarked: it would change the input hash of every "
                         "run. Write it as Annotated[<type>, Added(NEW_FIELD, neutral=<the value "
                         "that means what a document without it meant>)] = Field(default=...) "
-                        "(see orss.specs.hashing). On a model that is new as a whole, you may "
-                        "add the line to tests/specs/hashed_fields.txt instead."
+                        "(see orss.specs.hashing), or NOT_IN_IMAGE if it changes nothing in the "
+                        "image. On a model that is new as a whole, you may add the line to "
+                        "tests/specs/hashed_fields.txt instead."
                     )
             elif info.is_required():
                 problems.append(
                     f"{field} is required and marked: a required field must not be marked."
                 )
-            elif len(marks) != 1 or marks[0].since not in (INPUT_HASH, NEW_FIELD):
+            elif (
+                len(marks) != 1
+                or not isinstance(marks[0], Added)
+                or marks[0].since not in (INPUT_HASH, NEW_FIELD)
+            ):
                 problems.append(f"{field}: give one mark, Added(NEW_FIELD, neutral=...).")
     return problems
 
@@ -132,6 +147,7 @@ class _Document(BaseModel):
     layer: Annotated[int, Added(INPUT_HASH, neutral=0)] = 0
     # the default is no longer what a document without the field meant
     flag: Annotated[bool, Added(NEW_FIELD, neutral=False)] = True
+    record: Annotated[str, NOT_IN_IMAGE] = ""
 
 
 def test_a_marked_field_is_left_out_while_it_says_what_was_said_before() -> None:
@@ -149,6 +165,11 @@ def test_a_marked_field_is_left_out_while_it_says_what_was_said_before() -> None
     assert form["inner"] == {"old": 0, "newer": 2}
     assert form["keyed"] == {"k": {"old": 0, "newer": 3}}
     assert form["layer"] == 1
+
+
+def test_a_field_that_is_not_in_the_image_is_in_no_hash() -> None:
+    for form in (LAYER_IDENTITY, INPUT_HASH):
+        assert "record" not in hashed_form(_Document(name="a", record="from a map"), form)
 
 
 def test_a_changed_default_enters_the_hash() -> None:

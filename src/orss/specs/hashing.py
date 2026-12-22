@@ -11,7 +11,14 @@ while it says what documents said before it existed::
 ``neutral`` is the value that means "as before this field existed". It is usually the default,
 but it stays when somebody later changes the default: the new default then enters the hash, as
 it must, because it gives another picture. A field with no such value (a new *required* one)
-must not be marked. ``tests/specs/test_hashed_fields.py`` holds the list of the fields that
+must not be marked.
+
+A field that changes nothing in the image, such as a record of where a scene came from, carries
+:data:`NOT_IN_IMAGE` and is in no hashed form, whatever it holds::
+
+    provenance: Annotated[SceneProvenance | None, NOT_IN_IMAGE] = Field(default=None, ...)
+
+``tests/specs/test_hashed_fields.py`` holds the list of the fields that
 existed when the mark was introduced and fails on an unmarked new one.
 
 (The content hash of a saved document needs no mark: its canonical form leaves every field at
@@ -27,7 +34,15 @@ from typing import Any
 
 from pydantic import BaseModel
 
-__all__ = ["INPUT_HASH", "LAYER_IDENTITY", "NEW_FIELD", "Added", "hashed_form"]
+__all__ = [
+    "INPUT_HASH",
+    "LAYER_IDENTITY",
+    "NEW_FIELD",
+    "NOT_IN_IMAGE",
+    "Added",
+    "NotInImage",
+    "hashed_form",
+]
 
 LAYER_IDENTITY = 0
 """The hashed form of a surface layer was fixed with the first document format."""
@@ -50,12 +65,20 @@ class Added:
     neutral: object
 
 
+@dataclass(frozen=True, slots=True)
+class NotInImage:
+    """Annotated metadata of a field that no hashed form holds."""
+
+
+NOT_IN_IMAGE = NotInImage()
+
+
 @cache
-def _fields(model: type[BaseModel]) -> tuple[tuple[str, str, Added | None], ...]:
+def _fields(model: type[BaseModel]) -> tuple[tuple[str, str, Added | NotInImage | None], ...]:
     """``(attribute, dumped key, mark)`` of each field."""
     found = []
     for name, info in model.model_fields.items():
-        mark = next((m for m in info.metadata if isinstance(m, Added)), None)
+        mark = next((m for m in info.metadata if isinstance(m, Added | NotInImage)), None)
         found.append((name, info.serialization_alias or info.alias or name, mark))
     return tuple(found)
 
@@ -69,7 +92,8 @@ def _leave_out(value: object, data: object, form: int) -> None:
             if key not in data:
                 continue
             item = getattr(value, name)
-            if mark is not None and mark.since > form and item == mark.neutral:
+            later = isinstance(mark, Added) and mark.since > form and item == mark.neutral
+            if later or isinstance(mark, NotInImage):
                 del data[key]
             else:
                 _leave_out(item, data[key], form)
@@ -88,7 +112,8 @@ def hashed_form(model: BaseModel, form: int, *, exclude: set[str] | None = None)
 
     The full dump (JSON types, aliases, defaults included), without the fields that were added
     after ``form`` was fixed (:data:`LAYER_IDENTITY`, :data:`INPUT_HASH`) and hold their neutral
-    value, at any depth. ``exclude`` names fields of ``model`` itself to leave out.
+    value, nor those marked :data:`NOT_IN_IMAGE`, at any depth. ``exclude``
+    names fields of ``model`` itself to leave out.
     """
     data = model.model_dump(mode="json", by_alias=True, exclude=exclude)
     _leave_out(model, data, form)

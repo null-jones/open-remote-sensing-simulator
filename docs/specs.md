@@ -932,7 +932,8 @@ seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(default=Non
 It is left out of those hashes while it holds `neutral`, the value that means what a document
 without the field meant. If a later version changes the default, `neutral` stays, and the new
 default enters the hash. A new required field has no such value and is not marked (on a model
-that older documents use it needs a new `schema_version`). `tests/specs/test_hashed_fields.py`
+that older documents use it needs a new `schema_version`). A field that changes nothing in the
+image (a record of a scene's source) is marked `NOT_IN_IMAGE` and is in neither hash. `tests/specs/test_hashed_fields.py`
 fails on an unmarked new field, and `tests/specs/test_pinned_hashes.py` pins the hashes of the
 examples and recipes. See `orss.specs.hashing`.
 
