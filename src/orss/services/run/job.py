@@ -1,0 +1,223 @@
+"""``render.run``: a simulation as a job, with progress by tile and cancellation between tiles.
+
+Submit it for a project's run, which pins the document revisions::
+
+    register_run_operation()
+    runner.submit("render.run", {"preview": True}, project=slug, run_name="car_park")
+
+or, outside a project (library use), after ``register_run_operation(run_files=True)``, with
+``run_path`` and an ``output_dir``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from orss.errors import OrssError, RunRequestError
+from orss.services.jobs.context import JobContext
+from orss.services.jobs.models import CostEstimate, JobInput, OperationSpec
+from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
+
+__all__ = [
+    "RENDER_RUN_SPEC",
+    "RenderRunFileParameters",
+    "RenderRunParameters",
+    "RenderRunResult",
+    "estimate_render_run",
+    "register_run_operation",
+    "render_run",
+]
+
+_MAX_RESULT_WARNINGS = 50
+
+
+class RenderRunParameters(BaseModel):
+    """Parameters of ``render.run``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preview: bool = Field(
+        default=False, description="quick low-quality version, at most 320 pixels a side"
+    )
+
+
+class RenderRunFileParameters(RenderRunParameters):
+    """Parameters of ``render.run`` where jobs may name a run file (library use only)."""
+
+    run_path: str | None = Field(
+        default=None,
+        description="run document file; only for jobs without a project (in a project, submit "
+        "with run_name instead)",
+    )
+
+
+class RenderRunResult(BaseModel):
+    """What the job wrote into its output directory."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    product: str
+    quicklook: str
+    summary: str
+    layers: tuple[str, ...]
+    rows: int
+    columns: int
+    bands: int
+    preview: bool
+    warnings: tuple[str, ...]
+    warning_count: int
+    key_warnings: tuple[str, ...] = ()
+
+
+def _in_project(directory: Path) -> bool:
+    from orss.services.projects import open_project
+
+    try:
+        open_project(directory.parent.parent)
+    except OrssError:
+        return False
+    return True
+
+
+def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRunResult:
+    """Simulate the pinned run (or ``run_path``) into the job's output directory."""
+    from orss.services.run.api import run_simulation
+    from orss.services.run.estimate import estimate_run
+    from orss.services.run.materials import needs_pack
+    from orss.services.run.output import SUMMARY_NAME
+    from orss.services.run.pipeline import check_resources
+    from orss.services.run.plan import load_run, open_materials
+    from orss.services.run.project import load_project_bundle
+
+    run_path = getattr(parameters, "run_path", None)
+    output = context.output_dir
+    if output is None:
+        raise RunRequestError("render.run needs an output directory")
+    context.progress.report(0.0, "reading the documents")
+    if context.inputs:
+        if run_path is not None:
+            raise RunRequestError("give run_name or run_path, not both")
+        bundle, base = load_project_bundle(output.parent.parent, context.inputs)
+        # before the pack, which can take a minute to load
+        check_resources(estimate_run(bundle, preview=parameters.preview), output)
+        surroundings = bundle.run.surroundings
+        source = None if surroundings is None else surroundings.reflectance
+        pack = open_materials(None) if needs_pack(bundle.expanded_scene, source) else None
+    else:
+        if run_path is None:
+            raise RunRequestError("submit with run_name, which pins the run's documents")
+        if _in_project(output):
+            raise RunRequestError("a project's job takes its run by run_name, not by a file path")
+        bundle, pack = load_run(run_path)
+        base = Path(run_path).parent
+
+    def progress(fraction: float, stage: str) -> None:
+        context.check_output_dir()
+        context.progress.report(fraction, stage)
+
+    report = run_simulation(
+        bundle,
+        base,
+        output,
+        pack=pack,
+        preview=parameters.preview,
+        into_existing=True,
+        progress=progress,
+        check_cancelled=context.cancel.raise_if_cancelled,
+    )
+    for warning in report.warnings:
+        context.progress.log(warning)
+    return RenderRunResult(
+        product=report.product,
+        quicklook=report.quicklook,
+        summary=SUMMARY_NAME,
+        layers=report.layers,
+        rows=report.rows,
+        columns=report.columns,
+        bands=report.bands,
+        preview=report.preview,
+        warnings=report.warnings[:_MAX_RESULT_WARNINGS],
+        warning_count=len(report.warnings),
+        key_warnings=report.notes,
+    )
+
+
+def estimate_render_run(
+    parameters: RenderRunParameters,
+    root: str | None = None,
+    inputs: Sequence[JobInput] = (),
+) -> CostEstimate:
+    """Time and disk of a run, from its documents alone (``orss run`` uses the same figures).
+
+    The run is the project's pinned one (``root`` and ``inputs``, which ``submit`` passes) or
+    ``run_path``. Without either, only the order of magnitude can be stated.
+    """
+    from orss.services.run.estimate import estimate_run
+    from orss.services.run.project import load_project_bundle
+    from orss.services.specs.crosscheck import load_run_bundle
+
+    run_path = getattr(parameters, "run_path", None)
+    if run_path is None and not (root and inputs):
+        return CostEstimate(
+            time_s=60.0 if parameters.preview else 600.0,
+            confidence="low",
+            basis="order of magnitude only: no run is named here; a submitted job states its "
+            "run's own estimate",
+        )
+    try:
+        if run_path is None:
+            assert root is not None  # noqa: S101 - checked above
+            bundle = load_project_bundle(root, inputs)[0]
+        else:
+            bundle = load_run_bundle(Path(run_path))
+        estimate = estimate_run(bundle, preview=parameters.preview)
+    except (OrssError, OSError):
+        # The job itself reports what is wrong; an estimator that raised would stop the submit.
+        return CostEstimate(
+            time_s=1.0, confidence="low", basis="the run cannot be resolved; the job will say why"
+        )
+    return CostEstimate(
+        time_s=estimate.time_s,
+        disk_bytes=estimate.disk_bytes,
+        confidence="low",
+        basis=f"{estimate.describe()}; rates measured on an eight-core machine",
+    )
+
+
+RENDER_RUN_SPEC = OperationSpec(
+    name="render.run",
+    function="orss.services.run.job:render_run",
+    parameters="orss.services.run.job:RenderRunParameters",
+    result="orss.services.run.job:RenderRunResult",
+    estimator="orss.services.run.job:estimate_render_run",
+    description=(
+        "Simulate a run: at-sensor spectral cube, true-colour picture and labels. Submit with "
+        "run_name; preview gives a quick low-quality version."
+    ),
+    needs_run=True,
+)
+
+
+def register_run_operation(
+    registry: OperationRegistry = DEFAULT_REGISTRY, *, run_files: bool = False
+) -> None:
+    """Offer ``render.run`` in ``registry`` (the runner's default); safe to call twice.
+
+    Args:
+        registry: where to register.
+        run_files: also accept a ``run_path`` parameter. Leave it off wherever parameters come
+            from a client: the job and its estimate would read any file they name.
+    """
+    spec = RENDER_RUN_SPEC
+    if run_files:
+        # a run file is another way to say which run
+        spec = spec.model_copy(
+            update={
+                "parameters": "orss.services.run.job:RenderRunFileParameters",
+                "needs_run": False,
+            }
+        )
+    registry.register(spec, replace=True)

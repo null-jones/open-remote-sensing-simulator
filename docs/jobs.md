@@ -294,7 +294,9 @@ in bytes, `confidence` low/medium/high and a `basis` of at most 2000 characters)
 is the operation author's code: if it raises (or returns something that is not a `CostEstimate`,
 or a `CostEstimate` that is invalid) that is a bug in the operation, not a client error, so the
 exception propagates from `estimate` and `submit` and an adapter answers it as an internal error;
-nothing is written. `runner.estimate(name,
+nothing is written. An operation with `needs_run=True` is about one run of a project: `submit`
+refuses it without `run_name`, and calls `estimator(parameters, project_root, inputs)` so that
+the stored estimate is that run's own. `runner.estimate(name,
 parameters)` returns it before anything is submitted (or `None` if the operation has none), and
 the estimate is stored with the job.
 

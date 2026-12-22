@@ -11,6 +11,16 @@ references and checked across documents. See [docs/specs.md](../docs/specs.md) f
 | [`field_spectrometer.run.yaml`](field_spectrometer.run.yaml) | [`scenes/geolocated_field.yaml`](scenes/geolocated_field.yaml) | [`sensors/airborne_spectrometer.yaml`](sensors/airborne_spectrometer.yaml) | [`atmospheres/high_altitude_site.yaml`](atmospheres/high_altitude_site.yaml) |
 | [`orchard.run.yaml`](orchard.run.yaml) | [`scenes/orchard.yaml`](scenes/orchard.yaml) (trees in rows around a shed) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 | [`car_park.run.yaml`](car_park.run.yaml) | [`scenes/car_park.yaml`](scenes/car_park.yaml) (200 cars parked in rows, class paints) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
+| [`car_park_demo.run.yaml`](car_park_demo.run.yaml) | [`scenes/car_park_demo.yaml`](scenes/car_park_demo.yaml) (the car park with measured ground, wall and roof spectra; illustrative paints; needs `--pack`) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
+
+What each run needs (`orss run examples/<name>.run.yaml`; see [docs/running.md](../docs/running.md)):
+
+| Run | Needs |
+|---|---|
+| `flat_site_sentinel2`, `vehicles_uav` | nothing |
+| `car_park_demo`, `orchard` | a material pack (`--pack`, `ORSS_MATERIAL_PACK` or `ORSS_OPENSPECLIB_DIR`; [how to make one](../docs/running.md#material-packs)) |
+| `car_park` | a pack with `paint.automotive.*` spectra; the starter pack has none, so it is refused |
+| `field_spectrometer` | a pack holding the two placeholder ids of its scene; no real pack does, so it is refused |
 
 Also: [`sensors/satellite_30m.yaml`](sensors/satellite_30m.yaml) (a camera given by GSD and swath,
 viewing off nadir) and [`atmospheres/clear_continental.yaml`](atmospheres/clear_continental.yaml).

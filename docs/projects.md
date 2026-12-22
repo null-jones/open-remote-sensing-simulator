@@ -534,6 +534,8 @@ changed once released) and may carry structured data in `details`.
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
+| `run_output` | `RunOutputError` | A run's output directory is in use, or there is not enough disk space. |
+| `run_request` | `RunRequestError` | A simulation was asked for in a way that cannot work. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |
@@ -631,6 +633,12 @@ changed once released) and may carry structured data in `details`.
 | `unsupported_array_type` | `UnsupportedArrayTypeError` | A table array is a masked array (its hidden values would be used silently) or a complex array (its imaginary part would be dropped); only plain real arrays are accepted. |
 | `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
 | `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |
+
+**Rendering**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
 
 **Radiance assembly**
 

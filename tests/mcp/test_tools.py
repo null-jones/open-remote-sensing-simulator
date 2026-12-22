@@ -99,7 +99,7 @@ def test_an_edit_that_breaks_a_saved_run_is_noticed_and_repaired(project: Call) 
     assert [r["run"] for r in edited.data["runs_now_invalid"]] == ["main"]
     broken = project("check_documents", project="demo", run="main")
     assert not broken.data["valid"]
-    assert {i["code"] for i in broken.data["runs"][0]["issues"]} == {"spectrum_outside_grid"}
+    assert _codes(broken.data["runs"][0]) == {"spectrum_outside_grid"}
     assert not project("check_documents", project="demo").data["valid"]
 
     restored = project(
@@ -350,6 +350,11 @@ def test_the_full_scene_works_with_every_sensor_preset(project: Call, preset: st
     assert saved.data["saved"], saved.data
 
 
+def _codes(run: dict[str, Any]) -> set[str]:
+    """One checked run's issue codes, less the advice every low sensor in haze gets."""
+    return {i["code"] for i in run["issues"]} - {"aerosol_profile_sensitive"}
+
+
 def test_a_clean_check_shows_warnings(project: Call) -> None:
     project(
         "patch_document",
@@ -381,7 +386,7 @@ def test_a_missing_mesh_is_a_warning_on_write_and_check(project: Call) -> None:
     assert patched.data["saved"]
     assert [i["code"] for i in patched.data["issues"]] == ["mesh_not_found"]
     checked = project("check_documents", project="demo")
-    assert [i["code"] for i in checked.data["runs"][0]["issues"]] == ["mesh_not_found"]
+    assert _codes(checked.data["runs"][0]) == {"mesh_not_found"}
 
 
 def test_only_the_runs_that_use_a_document_are_checked(project: Call) -> None:

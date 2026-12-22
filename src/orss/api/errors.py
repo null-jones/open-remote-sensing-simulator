@@ -39,9 +39,11 @@ _CONFLICT = (
     "patch_test_failed",
     "store_changed",
     "document_edited",
+    "run_output",
     "hand_edit_not_discardable",
 )
 _INVALID = (
+    "render_error",
     "invalid_project",
     "invalid_document_name",
     "invalid_patch",
@@ -60,6 +62,7 @@ _INVALID = (
     "invalid_argument",
     "invalid_cursor",
     "mesh_format",
+    "run_request",
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
 )
