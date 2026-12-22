@@ -32,6 +32,25 @@ Error against a 16× finer reference, rms / largest, % of the scene's contrast, 
 ## 3. Frame edges and tiles
 Trace `h` (the kernel's half width, usually 1 or 2) more pixels on every side with the same target and GSD, assemble, blur, crop every layer; the environment mean uses the frame only. Cost `(1 + 2h/N)²`, more with coarse bands (Sentinel-2: 11 pixels). The blur is a direct sum over the band cube, bit-identical for any strips. A blurred run's render noise differs from the unblurred one's (tiles are seeded by position). Mirroring the edge instead is free but invents scenery.
 
+**Measured: 2 x 2 subpixels at equal total samples (WP-1.7e; not built).** 1x → 2x, 64 samples against 4 × 16. MTF and aliasing come from the kernels on the synthetic scenes of `validation/l4/blur_aliasing.py`, not from renders; aliasing is the worst single pixel in % of the scene's contrast (edge/shapes/lines). Time and memory are real runs (satellite scenes 256² pixels, car park 640×480) on a loaded machine, two seeds each, so trust CPU time over wall time.
+
+| Case | Largest MTF difference | Worst pixel | CPU s | Wall s | Peak GB |
+|---|---|---|---|---|---|
+| Sentinel-2 10 m | 0.055 → 0.006 | 5.8/6.7/4.4 → 1.4/1.3/1.3 | 38→65, 32→67 | 72→130, 45→161 | 4.5→6.1 |
+| Landsat 8 | 0.034 → 0.053 | 4.5/4.8/1.1 → 2.8/3.9/0.9 | 35→66, 36→70 | 70→136, 97→194 | 2.8–4.3→5.1–5.6 |
+| Spectrometer | 0.048 → 0.016 | 4.6/5.9/4.2 → 1.7/1.9/2.2 | 40→74, 36→79 | 92→158, 91→230 | 3.7–4.4→6.0–7.0 |
+| Car park, diffraction only | 0.011 → 0.021 | 3.1/2.9/2.5 → 2.2/2.5/1.7 | 222→216, 163→223 | 213→271, 148→235 | 3.6–4.0→6.1–6.3 |
+| Car park + 0.45 px | 0.037 → 0.010 | 3.7/5.6/3.6 → 1.3/1.0/1.0 | not run | not run | not run |
+
+| Noise after the blur, % of signal, 2x binned to 1x pixels (one pair of seeds) | rms | median-based |
+|---|---|---|
+| Sentinel-2 | 0.224 → 0.222 | 0.066 → 0.085 |
+| Landsat 8 | 0.670 → 0.670 | 0.116 → 0.171 |
+| Spectrometer | 0.429 → 0.413 | 0.035 → 0.071 |
+| Car park, diffraction only | 1.51 → 1.75 | 0.36 → 0.44 |
+
+Not built. Conditions for building it: bin transfer and labels back to the image grid; add each sample group across the 2 × 2 subpixels before taking the variance; repeat these measurements with WP-1.10g (its record merging is per pixel, so it changes both cost and memory).
+
 ## 4. The sensor document
 Existing: aperture, focal length, pixel pitch or GSD, altitude, integration time. There is no velocity, so smear is stated in pixels. New, optional `optics.blur`, one of:
 - `mtf_at_nyquist`: system MTF (pixel included, as agencies publish it) across and along track, one number or per band id, at most 0.637; the rest is taken as Gaussian.
