@@ -145,6 +145,10 @@ good to about 10 %):
 | part in shadow | 1.6 | 1.5 |
 | full shadow (true error 0.9 and 3.3 %) | 1.5 | 1.4 |
 
+On a surface with a regular pattern finer than a few sample spacings (the maps of a facade:
+courses of brick, a grid of windows) the four groups can agree more closely than independent
+renders would, and the estimate can then be **too low**; it is not calibrated on such surfaces.
+
 So it is good to about 1.5 times, except in sunlit pixels at short wavelengths, where the noise
 is smallest and comes from the sky and bounce directions, whose nets the groups do not follow.
 Other sample counts were not calibrated; those that are not powers of two keep the older

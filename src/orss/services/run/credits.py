@@ -19,7 +19,7 @@ import yaml
 
 from orss.io import SpectrumSource
 from orss.scene.recipes.assets import load_manifest
-from orss.scene.spec.models import Mesh, SceneSpec
+from orss.scene.spec.models import Mesh, SceneSpec, slot_maps
 from orss.services.specs.files import FileProblem, read_relative_file
 
 __all__ = ["ATTRIBUTION_NAME", "AssetCredit", "asset_credits", "attribution_text"]
@@ -84,14 +84,15 @@ def _manifest(data: bytes | None) -> tuple[str, Mapping[str, Any]]:
 
 
 def asset_credits(scene: SceneSpec, directory: Path) -> tuple[AssetCredit, ...]:
-    """The credits of the meshes of ``scene``, whose paths start at ``directory``."""
-    folders = sorted(
-        {
-            obj.geometry.path.rpartition("/")[0]
-            for obj in scene.objects.values()
-            if isinstance(obj.geometry, Mesh)
-        }
-    )
+    """The credits of the meshes and maps of ``scene``, whose paths start at ``directory``."""
+    paths = [o.geometry.path for o in scene.objects.values() if isinstance(o.geometry, Mesh)]
+    paths += [
+        chosen.path
+        for obj in scene.objects.values()
+        for entry in slot_maps(scene, obj.detail).values()
+        for _, chosen in entry.maps()
+    ]
+    folders = sorted({path.rpartition("/")[0] for path in paths})
     found = []
     for folder in folders[:MAX_CREDITS]:
         prefix = f"{folder}/" if folder else ""

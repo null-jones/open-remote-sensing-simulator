@@ -32,6 +32,7 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
+from typing import Self
 
 import numpy as np
 import numpy.typing as npt
@@ -197,6 +198,16 @@ class CompiledSurface:
     row_classes: tuple[str | None, ...] = ()
     """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
     A material may appear once for each class it is used under."""
+
+    def dirt_apart(self) -> Self:
+        """This dirty surface of a plain material with the dirt as a second entry even when it
+        is made of that material (which :attr:`indices` otherwise lists once)."""
+        return replace(
+            self,
+            indices=(self.indices[0], self.indices[-1]),
+            row_classes=(self.row_classes[0], self.row_classes[-1]),
+            _dirt_row=1,
+        )
 
     def coverages(self, points_m: npt.ArrayLike) -> FloatArray:
         """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
@@ -717,7 +728,9 @@ def used_spectra(
 
     for key, obj in scene.objects.items():
         used.update((obj.slots or {}).values())
-        used.update(d.mix for d in slot_maps(scene, obj.detail).values() if d.mix is not None)
+        used.update(
+            d.mix.material for d in slot_maps(scene, obj.detail).values() if d.mix is not None
+        )
         if obj.material is not None:
             used.add(obj.material)
         if obj.dirt is not None:

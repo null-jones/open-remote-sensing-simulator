@@ -22,26 +22,42 @@ import hashlib
 import io
 import zlib
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
 
 from orss.errors import RenderError
-from orss.render.assets import AssetFiles
 from orss.render.materials import Texture
 
-__all__ = ["MAX_MAP_SIDE", "MAX_SCENE_TEXELS", "MapFiles", "brightness_texture", "mix_texture"]
+if TYPE_CHECKING:  # render.assets imports crosscheck, which imports this module
+    from orss.render.assets import AssetFiles
+
+__all__ = [
+    "MAX_MAP_SIDE",
+    "MAX_SCENE_TEXELS",
+    "MIX_TABLE",
+    "MapFiles",
+    "brightness_factors",
+    "brightness_table",
+    "covered",
+    "png_shape",
+    "texel_problem",
+]
 
 MAX_MAP_SIDE = 4096
 MAX_SCENE_TEXELS = 256 * 2**20
 """Most texels the distinct maps of one scene may hold together (a byte each in memory)."""
-MAX_UV = 1e4
+MAX_UV = 1e3
 """Largest texture coordinate (in repeats of the image) a mapped slot may have."""
+MAX_CHUNKS = 65536
+"""Most chunks a map's file may have (a 4096 x 4096 map in 8 KiB pieces has about 2000)."""
 _SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
-def _grey_png(data: bytes) -> NDArray[np.uint8]:
-    """The ``(height, width)`` levels of an 8-bit greyscale PNG, refusing anything else."""
+def png_shape(data: bytes) -> tuple[int, int]:
+    """``(height, width)`` from the header of an 8-bit greyscale PNG, refusing any other kind
+    of file or size; only the first 29 bytes are looked at."""
     if data[:8] != _SIGNATURE or len(data) < 8 + 25 or data[8:16] != b"\0\0\0\rIHDR":
         raise RenderError("is not a PNG file")
     width = int.from_bytes(data[16:20], "big")
@@ -56,18 +72,29 @@ def _grey_png(data: bytes) -> NDArray[np.uint8]:
             "must be an 8-bit single-channel (greyscale, no alpha, not interlaced) PNG; save it "
             "as greyscale"
         )
+    return height, width
+
+
+def _grey_png(data: bytes) -> NDArray[np.uint8]:
+    """The ``(height, width)`` levels of an 8-bit greyscale PNG, refusing anything else."""
+    height, width = png_shape(data)
     view = memoryview(data)
-    at, compressed, ended = 8, [], False
+    at, compressed, ended, chunks = 8, bytearray(), False, 0
     while at < len(data):
         length = int.from_bytes(view[at : at + 4], "big")
         stop = at + 12 + length
         if ended or stop > len(data):
             raise RenderError("is cut short, or has data after its end")
+        chunks += 1
+        if chunks > MAX_CHUNKS:
+            raise RenderError(f"has more than {MAX_CHUNKS} chunks; save it again")
         kind = bytes(view[at + 4 : at + 8])
+        if kind == b"IHDR" and at != 8:  # a decoder would take its word over the first's
+            raise RenderError("has a second header")
         if zlib.crc32(view[at + 4 : stop - 4]) != int.from_bytes(view[stop - 4 : stop], "big"):
             raise RenderError("is damaged: a chunk fails its checksum")
         if kind == b"IDAT":
-            compressed.append(view[at + 8 : stop - 4])
+            compressed += view[at + 8 : stop - 4]
         elif kind == b"IEND":
             ended = True
         elif kind == b"acTL" or (kind != b"IHDR" and not kind[0] & 0x20):
@@ -79,7 +106,7 @@ def _grey_png(data: bytes) -> NDArray[np.uint8]:
     expected = height * (width + 1)
     stream = zlib.decompressobj()
     try:
-        unpacked = stream.decompress(b"".join(compressed), expected + 1)
+        unpacked = stream.decompress(compressed, expected + 1)
     except zlib.error as exc:
         raise RenderError("is damaged: its pixels cannot be unpacked") from exc
     if len(unpacked) != expected or not stream.eof or stream.unused_data:
@@ -89,29 +116,38 @@ def _grey_png(data: bytes) -> NDArray[np.uint8]:
 
     try:
         with Image.open(io.BytesIO(data), formats=("PNG",)) as picture:
-            return np.asarray(picture, np.uint8).copy()
+            mode, levels = picture.mode, np.asarray(picture, np.uint8).copy()
     except Exception as exc:  # decoders of untrusted files fail in many ways
         raise RenderError(f"is not a readable PNG ({type(exc).__name__})") from exc
+    if mode != "L" or levels.shape != (height, width):
+        raise RenderError("does not decode to the greyscale picture its header declares")
+    return levels
 
 
 class MapFiles:
-    """The maps a scene names, each decoded once however often it is used."""
+    """The maps a scene names, each read, checked and decoded once however often it is used."""
 
     def __init__(self, assets: AssetFiles) -> None:
         self.assets = assets
+        self._hashes: dict[str, str] = {}
         self._levels: dict[str, NDArray[np.uint8]] = {}
+        self._textures: dict[tuple[str, bytes], Texture] = {}
         self._texels = 0
 
     def levels(self, path: str, sha256: str) -> NDArray[np.uint8]:
         """The levels of the map at ``path``, whose SHA-256 must be ``sha256``."""
-        data = self.assets.read(path)
-        found = hashlib.sha256(data).hexdigest()
+        data = None
+        found = self._hashes.get(path)
+        if found is None:
+            data = self.assets.read(path)
+            found = self._hashes[path] = hashlib.sha256(data).hexdigest()
         if found != sha256:
             raise RenderError(
                 f"{path[:120]!r} has SHA-256 {found}, not the {sha256} the document names; use "
                 "that file, or put this file's hash in the document"
             )
         if sha256 not in self._levels:
+            data = self.assets.read(path) if data is None else data
             try:
                 levels = _grey_png(data)
             except RenderError as exc:
@@ -124,6 +160,17 @@ class MapFiles:
                 )
             self._levels[sha256] = levels
         return self._levels[sha256]
+
+    def texture(self, sha256: str, table: NDArray[np.float32]) -> Texture:
+        """The map with that hash (read by :meth:`levels`) through ``table``."""
+        key = (sha256, table.tobytes())
+        if key not in self._textures:
+            self._textures[key] = Texture(self._levels[sha256], table)
+        return self._textures[key]
+
+
+MIX_TABLE = (np.arange(256) / 255.0).astype(np.float32)
+"""The fraction of the second material for each level, ``v / 255``."""
 
 
 def texel_problem(assets: AssetFiles, uses: Iterable[tuple[str, str, str]]) -> str | None:
@@ -163,25 +210,16 @@ def texel_problem(assets: AssetFiles, uses: Iterable[tuple[str, str, str]]) -> s
     )
 
 
-_MIX_TABLE = (np.arange(256) / 255.0).astype(np.float32)
-
-
-def mix_texture(levels: NDArray[np.uint8]) -> Texture:
-    """The fraction of the second material, ``v / 255``."""
-    return Texture(levels, _MIX_TABLE)
-
-
 def brightness_factors(limit: float) -> NDArray[np.float64]:
     """``1 + limit (v - 128) / 127`` for the levels 0 to 255, before any cap."""
     return 1.0 + limit * (np.arange(256) - 128) / 127.0
 
 
-def brightness_texture(levels: NDArray[np.uint8], limit: float, peak: float) -> Texture:
-    """The factor on a spectrum whose largest reflectance is ``peak``, capped so that the
-    product stays at or below 1."""
+def brightness_table(limit: float, peak: float) -> NDArray[np.float32]:
+    """The factor for each level on a spectrum whose largest reflectance is ``peak``, capped so
+    that the product stays at or below 1."""
     cap = 1.0 / peak if peak > 0 else np.inf
-    table = np.minimum(brightness_factors(limit), cap).astype(np.float32)
-    return Texture(levels, table)
+    return np.minimum(brightness_factors(limit), cap).astype(np.float32)
 
 
 def covered(uvs: np.ndarray, shape: tuple[int, int]) -> NDArray[np.bool_]:

@@ -481,9 +481,9 @@ def _map_paths(document: Mapping[str, Any]) -> list[str]:
     paths = []
     for entry in sets:
         for slot in entry.values() if isinstance(entry, Mapping) else ():
-            for key in ("map", "brightness_map"):
-                if isinstance(chosen := slot.get(key), Mapping):
-                    paths.append(str(chosen.get("path", "")))
+            for key in ("mix", "brightness"):
+                if isinstance(held := slot.get(key), Mapping):
+                    paths.append(str((held.get("map") or {}).get("path", "")))
     return sorted(set(paths))
 
 

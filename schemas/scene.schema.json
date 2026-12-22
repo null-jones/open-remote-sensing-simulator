@@ -637,6 +637,30 @@
       "title": "Brightness",
       "type": "object"
     },
+    "BrightnessDetail": {
+      "additionalProperties": false,
+      "description": "A slot's own material, lighter and darker from place to place.",
+      "properties": {
+        "max_change": {
+          "description": "Largest relative change b: the reflectance is multiplied at every wavelength by 1 + b (v - 128) / 127 for the map's level v, and by no more than keeps it at or below 1.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.3,
+          "title": "Max change",
+          "type": "number"
+        },
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "The greyscale image of the levels v.",
+          "title": "Map"
+        }
+      },
+      "required": [
+        "max_change",
+        "map"
+      ],
+      "title": "BrightnessDetail",
+      "type": "object"
+    },
     "ClassSpectrum": {
       "additionalProperties": false,
       "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
@@ -1950,6 +1974,31 @@
         }
       },
       "title": "Metadata",
+      "type": "object"
+    },
+    "MixDetail": {
+      "additionalProperties": false,
+      "description": "A second material over part of a slot.",
+      "properties": {
+        "material": {
+          "description": "The second material (with a 'reflectance'): for windows, doors and trim.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "For the level v of a point, v/255 of its area is the second material, the rest the slot's own.",
+          "title": "Map"
+        }
+      },
+      "required": [
+        "material",
+        "map"
+      ],
+      "title": "MixDetail",
       "type": "object"
     },
     "NearEdgeMask": {
@@ -3750,7 +3799,7 @@
             }
           ],
           "default": null,
-          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
           "title": "Detail"
         },
         "dirt": {
@@ -3944,7 +3993,7 @@
             }
           ],
           "default": null,
-          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
           "title": "Detail"
         },
         "semantic_class": {
@@ -4151,61 +4200,35 @@
           ]
         }
       ],
-      "description": "What a map says about the surface of one material slot. The map is sampled with the\nmesh's texture coordinates, repeating outside 0 to 1. Give ``mix`` or ``brightness``; to\nhave both, ``map`` is the mix map and ``brightness_map`` the brightness map.",
+      "description": "What maps say about the surface of one material slot. They are sampled with the mesh's\ntexture coordinates, repeating outside 0 to 1. Give ``mix``, ``brightness``, or both; the\nbrightness applies to the slot's own material and not to the ``mix`` one.",
       "properties": {
-        "map": {
-          "$ref": "#/$defs/DetailMap",
-          "description": "The greyscale image.",
-          "title": "Map"
-        },
         "mix": {
           "anyOf": [
             {
-              "maxLength": 64,
-              "minLength": 1,
-              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
-              "type": "string"
+              "$ref": "#/$defs/MixDetail"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "A second material (with a 'reflectance'): the area fraction of it at a point is v/255 for the map's level v, the rest being the slot's own material. For windows, doors and trim.",
+          "description": "A second material by area.",
           "title": "Mix"
         },
         "brightness": {
           "anyOf": [
             {
-              "exclusiveMinimum": 0,
-              "maximum": 0.3,
-              "type": "number"
+              "$ref": "#/$defs/BrightnessDetail"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Largest relative change b: the slot's reflectance is multiplied at every wavelength by 1 + b (v - 128) / 127, and by no more than keeps it at or below 1.",
+          "description": "Changes of brightness of the slot's own material.",
           "title": "Brightness"
-        },
-        "brightness_map": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/DetailMap"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "With both 'mix' and 'brightness': the greyscale image of the brightness, which applies to the slot's own material and not to the 'mix' one.",
-          "title": "Brightness map"
         }
       },
-      "required": [
-        "map"
-      ],
       "title": "SlotDetail",
       "type": "object"
     },

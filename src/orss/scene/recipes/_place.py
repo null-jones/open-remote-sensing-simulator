@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from orss.scene.recipes._common import Document, Materials, mm
-from orss.scene.recipes.assets import Asset, AssetLibrary, used_assets
+from orss.scene.recipes.assets import Asset, AssetLibrary, MapFile, used_assets
 
 _CLASS_ROLES = {
     "glass.windscreen": "glass",
@@ -87,6 +87,11 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
     one place where a library's maps enter a scene."""
     if asset.id in use.details:
         return use.details[asset.id]
+
+    def _named_map(chosen: MapFile) -> Document:
+        data, path = asset.map_bytes(chosen, use.map_max_side)
+        return {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
+
     found: Document = {}
     for slot in asset.slots:
         if slot.maps is None:
@@ -94,14 +99,9 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
         maps = slot.maps
         item: Document = {}
         if maps.mix is not None:
-            data, path = asset.map_bytes(maps.mix, use.map_max_side)
-            item["map"] = {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
-            item["mix"] = use(role_of(maps.mix_class))
+            item["mix"] = {"material": use(role_of(maps.mix_class)), "map": _named_map(maps.mix)}
         if maps.brightness is not None:
-            data, path = asset.map_bytes(maps.brightness, use.map_max_side)
-            key = "map" if maps.mix is None else "brightness_map"
-            item[key] = {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
-            item["brightness"] = maps.limit
+            item["brightness"] = {"max_change": maps.limit, "map": _named_map(maps.brightness)}
         found[slot.name] = item
     if found:
         use.details[asset.id] = found

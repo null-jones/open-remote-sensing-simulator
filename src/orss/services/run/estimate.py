@@ -13,7 +13,6 @@ import os
 from dataclasses import dataclass, replace
 
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.scene.spec.models import SceneSpec, slot_maps
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
@@ -35,7 +34,6 @@ MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
 #: Bytes of an assembly strip's spectra (the pipeline sizes its strips by it).
 STRIP_BYTES = 32 * 1024 * 1024
 #: one decoded map (the asset library's are 1024 x 1024, a byte a texel), with room to spare
-_MAP_BYTES = 4 * 2**20
 #: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
 SKY_BASES = 9
 
@@ -147,17 +145,6 @@ def memory_budget_bytes() -> int:
         return 8_000_000_000
 
 
-def _map_hashes(scene: SceneSpec) -> set[str]:
-    """The distinct maps (``detail``) the scene's objects name."""
-    return {
-        m.sha256
-        for item in scene.objects.values()
-        for d in slot_maps(scene, item.detail).values()
-        for m in (d.map, d.brightness_map)
-        if m is not None
-    }
-
-
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     """Time to evaluate layered surfaces at ``hits``, as if every one met the dearest surface."""
     scene = bundle.expanded_scene
@@ -231,7 +218,7 @@ def estimate_run(
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
-    memory += min(len(_map_hashes(bundle.expanded_scene)) * _MAP_BYTES, MAX_SCENE_TEXELS)
+    memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     return RunEstimate(

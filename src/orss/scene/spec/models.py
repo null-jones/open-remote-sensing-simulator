@@ -505,58 +505,64 @@ class DetailMap(SpecModel):
         return value
 
 
+class MixDetail(SpecModel):
+    """A second material over part of a slot."""
+
+    material: Id = Field(
+        description="The second material (with a 'reflectance'): for windows, doors and trim."
+    )
+    map: DetailMap = Field(
+        description="For the level v of a point, v/255 of its area is the second material, the "
+        "rest the slot's own."
+    )
+
+
+class BrightnessDetail(SpecModel):
+    """A slot's own material, lighter and darker from place to place."""
+
+    max_change: FiniteFloat = Field(
+        gt=0,
+        le=MAX_BRIGHTNESS_LIMIT,
+        description="Largest relative change b: the reflectance is multiplied at every "
+        "wavelength by 1 + b (v - 128) / 127 for the map's level v, and by no more than keeps "
+        "it at or below 1.",
+    )
+    map: DetailMap = Field(description="The greyscale image of the levels v.")
+
+
 class SlotDetail(SpecModel):
-    """What a map says about the surface of one material slot. The map is sampled with the
-    mesh's texture coordinates, repeating outside 0 to 1. Give ``mix`` or ``brightness``; to
-    have both, ``map`` is the mix map and ``brightness_map`` the brightness map."""
+    """What maps say about the surface of one material slot. They are sampled with the mesh's
+    texture coordinates, repeating outside 0 to 1. Give ``mix``, ``brightness``, or both; the
+    brightness applies to the slot's own material and not to the ``mix`` one."""
 
     model_config = ConfigDict(
         json_schema_extra={"anyOf": [{"required": ["mix"]}, {"required": ["brightness"]}]}
     )
 
-    map: DetailMap = Field(description="The greyscale image.")
-    mix: Id | None = Field(
-        default=None,
-        description="A second material (with a 'reflectance'): the area fraction of it at a "
-        "point is v/255 for the map's level v, the rest being the slot's own material. For "
-        "windows, doors and trim.",
-    )
-    brightness: FiniteFloat | None = Field(
-        default=None,
-        gt=0,
-        le=MAX_BRIGHTNESS_LIMIT,
-        description="Largest relative change b: the slot's reflectance is multiplied at every "
-        "wavelength by 1 + b (v - 128) / 127, and by no more than keeps it at or below 1.",
-    )
-    brightness_map: DetailMap | None = Field(
-        default=None,
-        description="With both 'mix' and 'brightness': the greyscale image of the brightness, "
-        "which applies to the slot's own material and not to the 'mix' one.",
+    mix: MixDetail | None = Field(default=None, description="A second material by area.")
+    brightness: BrightnessDetail | None = Field(
+        default=None, description="Changes of brightness of the slot's own material."
     )
 
     @model_validator(mode="after")
     def _check_kind(self) -> Self:
-        problems = []
         if self.mix is None and self.brightness is None:
-            problems.append(
-                Problem(
-                    ("mix",),
-                    IssueCode.REQUIRED,
-                    "give 'mix: <material id>' (a second material by area), 'brightness: <largest "
-                    "relative change, at most 0.3>', or both",
-                )
+            raise_problems(
+                [
+                    Problem(
+                        ("mix",),
+                        IssueCode.REQUIRED,
+                        "give 'mix: {material, map}' (a second material by area), 'brightness: "
+                        "{max_change, map}' (lighter and darker by at most max_change), or both",
+                    )
+                ]
             )
-        both = self.mix is not None and self.brightness is not None
-        if both != (self.brightness_map is not None):
-            message = (
-                "give 'brightness_map' too: 'map' is then the mix map"
-                if both
-                else "only for a slot with both 'mix' and 'brightness'"
-            )
-            problems.append(Problem(("brightness_map",), IssueCode.CONFLICTING_FIELDS, message))
-        if problems:
-            raise_problems(problems)
         return self
+
+    def maps(self) -> tuple[tuple[str, DetailMap], ...]:
+        """``(field, map)`` for each map named."""
+        named = (("mix", self.mix), ("brightness", self.brightness))
+        return tuple((field, held.map) for field, held in named if held is not None)
 
 
 NO_MAPS = "none"
@@ -577,8 +583,8 @@ ObjectDetail = Annotated[
 
 _DETAIL_HELP = (
     "For a mesh with texture coordinates only: maps over the surface of named material slots, "
-    "as {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}, or the name of "
-    "a set in the scene's 'details', or 'none' for no maps."
+    "as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the "
+    "name of a set in the scene's 'details', or 'none' for no maps."
 )
 
 
@@ -1148,7 +1154,9 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                     return
                 if not isinstance(slot, str) or not isinstance(entry, Mapping):
                     continue
-                check_plain((*path, "detail", slot, "mix"), entry.get("mix"))
+                mix = entry.get("mix")
+                if isinstance(mix, Mapping):
+                    check_plain((*path, "detail", slot, "mix", "material"), mix.get("material"))
                 # the slot's own material, however it is given
                 named = slots.get(slot) if isinstance(slots, Mapping) else None
                 named = named if named is not None else obj.get("material")

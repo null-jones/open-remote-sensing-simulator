@@ -81,12 +81,11 @@ def test_one_set_for_each_model_and_the_building_names_it(library: AssetLibrary)
     assert not [name for name in document["objects"] if name.startswith("roof_unit")]
     found = document["details"]["block_brick"]
     assert sorted(found) == ["roof", "wall"]  # leaves are never mapped
-    assert found["wall"]["mix"] == "illustrative_glass"
-    assert found["wall"]["brightness"] == 0.3
-    assert found["wall"]["brightness_map"]["path"].endswith("/maps/wall_brightness.png")
+    assert found["wall"]["mix"]["material"] == "illustrative_glass"
+    assert found["wall"]["brightness"]["max_change"] == 0.3
+    assert found["wall"]["brightness"]["map"]["path"].endswith("/maps/wall_brightness.png")
     assert found["roof"] == {
-        "map": found["roof"]["map"],
-        "brightness": 0.2,
+        "brightness": {"max_change": 0.2, "map": found["roof"]["brightness"]["map"]}
     }
     spec_of(document)
 
@@ -98,13 +97,13 @@ def test_the_maps_are_copied_as_the_document_names_them(
     document = car_park(library, bays=20, seed=1, map_max_side=side)
     written = install_assets(document, library, tmp_path / "out")
     for entry in document["details"]["block_brick"].values():
-        for key in ("map", "brightness_map"):
+        for key in ("mix", "brightness"):
             if key not in entry:
                 continue
-            path = entry[key]["path"]
+            path = entry[key]["map"]["path"]
             assert path in written
             data = (tmp_path / "out" / path).read_bytes()
-            assert hashlib.sha256(data).hexdigest() == entry[key]["sha256"]
+            assert hashlib.sha256(data).hexdigest() == entry[key]["map"]["sha256"]
             with Image.open(io.BytesIO(data)) as image:
                 assert image.size == ((64, 64) if side is None else (16, 16))
             assert path.endswith(".16.png") == (side == 16)
