@@ -536,7 +536,8 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
     add(
         patches,
         {"type": "patches", "name": "patches", "material": _patch(use, ageing),
-         "coverage": _within_zones(patches, plan, zones), "size_m": [0.5, 3.0], "ragged_m": 0.06,
+         "coverage": _within_zones(patches, plan, zones), "size_m": [0.4, 4.5], "aspect_min": 0.18,
+         "ragged_m": 0.12, "rotation_jitter_deg": 3.0,
          "brightness": {"cv": 0.06, "scales_m": [2.5, 0.8]},
          "seam": {"material": _crack(use, ageing), "width_m": 0.02},
          "masks": [{"type": "near_footprints", "footprints": zones,
@@ -662,6 +663,22 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
         for x in (-plan.width_m / 4, plan.width_m / 4):
             at = y - plan.standard.aisle_m / 2 + 0.45
             drains.append(_segment((x - 0.22, at), (x + 0.22, at), 0.3))
+    # Where wheels roll over the crossing its stripes wear through first (chosen).
+    walk0, walk1 = plan.walkway_x
+    scuffed = round(min(1.0, 1.6 * (1.0 - left)), 4)
+    scuffs: list[Document] = []
+    if scuffed > 0:
+        rolled = [
+            _footprint(walk0, y - plan.standard.aisle_m / 2, walk1, y + plan.standard.aisle_m / 2)
+            for y in plan.aisles_y
+        ]
+        scuffs.append(
+            {"type": "paths", "name": "crossing_wear",
+             "material": _asphalt(use, _ageing(params)), "polylines_m": _lanes(plan),
+             "width_m": 0.55, "gauge_m": 1.6, "softness_m": 0.4, "strength": scuffed,
+             "patchiness": 0.7,
+             "masks": [{"type": "near_footprints", "footprints": rolled, "distance_m": 0.3}]}
+        )  # fmt: skip
     return [
         {"type": "markings", "name": "bay_lines", "material": white,
          "strokes": lines, "paint_left": left},
@@ -669,6 +686,7 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
          "strokes": accessible, "paint_left": left},
         {"type": "markings", "name": "aisle_marks", "material": white,
          "strokes": _aisle_marks(plan), "paint_left": traffic},
+        *scuffs,
         {"type": "markings", "name": "drains", "material": use("metal"), "strokes": drains},
     ]  # fmt: skip
 
