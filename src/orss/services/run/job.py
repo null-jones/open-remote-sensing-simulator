@@ -47,7 +47,9 @@ _ASSEMBLY_POINTS_PER_S = 2.0e7
 #: Layered surfaces: surface hits per camera sample, and how much faster than one core the
 #: tracing threads evaluate them together.
 _HITS_PER_SAMPLE = 1.5
-_SURFACE_THREADS = 3.0
+_SURFACE_THREADS = 2.0
+#: Rays per pixel of the surface-reflectance truth, which also evaluates the surfaces.
+_TRUTH_RAYS = 64
 
 
 class RenderRunParameters(BaseModel):
@@ -213,7 +215,10 @@ def _surface_seconds(plan: RunPlan) -> float:
 
     scene = plan.bundle.expanded_scene
     per_million = max((estimate_seconds_per_million(s) for _, s in surfaces_of(scene)), default=0.0)
-    hits = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel * _HITS_PER_SAMPLE
+    per_pixel = plan.samples_per_pixel * _HITS_PER_SAMPLE
+    if "surface_reflectance" in plan.bundle.run.outputs:
+        per_pixel += _TRUTH_RAYS
+    hits = plan.camera.rows * plan.camera.columns * per_pixel
     return hits * per_million / 1e6 / _SURFACE_THREADS
 
 

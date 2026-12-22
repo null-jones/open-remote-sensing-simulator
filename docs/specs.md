@@ -275,7 +275,8 @@ its spectrum times the brightness factor is used. A layered surface is opaque. I
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
 naming the material and layer. Evaluating a worn surface costs several times the ray tracing
-itself (about 5 to 10 microseconds per hit for the examples); the job cost estimate includes it.
+itself (about 5 to 10 microseconds per hit for the examples); the job cost estimate includes it. `surface_reflectance` costs as much again as 40 samples per
+pixel, because it samples every pixel on its own 8 x 8 grid.
 
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
