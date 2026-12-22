@@ -41,6 +41,23 @@ def test_oracle_case_embree(index):
     _check(ALL[index], index, "embree")
 
 
+@pytest.mark.parametrize(
+    "index",
+    [pytest.param(i, marks=() if i in {0, 19} else pytest.mark.slow) for i in sorted(FAST)],
+    ids=[ALL[i].name for i in sorted(FAST)],
+)
+def test_oracle_case_with_stratified_pixels(index):
+    """As production renders: the position within the pixel stratified, not independent."""
+    renderer = PathHistoryRenderer(backend="embree", stratify_pixels=True)
+    results = run_case(renderer, with_limit(ALL[index]), np.random.SeedSequence(SEED + index))
+    if ALL[index].name == "shadow_edge":
+        # the per-pixel z-test assumes the binomial scatter of a sliver, which stratification
+        # removes: only the image means are judged there
+        results = [r for r in results if "image mean" in r.name]
+    assert results
+    assert all(r.passed for r in results), summary(results)
+
+
 @pytest.mark.external
 @pytest.mark.parametrize("index", range(len(ALL)), ids=[c.name for c in ALL])
 def test_oracle_case_mitsuba(index):
