@@ -12,6 +12,9 @@ their users *after* validation, on every call, and a change to one is seen there
 depend on the caller, the material catalogue, the source name and the line numbers, is applied
 to the stored result on every call. The other limits of a scene are constants of the code.
 
+**Canonical text.** The canonical YAML of a text is a function of the text alone and takes
+half a second to write for 5,000 boxes, so an edit keeps it here too, under a key of its own.
+
 **Isolation.** An entry is the pickled bytes of the result, and every hit unpickles its own
 copy: nothing a caller does to the model (its mappings are plain dicts) can reach another
 caller. The bytes are made here from validated objects and never leave the process, which is
@@ -32,7 +35,14 @@ from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-__all__ = ["DEFAULT_SIZE_MB", "SCENE_CACHE_SIZE_VARIABLE", "SCENE_CACHE_VARIABLE", "SceneCache"]
+__all__ = [
+    "DEFAULT_SIZE_MB",
+    "SCENE_CACHE_SIZE_VARIABLE",
+    "SCENE_CACHE_VARIABLE",
+    "SceneCache",
+    "remember_canonical",
+    "remembered_canonical",
+]
 
 SCENE_CACHE_VARIABLE = "ORSS_SCENE_CACHE"
 SCENE_CACHE_SIZE_VARIABLE = "ORSS_SCENE_CACHE_MB"
@@ -53,6 +63,27 @@ def limit_bytes() -> int:
     except ValueError:
         megabytes = DEFAULT_SIZE_MB
     return max(megabytes, 0) * 1_000_000
+
+
+def _canonical_key(text: str | bytes) -> Key:
+    # A form of its own, so that it can never be taken for a validated scene.
+    return text_key(text, "canonical", ())
+
+
+def remembered_canonical(text: str | bytes) -> str | None:
+    """The canonical YAML of what the scene ``text`` says, if :func:`remember_canonical` had it."""
+    if limit_bytes() == 0:
+        return None
+    found = SCENES.get(_canonical_key(text))
+    return None if found is None else found.decode("utf-8")
+
+
+def remember_canonical(text: str | bytes, canonical: str) -> None:
+    """Keep the canonical YAML of a scene text, to be written from the text once only. The
+    caller has established that reading ``text`` gives a document with this canonical form."""
+    limit = limit_bytes()
+    if limit:
+        SCENES.put(_canonical_key(text), canonical.encode("utf-8"), limit)
 
 
 def text_key(text: str | bytes, text_format: str, limits: tuple[int, ...]) -> Key:
