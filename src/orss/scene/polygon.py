@@ -310,7 +310,7 @@ def _clip_ears(p: IntArray, loop: list[int]) -> IntArray:
     i, left, failed = 0, n, 0
     while left > 3:
         a, c = before[i], after[i]
-        ear = _side(points[a], points[i], points[c]) > 0
+        ear = bool(_side(points[a], points[i], points[c]) > 0)
         if ear:
             inside = alive.copy()
             inside &= (ids != ids[a]) & (ids != ids[i]) & (ids != ids[c])
