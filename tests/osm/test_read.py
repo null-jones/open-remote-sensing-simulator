@@ -565,7 +565,7 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "utf16_no_bom": ("<osm/>".encode("utf-16-le"), "UTF-16"),
     "gzip": (b"\x1f\x8b\x08rest", "compressed"),
     "empty": (b"", "is empty"),
-    "other_text": (b"id,lat,lon", "neither"),
+    "other_text": (b"id,lat,lon", "is not PBF"),
     "duplicate_tag": (
         _xml('<way id="1"><tag k="a" v="1"/><tag k="a" v="2"/></way>'),
         "tag key 'a' appears twice",
@@ -1000,7 +1000,6 @@ def test_review_the_notice_of_an_osm_org_export_is_kept() -> None:
         (b'{"features": [], "type": "FeatureCollection"}', "GeoJSON"),
         (b'{"elements": [{"type": "count", "id": 0}]}', "out count"),
         (b'<osm><count id="0"/></osm>', "out count"),
-        (b"\0\0\0\x0d\x0a\x09OSMHeader\x18\x00", "PBF"),
     ],
 )
 def test_review_files_of_other_kinds_are_named(data: bytes, message: str) -> None:
