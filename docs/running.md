@@ -47,7 +47,8 @@ These environment variables apply to it:
 |---|---|
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
-| `ORSS_TABLE_CACHE` | Directory in which computed atmosphere tables are kept and reused; none by default |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130

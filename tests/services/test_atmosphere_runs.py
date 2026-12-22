@@ -32,8 +32,9 @@ STRONG, WEAK = 1.0, 0.1  # vertical optical depths of the two points in an absor
 
 @pytest.fixture(autouse=True)
 def _no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("ORSS_GAS_TABLE", "ORSS_TABLE_CACHE", "ORSS_ATMOSPHERE_WORKERS"):
+    for name in ("ORSS_GAS_TABLE", "ORSS_ATMOSPHERE_WORKERS"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ORSS_TABLE_CACHE", "off")
     monkeypatch.setenv("ORSS_ATMOSPHERE_WORKERS", "1")
 
 
@@ -163,24 +164,23 @@ def test_drone_sees_far_less_path_radiance_than_a_satellite() -> None:
     assert up == pytest.approx(1.0, abs=1e-3)
 
 
-def test_visible_sky_of_the_clear_summer_preset_is_between_published_values() -> None:
-    """Diffuse fraction of the horizontal irradiance, 400-700 nm, sun at 35 degrees.
+def test_visible_sky_of_the_clear_summer_preset_matches_an_independent_solver() -> None:
+    """Diffuse fraction of the horizontal irradiance, sun at 35 degrees.
 
-    Bounds. Below: broadband clear sky 108.8 / 1096.7 = 0.10 (sun overhead, AOD 0.076;
-    https://coolcolors.lbl.gov/assets/docs/AM1GH/AM1GH.out.txt, as quoted by a web search,
-    the file itself was not read); the visible is more diffuse than the whole spectrum.
-    Above: 0.28 for PAR at 30 degrees in hazier air (20 km visibility), SPCTRAL2,
-    Atmosphere 15, 1166 (2024), section 3.1.
+    Oracle: the scientific reviewer's own adding-doubling solver (not part of the repository),
+    one homogeneous layer with the preset's state (1013.25 hPa, AOD 0.1, exponent 1.4, single
+    scattering albedo 0.925, asymmetry 0.7) and this package's Rayleigh and aerosol depths.
+    It does not layer the atmosphere, which hardly matters to a flux at the ground.
     """
     preset = load_preset("atmosphere", "midlatitude_summer_clear")
     assert isinstance(preset, AtmosphereSpec)
-    tables = resolve(preset, SpectralGrid(np.arange(400.0, 701.0, 25.0))).compute_tables()
+    tables = resolve(preset, SpectralGrid([450.0, 550.0, 650.0])).compute_tables()
     diffuse = sum(
         coeff * basis.horizontal_irradiance_factor
         for coeff, basis in zip(tables.sky_radiance_coeff_w_m2_sr_nm, tables.sky_bases, strict=True)
     )
-    fraction = np.mean(diffuse) / np.mean(diffuse + MU0 * tables.direct_irradiance_normal_w_m2_nm)
-    assert 0.10 < fraction < 0.28
+    fraction = diffuse / (diffuse + MU0 * tables.direct_irradiance_normal_w_m2_nm)
+    assert fraction == pytest.approx([0.23997, 0.14847, 0.10390], rel=1e-2, abs=0)
 
 
 def test_absorption_band_has_the_two_way_depth_in_narrow_and_broad_bins() -> None:
@@ -215,7 +215,6 @@ def test_coupling_and_adjacency_are_formed_at_the_points(tmp_path: Path) -> None
     tables = setup.compute_tables()
     assert tables.line_products is not None
     assert gas.content_sha256 in tables.line_products.gas_absorption
-    assert len(tables.line_products.coupling_direct) == 3  # terms of the series
     rho = 0.6
     got = lambertian(tables, rho)
     backend: Any = setup.backend
@@ -237,6 +236,30 @@ def test_coupling_and_adjacency_are_formed_at_the_points(tmp_path: Path) -> None
     # Same input, same bytes; also through the cache.
     again = resolve(spec(aod_550nm=0.4), grid, gas_table=path).compute_tables()
     assert again.content_hash() == tables.content_hash()
+
+
+def test_coupling_over_a_bright_surface_in_blue_haze() -> None:
+    """Reflectance 0.9 under haze at 450 nm: the light goes to and fro often enough that the
+    series in ``r - r0`` needs its later terms (cut to one, the radiance is per cent off).
+    Oracle: the closed form ``1 / (1 - s r)`` from the solver at every point."""
+    gas = table(440.0, 10, range(3, 7))
+    grid = SpectralGrid(np.arange(441.0, 460.0, 2.0))
+    setup = resolve(spec(aod_550nm=1.0), grid, gas_table=gas)
+    got = lambertian(setup.compute_tables(), 0.9)
+    backend: Any = setup.backend
+    from orss.atmosphere.gas import layer_optical_depth, standard_profile
+
+    depth = layer_optical_depth(
+        gas, standard_profile(), backend.layer_boundaries_m(*_case(setup))
+    ).optical_depth.T
+    point = backend.solve_points(*_case(setup), gas.wavelength_nm, depth)
+    assert point.spherical_albedo.max() > 0.25
+    ground = 1.5 * (point.transmittance_down * MU0 + point.diffuse_irradiance)
+    up = point.transmittance_up + point.transmittance_up_diffuse
+    want = 1.5 * point.path_radiance + up * 0.9 * ground / (
+        math.pi * (1.0 - point.spherical_albedo * 0.9)
+    )
+    assert got == pytest.approx(want.reshape(10, 2).mean(axis=1), rel=4e-3, abs=0)
 
 
 def test_cache_returns_the_same_tables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -320,7 +320,13 @@ def _simulate(
 ) -> _Simulated:
     """Atmosphere, render, assembly and instrument."""
     outputs = _outputs(plan)
-    tell(0.0, "computing the atmosphere")
+    tell(
+        0.0,
+        "computing the atmosphere"
+        if plan.atmosphere.gas_table_sha256 is None
+        else "computing the atmosphere with gas absorption (up to half a minute the first "
+        "time; cached afterwards)",
+    )
     tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
     view_angle = _interruptible(
         lambda: view_angle_error(

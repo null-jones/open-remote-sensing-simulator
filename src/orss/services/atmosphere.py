@@ -24,7 +24,6 @@ from orss.atmosphere.analytic import (
     aerosol_optical_depth,
     rayleigh_optical_depth,
 )
-from orss.atmosphere.cache import TableCache
 from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, default_backend
 from orss.atmosphere.gas import GasTable, load_gas_table
 from orss.atmosphere.gas_tables import gas_optical_depth
@@ -41,6 +40,7 @@ from orss.atmosphere.sun import solar_position
 from orss.core import SpectralGrid
 from orss.errors import GasError, SpecValidationError
 from orss.services.specs.acquisition import EffectiveAcquisition
+from orss.services.table_cache import TABLE_CACHE_VARIABLE, cached_compute
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -61,8 +61,6 @@ SPACE_ALTITUDE_M = 100_000.0
 
 #: Environment variable naming the gas absorption table of a run that is given none.
 GAS_TABLE_VARIABLE = "ORSS_GAS_TABLE"
-#: Environment variable naming a directory in which to keep computed atmosphere tables.
-TABLE_CACHE_VARIABLE = "ORSS_TABLE_CACHE"
 #: Environment variable: processes used to solve gas absorption points, 1 to 8.
 WORKERS_VARIABLE = "ORSS_ATMOSPHERE_WORKERS"
 
@@ -169,15 +167,10 @@ class AtmosphereSetup:
         """``backend.compute(state, geometry, grid)``, on the resolved grid by default (pass a
         chunk of it to compute in chunks); the backend's refusals propagate.
 
-        With ``ORSS_TABLE_CACHE`` set, tables are read from and kept in that directory, keyed
-        by the backend (gas table hash included), state, geometry and grid."""
+        Tables are kept in and reused from a cache (:mod:`orss.services.table_cache`; on by
+        default, ``ORSS_TABLE_CACHE=off`` switches it off)."""
         wanted = self.grid if grid is None else grid
-        directory = os.environ.get(TABLE_CACHE_VARIABLE)
-        if directory:
-            return TableCache(directory).get_or_compute(
-                self.backend, self.state, self.geometry, wanted
-            )
-        return self.backend.compute(self.state, self.geometry, wanted)
+        return cached_compute(self.backend, self.state, self.geometry, wanted)
 
 
 def _warning(document: str, path: str, code: IssueCode, message: str, value: object) -> Issue:
