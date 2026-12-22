@@ -1,9 +1,10 @@
 """The content, input and layer-pattern hashes of every shipped example and of recipe outputs.
 
-``pinned_hashes.json`` was written by the code of ``main`` at 3e5207f, before the hashed form
-got its general rule and validation its cache. A change of a hash means that old runs no longer
-hash as they did, or that a saved document "means" something else. Change the file only when a
-change of meaning is intended (an example edited, a recipe that writes another scene), with::
+``pinned_hashes.json`` was written by the code of ``main`` at cc161a3, without the general rule
+for the hashed form and without the cache of validated scenes. A change of a hash means that old
+runs no longer hash as they did, or that a saved document "means" something else. Change the file
+only when a change of meaning is intended (an example edited, a recipe that writes another
+scene), with::
 
     python tests/specs/test_pinned_hashes.py
 """

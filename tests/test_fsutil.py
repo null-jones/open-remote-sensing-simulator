@@ -1,6 +1,7 @@
 """WP-1.8c item 10: ``orss._fsutil`` is dependency-free and its atomic writes behave."""
 
 import errno
+import fcntl
 import os
 import subprocess
 import sys
@@ -245,3 +246,50 @@ def test_a_path_like_whose_fspath_raises_is_an_invalid_argument() -> None:
 
     with pytest.raises(InvalidProductError, match="__fspath__"):
         _fsutil.check_path_arg(Hostile(), "root")
+
+
+def _open_descriptors() -> int:
+    return sum(1 for _ in Path("/dev/fd").iterdir())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs flock")
+class TestTryLock:
+    def test_a_held_lock_is_none_until_it_is_let_go(self, tmp_path: Path) -> None:
+        held = _fsutil.try_lock(tmp_path / "lock")
+        assert held is not None
+        assert _fsutil.try_lock(tmp_path / "lock") is None
+        assert _fsutil.try_lock(tmp_path / "lock", shared=True, create=False) is None
+        os.close(held)
+        again = _fsutil.try_lock(tmp_path / "lock")
+        assert again is not None
+        os.close(again)
+
+    @pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.EINVAL])
+    def test_a_failing_flock_is_raised_and_leaves_no_descriptor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+    ) -> None:
+        def fails(*_: object) -> None:
+            raise OSError(code, os.strerror(code))
+
+        monkeypatch.setattr(fcntl, "flock", fails)
+        before = _open_descriptors()
+        with pytest.raises(OSError) as raised:  # noqa: PT011 - the errno is checked
+            _fsutil.try_lock(tmp_path / "lock")
+        assert raised.value.errno == code
+        assert _open_descriptors() == before
+
+    def test_an_interrupted_flock_is_tried_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[int] = []
+
+        def interrupted_once(*_: object) -> None:
+            calls.append(1)
+            if len(calls) == 1:
+                raise InterruptedError(errno.EINTR, "interrupted")
+
+        monkeypatch.setattr(fcntl, "flock", interrupted_once)
+        held = _fsutil.try_lock(tmp_path / "lock")
+        assert held is not None
+        os.close(held)
+        assert len(calls) == 2

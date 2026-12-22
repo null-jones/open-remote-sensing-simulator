@@ -6,6 +6,7 @@ import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
@@ -15,6 +16,8 @@ import orss
 from orss.core import SpectralGrid
 from orss.errors import DuplicateCollectionError, InvalidSelectionError
 from orss.materials import _spec
+from orss.materials._progress import ProgressCallback
+from orss.materials._progress import report as report_progress
 from orss.materials.attributions import required_attributions
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
@@ -387,6 +390,10 @@ def _refuse_physical_models(rules: tuple[ClassRule, ...]) -> None:
             )
 
 
+#: rows between two reports of progress
+_ROWS_PER_REPORT = 200
+
+
 def build_pack(
     paths: Sequence[str | os.PathLike[str]],
     grid: SpectralGrid,
@@ -396,6 +403,7 @@ def build_pack(
     processing: ProcessingOptions | None = None,
     class_rules: Sequence[ClassRule] = (),
     created: str | None = None,
+    progress: ProgressCallback | None = None,
 ) -> MaterialPack:
     """Build a material pack from OpenSpecLib Format v1 collection files.
 
@@ -421,6 +429,7 @@ def build_pack(
         class_rules: ordered rules assigning material classes; unmatched spectra take
             their ``material_category``.
         created: optional RFC 3339 timestamp to record.
+        progress: called while the files are read, in bytes of them.
 
     Returns:
         The pack, spectra sorted by id.
@@ -471,10 +480,18 @@ def build_pack(
     ordered = [by_id[key] for key in sorted(by_id)]
 
     builder = _Builder(grid, selection, policy, processing, rules, coverage)
-    for source in ordered:
+    # Progress is counted in bytes of the files: their rows differ too much in size and cost.
+    sizes = [Path(source.path).stat().st_size if progress else 0 for source in ordered]
+    done = 0
+    for source, size in zip(ordered, sizes, strict=True):
         refs = source.licence_ref_names
-        for row in source.rows():
+        for number, row in enumerate(source.rows()):
+            if number % _ROWS_PER_REPORT == 0:
+                part = size * number // max(source.num_rows, 1)
+                report_progress(progress, "reading spectra", done + part, sum(sizes))
             builder.add(row, source, refs)
+        done += size
+    report_progress(progress, "reading spectra", done, sum(sizes))
     values, records = builder.finish()
     report = ExclusionReport.from_entries(builder.exclusions)
     sources_entries = [_source_entry(source) for source in ordered]
