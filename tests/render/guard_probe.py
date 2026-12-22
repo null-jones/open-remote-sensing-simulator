@@ -48,7 +48,9 @@ def main() -> None:
         for count in (1, 16, 17, 1000):
             origin = np.tile(np.float32((0.2, 0.2, 1)), (count, 1))
             direction = np.tile(np.float32((0, 0, -1)), (count, 1))
-            assert np.all(scene.intersect(origin, direction)[0] == 1)
+            distance = scene.intersect(origin, direction)[0]
+            # 1 up to the rounding of the traversal, which differs between processors
+            assert np.allclose(distance, 1, rtol=0, atol=1e-6), np.unique(distance)
             assert scene.occluded(origin, direction).all()
     sys.stdout.write("ok\n")
 
