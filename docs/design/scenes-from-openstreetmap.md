@@ -80,3 +80,9 @@ it is not part of 2.10b. Windows wait for WP-1.13h.
 - Checks: 50 seeds validate; painted class areas match polygon areas (|z| < 5); one test with a
   rectangle that cuts roads, a lake with an island and a building; renders compared with an
   aerial photograph.
+
+## Notes for the builder from the reader's review
+
+- Where `building:part`s lie in a building's outline, build the parts and drop the outline.
+- A hole may touch its outer ring at several nodes. The solid shapes (WP-2.10b-3) refuse rings
+  that touch: split the ring there or move it in by a centimetre, and say so in the report.
