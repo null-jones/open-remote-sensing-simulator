@@ -15,6 +15,7 @@ smile, keystone, pushbroom geometry) are not modelled here.
   and quantisation, with a validity mask for no-data pixels.
 * :func:`simulate_dn`, :func:`simulate_dn_block`: radiance cube (or a tile of it) to digital
   numbers, streamed in row blocks; bit-identical at any block size.
+* :func:`calibration`, :func:`radiance_from_dn`: digital numbers back to radiance.
 * :func:`analytic_snr`, :func:`snr_for_radiance`: the analytic noise budget and SNR.
 * :func:`detector_parameters_from_spec`, :func:`band_set_from_spec`: inputs from a sensor
   document.
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 # spectral core (a tested rule of the spec foundation), and importing ``orss.instrument.spec``
 # first imports this package. The numerical API is therefore loaded on first use (PEP 562).
 if TYPE_CHECKING:
+    from orss.instrument.calibrated import Calibration, calibration, radiance_from_dn
     from orss.instrument.edge import (
         EdgeMtf,
         measure_edge_mtf,
@@ -136,6 +138,9 @@ _MODULE_OF = {
     "max_dn_for_bit_depth": "orss.instrument.params",
     "simulate_dn": "orss.instrument.pipeline",
     "simulate_dn_block": "orss.instrument.pipeline",
+    "Calibration": "orss.instrument.calibrated",
+    "calibration": "orss.instrument.calibrated",
+    "radiance_from_dn": "orss.instrument.calibrated",
     "BandRadiance": "orss.instrument.radiance",
     "band_photon_radiance": "orss.instrument.radiance",
     "band_radiance": "orss.instrument.radiance",
@@ -175,6 +180,7 @@ __all__ = [
     "PIXEL_MTF_AT_NYQUIST",
     "BandRadiance",
     "BlurModel",
+    "Calibration",
     "DetectorParameters",
     "DnResult",
     "EdgeMtf",
@@ -196,6 +202,7 @@ __all__ = [
     "blur_from_sensor",
     "blur_kernel",
     "blur_kernels",
+    "calibration",
     "collect_charge",
     "dark_current_pattern",
     "default_bias_dn",
@@ -218,6 +225,7 @@ __all__ = [
     "photon_band_weights",
     "pixel_mtf",
     "prnu_pattern",
+    "radiance_from_dn",
     "row_generator",
     "signal_electrons",
     "simulate_dn",

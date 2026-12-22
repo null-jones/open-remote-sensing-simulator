@@ -1,18 +1,22 @@
 """Jobs, and the server-sent events that report their progress."""
 
 import asyncio
+import hashlib
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, Query, Response
+from fastapi import APIRouter, Header, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+import orss
+from orss.api.conditional import unchanged
 from orss.api.context import Context, ContextDep
 from orss.api.errors import ApiError
 from orss.api.models import EstimateRequest, JobSubmit
-from orss.errors import OrssError
+from orss.errors import OrssError, PreviewNotAvailableError
 from orss.services.errors_info import error_info
 from orss.services.jobs import (
     CostEstimate,
@@ -22,6 +26,8 @@ from orss.services.jobs import (
     JobStatus,
     OperationInfo,
 )
+from orss.services.run.picture import picture_version
+from orss.services.run.preview import JobPreview, PreviewStatus, job_preview
 
 __all__ = ["MAX_EVENT_STREAMS", "router"]
 
@@ -103,6 +109,75 @@ def cancel(job_id: str, context: ContextDep) -> JobStatus:
 def delete(job_id: str, context: ContextDep) -> Response:
     context.runner.delete(job_id)
     return Response(status_code=204)
+
+
+@dataclass(frozen=True)
+class _Png:
+    png: bytes
+
+
+def _preview(context: Context, slug: str, job_id: str) -> JobPreview:
+    return job_preview(context.runner, context.project(slug), slug, job_id)
+
+
+_PREVIEW = "/projects/{slug}/jobs/{job_id}/preview"
+_VERSION_HEADER = "X-Orss-Preview-Version"
+
+
+@router.get(_PREVIEW, operation_id="getJobPreview")
+def preview(slug: str, job_id: str, context: ContextDep, response: Response) -> PreviewStatus:
+    """What the job looks like. Ask again after each `status` event of the job's event stream:
+    a new picture counts as a change of the job."""
+    response.headers["Cache-Control"] = "no-store"
+    return _preview(context, slug, job_id).status
+
+
+@router.head(_PREVIEW, include_in_schema=False)
+@router.head(_PREVIEW + ".png", include_in_schema=False)
+@router.get(
+    _PREVIEW + ".png",
+    operation_id="getJobPreviewImage",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {"image/png": {"schema": {"type": "string", "format": "binary"}}},
+            "headers": {
+                "ETag": {"schema": {"type": "string"}},
+                _VERSION_HEADER: {"schema": {"type": "string"}},
+            },
+        },
+        304: {"description": "The client's copy (If-None-Match) is current."},
+    },
+)
+async def preview_image(slug: str, job_id: str, request: Request, context: ContextDep) -> Response:
+    """The live picture while the job runs, the product's quicklook once it has succeeded."""
+    found = await run_in_threadpool(_preview, context, slug, job_id)
+    source = found.picture
+    missing = found.status.message or f"job {job_id!r} has no picture to show"
+    if source is None:
+        raise PreviewNotAvailableError(missing)
+    digest = hashlib.sha256(f"{orss.__version__}:{source.identity}".encode()).hexdigest()
+    etag = f'"{digest[:32]}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if found.status.live is None:
+        headers[_VERSION_HEADER] = "final"
+    if unchanged(request, etag):
+        return Response(status_code=304, headers=headers)
+    if request.method == "HEAD" and source.heavy:
+        response = Response(media_type="image/png", headers=headers)
+        del response.headers["content-length"]  # not known without making the picture
+        return response
+    image = context.images.get(etag)
+    if image is None:
+        png = await context.heavy.run(request, source.render) if source.heavy else source.render()
+        if png is None:
+            raise PreviewNotAvailableError(missing)
+        image = _Png(png)
+        if source.heavy:
+            context.images.put(etag, image)
+    if found.status.live is not None and (version := picture_version(image.png)) is not None:
+        headers[_VERSION_HEADER] = version
+    return Response(image.png, media_type="image/png", headers=headers)
 
 
 def _event(name: str, data: str, event_id: int | None = None) -> str:
