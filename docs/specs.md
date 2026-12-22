@@ -230,6 +230,7 @@ as on flat ground. Objects are placed by `seat`:
 | `lowest` | upright, on the lowest ground under the footprint, so no corner stands clear | box, cylinder, extruded polygon |
 | `centre` | upright, on the ground under its position | mesh, sphere |
 | `tilt` | turned to the plane fitted to the ground under it | plane |
+| `drape` | base and top follow the ground, so it keeps its height all along | never |
 
 A building's `top_m` is therefore measured from the lowest point where it meets the ground, as
 OpenStreetMap's
@@ -237,6 +238,33 @@ OpenStreetMap's
 object on the level of an extruded polygon, for the other parts of one building: the level is
 the lowest ground under all of them that reach the ground. The named object may not itself have
 `level_with`. Objects of one `group` are seated as one thing.
+
+**`drape`** is for long thin solids: kerbs, walls, hedges. It takes an upright box or extruded
+polygon, not in a `group` or `level_with`. The footprint is cut at the mesh edges; on flat
+ground `drape` changes nothing. The `car_park` recipe sets it on its kerbs and islands, and
+`tilt` on its cars.
+
+**Flat paint** (tarmac, markings, lawns, tracks) is not an object: put it in the layers of the
+ground's material, with an [area mask](#layered-surfaces). It adds no geometry and lies on any
+ground.
+
+**Levelled ground.** `ground.graded` lists areas cut and filled for what is built on them:
+
+```yaml
+ground:
+  type: terrain
+  # material, elevation ...
+  graded:
+    - outer_m: [[725, -192], [771, -192], [771, -164], [725, -164]]
+      max_slope_percent: 5     # 0-15; default 5
+      batter_percent: 50       # the bank back to the natural ground; default 50 (1 up in 2)
+```
+
+Inside the outline the ground is one plane: the natural ground's best fit, made no steeper than
+`max_slope_percent`, cutting about as much as it fills. It runs one mesh diagonal past the
+outline; from there a bank at `batter_percent` returns to the natural ground. Areas are applied
+in order. A bank that runs off the terrain read is refused. The outline is kept to the mesh's
+resolution (at most two pixels unless the posts or `max_triangles` hold it coarser).
 
 A terrain scene can be validated, checked, drawn as a plan and run. The 3D view refuses it
 (`terrain_unsupported`). In a run:

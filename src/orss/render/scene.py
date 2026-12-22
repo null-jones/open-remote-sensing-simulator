@@ -42,6 +42,7 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
+from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.placement import seat_scene
@@ -584,6 +585,12 @@ def compile_scene(
             replace(i, matrix=seats[name].apply(i.matrix))
             for name, i in zip(scene.objects, instances, strict=True)
         ]
+        for number, (name, obj) in enumerate(scene.objects.items()):
+            if seats[name].seat == "drape":
+                meshes.append(draped_mesh(name, obj, terrain))
+                instances[number] = replace(
+                    instances[number], mesh=len(meshes) - 1, matrix=np.eye(3, 4)
+                )
     triangles = sum(len(meshes[i.mesh].faces) for i in instances)
     if triangles > MAX_FLATTENED_TRIANGLES:
         raise RenderError(

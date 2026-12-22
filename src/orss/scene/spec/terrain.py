@@ -4,25 +4,39 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BeforeValidator, Field, field_validator, model_validator
 
-from orss.scene.spec.common import Coordinate, Length
+from orss.scene.spec.common import Coordinate, Length, Point2
 from orss.specs.base import (
     Description,
     Id,
+    Problem,
     RelativePath,
     SpecModel,
     StrictInt,
     custom_error,
     fixed_length,
+    raise_problems,
     suffix_extension,
 )
 from orss.specs.codes import IssueCode
 
-__all__ = ["CREDIT_NOTICES", "ElevationFile", "Seat", "TerrainGround"]
+__all__ = [
+    "CREDIT_NOTICES",
+    "ElevationFile",
+    "GradedArea",
+    "RigidSeat",
+    "Seat",
+    "TerrainGround",
+]
 
-Seat = Literal["lowest", "centre", "tilt"]
-"""How an object is put on terrain (ADR-0003, decision 4)."""
+RigidSeat = Literal["lowest", "centre", "tilt"]
+"""How an object that keeps its shape is put on terrain (ADR-0003, decision 4)."""
+Seat = Literal["lowest", "centre", "tilt", "drape"]
+"""As :data:`RigidSeat`, or following the ground (a long thin solid)."""
 
 ELEVATION_EXTENSIONS = (".tif", ".tiff")
+
+MAX_GRADED_AREAS = 100
+MAX_GRADED_CORNERS = 200
 
 #: the notices a well-known ``credit`` stands for, written beside what a run makes
 CREDIT_NOTICES: dict[str, str] = {
@@ -120,6 +134,50 @@ class ElevationFile(SpecModel):
         return self
 
 
+class GradedArea(SpecModel):
+    """Ground levelled for something built on it, such as a car park or a yard: cut into the
+    slope on one side and filled on the other. Inside the outline the ground is one plane, the
+    one that fits the natural ground best, no steeper than ``max_slope_percent``; outside it a
+    bank at ``batter_percent`` runs back to the natural ground. What is painted on it belongs in
+    the layers of the ground's material."""
+
+    outer_m: Annotated[
+        tuple[Point2, ...], Field(min_length=3, max_length=MAX_GRADED_CORNERS + 1)
+    ] = Field(
+        description="Corners [x, y] of the outline in the scene's frame, metres, in order round "
+        "the boundary (either way). Edges may not cross or touch.",
+    )
+    max_slope_percent: float = Field(
+        default=5.0,
+        ge=0,
+        le=15,
+        allow_inf_nan=False,
+        description="Steepest the graded plane may be, percent (rise over run); 0 is level. "
+        "Car parks are built at about 1 to 5.",
+    )
+    batter_percent: float = Field(
+        default=50.0,
+        ge=10,
+        le=200,
+        allow_inf_nan=False,
+        description="Slope of the bank between the graded plane and the natural ground, "
+        "percent: 50 is 1 up in 2 along.",
+    )
+
+    @model_validator(mode="after")
+    def _outline(self) -> Self:
+        from orss.scene.polygon import PolygonError, make_polygon
+
+        try:
+            make_polygon(self.outer_m)
+        except PolygonError as error:
+            where: tuple[str | int, ...] = ("outer_m",)
+            if error.point is not None:
+                where = (*where, error.point)
+            raise_problems([Problem(where, IssueCode.INVALID_VALUE, str(error))])
+        return self
+
+
 class TerrainGround(SpecModel):
     """Ground that follows an elevation file. Object heights are above the ground under them.
     Needs ``origin``. Its instance id is 0."""
@@ -130,3 +188,8 @@ class TerrainGround(SpecModel):
         default="ground", description="Label class written to the class mask for the ground."
     )
     elevation: ElevationFile = Field(description="The elevation file.")
+    graded: tuple[GradedArea, ...] = Field(
+        default=(),
+        max_length=MAX_GRADED_AREAS,
+        description="Areas where the ground is levelled, applied in the order given.",
+    )

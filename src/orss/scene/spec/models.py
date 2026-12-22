@@ -63,7 +63,13 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     WeightedMaterial,
 )
-from orss.scene.spec.terrain import ElevationFile, Seat, TerrainGround
+from orss.scene.spec.terrain import (
+    ElevationFile,
+    GradedArea,
+    RigidSeat,
+    Seat,
+    TerrainGround,
+)
 from orss.specs.base import (
     FiniteFloat,
     Id,
@@ -105,6 +111,7 @@ __all__ = [
     "FlatGround",
     "GeodeticOrigin",
     "Geometry",
+    "GradedArea",
     "LambertianBrdf",
     "LibrarySpectrum",
     "Material",
@@ -653,7 +660,9 @@ class SceneObject(SpecModel):
         "upright, on the lowest ground under its footprint, so that no corner stands clear "
         "(default for box, cylinder and extruded_polygon). 'centre': upright, on the ground "
         "under its position (default for mesh and sphere). 'tilt': turned to the slope under "
-        "it, as a parked vehicle (default for plane).",
+        "it, as a parked vehicle (default for plane). 'drape': the base and top follow the "
+        "ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat "
+        "paint belongs in the layers of the ground's material instead).",
     )
     level_with: Id | None = Field(
         default=None,
@@ -705,7 +714,7 @@ class ScatterChoice(SpecModel):
         "on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a "
         "plane or mesh).",
     )
-    seat: Seat | None = Field(
+    seat: RigidSeat | None = Field(
         default=None, description="How each copy is put on terrain, as for an object."
     )
 
@@ -1095,6 +1104,44 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
     return problems
 
 
+def _drape_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
+    """``seat: drape`` is for an upright solid with walls, on its own."""
+    problems: list[Problem] = []
+    levels = {o.get("level_with") for o in entries.values() if isinstance(o.get("level_with"), str)}
+    for key, obj in entries.items():
+        if obj.get("seat") != "drape" or len(problems) > limit:
+            continue
+
+        def refuse(
+            message: str, *path: str, code: IssueCode = IssueCode.CONFLICTING_FIELDS
+        ) -> None:
+            problems.append(Problem(("objects", key, *path), code, message))  # noqa: B023
+
+        geometry = obj.get("geometry")
+        kind = geometry.get("type") if isinstance(geometry, Mapping) else None
+        if kind not in (None, "box", "extruded_polygon"):
+            refuse(
+                "'drape' follows the ground with a solid's base and top: use it on a box or an "
+                "extruded_polygon. Flat paint belongs in the layers of the ground's material, "
+                "which lie on any ground",
+                "seat",
+                code=IssueCode.INVALID_VALUE,
+            )
+        transform = obj.get("transform")
+        turn = transform.get("rotation_deg") if isinstance(transform, Mapping) else None
+        if isinstance(turn, list | tuple) and any(turn[:2]):
+            refuse(
+                "a draped object stands upright: only the rotation about z may be non-zero",
+                "transform",
+                "rotation_deg",
+            )
+        if obj.get("group") is not None:
+            refuse("a draped object follows the ground by itself: omit group or seat", "group")
+        if obj.get("level_with") is not None or key in levels:
+            refuse("a draped object has no one level: omit level_with or seat", "seat")
+    return problems
+
+
 def _terrain_problems(data: Mapping[str, Any]) -> list[Problem]:
     ground = data.get("ground")
     if not isinstance(ground, Mapping) or ground.get("type") != "terrain":
@@ -1291,6 +1338,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     ]
     problems += _raw_scatter_problems(data, check_surface)
     problems += _level_problems(entries, limit - len(problems))
+    problems += _drape_problems(entries, limit - len(problems))
     problems += _terrain_problems(data)
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:

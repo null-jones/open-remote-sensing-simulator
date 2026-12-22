@@ -17,6 +17,7 @@ from orss.geo import (
     refine_terrain,
 )
 from orss.geo.terrain import MAX_SUBDIVISION, MAX_TRIANGLES
+from orss.scene.grading import grade_terrain, graded_extent
 from orss.scene.placement import objects_extent
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
@@ -87,7 +88,8 @@ def load_terrain(
         )
 
     boxes = [(0.0, 0.0, 0.0, 0.0)]
-    for box in (cover_m, elevation.extent_m, objects_extent(scene, mesh_bounds)):
+    wanted = (cover_m, elevation.extent_m, objects_extent(scene, mesh_bounds))
+    for box in (*wanted, graded_extent(ground.graded)):
         if box is not None:
             boxes.append(box)
     low_x, low_y = min(b[0] for b in boxes), min(b[1] for b in boxes)
@@ -112,9 +114,9 @@ def load_terrain(
         )
     limit = elevation.max_triangles or MAX_TRIANGLES
     surface = build_terrain(grid, frame, fill_holes_m=elevation.fill_holes_m, max_triangles=limit)
-    if pixel_m is None or elevation.surface == "facets":
-        return surface
-    return refine_terrain(surface, smooth_subdivision(surface, pixel_m, limit))
+    if pixel_m is not None and elevation.surface != "facets":
+        surface = refine_terrain(surface, smooth_subdivision(surface, pixel_m, limit))
+    return grade_terrain(surface, ground.graded)
 
 
 def post_spacing_m(surface: TerrainSurface) -> float:
