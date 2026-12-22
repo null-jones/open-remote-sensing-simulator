@@ -97,7 +97,9 @@ __all__ = [
 LAYER_NOTES = {
     "surface_reflectance": (
         "surface_reflectance is the albedo of the materials each pixel sees, not the apparent "
-        "reflectance of the image: shadow, shading and slopes are not in it."
+        "reflectance of the image: shadow, shading and slopes are not in it. On glass and bare "
+        "metal it is the reflectance at normal incidence (glass: pane and interior), not an "
+        "albedo."
     ),
 }
 _GAMMA = 2.2
