@@ -149,4 +149,6 @@ ray casting, and (external) Mitsuba's `path` integrator and a second intersector
 ## Limits
 
 Frame cameras only (no pushbroom motion); triangle meshes are flattened for Embree (at most
-20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy.
+20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy. The
+cut-out texture of a mesh is a PNG or JPEG of at most 4096 pixels on a side, four such textures'
+worth per file; the size is read from the header before anything is decoded.
