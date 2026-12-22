@@ -271,6 +271,8 @@ def ported_sphere(vertices: int | None = None, solar_zenith_deg: float = 20.0) -
         solve,
         vertices=vertices,
         spheres={"sphere": sphere},
+        # 16 renders are at the edge: on Linux one run could only see 1.01% of the 1% required
+        renders=32,
     )
 
 
