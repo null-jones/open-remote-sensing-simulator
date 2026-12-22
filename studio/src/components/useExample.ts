@@ -8,7 +8,7 @@ import { projectHref } from './ui';
 
 export type ExampleName = keyof typeof EXAMPLES;
 
-/** Creates an example project and opens its run document. */
+/** Creates an example project and opens Set up on its run. */
 export function useExample(taken: string[] = []) {
   const client = useQueryClient();
   const once = useOnce();
@@ -16,7 +16,7 @@ export function useExample(taken: string[] = []) {
     mutationFn: (which: ExampleName) => createExample(EXAMPLES[which], taken),
     onSuccess: (slug, which) => {
       void client.invalidateQueries({ queryKey: ['projects'] });
-      navigate(projectHref(slug, 'documents', 'run', EXAMPLES[which].run));
+      navigate(projectHref(slug, 'view3d', 'run', EXAMPLES[which].run));
     },
     onSettled: once.done,
   });

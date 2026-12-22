@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
+import { defaultSource } from '../lib/sources';
 import { About } from './About';
 import {
   formatLength,
@@ -43,14 +44,11 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
   const found = (documents.data?.documents ?? []).filter(
     (d) => d.kind === 'scene' || d.kind === 'run',
   );
+  const first = defaultSource(found);
   const source: Source | undefined =
     (kind === 'scene' || kind === 'run') && name
       ? { kind, name }
-      : (found.find((d) => d.kind === 'run') ?? found[0]) &&
-        ({
-          kind: (found.find((d) => d.kind === 'run') ?? found[0])!.kind,
-          name: (found.find((d) => d.kind === 'run') ?? found[0])!.name,
-        } as Source);
+      : first && ({ kind: first.kind, name: first.name } as Source);
 
   if (documents.isPending)
     return (
@@ -300,9 +298,6 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   return (
     <div className="view3d">
       <div className="toolbar">
-        <h1>
-          <span className="muted">3D /</span>
-        </h1>
         <label className="view3d-source">
           <span className="sr">Scene or run shown</span>
           <select
