@@ -483,7 +483,7 @@ def test_a_limit_on_what_is_held_counts_a_repeated_model_once(
     assert not any(o.simplified for o in view.info.objects)
 
 
-def test_files_beyond_twice_the_limit_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_files_well_beyond_the_limit_are_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(view_module, "MAX_STORED_TRIANGLES", 50)
     scene, how = models(2, 1)
     scene = scene.model_copy(deep=True)

@@ -72,9 +72,9 @@ __all__ = [
 
 FloatArray = NDArray[np.float64]
 
-MAX_TRIANGLES = 12_000_000
+MAX_TRIANGLES = 15_000_000
 """Most triangles drawn, every copy counted: what the time of a frame follows."""
-MAX_STORED_TRIANGLES = 4_000_000
+MAX_STORED_TRIANGLES = 6_000_000
 """Most triangles held, a model drawn many times counted once: what memory and loading follow.
 Both were measured on an Apple M2 (see docs/http-api.md)."""
 MAX_GLB_BYTES = 96 * 1024 * 1024
@@ -632,7 +632,7 @@ def view_of(
             continue
         assert isinstance(obj.geometry, Mesh)  # noqa: S101
         path = obj.geometry.path
-        if path not in loaded and unique > 2 * MAX_STORED_TRIANGLES:
+        if path not in loaded and 2 * unique > 3 * MAX_STORED_TRIANGLES:
             unread.add(object_id)  # read no more: it is a box, of the size known from the file
             kinds[object_id] = ("simplified", _Kind(shared["box"], simplified=True))
             continue
@@ -902,8 +902,8 @@ def _simplify(
             layered & {obj.material, *(obj.slots or {}).values()}
         )
         new = faces if textured or key not in held else 0
-        corners = len(mesh.vertices) * (1 if mesh.uvs is None else 2)
-        grows = (12 * faces + 32 * min(3 * faces, corners)) if new else 0
+        # indices, and positions, normals and texture coordinates per vertex
+        grows = (12 * faces + 32 * min(3 * faces, len(mesh.vertices))) if new else 0
         if (
             drawn + faces - 12 <= MAX_TRIANGLES
             and stored + new <= MAX_STORED_TRIANGLES
@@ -925,6 +925,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
     materials: list[tuple[NDArray[np.int64], int]] = []
     colour_of_first: _Colour | None = None
     textured = False
+    baked: set[int] = set()
     planar: FloatArray | None = None
     looks: list[object] = []
     whole = [(kind.slot, -1, np.arange(len(mesh.faces)))]
@@ -943,6 +944,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
             if index is not None:
                 textured = True
                 planar = _planar(positions, rect)
+                baked.add(index)
                 materials.append((faces, index))
             else:
                 materials.append((faces, writer.material(colour, double_sided=kind.thin)))
@@ -971,11 +973,13 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         extras["placeholder"] = True
     placed.extras = extras
     if textured:  # its texture coordinates are its own place
-        primitives = [
-            _primitive_of(mesh, faces, m, planar, textured=m in writer.patterned)
-            for faces, m in materials
-        ]
-        writer.stored += len(mesh.faces)
+        primitives = []
+        for number, (faces, m) in enumerate(materials):
+            if m in baked:
+                primitives.append(_primitive_of(mesh, faces, m, planar, textured=True))
+                writer.stored += len(faces)
+            else:  # a part that is the same on every copy
+                primitives.append(writer.shared_part(key, number, mesh, faces, m))
         writer.glb.node(
             placed.name,
             writer.glb.mesh(primitives),
