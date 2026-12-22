@@ -10,12 +10,14 @@ import { PATCH_M, type TopView } from '../scene3d/View3D';
 import { icons, Info, toasts } from '../ui';
 import {
   chosen,
+  fittedOf,
   givesNumbers,
   inPixels,
   SCENES,
   SENSORS,
   sensorPatch,
   sizeText,
+  type Fitted,
   type RunSensor,
   type SensorChoice,
 } from './choices';
@@ -48,6 +50,22 @@ function gsdOf({ camera, platform }: SensorData): number | undefined {
   return pitch && focal && altitude ? (altitude * pitch) / (focal * 1000) : undefined;
 }
 
+/** For a frame camera, the altitude its own pixel size is for. */
+const altitudeOf = ({ camera, platform }: SensorData) =>
+  camera?.pixel_pitch_um ? platform?.altitude_m : undefined;
+
+/** What a run's sensor had when it was left, kept while the tab is open. */
+const memory = (slug: string, run: string, { preset, path }: RunSensor) =>
+  `orss.fitted.${slug}.${run}.${preset ?? path}`;
+
+const refOf = (choice: SensorChoice): RunSensor =>
+  'preset' in choice ? { preset: choice.preset } : { path: `sensors/${choice.document}.yaml` };
+
+function recall(key: string): Fitted | undefined {
+  const kept = sessionStorage.getItem(key);
+  return kept ? (JSON.parse(kept) as Fitted) : undefined;
+}
+
 async function sensorFacts(slug: string, choice: SensorChoice, inProject: boolean) {
   if ('preset' in choice) {
     const found = await unwrap(
@@ -64,7 +82,11 @@ async function sensorFacts(slug: string, choice: SensorChoice, inProject: boolea
       }),
     );
     const numbers = /^optics:/m.test(found.text) && /^detector:/m.test(found.text);
-    return { gsd: found.nadir_gsd_m ?? undefined, numbers, name: choice.label };
+    const framing = /^ +pixel_pitch_um:/m.test(found.text);
+    const altitude = framing
+      ? Number(/^ +altitude_m: *([\d.]+)/m.exec(found.text)?.[1])
+      : undefined;
+    return { gsd: found.nadir_gsd_m ?? undefined, altitude, numbers, name: choice.label };
   }
   const stored = await unwrap(
     api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
@@ -75,6 +97,7 @@ async function sensorFacts(slug: string, choice: SensorChoice, inProject: boolea
   const name = data.metadata?.name;
   return {
     gsd: gsdOf(data),
+    altitude: altitudeOf(data),
     numbers: givesNumbers(data),
     name: choice.shipped || !name ? choice.label : sensorTitle(name),
   };
@@ -93,7 +116,8 @@ function Card(props: {
     <button
       type="button"
       className="setup-card"
-      title={props.title}
+      title={props.label}
+      data-file={props.title}
       aria-pressed={props.chosen}
       disabled={props.disabled}
       onClick={() => !props.chosen && props.onChoose()}
@@ -325,7 +349,11 @@ export function Cards(props: {
           <div className="setup-cards">
             {sensors.map((choice, i) => {
               const fact = facts[i]?.data;
-              const size = i === at ? gsd : fact?.gsd;
+              // What choosing it would give: at the altitude it was left at, if it was.
+              const before = recall(memory(slug, props.run, refOf(choice)));
+              const altitude = before?.view.sensor_altitude_m;
+              const scale = altitude && fact?.altitude ? altitude / fact.altitude : 1;
+              const size = i === at ? gsd : fact?.gsd === undefined ? undefined : fact.gsd * scale;
               return (
                 <Card
                   key={choice.key}
@@ -334,13 +362,17 @@ export function Cards(props: {
                   title={'preset' in choice ? choice.preset : choice.document}
                   chosen={i === at}
                   disabled={disabled || !fact}
-                  onChoose={() =>
+                  onChoose={() => {
+                    sessionStorage.setItem(
+                      memory(slug, props.run, data.sensor),
+                      JSON.stringify(fittedOf(data)),
+                    );
                     void change(
                       'sensor',
                       'document' in choice && choice.shipped ? choice.document : undefined,
-                      sensorPatch(data, choice, !!fact?.numbers),
-                    )
-                  }
+                      sensorPatch(data, choice, !!fact?.numbers, before),
+                    );
+                  }}
                 >
                   <Coarse view={props.view} gsdM={size} />
                 </Card>

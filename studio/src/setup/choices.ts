@@ -24,8 +24,30 @@ export type RunSensor = { preset?: string | null; path?: string | null };
 type Run = {
   outputs?: string[] | null;
   spectral_grid?: unknown;
-  acquisition?: { sensor_altitude_m?: number | null } | null;
+  acquisition?: {
+    sensor_altitude_m?: number | null;
+    view_zenith_deg?: number | null;
+    view_azimuth_deg?: number | null;
+  } | null;
 };
+
+const VIEW = ['sensor_altitude_m', 'view_zenith_deg', 'view_azimuth_deg'] as const;
+
+/** What of a run is fitted to its sensor, to give it back when that sensor is chosen again. */
+export type Fitted = {
+  view: Partial<Record<(typeof VIEW)[number], number>>;
+  spectral_grid?: unknown;
+  outputs?: string[];
+};
+
+export function fittedOf(run: Run): Fitted {
+  const view: Fitted['view'] = {};
+  for (const name of VIEW) {
+    const value = run.acquisition?.[name];
+    if (typeof value === 'number') view[name] = value;
+  }
+  return { view, spectral_grid: run.spectral_grid, outputs: run.outputs ?? undefined };
+}
 
 /** Whether a sensor's figures of light become numbers: it needs optics and a detector. */
 export const givesNumbers = (sensor: unknown) => {
@@ -42,19 +64,28 @@ export function chosen(choice: SensorChoice, sensor: RunSensor): boolean {
 /**
  * The merge patch that turns a run to another sensor. What was fitted to the sensor before goes
  * with it: the spectral grid, the altitude it was flown at, and raw numbers if the new one
- * cannot give them.
+ * cannot give them. With `before`, what the new sensor had when it was left comes back.
  */
-export function sensorPatch(run: Run, choice: SensorChoice, numbers: boolean) {
+export function sensorPatch(run: Run, choice: SensorChoice, numbers: boolean, before?: Fitted) {
+  const view: Record<string, number | null> = {};
+  if (run.acquisition?.sensor_altitude_m) view['sensor_altitude_m'] = null;
+  if (before)
+    for (const name of VIEW) {
+      const value = before.view[name] ?? null;
+      if (value !== (run.acquisition?.[name] ?? null)) view[name] = value;
+      else delete view[name];
+    }
+  const without = !numbers ? run.outputs?.filter((o) => o !== 'dn') : run.outputs;
+  const outputs = before ? before.outputs : without;
+  const grid = before?.spectral_grid ?? null;
   return {
     sensor:
       'preset' in choice
         ? { preset: choice.preset, path: null }
         : { path: `sensors/${choice.document}.yaml`, preset: null },
-    ...(run.spectral_grid ? { spectral_grid: null } : {}),
-    ...(run.acquisition?.sensor_altitude_m ? { acquisition: { sensor_altitude_m: null } } : {}),
-    ...(!numbers && run.outputs?.includes('dn')
-      ? { outputs: run.outputs.filter((o) => o !== 'dn') }
-      : {}),
+    ...(run.spectral_grid || grid ? { spectral_grid: grid } : {}),
+    ...(Object.keys(view).length ? { acquisition: view } : {}),
+    ...(outputs && outputs.join() !== (run.outputs ?? []).join() ? { outputs } : {}),
   };
 }
 

@@ -249,7 +249,6 @@
       width: 102px;
       & > span {
         padding-inline: var(--ui-2);
-        white-space: normal;
       }
       & > img,
       & > canvas {

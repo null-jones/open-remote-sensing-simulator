@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { inPixels, SENSORS, sensorPatch } from './choices';
+import { fittedOf, inPixels, SENSORS, sensorPatch } from './choices';
 
 const [drone, , sentinel] = SENSORS;
 
@@ -16,6 +16,19 @@ describe('choosing a sensor (WP-2.4d)', () => {
       spectral_grid: null,
       acquisition: { sensor_altitude_m: null },
       outputs: ['radiance'],
+    });
+  });
+
+  it('gives a sensor back the view it had when it was left', () => {
+    const before = fittedOf({
+      outputs: ['radiance', 'dn'],
+      acquisition: { sensor_altitude_m: 180, view_zenith_deg: 10 },
+    });
+    const now = { outputs: ['radiance'], acquisition: { view_zenith_deg: 10 } };
+    expect(sensorPatch(now, drone!, true, before)).toEqual({
+      sensor: { path: 'sensors/uav_multispectral.yaml', preset: null },
+      acquisition: { sensor_altitude_m: 180 },
+      outputs: ['radiance', 'dn'],
     });
   });
 

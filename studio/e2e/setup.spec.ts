@@ -20,7 +20,7 @@ const choose = (page: Page, name: string) =>
   page.locator('.ui-segmented label', { hasText: name }).click();
 const toast = (page: Page) => page.locator('.ui-toast');
 /** A scene's or a sensor's card, by the name of its file or preset. */
-const card = (page: Page, file: string) => page.locator(`.setup-card[title="${file}"]`);
+const card = (page: Page, file: string) => page.locator(`.setup-card[data-file="${file}"]`);
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate', exact: true });
 
 /** The page at rest: the picture drawn, nothing loading or moving. */
@@ -313,6 +313,37 @@ test('choosing a sensor copies it in, writes the run, and Undo takes it back', a
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
   expect((await run()).sensor).toMatchObject({ preset: 'sentinel2a_msi' });
+});
+
+test('a sensor chosen again is flown as it was when left', async ({ page, request }) => {
+  await flat(request, 'back');
+  await saveExample(request, 'back', 'sensor', 'uav_multispectral');
+  // The drone at 180 m, not its own 120 m.
+  const patched = await request.patch(`/api/v1/projects/back/documents/run/${RUN}`, {
+    data: {
+      patch: {
+        sensor: { path: 'sensors/uav_multispectral.yaml', preset: null },
+        acquisition: { sensor_altitude_m: 180 },
+      },
+      patch_format: 'merge_patch',
+      base_revision: (await document(request, 'back', 'run', RUN)).revision.revision_id,
+      author: 'test',
+      dry_run: false,
+    },
+  });
+  expect(patched.ok()).toBe(true);
+  await page.goto('/p/back');
+  const drone = card(page, 'uav_multispectral');
+  await expect(drone).toContainText('12 cm');
+  await card(page, 'sentinel2a_msi').click();
+  await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
+  // The card says what choosing it would give.
+  await expect(drone).toContainText('12 cm');
+  await drone.click();
+  await expect(drone).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(async () => (await document(request, 'back', 'run', RUN)).data.acquisition)
+    .toMatchObject({ sensor_altitude_m: 180 });
 });
 
 test('choosing a scene by keyboard copies it in and shows it', async ({ page, request }) => {
