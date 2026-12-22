@@ -13,7 +13,7 @@ collision files or the table.** `data/` is ignored by git.
 1. **Download**, once: H2O, CO2, N2O, CO, CH4, O2 lines, 3965 to 25060 cm-1, one request per
    molecule, and the CIA files `O2-air_2024.cia` and `O2-O2_2024.cia`. `manifest.json` records
    date, ranges, row counts and SHA-256. A failed request stops the run and is not retried.
-2. **Line by line** (SASKTRAN2 Voigt), 0.01 cm-1, on 13 pressures (0.3 to 1100 hPa), 6
+2. **Line by line** (SASKTRAN2 Voigt; ozone from its own file, below), 0.01 cm-1, on 13 pressures (0.3 to 1100 hPa), 6
    temperatures (170 to 340 K) and, for H2O, 3 vapour mole fractions (0, 0.03, 0.08).
 3. **Reduce** each 1 nm cell (399.5 to 2500.5 nm) to representative points with `fit_cell`,
    trained on 12 atmospheres (surface pressure, water, temperature, CO2, CH4, N2O, CO and, when
@@ -38,21 +38,38 @@ The run is resumable (chunks are kept under `data/hitran/build/`) and uses at mo
   proportional to pressure. Below 723 nm only the O2-O2 file reaches, so `A x_O2 n_air`.
 * Cells are weighted uniformly in wavelength.
 
+## Ozone
+
+Ozone is not built from lines but from the measured cross-sections of Serdyuchenko, Gorshelev,
+Weber and Burrows (doi:10.5281/zenodo.5793207, CC BY 4.0, 12.5 MB, SHA-256
+`b5001c30...db51fdb`; Gorshelev et al. 2014, doi:10.5194/amt-7-609-2014; Serdyuchenko et al.
+2014, doi:10.5194/amt-7-625-2014). Put `SerdyuchenkoGorshelev5digits_latest.dat` in
+`data/ozone/` (beside `data/hitran/`, ignored by git) and build: without it the table lists O3 as
+`absent`. ORSS does not download it. The table's `provenance` cites it and `source_terms` carries
+the licence's attribution.
+
+* Vacuum wavelengths, as the file gives them and as the line positions are.
+* Temperature: linear between the measured 10 K steps, held outside 193 to 293 K. No pressure
+  dependence.
+* The value at a wavelength is the mean of the file's 0.01 nm samples within 0.5 nm; only then is
+  a negative result set to zero (none below 1025 nm). Clipping single samples would bias the mean
+  upwards where they are noise around zero.
+* Zero from 1025 nm: a 1 nm mean is first negative, at one of the temperatures, at 1026 nm. The
+  optical depth dropped is below 3e-5 for 300 Dobson units.
+
+Checks: the Chappuis band against the He-Ne laser values of Anderson and Mauersberger 1992
+(doi:10.1029/92GL00780) within 3 %; 300 DU give a column of 8.06e18 cm-2 and a vertical optical
+depth of 0.0415 at 603 nm.
+
 ## What the table does not hold
 
 In order of effect:
 
 | Missing | Effect | Source and terms needed |
 |---|---|---|
-| 1. O3 (Chappuis 450-750 nm, Huggins, Wulf) | The largest: 6 to 12 % of the at-sensor signal at 560 to 600 nm (the review's estimate) | Cross-sections: Serdyuchenko-Gorshelev, doi:10.5281/zenodo.5793207, CC BY 4.0, 12.5 MB. The reader is ready (below); the download awaits the owner's approval |
-| 2. H2O continuum | Windows and water-band wings too clear, more in moist air | AER MT_CKD (github.com/AER-RC/MT_CKD_H2O): "scientific and research purposes only"; user-fetched only |
-| 3. NO2 | Small, 400-500 nm, polluted air | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
+| 1. H2O continuum | Windows and water-band wings too clear, more in moist air | AER MT_CKD (github.com/AER-RC/MT_CKD_H2O): "scientific and research purposes only"; user-fetched only |
+| 2. NO2 | Small, 400-500 nm, polluted air | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
 | N2 CIA, O2-N2 CIA below 723 nm, line mixing | Small | HITRAN CIA files; HAPI2 line-mixing data |
-
-**Ozone.** Put `SerdyuchenkoGorshelev5digits_latest.dat` in `data/hitran/` and rebuild: the build
-adds O3 (linear in wavelength and temperature, 193 to 293 K, no pressure dependence), drops it
-from `absent` and records the licence's attribution in `source_terms`. Tested on a synthetic
-file in the layout SASKTRAN2's converter of the same file reads; not yet on the file itself.
 
 ## Limits of the method
 
@@ -84,21 +101,21 @@ the build stores, with HAPI for H2O (vapour mole fraction 0.03) and O2 at 1013 a
 (median difference below 0.1 %; a 1.3 % pressure error makes it 1.2 %), and the built table with
 band values from ASTM G173-03 and 6S.
 
-## Accuracy reached (rebuild of 2026-12-21)
+## Accuracy reached (rebuild with ozone, 2026-12-21)
 
 Band-mean transmittance against line-by-line, 3 held-out atmospheres, 6 paths each. Relative
 errors; where T < 0.05 the absolute error is used. "Window" is T >= 0.9.
 
 | Band width | Window: max, share within 0.5 % | Absorption: max, share within 2 % | Max absolute |
 |---|---|---|---|
-| 1 nm | 1.49 %, 99.4 % | 13.6 %, 96.3 % | 0.029 |
-| 3 nm | 0.76 %, 99.9 % | 9.5 %, 98.9 % | 0.017 |
-| 10 nm | 0.36 %, 100 % | 2.8 %, 99.8 % | 0.008 |
-| 30 nm | 0.13 %, 100 % | 1.2 %, 100 % | 0.005 |
+| 1 nm | 1.49 %, 99.4 % | 12.1 %, 96.3 % | 0.029 |
+| 3 nm | 0.65 %, 99.9 % | 5.9 %, 98.9 % | 0.017 |
+| 10 nm | 0.28 %, 100 % | 2.8 %, 99.9 % | 0.008 |
+| 30 nm | 0.13 %, 100 % | 1.2 %, 100 % | 0.003 |
 
-The large relative errors are in deep water bands: the 3 nm worst is at 952 nm, where T is 0.063
-and the absolute error 0.006. The table has 2101 cells and 9472 points (at most 11 in a cell),
-18.0 MB; the build takes about 20 minutes with 2 processes. Every cell meets the fit's 0.004
+The large relative errors are in deep water bands: the 3 nm worst is at 1345 nm, where T is 0.058
+and the absolute error 0.0035. The table has 2101 cells and 9462 points (at most 11 in a cell),
+18.5 MB; the build takes 20 to 30 minutes with 2 processes. Every cell meets the fit's 0.004
 target.
 
 **Not checked:** path radiance and the diffuse and coupling products against line-by-line solver

@@ -71,7 +71,7 @@ Errors are absolute transmittance. The fit controls transmittance only; scatteri
 
 ## Not included
 
-Water-vapour and other continua, collision-induced absorption, ozone's UV and visible bands (cross-section data, not lines), line mixing, Raman scattering. A table records what it omits in `absent`, and in `water_line_wings` whether the H2O lines hold the whole profile inside the 25 cm-1 cut (`cut_25cm`) or have the value at 25 cm-1 subtracted (`cut_25cm_minus_pedestal`, the only form an MT_CKD continuum may be added to).
+Water-vapour and other continua, collision-induced absorption, ozone (cross-section data, not lines; the table build adds it from its own file, see gas-table-build.md), line mixing, Raman scattering. A table records what it omits in `absent`, and in `water_line_wings` whether the H2O lines hold the whole profile inside the 25 cm-1 cut (`cut_25cm`) or have the value at 25 cm-1 subtracted (`cut_25cm_minus_pedestal`, the only form an MT_CKD continuum may be added to).
 
 ## What the table builder must supply
 
