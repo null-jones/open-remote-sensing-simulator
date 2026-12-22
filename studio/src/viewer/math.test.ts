@@ -30,7 +30,7 @@ describe('view geometry', () => {
 describe('spectra', () => {
   it('offers only presets the bands reach', () => {
     const vnir = Array.from({ length: 61 }, (_, i) => 400 + 10 * i);
-    expect(presetsFor(vnir).map((p) => p.id)).toEqual(['true', 'cir']);
+    expect(presetsFor(vnir, [2, 1, 0]).map((p) => p.id)).toEqual(['true', 'cir']);
   });
 
   it('makes round ticks', () => {

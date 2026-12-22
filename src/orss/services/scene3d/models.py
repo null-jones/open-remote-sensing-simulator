@@ -89,6 +89,15 @@ class ViewSun(_Model):
     source: str = Field(description="Which document's sun this is, in words.")
 
 
+class ViewCheck(_Model):
+    """One geometry check finding, short enough for a list."""
+
+    text: str = Field(description="One short line, such as `a overlaps b`.")
+    objects: tuple[str, ...] = Field(description="The objects (or groups) it is about.")
+    advice: str = Field(description="The check's whole message: where, and what would fix it.")
+    more: int = Field(description="Findings of the same check that have no line of their own.")
+
+
 class SceneViewInfo(_Model):
     scene: str
     run: str | None
@@ -101,10 +110,11 @@ class SceneViewInfo(_Model):
     camera: ViewCamera | None
     sun: ViewSun | None
     textures: tuple[ViewTexture, ...]
+    coarse: bool = Field(description="Layered surfaces are baked coarsely; ask for full detail.")
     triangles: int = Field(description="Triangles drawn, every copy counted.")
     stored_triangles: int = Field(description="Triangles held, a repeated model counted once.")
     glb_bytes: int
-    problems: tuple[str, ...] = Field(description="Geometry checks' messages.")
+    checks: tuple[ViewCheck, ...] = Field(description="Geometry check findings.")
     notes: tuple[str, ...] = Field(description="What is approximated or missing.")
     material_notice: str | None = Field(
         description="Set when measured materials are shown in placeholder greys: why, and how "

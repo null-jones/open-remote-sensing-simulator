@@ -1,0 +1,210 @@
+/** WP-2.3c: the first five minutes, on servers with and without material spectra. */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+
+import type { Page } from '@playwright/test';
+
+import { expect, freePort, Server, shot, test as base } from './server';
+
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const RELEASE = process.env['ORSS_OPENSPECLIB_DIR'] ?? path.join(ROOT, 'data/openspeclib/v0.3.0');
+const CAN_RENDER_FLAT =
+  spawnSync(path.join(ROOT, '.venv/bin/python'), ['-c', 'import mitsuba']).status === 0;
+/** The car park also needs the OpenSpecLib release: CI has neither. */
+const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
+
+const NO_PACK = {
+  ORSS_MATERIAL_PACK: undefined,
+  ORSS_OPENSPECLIB_DIR: undefined,
+  ORSS_LEAF_PACK: undefined,
+};
+
+async function served(env: Record<string, string | undefined>) {
+  // The real operations: with --test-operations the server has no renderer.
+  const server = new Server(await freePort(), env, false);
+  await server.start();
+  return server;
+}
+
+const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate' });
+const notice = (page: Page) => page.getByRole('note', { name: 'Material spectra' });
+
+base('without material spectra the flat site comes first', async ({ page }) => {
+  const server = await served(NO_PACK);
+  try {
+    await page.goto(server.url);
+    await expect(page.getByText('Start with an example.')).toBeVisible();
+    const flat = page.getByRole('button', { name: 'Flat site example' });
+    await expect(flat).toHaveAttribute('data-kind', 'main');
+    await expect(page.getByRole('button', { name: 'Car park example' })).toHaveAttribute(
+      'data-kind',
+      'plain',
+    );
+    await shot(page, '29-empty-without-materials');
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    await expect(page).toHaveURL(/\/documents\/run\/car_park_demo/);
+    await expect(notice(page)).toContainText('This scene needs material spectra.');
+    await expect(simulate(page)).toBeDisabled();
+    await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
+    await expect(notice(page)).toContainText('no material spectra are set up');
+    await expect(notice(page)).toContainText('ORSS_OPENSPECLIB_DIR');
+    await shot(page, '30-no-material-spectra');
+
+    await page.goto(`${server.url}/p/example/runs`);
+    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park_demo');
+    await expect(page.getByRole('radio', { name: 'Preview' })).toBeChecked();
+    await expect(page.getByLabel('Operation')).toHaveCount(0);
+    await expect(notice(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled();
+
+    await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
+    await expect(page).toHaveURL(/\/p\/example-2\/documents\/run\/flat_site_sentinel2/);
+    await expect(notice(page)).toHaveCount(0);
+    await expect(simulate(page)).toBeEnabled();
+    const listed = await (await page.request.get(`${server.url}/api/v1/projects`)).json();
+    expect(listed.total).toBe(2);
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+base('a release folder without its files is named before the run', async ({ page }) => {
+  const server = await served({ ...NO_PACK, ORSS_OPENSPECLIB_DIR: ROOT });
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
+    await expect(notice(page)).toContainText('lacks ');
+    await expect(notice(page)).toContainText('.parquet');
+    await expect(simulate(page)).toBeDisabled();
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+base('the flat site simulates with Mitsuba alone', async ({ page }) => {
+  base.skip(!CAN_RENDER_FLAT, 'needs Mitsuba');
+  base.setTimeout(300_000);
+  const server = await served(NO_PACK);
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Flat site example' }).click();
+    // Unsaved text is not simulated.
+    await expect(simulate(page)).toBeEnabled();
+    await page.locator('.cm-line', { hasText: 'name:' }).first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' edited');
+    await expect(simulate(page)).toBeDisabled();
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await page.getByRole('button', { name: 'Discard changes' }).click();
+
+    // While the request is on its way the button is off, and a double click starts one run.
+    let started = 0;
+    await page.route('**/api/v1/projects/*/jobs', async (route) => {
+      if (route.request().method() === 'POST') {
+        started += 1;
+        await new Promise((r) => setTimeout(r, 1_500));
+      }
+      await route.continue();
+    });
+    await simulate(page).dblclick();
+    await expect(simulate(page)).toBeDisabled();
+    await expect(page).toHaveURL(/\/runs\/job-/);
+    expect(started).toBe(1);
+    await expect(page.getByRole('heading', { name: 'Runs' })).toBeFocused();
+    const job = page.getByTestId('job').filter({ hasText: 'flat_site_sentinel2' });
+    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 });
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
+    await expect(page.getByRole('button', { name: 'True colour' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await shot(page, '33-flat-site-true-colour');
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
+  base.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
+  base.setTimeout(300_000);
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
+  try {
+    await page.goto(server.url);
+    const carPark = page.getByRole('button', { name: 'Car park example' });
+    await expect(carPark).toHaveAttribute('data-kind', 'main');
+    await shot(page, '29-empty-with-materials');
+    await carPark.click(); // 1
+    await simulate(page).click(); // 2
+    const job = page.getByTestId('job').filter({ hasText: 'car_park_demo' });
+    await shot(page, '31-simulating');
+    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 }); // 3
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
+    await expect(page.getByLabel(/^Image/).first()).toContainText('car_park_demo · ');
+    await page.locator('.stage').click(); // 4
+    await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
+    await shot(page, '32-first-picture');
+    await page.getByText(/^Limits of this picture/).click();
+    await expect(page.locator('.limits')).toContainText('Preview: coarse pixels');
+
+    // It is this run's product, and its pixels are those of quicklook.png.
+    const api = `${server.url}/api/v1/projects/example`;
+    const { jobs } = await (await page.request.get(`${api}/jobs`)).json();
+    const made = (await (await page.request.get(`${api}/products`)).json()).products[0];
+    expect(made.path.startsWith(`${jobs[0].output_path}/`)).toBe(true);
+    await expect(page).toHaveURL(new RegExp(made.product_id.replaceAll('.', '\\.')));
+    const details = await (await page.request.get(`${api}/products/${made.product_id}`)).json();
+    const look = details.provenance.extra.quicklook_stretch;
+    const query = new URLSearchParams([
+      ...look.bands.map((b: number) => ['band', `${b}`]),
+      ...look.bands.map(() => ['lo', '0']),
+      ...look.radiance_white_w_m2_sr_nm.map((w: number) => ['hi', `${w}`]),
+      ['gamma', `${look.gamma}`],
+      ['max_dim', '4096'],
+    ]);
+    // The picture on screen was asked for in the same terms.
+    const asked = await page.evaluate(() =>
+      performance.getEntriesByType('resource').map((e) => e.name),
+    );
+    expect(asked.some((u) => u.includes('image.png') && u.includes('gamma=2.2'))).toBe(true);
+    const viewed = await page.request.get(
+      `${api}/products/${made.product_id}/layers/radiance/image.png?${query}`,
+    );
+    const written = readFileSync(
+      path.join(server.workspace, 'example', path.dirname(made.path), 'quicklook.png'),
+    );
+    const most = await page.evaluate(
+      async (pair) => {
+        const [a, b] = await Promise.all(
+          pair.map(async (base64) => {
+            const blob = await (await fetch(`data:image/png;base64,${base64}`)).blob();
+            const picture = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
+            const canvas = new OffscreenCanvas(picture.width, picture.height);
+            const context = canvas.getContext('2d')!;
+            context.drawImage(picture, 0, 0);
+            return context.getImageData(0, 0, picture.width, picture.height).data;
+          }),
+        );
+        if (a!.length !== b!.length) return 256;
+        return a!.reduce((w, v, i) => Math.max(w, Math.abs(v - b![i]!)), 0);
+      },
+      [(await viewed.body()).toString('base64'), written.toString('base64')],
+    );
+    expect(most).toBeLessThanOrEqual(1); // a value on a half level may round either way
+
+    // Gamma alone keeps the quicklook's range; White leaves it; Reset returns.
+    await page.getByRole('slider', { name: /Gamma/ }).fill('1.5');
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
+    await page.getByRole('slider', { name: /White/ }).fill('90');
+    await expect(page.getByTestId('stretch')).not.toContainText('as quicklook.png');
+    await page.getByRole('button', { name: 'Reset contrast' }).click();
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
