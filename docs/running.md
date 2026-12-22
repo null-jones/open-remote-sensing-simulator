@@ -62,6 +62,7 @@ These environment variables apply to it:
 |---|---|
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
+| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 
@@ -184,7 +185,11 @@ print("\n".join(report.lines()))
 
 - Results are not yet validated against field measurements.
 - Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
-  continuum, NO2 and line mixing; the solar spectrum is synthetic.
+  continuum, NO2 and line mixing; the solar spectrum is synthetic unless a measured one is given
+  (`ORSS_SOLAR_SPECTRUM`).
+- Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
+  line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
+  37 % (O2 A). At 5 nm these are 1 % or less.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.

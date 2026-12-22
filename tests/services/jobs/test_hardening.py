@@ -333,6 +333,41 @@ def test_the_cancel_grace_is_neither_ignored_nor_exceeded_by_much(
     assert elapsed < 10 * (grace + 2.0 + 5.0)
 
 
+def test_a_worker_whose_supervisor_never_recorded_it_can_still_be_cancelled(
+    runner: JobRunner,
+    prepare: Any,
+    spawned: list[subprocess.Popen[bytes]],
+    poll: Callable[..., Any],
+    quick_deadline: None,
+) -> None:
+    """The supervisor starts the worker and then records its pid. If it dies in between, only
+    the worker itself can say which process to stop; without that a cancelled job ran to its
+    end. Here the worker is started without any supervisor, so nobody else records it."""
+    paths = prepare(
+        runner.jobs_dir,
+        "j1",
+        state="running",
+        parameters={"steps": 10, "step_interval_s": 60, "cooperative": False},
+        grace_s=0.1,
+    )
+    fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        command = [sys.executable, "-P", "-m", "orss.services.jobs._child"]
+        worker = subprocess.Popen(
+            [*command, str(runner.jobs_dir), "j1", str(fd)], pass_fds=(fd,), start_new_session=True
+        )
+        spawned.append(worker)
+    finally:
+        os.close(fd)
+    poll(lambda: runner.status("j1").progress.stage or worker.poll() is not None)
+    assert worker.poll() is None
+    assert runner.inspect("j1").worker_pid == worker.pid
+    runner.cancel("j1")
+    poll(lambda: worker.poll() is not None or runner.status("j1").is_terminal)
+    assert runner.wait("j1", 60).status.cancel_mode == "hard_deadline"
+
+
 # ----------------------------------------------------------------- markers
 
 
