@@ -318,8 +318,16 @@ def _construct(
     raise TypeError(f"unexpected YAML node {node!r}")  # pragma: no cover
 
 
-def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
-    """Read one YAML document into plain data, safely. Raises :class:`SpecLoadError`."""
+def parse_yaml(
+    source: str | bytes,
+    *,
+    document: str = "",
+    composed: Callable[[str, yaml.Node], None] | None = None,
+) -> ParsedText:
+    """Read one YAML document into plain data, safely. Raises :class:`SpecLoadError`.
+
+    ``composed`` is called with the text as read and its node tree once the document has been
+    accepted, for whoever needs the marks of the nodes."""
     text = _as_text(source, document)
     try:
         _prepass(text, document)
@@ -353,6 +361,8 @@ def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
         )
     lines: dict[str, int] = {"": _line(node) or 1}
     data = _construct(node, [], lines, document)
+    if composed is not None:
+        composed(text, node)
     return ParsedText(data, lines)
 
 
