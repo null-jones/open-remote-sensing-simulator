@@ -697,8 +697,7 @@ test('in the menu: the pointer is answered, New comes first, then the newest', a
 
   const link = projects.filter({ hasText: 'z-old' }).getByRole('link');
   const painted = () => link.evaluate((e) => getComputedStyle(e).backgroundColor);
-  const under = () =>
-    menu(page).evaluate((e) => getComputedStyle(e).backgroundColor);
+  const under = () => menu(page).evaluate((e) => getComputedStyle(e).backgroundColor);
   await link.hover();
   await expect.poll(painted).not.toBe(await under());
 

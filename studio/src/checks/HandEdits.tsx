@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { POLL } from '../lib/poll';
 import { api, unwrap, type Schema } from '../api/client';
 import { Dialog, Failure, Loading } from '../components/ui';
 import { Diff } from '../editor/Diff';
@@ -11,7 +12,7 @@ type FileEdit = Schema<'FileEdit'>;
 export function HandEdits({ slug }: { slug: string }) {
   const edits = useQuery({
     queryKey: ['file-edits', slug],
-    refetchInterval: 4_000,
+    meta: POLL,
     queryFn: () =>
       unwrap(api.GET('/api/v1/projects/{slug}/file-edits', { params: { path: { slug } } })),
   });
@@ -84,7 +85,7 @@ function Review(props: {
   const seen = useQuery({
     queryKey: ['file-edit', slug, edit.kind, edit.name],
     // The file can change again while this is open; what is acted on is what is shown.
-    refetchInterval: 3_000,
+    meta: POLL,
     queryFn: () =>
       unwrap(api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}/file', { params: { path } })),
   });

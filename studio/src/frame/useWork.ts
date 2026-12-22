@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { api, unwrap } from '../api/client';
 import { documentsQuery } from '../lib/documents';
 import { jobsQuery } from '../lib/jobs';
+import { POLL } from '../lib/poll';
 import { ACTIVE, changedSince, hashAt, stateOfWork } from './work';
 
 /** A run that ended may have written an image: ask at once. */
@@ -15,15 +16,11 @@ export function askForImages(
   if (ended !== undefined) void client.invalidateQueries({ queryKey: ['products', slug] });
 }
 
-/** The work of a project, asked for now and then; more often while something runs. */
+/** The work of a project, kept up to date by the page's one poll loop (lib/poll.ts). */
 export function useWork(slug: string) {
   const client = useQueryClient();
-  const jobs = useQuery({
-    ...jobsQuery(slug),
-    refetchInterval: (query) =>
-      query.state.data?.jobs.some((j) => ACTIVE.has(j.state)) ? 2_000 : 5_000,
-  });
-  const documents = useQuery({ ...documentsQuery(slug), refetchInterval: 5_000 });
+  const jobs = useQuery(jobsQuery(slug));
+  const documents = useQuery({ ...documentsQuery(slug), meta: POLL });
   const products = useQuery({
     queryKey: ['products', slug],
     queryFn: () =>
@@ -32,7 +29,7 @@ export function useWork(slug: string) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       ),
-    refetchInterval: 15_000,
+    meta: POLL,
   });
   const ended = jobs.data?.jobs.filter((j) => !ACTIVE.has(j.state)).length;
   useEffect(() => askForImages(client, slug, ended), [ended, slug, client]);

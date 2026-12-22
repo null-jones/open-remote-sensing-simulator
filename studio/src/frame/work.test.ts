@@ -112,7 +112,12 @@ describe('addresses', () => {
 
 describe('the job the rail speaks of', () => {
   it('runs rather than starts or waits, and is the oldest of those', () => {
-    const jobs = [job('4', 'queued'), job('3', 'running'), job('2', 'running'), job('1', 'starting')];
+    const jobs = [
+      job('4', 'queued'),
+      job('3', 'running'),
+      job('2', 'running'),
+      job('1', 'starting'),
+    ];
     expect(shownJob(jobs)?.job_id).toBe('2');
     expect(shownJob([job('2', 'queued'), job('1', 'starting')])?.job_id).toBe('1');
     expect(shownJob([job('3', 'queued'), job('2', 'queued'), job('1', 'succeeded')])?.job_id).toBe(

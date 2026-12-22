@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
+import { POLL } from '../lib/poll';
 import { api, KINDS, unwrap, type Kind } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { drafts, useDraftList } from '../editor/drafts';
@@ -14,7 +15,8 @@ const PLURAL: Record<Kind, string> = {
   run: 'Runs',
 };
 
-export function useDocuments(slug: string) {
+/** `watch` on the page of the documents: only there is the list asked for again and again. */
+export function useDocuments(slug: string, watch = false) {
   return useQuery({
     queryKey: ['documents', slug],
     queryFn: () =>
@@ -23,7 +25,7 @@ export function useDocuments(slug: string) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       ),
-    refetchInterval: 4_000,
+    meta: watch ? POLL : undefined,
   });
 }
 
@@ -36,7 +38,7 @@ export function Documents(props: {
   line?: number;
 }) {
   const { slug, project, kind, name } = props;
-  const documents = useDocuments(slug);
+  const documents = useDocuments(slug, true);
   const unsaved = useDraftList(project);
   const [creating, setCreating] = useState<Kind>();
   const [filter, setFilter] = useState('');

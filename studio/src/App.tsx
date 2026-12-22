@@ -12,6 +12,7 @@ import { Refusal, SimulateButton, useSetUpRun, useShownRun } from './frame/SetUp
 import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
 import { ThemeButton, useTheme } from './frame/theme';
 import { documentsQuery } from './lib/documents';
+import { POLL, startPolling } from './lib/poll';
 import { followConnection } from './lib/reconnect';
 import { navigate, parseRoute, useLocation, type Route } from './lib/router';
 import { Projects } from './pages/Projects';
@@ -45,8 +46,8 @@ function useProject(slug: string | undefined) {
   return useQuery({
     queryKey: ['project', slug],
     enabled: !!slug,
-    // A name no project can have stays one.
-    refetchInterval: (query) => (impossible(query.state.error) ? false : 4_000),
+    // Every 10 s, except for a name no project can have: that answer (422) is final.
+    meta: { ...POLL, final: 422 },
     queryFn: () =>
       unwrap(api.GET('/api/v1/projects/{slug}', { params: { path: { slug: slug! } } })),
   });
@@ -97,6 +98,8 @@ export function App() {
   const route = parseRoute(location);
   const theme = useTheme();
   const offline = useOffline();
+  const client = useQueryClient();
+  useEffect(() => startPolling(client), [client]);
   const slug = 'slug' in route ? route.slug : undefined;
   const project = useProject(slug);
   const gone =
