@@ -45,6 +45,7 @@ _CONSTRUCTORS: dict[type[OrssError], Any] = {
     PackVersionError: lambda c: c("v", file_version="2", reader_version="1"),
     PackLimitError: lambda c: c("big", limit="max_rows", value=5, bound=3),
     PackLicenceError: lambda c: c("licence", spectrum_id="s1"),
+    errors.InvalidSurfaceParameterError: lambda c: c("coverage", "must be 0 to 1"),
     MixedScaleError: lambda c: c("mixed", class_name="soil", scales={"sample": 2, "canopy": 1}),
     UnsupportedProjectVersionError: lambda c: c("new", found=3, supported=1),
 }
