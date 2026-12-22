@@ -80,23 +80,14 @@ const STAND_IN = 0xff9a1f;
 const MAX_STAND_IN_OUTLINES = 500;
 /** How far the ground fades out past what is drawn, in its own longer sides. */
 const SKIRT = 2;
-/** How far behind, in units of the depth buffer, the ground is drawn: a few of its 24 bits. */
-const GROUND_BEHIND = 4e-7;
-
 /**
  * Draw this behind whatever lies exactly on it: in the simulation an object on the ground wins
- * over the ground. Only the drawing moves, by about a millimetre at 500 m and less nearer.
- * (The renderer writes its own depth, so `polygonOffset` would have no effect.)
+ * over the ground. Only the drawing moves, by a few steps of the depth buffer.
  */
 function behind<M extends Material>(material: M): M {
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <logdepthbuf_fragment>',
-      `#include <logdepthbuf_fragment>
-      gl_FragDepth += ${GROUND_BEHIND.toExponential()};`,
-    );
-  };
-  material.customProgramCacheKey = () => 'behind';
+  material.polygonOffset = true;
+  material.polygonOffsetFactor = 1;
+  material.polygonOffsetUnits = 4;
   return material;
 }
 
@@ -116,6 +107,8 @@ export class Stage {
   private ortho = new OrthographicCamera(-1, 1, 1, -1, 0.1, 1000);
   private controls: OrbitControls | undefined;
   private copies: Copy[] = [];
+  /** Boxes round everything drawn above or below the ground, for the near plane. */
+  private solids: Box3[] = [];
   private originals = new Map<Mesh, Material>();
   private info: Info | undefined;
   private mode: Mode = 'natural';
@@ -137,10 +130,6 @@ export class Stage {
       antialias: true,
       alpha: true,
       preserveDrawingBuffer: true,
-      // Lawns and pavements lie a centimetre or two above the ground, and the fading ground
-      // around it reaches behind the camera, so no near plane keeps an ordinary depth buffer
-      // fine enough at every distance. A logarithmic one resolves under 1 mm at 1 km.
-      logarithmicDepthBuffer: true,
     });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
@@ -248,6 +237,7 @@ export class Stage {
     this.light();
     this.drawSurround();
     this.drawPins();
+    this.solids = this.solidBoxes();
     this.drawFootprint();
     this.drawMarks();
     this.setMode(this.mode);
@@ -271,6 +261,22 @@ export class Stage {
     const centre = box.getCenter(new Vector3());
     const radius = Math.max(Math.hypot(size.x, size.y, size.z) / 2, 3);
     return { box, size, centre, radius };
+  }
+
+  private solidBoxes(): Box3[] {
+    const boxes = this.copies
+      .filter((c) => !c.extras.ground)
+      .map(({ mesh, index }) => {
+        mesh.geometry.computeBoundingBox();
+        const matrix = new Matrix4();
+        if (mesh instanceof InstancedMesh) mesh.getMatrixAt(index, matrix);
+        return mesh.geometry
+          .boundingBox!.clone()
+          .applyMatrix4(matrix.premultiply(mesh.matrixWorld));
+      });
+    for (const pin of this.pins.children)
+      if (pin instanceof LineSegments) boxes.push(new Box3().setFromObject(pin));
+    return boxes;
   }
 
   private light() {
@@ -692,29 +698,47 @@ export class Stage {
     this.render();
   }
 
-  /** Near and far planes that hold everything drawn. */
+  /**
+   * Near and far planes. The near plane is as far out as it can be without cutting anything
+   * off, for the depth buffer's steps grow as it comes closer: nothing in the picture is
+   * nearer than the ground or the nearest object, foreshortened at the picture's corners.
+   * (The fading ground reaches behind the camera; its corners say nothing about what is in
+   * front.)
+   */
   private depthRange() {
     const info = this.info!;
     const camera = this.camera;
-    // What is drawn, with the fading ground around it.
     const [w, s, e, n] = info.ground.extent_m;
     const reach = SKIRT * Math.max(e - w, n - s);
     const [west, south, east, north] = [w - reach, s - reach, e + reach, n + reach];
-    const top = info.bounds_max_m[2];
+    const bottom = Math.min(info.bounds_min_m[2], 0);
+    const top = Math.max(info.bounds_max_m[2], 0);
     const forward = camera.getWorldDirection(new Vector3());
-    let near = Infinity;
+    let nearest = Infinity;
     let far = 0;
     for (const e of [west, east])
       for (const n of [south, north])
-        for (const u of [Math.min(info.bounds_min_m[2], 0), Math.max(top, 0)]) {
+        for (const u of [bottom, top]) {
           const d = new Vector3(...toWorld([e, n, u], info.origin_m))
             .sub(camera.position)
             .dot(forward);
-          near = Math.min(near, d);
+          nearest = Math.min(nearest, d);
           far = Math.max(far, d);
         }
     far = Math.max(far * 1.2, 10);
-    camera.near = Math.max(near * 0.5, far / 20_000, 0.05);
+    let near = nearest * 0.5;
+    if (camera === this.persp) {
+      const [, ground] = toWorld([0, 0, 0], info.origin_m);
+      const half = Math.tan((this.persp.fov * Math.PI) / 360);
+      const corner = 1 / Math.hypot(1, half, half * this.persp.aspect);
+      const height = Math.abs(camera.position.y - ground);
+      const nearestSolid = this.solids.reduce(
+        (d, box) => Math.min(d, box.distanceToPoint(camera.position)),
+        height,
+      );
+      near = nearestSolid * corner * 0.9;
+    }
+    camera.near = Math.max(near, 0.05);
     camera.far = far;
     camera.updateProjectionMatrix();
   }
