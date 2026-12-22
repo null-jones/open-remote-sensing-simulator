@@ -42,6 +42,7 @@ from orss.materials._ranges import (
     subtract_ranges,
     unit_hint,
 )
+from orss.materials.bridging import BridgedRange, GapBridge, bridge_row
 from orss.materials.processing import resample_to_grid
 
 if TYPE_CHECKING:
@@ -151,12 +152,15 @@ class ViewSpectrum:
             grid before any fill, from bin edge to bin edge.
         filled_ranges_nm: ``(low, high)`` nm of each run of values given by the view's
             :class:`FillPolicy` (empty without one).
+        bridged: the stretches estimated by the view's :class:`~orss.materials.GapBridge`
+            (empty without one, and for a spectrum measured over every needed wavelength).
     """
 
     record: SpectrumRecord
     values: NDArray[np.float32]
     measured_ranges_nm: tuple[tuple[float, float], ...]
     filled_ranges_nm: tuple[tuple[float, float], ...]
+    bridged: tuple[BridgedRange, ...] = ()
 
     @property
     def has_missing(self) -> bool:
@@ -222,6 +226,8 @@ class RunView:
         measured_ranges_nm: per row, ``(low, high)`` nm of each run of finite values on the run
             grid before any fill, from bin edge to bin edge.
         fill: the fill policy or None.
+        bridged: per row, the stretches estimated by the ``bridge``; they are not part of
+            ``measured_ranges_nm``.
         filled_ranges_nm: per row, the ranges filled by the policy (empty without one).
         skipped: every pack spectrum left out and why.
         pack_sha256: the ``content_sha256`` of the pack the view was made from.
@@ -232,6 +238,7 @@ class RunView:
         "_classes",
         "_index",
         "_pack_counts",
+        "bridged",
         "fill",
         "filled_ranges_nm",
         "grid",
@@ -255,6 +262,7 @@ class RunView:
     measured_ranges_nm: tuple[tuple[tuple[float, float], ...], ...]
     fill: FillPolicy | None
     filled_ranges_nm: tuple[tuple[tuple[float, float], ...], ...]
+    bridged: tuple[tuple[BridgedRange, ...], ...]
     skipped: tuple[SkippedSpectrum, ...]
     pack_sha256: str
     same_grid: bool
@@ -278,6 +286,7 @@ class RunView:
         pack_sha256: str,
         same_grid: bool,
         pack_counts: Mapping[str, Mapping[str, int]],
+        bridged: Sequence[tuple[BridgedRange, ...]],
         take_ownership: bool = False,
     ) -> None:
         if take_ownership and values.dtype == np.float32 and values.flags.c_contiguous:
@@ -298,6 +307,7 @@ class RunView:
             "measured_ranges_nm": tuple(tuple(r) for r in measured_ranges_nm),
             "fill": fill,
             "filled_ranges_nm": tuple(tuple(r) for r in filled_ranges_nm),
+            "bridged": tuple(bridged),
             "skipped": tuple(skipped),
             "pack_sha256": pack_sha256,
             "same_grid": same_grid,
@@ -334,6 +344,7 @@ class RunView:
             self.values[row],
             self.measured_ranges_nm[row],
             self.filled_ranges_nm[row],
+            self.bridged[row],
         )
 
     # ---------------------------------------------------------------- content
@@ -547,6 +558,7 @@ def make_run_view(
     leave_out_nm: Sequence[tuple[float, float]] = (),
     fill: FillPolicy | str | None = None,
     include_geometry_assumed: bool = True,
+    bridge: GapBridge | None = None,
     progress: ProgressCallback | None = None,
 ) -> RunView:
     """Implementation of :meth:`MaterialPack.for_run`.
@@ -617,7 +629,21 @@ def make_run_view(
             .to_numpy(zero_copy_only=False),
             dtype=bool,
         )
-    candidates = np.flatnonzero(pack_ok_by_range.all(axis=0) & keep)
+    usable = pack_ok_by_range.all(axis=0)
+    completed: dict[int, tuple[NDArray[np.float64], tuple[BridgedRange, ...]]] = {}
+    if bridge is not None:
+        need = np.logical_or.reduce(pack_masks)
+        outside = np.zeros(pack.grid.size, dtype=bool)
+        for low, high in left_out:
+            outside |= (pack.grid.wavelength_nm > low) & (pack.grid.wavelength_nm < high)
+        for short in np.flatnonzero(~usable & keep).tolist():
+            values = pack.values[short].astype(np.float64)
+            class_name = pack.records[short].class_name
+            ranges = bridge_row(values, pack.grid, need, outside, class_name, bridge)
+            if ranges is not None:
+                completed[short] = (values, ranges)
+                usable[short] = True
+    candidates = np.flatnonzero(usable & keep)
 
     skipped: dict[int, SkippedSpectrum] = {}
     for left_out_row in np.flatnonzero(~keep).tolist():
@@ -625,7 +651,7 @@ def make_run_view(
         skipped[left_out_row] = SkippedSpectrum(
             record.spectrum_id, record.class_name, SkipReason.GEOMETRY_ASSUMED_EXCLUDED, ()
         )
-    for failed_row in np.flatnonzero(~pack_ok_by_range.all(axis=0) & keep).tolist():
+    for failed_row in np.flatnonzero(~usable & keep).tolist():
         record = pack.records[failed_row]
         failed = tuple(
             effective[k] for k in range(len(effective)) if not pack_ok_by_range[k, failed_row]
@@ -639,15 +665,18 @@ def make_run_view(
     kept_rows: list[int] = []
     measured: list[tuple[tuple[float, float], ...]] = []
     filled_ranges: list[tuple[tuple[float, float], ...]] = []
+    bridged: list[tuple[BridgedRange, ...]] = []
     edges = grid.bin_edges_nm
     position = 0
     report(progress, "resampling to the run grid", 0, len(candidates))
     for begin in range(0, len(candidates), block_rows):
         rows = candidates[begin : begin + block_rows]
-        if same_grid:
-            block = pack.values[rows].astype(np.float64)
-        else:
-            block, _rule = resample_to_grid(pack.grid, pack.values[rows].astype(np.float64), grid)
+        block = pack.values[rows].astype(np.float64)
+        for local, row in enumerate(rows.tolist()):
+            if row in completed:
+                block[local] = completed[row][0]
+        if not same_grid:
+            block, _rule = resample_to_grid(pack.grid, block, grid)
         finite = np.isfinite(block)
         run_ok_by_range = np.stack([finite[:, mask].all(axis=1) for mask in run_masks])
         passed = run_ok_by_range.all(axis=0)
@@ -673,7 +702,13 @@ def make_run_view(
                 )
             del inside
             np.clip(block, 0.0, 1.0, out=block)  # NaN stays NaN; undoes rounding at 0 and 1
-        measured += [mask_to_ranges(edges, finite[i]) for i in range(len(block))]
+        for i, row in enumerate(rows[passed].tolist()):
+            parts = completed[row][1] if row in completed else ()
+            ranges = mask_to_ranges(edges, finite[i])
+            if parts:
+                ranges = tuple(subtract_ranges(ranges, [(p.low_nm, p.high_nm) for p in parts]))
+            measured.append(ranges)
+            bridged.append(parts)
         if policy is not None and len(block):
             mask = _fill_rows(block, grid.wavelength_nm, policy)
             filled_ranges += [mask_to_ranges(edges, mask[i]) for i in range(len(block))]
@@ -702,6 +737,7 @@ def make_run_view(
         fill=policy,
         filled_ranges_nm=filled_ranges,
         skipped=[skipped[row] for row in sorted(skipped)],
+        bridged=bridged,
         pack_sha256=pack.content_sha256,
         same_grid=same_grid,
         pack_counts=class_dataset_counts(pack.records),
