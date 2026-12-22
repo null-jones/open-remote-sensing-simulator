@@ -27,7 +27,7 @@ Studio has not been built, run `mise run studio-build` and reload. Port 8000 tak
 ## The stages
 
 The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
-at its foot, **Documents**. Set up shows the 3D view, Simulate the runs, Look the images and
+at its foot, **Documents**. Set up shows the 3D view, Simulate the running picture and earlier runs, Look the images and
 Documents the editor. The rail shows what the server says about the work: the line between two
 stages fills when the earlier one is done, a running simulation shows its percentage (with
 several, the oldest one that runs), **failed** says the last run failed, and **changed** under
@@ -51,13 +51,19 @@ reached.
 1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It
    opens in Set up.
 2. **Simulate**, top right: a preview of the saved run.
-3. **Open image** when it ends, then click a pixel for its spectrum.
+3. **Look** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack: start the server with `ORSS_MATERIAL_PACK` (a
 saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
 
-On **Simulate**, choose the run and the quality, **Preview** or **Full**.
+## Simulate
+
+The picture of the running simulation fills the page: a rough first pass, then the finished parts,
+with the time left, the light paths per pixel and the noise where the server states them, and one
+**Stop**. A stopped run keeps nothing. Earlier runs are a strip of small pictures; choosing one
+shows it, and a run that has ended can be removed there (its files stay). When a run fails the page
+says why and leads to Set up, or to the document that names something that is not there.
 
 ## The image
 
