@@ -1,19 +1,22 @@
 """A top-down plan of a run as a PNG: what the image covers, the objects and the sun.
 
 North is up. Object outlines are the outlines of their bounding boxes seen from above (round
-for spheres and upright cylinders), so meshes are approximate.
+for spheres and upright cylinders), so meshes are approximate. Extruded polygons are drawn by
+their own outlines, with their holes.
 """
 
 import io
+import itertools
 import math
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from orss.scene.footprints import Rings
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
 from orss.services.geometry.models import GeometryReport
@@ -228,6 +231,7 @@ def _draw_thing(
     pixels: Sequence[list[tuple[float, float]]],
     fill: tuple[int, int, int],
     bad: bool,
+    to: Callable[[float, float], tuple[float, float]],
 ) -> None:
     """One object, or one group as a single shape with one outline."""
     xs = [p[0] for corners in pixels for p in corners]
@@ -248,7 +252,12 @@ def _draw_thing(
     shape = ImageDraw.Draw(mask)
     for k, corners in zip(parts, pixels, strict=True):
         local = [(x - left, y - top) for x, y in corners]
-        if items.kind[k] in (SPHERE, CYLINDER) and not np.isnan(items.round_radius[k]):
+        if k in items.outlines:
+            own = Image.new("L", mask.size, 0)
+            _draw_outline(ImageDraw.Draw(own), items.outlines[k], to, (left, top), (0, 0), 255)
+            mask = ImageChops.lighter(mask, own)
+            shape = ImageDraw.Draw(mask)
+        elif items.kind[k] in (SPHERE, CYLINDER) and not np.isnan(items.round_radius[k]):
             px, py = [p[0] for p in local], [p[1] for p in local]
             shape.ellipse([min(px), min(py), max(px), max(py)], fill=255)
         else:
@@ -256,6 +265,51 @@ def _draw_thing(
     rim = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(2 * width + 1)))
     canvas.paste(fill, (left, top), mask)
     canvas.paste(edge, (left, top), rim)
+
+
+def _seen_from_above(items: Instances, k: int, corners: FloatArray) -> list[list[float]]:
+    found = items.outlines.get(k)
+    points = corners[k, :, :2] if found is None else found.points
+    out: list[list[float]] = points.tolist()
+    return out
+
+
+def _draw_outline(
+    draw: ImageDraw.ImageDraw,
+    footprint: Rings,
+    to: Callable[[float, float], tuple[float, float]],
+    corner: tuple[float, float],
+    shift_m: tuple[float, float],
+    fill: int,
+) -> None:
+    """Fill a footprint moved by ``shift_m``, leaving its holes."""
+    points = [to(x + shift_m[0], y + shift_m[1]) for x, y in footprint.points.tolist()]
+    local = [(x - corner[0], y - corner[1]) for x, y in points]
+    # each ring starts where the one before returned to its own start
+    starts = [0, *(k + 1 for k, n in enumerate(footprint.following.tolist()) if n <= k)]
+    for number, (a, b) in enumerate(itertools.pairwise(starts)):
+        draw.polygon(local[a:b], fill=fill if number == 0 else 0)
+
+
+def _shade_outline(
+    draw: ImageDraw.ImageDraw,
+    footprint: Rings,
+    to: Callable[[float, float], tuple[float, float]],
+    fall: FloatArray,
+    base_m: float,
+    top_m: float,
+    fill: int,
+    canvas_size: tuple[int, int],
+) -> None:
+    """The shadow of a solid with vertical walls: its footprint swept from the shadow of its
+    base to that of its top."""
+    low, high = fall * max(base_m, 0.0), fall * max(top_m, 0.0)
+    mask = Image.new("L", canvas_size, 0)
+    _draw_outline(ImageDraw.Draw(mask), footprint, to, (0, 0), (low[0], low[1]), 255)
+    swept = ImageDraw.Draw(mask)
+    for a, b in zip(footprint.points, footprint.ends, strict=True):
+        swept.polygon([to(*(a + low)), to(*(b + low)), to(*(b + high)), to(*(a + high))], fill=255)
+    draw.bitmap((0, 0), mask, fill=fill)
 
 
 def draw_plan(
@@ -321,6 +375,18 @@ def _compose(
         for k in order[::-1][:_MOST_SHADOWS]:
             if items.high[k, 2] <= 0.05:
                 continue
+            if k in items.outlines:
+                _shade_outline(
+                    shadow_draw,
+                    items.outlines[k],
+                    to,
+                    fall,
+                    float(items.low[k, 2]),
+                    float(items.high[k, 2]),
+                    75,
+                    shade.size,
+                )
+                continue
             flat_points = corners[k, :, :2] + np.maximum(corners[k, :, 2:3], 0) * fall
             points = np.concatenate([flat_points, corners[k, :, :2]])
             shadow_draw.polygon(_hull([to(*p) for p in points.tolist()]), fill=75)
@@ -331,8 +397,8 @@ def _compose(
     tops: dict[str, float] = {}
     bottoms: dict[str, float] = {}
     for thing, parts in _parts_of(items, order).items():
-        pixels = [[to(*p) for p in corners[k, :, :2].tolist()] for k in parts]
-        _draw_thing(canvas, items, parts, pixels, colour[class_of[thing]], thing in marked)
+        pixels = [[to(*p) for p in _seen_from_above(items, k, corners)] for k in parts]
+        _draw_thing(canvas, items, parts, pixels, colour[class_of[thing]], thing in marked, to)
         xs = [p[0] for outline_ in pixels for p in outline_]
         ys = [p[1] for outline_ in pixels for p in outline_]
         boxes[thing] = (min(xs), min(ys), max(xs), max(ys))

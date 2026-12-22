@@ -19,6 +19,14 @@ from orss.specs.codes import IssueCode
 MAX_EXTENT_M = 1.0e6
 """Largest size or coordinate magnitude in metres (1000 km) in a local scene frame."""
 MAX_POLYGON_VERTICES = 100
+# Limits of extruded polygons, kept here because this module does not import numpy.
+MAX_CORNERS = 2_000
+"""Most points of one extruded polygon, outline and holes together."""
+MAX_HOLES = 100
+MAX_SCENE_CORNERS = 100_000
+"""Most outline and hole points of all the objects of a scene."""
+MIN_HEIGHT_M = 0.01
+"""Least height of an extruded solid in a scene document."""
 MAX_SEED = 2**63 - 1
 CLASS_PATTERN = r"^[a-z][a-z0-9_]*((\.[a-z0-9_]+)+|(\.[a-z0-9_]+)*\.\*)$"
 """A material class (``roof.clay_tile``) or a pool of every class below a branch
