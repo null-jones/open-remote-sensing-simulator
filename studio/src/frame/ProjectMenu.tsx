@@ -95,7 +95,9 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
           />
         )}
         <ul>
-          {all
+          {[...all]
+            // The open one first: it is what the others are chosen against.
+            .sort((a, b) => Number(b.slug === slug) - Number(a.slug === slug))
             .filter((p) => `${p.name} ${p.slug}`.toLowerCase().includes(needle))
             .map((p) => (
               <li key={p.slug}>

@@ -137,6 +137,11 @@
       color: var(--ui-muted);
       font-weight: 400;
     }
+    /* Many projects scroll in their own list, so that "New" stays in sight. */
+    & section[aria-label='Projects'] ul {
+      max-height: 32vh;
+      overflow: auto;
+    }
     & input[type='search'] {
       width: 100%;
     }

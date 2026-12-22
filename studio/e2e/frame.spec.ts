@@ -21,6 +21,7 @@ async function still(page: Page, name: string) {
         .map((a) => a.finished.catch(() => undefined)),
     ),
   );
+  await expect(page.locator('h1, h2, canvas, .viewer').first()).toBeAttached();
   await shot(page, name);
 }
 
@@ -410,14 +411,22 @@ for (const [width, height] of [
       );
     };
     await page.goto('/');
+    await expect(heading(page, 'Projects')).toBeVisible();
     await fits();
     await still(page, `55-start-${width}-dark`);
     await page.goto(`/p/${slug}/view3d`);
-    for (const name of ['Set up', 'Simulate', 'Look', 'Documents']) {
+    // What says that each stage's page has arrived.
+    const arrived = {
+      'Set up': page.locator('canvas[data-detail="full"]'),
+      Simulate: page.getByRole('heading', { name: 'Runs' }),
+      Look: page.locator('.stage canvas'),
+      Documents: page.getByRole('heading', { name: 'Choose a document' }),
+    };
+    for (const name of ['Set up', 'Simulate', 'Look', 'Documents'] as const) {
       await stage(page, name).click();
       await expect(heading(page, name)).toBeVisible();
       await expect(stage(page, name)).toBeInViewport({ ratio: 1 });
-      await page.waitForLoadState('networkidle');
+      await expect(arrived[name]).toBeVisible();
       await fits();
       await still(page, `56-${name.replace(' ', '')}-${width}-dark`);
     }
@@ -428,6 +437,8 @@ for (const [width, height] of [
     const box = (await menu(page).boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
+    // However many projects there are, the ways to start a new one are in sight.
+    await expect(menu(page).getByRole('button', { name: 'New project' })).toBeInViewport();
     await still(page, `57-menu-${width}-dark`);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Light theme' }).click();
@@ -438,6 +449,7 @@ for (const [width, height] of [
     await fits();
     await still(page, `59-SetUp-${width}-light`);
     await page.goto('/');
+    await expect(heading(page, 'Projects')).toBeVisible();
     await still(page, `60-start-${width}-light`);
   });
 }
