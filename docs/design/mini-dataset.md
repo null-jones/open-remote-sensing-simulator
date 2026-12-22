@@ -9,8 +9,9 @@ Goal: one command makes 100 labelled chips from car parks and lawns, with measur
 | car park 64², caches warm | 16.4 s (14.6 s CPU) | 0.2 s | 9.3 s | 2.5 GB | 26 |
 | lawn 64², warm | 15.1 s (11.9 s CPU) | 0.2 s | 7.6 s | 2.2 GB | 22 |
 
-Output 0.7 MB (64²), of which 0.35 MB is metadata. Sampling noise at 16 samples (upper estimate): median 3.6 % sunlit, 16-19 % shadow.
-**Not measured:** 256² and 64 samples (waiting in the shared job queue, load up to 74), parallel processes, per-phase overhead.
+256² at load 190-245 (upper bounds): car park 16 samples 71 s run, 63 s render; 64 samples 124 s run, 117 s render; lawn 16 samples 62 s. Startup adds about 12 s per process (105 s on the first). Peak 3.3-4.1 GB, product 4 MB.
+Sunlit median noise (an upper estimate, 1.5-2 times the true noise): car park 3.0 % at 16 samples, 1.5 % at 64; lawn 6 % at 16. Shadow: car park 16-23 % at 16, 8-13 % at 64.
+**Not measured:** 128 and 256 samples (by a line through 16 and 64: about 3 and 5.5 min render at that load), parallel workers, a quiet machine.
 ## 1. Dataset document (`kind: dataset`, `schema_version: 0`, `extra="forbid"`)
 | Varies | Distribution (recommended) |
 |---|---|
@@ -27,16 +28,17 @@ Reproducibility: every draw is `SeedSequence(seed, spawn_key=(scene_index, purpo
 Reason: explicit distributions in the document, no hidden randomness.
 ## 2. One chip
 - 256 x 256 px (32 m at 0.125 m; a 4.5 x 1.8 m car is about 36 x 14 px; one chip holds several bays).
-- `images/<id>.tif` float32 TOA reflectance, 5 bands; `radiance/<id>.tif`; `surface_reflectance/<id>.tif`; `rgb/<id>.png` (one fixed stretch for the whole set, not per image).
+- `images/<id>.tif` float32 TOA reflectance from **noisy** radiance (the run's `dn` chain, calibrated back: an inverse to add in `orss.instrument`), 5 bands; `radiance/<id>.tif` clean; `surface_reflectance/<id>.tif`; `rgb/<id>.png` (one fixed stretch for the whole set, not per image).
 - `masks/class/<id>.png`, `masks/surface/<id>.png` (asphalt, concrete, paint, grass, soil, ..., derived from material abundance, since today's class is only "ground" for all pavement and turf), `masks/instance/<id>.png` (16 bit), `shadow/<id>.tif`, `abundance/<id>.npz` over one fixed group list.
 - Class ids differ from scene to scene today (alphabetic per scene): the factory remaps to one fixed taxonomy.
-- `annotations/<split>.json`: COCO, vehicles only, box from the visible instance mask, uncompressed RLE, plus `visible_px`; instances under 20 px are flagged `iscrowd`. No amodal boxes in v1.
+- `annotations/<split>.json`: COCO, vehicles only, box from the visible instance mask, uncompressed RLE, plus `visible_px` and `visible_fraction` for every instance; under 20 px `iscrowd` (pycocotools ignores them; torchvision drops or mislabels some, as the card says). No amodal boxes.
+- Optical blur (WP-1.7d) is applied in one export step, before noise; until then the card says it is missing. No third-party photo crops in any image.
 - TIFF (tifffile, already a dependency) and PNG (Pillow) load without ORSS; no new dependencies. STAC: later (scenes have no real place). TorchGeo: the folder pairs suit a `NonGeoDataset`; a loader comes with the pilot.
 ## 3. Splits
 - Unit of splitting is the **scene**; all crops and any re-imaging of it share a split.
-- A car park's layout depends on bays, rows and standard, not on the seed: the bay counts are partitioned between splits, so no layout appears twice across splits. Lawn sizes are continuous.
+- A car park's layout depends on bays, rows and standard, not on the seed: the bay counts are partitioned between splits, interleaved (not in ranges), so no layout crosses splits and size does not separate them. Lawn sizes are continuous.
 - Scene index maps to a split by a seeded permutation within blocks of 20 (14 train, 2 val, 2 test, 2 test_assets); stable when the set grows.
-- About 8 of the 37 vehicle models (at least one per kind) appear **only** in `test_assets`; train, val and test never see them. This needs a filtered asset library (no recipe change expected).
+- 8 of the 37 vehicle models, at least one per kind, listed in the dataset document, appear **only** in `test_assets`; train, val and test never see them. This needs a filtered asset library (no recipe change expected).
 - Not held out: library spectra, hand-drawn car paints, building and tree models (stated in the card).
 ## 4. Cheap chips without dependence
 - **Recommend: one scene, one render, one chip in v1.** 100 chips are 100 scenes. Revisit with 2-4 crops once the 256²/512² times show what a crop saves.
@@ -44,24 +46,25 @@ Reason: explicit distributions in the document, no hidden randomness.
 - A new sensor band set or noise draw could reuse a trace, but the run service does not keep traces and the chips would be copies: not in v1.
 - Keep the material pack loaded in each worker and reuse the atmosphere cache; these do not couple chips. `manifest.jsonl` records scene index, split group, draws and hashes for every chip.
 ## 5. Run time, resources, failure
-- Provisional only. Extrapolating the existing estimator (5e5 samples/s) to 256² x 64 gives about 8 s of render; measured small runs are far above its model, so take **40-120 s per chip, 1-3.5 h for 100, one at a time**. Replace with the queued measurement before P4.
+- Samples: per recipe, the smallest power of two whose sunlit median noise estimate is at most 2 %: car park 64; lawn 256 (from 6 % at 16; not yet measured). `check` enforces the 2 %; the card states shadow noise.
+- At the measured load: about 2 min per car park chip, so 3.5-4 h or more for 100 one at a time; less on a quiet machine.
 - With fresh sun and air per scene the atmosphere is computed every time (17 s measured once, loaded).
-- Workers: processes, default 2, at most `memory budget / 4 GB`; renderer threads compete, so measure 1, 2 and 3.
-- Disk: unmeasured at 256²; computed raw size is about 5 MB per chip without abundance, so allow 1 GB per 100 (grouped, compressed abundance).
+- Workers: processes, default 2, at most `memory budget / 4.5 GB`; renderer threads compete, so measure 1, 2 and 3.
+- Disk: 4 MB per run product at 256², so allow 1 GB per 100 chips with the exports and the cache.
 - Resume: each chip is built in a temporary folder and renamed into `<cache>/<document hash>/<id>/`; a rerun skips finished chips. A job's output folder must be empty, so the job assembles it from this project cache with hard links.
 - A failing chip is recorded in `failures.jsonl` with its draws and the run continues; no retry with another seed (it would bias the set); over 10 % failed stops the build; an incomplete set is marked so and exits non-zero. A dead worker fails only its chip.
 ## 6. Is the set usable (`dataset check`)
 - Class and surface pixel shares, vehicles per chip and by size, per split; per-band percentiles; histograms of each drawn value.
 - Fails on: NaN, constant chip, identical or near-identical pair (8x8 thumbnails), a mask without its image, a split group in two splits, a held-out asset in training. Reports noise and clipped share.
 - `contact_sheet.png` (RGB with boxes), and `README.md` dataset card: recipe of generation, asset authors and licences (from each run's credits), spectra with licence and citation, hand-drawn spectra listed, solar and gas sources, versions.
-- Known limits for the card: no optics blur or motion (sharper than real), Lambertian only, one surroundings mean, no terrain, only two site types, illustrative spectra, unvalidated against field data.
+- Known limits for the card: no optics blur or motion (sharper than real), condition near 0.9 not checked against photographs, Lambertian only, one surroundings mean, no terrain, only two site types, illustrative spectra, unvalidated against field data.
 ## 7. Names
 - `orss.factory`: pure draws, chip export, checks. `orss.services.datasets`: `plan_dataset`, `build_dataset`, `check_dataset`, `dataset_chip` (one index).
 - CLI: `orss dataset plan|build|check|chip`. Job operation `dataset.build` (existing job system: progress per chip, cancel between chips). MCP: `plan_dataset`, `build_dataset`, `check_dataset`, then `watch_job`. HTTP: the job route.
 ## 8. Packages (about a day each)
 | Id | Scope | Testable outcome |
 |---|---|---|
-| P1 | camera heading in the run acquisition | heading 90° rotates a known scene and its shadows; default output unchanged byte for byte |
+| P1 (done) | `acquisition.image_top_azimuth_deg`, clockwise from north | an asymmetric scene and its shadow turn as computed by hand; unset leaves output byte for byte |
 | P2 | dataset document and draws | scene 57 identical alone, shuffled, and with count 60 or 1000; no layout or held-out asset crosses splits |
 | P3 | chip export: remap, surface classes, TIFF/PNG/COCO | a tiny scene's boxes and masks match hand geometry; files open with tifffile, Pillow and `json` only |
 | P4 | build service, workers, resume, failures, CLI | kill and resume gives identical bytes; 1 and 2 workers identical; an injected failure is recorded; throughput report |
@@ -70,9 +73,5 @@ Reason: explicit distributions in the document, no hidden randomness.
 | P7 | build the 100 chips, measure, look | the set passes `check`; times and contact sheet in the report |
 
 Order: P1 and P2 first, P3, P4, then P5 and P6, then P7.
-## Questions for the orchestrator
-1. One chip per scene (recommended, diverse) or 4 crops of a 512² render (cheaper per chip if overheads dominate)?
-2. 64 samples (about twice the noise of 256) acceptable, with no sensor noise model in v1? Recommended yes.
-3. Is P1 (heading) in scope? Without it cars in every chip line up north-south.
-4. Is holding out 8 vehicle models from training worth the loss of variety? Recommended yes.
-5. Are vehicles the only detection class, with everything else as segmentation? Recommended yes.
+## Open
+- Is render noise below the chip sensor's own? Compare with the sensor's computed SNR in P3; in shadow it will not be.
