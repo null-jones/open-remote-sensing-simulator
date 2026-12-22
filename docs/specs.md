@@ -279,7 +279,8 @@ and `near_objects` (`semantic_classes`, for stains under parked vehicles; not me
 `inside_areas` covers many outlines and lines at once, for mapped places: `areas`, each with
 `outer_m` and optional `holes_m`, and `lines`, each with `points_m` and `width_m`; it is 1 inside
 any area or within half a width of any line, with hard edges and round line ends. A point is in
-an area when it is inside the outline and inside no hole. Where two areas of an `inside_areas`
+an area when it is inside the outline and inside no hole; a hole outside the outline is accepted
+and adds nothing (an `extruded_polygon` object refuses one). Where two areas of an `inside_areas`
 mask share a side (the same two corners, to the last digit), each point of it is in exactly one.
 One mask holds at most 20 000 corners and line points.
 Give a layer `coverage: 1` and a `semantic_class` to label what it covers; `orss check --plan`
