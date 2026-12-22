@@ -78,6 +78,9 @@ def test_wp27_p2_bay_counts_are_interleaved_not_in_ranges() -> None:
 
 def test_wp27_p2_test_assets_are_car_parks(draws: list[SceneDraw]) -> None:
     assert {d.recipe for d in draws if d.split == "test_assets"} == {"car_park"}
+    assert {d.parameters["standard"] for d in draws if d.split == "test_assets"} == {"us"}
+    others = {d.parameters.get("standard") for d in draws if d.split != "test_assets"}
+    assert {"uk", "us"} <= others
     share = sum(d.recipe == "lawn" for d in draws if d.split != "test_assets") / 360
     # binomial, n 360, p 0.2: 5 standard errors is 0.105
     assert share == pytest.approx(0.2, abs=0.105)

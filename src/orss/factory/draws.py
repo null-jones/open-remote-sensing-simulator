@@ -118,9 +118,13 @@ def _bay_counts(spec: DatasetSpec, split: str) -> list[int]:
 def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
     layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
     bays = _bay_counts(spec, split)
+    count = bays[int(layout.integers(len(bays)))]
+    uk = float(layout.random()) < spec.car_park.uk_share
     return {
-        "bays": bays[int(layout.integers(len(bays)))],
-        "standard": "uk" if layout.random() < spec.car_park.uk_share else "us",
+        "bays": count,
+        # UK bays take no full-size van, dual-rear-wheel pickup or truck: test_assets uses US
+        # bays, which take every held-out model.
+        "standard": "uk" if uk and split != "test_assets" else "us",
         "occupancy": _uniform(numbers, spec.car_park.occupancy),
         "condition": _condition(numbers, spec.car_park.condition),
         "seed": _seed(spec, index, _RECIPE_SEED),

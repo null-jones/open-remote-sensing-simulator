@@ -139,7 +139,10 @@ class CarParks(SpecModel):
     )
     occupancy: Range = _span(0.1, 0.95)
     condition: Range = _span(0.0, 1.0)
-    uk_share: Share = Field(default=0.5, description="Share with UK bays; the rest are US.")
+    uk_share: Share = Field(
+        default=0.5,
+        description="Share with UK bays; the rest are US. test_assets scenes are all US.",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:

@@ -18,7 +18,7 @@ or wrong field is refused with its path and what would be valid.
 | Varies | Default |
 |---|---|
 | Recipe | car park; 20 % of the train, val and test scenes are lawns |
-| Car park | 16 to 48 bays, UK or US, occupancy 0.1 to 0.95, condition 0 to 1 |
+| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95, condition 0 to 1 |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
 | Sun | a day of 2024, 8 to 16 h at longitude 0, 35 to 58° N, redrawn above 70° zenith |
 | Air | mid-latitude summer (April to September) or winter; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 4 cm or 0.4 to 1.4 cm; continental, urban, maritime |
@@ -36,8 +36,11 @@ car park near condition 0.9 is not checked against photographs.
 * A car park's layout follows from its bays and standard, not from its seed, so the bay counts
   are divided between the splits, interleaved: every split has small and large car parks.
 * `held_out_assets` lists eight vehicle models, one of each kind that has two or more. Only
-  `test_assets` scenes park them, and they park nothing else. Some kinds then have no model
-  in `test_assets` on the narrower UK bays.
+  `test_assets` scenes park them, and they park nothing else.
+* `test_assets` holds car parks only, and all with US bays (whatever `uk_share`): UK bays take no
+  full-size van, dual-rear-wheel pickup or truck, so on them some held-out models could never
+  appear. Compare its scores with those of the US car parks in `test`, not with all of `test`.
+  Trucks are never on UK bays in any split.
 * Spectra, building and tree models are shared between splits.
 
 ## Reproducibility
