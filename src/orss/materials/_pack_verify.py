@@ -392,15 +392,23 @@ def _verify_accounting(
         )
     per_collection = Counter(collections)
     per_excluded = Counter(entry[1] for entry in exclusions["entries"])
+    unexamined = exclusions.get("not_examined", 0)
+    left = 0
     for collection_id, source in by_collection.items():
         rows = source["num_rows"]
         have = per_collection.get(collection_id, 0) + per_excluded.get(collection_id, 0)
-        if have != rows:
+        left += rows - have
+        if have > rows or (have < rows and not unexamined):
             raise MaterialPackFormatError(
                 f"collection {collection_id!r}: {per_collection.get(collection_id, 0)} spectra "
                 f"plus {per_excluded.get(collection_id, 0)} exclusions is {have}, but its source "
                 f"has {rows} rows: spectra or exclusion-report entries were added or removed"
             )
+    if left != unexamined:
+        raise MaterialPackFormatError(
+            f"the exclusion report says {unexamined} rows of the sources were not examined, but "
+            f"spectra and entries leave {left}"
+        )
     stray = sorted(set(per_excluded) - set(by_collection))
     if stray:
         raise MaterialPackFormatError(

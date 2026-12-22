@@ -228,3 +228,28 @@ def test_the_map_builders_named_spectra_are_in_the_starter_pack(pack: MaterialPa
 
     named = {i for ids in SPECTRA.values() for i in ids}
     assert named <= set(pack.ids)
+
+
+@pytest.mark.parametrize("which", ["reflectance", "transmittance"])
+def test_the_audit_gives_the_same_spectra_and_every_other_row_its_reason(
+    which: str, pack: MaterialPack, transmittance: MaterialPack
+) -> None:
+    fast, build = (
+        (pack, starter_pack)
+        if which == "reflectance"
+        else (transmittance, starter_transmittance_pack)
+    )
+    audit = build(examine_all=True)
+    assert audit.ids == fast.ids
+    assert audit.values.tobytes() == fast.values.tobytes()
+    assert audit.records == fast.records
+    assert audit.metadata["attributions"] == fast.metadata["attributions"]
+    # every row of the release is in the audit's pack or report; the fast report counts the rest
+    rows = sum(source["num_rows"] for source in audit.metadata["sources"])
+    assert len(audit) + len(audit.exclusions) == rows
+    assert audit.exclusions.not_examined == 0
+    assert not fast.exclusions.entries
+    assert fast.exclusions.not_examined == rows - len(fast)
+    unlisted = audit.exclusions.by_reason("name_not_selected")
+    assert unlisted
+    assert all(e.detail.startswith("not in the list") for e in unlisted)
