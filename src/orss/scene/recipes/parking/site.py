@@ -29,6 +29,7 @@ from orss.scene.recipes.parking.geometry import (
     add,
     left_of,
     segment_box,
+    simplified,
     unit,
     within,
 )
@@ -301,7 +302,7 @@ def moved(site: Site, dx: float, dy: float) -> Site:
         return (round(q[0] + dx, 3) + 0.0, round(q[1] + dy, 3) + 0.0)
 
     def poly(q: Polygon) -> Polygon:
-        return tuple(p(x) for x in q)
+        return simplified(tuple(p(x) for x in q))
 
     def aisle(q: Aisle) -> Aisle:
         return replace(q, a=p(q.a), b=p(q.b), width_m=round(q.width_m, 3))
