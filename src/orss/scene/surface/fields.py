@@ -275,6 +275,9 @@ class Patches(Unkept):
     ``E[L**2] = (b**2 - a**2) / (2 ln(b/a))``. Irregular shapes have radius
     ``R (1 + sum_k a_k cos(k t + p_k))``, of area ``pi R**2 (1 + sum_k a_k**2 / 2)``.
 
+    With soft edges or a cluster the density rests on approximations, and a high requested
+    coverage can come out short: by up to about 0.006 at 0.6 (nothing measurable at 0.3).
+
     Attributes:
         angle_deg, angle_jitter_deg: orientation of rectangles and its spread.
         ragged_m: how far edges wander from the ideal shape, metres.

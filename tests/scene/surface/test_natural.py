@@ -60,6 +60,7 @@ def mean_over_seeds(make: Any, count: int = 60_000, side_m: float = 500.0) -> tu
             0.008,
         ),
         (lambda s: Patches(s, coverage=0.3, size_m=(0.6, 2.0), edge_m=0.6), 0.3, 0.006),
+        # soft edges and gathering at high coverage are approximate: short by up to 0.006
         (lambda s: Patches(s, coverage=0.6, size_m=(0.6, 2.0), edge_m=0.6), 0.6, 0.006),
     ],
 )

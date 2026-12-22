@@ -263,6 +263,8 @@ clockwise-from-north).
 | `paths` | `polylines_m`, `width_m`, `strength`, `gauge_m` | tyre tracks, desire lines |
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share` | oil, litter, weeds |
 
+A `patches` `coverage` near 0.6 with a soft edge or a `cluster` can come out up to about 0.006 short.
+
 Strokes are `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing` and `bays` (a row of
 `count` bays that opens to the left of `rotation_deg`). Any layer may have `masks` (all must
 hold; `invert` flips one): `inside_polygon`, `near_edge`, `near_polyline`, `near_footprints`,
@@ -295,8 +297,8 @@ its spectrum times the brightness factor is used. A layered surface is opaque. I
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
 naming the material and layer. Evaluating a worn surface costs several times the ray tracing
-itself (about 5 to 10 microseconds per hit for the examples); the job cost estimate includes it. `surface_reflectance` costs as much again as 40 samples per
-pixel, because it samples every pixel on its own 8 x 8 grid.
+itself (the worn examples render in about 4.8 times the time of plain materials); the job cost
+estimate includes it. `surface_reflectance` costs as much again as 40 samples per pixel, because it samples every pixel on its own 8 x 8 grid.
 
 **Natural variation** (all off by default; leaving them out keeps older scenes' patterns):
 
