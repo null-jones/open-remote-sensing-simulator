@@ -104,6 +104,11 @@ __all__ = [
     "NonUtcTimezoneError",
     "OperationRegistrationError",
     "OrssError",
+    "OsmError",
+    "OsmFileError",
+    "OsmFormatError",
+    "OsmIncompleteError",
+    "OsmLimitError",
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
     "OutsideGasTableError",
@@ -1560,3 +1565,53 @@ class OutsideProjectionError(GeoError):
     """A point is too far from a projection's central meridian for its series to hold."""
 
     code = "outside_projection"
+
+
+class ElevationFileError(GeoError):
+    """An elevation file is broken, or holds something the reader does not take."""
+
+    code = "elevation_file"
+
+
+class ElevationLimitError(GeoError):
+    """Reading an elevation file, or the part of it asked for, would exceed a size limit."""
+
+    code = "elevation_limit"
+
+
+class ElevationHashError(GeoError):
+    """An elevation file is not the one whose SHA-256 was given."""
+
+    code = "elevation_hash"
+
+
+class OsmError(OrssError, ValueError):
+    """An OpenStreetMap extract cannot be read (:mod:`orss.osm`). The message names the file,
+    the place in it and what is wrong."""
+
+    code = "osm_error"
+
+
+class OsmFormatError(OsmError):
+    """The file is not a well-formed OSM XML or Overpass JSON extract: broken, truncated, in
+    another encoding, with a DTD, duplicate ids or coordinates out of range."""
+
+    code = "osm_format"
+
+
+class OsmLimitError(OsmError):
+    """The extract is beyond a limit of :mod:`orss.osm.limits`."""
+
+    code = "osm_limit"
+
+
+class OsmIncompleteError(OsmError):
+    """An Overpass reply reports a runtime error or remark, so data may be missing."""
+
+    code = "osm_incomplete"
+
+
+class OsmFileError(OsmError):
+    """The file cannot be opened or read, or is not a regular file."""
+
+    code = "osm_file"

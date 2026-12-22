@@ -117,6 +117,8 @@ where cars stand) with faint thin lines and hardly any sharp cracks; the recipes
   950 nm). Use `spectra="illustrative"` or bind other classes there.
 * Without an asset library cars are boxes and trees are spheres. The building is always a box.
 * The preview below only marks mesh objects.
+* The photograph figures are compared with renders that have no haze or camera blur, both of
+  which lower the contrast of a real image, most at the finest scale.
 * Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
   or fades a path at its ends.
 * `crack_m_per_m2` is the cracked area over the crack width. The crack field's cracks taper, so

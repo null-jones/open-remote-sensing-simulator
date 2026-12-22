@@ -528,6 +528,9 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
+| `elevation_file` | `ElevationFileError` | An elevation file is broken, or holds something the reader does not take. |
+| `elevation_hash` | `ElevationHashError` | An elevation file is not the one whose SHA-256 was given. |
+| `elevation_limit` | `ElevationLimitError` | Reading an elevation file, or the part asked for, would exceed a size limit. |
 | `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
 | `geo_error` | `GeoError` | A georeferencing request cannot be carried out. |
 | `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |
@@ -578,6 +581,16 @@ changed once released) and may carry structured data in `details`.
 | Code | Error | Meaning |
 |---|---|---|
 | `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
+
+**OpenStreetMap extracts**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `osm_error` | `OsmError` | Base class for errors of the OpenStreetMap readers (`orss.osm`). |
+| `osm_file` | `OsmFileError` | An extract cannot be opened or read, or is not a regular file. |
+| `osm_format` | `OsmFormatError` | Not a well-formed OSM XML or Overpass JSON extract (broken, truncated, not UTF-8, a DTD, duplicate ids, coordinates out of range); the message gives the place. |
+| `osm_incomplete` | `OsmIncompleteError` | An Overpass reply reports a runtime error or remark, so data may be missing; run the query again. |
+| `osm_limit` | `OsmLimitError` | The extract is beyond a limit of `orss.osm.limits`, which the message names; cut the area into smaller files. |
 
 **Radiance assembly**
 

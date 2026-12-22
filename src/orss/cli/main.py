@@ -361,6 +361,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
+        from orss.services.material_library import warm_material_library
         from orss.services.run.job import register_run_operation
 
         token = None
@@ -397,6 +398,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             )
         else:
             typer.echo(f"Web Studio: http://{host}:{port}/", err=True)
+        warm_material_library()
         server.serve(application, host=host, port=port)
 
     @app.command()

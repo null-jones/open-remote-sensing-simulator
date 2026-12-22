@@ -360,6 +360,7 @@ class Renderer:
             len(scene.labels.materials),
             len(scene.labels.classes),
             float(geometry.bounds()[1][2]),
+            scene.layered,
         )
 
     @property
