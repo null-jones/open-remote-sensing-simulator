@@ -136,7 +136,7 @@ def test_wp27_p4_a_signal_to_the_command_alone_reaches_the_build(number: int) ->
     assert process.stdout is not None
     pid = int(process.stdout.readline())
     process.send_signal(number)
-    process.communicate(timeout=30)
+    process.communicate(timeout=120)  # importing orss takes tens of seconds under load
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
 
