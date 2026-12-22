@@ -29,10 +29,10 @@ Reason: explicit distributions in the document, no hidden randomness.
 ## 2. One chip
 - 256 x 256 px (32 m at 0.125 m; a 4.5 x 1.8 m car is about 36 x 14 px; one chip holds several bays).
 - `images/<id>.tif` float32 TOA reflectance from **noisy** radiance (the run's `dn` chain, calibrated back: an inverse to add in `orss.instrument`), 5 bands; `radiance/<id>.tif` clean; `surface_reflectance/<id>.tif`; `rgb/<id>.png` (one fixed stretch for the whole set, not per image).
-- `masks/class/<id>.png`, `masks/surface/<id>.png` (asphalt, concrete, paint, grass, soil, ..., derived from material abundance, since today's class is only "ground" for all pavement and turf), `masks/instance/<id>.png` (16 bit), `shadow/<id>.tif`, `abundance/<id>.npz` over one fixed group list.
+- `masks/class/<id>.png`, `masks/surface/<id>.png` (asphalt, concrete, paint, grass, soil, ..., derived from material abundance, since today's class is only "ground" for all pavement and turf), `masks/instance/<id>.png` (16 bit), `shadow/<id>.tif`, `abundance/<id>.npy` over the fixed surface list.
 - Class ids differ from scene to scene today (alphabetic per scene): the factory remaps to one fixed taxonomy.
 - `annotations/<split>.json`: COCO, vehicles only, box from the visible instance mask, uncompressed RLE, plus `visible_px` and `visible_fraction` for every instance; under 20 px `iscrowd` (pycocotools ignores them; torchvision drops or mislabels some, as the card says). No amodal boxes.
-- Optical blur (WP-1.7d) is applied in one export step, before noise; until then the card says it is missing. No third-party photo crops in any image.
+- Optical blur (WP-1.7d) belongs in the run, between radiance and detector, and reaches the chip through the `dn`; until then the card says it is missing. No third-party photo crops in any image.
 - TIFF (tifffile, already a dependency) and PNG (Pillow) load without ORSS; no new dependencies. STAC: later (scenes have no real place). TorchGeo: the folder pairs suit a `NonGeoDataset`; a loader comes with the pilot.
 ## 3. Splits
 - Unit of splitting is the **scene**; all crops and any re-imaging of it share a split.

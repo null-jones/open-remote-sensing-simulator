@@ -1,9 +1,10 @@
-# Datasets: the dataset document and its draws
+# Datasets: the dataset document, its draws and its chips
 
 A dataset is `count` scenes numbered from 0, one chip each. The document says what varies and
-by how much; every value of scene *i* follows from the document's `seed` and *i*. Building the
-chips is not written yet (docs/design/mini-dataset.md); so far a document can be read and its
-scenes drawn and turned into ordinary scene, sensor, atmosphere and run documents.
+by how much; every value of scene *i* follows from the document's `seed` and *i*. Building a
+whole dataset is not written yet (docs/design/mini-dataset.md); so far scenes can be drawn,
+turned into ordinary scene, sensor, atmosphere and run documents, and a finished run can be
+exported as a chip.
 
 ```yaml
 kind: dataset
@@ -58,3 +59,41 @@ from orss.services.datasets import load_dataset
 spec = load_dataset("{kind: dataset, schema_version: 0, seed: 2027}")
 print(describe(draw_scene(spec, 57)))
 ```
+
+## One chip
+
+`orss.factory.chip.export_chip` writes these files from a run's output; tifffile, Pillow, NumPy
+and `json` read them.
+
+| File | Content |
+|---|---|
+| `image.tif` | float32 `(rows, columns, bands)`: apparent reflectance of the **noisy** digital numbers |
+| `radiance.tif` | float32: the clean at-sensor radiance, W m⁻² sr⁻¹ nm⁻¹ |
+| `surface_reflectance.tif` | float32: truth, the albedo of the surfaces in each pixel |
+| `rgb.png` | red, green, blue of `image.tif`, white at reflectance 0.45 in every chip, gamma 2.2 |
+| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench; 255 nothing |
+| `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other; 255 nothing |
+| `abundance.npy` | float32 `(rows, columns, 8)`: the share of each surface |
+| `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
+| `shadow.tif` | float32: the shaded share of each pixel |
+| `annotations.json` | the vehicles the chip shows: COCO `bbox`, uncompressed RLE `segmentation`, `area`, `iscrowd` |
+| `chip.json` | band centres, class and surface names, calibration, noise, saturated share |
+
+**Vehicles.** A vehicle is listed only if at least one of its pixels shows: none that lies
+outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
+amodal boxes). `visible_fraction` is the visible pixels over the vehicle's whole silhouette as
+the camera would see it unobstructed, so trees and the image edge both lower it.
+`truncated` marks a vehicle cut by the edge and `inside_fraction` says how much of the
+silhouette is in the image. Silhouettes are filled from the mesh and are good to about 2 %.
+
+`iscrowd` is 1 under 20 visible pixels. This is not COCO's meaning (a group of objects): it is
+used so that such slivers are not counted. pycocotools ignores them in scoring; torchvision's
+detection references drop them from training, and code that reads `iscrowd` otherwise may treat
+them differently.
+
+**The image.** The run's detector adds shot, read, dark and quantisation noise; the digital
+numbers are turned back into radiance with one linear calibration per band
+(`orss.instrument.calibration`, rounding at most half a DN) and into reflectance with the run's
+own factor. There is **no optical blur or motion blur** (WP-1.7d): images are sharper than a
+real camera's. The renderer's sampling noise comes on top of the sensor's; `chip.json` gives
+both for the median sunlit and shadowed pixel. The renderer's figure is its own upper estimate.
