@@ -94,6 +94,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import (
+    LINE_ARRAY_FIELDS,
     TABLE_ARRAY_FIELDS,
     AtmosphereState,
     AtmosphereTables,
@@ -227,7 +228,7 @@ def _entry_arrays(
     }
     text = json.dumps(metadata, sort_keys=True, allow_nan=False, separators=(",", ":"))
     arrays: dict[str, NDArray[Any]] = {
-        name: np.ascontiguousarray(getattr(tables, name), dtype=_F8) for name in _ARRAY_FIELDS
+        name: np.ascontiguousarray(array, dtype=_F8) for name, array in tables.to_arrays().items()
     }
     arrays[_GRID_MEMBER] = np.ascontiguousarray(tables.grid.wavelength_nm, dtype=_F8)
     arrays[_METADATA_MEMBER] = np.frombuffer(text.encode("utf-8"), dtype=np.uint8)
@@ -583,9 +584,10 @@ class TableCache:
                 os.fdopen(fd, "rb") as handle,
                 np.load(handle, allow_pickle=False) as archive,
             ):
-                if set(archive.files) != set(_MEMBERS):
+                found = set(archive.files)
+                if found not in (set(_MEMBERS), set(_MEMBERS) | set(LINE_ARRAY_FIELDS)):
                     return None, True
-                members = {name: archive[name] for name in _MEMBERS}
+                members = {name: archive[name] for name in found}
             tables = _validate(
                 members, key, backend_name, backend_version, backend_class, state, geometry, grid
             )
@@ -606,7 +608,8 @@ def _validate(
     geometry: SunViewGeometry,
     grid: SpectralGrid,
 ) -> AtmosphereTables | None:
-    for name in (*_ARRAY_FIELDS, _GRID_MEMBER):
+    names = [name for name in members if name != _METADATA_MEMBER]
+    for name in names:
         if members[name].dtype != _F8:
             return None
     meta_raw = members[_METADATA_MEMBER]
@@ -636,7 +639,7 @@ def _validate(
         # A damaged entry (not an entry whose basis is merely unregistered here).
         return None
     tables = AtmosphereTables.from_arrays_and_metadata(
-        {name: members[name] for name in _ARRAY_FIELDS}, tables_meta, grid
+        {name: members[name] for name in names if name != _GRID_MEMBER}, tables_meta, grid
     )
     if tables.content_hash() != stored_hash:
         return None

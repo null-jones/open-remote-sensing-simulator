@@ -9,6 +9,12 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Runs keep atmosphere tables in the user's cache folder by default; tests must neither write
+# there nor read what an earlier run left. Tests of the cache name a temporary directory.
+os.environ["ORSS_TABLE_CACHE"] = "off"
+# A measured solar spectrum in data/solar must not change what the tests compute.
+os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
+
 
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
@@ -46,3 +52,9 @@ def _restore_default_registry() -> Iterator[None]:
     if module:
         module.DEFAULT_REGISTRY._operations.clear()
         module.DEFAULT_REGISTRY._operations.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests neither read nor fill the user's cache of material packs."""
+    monkeypatch.setenv("ORSS_PACK_CACHE", "off")

@@ -344,8 +344,9 @@ def test_collect_report_with_nothing_optional_installed_is_ok() -> None:
         "Mitsuba 3",
         "libRadtran (uvspec)",
         "CUDA device",
+        "h5py (measured sun)",
     ]
-    assert [c.available for c in report.components] == [True, False, False, False]
+    assert [c.available for c in report.components] == [True, False, False, False, False]
     assert report.ok is True
     assert report.missing_required == ()
     assert report.orss_version == orss.__version__
@@ -364,7 +365,7 @@ def test_collect_report_with_everything_installed() -> None:
         return ok("NVIDIA L4, 560.1\n")
 
     probes = Probes(
-        find_module=lambda name: name == "mitsuba",
+        find_module=lambda name: name in ("mitsuba", "h5py"),
         which={"uvspec": "/bin/uvspec", "nvidia-smi": "/bin/nvidia-smi"}.get,
         run=run,
     )
@@ -467,12 +468,13 @@ def test_collect_report_defaults_are_wired_to_the_module_probes(
     monkeypatch.setattr(env.shutil, "which", which_nothing)
     monkeypatch.setattr(env, "run_command", _never_run)
     report = collect_report()
-    assert looked_up == ["module:mitsuba", "exe:uvspec", "exe:nvidia-smi"]
+    assert looked_up == ["module:mitsuba", "exe:uvspec", "exe:nvidia-smi", "module:h5py"]
     assert [c.name for c in report.components] == [
         "Python",
         "Mitsuba 3",
         "libRadtran (uvspec)",
         "CUDA device",
+        "h5py (measured sun)",
     ]
     assert report.ok is True
     assert "mitsuba" not in sys.modules
