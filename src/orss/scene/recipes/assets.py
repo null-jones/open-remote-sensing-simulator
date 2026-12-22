@@ -20,7 +20,7 @@ import re
 import secrets
 import stat
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -108,6 +108,8 @@ class Asset:
     author: str
     licence: str
     source_url: str
+    finest_pixel_maps_m: float | None = None
+    """The finest pixel when drawn with its maps, if the manifest says."""
 
     def level_for(self, pixel_m: float) -> str:
         """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists."""
@@ -210,6 +212,20 @@ class AssetLibrary:
                 "asset library, with its third-party files fetched"
             )
         return cls(found)
+
+    def drawn(self, maps: bool) -> "AssetLibrary":
+        """The library for a scene drawn with the assets' maps or without them: with maps,
+        an asset's ``finest_pixel_maps_m`` is the finest pixel it is judged by."""
+        if not maps:
+            return self
+        return AssetLibrary(
+            {
+                asset_id: replace(a, finest_pixel_m=a.finest_pixel_maps_m)
+                if a.finest_pixel_maps_m is not None
+                else a
+                for asset_id, a in self.assets.items()
+            }
+        )
 
     def get(self, asset_id: str, pixel_m: float) -> Asset | None:
         asset = self.assets.get(asset_id)
@@ -401,6 +417,7 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         return None
     size = _mapping(loaded.get("dimensions_m"), "dimensions_m")
     finest = loaded.get("finest_pixel_m")
+    fine = loaded.get("finest_pixel_maps_m")
     slots = loaded.get("slots")
     if not isinstance(slots, list) or not 1 <= len(slots) <= 256:
         raise _FieldError("slots", "must list 1 to 256 slots")
@@ -433,6 +450,7 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         width_m=_size(size.get("width_m"), "dimensions_m.width_m"),
         height_m=_size(size.get("height_m"), "dimensions_m.height_m"),
         finest_pixel_m=None if finest is None else _size(finest, "finest_pixel_m"),
+        finest_pixel_maps_m=None if fine is None else _size(fine, "finest_pixel_maps_m"),
         slots=tuple(_slot(entry, n, root, directory) for n, entry in enumerate(slots)),
         levels=levels,
         attribution=attribution.read_bytes(),

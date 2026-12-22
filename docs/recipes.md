@@ -50,6 +50,7 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 * `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail (L1 up to
   0.15 m, else L0). An asset is used down to 0.75 of its `finest_pixel_m`, which is a judgement
   and no cliff; the description names those used below it. Finer than that it is left out.
+  With `maps` on, a building that gives `finest_pixel_maps_m` is judged by that instead.
 * Every footprint stays within its bay's width; long vehicles may stick up to 0.7 m into the
   aisle. Models that cannot are not parked (on the 2.4 m `uk` bay that leaves out the widest
   vans, whose width includes the mirrors). Kinds

@@ -1254,6 +1254,7 @@ def _tree(centre: list[float], radius: float, height: float, use: Materials) -> 
 
 def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
+    library = None if library is None else library.drawn(params.maps)
     plan = layout(params)
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))

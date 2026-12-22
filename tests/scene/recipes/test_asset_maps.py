@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -128,3 +129,37 @@ def test_a_map_that_changed_since_the_manifest_is_refused(
     ).write_bytes(b"changed")
     with pytest.raises(AssetLibraryError, match="does not match the SHA-256"):
         car_park(library, bays=20, seed=1)
+
+
+def test_the_finest_pixel_with_maps_counts_only_when_the_maps_are_drawn(
+    library: AssetLibrary,
+) -> None:
+    building = library.assets["block_brick"]
+    manifest = library.drawn(False).assets["block_brick"]
+    assert manifest is building
+    fine = AssetLibrary({"block_brick": replace(building, finest_pixel_m=0.3)})
+    assert fine.drawn(True).get("block_brick", 0.1) is None
+    fine = AssetLibrary(
+        {"block_brick": replace(building, finest_pixel_m=0.3, finest_pixel_maps_m=0.1)}
+    )
+    assert fine.drawn(True).get("block_brick", 0.1) is not None
+    assert fine.drawn(False).get("block_brick", 0.1) is None
+    document = car_park(fine, bays=20, seed=1, pixel_m=0.1, building="block_brick")
+    assert "block_brick" in document["objects"]["building"]["detail"]
+    with pytest.raises(InvalidRecipeParameterError):
+        car_park(fine, bays=20, seed=1, pixel_m=0.1, building="block_brick", maps=False)
+
+
+def test_the_manifest_gives_the_finest_pixel_with_maps(tmp_path: Path) -> None:
+    root = make_library(tmp_path / "lib")
+    add_asset(
+        root,
+        "buildings",
+        "hut",
+        (6.0, 4.0, 3.0),
+        0.3,
+        [{"name": "w", "material_class": "wall.brick"}],
+    )
+    manifest = root / "buildings" / "hut" / "asset.yaml"
+    manifest.write_text(manifest.read_text() + "finest_pixel_maps_m: 0.1\n")
+    assert AssetLibrary.open([root]).assets["hut"].finest_pixel_maps_m == 0.1
