@@ -59,15 +59,30 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `get_document` | A document as YAML, paged by character `offset` when long |
 | `write_document` | Create or replace a document; saved only if valid; `dry_run` validates only; a rejected one gets a `draft_id` |
 | `patch_document` | JSON Patch (list) or merge patch (object), on a saved document or a draft; `dry_run` |
-| `check_documents` | A project's runs (or one): errors, warnings, hand-edited files |
+| `check_documents` | A project's runs (or one): errors, warnings, layout mistakes, a summary of what each run will see, hand-edited files |
+| `view_plan` | A top-down picture of a run (PNG, under 200 kB) |
 | `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
 | `list_jobs`, `watch_job`, `cancel_job` | Offered only when an operation can be started (none yet) |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
-(`runs_checked`) and those that are now invalid (`runs_now_invalid`). The author of a revision is
+(`runs_checked`), those that are now invalid (`runs_now_invalid`; `was_already_invalid` when the
+edit is not the cause) and those that gained a layout problem or document warning
+(`runs_new_problems`). `patch_document` or `write_document` with `dry_run` reports the same
+without saving, as `runs_would_break`. A dry run on a `draft_id` does not. The author of a revision is
 `mcp:` and the client's self-reported name.
+
+**What a run will see.** For each valid run `check_documents` returns a `summary`: pixel size at
+nadir, image size, footprint on the ground, camera position and angles, objects in and out of
+view, and the direction and length of shadows. Layout mistakes are `issues` with severity
+`warning` and document `layout` (buried or floating objects, overlaps, a camera inside or below an
+object, objects out of view and so on); a warning already given for an earlier run is shown as
+`same_as_run`. Occlusion is not considered.
+
+`view_plan` is a separate tool, not an option of `check_documents`: a check covers every run and
+should stay small, a picture costs tokens so it is asked for, and a model finds a tool by its name
+more reliably than a flag.
 
 **Results** are compact JSON, followed by documents as plain YAML. Text read from a project is
 labelled as stored data: documents, descriptions and messages are written by other people and
@@ -90,8 +105,8 @@ taken in or discarded ([projects.md](projects.md#hand-edits)).
 `orss://presets/<sensor|atmosphere>/<id>`. **Prompts:** `build_scene(description)`,
 `check_project(project)`.
 
-**Images:** `orss.mcp.results.png_image` turns PNG bytes (at most 5 MiB) into MCP image content,
-ready for quick-looks when rendering arrives.
+**Images:** `view_plan` returns MCP image content. `orss.mcp.results.png_image` (at most 5 MiB)
+is ready for quick-looks when rendering arrives.
 
 ## Worked example
 
@@ -116,16 +131,14 @@ restore_revision {"project": "demo", "kind": "scene", "name": "main",
 
 check_documents {"project": "demo"}
   -> {"valid": true, "runs": [{"run": "main", "valid": true, "uses": {"scene": "scenes/main.yaml r3", ...}}],
-      "scope": "documents and their consistency only; not geometry, visibility or realism"}
+      "scope": "documents, their consistency and the layout (burial, floating, overlap, camera, view); not occlusion, lighting or realism"}
 ```
 
 ## What it does not do yet
 
 These need the service layer, not this adapter:
 
-- Rendering, so no job can be started and no image is returned.
+- Rendering, so no job can be started and no rendered image is returned.
 - Searching spectral materials by words and class (no service over material packs yet).
-- Checking geometry: overlap, objects below ground, a platform below an object, what is in view.
-  `check_documents` has a place for this result once a service provides it.
-- A derived summary of a run (GSD, footprint, spectral grid), and where the camera points.
+- A time or memory estimate of a render, and occlusion in the layout checks.
 - Uploading mesh files, and deleting documents or projects (deliberately not offered).

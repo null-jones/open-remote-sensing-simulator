@@ -1088,6 +1088,7 @@ def _pinned_spec(
     run: RunSpec,
     which: Literal["scene", "sensor", "atmosphere"],
     pin: PinnedReference,
+    text: str | None = None,
 ) -> tuple[AnySpec | None, list[Issue], str]:
     """The spec a pin refers to (read at the pinned revision, not the current one), its issues
     and the source name used in them."""
@@ -1097,15 +1098,18 @@ def _pinned_spec(
             return load_preset(which, preset), [], f"preset:{preset}"
         except SpecError as exc:  # pragma: no cover - the run model checks preset ids
             return None, list(exc.issues), f"preset:{preset}"
-    result = check_text(
-        read_text(layout, pin.revision), kind=which, source=pin.reference, catalog=_catalog()
-    )
+    if text is None:
+        text = read_text(layout, pin.revision)
+    result = check_text(text, kind=which, source=pin.reference, catalog=_catalog())
     issues = [*result.issues, *_mesh_issues(layout, result.spec, pin.reference)]
     return (result.spec if result.ok else None), issues, pin.reference
 
 
 def _check_pinned_set(
-    layout: Layout, run: RunSpec, pins: Mapping[str, PinnedReference]
+    layout: Layout,
+    run: RunSpec,
+    pins: Mapping[Any, PinnedReference],
+    texts: Mapping[str, str] | None = None,
 ) -> list[Issue]:
     """Validate the pinned revisions with the rules the store applies when a run is saved
     (each document, then :func:`validate_run_documents` across the four).
@@ -1118,7 +1122,9 @@ def _check_pinned_set(
     found: dict[str, AnySpec | None] = {}
     sources: dict[str, str] = {"run": ""}
     for which in _PIN_KINDS:
-        spec, problems, source = _pinned_spec(layout, run, which, pins[which])
+        spec, problems, source = _pinned_spec(
+            layout, run, which, pins[which], (texts or {}).get(which)
+        )
         found[which] = spec
         sources[which] = source
         issues += problems
@@ -1145,6 +1151,45 @@ def _check_pinned_set(
     if any(i.is_error for i in issues):
         raise SpecValidationError(sort_issues(issues))
     return sort_issues(issues)
+
+
+@public
+def candidate_run(
+    root: str | os.PathLike[str], run_name: str, overrides: Mapping[tuple[str, str], str]
+) -> tuple[str, dict[str, str], tuple[IssueInfo, ...]]:
+    """A run as it would be with some documents' text replaced: what
+    :func:`snapshot_run` checks, without saving anything.
+
+    Args:
+        overrides: ``{(kind, name): text}`` used instead of the current revision.
+
+    Returns:
+        The run's text, the text of each referenced document by kind (presets are left out)
+        and the warnings of the set.
+
+    Raises:
+        DocumentNotFoundError, SpecValidationError: as :func:`snapshot_run`.
+    """
+    layout = open_layout(root)
+    run_text = overrides.get(("run", run_name))
+    if run_text is None:
+        run_text = read_text(layout, require_head(layout, "run", run_name))
+    result = check_text(run_text, kind="run")
+    if not isinstance(result.spec, RunSpec):
+        raise SpecValidationError(result.errors)
+    pins = {which: _pin(layout, result.spec, which) for which in _PIN_KINDS}
+    texts: dict[str, str] = {}
+    for which, pin in pins.items():
+        if pin.revision is None:
+            continue
+        name = pin.reference.rpartition("/")[2].removesuffix(".yaml")
+        replaced = overrides.get((which, name))
+        texts[which] = read_text(layout, pin.revision) if replaced is None else replaced
+    warnings = [
+        *(i for i in result.issues if not i.is_error),
+        *_check_pinned_set(layout, result.spec, pins, texts),
+    ]
+    return run_text, texts, _infos(sort_issues(warnings))
 
 
 @public
