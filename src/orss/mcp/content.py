@@ -84,8 +84,9 @@ At the scene origin (x = 0, y = 0 on the ground; a run's acquisition.scene_centr
 moves it, and acquisition can override the sun, altitude and view), from
 platform.altitude_m, tilted by
 view_zenith_deg towards view_azimuth_deg (the direction from the scene to the sensor). Image
-row 0 is the top and columns run to the right; images are never mirrored. At nadir with no
-heading, north is up and east is right.
+row 0 is the top and columns run to the right; images are never mirrored. At nadir north is up
+and east is right, unless a run's acquisition.image_top_azimuth_deg turns the image: the compass
+direction of its top, clockwise from north (90: east is up, south is right).
 
 ## Layered surfaces (wear, markings, dirt)
 A material can be {type: layered, base: {material: asphalt}, layers: [...]}. Layers, bottom

@@ -104,7 +104,9 @@ seed and pack give identical files.
 
 **`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
 reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
-as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees. It is
+the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
+scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
 **One view angle.** The atmosphere is computed for the view angle at the image centre and used for
 every pixel. The run computes the atmosphere again for the view directions of the frame's corners
@@ -193,6 +195,7 @@ print("\n".join(report.lines()))
   37 % (O2 A). At 5 nm these are 1 % or less.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
-- No camera heading in the documents: the top of the image points north.
+- The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
+  ([specs.md](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared
   with an independent renderer through the whole chain.
