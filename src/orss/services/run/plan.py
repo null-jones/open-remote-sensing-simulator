@@ -17,9 +17,9 @@ from numpy.typing import NDArray
 from orss.atmosphere.solar_irradiance import SolarSpectrum, synthetic_solar_irradiance
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
-from orss.instrument import band_set_from_spec, detector_parameters_from_spec
+from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
-from orss.instrument.spec.models import CORE_SUPPORT_LOG2
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
@@ -36,6 +36,7 @@ from orss.services.run.estimate import (
     estimate_run,
     memory_beside_renderer,
     run_camera,
+    with_gas_atmosphere,
 )
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
@@ -108,6 +109,7 @@ def _input_hash(
     pack_sha256: Sequence[str],
     preview: bool,
     samples_per_pixel: int,
+    gas_sha256: str | None,
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
@@ -115,6 +117,8 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    if gas_sha256 is not None:
+        digest.update(f"|gas:{gas_sha256}".encode())
     return f"sha256:{digest.hexdigest()}"
 
 
@@ -266,6 +270,48 @@ def _compile(
         ) from exc
 
 
+#: A band with more than this share of its response beyond the gas table is named.
+_BEYOND_SHARE = 0.01
+_BEYOND_NAMED = 8
+
+
+def _beyond_gas_table(
+    atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
+) -> list[Issue]:
+    """Which bands rest on gas absorption extrapolated beyond the table, and how much."""
+    table = getattr(atmosphere.backend, "gas_table", None)
+    if table is None:
+        return []
+    low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+    edges = grid.bin_edges_nm
+    inside = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
+    outside = 1.0 - inside / np.diff(edges)
+    if not outside.any():
+        return []
+    share = band_radiance(outside, grid, band_set).mean_radiance_w_m2_sr_nm
+    named = [
+        f"{band.center_nm:g} nm ({100 * s:.0f} %)"
+        for band, s in zip(sensor.band_table(), share, strict=True)
+        if s > _BEYOND_SHARE
+    ]
+    if not named:
+        return []
+    more = f" and {len(named) - _BEYOND_NAMED} more" if len(named) > _BEYOND_NAMED else ""
+    message = (
+        f"gas absorption beyond the table ({low:g} to {high:g} nm) is that of its end cell, an "
+        "extrapolation; share of the response there: " + ", ".join(named[:_BEYOND_NAMED]) + more
+    )
+    return [
+        Issue(
+            "atmosphere",
+            "/model/profile",
+            IssueCode.APPROXIMATED,
+            message,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -323,6 +369,7 @@ def plan_run(
         grid=grid,
     )
     warnings.extend(atmosphere.warnings)
+    warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
     resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
@@ -341,6 +388,8 @@ def plan_run(
     estimate = replace(
         estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
     )
+    if atmosphere.gas_table_sha256 is not None:
+        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
     return RunPlan(
         bundle,
         base,
@@ -361,7 +410,7 @@ def plan_run(
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
-        _input_hash(bundle, compiled.files, shas, preview, samples),
+        _input_hash(bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256),
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,

@@ -52,7 +52,7 @@ for case in all_cases():
 
 Give `with_vertices` the renderer's real path limit. The expected values of the interreflecting cases change with it: for the ported sphere in the brightest channel, 24 reflections instead of all is 0.4% low, and the comparison sees that. If the renderer uses Russian roulette without a limit, leave `None`.
 
-`run_case` renders 16 times with independent seeds and makes two tests per image: each pixel, and the image mean. Both need `|z| < 5` after subtracting the case's own bound. The standard error is converted from Student's t, because 5 "sigma" from 8 or 16 renders is not rare. The image mean must also be precise enough to see a 1% error (`resolution`); otherwise a noisy renderer would pass everything. Pixels with a sliver of another surface that few paths hit are left out of the per-pixel test only (`Oracle.testable`).
+`run_case` renders 16 times with independent seeds and makes two tests per image: each pixel, and the image mean. Both need `|z| < 5` after subtracting the case's own bound. The standard error is converted from Student's t, because 5 "sigma" from 8 or 16 renders is not rare. The image mean must also be precise enough to see a 1% error (`resolution`), counted as the pass rule counts it (Student's t for the number of renders, about 8 standard errors for 16), and beyond the case's own bound; otherwise a noisy renderer would pass everything. A case that needs more renders for that says so (`Case.renders`: the sunlit sloped receiver uses 32). Pixels with a sliver of another surface that few paths hit are left out of the per-pixel test only (`Oracle.testable`).
 
 ## Conventions fixed here
 
@@ -95,7 +95,7 @@ Checks that need no expected image (case 10, `validation/l1/checks.py`):
 * `check_sky_superposition`: the transfer of a combined sky is the combination of transfers.
 * `check_reflectance_linearity`: half the reflectance gives half the signal, where nothing interreflects.
 * `check_reciprocity`: swapping sun and camera leaves the light sent out by a finite object unchanged, interreflection included.
-* `check_sky_from_sun`: the sky transfer is the sun transfer integrated over the hemisphere. This ties the two units together on any scene.
+* `check_sky_from_sun`: the sky transfer is the sun transfer integrated over the hemisphere. This ties the two units together on any scene. It is coarse: with 1024 suns it sees errors of several per cent, not 1%.
 
 ## What each case finds, and what it cannot
 

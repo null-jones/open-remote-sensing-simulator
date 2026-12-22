@@ -3,6 +3,7 @@
 import ast
 import getpass
 import json
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -11,14 +12,14 @@ import numpy as np
 import pytest
 from tests.validation.test_checks import FAULTS, truthful
 from validation.l1 import cases
-from validation.l1.compare import compare
 from validation.l1.reference import TracerRenderer
 from validation.report import __main__ as command
+from validation.report import run
 from validation.report.entries import ALL, CASES, CHECKS, QUICK
 from validation.report.model import Report, Row, Seed
 from validation.report.notes import BLIND_SPOTS, OTHER_MEANS
 from validation.report.render import cells
-from validation.report.run import _check_sides, resolution, scrub
+from validation.report.run import _check_sides, scrub
 
 REPO = Path(__file__).resolve().parents[2]
 PLATE = "horizontal_plate_30"
@@ -69,20 +70,22 @@ def test_a_quick_run_with_the_real_renderer_passes_and_agrees_with_itself(tmp_pa
     assert [r.id for r in report.rows()] == [e.id for e in ALL if e.id in QUICK]
     assert (report.passed, report.failed) == (len(QUICK), 0)
     assert report.settings["ray caster"] == "embree"
-    for row in report.rows():
-        assert (tmp_path / row.figure).read_bytes().startswith(b"\x89PNG"), row.id
+    lines = [(row, line) for row in report.rows() for line in row.lines]
+    for row, line in lines:
+        assert (tmp_path / line.figure).read_bytes().startswith(b"\x89PNG"), row.id
 
     table = _table((tmp_path / "report.md").read_text(encoding="utf-8"))
-    for shown, row in zip(table, report.rows(), strict=True):
-        h = row.headline
+    for shown, (row, line) in zip(table, lines, strict=True):
+        h = line.headline
         assert shown[0] == row.id
-        assert shown[3:9] == [
+        # a coarse test says why after its figure
+        assert [*shown[3:8], shown[8].split(" (")[0]] == [
             f"{h.expected:.5g}",
             f"{h.simulated:.5g}",
             f"{h.difference_pct:+.3f}",
             f"{h.uncertainty_pct:.3f}",
-            f"{row.max_abs_z:.2f}",
-            f"{row.resolution_pct:.2f}",
+            f"{line.max_abs_z:.2f}",
+            f"{line.resolution_pct:.2f}",
         ]
         assert shown[9] == "pass"
         # and the numbers agree with each other
@@ -94,7 +97,7 @@ def test_a_quick_run_with_the_real_renderer_passes_and_agrees_with_itself(tmp_pa
     assert "<script" not in page
     assert "url(" not in page
     assert not re.search(r"""(src|href)=["'](?!data:)""", page)
-    assert page.count("data:image/png;base64,") == len(report.rows())
+    assert page.count("data:image/png;base64,") == len(lines)
     assert report.verdict in page
     _assert_nothing_private(tmp_path)
 
@@ -126,7 +129,7 @@ def test_a_failed_case_stands_first(tmp_path):
     assert code == 1
     assert [r.status for r in report.rows()] == ["pass", "fail"]
     table = _table((tmp_path / "report.md").read_text(encoding="utf-8"))
-    assert [row[0] for row in table] == [EDGE, PLATE]
+    assert [row[0] for row in table] == [EDGE, PLATE, PLATE]  # a plate has two lines
 
 
 def test_a_case_that_raises_is_reported_and_the_others_run(tmp_path):
@@ -142,8 +145,7 @@ def test_a_case_that_raises_is_reported_and_the_others_run(tmp_path):
     by_id = {r.id: r for r in report.rows()}
     assert by_id[PLATE].status == "error"
     assert by_id[PLATE].message.startswith("RuntimeError: no memory at <")
-    assert by_id[PLATE].headline is None
-    assert by_id[PLATE].figure is None
+    assert by_id[PLATE].lines == []
     assert by_id[EDGE].status == "pass"
     assert (report.passed, report.failed) == (1, 1)
     text = (tmp_path / "report.md").read_text(encoding="utf-8")
@@ -189,7 +191,10 @@ def test_the_same_seed_gives_the_same_json(tmp_path):
         assert row["seed"] == {"entropy": 7, "spawn_key": [index]}
     _run(tmp_path / "c", "--case", PLATE, "--seed", "8")
     other = _without_times(tmp_path / "c")["levels"][0]["rows"][0]
-    assert other["headline"]["simulated"] != first["levels"][0]["rows"][0]["headline"]["simulated"]
+    assert (
+        other["lines"][1]["headline"]["simulated"]
+        != (first["levels"][0]["rows"][0]["lines"][1]["headline"]["simulated"])
+    )
 
 
 def test_a_case_does_not_depend_on_which_others_run(tmp_path):
@@ -251,6 +256,7 @@ def test_the_report_holds_every_case_of_the_suite():
     for mine, theirs in zip(built, cases.all_cases(), strict=True):
         assert mine.scene == theirs.scene
         assert mine.view == theirs.view
+        assert mine.renders == theirs.renders
     assert len({e.id for e in ALL}) == len(ALL)
 
 
@@ -274,19 +280,25 @@ def test_scrubbing_keeps_the_sense_of_a_message():
     assert scrub(f"{REPO}/validation/l1/cases.py") == "<repository>/validation/l1/cases.py"
 
 
-def test_the_resolution_reported_is_the_offset_that_would_fail():
-    """A: the table's resolution is the pass rule's real threshold, not 5 standard errors."""
-    error, renders = 0.01, 16
-    passing = compare(1.0, 1.0, error, renders=renders)
-    threshold = resolution(passing, renders)
-    assert threshold > 1.4 * passing.detectable
-    assert compare(1.0 + 0.999 * threshold, 1.0, error, renders=renders).passed
-    assert not compare(1.0 + 1.001 * threshold, 1.0, error, renders=renders).passed
+def test_the_plates_show_direct_sunlight_and_sky_on_lines_of_their_own(tmp_path):
+    """WP-1.10e: rho cos(theta) / pi is in the table, beside the sky."""
+    _, report = _run(tmp_path, "--case", PLATE, renderer=truthful)
+    direct, sky = report.rows()[0].lines
+    assert "direct sunlight" in direct.headline.quantity
+    assert "sky" in sky.headline.quantity
+    rho = {450.0: 0.2, 550.0: 0.5, 850.0: 0.8}[direct.headline.wavelength_nm]
+    expected = rho * math.cos(math.radians(30)) / math.pi
+    assert direct.headline.expected == pytest.approx(expected, rel=1e-9, abs=0)
+    table = _table((tmp_path / "report.md").read_text(encoding="utf-8"))
+    assert [row[0] for row in table] == [PLATE, PLATE]
+    for line in (direct, sky):
+        assert (tmp_path / line.figure).is_file()
 
 
 @pytest.mark.parametrize("entry", CHECKS, ids=[e.id for e in CHECKS])
-def test_the_two_sides_shown_for_a_check_are_those_it_compared(entry):
+def test_the_two_sides_shown_for_a_check_are_those_it_compared(entry, monkeypatch):
     """A: a check's row shows numbers whose difference is the one the check judged."""
+    monkeypatch.setattr(run, "SUNS", 64)
     case = entry.build().with_vertices(3)
     comparisons, sides = _check_sides(
         entry, case, np.random.SeedSequence(3), TracerRenderer(samples=10, vertices=3)
@@ -340,12 +352,12 @@ def test_a_row_without_a_result_shows_dashes():
         tests="t",
         status="error",
         message="m",
-        headline=None,
+        lines=[],
         max_abs_z=None,
         resolution_pct=None,
+        limit="",
         comparisons=[],
         seed=Seed(entropy=1, spawn_key=[0]),
-        figure=None,
         seconds=0.0,
     )
-    assert cells(row)[2:9] == ["—"] * 7
+    assert cells(row)[0][2:9] == ["—"] * 7

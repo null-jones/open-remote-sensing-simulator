@@ -9,6 +9,7 @@ provenance), and a request whose result would be meaningless is refused with a
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -23,7 +24,9 @@ from orss.atmosphere.analytic import (
     aerosol_optical_depth,
     rayleigh_optical_depth,
 )
-from orss.atmosphere.discrete_ordinates import default_backend
+from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, default_backend
+from orss.atmosphere.gas import GasTable, load_gas_table
+from orss.atmosphere.gas_tables import gas_optical_depth
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -35,14 +38,23 @@ from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.spec.models import AtmosphereSpec, NoAtmosphere, StandardProfileAtmosphere
 from orss.atmosphere.sun import solar_position
 from orss.core import SpectralGrid
-from orss.errors import SpecValidationError
+from orss.errors import GasError, SpecValidationError
 from orss.services.specs.acquisition import EffectiveAcquisition
+from orss.services.table_cache import (
+    TABLE_CACHE_VARIABLE,
+    cache_problem,
+    cached_compute,
+    has_entry,
+)
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
 __all__ = [
     "AEROSOL_OPTICS",
+    "GAS_TABLE_VARIABLE",
     "SPACE_ALTITUDE_M",
+    "TABLE_CACHE_VARIABLE",
+    "WORKERS_VARIABLE",
     "AerosolOptics",
     "AtmosphereSetup",
     "pressure_from_elevation_hpa",
@@ -51,6 +63,27 @@ __all__ = [
 
 #: Sensors at or above this height, metres, are treated as above the whole atmosphere.
 SPACE_ALTITUDE_M = 100_000.0
+
+#: Environment variable naming the gas absorption table of a run that is given none.
+GAS_TABLE_VARIABLE = "ORSS_GAS_TABLE"
+#: Environment variable: processes used to solve gas absorption points, 1 to 8.
+WORKERS_VARIABLE = "ORSS_ATMOSPHERE_WORKERS"
+
+# Where the absorbers left out without a table are strong, nm.
+_ABSORPTION_REGIONS = (
+    (500, 700, "ozone"),
+    (685, 695, "oxygen"),
+    (715, 735, "water vapour"),
+    (758, 770, "oxygen"),
+    (810, 840, "water vapour"),
+    (890, 990, "water vapour"),
+    (1100, 1170, "water vapour"),
+    (1260, 1280, "oxygen"),
+    (1340, 1480, "water vapour"),
+    (1800, 1970, "water vapour"),
+    (1995, 2080, "carbon dioxide"),
+    (2250, 2400, "methane and water vapour"),
+)
 
 _SEA_LEVEL_PRESSURE_HPA = 1013.25
 # US Standard Atmosphere 1976, troposphere: T0 = 288.15 K, lapse 6.5 K/km,
@@ -123,10 +156,30 @@ class AtmosphereSetup:
     backend: Backend
     warnings: tuple[Issue, ...]
 
+    @property
+    def gas_table_sha256(self) -> str | None:
+        """Checksum of the gas table in use, part of the identity of a run; else ``None``."""
+        table = getattr(self.backend, "gas_table", None)
+        return None if table is None else str(table.content_sha256)
+
+    @property
+    def gas_table_absent(self) -> tuple[str, ...]:
+        """Absorbers the gas table in use says it does not hold; empty without a table."""
+        table = getattr(self.backend, "gas_table", None)
+        return () if table is None else tuple(table.absent)
+
+    def tables_are_cached(self) -> bool:
+        """Whether :meth:`compute_tables` on the setup's grid will read them from the cache."""
+        return has_entry(self.backend, self.state, self.geometry, self.grid)
+
     def compute_tables(self, grid: SpectralGrid | None = None) -> AtmosphereTables:
         """``backend.compute(state, geometry, grid)``, on the resolved grid by default (pass a
-        chunk of it to compute in chunks); the backend's refusals propagate."""
-        return self.backend.compute(self.state, self.geometry, self.grid if grid is None else grid)
+        chunk of it to compute in chunks); the backend's refusals propagate.
+
+        Tables are kept in and reused from a cache (:mod:`orss.services.table_cache`; on by
+        default, ``ORSS_TABLE_CACHE=off`` switches it off)."""
+        wanted = self.grid if grid is None else grid
+        return cached_compute(self.backend, self.state, self.geometry, wanted)
 
 
 def _warning(document: str, path: str, code: IssueCode, message: str, value: object) -> Issue:
@@ -314,6 +367,112 @@ def _check_analytic_validity(
     )
 
 
+def _gas_refusal(message: str) -> SpecValidationError:
+    return SpecValidationError(
+        [Issue("run", "", IssueCode.UNSUPPORTED_BY_BACKEND, message, severity=Severity.ERROR)]
+    )
+
+
+def _gas_table(source: GasTable | str | os.PathLike[str] | None) -> GasTable | None:
+    """The table given, else the one ``ORSS_GAS_TABLE`` names, else none."""
+    if isinstance(source, GasTable):
+        return source
+    name = "gas_table" if source is not None else GAS_TABLE_VARIABLE
+    path = source if source is not None else os.environ.get(GAS_TABLE_VARIABLE)
+    if not path:
+        return None
+    try:
+        return load_gas_table(os.fspath(path))
+    except GasError as exc:
+        raise _gas_refusal(f"{name} = {os.fspath(path)}: {exc}") from None
+
+
+def _workers() -> int:
+    """``ORSS_ATMOSPHERE_WORKERS``, else the processors, at most 4."""
+    given = os.environ.get(WORKERS_VARIABLE)
+    if given is None:
+        return min(os.cpu_count() or 1, 4)
+    if given.strip() not in {str(n) for n in range(1, 9)}:
+        raise _gas_refusal(f"{WORKERS_VARIABLE} must be an integer from 1 to 8, got {given!r}")
+    return int(given)
+
+
+def _no_gas_warnings(model: StandardProfileAtmosphere, grid: SpectralGrid) -> list[Issue]:
+    """What leaving out the gases costs, naming the wavelengths of this run that suffer."""
+    hit = [
+        f"{low} to {high} nm ({gas})"
+        for low, high, gas in _ABSORPTION_REGIONS
+        if low <= grid.stop_nm and high >= grid.start_nm
+    ]
+    cost = (
+        f"radiance is too high at {', '.join(hit)}"
+        if hit
+        else "no strong absorption lies on this grid"
+    )
+    warnings = [
+        _warning(
+            "atmosphere",
+            "/model/profile",
+            IssueCode.NOT_HONOURED,
+            f"no gas absorption (the profile's gases and temperatures are ignored): {cost}. "
+            f"Name a gas table in {GAS_TABLE_VARIABLE} to include it",
+            model.profile,
+        )
+    ]
+    for name, value in (
+        ("water_vapour_cm", model.water_vapour_cm),
+        ("ozone_du", model.ozone_du),
+    ):
+        if value is not None:
+            warnings.append(
+                _warning(
+                    "atmosphere",
+                    f"/model/{name}",
+                    IssueCode.NOT_HONOURED,
+                    "no gas absorption: the atmosphere ignores this column",
+                    value,
+                )
+            )
+    return warnings
+
+
+def _gas_warnings(model: StandardProfileAtmosphere, table: GasTable) -> list[Issue]:
+    """What the gas table does not honour of the document."""
+    warnings = []
+    if model.profile != "us_standard_1976":
+        warnings.append(
+            _warning(
+                "atmosphere",
+                "/model/profile",
+                IssueCode.APPROXIMATED,
+                f"gas absorption uses the temperatures, pressures and vertical gas distribution "
+                f"of the US Standard 1976 atmosphere, not of {model.profile}",
+                model.profile,
+            )
+        )
+    if "O3" not in table.cross_section_cm2 and model.ozone_du is not None:
+        warnings.append(
+            _warning(
+                "atmosphere",
+                "/model/ozone_du",
+                IssueCode.NOT_HONOURED,
+                "the gas table holds no ozone",
+                model.ozone_du,
+            )
+        )
+    if table.absent:
+        warnings.append(
+            _warning(
+                "atmosphere",
+                "/model/profile",
+                IssueCode.APPROXIMATED,
+                f"not in the gas table: {', '.join(table.absent)}",
+                model.profile,
+            )
+        )
+    return warnings
+
+
 def resolve_atmosphere(
     atmosphere: AtmosphereSpec,
     *,
@@ -321,13 +480,16 @@ def resolve_atmosphere(
     solar_1au: SolarSpectrum,
     grid: SpectralGrid,
     method: Literal["multiple_scattering", "single_scattering"] = "multiple_scattering",
+    gas_table: GasTable | str | os.PathLike[str] | None = None,
+    use_gas_table: bool = True,
 ) -> AtmosphereSetup:
     """Resolve an atmosphere document for one acquisition.
 
     ``model.type: none`` uses the no-atmosphere backend; ``standard_profile`` uses the
     discrete-ordinates backend (multiple scattering, sensors at any height), or on request the
-    analytic single-scattering preview (sensors above the atmosphere only). Neither has gas
-    absorption.
+    analytic single-scattering preview (sensors above the atmosphere only). The former has gas
+    absorption if a table is given here or named by ``ORSS_GAS_TABLE``; without one, and
+    always in the preview, gases are left out and a warning says where that matters.
 
     Args:
         atmosphere: the validated atmosphere document.
@@ -336,6 +498,9 @@ def resolve_atmosphere(
         solar_1au: solar irradiance at 1 AU, W m^-2 nm^-1.
         grid: the run's spectral grid, nm; validity is checked for it now, before rendering.
         method: which scattering solution.
+        gas_table: a loaded gas table or the path of one; ``None`` reads ``ORSS_GAS_TABLE``.
+        use_gas_table: ``False`` leaves the gases out whatever is configured, for estimates
+            where their absorption is negligible.
 
     Returns:
         State, geometry, backend, grid and warnings.
@@ -344,7 +509,8 @@ def resolve_atmosphere(
         SpecValidationError: with ``standard_profile``, a zenith angle above 70 degrees or a
             grid outside 250 to 2600 nm; with ``single_scattering`` also a sensor below
             :data:`SPACE_ALTITUDE_M` or too thick an atmosphere (the message says what would be
-            accepted); with either type, the sun below the horizon, a time-given sun without a
+            accepted); a gas table that cannot be read, or does not cover the grid or the
+            atmosphere; with either type, the sun below the horizon, a time-given sun without a
             place, or a surface height outside -500 to 9000 m.
     """
     warnings: list[Issue] = []
@@ -372,36 +538,23 @@ def resolve_atmosphere(
                 acquisition.sensor_altitude_m,
             )
         height = model.aerosol_scale_height_m
+        table = None if single or not use_gas_table else _gas_table(gas_table)
         backend = (
             AnalyticBackend(solar_1au)
             if single
-            else default_backend(solar_1au)
-            if height is None
-            else default_backend(solar_1au, height)
-        )
-        warnings.append(
-            _warning(
-                "atmosphere",
-                "/model/profile",
-                IssueCode.NOT_HONOURED,
-                "no gas absorption: the atmosphere ignores the profile's gases and temperatures",
-                model.profile,
+            else default_backend(
+                solar_1au,
+                2000.0 if height is None else height,
+                gas_table=table,
+                water_vapour_cm=model.water_vapour_cm,
+                ozone_du=model.ozone_du,
+                workers=1 if table is None else _workers(),
             )
         )
-        for name, value in (
-            ("water_vapour_cm", model.water_vapour_cm),
-            ("ozone_du", model.ozone_du),
-        ):
-            if value is not None:
-                warnings.append(
-                    _warning(
-                        "atmosphere",
-                        f"/model/{name}",
-                        IssueCode.NOT_HONOURED,
-                        "no gas absorption: the atmosphere ignores this column",
-                        value,
-                    )
-                )
+        if table is None:
+            warnings.extend(_no_gas_warnings(model, grid))
+        else:
+            warnings.extend(_gas_warnings(model, table))
         optics = AEROSOL_OPTICS[model.aerosol_type]
         warnings.append(
             _warning(
@@ -425,6 +578,12 @@ def resolve_atmosphere(
         angles = _check_angles_and_grid(geometry, acquisition, grid)
         if single:
             _check_analytic_validity(state, angles, grid)
+        elif table is not None:
+            assert isinstance(backend, DiscreteOrdinatesBackend)  # noqa: S101
+            try:
+                gas_optical_depth(backend, state, geometry, grid)
+            except GasError as exc:
+                raise _gas_refusal(f"the gas table cannot serve this run: {exc}") from None
     if solar_1au.is_synthetic:
         warnings.append(
             _warning(
@@ -435,6 +594,9 @@ def resolve_atmosphere(
                 None,
             )
         )
+    problem = cache_problem()
+    if problem:
+        warnings.append(_warning("atmosphere", "/", IssueCode.NOT_HONOURED, problem, None))
     return AtmosphereSetup(
         state=state, geometry=geometry, backend=backend, grid=grid, warnings=tuple(warnings)
     )

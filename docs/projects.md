@@ -559,6 +559,7 @@ changed once released) and may carry structured data in `details`.
 | `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
 | `run_output` | `RunOutputError` | A run's output directory is in use, or there is not enough disk space. |
 | `run_request` | `RunRequestError` | A simulation was asked for in a way that cannot work. |
+| `view_too_large` | `ViewTooLargeError` | A scene is too large for the 3D view (triangles, textures or bytes); the message says what to change. The simulation is not affected. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |
 | `spec_load` | `SpecLoadError` | The text of a spec document could not be read (syntax, size, depth, duplicate keys). |
@@ -615,6 +616,9 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
+| `elevation_file` | `ElevationFileError` | An elevation file is broken, or holds something the reader does not take. |
+| `elevation_hash` | `ElevationHashError` | An elevation file is not the one whose SHA-256 was given. |
+| `elevation_limit` | `ElevationLimitError` | Reading an elevation file, or the part asked for, would exceed a size limit. |
 | `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
 | `geo_error` | `GeoError` | A georeferencing request cannot be carried out. |
 | `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |

@@ -177,6 +177,7 @@ __all__ = [
     "UnsupportedProjectVersionError",
     "UnsupportedSkyBasisError",
     "UnusableAxisError",
+    "ViewTooLargeError",
     "WorkingDirectoryTargetError",
     "YearOutOfRangeError",
 ]
@@ -235,6 +236,12 @@ class MeshFormatError(OrssError, ValueError):
     """A mesh file cannot be read for its material names or its extent."""
 
     code = "mesh_format"
+
+
+class ViewTooLargeError(OrssError, ValueError):
+    """A scene is too large to draw in the 3D view; the message says what to change."""
+
+    code = "view_too_large"
 
 
 class SpectralError(OrssError, ValueError):
@@ -1544,3 +1551,21 @@ class OutsideProjectionError(GeoError):
     """A point is too far from a projection's central meridian for its series to hold."""
 
     code = "outside_projection"
+
+
+class ElevationFileError(GeoError):
+    """An elevation file is broken, or holds something the reader does not take."""
+
+    code = "elevation_file"
+
+
+class ElevationLimitError(GeoError):
+    """Reading an elevation file, or the part of it asked for, would exceed a size limit."""
+
+    code = "elevation_limit"
+
+
+class ElevationHashError(GeoError):
+    """An elevation file is not the one whose SHA-256 was given."""
+
+    code = "elevation_hash"

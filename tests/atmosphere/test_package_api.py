@@ -22,6 +22,7 @@ EXPECTED = {
     "Backend",
     "SkyBasis",
     "IsotropicSky",
+    "LineProducts",
     "NoAtmosphereBackend",
     "register_sky_basis",
     "sky_basis_from_spec",

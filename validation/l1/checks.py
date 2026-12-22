@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol
 
 import numpy as np
+from scipy.stats import qmc
 
 from orss.scene.spec import ConstantSpectrum, SceneSpec, SunAngles, TabulatedSpectrum
 from validation.l1.cases import Case
@@ -82,16 +83,17 @@ def run_case(
     case: Case,
     seed: np.random.SeedSequence,
     *,
-    renders: int = 16,
+    renders: int | None = None,
     resolution: float | None = 0.01,
 ) -> list[Comparison]:
     """Render a case several times and compare with its oracle.
 
     ``resolution`` is relative to the largest expected value of each image: the test fails if
-    an error that large in the image mean could go unnoticed.
+    the noise is such that an offset of the image mean that large, beyond the oracle's own
+    bound, would pass. ``renders`` defaults to ``case.renders``.
     """
     oracle = case.oracle()
-    results = _run(render, case, seed, renders)
+    results = _run(render, case, seed, case.renders if renders is None else renders)
     k_dir = np.stack([r.k_dir_per_sr for r in results])
     k_sky = np.stack([r.k_sky for r in results])
     pixels = oracle.testable(sum(r.samples for r in results))
@@ -254,38 +256,65 @@ def check_reciprocity(
     return _difference(f"{case.name}, reciprocity", (a - b)[:, None, :], float(a.max()), allowance)
 
 
+def sun_weight(zenith_deg: float) -> float:
+    """One over the density of the sun's ``cos(zenith)`` in :func:`check_sky_from_sun`."""
+    return 1.0 / (0.5 + math.cos(math.radians(zenith_deg)))
+
+
+def sun_term(case: Case, lit: Case, transfer: Transfer) -> FloatArray:
+    """One sun's estimate of each ``K_sky`` image mean, ``(skies, bands)``."""
+    sun = lit.scene.sun
+    assert isinstance(sun, SunAngles)  # noqa: S101 - made by with_sun
+    weight = 2 * math.pi * sun_weight(sun.solar_zenith_deg)
+    mean = transfer.k_dir_per_sr.mean(axis=(0, 1))
+    shapes = [s.evaluate(sun.solar_zenith_deg, sun.solar_azimuth_deg) for s in case.sky]
+    return np.array([weight * float(b) * mean for b in shapes])
+
+
 def check_sky_from_sun(
     render: RenderFunction,
     case: Case,
     seed: np.random.SeedSequence,
     *,
-    suns: int = 200,
+    suns: int = 1024,
+    replicates: int = 16,
 ) -> list[Comparison]:
     """The sky is many suns: ``K_sky,j = integral of b_j(s) K_dir(s) d(omega)``.
 
     Ties the two outputs together, including the factor of pi between their units, on any
-    scene with any reflections. The sun is drawn uniformly over the hemisphere, so
-    ``2 pi b_j K_dir`` is an unbiased estimate of ``K_sky,j``. Image means are compared.
+    scene with any reflections. Image means are compared.
+
+    The suns are ``replicates`` independently scrambled Sobol nets of ``suns / replicates``
+    points (a power of two) in the azimuth and in ``u``, with
+    ``cos(zenith) = (sqrt(1 + 8 u) - 1) / 2``: a density ``1/2 + cos(zenith)``, half uniform
+    and half towards the zenith, where ``K_dir`` is large, with weights bounded by 2. Each net
+    gives an unbiased estimate; their scatter is the standard error.
     """
+    per_net = suns // replicates
+    if replicates < 2 or per_net * replicates != suns or per_net & (per_net - 1):
+        raise ValueError("suns must be replicates times a power of two, with 2 or more nets")
     draw, sky_seed, *children = seed.spawn(suns + 2)
     rng = np.random.default_rng(draw)
-    cosines, azimuths = rng.random(suns), 360 * rng.random(suns)
+    nets = [
+        qmc.Sobol(2, scramble=True, rng=rng).random_base2(per_net.bit_length() - 1)
+        for _ in range(replicates)
+    ]
+    u, turns = np.concatenate(nets).T
+    cosines = (np.sqrt(1 + 8 * u) - 1) / 2
     zeniths = np.minimum(np.degrees(np.arccos(cosines)), 89.999)
-    totals = []
-    for zenith, azimuth, child in zip(zeniths, azimuths, children, strict=True):
+    terms = []
+    for zenith, azimuth, child in zip(zeniths, 360 * turns, children, strict=True):
         lit = replace(case, scene=with_sun(case.scene, zenith, azimuth))
-        mean = render(lit, child).k_dir_per_sr.mean(axis=(0, 1))
-        shape = [float(s.evaluate(zenith, azimuth)) for s in case.sky]
-        totals.append([2 * math.pi * b * mean for b in shape])
-    estimate = np.array(totals)
+        terms.append(sun_term(case, lit, render(lit, child)))
+    estimate = np.array(terms).reshape(replicates, per_net, len(case.sky), -1).mean(axis=1)
     sky = _renders(render, case, sky_seed, 16)[1].mean(axis=(2, 3))
-    error = np.sqrt(estimate.var(axis=0, ddof=1) / suns + sky.var(axis=0, ddof=1) / len(sky))
+    error = np.sqrt(estimate.var(axis=0, ddof=1) / replicates + sky.var(axis=0, ddof=1) / len(sky))
     return [
         compare(
             estimate.mean(axis=0)[j],
             sky.mean(axis=0)[j],
             error[j],
-            renders=suns,
+            renders=min(replicates, len(sky)),
             name=f"{case.name}, {s.name} sky as a sum of suns",
         )
         for j, s in enumerate(case.sky)
