@@ -491,6 +491,21 @@
           "title": "Type",
           "type": "string"
         },
+        "mtf_tolerance": {
+          "anyOf": [
+            {
+              "maximum": 0.2,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Warn when the image's MTF differs from the stated blur by more than this; null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+          "title": "Mtf tolerance"
+        },
         "across_track": {
           "description": "System MTF at Nyquist across track, at most 0.6366 (the pixel alone).",
           "exclusiveMinimum": 0,
@@ -632,6 +647,21 @@
           "description": "Selects blur by its parts.",
           "title": "Type",
           "type": "string"
+        },
+        "mtf_tolerance": {
+          "anyOf": [
+            {
+              "maximum": 0.2,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Warn when the image's MTF differs from the stated blur by more than this; null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+          "title": "Mtf tolerance"
         },
         "bands": {
           "description": "Parts of single bands, by band id, replacing the others; null: no blur.",

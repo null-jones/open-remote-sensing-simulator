@@ -499,8 +499,9 @@ Products record it per band. Labels and surface reflectance stay on the image gr
 **Blur** (`optics.blur`). The pixel's own footprint is always there; this adds the rest, to the
 radiance before noise and quantisation ([design](design/sensor-blur.md), errors in
 [instrument.md](physics/instrument.md) section 7). The weights are never negative, so a blur
-narrower than about a pixel is only approached: where the image's MTF differs from the stated one
-by more than 0.02, the run and `orss check` give the value reached. Widths are in the band's own pixels. A
+narrower than about a pixel is only approached. The run's plan, summary and provenance give the MTF
+reached beside the stated one; the run and `orss check` warn where they differ by more than
+`mtf_tolerance` (a field of either blur type, default 0.06). Widths are in the band's own pixels. A
 `bands` entry replaces the statement for that band id; `null` there means no optical blur.
 
 | `blur.type` | Fields |

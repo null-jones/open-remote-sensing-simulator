@@ -584,6 +584,13 @@ class MtfBlur(SpecModel):
     Gaussian."""
 
     type: Literal["mtf_at_nyquist"] = Field(description="Selects a stated system MTF.")
+    mtf_tolerance: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        le=0.2,
+        description="Warn when the image's MTF differs from the stated blur by more than this; "
+        "null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+    )
     across_track: MtfAtNyquist = Field(
         description="System MTF at Nyquist across track, at most 0.6366 (the pixel alone)."
     )
@@ -598,6 +605,13 @@ class PartsBlur(BandBlurParts):
     """Blur given by its physical parts, the pixel footprint excluded (the image has it)."""
 
     type: Literal["parts"] = Field(description="Selects blur by its parts.")
+    mtf_tolerance: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        le=0.2,
+        description="Warn when the image's MTF differs from the stated blur by more than this; "
+        "null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+    )
     bands: dict[Id, BandBlurParts | None] = Field(
         default_factory=dict,
         description="Parts of single bands, by band id, replacing the others; null: no blur.",

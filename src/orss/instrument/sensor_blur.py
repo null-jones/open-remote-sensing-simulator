@@ -27,8 +27,9 @@ __all__ = ["MTF_REACH_LIMIT", "SensorBlur", "block_mean", "block_repeat", "blur_
 
 FloatArray = NDArray[np.float64]
 
-#: Largest difference of MTF a kernel may have from the stated blur before the run says so.
-MTF_REACH_LIMIT = 0.02
+#: Largest difference of MTF a kernel may have from the stated blur before the run warns,
+#: unless the sensor document sets its own (``optics.blur.mtf_tolerance``).
+MTF_REACH_LIMIT = 0.06
 
 
 def block_mean(image: ArrayLike, block: int) -> FloatArray:
@@ -71,6 +72,8 @@ class SensorBlur:
     optics_unknown: tuple[str, ...]
     kernels: FloatArray
     rounded: tuple[str, ...] = ()
+    #: the document's ``mtf_tolerance``
+    tolerance: float | None = None
 
     def mtf_errors(self) -> tuple[float, ...]:
         """For each band, the largest difference of its system MTF from the stated one, up to
@@ -97,31 +100,52 @@ class SensorBlur:
             )
         return tuple(out)
 
+    def mtf_at_native_nyquist_stated(self) -> tuple[tuple[float, float], ...]:
+        """``(across, along)`` system MTF of each band's *stated* blur at the Nyquist of its
+        own pixel."""
+        out = []
+        for model, block in zip(self.models, self.blocks, strict=True):
+            f = 0.5 / block
+            footprint = abs(float(np.sinc(f * block)))
+            out.append(
+                (
+                    abs(float(model.blur_mtf(f, 0.0))) * footprint,
+                    abs(float(model.blur_mtf(0.0, f))) * footprint,
+                )
+            )
+        return tuple(out)
+
+    def reached(self, ids: Sequence[str]) -> tuple[str, ...]:
+        """One line per pair of MTF at Nyquist stated and in the image (the more blurred
+        axis), naming its bands; bands without blur are left out. ``ids`` are the bands'."""
+        stated, got = self.mtf_at_native_nyquist_stated(), self.mtf_at_native_nyquist()
+        groups: dict[tuple[str, str], list[str]] = {}
+        for i, model in enumerate(self.models):
+            if not model.is_identity:
+                axis = int(stated[i][1] < stated[i][0])
+                pair = (f"{stated[i][axis]:.2f}", f"{got[i][axis]:.2f}")
+                groups.setdefault(pair, []).append(ids[i])
+        if len(groups) > 3:  # a spectrometer: ranges
+            names = [name for members in groups.values() for name in members]
+            low, high = zip(*(min(groups), max(groups)), strict=True)
+            groups = {(f"{low[0]} to {low[1]}", f"{high[0]} to {high[1]}"): names}
+        return tuple(
+            f"MTF at Nyquist, stated {pair[0]}, in the image {pair[1]}: {_named(names, ids)}"
+            for pair, names in groups.items()
+        )
+
     def unreached(self, ids: Sequence[str]) -> str | None:
-        """What to tell the user when a stated blur is narrower than a non-negative kernel on
-        whole pixels can follow (:func:`~orss.instrument.blur_kernel`); None within
-        :data:`MTF_REACH_LIMIT`. ``ids`` are the bands', in order."""
+        """What to warn about when the image's MTF differs from the stated blur by more than
+        ``tolerance`` (default :data:`MTF_REACH_LIMIT`); None otherwise."""
+        limit = MTF_REACH_LIMIT if self.tolerance is None else self.tolerance
         errors = self.mtf_errors()
-        over = [i for i, error in enumerate(errors) if error > MTF_REACH_LIMIT]
+        over = [i for i, error in enumerate(errors) if error > limit]
         if not over:
             return None
-        worst = max(over, key=lambda i: errors[i])
-        f = 0.5 / self.blocks[worst]
-        footprint = abs(float(np.sinc(f * self.blocks[worst])))
-        stated = abs(float(self.models[worst].blur_mtf(f, 0.0))) * footprint
-        other = abs(float(self.models[worst].blur_mtf(0.0, f))) * footprint
-        axis = int(other < stated)  # the axis with more blur
-        named = (
-            "every band" if len(over) == len(ids) else f"bands {', '.join(ids[i] for i in over)}"
-        )
-        if len(named) > 80:
-            named = f"{len(over)} bands ({ids[over[0]]} to {ids[over[-1]]})"
         return (
-            f"the stated blur of {named} is narrower than whole image pixels can carry without "
-            f"negative weights, so it is not sharpened to fit: at Nyquist band {ids[worst]} has "
-            f"an MTF of {self.mtf_at_native_nyquist()[worst][axis]:.3f} where "
-            f"{(stated, other)[axis]:.3f} was stated, and it differs by up to "
-            f"{errors[worst]:.3f} from the stated curve"
+            f"the MTF of {_named([ids[i] for i in over], ids)} is up to "
+            f"{max(errors):.3f} off the stated blur (limit {limit:g}): kernels without negative "
+            "weights cannot follow a blur this narrow"
         )
 
     @property
@@ -244,7 +268,17 @@ def blur_from_sensor(
         tuple(unknown),
         blur_kernels(models),
         tuple(rounded),
+        None if stated is None else stated.mtf_tolerance,
     )
+
+
+def _named(names: Sequence[str], every: Sequence[str]) -> str:
+    """Band ids for a message, short."""
+    if len(names) == len(every):
+        return "every band"
+    if len(names) > 8:
+        return f"{len(names)} bands ({names[0]} to {names[-1]})"
+    return f"bands {', '.join(names)}"
 
 
 def _default(blur: MtfBlur | PartsBlur) -> BandMtf | BandBlurParts:

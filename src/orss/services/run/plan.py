@@ -111,6 +111,14 @@ class RunPlan:
     blur_warnings: tuple[Issue, ...] = ()
 
     @property
+    def blur_mtf(self) -> tuple[str, ...]:
+        """The MTF the image has beside the one the sensor states, one line per group of
+        bands; empty without blur."""
+        if self.blur is None:
+            return ()
+        return self.blur.reached([band.id for band in self.bundle.sensor.band_table()])
+
+    @property
     def margin_px(self) -> int:
         """Pixels rendered beyond every side of the frame."""
         if self.blur is None:

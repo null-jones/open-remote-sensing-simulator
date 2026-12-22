@@ -117,6 +117,9 @@ def test_a_blurred_coarse_run(write_run: RunWriter, tmp_path: Path) -> None:
     fine = _read(soft, "surface_reflectance")[:, :, 2]
     assert not np.array_equal(fine[:, 1:-1:2], fine[:, 2::2])  # labels keep the image grid
 
+    said = _summary(soft)["blur_mtf"]
+    assert said
+    assert all(t.startswith("MTF at Nyquist, stated ") for t in said)
     product = read_zarr(soft / "product.zarr")
     assert product["radiance"].bands.native_gsd_m == (0.25, 0.25, 0.5)  # type: ignore[union-attr]
     assert "blur" in product["radiance"].description
@@ -208,9 +211,11 @@ def test_a_slanted_edge_through_a_run_has_the_stated_mtf(
 
 def test_check_says_what_the_stated_blur_reaches(write_run: RunWriter) -> None:
     stated = {"type": "mtf_at_nyquist", "across_track": 0.25, "along_track": 0.25}
-    path = write_run(_scene(), _sensor(stated))
+    path = write_run(_scene(), _sensor(stated | {"mtf_tolerance": 0.02}))
     (warning,) = [w for w in check_run_file(path).warnings if w.path == "/optics/blur"]
     assert "every band" in warning.message
-    assert "0.250 was stated" in warning.message
+    assert "limit 0.02" in warning.message
+    default = write_run(_scene(), _sensor(stated), name="default")
+    assert not [w for w in check_run_file(default).warnings if w.path == "/optics/blur"]
     wide = write_run(_scene(), _sensor({"type": "parts", "gaussian_px": 1.0}), name="wide")
     assert not [w for w in check_run_file(wide).warnings if w.path == "/optics/blur"]

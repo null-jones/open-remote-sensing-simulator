@@ -397,8 +397,9 @@ leaves the range of its two sides, as in incoherent imaging. On whole pixels thi
 blur narrower than about a pixel (`K(1/4) <= (1 + K(1/2)) / 2`): the image has less MTF at middle
 frequencies and more at Nyquist than stated. Sentinel-2's 10 m bands have 0.31 at Nyquist for
 0.25 stated (largest difference 0.055), Landsat 8 differs by 0.034, the generic spectrometer by
-0.048, the worst case found (motion of 1.5 to 2 pixels) by 0.07. Beyond 0.02 the run and
-`orss check` say so with the value reached.
+0.048, the worst case found (motion of 1.5 to 2 pixels) by 0.07. The plan and the
+provenance give the value reached beside the one stated; a warning comes above 0.06, or above the
+document's `mtf_tolerance`.
 
 **Measuring an image's MTF.** `measure_edge_mtf(image)` (`edge.py`) applies the slanted-edge method
 of ISO 12233 to one straight edge and returns `EdgeMtf`, whose `.mtf(frequency_cyc_px)` is the MTF

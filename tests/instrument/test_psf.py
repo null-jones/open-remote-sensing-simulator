@@ -196,6 +196,21 @@ def test_a_step_never_leaves_the_range_of_its_two_sides(name: str) -> None:
     assert out.max() <= 0.9 + 1e-12
 
 
+def test_a_spectrometers_kernels_are_interpolated_between_a_few_solved_ones() -> None:
+    """40 bands that differ in the diffraction cut-off only: each kernel stays valid and as
+    close to its own blur as one solved for it, within 0.005."""
+    models = [
+        BlurModel(cutoff_cyc_px=float(c), sigma_across_px=0.3, sigma_along_px=0.3)
+        for c in 1.0 / np.linspace(0.2, 1.4, 40)
+    ]
+    kernels = blur_kernels(models)
+    assert kernels.min() >= 0.0
+    np.testing.assert_allclose(kernels.sum(axis=(1, 2)), 1.0, atol=1e-12)
+    for model, kernel in zip(models, kernels, strict=True):
+        own = kernel_mtf_error(model, blur_kernel(model))
+        assert kernel_mtf_error(model, kernel) <= own + 0.005
+
+
 def test_no_blur_is_the_identity_and_narrower_kernels_are_padded() -> None:
     assert blur_kernel(BlurModel()).tolist() == [[1.0]]
     kernels = blur_kernels([BlurModel(), MODELS["diffraction"]])

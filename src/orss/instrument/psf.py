@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -50,6 +50,7 @@ MAX_KERNEL_HALF_WIDTH_PX = 16
 
 #: intervals from 0 to Nyquist of the frequency grid a kernel is fitted on
 _HALF_GRID = 24
+_NODES = 6
 
 
 def diffraction_cutoff_cyc_px(
@@ -341,10 +342,44 @@ def blur_kernel(model: BlurModel, *, tolerance: float = 0.01) -> FloatArray:
 
 
 def blur_kernels(models: Sequence[BlurModel], *, tolerance: float = 0.01) -> FloatArray:
-    """One :func:`blur_kernel` per band, padded with zeros to the widest: ``(bands, k, k)``."""
+    """One kernel per band, padded with zeros to the widest: ``(bands, k, k)``.
+
+    Each is :func:`blur_kernel`'s, except where more than :data:`_NODES` bands differ only in
+    their diffraction cut-off (an imaging spectrometer): the kernel varies smoothly with
+    ``1 / cutoff`` (proportional to wavelength), so it is solved at :data:`_NODES` values that
+    span the bands and the taps are interpolated linearly between them. A weighted mean of
+    kernels without negative taps and of sum 1 is again one.
+    """
     if not len(models):
         raise InvalidInstrumentParameterError("models must name at least one band")
-    kernels = [blur_kernel(model, tolerance=tolerance) for model in models]
+    alike: dict[BlurModel, set[float]] = {}
+    for model in models:
+        require_instance("model", model, BlurModel, "a BlurModel")
+        if model.cutoff_cyc_px is not None:
+            alike.setdefault(replace(model, cutoff_cyc_px=None), set()).add(
+                1.0 / model.cutoff_cyc_px
+            )
+    solved: dict[BlurModel, tuple[FloatArray, list[FloatArray]]] = {}
+    for rest, inverse in alike.items():
+        if len(inverse) > _NODES:
+            nodes = np.linspace(min(inverse), max(inverse), _NODES)
+            made = [
+                blur_kernel(replace(rest, cutoff_cyc_px=float(1.0 / x)), tolerance=tolerance)
+                for x in nodes
+            ]
+            size = max(k.shape[0] for k in made)
+            solved[rest] = (nodes, [np.pad(k, (size - k.shape[0]) // 2) for k in made])
+    kernels = []
+    for model in models:
+        rest = replace(model, cutoff_cyc_px=None)
+        if model.cutoff_cyc_px is None or rest not in solved:
+            kernels.append(blur_kernel(model, tolerance=tolerance))
+            continue
+        nodes, made = solved[rest]
+        x = 1.0 / model.cutoff_cyc_px
+        at = min(int(np.searchsorted(nodes, x, side="right")) - 1, _NODES - 2)
+        share = float((x - nodes[at]) / (nodes[at + 1] - nodes[at]))
+        kernels.append((1.0 - share) * made[at] + share * made[at + 1])
     size = max(k.shape[0] for k in kernels)
     return np.stack([np.pad(k, (size - k.shape[0]) // 2) for k in kernels])
 

@@ -174,19 +174,35 @@ def test_the_real_sensor_presets_state_what_is_known(preset: str) -> None:
         assert sorted(blur.optics_unknown) == ["b01", "b09", "b10"]
 
 
-def test_a_blur_too_narrow_for_non_negative_taps_is_said_with_what_is_reached() -> None:
-    """Sentinel-2's 0.25 on 10 m pixels: the image has about 0.30 at Nyquist. Wide enough on the
-    20 m bands, which are not named."""
+def test_the_reached_mtf_is_stated_and_a_preset_does_not_warn() -> None:
+    """Sentinel-2's 0.25 on 10 m pixels: the image has about 0.31 at Nyquist, 0.055 off the
+    curve: below the default limit of 0.06, above a document's 0.02. No tap is negative."""
     sensor = load_preset("sensor", "sentinel2a_msi")
     assert isinstance(sensor, SensorSpec)
-    blur = blur_from_sensor(sensor, image_gsd_m=10.0, full_gsd_m=10.0, altitude_m=786_000.0)
-    text = blur.unreached([b.id for b in sensor.band_table()])
+    ids = [b.id for b in sensor.band_table()]
+    at = {"image_gsd_m": 10.0, "full_gsd_m": 10.0, "altitude_m": 786_000.0}
+    blur = blur_from_sensor(sensor, **at)  # type: ignore[arg-type]
+    assert blur.unreached(ids) is None
+    sharp, coarse = blur.reached(ids)
+    assert "stated 0.25, in the image 0.3" in sharp
+    assert "bands b02, b03, b04, b08" in sharp
+    assert "stated 0.25, in the image 0.25" in coarse
+    assert min(k.min() for k in blur.kernels) >= 0.0
+    data = sensor.model_dump(mode="json")
+    data["optics"]["blur"]["mtf_tolerance"] = 0.02
+    strict = blur_from_sensor(SensorSpec.model_validate(data), **at)  # type: ignore[arg-type]
+    text = strict.unreached(ids)
     assert text is not None
     assert "bands b02, b03, b04, b08" in text
-    assert "0.30" in text
-    assert "0.250 was stated" in text
-    assert min(k.min() for k in blur.kernels) >= 0.0
-    for stated, got in zip(blur.mtf_at_native_nyquist(), blur.blocks, strict=True):
-        assert got == 1 or max(stated) == pytest.approx(0.25, abs=0.01) or max(stated) > 0.6
-    wide = resolve(document({"type": "parts", "gaussian_px": 1.0}))
-    assert wide.unreached(["a", "b"]) is None
+    assert "limit 0.02" in text
+
+
+def test_many_values_are_told_as_ranges_and_no_blur_not_at_all() -> None:
+    sensor = load_preset("sensor", "generic_vnir_swir_10nm")
+    assert isinstance(sensor, SensorSpec)
+    ids = [b.id for b in sensor.band_table()]
+    blur = blur_from_sensor(sensor, image_gsd_m=1.0, full_gsd_m=1.0, altitude_m=1000.0)
+    (line,) = blur.reached(ids)
+    assert " to " in line
+    assert "every band" in line
+    assert resolve(document()).reached(["a", "b"]) == ()

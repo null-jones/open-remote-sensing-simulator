@@ -559,6 +559,8 @@ def _write(
         "layer_notes": layer_notes,
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         "sampling_noise": sampling_noise,
+        # only for a blurred run, so that an unblurred summary is as before
+        **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
@@ -1080,26 +1082,16 @@ def _blur_record(plan: RunPlan, blur: SensorBlur) -> dict[str, Any]:
     """What was done to the image, per band in the band order of the cubes. Widths are in
     image pixels."""
     stated = plan.bundle.sensor.optics.blur
-    nyquist = []
-    for model, block in zip(blur.models, blur.blocks, strict=True):
-        # at the Nyquist of the band's own pixel, its footprint included
-        f = 0.5 / block
-        footprint = abs(float(np.sinc(f * block)))
-        nyquist.append(
-            [
-                abs(float(model.blur_mtf(f, 0.0))) * footprint,
-                abs(float(model.blur_mtf(0.0, f))) * footprint,
-            ]
-        )
     return {
         "stated": None if stated is None else stated.model_dump(mode="json"),
         "models": [dataclasses.asdict(m) for m in blur.models],
         "block_px": list(blur.blocks),
         "native_gsd_m": list(blur.native_gsd_m),
         "optical_blur_unknown": list(blur.optics_unknown),
-        "mtf_at_native_nyquist": nyquist,  # as stated
+        "mtf_at_native_nyquist": [list(v) for v in blur.mtf_at_native_nyquist_stated()],
         "kernel_mtf_at_native_nyquist": [list(v) for v in blur.mtf_at_native_nyquist()],
         "kernel_mtf_error": list(blur.mtf_errors()),
+        "mtf_tolerance": blur.tolerance,
         "kernel_half_width_px": blur.half_width,
         "margin_px": plan.margin_px,
     }
