@@ -20,7 +20,8 @@ Point = tuple[float, float]
 
 WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0, 2600.0)
 """Where the illustrative spectra are tabulated (green vegetation at more points): far
-enough for the widest shipped sensor, whose last band reads to 2510 nm (full support 2515 nm), with a margin."""
+enough for the widest shipped sensor, whose last band reads to 2510 nm (full support 2515 nm),
+with a margin."""
 
 
 def curve(condition: float, worn: float, neglected: float, new: float = 0.0) -> float:
