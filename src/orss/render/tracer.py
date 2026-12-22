@@ -32,6 +32,7 @@ from orss.render.geometry import Geometry
 from orss.render.gloss import TABLE_SIZE
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
+from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
 from orss.render.sampling import ScrambledNet, SkyImportance
 
@@ -65,6 +66,7 @@ class TraceScene:
     n_material_names: int
     n_classes: int
     top_m: float  # highest point of any object
+    layered: LayeredSurfaces | None = None
 
 
 @dataclass(frozen=True)
@@ -255,6 +257,8 @@ def trace_block(
     pixel_net = ScrambledNet(rng, n_pix, spp)
     direction_net = ScrambledNet(rng, n_pix, spp)
     sky_net = ScrambledNet(rng, n_pix, spp)
+    # only made when needed, so that other scenes use the same numbers as before
+    pick_net = None if scene.layered is None else ScrambledNet(rng, n_pix, spp)
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
@@ -270,6 +274,7 @@ def trace_block(
         # the first scattering direction of each path still alive, in the same order
         first_direction: Float32 | None = direction_net.points(pixel, sample)
         first_sky: Float32 | None = sky_net.points(pixel, sample)
+        first_pick = None if pick_net is None else pick_net.points(pixel, sample)[:, 0]
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
@@ -297,8 +302,25 @@ def trace_block(
             if bounce == 0 and first_direction is not None and first_sky is not None:
                 stratified, first_direction = first_direction[index], None
                 stratified_sky, first_sky = first_sky[index], None
+            parts: list[Part] = []
+            if scene.layered is not None:
+                pick = child.random(len(index), dtype=np.float32)
+                if bounce == 0 and first_pick is not None:
+                    pick, first_pick = first_pick[index], None
+                xy = surface.point[:, :2] + scene.geometry.origin_m[:2]
+                parts = scene.layered.fractions(surface.material, xy)
+                scene.layered.pick(parts, surface.material, pick.astype(np.float64))
             paths = _scatter(
-                tracer, paths, surface, histories, truth, bounce, child, stratified, stratified_sky
+                tracer,
+                paths,
+                surface,
+                histories,
+                truth,
+                bounce,
+                child,
+                stratified,
+                stratified_sky,
+                parts,
             )
         histories.compact()
 
@@ -348,6 +370,7 @@ def _scatter(
     rng: np.random.Generator,
     stratified: Float32 | None,
     stratified_sky: Float32 | None,
+    parts: list[Part],
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
@@ -388,7 +411,7 @@ def _scatter(
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
-        truth.first_hit(paths.pixel, surface, reflected & lit, mix)
+        truth.first_hit(paths.pixel, surface, reflected & lit, mix, parts)
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
@@ -734,11 +757,28 @@ class _TruthSums:
         self.missed[pixel] = True
 
     def first_hit(
-        self, pixel: np.ndarray, surface: _Surface, lit: np.ndarray, mix: np.ndarray
+        self,
+        pixel: np.ndarray,
+        surface: _Surface,
+        lit: np.ndarray,
+        mix: np.ndarray,
+        parts: list[Part],
     ) -> None:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
-        for names, share in ((scene.material_name, 1 - mix), (scene.second_name, mix)):
+        first, second = 1 - mix, mix
+        if parts:  # a layered surface adds its fractions, not the material that was picked
+            plain = np.ones(len(pixel), np.float32)
+            for at, rows, fractions in parts:
+                plain[at] = 0.0
+                for row, fraction in zip(rows, fractions, strict=True):
+                    self.material += np.bincount(
+                        pixel[at] * scene.n_material_names + scene.material_name[row],
+                        weights=fraction,
+                        minlength=self.material.size,
+                    )
+            first, second = first * plain, second * plain
+        for names, share in ((scene.material_name, first), (scene.second_name, second)):
             self.material += np.bincount(
                 pixel * scene.n_material_names + names[surface.material],
                 weights=share,

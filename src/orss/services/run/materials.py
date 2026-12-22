@@ -17,7 +17,9 @@ from orss.core import SpectralGrid
 from orss.errors import MixedScaleError, SpecValidationError
 from orss.io import SpectrumSource
 from orss.render.materials import Curve
+from orss.scene.layered import used_spectra
 from orss.scene.spec import ClassSpectrum, ConstantSpectrum, LibrarySpectrum, TabulatedSpectrum
+from orss.scene.spec.models import Material
 from orss.scene.spec.models import SpectrumSource as SpectrumSpec
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue, json_pointer
@@ -33,21 +35,24 @@ FloatArray = NDArray[np.float64]
 
 
 def used_materials(scene: SceneSpec) -> tuple[str, ...]:
-    """Ids of the materials the ground and the objects of an expanded scene use, sorted."""
-    used = {scene.ground.material}
-    for item in scene.objects.values():
-        used.update(item.slots.values() if item.slots else ())
-        if item.material is not None:
-            used.add(item.material)
-    return tuple(sorted(used))
+    """Ids of the plain materials the ground and the objects of an expanded scene use, those
+    inside layered surfaces and dirt included, sorted."""
+    return used_spectra(scene)[0]
 
 
 def needs_pack(scene: SceneSpec, surroundings: SpectrumSpec | None = None) -> bool:
     """Whether any material used by the scene (or the surroundings) comes from a pack."""
-    sources = [scene.materials[name].reflectance for name in used_materials(scene)]
+    sources = [_source(scene, name) for name in used_materials(scene)]
+    sources += [source for _, source, _ in used_spectra(scene)[1]]
     if surroundings is not None:
         sources.append(surroundings)
     return any(isinstance(s, ClassSpectrum | LibrarySpectrum) for s in sources)
+
+
+def _source(scene: SceneSpec, name: str) -> SpectrumSpec:
+    material = scene.materials[name]
+    assert isinstance(material, Material)  # noqa: S101 - used_materials gives plain ones
+    return material.reflectance
 
 
 def _warning(document: str, path: str, message: str) -> Issue:
@@ -164,8 +169,11 @@ class RunSpectra:
         transfer grid (the renderer never extrapolates)."""
         low, high = float(self.wavelength_nm[0]), float(self.wavelength_nm[-1])
         materials = dict(scene.materials)
+        for _, inline, where in used_spectra(scene)[1]:
+            self.check(inline, "scene", json_pointer(where[:-1]))
         for name in used_materials(scene):
             material = materials[name]
+            assert isinstance(material, Material)  # noqa: S101 - used_materials gives plain ones
             source = material.reflectance
             path = json_pointer(["materials", name, "reflectance"])
             self.check(source, "scene", path)

@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from orss.atmosphere.sun import solar_position
 from orss.render.setup import sun_angles_deg
+from orss.scene.layered import used_spectra
 from orss.scene.spec.models import (
     ClassSpectrum,
     ConstantSpectrum,
     LibrarySpectrum,
+    Material,
     SunAngles,
     TabulatedSpectrum,
 )
@@ -40,7 +42,12 @@ def _describe(source: SpectrumSpec) -> str:
 def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
-    found = {n: _describe(scene.materials[n].reflectance) for n in used_materials(scene)}
+    found = {
+        name: _describe(material.reflectance)
+        for name in used_materials(scene)
+        if isinstance(material := scene.materials[name], Material)
+    }
+    found.update({label: _describe(source) for label, source, _ in used_spectra(scene)[1]})
     if bundle.run.surroundings is not None:
         found["(surroundings)"] = _describe(bundle.run.surroundings.reflectance)
     return found

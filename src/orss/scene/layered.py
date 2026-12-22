@@ -252,9 +252,7 @@ class _Table:
         else:
             assert class_id is not None  # noqa: S101 - checked by the scene model
             name = f"class:{class_id}"
-            spectrum = ClassSpectrum.model_validate(
-                {"type": "class", "class": class_id, "draw": "per_scene"}
-            )
+            spectrum = _class_source(class_id)
         key = (name, factor)
         if key not in self._rows:
             self._rows[key] = len(self.materials)
@@ -526,6 +524,74 @@ def _finish(
     return CompiledSurface(
         tuple(collect.indices), tuple(names), tuple(fields), tuple(paints), amount, row
     )
+
+
+def brightness_use(
+    scene: SceneSpec, material_id: str, factor: float
+) -> tuple[tuple[str | int, ...], float]:
+    """Where the document asks for ``material_id`` to be ``factor`` times as bright: the path
+    of that part (``materials``, the surface, ``base`` or ``layers``, ...) and its ``cv``."""
+    for name, surface in scene.materials.items():
+        if not isinstance(surface, LayeredMaterial):
+            continue
+        for path, part in _parts(surface):
+            brightness: Brightness | None = getattr(part, "brightness", None)
+            own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
+            if brightness is None or own != material_id:
+                continue
+            if abs(1.0 + float(np.sqrt(3.0)) * brightness.cv - factor) < 1e-12:
+                return ("materials", name, *path), brightness.cv
+    raise InvalidSurfaceParameterError("material_id", f"is not brightened: {material_id!r}")
+
+
+def used_spectra(
+    scene: SceneSpec,
+) -> tuple[tuple[str, ...], tuple[tuple[str, SpectrumSource, tuple[str | int, ...]], ...]]:
+    """What an expanded scene draws: the ids of the plain materials in use (those of layered
+    surfaces and dirt included, sorted), and ``(label, spectrum, path)`` for each class named
+    inside a layered surface or as dirt."""
+    used = {scene.ground.material}
+    inline: dict[str, tuple[SpectrumSource, tuple[str | int, ...]]] = {}
+
+    def add(part: object, path: tuple[str | int, ...]) -> None:
+        material = getattr(part, "material", None)
+        class_id = getattr(part, "class_id", None)
+        if material is not None:
+            used.add(material)
+        elif class_id is not None:
+            inline.setdefault(f"class:{class_id}", (_class_source(class_id), (*path, "class")))
+
+    for key, obj in scene.objects.items():
+        used.update((obj.slots or {}).values())
+        if obj.material is not None:
+            used.add(obj.material)
+        if obj.dirt is not None:
+            add(obj.dirt, ("objects", key, "dirt"))
+    for name in sorted(used):
+        surface = scene.materials[name]
+        if not isinstance(surface, LayeredMaterial):
+            continue
+        for path, part in _parts(surface):
+            add(part, ("materials", name, *path))
+    plain = tuple(sorted(n for n in used if not isinstance(scene.materials[n], LayeredMaterial)))
+    return plain, tuple((label, *found) for label, found in sorted(inline.items()))
+
+
+def _class_source(class_id: str) -> ClassSpectrum:
+    return ClassSpectrum.model_validate({"type": "class", "class": class_id, "draw": "per_scene"})
+
+
+def _parts(surface: LayeredMaterial) -> Iterator[tuple[tuple[str | int, ...], object]]:
+    """Every part of a layered surface that names a material, with its path in the surface."""
+    yield ("base",), surface.base
+    for i, part in enumerate(surface.base.blend or ()):
+        yield ("base", "blend", i), part
+    for i, layer in enumerate(surface.layers):
+        yield ("layers", i), layer
+        for j, component in enumerate(getattr(layer, "blend", ())):
+            yield ("layers", i, "blend", j), component
+        if isinstance(layer, PatchesLayer) and layer.seam:
+            yield ("layers", i, "seam"), layer.seam
 
 
 def compile_scene(

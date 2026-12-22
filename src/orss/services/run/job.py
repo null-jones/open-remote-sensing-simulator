@@ -12,6 +12,7 @@ or, outside a project (library use), after ``register_run_operation(run_files=Tr
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,6 +20,9 @@ from orss.errors import OrssError, RunRequestError
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import CostEstimate, OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
+
+if TYPE_CHECKING:
+    from orss.services.run.plan import RunPlan
 
 __all__ = [
     "RENDER_RUN_SPEC",
@@ -40,6 +44,10 @@ _ATMOSPHERE_S = 4.0
 _BUILD_S = 2.5
 _SAMPLES_PER_S = 7.0e5
 _ASSEMBLY_POINTS_PER_S = 2.0e7
+#: Layered surfaces: surface hits per camera sample, and how much faster than one core the
+#: tracing threads evaluate them together.
+_HITS_PER_SAMPLE = 1.5
+_SURFACE_THREADS = 3.0
 
 
 class RenderRunParameters(BaseModel):
@@ -183,14 +191,30 @@ def estimate_render_run(parameters: RenderRunParameters) -> CostEstimate:
         + pixels * plan.samples_per_pixel / _SAMPLES_PER_S
         + pixels * plan.grid.size / _ASSEMBLY_POINTS_PER_S
     )
+    surface_s = _surface_seconds(plan)
+    seconds += surface_s
+    layered = f", {surface_s:.0f} s of it evaluating layered surfaces" if surface_s else ""
     return CostEstimate(
         time_s=seconds,
         disk_bytes=disk_bytes(plan),
         confidence="low",
         basis=f"{plan.camera.columns} x {plan.camera.rows} pixels at "
-        f"{plan.samples_per_pixel} samples and {plan.grid.size} grid points, at rates measured "
+        f"{plan.samples_per_pixel} samples and {plan.grid.size} grid points{layered}, at rates "
+        "measured "
         "on an eight-core machine; disk is the peak while running",
     )
+
+
+def _surface_seconds(plan: RunPlan) -> float:
+    """Time to evaluate layered surfaces at the hits, as if every hit met the dearest one."""
+    if plan.scene.layered is None:
+        return 0.0
+    from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
+
+    scene = plan.bundle.expanded_scene
+    per_million = max((estimate_seconds_per_million(s) for _, s in surfaces_of(scene)), default=0.0)
+    hits = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel * _HITS_PER_SAMPLE
+    return hits * per_million / 1e6 / _SURFACE_THREADS
 
 
 RENDER_RUN_SPEC = OperationSpec(

@@ -17,7 +17,7 @@ from typing import Protocol
 
 import numpy as np
 
-from orss.errors import OrssError, RenderError
+from orss.errors import OrssError, RenderError, SpecValidationError
 from orss.materials.pack import MaterialPack
 from orss.materials.runview import RunView
 from orss.materials.sampling import SamplingOptions, draw_rows
@@ -32,6 +32,7 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
+from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
 from orss.render.materials import (
     BiLambertian,
     Curve,
@@ -42,6 +43,8 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
+from orss.scene.layered import CompiledMaterial, brightness_use
+from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.spec.models import (
     Box,
     ClassSpectrum,
@@ -52,9 +55,14 @@ from orss.scene.spec.models import (
     Plane,
     SceneObject,
     SceneSpec,
+    SpectrumSource,
     Sphere,
     TabulatedSpectrum,
 )
+from orss.scene.spec.models import Material as DocumentMaterial
+from orss.scene.spec.surfaces import LayeredMaterial
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue, json_pointer
 
 __all__ = [
     "PackResolver",
@@ -238,6 +246,8 @@ class RenderScene:
     labels: SceneLabels
     #: what was done to the inputs that the user should know
     issues: tuple[str, ...] = ()
+    #: the layered surfaces behind some entries of the material table
+    layered: LayeredSurfaces | None = None
 
     def geometry(self, origin_m: np.ndarray) -> Geometry:
         """The packed geometry relative to ``origin_m``."""
@@ -301,8 +311,11 @@ class _Spectra:
         self.scene, self.seed, self.resolver = scene, seed, resolver
         self.cache: dict[tuple[str, int], Curve] = {}
 
-    def curve(self, material: str, instance_id: int) -> Curve:
-        source = self.scene.materials[material].reflectance
+    def curve(self, material: str, instance_id: int, source: SpectrumSource | None = None) -> Curve:
+        if source is None:
+            entry = self.scene.materials[material]
+            assert isinstance(entry, DocumentMaterial)  # noqa: S101 - layered ones go by part
+            source = entry.reflectance
         drawn_per_instance = (
             isinstance(source, ClassSpectrum) and source.draw == "per_instance"
         ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
@@ -340,6 +353,50 @@ class _Spectra:
         raise RenderError(  # pragma: no cover - a new spectrum type in the scene spec
             f"material {material!r}: reflectance type {type(source).__name__} is not supported"
         )
+
+
+def _has_layers(scene: SceneSpec) -> bool:
+    """Whether anything the scene draws is a layered surface or has dirt."""
+    used = {scene.ground.material}
+    for obj in scene.objects.values():
+        used.update((obj.slots or {}).values())
+        if obj.material is not None:
+            used.add(obj.material)
+        if obj.dirt is not None:
+            return True
+    return any(isinstance(scene.materials[name], LayeredMaterial) for name in used)
+
+
+def _brightened(scene: SceneSpec, found: CompiledMaterial, curve: Curve) -> Curve:
+    """``curve`` times the brightness factor, refused if that exceeds 1 anywhere."""
+    values = curve.values * found.factor
+    peak = float(np.nanmax(values, initial=0.0))
+    if peak > 1.0 + 1e-9:
+        where, cv = brightness_use(scene, found.material_id, found.factor)
+        raise SpecValidationError(
+            [
+                Issue(
+                    "scene",
+                    json_pointer([*where, "brightness", "cv"]),
+                    IssueCode.OUT_OF_RANGE,
+                    f"material {found.material_id!r} in {_part_name(where)} of surface "
+                    f"{where[1]!r} is made {found.factor:.3f} times brighter for brightness "
+                    f"cv {cv}, which takes its reflectance to {peak:.3f}; it cannot exceed 1: "
+                    f"lower cv to at most {_largest_cv(curve):.3f}",
+                    cv,
+                )
+            ]
+        )
+    return Curve(f"{curve.key}*{found.factor!r}", curve.wavelength_nm, np.minimum(values, 1.0))
+
+
+def _part_name(path: Sequence[str | int]) -> str:
+    return "the base" if path[2] == "base" else f"layer {path[3]}"
+
+
+def _largest_cv(curve: Curve) -> float:
+    peak = float(np.nanmax(curve.values))
+    return max((1.0 / peak - 1.0) / float(np.sqrt(3.0)), 0.0)
 
 
 class _Assets:
@@ -425,7 +482,38 @@ def compile_scene(
                 meshes.append(assets.mesh(geometry.path))
         return mesh_index[key]
 
-    ground = material(scene.ground.material, 0)
+    layering = compile_surfaces(scene) if _has_layers(scene) else None
+    marker_index: dict[tuple[int, tuple[int, ...]], int] = {}
+    entries: list[tuple[int, SurfaceEntry]] = []  # (marker's table index, surface)
+
+    def part(found: CompiledMaterial, instance_id: int) -> int:
+        """The table entry of one material of a layered surface: its spectrum times factor."""
+        curve = spectra.curve(found.material_id, instance_id, found.spectrum)
+        if found.factor != 1.0:
+            curve = _brightened(scene, found, curve)
+        key = (found.material_id, curve.key, False)
+        if key not in material_index:
+            material_index[key] = len(materials)
+            materials.append(Lambertian(curve))
+            names.append(found.material_id)
+        return material_index[key]
+
+    def surface(name: str, instance_id: int, slot: str | None = None, thin: bool = False) -> int:
+        """The table entry for a material of the ground or of an object's slot: the material
+        itself, or the marker of its layers and dirt."""
+        if layering is None:
+            return material(name, instance_id, thin)
+        compiled = layering.surface(instance_id, slot)
+        rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
+        key = (id(compiled), rows)
+        if key not in marker_index:
+            marker_index[key] = len(materials)
+            materials.append(materials[rows[0]])
+            names.append(names[rows[0]])
+            entries.append((marker_index[key], SurfaceEntry(compiled, np.array(rows, np.int64))))
+        return marker_index[key]
+
+    ground = surface(scene.ground.material, 0)
     instances: list[Instance] = []
     for object_id, obj in scene.objects.items():
         geometry = obj.geometry
@@ -453,7 +541,7 @@ def compile_scene(
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
             thin = isinstance(geometry, Plane | Mesh)
-            per_slot.append(material(chosen, obj.instance_id, thin))
+            per_slot.append(surface(chosen, obj.instance_id, slot, thin))
         instances.append(
             Instance(
                 index,
@@ -473,6 +561,19 @@ def compile_scene(
         classes=classes,
         instance_names={o.instance_id: k for k, o in scene.objects.items()},
     )
+    if entries:
+        if len(compiled.labels.materials) > MAX_LAYERED_LABELS:
+            raise RenderError(
+                f"the scene has {len(compiled.labels.materials)} material labels; with "
+                f"layered surfaces or dirt at most {MAX_LAYERED_LABELS} are kept in the "
+                "abundance truth: use fewer materials"
+            )
+        entry_of = np.full(len(materials), -1, np.int64)
+        for number, (marker, _) in enumerate(entries):
+            entry_of[marker] = number
+        compiled = replace(
+            compiled, layered=LayeredSurfaces(entry_of, tuple(e for _, e in entries))
+        )
     noted: dict[str, str] = getattr(resolver, "issues", {})
     used = {curve.key for curve in compiled.materials.curves}
     return replace(compiled, issues=tuple(noted[key] for key in sorted(used & set(noted))))

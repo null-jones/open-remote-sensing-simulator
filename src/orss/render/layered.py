@@ -1,0 +1,83 @@
+"""Layered surfaces (ADR-0002) in the path tracer.
+
+At each hit on such a surface one of its materials is picked with probability equal to its area
+fraction at the hit's horizontal position. The pick uses a random number of the path and nothing
+about wavelength, so the histories stay valid for every spectrum (ADR-0001, Amendment 2): the
+expectation of the picked spectrum is the fraction-weighted mixture, at every bounce. The truth
+abundances of a pixel are the mean of the *fractions* over its camera samples, not of the picks.
+
+A surface appears in the material table as a *marker* entry, which geometry and ground refer to;
+the marker is replaced by the picked material before anything looks at it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+from orss.scene.layered import CompiledSurface
+from orss.scene.surface._common import MAX_COORDINATE_M
+
+__all__ = ["MAX_LAYERED_LABELS", "LayeredSurfaces", "SurfaceEntry"]
+
+FloatArray = NDArray[np.float64]
+
+MAX_LAYERED_LABELS = 128
+"""Most distinct material labels in a scene with layered surfaces (each is a band of the
+abundance truth)."""
+_CHUNK = 1 << 16
+
+#: (positions in the batch, table index of each material, their fractions (materials, n))
+Part = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray]
+
+
+@dataclass(frozen=True, eq=False)
+class SurfaceEntry:
+    """A compiled surface and the material table entry of each of its materials."""
+
+    surface: CompiledSurface
+    materials: NDArray[np.int64]
+
+
+@dataclass(frozen=True, eq=False)
+class LayeredSurfaces:
+    """The marker entries of a material table.
+
+    Positions are world ``(x east, y north)`` in metres. The fractions are defined everywhere:
+    on the edge of a drawn shape as its field says (inclusive), and beyond 1e8 m (rays that
+    nearly graze the horizon) as at the nearest point within it.
+    """
+
+    entry_of: NDArray[np.int64]  # per material table entry: its surface, or -1
+    entries: tuple[SurfaceEntry, ...]
+
+    def fractions(self, material: NDArray[np.int64], xy_m: FloatArray) -> list[Part]:
+        """The fractions at the hits whose material is a marker."""
+        entry = self.entry_of[material]
+        out: list[Part] = []
+        for number in np.unique(entry[entry >= 0]):
+            at = np.flatnonzero(entry == number)
+            surface = self.entries[number]
+            points = np.clip(xy_m[at], -MAX_COORDINATE_M, MAX_COORDINATE_M)
+            weights = np.concatenate(
+                [
+                    surface.surface.weights(points[start : start + _CHUNK])
+                    for start in range(0, len(at), _CHUNK)
+                ],
+                axis=1,
+            )
+            out.append((at, surface.materials, weights))
+        return out
+
+    @staticmethod
+    def pick(parts: list[Part], material: NDArray[np.int64], u: FloatArray) -> None:
+        """Replace each marker in ``material`` by one of its materials, chosen by ``u`` in
+        [0, 1) in proportion to the fractions."""
+        for at, rows, weights in parts:
+            cumulative = np.cumsum(weights, axis=0)
+            # u < 1, so the count is below the number of materials, and one with no share
+            # (two equal cumulative values) is never counted to.
+            chosen = np.sum(u[at] * cumulative[-1] >= cumulative, axis=0)
+            material[at] = rows[np.minimum(chosen, len(rows) - 1)]

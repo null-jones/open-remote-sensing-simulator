@@ -261,6 +261,22 @@ near a point, 1 000 000 shapes over `area`, and an estimated 30 s per million po
 surface. A layered surface on anything but a plane or box warns (it is evaluated at the
 horizontal position).
 
+**Rendering and truth.** `orss run` draws layered surfaces and dirt: at every hit, camera ray
+and each later bounce, one material is picked with probability equal to its area fraction, and
+its spectrum times the brightness factor is used. A layered surface is opaque. In the product:
+
+- `abundance` `(rows, cols, materials)` is the mean *fraction* (not the picks) over each pixel's
+  camera samples; its names are in the provenance labels. Brightness copies share their
+  material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
+  appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
+- `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
+  those of the object or ground (layers carry no class of their own).
+- `surface_reflectance` is the mixture by the fractions.
+
+A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
+naming the material and layer. Evaluating a worn surface costs several times the ray tracing
+itself (about 5 to 10 microseconds per hit for the examples); the job cost estimate includes it.
+
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
 repeats), `surface(instance_id, slot)`, and per surface `indices` and
