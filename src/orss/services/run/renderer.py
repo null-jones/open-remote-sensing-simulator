@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
 from orss.render.materials import Curve
 from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
@@ -61,8 +62,9 @@ class RenderTile:
     """Transfer and truth of one window; truth arrays are ``(rows, columns[, k])``.
 
     Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int, -1 for nothing seen),
-    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (NaN where nothing is
-    seen) and, if asked for, ``surface_reflectance`` on the transfer grid.
+    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (above the ground,
+    NaN where nothing is seen), on terrain ``ground_elevation_m``, and, if asked for,
+    ``surface_reflectance`` on the transfer grid.
     """
 
     transfer: TransferBlock
@@ -129,6 +131,7 @@ class RenderBackend(Protocol):
         seed: int,
         assets_dir: Path,
         gsd_m: float,
+        terrain: TerrainSurface | None = None,
     ) -> RenderScene:
         """Read meshes and draw materials; everything that can be refused is refused here."""
         ...
@@ -168,9 +171,15 @@ class PathHistoryBackend:
         seed: int,
         assets_dir: Path,
         gsd_m: float,
+        terrain: TerrainSurface | None = None,
     ) -> RenderScene:
         return compile_scene(
-            scene, seed=seed, resolver=resolver, assets_dir=assets_dir, gsd_m=gsd_m
+            scene,
+            seed=seed,
+            resolver=resolver,
+            assets_dir=assets_dir,
+            gsd_m=gsd_m,
+            terrain=terrain,
         )
 
     def memory_bytes(
@@ -195,6 +204,8 @@ class PathHistoryBackend:
 
 
 def render_camera(camera: Camera) -> RenderCamera:
+    """The renderer's camera; on terrain its target is on the ground there."""
+    height = 0.0 if camera.terrain is None else float(camera.terrain.height(*camera.target_m))
     return RenderCamera(
         camera.rows,
         camera.columns,
@@ -203,7 +214,7 @@ def render_camera(camera: Camera) -> RenderCamera:
         camera.view_zenith_deg,
         camera.view_azimuth_deg,
         heading_deg=camera.image_top_azimuth_deg,
-        target_m=(camera.target_m[0], camera.target_m[1], 0.0),
+        target_m=(camera.target_m[0], camera.target_m[1], height),
         projection="perspective",
     )
 
@@ -262,6 +273,8 @@ class _PathHistories:
             "shadow_fraction": t.shadow_fraction,
             "height_m": t.height_m,
         }
+        if t.ground_elevation_m is not None:
+            truth["ground_elevation_m"] = t.ground_elevation_m
         if self.request.surface_reflectance:
             truth["surface_reflectance"] = tile.surface_reflectance(self.request.wavelength_nm)
         return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)

@@ -152,11 +152,19 @@ def _check_camera(camera: Camera, terrain: TerrainSurface) -> None:
             f"the camera's target ({x:g}, {y:g}, {z:g}) must be on the terrain, which {where}; "
             "use camera.on_terrain(terrain)"
         )
-    top = float(terrain.vertices_m[..., 2].max())
-    if not camera.position_m[2] > top:
+    # where the rays start: the camera, or for parallel rays the corners of its plane
+    starts = camera.position_m[None]
+    if camera.projection == "orthographic":
+        u = np.array([0.0, camera.cols, camera.cols, 0.0])
+        v = np.array([0.0, 0.0, camera.rows, camera.rows])
+        starts = camera.rays(u, v)[0]
+    beneath = terrain.height(starts[:, 0], starts[:, 1], outside_nan=True)
+    under = starts[:, 2] <= beneath  # False beyond the mesh, where there is no ground
+    if under.any():
+        worst = int(np.flatnonzero(under)[0])
         raise RenderError(
-            f"the camera, at z {camera.position_m[2]:.1f} m, is not above the highest terrain "
-            f"({top:.1f} m); raise altitude_m"
+            f"the camera, at z {starts[worst, 2]:.1f} m, is not above the ground beneath it "
+            f"({beneath[worst]:.1f} m); raise altitude_m or move the view"
         )
 
 
@@ -431,8 +439,8 @@ class Renderer:
             and an entry in :attr:`issues`. Default: every wavelength asked for.
         terrain: the ground, instead of the plane z = 0; a scene compiled with terrain brings
             its own. The camera's target must be on it
-            (:meth:`~orss.render.camera.Camera.on_terrain`), the camera above all of it and
-            the whole frame over it.
+            (:meth:`~orss.render.camera.Camera.on_terrain`), the camera above the ground
+            beneath it and the whole frame over it.
     """
 
     def __init__(

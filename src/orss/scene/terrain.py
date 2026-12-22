@@ -114,14 +114,17 @@ def first_hit(
 
     For the figures of a check (footprint, pixel size), not for rendering: the ray is followed
     in steps of a quarter cell and the crossing then halved to 1 mm, so a ridge thinner than a
-    step along the ray can be passed. ``origin_m`` must be above the highest post and
+    step along the ray can be passed. ``origin_m`` must be above the ground beneath it and
     ``direction`` a unit vector that points downwards.
     """
     top = float(surface.vertices_m[..., 2].max())
     bottom = float(surface.vertices_m[..., 2].min())
-    if not direction[2] < 0 or origin_m[2] < top:
+    if not direction[2] < 0:
         return None
-    near = (top - origin_m[2]) / direction[2]
+    beneath = surface.height(origin_m[0], origin_m[1], outside_nan=True)
+    if origin_m[2] <= beneath:
+        return None
+    near = max((top - origin_m[2]) / direction[2], 0.0)
     far = (bottom - 1.0 - origin_m[2]) / direction[2]
     rows, cols = surface.vertices_m.shape[:2]
     cell = min(
@@ -142,6 +145,8 @@ def first_hit(
         return None
     first = int(under[0])
     if first == 0:
+        if near == 0.0:
+            return None
         low = high = float(t[0])
     else:
         if not np.isfinite(height[first - 1]):

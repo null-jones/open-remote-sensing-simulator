@@ -115,12 +115,19 @@ class RunCheck:
         }
 
 
-def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunCheck:
+def check_run(
+    bundle: RunBundle,
+    base_dir: Path,
+    scene_dir: str = "",
+    *,
+    terrain: TerrainSurface | None = None,
+) -> RunCheck:
     """Summary and geometry of a loaded run. Mesh paths are read relative to
     ``base_dir / scene_dir`` for their extents; one that cannot be read is noted and its
-    objects are not checked."""
+    objects are not checked. ``terrain`` is the ground if a caller has read it already."""
     bounds, _ = read_mesh_extents(bundle.expanded_scene, base_dir, scene_dir)
-    terrain = run_terrain(bundle, base_dir / scene_dir, bounds)
+    if terrain is None:
+        terrain = run_terrain(bundle, base_dir / scene_dir, bounds)
     geometry = check_geometry(
         bundle.expanded_scene,
         sensor=bundle.sensor,
@@ -144,7 +151,8 @@ def run_terrain(
     if not isinstance(bundle.expanded_scene.ground, TerrainGround):
         return None
     camera = Camera.of(bundle.sensor, bundle.acquisition)
-    points = np.array([*(camera.footprint() or ()), camera.target_m])
+    below = camera.position_m[:2]
+    points = np.array([*(camera.footprint() or ()), camera.target_m, (below[0], below[1])])
     low, high = points.min(axis=0), points.max(axis=0)
     # hills move what a slanted ray sees: half as much again and 200 m, all round
     grow = 0.5 * float((high - low).max()) + 200.0

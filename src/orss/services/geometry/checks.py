@@ -779,12 +779,13 @@ def _camera_over(
             count=0,
         )
         return None
-    top = float(terrain.vertices_m[..., 2].max())
-    height = float(camera.position_m[2])
-    if not height > top:
+    position = camera.position_m
+    height = float(position[2])
+    beneath = float(terrain.height(position[0], position[1], outside_nan=True))
+    if height <= beneath:
         found.add(
             "camera_below_terrain",
-            f"the camera, at z {_n(height)} m, is not above the highest ground read, {_n(top)} m",
+            f"the camera, at z {_n(height)} m, is not above the ground beneath it, {_n(beneath)} m",
             [],
             [],
             "Raise the sensor's altitude, which is above the ground at the point looked at",

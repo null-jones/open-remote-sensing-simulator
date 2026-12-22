@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -451,8 +452,14 @@ def test_the_camera_must_stand_over_the_terrain():
         Renderer(scene, off, 30.0, 0.0, terrain=terrain)
     with pytest.raises(OutsideTerrainError):
         off.on_terrain(terrain)
-    under = Camera(4, 4, 0.5, altitude_m=20.0).on_terrain(terrain)
-    with pytest.raises(RenderError, match="not above the highest terrain"):
+    # far lower than the top of the slope, but above the ground beneath it: that is enough
+    Renderer(scene, Camera(4, 4, 0.05, altitude_m=20.0).on_terrain(terrain), 30.0, 0.0,
+             terrain=terrain)  # fmt: skip
+    # 5 m above the target and 65 degrees over, uphill: 10.7 m out the ground has risen 6.2 m
+    uphill = 0.0 if terrain.height(0.0, 10.0) > terrain.height(0.0, -10.0) else 180.0
+    under = nadir(4, 4, 0.05, view_zenith_deg=65.0, view_azimuth_deg=uphill)
+    under = replace(under, altitude_m=5.0).on_terrain(terrain)
+    with pytest.raises(RenderError, match="above the ground beneath it"):
         Renderer(scene, under, 30.0, 0.0, terrain=terrain)
 
 

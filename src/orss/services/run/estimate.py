@@ -82,6 +82,9 @@ class RunEstimate:
     output_bytes: int
     surfaces_s: float = 0.0
     """Seconds of the modelled time (before the range factors) that layered surfaces take."""
+    heaviest: tuple[str, int, int] | None = None
+    """``(name, copies, triangles)`` of the scene's largest set of like objects, once the
+    scene is read: what to lower if the run does not fit."""
 
     @property
     def disk_bytes(self) -> int:
@@ -183,7 +186,7 @@ def estimate_run(
     clear = bundle.atmosphere.model.type == "none"
     bases = 1 if clear else SKY_BASES
     materials = len(used_materials(bundle.expanded_scene))
-    outputs = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+    outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
 
     # Bytes per pixel of each array, as the pipeline writes them.
     layers = {
@@ -198,6 +201,9 @@ def estimate_run(
         "shadow_fraction": 4,
         "height": 4,
     }
+    if bundle.expanded_scene.ground.type == "terrain" and "height" in outputs:
+        layers["ground_elevation"] = 4
+        outputs = {*outputs, "ground_elevation"}
     scratch = (1 + bases) * nodes * 4 + 4 * bands  # transfer, and radiance always
     if "surface_reflectance" in outputs:
         scratch += nodes * 4

@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
+from orss.atmosphere.spec.models import StandardProfileAtmosphere
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
 from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
@@ -26,10 +27,11 @@ from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec import SceneSpec
-from orss.scene.terrain import refuse_terrain
-from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
+from orss.scene.spec.models import TerrainGround
+from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
+from orss.services.geometry.sun import sun_angles
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
@@ -44,8 +46,10 @@ from orss.services.run.estimate import (
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
+from orss.services.run.terrain import RunGround, load_run_ground
 from orss.services.solar import open_solar
-from orss.services.specs.crosscheck import RunBundle, load_run_bundle
+from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
+from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -97,11 +101,22 @@ class RunPlan:
     solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
+    #: the terrain under the run; None on flat ground
+    ground: RunGround | None = None
+    #: on terrain, the bundle with the heights the atmosphere is computed for
+    atmosphere_bundle: RunBundle | None = None
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
-        """Height and width of the image on the ground, metres (flat ground, centre pixels)."""
+        """Height and width of the image on the ground, metres (flat ground, centre pixels);
+        on terrain, the mean sides of what its corners see."""
         camera = self.camera
+        if camera.terrain is not None and (corners := camera.footprint()) is not None:
+            top_left, top_right, bottom_right, bottom_left = corners
+            return (
+                (math.dist(top_left, bottom_left) + math.dist(top_right, bottom_right)) / 2,
+                (math.dist(top_left, top_right) + math.dist(bottom_left, bottom_right)) / 2,
+            )
         stretch = 1.0 / math.cos(math.radians(camera.view_zenith_deg))
         return (
             camera.rows * camera.nadir_gsd_m * stretch,
@@ -273,6 +288,7 @@ def _compile(
     backend: RenderBackend,
     assets_dir: Path,
     gsd_m: float,
+    ground: RunGround | None,
 ) -> tuple[NDArray[np.float64] | None, RenderScene]:
     """The surroundings' albedo and the scene ready for the renderer."""
     run = bundle.run
@@ -281,7 +297,10 @@ def _compile(
         surroundings = resolver.surroundings(run.surroundings.reflectance, run.seed)
     prepared = resolver.prepare(scene)
     try:
-        return surroundings, backend.compile(prepared, resolver, run.seed, assets_dir, gsd_m)
+        terrain = {} if ground is None else {"terrain": ground.surface}
+        return surroundings, backend.compile(
+            prepared, resolver, run.seed, assets_dir, gsd_m, **terrain
+        )
     except RenderError as exc:
         message = str(exc)
         where = _object_path(bundle.scene, exc.pointer, message)
@@ -334,6 +353,72 @@ def _beyond_gas_table(
     ]
 
 
+def _ground(bundle: RunBundle, directory: Path, scene_dir: str, camera: Camera) -> RunGround | None:
+    """The terrain of a run; None on flat ground."""
+    if not isinstance(bundle.expanded_scene.ground, TerrainGround):
+        return None
+    sun = sun_angles(bundle.acquisition)
+    if sun is None:  # a time without a place: the atmosphere says so
+        return None
+    bounds, _ = read_mesh_extents(bundle.expanded_scene, directory, scene_dir)
+    # a sun below the horizon is refused by the atmosphere
+    sun = (min(sun[0], 89.9), sun[1])
+    return load_run_ground(
+        bundle.expanded_scene, directory / scene_dir, camera, sun, mesh_bounds=bounds
+    )
+
+
+def _over_terrain(bundle: RunBundle, ground: RunGround) -> RunBundle:
+    """``bundle`` as the atmosphere sees it over terrain: its surface is the mean ground in
+    view and the sensor's height is the camera's above that (ADR-0003, decision 2)."""
+    atmosphere, acquisition = bundle.atmosphere, bundle.acquisition
+    model = atmosphere.model
+    mean = ground.mean_elevation_m
+    if isinstance(model, StandardProfileAtmosphere) and model.surface_pressure_hpa is None:
+        if model.surface_elevation_m is None:
+            model = model.model_copy(update={"surface_elevation_m": min(max(mean, -500.0), 9000.0)})
+            atmosphere = atmosphere.model_copy(update={"model": model})
+        elif abs(model.surface_elevation_m - mean) > ELEVATION_TOLERANCE_M:
+            raise SpecValidationError(
+                [
+                    Issue(
+                        "atmosphere",
+                        "/model/surface_elevation_m",
+                        IssueCode.ELEVATION_MISMATCH,
+                        f"is {model.surface_elevation_m:.10g} m but the ground in view is "
+                        f"{mean:.0f} m on average; they should agree within "
+                        f"{ELEVATION_TOLERANCE_M:g} m, or leave it out to use the terrain's",
+                        model.surface_elevation_m,
+                    )
+                ]
+            )
+    if acquisition.sensor_altitude_m < SPACE_ALTITUDE_M:
+        acquisition = replace(acquisition, sensor_altitude_m=max(ground.sensor_height_m, 1.0))
+    return replace(bundle, atmosphere=atmosphere, acquisition=acquisition)
+
+
+def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] | None:
+    """``(name, copies, triangles)`` of the largest set of like objects: a scatter entry, a
+    group, or objects whose names differ only in a number."""
+    found: dict[str, tuple[int, int]] = {}
+    scattered = sorted(document.scatter or {}, key=len, reverse=True)
+    for item in scene.instances:
+        name = scene.labels.instances.get(item.instance_id, "")
+        written = document.objects.get(name)
+        if written is not None and written.group:
+            key = written.group
+        elif written is None and (entry := next((s for s in scattered if name.startswith(s)), "")):
+            key = entry
+        else:
+            key = re.sub(r"[-_ ]?\d+$", "", name) or name
+        copies, triangles = found.get(key, (0, 0))
+        found[key] = (copies + 1, triangles + len(scene.meshes[item.mesh].faces))
+    if not found:
+        return None
+    key = max(found, key=lambda k: found[k][1])
+    return key, *found[key]
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -364,7 +449,6 @@ def plan_run(
     base = Path(base_dir)
     run, sensor = bundle.run, bundle.sensor
     scene = bundle.expanded_scene
-    refuse_terrain(scene, "a run")
     scene_dir = run.scene.path.rpartition("/")[0]
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()
@@ -391,9 +475,15 @@ def plan_run(
             warnings.append(
                 Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
             )
+    ground = _ground(bundle, base, scene_dir, camera)
+    seen = bundle
+    if ground is not None:
+        camera = replace(camera, terrain=ground.surface)
+        seen = _over_terrain(bundle, ground)
+        warnings.extend(ground.warnings)
     atmosphere = resolve_atmosphere(
-        bundle.atmosphere,
-        acquisition=bundle.acquisition,
+        seen.atmosphere,
+        acquisition=seen.acquisition,
         solar_1au=solar_1au,
         grid=grid,
     )
@@ -403,11 +493,12 @@ def plan_run(
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
     resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
     surroundings, compiled = _compile(
-        bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
+        bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m, ground
     )
     warnings.extend(resolver.warnings)
 
-    geometry = check_run(bundle, base, scene_dir).geometry
+    terrain = None if ground is None else ground.surface
+    geometry = check_run(bundle, base, scene_dir, terrain=terrain).geometry
     packs = [pack if resolver.used else None, resolver.leaf_pack]
     shas = [p.content_sha256 for p in packs if p is not None]
     attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
@@ -415,7 +506,9 @@ def plan_run(
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
     traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size, noise_nm)
     estimate = replace(
-        estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
+        estimate,
+        memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns),
+        heaviest=_heaviest(compiled, bundle.scene),
     )
     if atmosphere.gas_table_sha256 is not None:
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
@@ -446,4 +539,6 @@ def plan_run(
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,
+        ground,
+        None if ground is None else seen,
     )

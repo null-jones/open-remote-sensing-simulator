@@ -82,6 +82,7 @@ from orss.services.run.output import (
 )
 from orss.services.run.plan import RunPlan
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
+from orss.services.run.terrain import credit_notice
 from orss.specs.issues import Issue
 
 __all__ = [
@@ -182,6 +183,7 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     budget = memory_budget_bytes()
     less = "try --preview, a smaller camera, fewer outputs or a coarser transfer_step_nm"
     if estimate.memory_bytes > budget:
+        less = _lighter_scene(estimate, budget) + less
         raise RunOutputError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
             f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB); {less}"
@@ -193,6 +195,31 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
             f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
             f"{existing} has {free / 1e9:.1f} GB free; {less}"
         )
+
+
+#: a triangle of an ordinary mesh while traced, bytes (orss.render.renderer)
+_TRIANGLE_BYTES = 550
+
+
+def _lighter_scene(estimate: RunEstimate, budget: int) -> str:
+    """What to lower in the scene, and by about how much, where its objects are what is big."""
+    if estimate.heaviest is None:
+        return ""
+    name, copies, triangles = estimate.heaviest
+    held = triangles * _TRIANGLE_BYTES
+    if held < 0.2 * estimate.memory_bytes:
+        return ""
+    fewer = math.ceil((estimate.memory_bytes - budget) / (held / copies))
+    what = (
+        f"'{name}' is the largest part of the scene ({copies} copies, "
+        f"{triangles / 1e6:.1f} million triangles, {held / 1e9:.1f} GB): "
+    )
+    if fewer < copies:
+        return (
+            what + f"lower its number (a recipe's trees or bays) by about {fewer} of {copies} "
+            f"({100 * fewer / copies:.0f} %), or "
+        )
+    return what + "removing it alone is not enough; use a model with fewer triangles too, or "
 
 
 class _Clock:
@@ -295,6 +322,7 @@ _TRUTH_LAYERS = {
     "abundance": ("abundance", np.float32, LayerKind.TRUTH, "1", None),
     "shadow_fraction": ("shadow_fraction", np.float32, LayerKind.TRUTH, "1", None),
     "height": ("height_m", np.float32, LayerKind.TRUTH, "m", None),
+    "ground_elevation": ("ground_elevation_m", np.float32, LayerKind.TRUTH, "m", None),
 }
 
 
@@ -353,7 +381,7 @@ def _simulate(
     tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
     view_angle = _interruptible(
         lambda: view_angle_error(
-            plan.bundle,
+            plan.atmosphere_bundle or plan.bundle,
             plan.solar_1au,
             render_camera(plan.camera),
             [b.center_nm for b in plan.bundle.sensor.band_table()],
@@ -453,7 +481,13 @@ def _atmosphere_stage(plan: RunPlan) -> str:
 
 
 def _outputs(plan: RunPlan) -> set[str]:
-    return {"instance_mask" if o == "instance_id" else o for o in plan.bundle.run.outputs}
+    outputs: set[str] = {
+        "instance_mask" if o == "instance_id" else o for o in plan.bundle.run.outputs
+    }
+    # on terrain the height layer is above the ground, so the ground's own goes with it
+    if plan.ground is not None and "height" in outputs:
+        outputs.add("ground_elevation")
+    return outputs
 
 
 def _write(
@@ -467,8 +501,12 @@ def _write(
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
-    write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
-    credit = attribution_text(plan.credits, plan.spectra, plan.attributions)
+    georeference = None if plan.ground is None else plan.ground.georeference(plan.camera)
+    write_zarr(Product(layers, provenance, georeference), staging, PRODUCT_NAME)
+    elevation = None
+    if plan.ground is not None and (notice := credit_notice(plan.ground.credit)) is not None:
+        elevation = (notice, plan.ground.surface.source_sha256)
+    credit = attribution_text(plan.credits, plan.spectra, plan.attributions, elevation)
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
     warnings = _warning_texts(plan, environment)
@@ -519,6 +557,10 @@ def _write(
     )
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
+    # shadows that may be missing are said where the user looks first
+    if plan.ground is not None and (shadows := plan.ground.shadow_note) is not None:
+        notes = (*notes, shadows)
+        brief = (*brief, shadows)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
         "kind": MARKER,
@@ -543,6 +585,9 @@ def _write(
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
+    if plan.ground is not None:
+        summary["terrain"] = plan.ground.record()
+        summary["georeference"] = georeference
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -954,6 +999,7 @@ def _provenance(
         "preview": plan.preview,
         "samples_per_pixel": plan.samples_per_pixel,
         "transfer_step_nm": float(plan.transfer_nm[1] - plan.transfer_nm[0]),
+        **({} if plan.ground is None else {"terrain": plan.ground.record()}),
         "camera": {
             "rows": plan.camera.rows,
             "columns": plan.camera.columns,

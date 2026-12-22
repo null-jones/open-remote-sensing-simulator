@@ -1,4 +1,4 @@
-"""A run of a terrain scene (WP-2.9b-5): checked on the terrain, refused by what cannot show it."""
+"""A run of a terrain scene (WP-2.9b-5): checked on the terrain, refused by the 3D view."""
 
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,6 @@ from orss.errors import TerrainUnsupportedError
 from orss.scene.spec.models import SceneSpec
 from orss.services.geometry import check_geometry
 from orss.services.geometry.run import check_run_file
-from orss.services.run.plan import load_run, plan_run
 from orss.services.scene3d import view_of
 
 
@@ -58,7 +57,9 @@ def test_a_camera_under_the_hills_is_a_problem(write_run: RunWriter, tmp_path: P
     folder.mkdir()
     sha = write_dem(folder)
     scene = document(sha, extent_m=[-500, -500, 500, 500])
-    check = check_run_file(write_run(scene, sensor_document(altitude_m=10.0)))
+    # from the east, nearly level: 500 m out the ground has risen 16 m and the camera 10 m
+    sensor = sensor_document(altitude_m=10.0, view_zenith_deg=88.85, view_azimuth_deg=90.0)
+    check = check_run_file(write_run(scene, sensor))
     assert "camera_below_terrain" in [p.code for p in check.geometry.problems]
 
 
@@ -73,15 +74,7 @@ def test_a_building_the_slope_buries_is_reported(write_run: RunWriter, tmp_path:
     assert "buried_by_slope" in [p.code for p in check.geometry.problems]
 
 
-def test_runs_and_the_3d_view_refuse_and_say_what_is_missing(
-    write_run: RunWriter, tmp_path: Path
-) -> None:
-    folder = tmp_path / "case"
-    folder.mkdir()
-    sha = write_dem(folder)
-    run = write_run(document(sha))
-    with pytest.raises(TerrainUnsupportedError, match=r"a run yet\. The scene document is valid"):
-        plan_run(load_run(run)[0], run.parent)
+def test_the_3d_view_refuses_and_says_what_is_missing() -> None:
     kwargs: dict[str, Any] = {"name": "s", "run": None, "revision": "r", "mesh_bounds": {}}
-    with pytest.raises(TerrainUnsupportedError, match="3D view"):
-        view_of(SceneSpec.model_validate(document(sha)), **kwargs)
+    with pytest.raises(TerrainUnsupportedError, match=r"3D view yet\. The scene document is valid"):
+        view_of(SceneSpec.model_validate(document()), **kwargs)

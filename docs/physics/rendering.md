@@ -76,8 +76,8 @@ Facets are flat: cells larger than pixels give uniform facets, not smoothed reli
 sky are the same at every height (one atmosphere, ADR-0003, decision 5).
 
 - **Camera.** `camera.on_terrain(terrain)` puts the target on the ground, so `altitude_m` is the
-  height above it. The renderer refuses a target off the ground, a camera not above the highest
-  terrain, and a frame that sees past the mesh (naming how far).
+  height above it. The renderer refuses a target off the ground, a camera not above the
+  ground beneath it, and a frame that sees past the mesh (naming how far).
 - **Beyond the mesh** there is nothing: below the horizon it is dark, above it is sky. Rays to
   the sun or sky that hit nothing and cross the mesh's outline lower than its highest point are
   counted (`Renderer.edge_shares`, in the provenance); above 1% `issues` says so. The count is
