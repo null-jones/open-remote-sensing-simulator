@@ -16,7 +16,9 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 
 Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin
 surfaces (planes and meshes) also need the leaf transmittances. Both are built from a folder
-holding the OpenSpecLib v0.3.0 Parquet files (about a minute each):
+holding the OpenSpecLib v0.3.0 Parquet files (a few seconds each; `examine_all=True` also gives
+every other spectrum of the release a reason in the pack's exclusion report, and takes about a
+minute):
 
 ```bash
 mise exec -- uv run python -c '
@@ -27,7 +29,7 @@ starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
 export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
 ```
 
-Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 5
 CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
 under a second. An entry is named by the release files' contents, the code and pack rules and the
 library versions, so a changed one of these builds anew; a damaged entry is built again.
@@ -67,6 +69,8 @@ These environment variables apply to it:
 | `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
+| `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
+| `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes in MB, a whole number, default 128 (an entry takes about five times the size of its text); 0 is off |
 | `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
 | `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 

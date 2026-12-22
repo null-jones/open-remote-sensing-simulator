@@ -585,7 +585,8 @@ class MaterialPack:
     def _without(self, keep: list[int], dropped: list[Exclusion]) -> MaterialPack:
         """The pack of rows ``keep``, with ``dropped`` added to the exclusion report."""
         meta = self.metadata
-        report = ExclusionReport.from_entries([*self.exclusions.entries, *dropped])
+        before = self.exclusions
+        report = ExclusionReport.from_entries([*before.entries, *dropped], before.not_examined)
         meta["exclusions"] = report.to_dict()
         kept = [self.records[row] for row in keep]
         if "licences_included" in meta:  # the recorded counts must agree with the kept records

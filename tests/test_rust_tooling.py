@@ -319,3 +319,16 @@ def test_the_wheel_is_installed_into_the_project_environment(
     script.wheel({"CONDA_PREFIX": "/somewhere/else"})
     (install,) = [c for c in commands if c[:3] == ["uv", "pip", "install"]]
     assert install[install.index("--python") + 1] == str(tmp_path / ".venv")
+
+
+def test_a_missing_component_says_which_command_adds_it(script: ModuleType, tmp_path: Path) -> None:
+    """WP-1.16c1: a toolchain without rustfmt names the command, rather than failing bare."""
+    bin_dir = _toolchain(tmp_path / "shared", script.pinned_version(), tmp_path / "log")
+    _program(bin_dir / "cargo", "echo \"error: 'cargo-$1' is not installed\" >&2; exit 1")
+    with pytest.raises(SystemExit, match=r"rustup component add --toolchain .* rustfmt"):
+        script.check(_environ(tmp_path, tmp_path / "shared"))
+
+
+def test_mise_stops_rustup_from_downloading_a_toolchain(repo_root: Path) -> None:
+    config = tomllib.loads((repo_root / "mise.toml").read_text(encoding="utf-8"))
+    assert config["env"]["RUSTUP_AUTO_INSTALL"] == "0"

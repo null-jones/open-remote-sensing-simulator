@@ -124,14 +124,40 @@ def build(environ: Mapping[str, str]) -> None:
     _say("orss-core is installed")
 
 
+def _missing_component(name: str, env: dict[str, str]) -> str | None:
+    """How to add the component behind ``cargo <name>``, if that is what is missing."""
+    cargo = shutil.which("cargo", path=env.get("PATH"))
+    assert cargo is not None  # noqa: S101 - the toolchain was found
+    probe = subprocess.run(  # noqa: S603
+        [cargo, name, "--version"], env=env, capture_output=True, text=True, check=False
+    )
+    if probe.returncode == 0 or "not installed" not in probe.stderr:
+        return None
+    home = f"RUSTUP_HOME={env['RUSTUP_HOME']} " if "RUSTUP_HOME" in env else ""
+    toolchain = env.get("RUSTUP_TOOLCHAIN", pinned_version())
+    component = {"fmt": "rustfmt", "clippy": "clippy"}[name]
+    return f"{home}rustup component add --toolchain {toolchain} {component}"
+
+
+def _run_component(name: str, arguments: list[str], env: dict[str, str]) -> None:
+    try:
+        _run(["cargo", name, *arguments], env)
+    except SystemExit:
+        if command := _missing_component(name, env):
+            raise SystemExit(
+                f"rust: cargo {name} is not installed; add it with: {command}"
+            ) from None
+        raise
+
+
 def check(environ: Mapping[str, str]) -> None:
     env = _toolchain_or_skip("rustfmt, clippy and cargo test SKIPPED; CI runs them", environ)
     if env is None:
         return
     manifest = ["--manifest-path", str(CRATES / "Cargo.toml")]
-    _run(["cargo", "fmt", *manifest, "--all", "--check"], env)
+    _run_component("fmt", [*manifest, "--all", "--check"], env)
     flags = ["--locked", "--workspace", "--all-targets", "--", "-D", "warnings"]
-    _run(["cargo", "clippy", *manifest, *flags], env)
+    _run_component("clippy", [*manifest, *flags], env)
     # The boundary crate is tested from Python: it links to no interpreter here.
     _run(["cargo", "test", *manifest, "--locked", "--package", "orss-kernel"], env)
 

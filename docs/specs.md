@@ -957,6 +957,27 @@ document is migrated to the current version before validation. There are no migr
 Documents for a version this ORSS does not know are rejected with `unsupported_version` rather
 than half understood.
 
+### Hashes and new fields
+
+A saved document's `content_hash` is taken over its canonical form, which leaves every field at
+its default out, so a new optional field changes no hash. By the same rule a changed default does
+not change the `content_hash` of a document that leaves the field out, although the document then
+means something else and its input hash changes. The **input hash** of a run and the
+**pattern seed** of a surface layer are taken over all fields, defaults included. A field added
+after they were fixed therefore carries a mark in its model:
+
+```python
+seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(default=None, ...)
+```
+
+It is left out of those hashes while it holds `neutral`, the value that means what a document
+without the field meant. If a later version changes the default, `neutral` stays, and the new
+default enters the hash. A new required field has no such value and is not marked (on a model
+that older documents use it needs a new `schema_version`). A field that changes nothing in the
+image (a record of a scene's source) is marked `NOT_IN_IMAGE` and is in neither hash. `tests/specs/test_hashed_fields.py`
+fails on an unmarked new field, and `tests/specs/test_pinned_hashes.py` pins the hashes of the
+examples and recipes. See `orss.specs.hashing`.
+
 ---
 
 ## JSON Schema

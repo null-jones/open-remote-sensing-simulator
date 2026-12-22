@@ -84,6 +84,7 @@ from orss.specs.base import (
     suffix_extension,
 )
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import NOT_IN_IMAGE
 
 __all__ = [
     "CLASS_PATTERN",
@@ -1223,7 +1224,7 @@ class SceneSpec(SpecModel):
     kind: Literal["scene"] = Field(description="Document kind; always 'scene'.")
     schema_version: SchemaVersion = Field(description="Version of the scene spec; 0.")
     metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
-    provenance: SceneProvenance | None = Field(
+    provenance: Annotated[SceneProvenance | None, NOT_IN_IMAGE] = Field(
         default=None, description="Where the content comes from, for credit."
     )
     origin: GeodeticOrigin | None = Field(
