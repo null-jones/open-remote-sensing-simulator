@@ -566,6 +566,7 @@ KEPT = {
     "roulette_from",
     "roulette_survival",
     "stratify_pixels",
+    "caustic_roughening",  # biased but on: what it replaces is noise a run cannot average away
     "noise_sub_nets",  # calibration of the renderer's noise estimate only
     "sky_sampling",
     "samples_per_batch",

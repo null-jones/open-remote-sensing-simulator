@@ -30,6 +30,7 @@ from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
+from orss.render.assembly import DIFFUSE_LIMIT_SR
 from orss.render.intersect import plan_storage
 from orss.render.scene import RenderScene
 from orss.render.view_geometry import slant_range_m
@@ -168,6 +169,12 @@ class RunPlan:
             camera.rows * camera.nadir_gsd_m * stretch,
             camera.columns * camera.nadir_gsd_m * stretch,
         )
+
+    @property
+    def diffuse_limit(self) -> float | None:
+        """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
+        glass or metal, so that other scenes keep the same bytes (ADR-0004)."""
+        return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
 
 
 def _input_hash(

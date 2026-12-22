@@ -214,7 +214,8 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is **usually too high, but can be too low**; it comes from the scatter of four groups of each
+fraction of that radiance. It is **usually too high, but can be too low** (in pixels that glint
+it can be up to three times too low: see below); it comes from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
 the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
 sunlight and 1.6 and 1.5 in partial shadow
@@ -231,6 +232,16 @@ number is conservative, since it is worked out from an estimate that is high.
 
 The image is the same with or without the estimate; `noise_estimate: false` in the run document
 only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
+
+**Glass and metal.** For a scene with either, `summary.json` has a `glint` record: `pixels` that
+glint (brighter than a white matt surface facing the sun) `of_pixels`; `saturated_pixels`, those
+of them that also saturated the detector; `caustic_alpha`, the roughness that glass and metal are
+traced with after a diffuse bounce (null if that is off); and `adjacency` (null when the run
+document gives the surroundings), the share of the image's mean that was left out of the
+surroundings' light because it was glint, at the wavelength where it is largest, with
+`beyond_sum_pixels` for glints too bright to be summed. The quicklook's stretch leaves the
+glinting pixels out. In those pixels the noise estimate can be up to three times too low, and a
+glint that every sample missed does not show in it at all.
 
 ## As a job
 
