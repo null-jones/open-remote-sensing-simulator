@@ -33,7 +33,7 @@ The scale error grows with the easting distance from the central meridian and co
 
 **Decision.** Keep DEM heights as given (orthometric) and record the datum; do not convert to ellipsoidal and ship no geoid model. The atmosphere wants height above sea level, which these are. Geoid and ellipsoid differ by up to about 100 m; this matters only when combining with ellipsoidal heights (GNSS tracks, SAR products), which is refused until a geoid grid is supported. With terrain, `origin.height_m` (ellipsoidal, `scene/spec/models.py:159`) must be absent; the reference level comes from the DEM. NAD83 and ETRS89 are treated as WGS 84 (offsets of about 1 to 2 m), and the run says so.
 
-**Sensor altitude.** `platform.altitude_m` is the height **above the ground at the camera's target point**. The target moves to (x, y, T(x, y)), so nominal GSD holds there and flat scenes are unchanged. The run reports the range of height above ground and of GSD over the footprint (a 500 m sensor over 50 m of relief varies by 10%), and refuses a camera below the highest terrain plus a margin.
+**Sensor altitude.** `platform.altitude_m` is the height **above the ground at the camera's target point**. The target moves to (x, y, T(x, y)), so nominal GSD holds there and flat scenes are unchanged. The run reports the range of height above ground and of GSD over the footprint (a 500 m sensor over 50 m of relief varies by 10%), and refuses a camera that is not above the highest terrain. (Amended in WP-2.9b-4: no margin is added. Nothing in the mesh rises above its highest post, so being above it is all the renderer needs; any margin would be an arbitrary number that refuses valid low flights. A frame that would see under the ground or past the mesh is refused separately.)
 
 **Atmosphere.** Its surface is the **mean ground elevation over the image footprint**, and its sensor height is the camera's height above that mean. An explicit `surface_elevation_m` still wins, with the existing 200 m check.
 
@@ -44,12 +44,12 @@ The scale error grows with the easting distance from the central meridian and co
 **Geometry: a triangle mesh whose vertices are the DEM posts themselves**, transformed to the local frame (no resampling), two triangles per cell, fixed diagonal. Embree and Mitsuba trace it like any mesh. `TerrainSurface.height(x, y)` and `.normal(x, y)` use the same triangles, so what is placed on the ground meets the rendered ground exactly. Rejected: a height-field ray marcher (less memory, but a second intersector to prove); resampling to a regular local grid (smooths UTM and geographic data).
 
 - **Registration.** Read `GTRasterTypeGeoKey`: PixelIsPoint puts the sample at the tie point, PixelIsArea (the default) at the cell centre. A half-cell error is 15 m at 30 m; test both.
-- **Missing cells** (the nodata tag, or NaN) are never zero. Refused inside the needed area, unless the scene sets `fill_holes_m` (linear fill of holes up to that width, recorded).
+- **Missing cells** (the nodata tag, or NaN) are never zero. Refused inside the needed area, unless the scene sets `fill_holes_m` (holes up to that width are filled from the surrounding posts by solving Laplace's equation, which is linear interpolation across a one-post gap and exact for a plane; recorded).
 - **Units.** Metres only; another vertical unit in the GeoKeys is refused, and `elevation_unit` must be stated when the file names none.
 - **File.** A local path plus SHA-256, checked before use. A cloud-optimised GeoTIFF is read locally; no HTTP range reads.
 - **Crop** to the footprint and objects, plus a margin of min(relief / tan(sun elevation), 5 km) for shadows. Warn if terrain beyond the margin could still shade the image.
-- **Thin** by block means of k × k posts when over `max_triangles` (default 4 million: about 0.8 GB at the renderer's 200 bytes per triangle, `render/renderer.py:126`, and about 1,400 posts square). Refuse a crop over 1 GiB decoded. Both are reported.
-- **Beyond the mesh**, a skirt extends the edge heights outwards to ten times the scene size, so nothing below the horizon sees sky through a gap. It is reported.
+- **Thin** when over `max_triangles` (default 4 million: about 0.8 GB at the renderer's 200 bytes per triangle, `estimate_render`; measured in WP-2.9b-4 at 0.63 GB with the surface, and about 1,400 posts square): keep every k-th post and the last row and column at their true positions, each with the mean height of a window around it, shrunk symmetrically at the edges so planes and the outline stay. A `max_error_m`, if given, lets k grow while the error measured at every original post stays within it, and refuses a k that the triangle limit needs but that breaks it. Refuse a crop over 1 GiB decoded or 25 million posts. All reported. (Amended in WP-2.9b-3: block means would have put vertices at block centres, losing half a block on every side.)
+- **Beyond the mesh** there is nothing. A frame that reaches past it is refused with the distance. A ray to the sun or sky that leaves at the sides below the highest terrain is counted, and a note says so above 1%. (Amended in WP-2.9b-3 and 2.9b-4: the planned skirt, the edge heights carried outwards, cast false shadows, on up to 16% of points at 3 to 5 degrees of sun, and as ground it would have shaded and reflected light with heights and a material that nobody measured. It is not needed to hide the sky, which is already dark below the horizon. It has been removed.)
 - **Pixels smaller than cells.** Facets stay flat: no smoothing, no invented relief. Above 4 pixels a cell the run says, for example: "elevation cells are 30 m, pixels 0.3 m (100 per cell): slopes and shadows are uniform over each facet; kerbs, ditches and banks narrower than 60 m are not in the ground". Rejected: bicubic upsampling, which overshoots, multiplies triangles and looks like detail that was not measured.
 
 ## 4. What assumes z = 0 today
@@ -135,7 +135,7 @@ Renders use independent seeds (`SeedSequence`) and assert |z| < 5 **and** the st
 
 | Test | Oracle | Tolerance and why |
 |---|---|---|
-| Tilted plane DEM, slopes 10° and 35°, several sun and slope azimuths | K_dir = ρ·max(0, cos i)/π, cos i = cos θ cos θs + sin θ sin θs cos Δφ; first bounce, isotropic sky: K_sky = ρ(1 + cos θ)/2 | 0.1% sun (exact on a plane; float32), 0.5% sky (Monte Carlo); one bounce so the skirt returns no light |
+| Tilted plane DEM, slopes 10° and 35°, several sun and slope azimuths | K_dir = ρ·max(0, cos i)/π, cos i = cos θ cos θs + sin θ sin θs cos Δφ; first bounce, isotropic sky: K_sky = ρ(1 + cos θ)/2 | 0.1% sun (exact on a plane; float32), 0.5% sky (Monte Carlo); one bounce, so the plane does not light itself |
 | Triangular ridge of height H on flat ground | with δ the angle between the sun's azimuth and the ridge normal, the lee side is shaded only if the flank's slope α has tan α > cot θs / cos δ (steeper than the sun's elevation projected onto the plane across the ridge); the shadow then ends H·tan θs·cos δ from the point under the crest, measured across the ridge (H·tan θs along the sun's azimuth). Test δ = 0° and 50°, and one case with no shadow | each edge within one pixel: pixel coverage |
 | Long straight valley, flat floor of width w, walls rising at β to height H | floor centre sky share = cos e, e = atan(H/(w/2 + H/tan β)); length ≫ H (2-D view factor) | 0.5% absolute; first bounce |
 | Slopes of an analytic Gaussian hill sampled to a DEM | analytic gradient, and Horn's 3 × 3 differences computed in the test | error within cell × largest curvature, and falls at least as fast as the cell when halved |
@@ -150,7 +150,7 @@ Split by interface, so that readers and geodesy can be built beside the renderer
 |---|---|---|---|
 | 2.9b-1 Geodesy | `orss.geo`: transverse Mercator and UTM; projection test | — | A |
 | 2.9b-2 Elevation reader | file to `ElevationGrid`: registration, nodata, units, datum, hash, limits; hostile files refused | — | B |
-| 2.9b-3 Terrain surface | mesh, height and normal, crop, thin, fill, skirt; slope test | b-1, b-2 | A |
+| 2.9b-3 Terrain surface | mesh, height and normal, crop, thin, fill; slope test | b-1, b-2 | A |
 | 2.9b-4 Renderer on terrain | tracer, camera, height layers; plate, ridge, valley, flat tests | b-3, 1.10a | A |
 | 2.9b-5 Scene and placement | `TerrainGround`, `seat`, drape, scatter, checks against T | b-3, 1.13c | A |
 | 2.9b-6 Run | atmosphere and sensor heights, notes, provenance; measured gas-band error against relief | b-4, b-5 | A |

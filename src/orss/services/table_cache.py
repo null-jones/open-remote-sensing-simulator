@@ -17,20 +17,33 @@ import hashlib
 import os
 import re
 import sys
+import warnings
+from collections.abc import Iterable
 from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from orss.atmosphere.cache import TableCache, backend_class_name, cache_key
 from orss.atmosphere.model import AtmosphereState, AtmosphereTables, Backend, SunViewGeometry
+from orss.atmosphere.views import VIEW_LATTICE_VERSION, ViewNode, view_nodes
 from orss.core import SpectralGrid
-from orss.errors import CacheDirectoryError
+from orss.errors import (
+    CacheDirectoryError,
+    CacheEntryPathError,
+    CacheStoreError,
+    CacheStoreWarning,
+)
+
+if TYPE_CHECKING:
+    from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend
 
 __all__ = [
     "TABLE_CACHE_SIZE_VARIABLE",
     "TABLE_CACHE_VARIABLE",
     "cache_problem",
     "cached_compute",
+    "cached_views",
     "has_entry",
     "table_cache_root",
 ]
@@ -156,3 +169,56 @@ def cached_compute(
         os.utime(cache.directory / f"{key}.npz")  # used now: trimmed last
     _trim(root, _limit_bytes())
     return tables
+
+
+def cached_views(
+    backend: DiscreteOrdinatesBackend,
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    grid: SpectralGrid,
+    nodes: Iterable[ViewNode],
+) -> dict[ViewNode, AtmosphereTables]:
+    """``backend.compute_views(...)`` through the cache, one entry per node: stored nodes are
+    read, the others computed together. A node's tables do not depend on which were asked for
+    with it, so neither does what is stored."""
+    wanted = view_nodes(nodes)
+    root = table_cache_root()
+    cache = None
+    if root is not None:
+        with contextlib.suppress(CacheDirectoryError):
+            cache = TableCache(root / _fingerprint())
+    if root is None or cache is None:
+        return backend.compute_views(state, geometry, grid, wanted)
+
+    def entry(node: ViewNode) -> tuple[int, int, int]:
+        return (VIEW_LATTICE_VERSION, node.zenith_index, node.azimuth_index)
+
+    found = {
+        node: cache.get(backend, state, node.geometry(geometry), grid, entry(node))
+        for node in wanted
+    }
+    missing = [node for node, tables in found.items() if tables is None]
+    if missing:
+        for node, tables in backend.compute_views(state, geometry, grid, missing).items():
+            found[node] = tables
+            try:
+                cache.put(tables, backend, entry(node))
+            except (CacheStoreError, CacheEntryPathError) as exc:
+                warnings.warn(
+                    CacheStoreWarning(f"computed tables returned but not cached: {exc}"),
+                    stacklevel=2,
+                )
+    for node in wanted:
+        key = cache_key(
+            backend.name,
+            backend.version,
+            backend_class_name(backend),
+            state,
+            node.geometry(geometry),
+            grid,
+            entry(node),
+        )
+        with contextlib.suppress(OSError):
+            os.utime(cache.directory / f"{key}.npz")  # used now: trimmed last
+    _trim(root, _limit_bytes())
+    return {node: tables for node, tables in found.items() if tables is not None}

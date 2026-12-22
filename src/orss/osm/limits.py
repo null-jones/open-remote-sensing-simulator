@@ -90,10 +90,14 @@ MAX_RING_EDGES = 100_000
 """Most edges of one area (a way, or all the ways of a multipolygon)."""
 
 MAX_SEGMENT_TESTS = 100_000_000
-"""Most pairs of segments tested for crossing (and ring corners for nesting) over one extract,
-some seconds of work: real outlines need far fewer, and crafted ones could otherwise take
-hours."""
+"""Work allowed for the areas of one extract, in units of one test of two segments: crossing
+tests, and ring corners and boxes compared for nesting. Real outlines need far less, and crafted
+ones could otherwise take hours."""
 
-MAX_FEATURE_POSITIONS = 8_000_000
-"""Most positions of all features together. A relation can list one long way many times, so
-this is not bounded by the size of the file."""
+MAX_AREA_EDGES = 1_000_000
+"""Most edges of all the areas of one extract together (a way listed by many relations counts
+each time). Joining them takes about a minute at most."""
+
+MAX_FEATURE_POSITIONS = 2_000_000
+"""Most positions of all features together, about 1 GB of memory. A relation can list one long
+way many times, so this is not bounded by the size of the file."""
