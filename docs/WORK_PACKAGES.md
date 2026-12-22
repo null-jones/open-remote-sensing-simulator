@@ -20,6 +20,19 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+### Rust rendering core (WP-1.16)
+
+Owner's decision, 2026-12-22: the rendering core may move to Rust, because very complex scenes are to be built once the project is complete. Python keeps the documents, services, atmosphere and instrument. Today's Python tracer stays in the tree as the independent reference until the Rust core has passed the same validation, and the physics (ADR-0001, 0002, 0004, 0005) does not change.
+
+| Package | Acceptance | Needs | Review |
+|---|---|---|---|
+| WP-1.16a Study and ADR-0006 | Where the time and memory of real scenes go, measured; target scenes with numbers (triangles, instances, layers, pixels, time, memory); choices for ray hits, Python binding, packaging, GPU path and licences, each with a reason; determinism across threads and platforms defined; order of the steps with a stop rule | none | A |
+| WP-1.16b Skeleton | A Rust crate built by `mise run setup`, tests and lints in `mise run check`, wheels for macOS arm64 and Linux x86-64 in CI, `orss` still works where the core is missing, with a clear message | a, toolchain approved | B |
+| WP-1.16c Ray hits and instances | Same hits as Embree through `embreex` within stated tolerances on hostile and real meshes; meets the study's target for scene size | b | B |
+| WP-1.16d Path histories | Same expectation as the Python tracer (paired tests, closed forms, L1 validation); same bytes for any number of threads | c | A |
+| WP-1.16e Layered ground, detail maps, gloss | As d for every material; the study's speed target met on the worn car park | d | A |
+| WP-1.16f Switch | Rust is the default; all validation reports repeated; Python tracer kept as the reference for tests | e | A |
+
 ## Current sequence (from 2026-12-21)
 
 A critical review of the whole project ([docs/reviews/2026-12-21-critical-review.md](reviews/2026-12-21-critical-review.md)) found the architecture sound but the order wrong: the riskiest part, rendering, waited behind parts it does not depend on. This table replaces the order below it. Tiers are defined in [ORCHESTRATION.md](ORCHESTRATION.md).
