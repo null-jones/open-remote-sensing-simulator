@@ -48,7 +48,12 @@ export function Simulate(props: { slug: string; run: string; stamp: string; bloc
   return (
     <div className="setup-next">
       {problem && <MaterialsNotice problem={problem} />}
-      {report.error && <Failure title="This run cannot be simulated." error={report.error} />}
+      {/* The picture says why, in full; this says that it is the reason here too. */}
+      {report.error && (
+        <p className="setup-why" role="note">
+          The documents have errors.
+        </p>
+      )}
       {start.error && <Failure title="Not started." error={start.error} />}
       <Button
         kind="main"
