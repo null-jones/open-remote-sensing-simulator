@@ -336,3 +336,4 @@ Every package in this phase is verified by using the running app or, for the MCP
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
 | 7 | Thermal infrared | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
+| 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
