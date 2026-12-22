@@ -249,6 +249,27 @@ of an asset library choose from: one per object, seeded. Needle spectra are per 
 published; they are applied to the models' needle-shaped triangles without conversion."""
 
 
+_USGS = "usgs_splib07:splib07a_"
+HOME_PAINTS: dict[str, tuple[tuple[str, float], ...]] = {
+    # (spectrum of the starter pack, share): light and neutral, dark green now and then
+    "roof": (
+        (f"{_USGS}Fiberglass_GDS335_Wh_Roofing_ASDFRa_AREF", 0.25),
+        (f"{_USGS}Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF", 0.3),
+        ("slum:V002_sw", 0.2),  # light grey PVC
+        ("slum:Z005_sw", 0.2),  # slate grey painted metal
+        ("slum:Z003_sw", 0.05),  # dark green painted metal
+    ),
+    "wall": (
+        (f"{_USGS}Plastic_PVC_GDS338_White_ASDFRa_AREF", 0.4),
+        (f"{_USGS}Plastic_HDPE_GDS384_Wht_Opaq_ASDFRa_AREF", 0.2),
+        (f"{_USGS}Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF", 0.2),
+        ("slum:V002_sw", 0.15),
+        ("slum:Z003_sw", 0.05),
+    ),
+}
+"""What the roof and walls of a mobile home can be."""
+
+
 class Materials:
     """The materials table of a document, filled as roles are used."""
 
@@ -267,7 +288,7 @@ class Materials:
                 f"{', '.join(sorted(_ILLUSTRATIVE))}",
             )
         self._measured = params.spectra == "measured"
-        self._foliage = params.spectra != "illustrative"
+        self._drawn = params.spectra == "illustrative"
         self._roles = {
             "measured": MEASURED,
             "natural": {k: v for k, v in MEASURED.items() if k in NATURAL},
@@ -303,10 +324,23 @@ class Materials:
     def foliage(self, role: str) -> str:
         """The material of the leaves or needles of a modelled plant: :data:`FOLIAGE`, unless
         the parameters ask for hand-drawn spectra or name a class for the role."""
-        if role in self._classes or not self._foliage:
+        if role in self._classes or self._drawn:
             return self(role)
         name = f"plant_{role}"
         self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": list(FOLIAGE[role])}}
+        return name
+
+    def home_paint(self, part: str, draw: float) -> str | None:
+        """The material of one mobile home's ``part`` (``roof`` or ``wall``), ``draw`` in
+        [0, 1) choosing among :data:`HOME_PAINTS`; None with hand-drawn spectra."""
+        if self._drawn:
+            return None
+        paints = HOME_PAINTS[part]
+        upto = np.cumsum([share for _, share in paints])
+        number = min(int(np.searchsorted(upto, draw, side="right")), len(paints) - 1)
+        spectrum = paints[number][0]
+        name = f"home_{part}_{number}"
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum]}}
         return name
 
     def __call__(self, role: str) -> str:

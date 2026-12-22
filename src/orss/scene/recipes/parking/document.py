@@ -745,9 +745,23 @@ _HOUSES = (
 """The library's dwellings (its other buildings are halls and towers, or need their maps)."""
 
 
-def _house_slots(entry: Document, asset: Asset, use: Materials, roof: str) -> None:
-    """The materials of a house: its roof drawn per house, its walls by their class."""
+def _house_slots(
+    entry: Document, asset: Asset, use: Materials, roof: str, paint: tuple[float, float]
+) -> None:
+    """The materials of a house: its roof drawn per house, its walls by their class. A mobile
+    home draws its roof and wall paint (``paint``, two numbers in [0, 1))."""
+    if asset.id == "mobile_home_gable":
+        parts = {"roof": ("roof", paint[0]), "siding": ("wall", paint[1]),
+                 "facade": ("wall", paint[1])}  # fmt: skip
+        painted = {
+            name: use.home_paint(part, draw)
+            for name, (part, draw) in parts.items()
+            if name in entry["slots"]
+        }
+        entry["slots"].update({k: v for k, v in painted.items() if v is not None})
     for slot in asset.slots:
+        if asset.id == "mobile_home_gable" and entry["slots"][slot.name].startswith("home_"):
+            continue
         kind = slot.material_class
         if kind.startswith("roof."):
             role = "roof_metal" if "metal" in kind else roof
@@ -770,6 +784,7 @@ def _houses(
     if not models:
         return []
     rng = stream(params.seed, "houses")
+    paints = stream(params.seed, "home_paints")
     out = []
     for plot in site.buildings:
         a, b, _, d = _road_first(site, plot)
@@ -791,7 +806,7 @@ def _houses(
         entry = mesh_object(
             model, params.pixel_m, use, (x, y, 0.0), heading, "building", scale=grown
         )
-        _house_slots(entry, model, use, roof)
+        _house_slots(entry, model, use, roof, (float(paints.random()), float(paints.random())))
         out.append(("house", entry))
     return out
 

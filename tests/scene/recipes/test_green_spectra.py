@@ -8,6 +8,7 @@ from orss.scene.recipes import CarParkParams
 from orss.scene.recipes._common import (
     FOLIAGE,
     GREEN_ROLES,
+    HOME_PAINTS,
     WAVELENGTHS_NM,
     Materials,
     RecipeParams,
@@ -76,3 +77,15 @@ def test_wp113m_a_plant_takes_one_of_several_measured_spectra_unless_told_otherw
     assert drawn.foliage("needles") == "illustrative_needles"
     named = Materials(CarParkParams(classes={"leaves": "vegetation.leaf_grass"}))
     assert named.foliage("leaves") == "leaves"
+
+
+def test_wp113m_mobile_homes_are_light_or_neutral_and_seldom_green() -> None:
+    packed = load_starter_definition().ids()
+    for part, paints in HOME_PAINTS.items():
+        assert all(spectrum in packed for spectrum, _ in paints), part
+        assert sum(share for _, share in paints) == pytest.approx(1.0)
+        assert dict(paints)["slum:Z003_sw"] <= 0.05
+    use = Materials(CarParkParams())
+    assert use.home_paint("roof", 0.0) == "home_roof_0"
+    assert use.home_paint("roof", 0.999) == f"home_roof_{len(HOME_PAINTS['roof']) - 1}"
+    assert Materials(CarParkParams(spectra="illustrative")).home_paint("wall", 0.5) is None
