@@ -285,9 +285,15 @@ def _measure_quantiles(ratios: tuple[float, ...], amplitudes: tuple[float, ...])
     y = (uniform_from_hash(h, 2) - 0.5) * span
     values = np.empty(_CALIBRATION_POINTS)
     amps = np.array(amplitudes)
-    for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
-        sel = slice(start, start + CHUNK_POINTS)
-        values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
+    core = _core_for(ratios)
+    if core is not None:  # the same values to the bit, several times faster
+        octaves = _octaves(_CALIBRATION_SEED, ratios, amps)
+        with rust_core.translated_errors(core):
+            core.fractal(np.stack([x, y], axis=1), _GRAD_X, _GRAD_Y, octaves, values)
+    else:
+        for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
+            sel = slice(start, start + CHUNK_POINTS)
+            values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
     return np.asarray(np.quantile(values, np.linspace(0.0, 1.0, _QUANTILES)), dtype=np.float64)
 
 
