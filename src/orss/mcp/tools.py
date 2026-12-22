@@ -14,7 +14,7 @@ import anyio
 import mcp_types as types
 from pydantic import BaseModel, ConfigDict, Field
 
-from orss.errors import SpecLoadError, SpecValidationError
+from orss.errors import AssetLibraryError, SpecLoadError, SpecValidationError
 from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
 from orss.services.catalog import PresetKind, get_preset, get_schema
@@ -37,7 +37,12 @@ from orss.services.projects import (
     snapshot_run,
     take_in_edits,
 )
-from orss.services.recipes import asset_library, recipe_document, save_recipe
+from orss.services.recipes import (
+    asset_library,
+    library_directories,
+    recipe_document,
+    save_recipe,
+)
 from orss.services.run.picture import job_picture
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
@@ -135,7 +140,8 @@ class NewScene(_Args):
     parameters: dict[str, Any] = Field(
         default_factory=dict,
         description="All optional. Both: condition (0 new to 1 neglected), seed, spectra. "
-        "car_park: bays, rows, occupancy, standard (uk or us) and single effects such as "
+        "pixel_m (ground pixel the scene is meant for, default 0.1; it picks the detail of real "
+        "models). car_park: bays, rows, occupancy, standard (uk or us) and single effects such as "
         "paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, depth_m, trees, dry_grass, "
         "bare_soil, desire_width_m. A wrong name is answered with the list.",
     )
@@ -777,10 +783,18 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
     return results.result(_saved(root, saved))
 
 
+def _without_paths(exc: AssetLibraryError) -> AssetLibraryError:
+    """The same error without where the server keeps its asset library."""
+    text = str(exc)
+    for directory in library_directories():
+        for form in (str(Path(directory).resolve()), directory):
+            text = text.replace(form, "<asset library>")
+    return AssetLibraryError(text)
+
+
 def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
-    library = asset_library()  # from the server's environment, never from the client
     if args.project is None:
-        library = None  # no file can be copied beside a document that is only returned
+        # no file can be copied beside a document that is only returned, so no library
         built = recipe_document(args.recipe, args.parameters)
         page = built.text[args.offset : args.offset + args.max_chars]
         end = args.offset + len(page)
@@ -793,19 +807,23 @@ def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
             results.Stored("the generated scene", page),
         )
     root = context.workspace.path(args.project)
-    saved = save_recipe(
-        root,
-        args.name,
-        args.recipe,
-        args.parameters,
-        base_revision=args.base_revision,
-        author=context.author,
-        message=args.message,
-        dry_run=args.dry_run,
-        library=library,
-    )
-    is_new = args.dry_run and not _exists(root, "scene", args.name)
-    text = recipe_document(args.recipe, args.parameters, library).text if args.dry_run else None
+    try:
+        library = asset_library()  # from the server's environment, never from the client
+        saved = save_recipe(
+            root,
+            args.name,
+            args.recipe,
+            args.parameters,
+            base_revision=args.base_revision,
+            author=context.author,
+            message=args.message,
+            dry_run=args.dry_run,
+            library=library,
+        )
+        is_new = args.dry_run and not _exists(root, "scene", args.name)
+        text = recipe_document(args.recipe, args.parameters, library).text if args.dry_run else None
+    except AssetLibraryError as exc:
+        raise _without_paths(exc) from None
     return results.result(_saved(root, saved, text, is_new))
 
 

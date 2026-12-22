@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from orss.io import SpectrumSource
+from orss.scene.recipes.assets import load_manifest
 from orss.scene.spec.models import Mesh, SceneSpec
 from orss.services.specs.files import FileProblem, read_relative_file
 
@@ -56,7 +57,7 @@ class AssetCredit:
 
 def _clean(value: object, limit: int = MAX_FIELD) -> str:
     """One printable line."""
-    text = "" if value is None else str(value)
+    text = str(value) if isinstance(value, str | int | float) else ""
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
@@ -73,7 +74,7 @@ def _manifest(data: bytes | None) -> tuple[str, Mapping[str, Any]]:
     if data is None:
         return "", {}
     try:
-        loaded = yaml.safe_load(data)
+        loaded = load_manifest(data)
     except (yaml.YAMLError, ValueError, RecursionError):
         return "", {}
     if not isinstance(loaded, Mapping):

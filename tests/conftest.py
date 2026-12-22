@@ -36,6 +36,12 @@ def clean_subprocess_env() -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
+def _no_asset_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's asset library must not change what the recipes write in tests."""
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _restore_default_registry() -> Iterator[None]:
     """``orss serve`` and ``orss mcp`` register operations for the whole process; a test that
     runs them must not change what later tests see."""

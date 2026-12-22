@@ -31,7 +31,8 @@ OVERHANG_M = 0.7 + 0.2  # and what a few degrees add to a footprint's length
 def library(tmp_path_factory: pytest.TempPathFactory) -> AssetLibrary:
     root = tmp_path_factory.mktemp("awkward")
     for asset_id, (length, width) in SIZES.items():
-        add_asset(root, "vehicles", asset_id, (length, width, 1.5), None, [])
+        add_asset(root, "vehicles", asset_id, (length, width, 1.5), None,
+                  [{"name": "body", "material_class": "metal"}])  # fmt: skip
     return AssetLibrary.open([root])
 
 
@@ -69,7 +70,7 @@ def test_footprints_of_real_models_never_overlap(library: AssetLibrary, standard
         for entry in document["objects"].values():
             if entry["semantic_class"] != "vehicle":
                 continue
-            asset_id = entry["geometry"]["path"].split("/")[2]
+            asset_id = entry["geometry"]["path"].split("/")[2].partition(".")[0]
             seen.add(asset_id)
             length, width = SIZES[asset_id]
             x, y, _ = entry["transform"]["translation_m"]

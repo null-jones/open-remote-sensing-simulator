@@ -19,6 +19,10 @@ def library(tmp_path: Path) -> AssetLibrary:
     return AssetLibrary.open([make_library(tmp_path / "lib")])
 
 
+def asset_of(entry: dict[str, Any]) -> str:
+    return str(entry["geometry"]["path"].split("/")[2].partition(".")[0])
+
+
 def meshes(document: dict[str, Any], label: str) -> list[dict[str, Any]]:
     return [
         o
@@ -32,7 +36,7 @@ def test_assets_replace_primitives_and_bind_slots_by_class(library: AssetLibrary
     spec_of(document)
     cars = meshes(document, "vehicle")
     assert len(cars) == 28
-    ids = {c["geometry"]["path"].split("/")[2] for c in cars}
+    ids = {asset_of(c) for c in cars}
     assert ids <= set(VEHICLES) - {"pickup_dual_rear_wheel"}  # it does not fit a UK bay
     assert len(ids) >= 3
     paints = {c["slots"]["body"] for c in cars}
@@ -46,7 +50,7 @@ def test_assets_replace_primitives_and_bind_slots_by_class(library: AssetLibrary
     assert not [o for o in document["objects"].values() if o["geometry"]["type"] == "sphere"]
     references = document["metadata"]["references"]
     assert all("A. Maker, CC-BY-4.0" in line for line in references)
-    assert len(references) == len({o["geometry"]["path"].split("/")[2]
+    assert len(references) == len({asset_of(o)
                                    for o in document["objects"].values()
                                    if o["geometry"]["type"] == "mesh"})  # fmt: skip
 
@@ -75,14 +79,14 @@ def test_an_asset_used_a_little_below_its_pixel_is_recorded(library: AssetLibrar
 
 def test_no_model_is_much_more_than_a_fifth(library: AssetLibrary) -> None:
     document = car_park(library, bays=300, occupancy=1.0, seed=5, standard="us")
-    ids = [c["geometry"]["path"].split("/")[2] for c in meshes(document, "vehicle")]
+    ids = [asset_of(c) for c in meshes(document, "vehicle")]
     # five models fit, so each is expected at most 0.2; 4 standard errors above, n = 300
     assert max(ids.count(i) for i in set(ids)) / len(ids) < 0.2 + 4 * (0.2 * 0.8 / 300) ** 0.5
 
 
 def test_north_american_bays_take_the_longer_vehicles(library: AssetLibrary) -> None:
     document = car_park(library, bays=100, standard="us", seed=1)
-    ids = {c["geometry"]["path"].split("/")[2] for c in meshes(document, "vehicle")}
+    ids = {asset_of(c) for c in meshes(document, "vehicle")}
     assert "pickup_dual_rear_wheel" in ids
 
 
@@ -138,7 +142,7 @@ def test_library_errors(tmp_path: Path) -> None:
     with pytest.raises(AssetLibraryError, match="no asset"):
         AssetLibrary.open([tmp_path])
     root = tmp_path / "lib"
-    add_asset(root, "vehicles", "one", (4, 1.8, 1.5), None, [])
+    add_asset(root, "vehicles", "one", (4, 1.8, 1.5), None, [{"name": "a", "material_class": "x"}])
     geometry = root / "vehicles" / "one" / "third_party"
     for level in ("l0", "l1"):  # links out of the library are not followed
         (tmp_path / level).write_bytes(b"x")

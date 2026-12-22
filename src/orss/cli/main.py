@@ -595,18 +595,22 @@ def _new_scene(
             if library is not None:
                 typer.echo("note: mesh files are copied only with --out or --project", err=True)
             return
+        taken = f"error: {out} exists; choose another --out"
         if out.exists():
-            raise FileExistsError(out)
+            typer.echo(taken, err=True)
+            raise typer.Exit(code=1)
+        out.parent.mkdir(parents=True, exist_ok=True)
         if library is not None:
             install_assets(built.document, library, out.parent)
-        with out.open("x", encoding="utf-8") as stream:
-            stream.write(built.text)
+        try:
+            with out.open("x", encoding="utf-8") as stream:
+                stream.write(built.text)
+        except FileExistsError:  # made since it was looked for
+            typer.echo(taken, err=True)
+            raise typer.Exit(code=1) from None
         typer.echo(f"wrote {out}", err=True)
     except InvalidRecipeParameterError as exc:
         typer.echo(f"error: {exc}", err=True)
-        raise typer.Exit(code=1) from None
-    except FileExistsError:
-        typer.echo(f"error: {out} exists; choose another --out", err=True)
         raise typer.Exit(code=1) from None
     except (OrssError, OSError) as exc:
         typer.echo(f"error: {exc or type(exc).__name__}", err=True)

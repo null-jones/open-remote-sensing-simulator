@@ -36,6 +36,7 @@ def add_asset(
             "sha256": hashlib.sha256(data).hexdigest(),
         }
     manifest = {
+        "schema_version": 1,
         "id": asset_id,
         "category": category,
         "dimensions_m": dict(zip(("length_m", "width_m", "height_m"), size, strict=True)),
@@ -58,8 +59,11 @@ def make_library(root: Path) -> Path:
             "allowed_variants": ["paint.automotive.*"]}  # fmt: skip
     glass = {"name": "windscreen", "material_class": "glass.windscreen"}
     trim = {"name": "trim", "material_class": "paint.automotive.black"}
+    side = {"name": "windows", "material_class": "glass.window"}
     for asset_id, (length, width, height, finest) in VEHICLES.items():
-        add_asset(root, "vehicles", asset_id, (length, width, height), finest, [body, glass, trim])
+        add_asset(
+            root, "vehicles", asset_id, (length, width, height), finest, [body, glass, side, trim]
+        )
     leaves = [{"name": "leaves", "material_class": "vegetation.leaf_broadleaf"},
               {"name": "bark", "material_class": "vegetation.bark"}]  # fmt: skip
     for asset_id, size in PLANTS.items():

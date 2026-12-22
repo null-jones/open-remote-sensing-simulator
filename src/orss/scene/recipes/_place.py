@@ -66,21 +66,31 @@ def mesh_object(
     }
 
 
-def matching(library: AssetLibrary | None, pixel_m: float, *words: str) -> list[Asset]:
-    """The assets whose id contains one of ``words`` and whose shape suits the pixel."""
+def _named(asset_id: str, name: str) -> bool:
+    """Whether the words of ``name`` are whole words of the id, in a row: ``tree`` is in
+    ``broadleaf_tree_small`` and not in ``street_lamp``."""
+    return f"_{name}_" in f"_{asset_id}_"
+
+
+def matching(
+    library: AssetLibrary | None, pixel_m: float, category: str, *names: str
+) -> list[Asset]:
+    """The assets of ``category`` named by one of ``names`` whose shape suits the pixel."""
     if library is None:
         return []
     return [
         asset
         for asset_id, asset in sorted(library.assets.items())
-        if any(w in asset_id for w in words) and asset.suits(pixel_m)
+        if asset.category == category
+        and any(_named(asset_id, n) for n in names)
+        and asset.suits(pixel_m)
     ]
 
 
 def shapes_note(library: AssetLibrary | None) -> str:
     """What the document says about its objects."""
     if library is None:
-        return "No asset library was configured: vehicles and trees are simple shapes."
+        return "No asset library was used: vehicles and trees are simple shapes."
     return (
         "Mesh files lie beside this document in assets/; their surface detail maps are not "
         "used. Sources are in the references."

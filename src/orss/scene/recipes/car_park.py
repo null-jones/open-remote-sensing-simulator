@@ -784,8 +784,8 @@ _PAINTS = {
     "uk": (("car_grey", 0.26), ("car_white", 0.25), ("car_black", 0.22), ("car_blue", 0.10),
            ("car_silver", 0.09), ("car_red", 0.05), ("car_brown", 0.01), ("car_green", 0.01),
            ("car_yellow", 0.01)),
-    "us": (("car_white", 0.31), ("car_grey", 0.23), ("car_black", 0.19), ("car_blue", 0.10),
-           ("car_red", 0.07), ("car_silver", 0.07), ("car_brown", 0.01), ("car_green", 0.01),
+    "us": (("car_white", 0.31), ("car_grey", 0.21), ("car_black", 0.19), ("car_blue", 0.10),
+           ("car_red", 0.07), ("car_silver", 0.09), ("car_brown", 0.01), ("car_green", 0.01),
            ("car_yellow", 0.01)),
 }  # fmt: skip
 """Shares of paint colours, for Europe (``uk``) and North America (``us``), after the Axalta
@@ -888,6 +888,23 @@ def _model_shares(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -
         shares = np.full(len(raw), cap)
         shares[~capped] = rest * (1.0 - cap * capped.sum()) / rest.sum()
     return [float(s) for s in shares]
+
+
+def _mix_note(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> list[str]:
+    """A line for the description when the models that qualify cannot give the stated mix."""
+    if not models:
+        return []
+    shares = iter(_model_shares(models, mix))
+    got = {kind: sum(next(shares) for _ in found) for kind, found in models.items()}
+    total = sum(mix.values())
+    if max(abs(got.get(kind, 0.0) - share / total) for kind, share in mix.items()) <= 0.05:
+        return []
+    named = ", ".join(f"{kind} {share:.0%}" for kind, share in got.items())
+    count = sum(len(found) for found in models.values())
+    return [
+        f"Note: the vehicle models that qualify at this pixel and bay size ({count}) cannot "
+        f"give the stated mix of kinds; the mix here is {named}."
+    ]
 
 
 def _cars(
@@ -1052,9 +1069,9 @@ def _islands(
             islands.append((x0 + inset, low + inset, x1 - inset, high - inset))
     use("concrete")
     planting = stream(params.seed, "planting")
-    trees = matching(library, params.pixel_m, "tree")
-    shrubs = matching(library, params.pixel_m, "shrub")
-    lamps = matching(library, params.pixel_m, "street_lamp")
+    trees = matching(library, params.pixel_m, "vegetation", "tree")
+    shrubs = matching(library, params.pixel_m, "vegetation", "shrub")
+    lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")
     for n, (x0, y0, x1, y1) in enumerate(islands, start=1):
         objects.append(
             (f"island_{n}", _box(x0, y0, x1, y1, KERB_HEIGHT_M, "island_surface", "island"))
@@ -1104,15 +1121,19 @@ def _islands(
     while x < half_x - 1.0:
         radius = round(float(rng.uniform(1.4, 2.6)), 2)
         number += 1
+        tall = trees + matching(library, params.pixel_m, "vegetation", "conifer")
+        verge: Asset | None = None
+        if tall:  # spaced by the model's own crown, whatever way it is turned
+            verge = tall[int(planting.integers(len(tall)))]
+            grown = float(planting.uniform(0.75, 1.0))
+            turn = float(planting.uniform(0, 360))
+            radius = math.ceil(50 * grown * math.hypot(verge.length_m, verge.width_m)) / 100
         if abs(x - door) > plan.width_m * 0.3 + radius + 0.5:
             centre = [mm(x), mm(y_top + KERB_M + radius + 0.3)]
-            tall = trees + matching(library, params.pixel_m, "conifer")
-            if tall:
-                tree = tall[int(planting.integers(len(tall)))]
-                grown = float(planting.uniform(0.75, 1.0))
+            if verge is not None:
                 objects.append((f"tree_{number}", mesh_object(
-                    tree, params.pixel_m, use, (centre[0], centre[1], 0.0),
-                    float(planting.uniform(0, 360)), "tree", scale=grown)))  # fmt: skip
+                    verge, params.pixel_m, use, (centre[0], centre[1], 0.0), turn, "tree",
+                    scale=grown)))  # fmt: skip
             else:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
@@ -1228,6 +1249,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             "Written by the car_park recipe; edit freely.",
             shapes_note(library),
             *stretch_note(objects, library, params.pixel_m),
+            *_mix_note(_models(library, plan.standard, params.pixel_m), _MIX[params.standard]),
         ],
         use,
     )

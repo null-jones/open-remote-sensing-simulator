@@ -11,7 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from orss.errors import InvalidRecipeParameterError
+from orss.errors import AssetLibraryError, InvalidRecipeParameterError
 from orss.scene.recipes import CarParkParams, LawnParams, car_park, lawn
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
@@ -56,6 +56,16 @@ def recipe_parameters(recipe: str) -> dict[str, str]:
     }
 
 
+def library_directories(
+    directories: Sequence[str | os.PathLike[str]] | None = None,
+) -> list[str]:
+    """``directories``, or those of ``$ORSS_ASSET_LIBRARY`` when none are given."""
+    chosen = [os.fspath(d) for d in directories or ()]
+    if chosen:
+        return chosen
+    return [p for p in os.environ.get(ASSET_LIBRARY_ENV, "").split(os.pathsep) if p]
+
+
 def asset_library(
     directories: Sequence[str | os.PathLike[str]] | None = None,
 ) -> AssetLibrary | None:
@@ -64,9 +74,7 @@ def asset_library(
 
     Only the user configures this: a client of a server never passes a path.
     """
-    chosen = list(directories or ())
-    if not chosen:
-        chosen = [p for p in os.environ.get(ASSET_LIBRARY_ENV, "").split(os.pathsep) if p]
+    chosen = library_directories(directories)
     return AssetLibrary.open(chosen) if chosen else None
 
 
@@ -105,22 +113,37 @@ def save_recipe(
     """Write a recipe's scene into a project as the scene document ``name``.
 
     An existing document is replaced only with its ``base_revision``, as any other save.
+
+    With a library, everything about the save is checked first (project, name, revision,
+    document), and only then are the mesh files copied into ``documents/scenes``.
     """
     built = recipe_document(recipe, parameters, library)
-    if library is not None and not dry_run:
-        folder = Path(root) / "documents" / "scenes"
-        open_project(root)  # refuse a directory that is no project before writing into it
-        install_assets(built.document, library, folder)
-    return save_document(
-        root,
-        "scene",
-        name,
-        built.text,
-        base_revision=base_revision,
-        author=author,
-        message=message or f"written by the {recipe} recipe",
-        dry_run=dry_run,
-    )
+
+    def save(dry: bool) -> SaveResult:
+        return save_document(
+            root,
+            "scene",
+            name,
+            built.text,
+            base_revision=base_revision,
+            author=author,
+            message=message or f"written by the {recipe} recipe",
+            dry_run=dry,
+        )
+
+    if library is None or dry_run:
+        return save(dry_run)
+    checked = save(True)
+    if not checked.valid:
+        return checked
+    open_project(root)
+    folder = Path(root)
+    for part in ("documents", "scenes"):
+        folder = folder / part
+        if folder.is_symlink():
+            raise AssetLibraryError(f"documents/scenes: {part!r} is a link; nothing is written")
+    install_assets(built.document, library, folder)
+    return save(False)
 
 
 def _recipe(name: str) -> Recipe:
