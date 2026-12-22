@@ -5,7 +5,7 @@ Commands only parse arguments, call a service function and format its result.
 
 import json
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated
 
@@ -159,6 +159,24 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
                 typer.echo(f"error: cannot write {plan}: {exc.strerror}", err=True)
                 raise typer.Exit(code=2) from None
             typer.echo(f"wrote {plan}", err=True)
+
+    scene_app = typer.Typer(
+        name="scene",
+        help="Scene documents.",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(scene_app)
+    new_app = typer.Typer(
+        name="new",
+        help="Write a new scene from a few numbers (a car park or a lawn).",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    scene_app.add_typer(new_app)
+    _add_recipe_commands(new_app)
 
     schema_app = typer.Typer(
         name="schema",
@@ -354,6 +372,118 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             server.run_stdio(opened)
 
     return app
+
+
+_CONDITION = typer.Option("--condition", help="From 0 (new) to 1 (neglected); default 0.5.")
+_SEED = typer.Option("--seed", help="Seed of everything random; default 0.")
+_SPECTRA = typer.Option("--spectra", help="natural (default), illustrative or measured.")
+_SET = typer.Option(
+    "--set", metavar="NAME=VALUE", help="Any other parameter, for example oil_bay_share=0.5."
+)
+_OUT = typer.Option("--out", help="Write to this file instead of standard output.")
+_PROJECT = typer.Option("--project", help="Save into this project directory instead.")
+_NAME = typer.Option("--name", help="With --project: the scene's name.")
+_BASE = typer.Option("--base-revision", help="With --project: the revision being replaced.")
+
+
+def _add_recipe_commands(new_app: typer.Typer) -> None:
+    @new_app.command("car-park")
+    def car_park_command(
+        bays: Annotated[int | None, typer.Option(help="Parking bays; default 60.")] = None,
+        rows: Annotated[int | None, typer.Option(help="Rows of bays; default by size.")] = None,
+        occupancy: Annotated[
+            float | None, typer.Option(help="Share of bays with a car; default 0.7.")
+        ] = None,
+        standard: Annotated[str | None, typer.Option(help="uk (default) or us.")] = None,
+        condition: Annotated[float | None, _CONDITION] = None,
+        seed: Annotated[int | None, _SEED] = None,
+        spectra: Annotated[str | None, _SPECTRA] = None,
+        settings: Annotated[list[str] | None, _SET] = None,
+        out: Annotated[Path | None, _OUT] = None,
+        project: Annotated[Path | None, _PROJECT] = None,
+        name: Annotated[str, _NAME] = "main",
+        base_revision: Annotated[int | None, _BASE] = None,
+    ) -> None:
+        """A car park: bays, aisles, markings, cars, a kerb, islands and wear."""
+        values = {"bays": bays, "rows": rows, "occupancy": occupancy, "standard": standard,
+                  "condition": condition, "seed": seed, "spectra": spectra}  # fmt: skip
+        _new_scene("car_park", values, settings, out, project, name, base_revision)
+
+    @new_app.command("lawn")
+    def lawn_command(
+        width_m: Annotated[float | None, typer.Option(help="East to west; default 40.")] = None,
+        depth_m: Annotated[float | None, typer.Option(help="South to north; default 30.")] = None,
+        condition: Annotated[float | None, _CONDITION] = None,
+        seed: Annotated[int | None, _SEED] = None,
+        spectra: Annotated[str | None, _SPECTRA] = None,
+        settings: Annotated[list[str] | None, _SET] = None,
+        out: Annotated[Path | None, _OUT] = None,
+        project: Annotated[Path | None, _PROJECT] = None,
+        name: Annotated[str, _NAME] = "main",
+        base_revision: Annotated[int | None, _BASE] = None,
+    ) -> None:
+        """A lawn: turf, walks, desire lines and damage."""
+        values = {"width_m": width_m, "depth_m": depth_m, "condition": condition, "seed": seed,
+                  "spectra": spectra}  # fmt: skip
+        _new_scene("lawn", values, settings, out, project, name, base_revision)
+
+
+def _new_scene(
+    recipe: str,
+    values: Mapping[str, object],
+    settings: list[str] | None,
+    out: Path | None,
+    project: Path | None,
+    name: str,
+    base_revision: int | None,
+) -> None:
+    """Exit 0 on success, 1 for a parameter or document that is wrong, 2 for other failures."""
+    import yaml
+
+    from orss.errors import InvalidRecipeParameterError, OrssError
+    from orss.services.recipes import recipe_document, save_recipe
+
+    parameters = {key: value for key, value in values.items() if value is not None}
+    try:
+        for setting in settings or []:
+            key, equals, text = setting.partition("=")
+            if not equals or not key or len(text) > 1000:
+                raise InvalidRecipeParameterError("set", "takes NAME=VALUE")
+            try:
+                parameters[key] = yaml.safe_load(text)
+            except yaml.YAMLError:
+                raise InvalidRecipeParameterError(key[:40], "is not a YAML value") from None
+        if project is not None:
+            if out is not None:
+                raise InvalidRecipeParameterError("out", "cannot be used with --project")
+            saved = save_recipe(
+                project, name, recipe, parameters, base_revision=base_revision, author="cli"
+            )
+            for issue in saved.issues or saved.warnings:
+                typer.echo(f"{issue.path}: {issue.message}", err=True)
+            if not saved.valid:
+                raise typer.Exit(code=1)
+            number = "" if saved.revision is None else f" revision {saved.revision.number}"
+            typer.echo(f"saved scene {name}{number}")
+            return
+        built = recipe_document(recipe, parameters)
+        for issue in built.issues:
+            typer.echo(f"{issue.path}: {issue.message}", err=True)
+        if out is None:
+            typer.echo(built.text, nl=False)
+            return
+        with out.open("x", encoding="utf-8") as stream:
+            stream.write(built.text)
+        typer.echo(f"wrote {out}", err=True)
+    except InvalidRecipeParameterError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    except FileExistsError:
+        typer.echo(f"error: {out} exists; choose another --out", err=True)
+        raise typer.Exit(code=1) from None
+    except (OrssError, OSError) as exc:
+        typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+        raise typer.Exit(code=2) from None
 
 
 app = build_app()
