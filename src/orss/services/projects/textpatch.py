@@ -197,7 +197,7 @@ class _Patcher:
         if name == "copy":
             self.put(tokens, value, index + 1, insert=True)
             return
-        if slot is not None and source[:-1] == tokens[:-1]:
+        if slot is not None and tokens and source[:-1] == tokens[:-1]:
             holder = _find(self.root, source[:-1])
             assert holder is not None  # noqa: S101 - ``slot`` was found in it
             node = holder.node

@@ -513,3 +513,39 @@ def test_a_new_block_keeps_the_old_indentation_so_a_comment_stays_outside() -> N
     text = "a: |-\n    old\n  # after\nb: 1\n"
     new = _patched(text, [{"op": "replace", "path": "/a", "value": "new"}])
     assert new == "a: |-\n    new\n  # after\nb: 1\n"
+
+
+# The text leaves fields at their default out; the patch addresses the filled-in document.
+FILLED = {"a": 1, "m": {"x": 2, "y": None}, "items": [{"k": 1, "d": 0}], "unset": None}
+SHORT = "# head\na: 1\nitems:\n- k: 1   # one\n"
+
+
+@pytest.mark.parametrize(
+    ("patch", "expected"),
+    [
+        # A value in a part that is not written: that part is written.
+        ([{"op": "replace", "path": "/m/x", "value": 3}], {"m": {"x": 3}}),
+        ([{"op": "add", "path": "/m/z", "value": 3}], {"m": {"x": 2, "z": 3}}),
+        ([{"op": "replace", "path": "/items/0/d", "value": 5}], {"items": [{"k": 1, "d": 5}]}),
+        ([{"op": "remove", "path": "/m/x"}], {}),
+        # Moving and copying a value that only the filled-in document has.
+        ([{"op": "copy", "from": "/m", "path": "/n"}], {"n": {"x": 2}}),
+        ([{"op": "move", "from": "/m/x", "path": "/b"}], {"b": 2}),
+        ([{"op": "move", "from": "/a", "path": "/m/a"}], {"a": None, "m": {"x": 2, "a": 1}}),
+    ],
+)
+def test_patching_a_value_left_at_its_default(
+    patch: list[dict[str, Any]], expected: dict[str, Any]
+) -> None:
+    new = patch_text(SHORT, patch, FILLED)
+    assert new is not None
+    assert new.startswith("# head\n")
+    assert "# one" in new
+    wanted = {**_data(SHORT), **expected}
+    assert _data(new) == {k: v for k, v in wanted.items() if v is not None}
+
+
+def test_a_patch_of_the_whole_document_by_move() -> None:
+    text = "a:\n  b: 1  # c\n"
+    new = _patched(text, [{"op": "move", "from": "/a", "path": ""}])
+    assert _data(new) == {"b": 1}
