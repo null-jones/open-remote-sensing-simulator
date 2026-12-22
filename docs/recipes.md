@@ -190,6 +190,24 @@ and aisle width fixed at the standard's, 3 of 9 (UK) and 4 of 9 (US, NL) exceed 
 0.76, because straight rows share their structure. The default datasets do not draw these
 layouts yet.
 
+## Container terminal
+
+`container_terminal` writes a small port about 420 m by 250 m: a quay with two mobile cranes, a
+yard of 20 and 40 ft containers stacked up to four high with driving aisles, a perimeter road, a
+gate with a queue, a warehouse, offices, staff parking and a fence. About 2,600 objects.
+
+```bash
+orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
+```
+
+`--fill` is the share of bays in use, `--max-tiers` the highest stack and `--traffic` the number
+of vehicles. With a library that has the models, containers, cranes, vehicles, boats and
+buildings are real models; without one they are boxes. The layout is chosen, not surveyed.
+
+Room is left, empty, for models the library does not have yet: a 180 m berth for a feeder ship
+in front of the cranes, and places for semi-trailers in a row east of the gate and behind some
+road trucks (`terminal_layout(params).trailer_slots`). The water is an opaque surface.
+
 ## Limits
 
 * Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes end
