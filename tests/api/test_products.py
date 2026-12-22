@@ -42,9 +42,10 @@ def test_list_and_describe(client: httpx.Client, outputs: Path) -> None:
     assert (first["total"], first["has_more"]) == (2, True)
     second = client.get("/projects/survey/products", params={"cursor": first["next_cursor"]}).json()
     listed = first["products"] + second["products"]
-    assert [p["product_id"] for p in listed] == ["job-1~cube.zarr", "job-2~small.zarr"]
-    assert [p["partial"] for p in listed] == [False, True]
-    assert listed[0]["layers"] == ["radiance", "class_mask"]
+    # newest first: the second store was written after the first
+    assert [p["product_id"] for p in listed] == ["job-2~small.zarr", "job-1~cube.zarr"]
+    assert [p["partial"] for p in listed] == [True, False]
+    assert listed[1]["layers"] == ["radiance", "class_mask"]
 
     details = client.get(URL).json()
     cube, mask = details["layers"]

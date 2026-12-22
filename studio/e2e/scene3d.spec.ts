@@ -76,6 +76,8 @@ const canvas = (page: Page) => page.getByRole('application');
 async function drawn(page: Page) {
   await expect(canvas(page)).toHaveAttribute('data-frames', /\d+/);
   await expect(page.locator('.view3d-progress')).toHaveCount(0);
+  // Not the coarse first picture: the full one.
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'full');
 }
 
 /** What is behind the information button beside "Preview". */
@@ -260,7 +262,45 @@ test('failing a geometry check marks the object', async ({ page, request }) => {
   await expect(
     page.getByRole('button', { name: /north_box.*fails a geometry check/ }),
   ).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Geometry checks' })).toContainText('north_box');
+  const checks = page.getByRole('region', { name: 'Geometry checks' });
+  await expect(
+    checks.getByRole('button', { name: 'north_box is below the ground', exact: true }),
+  ).toBeVisible();
+  // The advice is behind the information mark, not on screen.
+  await expect(checks).not.toContainText('translation_m');
+  await checks.getByRole('button', { name: 'About: north_box is below the ground' }).click();
+  await expect(checks).toContainText('translation_m');
+});
+
+test('a check line selects and frames what it names', async ({ page, request }) => {
+  await project(request, 'pairs');
+  // west_box pushed into east_box
+  await put(
+    request,
+    'pairs',
+    'scene',
+    'met',
+    COMPASS.replace('translation_m: [-12, 0, 1]', 'translation_m: [11, 0, 1]'),
+  );
+  await page.goto('/p/pairs/view3d/scene/met');
+  await drawn(page);
+  const before = await at(page, [12, 0, 1]);
+  await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
+  // Both come to the middle of the picture, and nearer.
+  const box = (await canvas(page).boundingBox())!;
+  const after = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(after.x - box.width / 2, after.y - box.height / 2)).toBeLessThan(
+    box.width * 0.1,
+  );
+  const north = await at(page, [11.5, 2, 1]);
+  const south = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(north.x - south.x, north.y - south.y)).toBeGreaterThan(20);
+  expect(after).not.toEqual(before);
+  await shot(page, '3d-check-framed-dark');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
+  const top = await at(page, [11.5, 0, 1]);
+  expect(Math.hypot(top.x - box.width / 2, top.y - box.height / 2)).toBeLessThan(box.width * 0.1);
 });
 
 test('by class and by material colour each object by name', async ({ page, request }) => {
@@ -679,7 +719,7 @@ test('another scene is drawn on the same canvas, the old picture staying until i
   // Hold the next model back, to see what is shown meanwhile.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/view3d/model.glb?scene=other', async (route) => {
+  await page.route('**/view3d/model.glb?scene=other*', async (route) => {
     await held;
     await route.continue();
   });
@@ -768,4 +808,270 @@ test('objects shown as boxes are marked, and the button says why', async ({ page
   );
   await expect(page.getByText('shown as a box')).toBeVisible();
   await shot(page, '3d-boxes-dark');
+});
+
+test('a coarse picture comes first and sharpens without moving the camera', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'sharp');
+  await saveExample(request, 'sharp', 'scene', 'car_park_worn');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/view3d?*detail=full*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/p/sharp/view3d/scene/car_park_worn');
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'first');
+  await expect(page.getByText('Sharpening…')).toBeVisible();
+  await canvas(page).focus();
+  for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowLeft');
+  const turned = await at(page, [10, 0, 0]);
+  await shot(page, '3d-first-dark');
+  release();
+  await expect(canvas(page)).toHaveAttribute('data-detail', 'full');
+  await expect(page.getByText('Sharpening…')).toHaveCount(0);
+  const after = await at(page, [10, 0, 0]);
+  expect(Math.hypot(after.x - turned.x, after.y - turned.y)).toBeLessThan(1);
+  await shot(page, '3d-sharp-dark');
+});
+
+test('the first view of a run has the whole scene in frame, even for a flat camera', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'flat');
+  await put(
+    request,
+    'flat',
+    'run',
+    'low',
+    run('compass', 'acquisition: {view_zenith_deg: 70, view_azimuth_deg: 180}\n'),
+  );
+  await page.goto('/p/flat/view3d/run/low');
+  await drawn(page);
+  await expect(canvas(page)).toHaveAttribute('data-view', 'orbit');
+  const box = (await canvas(page).boundingBox())!;
+  const corners: Vec[] = [];
+  for (const [x, y] of [
+    [12, 0],
+    [0, 12],
+    [-12, 0],
+  ])
+    for (const dx of [-1, 1])
+      for (const dy of [-1, 1]) for (const z of [0, 2]) corners.push([x! + dx, y! + dy, z]);
+  const points = [];
+  for (const corner of corners) points.push(await at(page, corner));
+  for (const p of points) {
+    expect(p.x).toBeGreaterThan(0);
+    expect(p.x).toBeLessThan(box.width);
+    expect(p.y).toBeGreaterThan(0);
+    expect(p.y).toBeLessThan(box.height);
+  }
+  // Not lost in the distance either: the scene takes up much of the picture.
+  const wide = Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x));
+  expect(wide).toBeGreaterThan(box.width * 0.35);
+  await shot(page, '3d-first-view-flat-run-dark');
+});
+
+// WP-2.10b-3: buildings as extruded polygons. An L with a layered roof (blue paint over its
+// south arm, red elsewhere), and a yard with a green roof round an open court, among cars.
+const TOWN = `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 140}
+ground: {material: grey}
+materials:
+  grey: {reflectance: 0.2}
+  brick: {reflectance: 0.3}
+  red: {${colour('red')}}
+  blue: {${colour('blue')}}
+  green: {${colour('green')}}
+  tiles:
+    type: layered
+    base: {material: red}
+    layers:
+    - type: markings
+      material: blue
+      strokes: [{type: segment, start_m: [-20, -6], end_m: [0, -6], width_m: 8}]
+objects:
+  ell:
+    geometry:
+      type: extruded_polygon
+      outer_m: [[-20, -10], [0, -10], [0, -2], [-12, -2], [-12, 10], [-20, 10]]
+      top_m: 6
+    material: brick
+    slots: {roof: tiles}
+    semantic_class: building
+    instance_id: 1
+  yard:
+    geometry:
+      type: extruded_polygon
+      outer_m: [[3, -12], [22, -12], [22, 9], [3, 9]]
+      holes_m: [[[8, -7], [17, -7], [17, 4], [8, 4]]]
+      top_m: 8
+    material: brick
+    slots: {roof: green}
+    semantic_class: building
+    instance_id: 2
+scatter:
+  cars:
+    choices:
+    - {geometry: {type: box, size_m: [4.2, 1.8, 1.5]}, material: brick, semantic_class: vehicle}
+    region: {type: rectangle, size_m: [50, 34]}
+    count: 14
+    seed: 3
+`;
+
+test('buildings from outlines are solid, with courts, wall and roof colours, and are picked by name', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'town');
+  await put(request, 'town', 'scene', 'town', TOWN);
+  await page.goto('/p/town/view3d/scene/town');
+  await drawn(page);
+  await shot(page, '3d-town-dark');
+  await page.getByRole('button', { name: 'Top' }).click();
+  // The roofs: the L's layered one (blue south arm, red north arm) and the yard's green.
+  expect(dominant(await colourAt(page, [-6, -6, 6]))).toBe('blue');
+  expect(dominant(await colourAt(page, [-16, 4, 6]))).toBe('red');
+  expect(dominant(await colourAt(page, [5, -1, 8]))).toBe('green');
+  // The court is open: its floor is the grey ground, not the roof.
+  expect(dominant(await colourAt(page, [12.5, -1, 0]))).toBe('');
+  const selected = page.getByRole('region', { name: 'Selected' });
+  await page.mouse.click(...(await at(page, [5, -1, 8])).page);
+  await expect(selected.getByRole('heading')).toHaveText('yard');
+  await expect(selected).toContainText('19.00 × 21.00 × 8.00 m');
+  await expect(selected).toContainText('extruded_polygon');
+  await page.mouse.click(...(await at(page, [12.5, -1, 0])).page);
+  await expect(selected.getByRole('heading')).not.toHaveText('yard');
+  await page.getByRole('button', { name: /^ell / }).click();
+  await expect(selected.getByRole('heading')).toHaveText('ell');
+  await expect(selected).toContainText('roof: tiles');
+  await expect(selected).toContainText('cm per texel');
+  await shot(page, '3d-town-top-picked-dark');
+});
+
+// WP-2.3g: lawns and pavements lie on the ground, or a centimetre or two above it.
+const flat = (name: string, size: Vec, north: number, up: number, material: string, id: number) =>
+  `  ${name}:
+    geometry: {type: plane, size_m: [${size[0]}, ${size[1]}]}
+    transform: {translation_m: [${size[2]}, ${north}, ${up}]}
+    material: ${material}
+    semantic_class: ${name}
+    instance_id: ${id}
+`;
+
+const LAWNS = `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}
+ground: {material: grey}
+objects:
+${flat('lawn_north', [300, 34, 0], 56, 0.02, 'green', 1)}${flat('lawn_south', [300, 34, 0], -57, 0.02, 'green', 2)}${flat('walk', [300, 3, 0], 37.5, 0.03, 'blue', 3)}${flat('level', [80, 20, 0], 0, 0, 'red', 4)}materials:
+  grey: {reflectance: 0.5}
+  red: {${colour('red')}}
+  blue: {${colour('blue')}}
+  green: {${colour('green')}}
+`;
+
+/** How many of a grid of points on a flat rectangle do not show its colour, of how many. */
+async function wrong(
+  page: Page,
+  [east, north]: [number, number],
+  [width, depth]: [number, number],
+  up: number,
+  expected: string,
+) {
+  await page.waitForTimeout(150); // a frame after the last change
+  const found = await canvas(page).evaluate(
+    (element, [e, n, w, d, u]) => {
+      const source = element as HTMLCanvasElement & {
+        orssStage: { project(p: Vec): [number, number] };
+      };
+      const copy = document.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      const context = copy.getContext('2d')!;
+      context.drawImage(source, 0, 0);
+      const scale = source.width / source.clientWidth;
+      const seen: Vec[] = [];
+      // Away from the edges, where a pixel is partly something else.
+      for (let i = 0; i <= 40; i += 1)
+        for (let j = 0; j <= 10; j += 1) {
+          const [x, y] = source.orssStage.project([
+            e! + w! * 0.9 * (i / 40 - 0.5),
+            n! + d! * 0.6 * (j / 10 - 0.5),
+            u!,
+          ]);
+          if (x < 0 || y < 0 || x >= source.clientWidth || y >= source.clientHeight) continue;
+          seen.push([...context.getImageData(x * scale, y * scale, 1, 1).data].slice(0, 3) as Vec);
+        }
+      return seen;
+    },
+    [east, north, width, depth, up],
+  );
+  return { of: found.length, wrong: found.filter((p) => dominant(p) !== expected).length };
+}
+
+test('what lies on or just above the ground is drawn over it at every distance', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'lawns');
+  await put(request, 'lawns', 'scene', 'lawns', LAWNS);
+  await page.goto('/p/lawns/view3d/scene/lawns');
+  await drawn(page);
+  const zoom = (factor: number) =>
+    canvas(page).evaluate(
+      (e, f) => (e as unknown as { orssStage: { zoom(f: number): void } }).orssStage.zoom(f),
+      factor,
+    );
+  const look = async (name: string) => {
+    for (const [what, centre, size, up, colourName] of [
+      ['the south lawn', [0, -57], [120, 34], 0.02, 'green'],
+      ['the north lawn', [0, 56], [120, 34], 0.02, 'green'],
+      ['the pavement', [0, 37.5], [120, 3], 0.03, 'blue'],
+      ['the patch exactly on the ground', [0, 0], [80, 20], 0, 'red'],
+    ] as const) {
+      // From low down the pavement is a line about a pixel wide.
+      if (name === 'low' && colourName === 'blue') continue;
+      const got = await wrong(page, [...centre], [...size], up, colourName);
+      expect(got.of, `${what}, ${name}: points in the picture`).toBeGreaterThan(50);
+      expect(got.wrong, `${what}, ${name}: of ${got.of} points`).toBe(0);
+    }
+    await shot(page, `3d-lawns-${name}`);
+  };
+  await look('first');
+  await zoom(0.6);
+  await look('near');
+  await zoom(4);
+  await look('far');
+  // And from low down.
+  await canvas(page).evaluate((e) =>
+    (e as unknown as { orssStage: { orbit(a: number, p: number): void } }).orssStage.orbit(0, 0.4),
+  );
+  await look('low');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await look('top');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, hasTouch: true });
+  test('what lies on the ground is drawn over it', async ({ page, request }) => {
+    await project(request, 'lawns-phone');
+    await put(request, 'lawns-phone', 'scene', 'lawns', LAWNS);
+    await page.goto('/p/lawns-phone/view3d/scene/lawns');
+    await drawn(page);
+    for (const factor of [1, 0.6, 4]) {
+      await canvas(page).evaluate(
+        (e, f) => (e as unknown as { orssStage: { zoom(f: number): void } }).orssStage.zoom(f),
+        factor,
+      );
+      const got = await wrong(page, [0, -57], [60, 34], 0.02, 'green');
+      expect(got.of, `points in the picture, zoom ${factor}`).toBeGreaterThan(20);
+      expect(got.wrong, `zoom ${factor}: of ${got.of} points`).toBe(0);
+    }
+    await shot(page, '3d-lawns-phone');
+  });
 });

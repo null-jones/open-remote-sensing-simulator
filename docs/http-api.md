@@ -116,7 +116,10 @@ The live state says:
 - `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
   noise; `seconds_left`: rough, null until a tenth of the
   tiles are finished and while finishing; `white`: the stretch in use;
-  `version`, `updated_utc`.
+  `version`, `updated_utc`;
+- `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so
+  it is less sharp. With blur the renderer also traces a margin, which the pictures leave out; the
+  first tile of each row and column is narrower than `tile_px` by it.
 
 Finished tiles use the quicklook's bands and gamma. Two things are only known at the end and are
 estimated until then: the white level (the 99th percentile) and the light from the surroundings,
@@ -141,6 +144,14 @@ percentiles `p_low`, `p_high` (default 2 and 98, of what is shown), or fixed `lo
 units (once, or once per channel), so that windows and products compare. `gamma`; `max_dim`; a
 window `row`, `col`, `rows`, `cols` (default: the whole image; only its chunks are read). No-data
 is transparent. `image.json` gives the limits used, the window and the image size.
+
+**Flat images.** Without `p_low`, `p_high`, `lo` and `hi`, the range of a radiance or
+reflectance layer is at least 5 % of the middle value and twenty standard errors of its
+`radiance_noise_*nm` layer, shifted to stay between zero and the white of the run's quicklook
+where that is recorded. `widened` in `image.json` (header `X-Orss-Widened`) says when. Limits and
+percentiles that are given are used as they are.
+
+**Order.** Products are listed newest first, by when their store was written.
 
 **Pixel centres.** With downsample factor `f` (`downsample_factor`, header `X-Orss-Downsample`),
 image pixel `(i, j)` covers source rows `row + i*f` to `row + i*f + f - 1` and is centred on
@@ -188,14 +199,25 @@ simulated image.
   run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
   they are placeholder greys and `material_notice` says how to configure one. (The renderer
   does not draw layered surfaces yet; theirs are drawn by the same rule.)
-- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate low-priority process when
-  `orss serve` starts, if it is not cached. A view that needs it waits, outside the image queue,
-  and `GET /material-library` answers `{"building": true}` meanwhile.
+- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate process when `orss serve`
+  starts, if it is not cached. A view that needs it waits, outside the image queue, and
+  `GET /material-library` answers `{"building": true, "share": 0.4}` meanwhile.
 - A test (`tests/services/scene3d/test_against_renderer.py`) casts the renderer's camera rays
   into the GLB and compares each object's base colour with the renderer's
   `surface_reflectance`: at most 0.008 in linear sRGB.
 - Layered surfaces are baked from the weights of their layers; `textures` says the
   centimetres a texel covers.
+- `detail=first` answers as soon as it can: unless the full view is at hand, layered surfaces
+  are baked with a sixteenth of the texels and `coarse` is true. `detail=full` (the default)
+  never is. Both have the same `revision`; the coarse one's `ETag` ends in `-first`.
+- Baked textures and joined meshes are kept in the user's cache directory, named by what they
+  are made from and by the code, so that a later view, also of another scene with the same
+  surfaces or models, is quick. `ORSS_VIEW_CACHE` names another directory or `off`
+  (`ORSS_TABLE_CACHE=off` turns it off too); `ORSS_VIEW_CACHE_MB` bounds its size (default
+  300), the entries unused longest going first.
+  On a car park of 3.5 million triangles the first picture took about 11 s with nothing kept
+  and 4 s with a filled cache on a busy machine (one run each); about 6 s with nothing kept is expected
+  on a quiet one, not verified.
 - A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
   is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
 - The description and the GLB share an `ETag`, the view's `revision`; it changes when a document
@@ -204,7 +226,7 @@ simulated image.
   once), 96 MB of GLB, 2048 px of texture. Beyond the first three the smallest and farthest
   objects are drawn as boxes (`simplified`, with a note); only what boxes cannot bring within
   the limits is refused with 422 `view_too_large`. Views are built in the same queue as images
-  and kept in a cache of at most 128 MB.
+  and kept in a cache in memory of at most 128 MB.
 - The limits follow measurements in Chrome on an Apple M2, 1440 x 900, on a busy machine
   (median time of a frame; JavaScript heap):
 

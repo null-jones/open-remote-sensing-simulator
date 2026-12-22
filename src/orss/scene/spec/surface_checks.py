@@ -23,6 +23,7 @@ from orss.scene.spec.surfaces import (
     MarkingsLayer,
     NearObjectsMask,
     NoiseLayer,
+    OfLayerMask,
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
@@ -37,7 +38,7 @@ from orss.specs.codes import IssueCode, Severity
 if TYPE_CHECKING:
     import numpy as np
 
-    from orss.scene.spec.models import SceneSpec
+    from orss.scene.spec.models import SceneSpec, Transform
 
 MAX_SECONDS_PER_MILLION = 30.0
 """Largest estimated time to evaluate one surface at a million points."""
@@ -144,6 +145,19 @@ def _inside(point: Point, polygon: Sequence[Point]) -> bool:
     return inside
 
 
+def _roof(outer_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
+    """An extruded polygon's outline on the ground (holes ignored)."""
+    c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
+    east, north = place.translation_m[0], place.translation_m[1]
+    return [
+        (
+            east + c * x * place.scale[0] - s * y * place.scale[1],
+            north + s * x * place.scale[0] + c * y * place.scale[1],
+        )
+        for x, y in outer_m
+    ]
+
+
 def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list[Point]]:
     """Polygons the surface lies on: its ``area``, else the footprints of the flat objects that
     are its only users. Empty when unbounded or unknown."""
@@ -164,9 +178,15 @@ def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list
         if name not in (obj.material, *(obj.slots or {}).values()):
             continue
         geometry = obj.geometry
+        place = obj.transform
+        if geometry.type == "extruded_polygon":
+            # only its roof can be layered
+            if (obj.slots or {}).get("roof", obj.material) != name:
+                continue
+            found.append(_roof(geometry.outer_m, place.rotation_deg[2], place))
+            continue
         if geometry.type not in ("plane", "box"):
             return []
-        place = obj.transform
         size = (geometry.size_m[0] * place.scale[0], geometry.size_m[1] * place.scale[1])
         centre = (place.translation_m[0], place.translation_m[1])
         found.append(rectangle_corners(centre, size, place.rotation_deg[2]))
@@ -205,7 +225,16 @@ def _random_shapes(layer: object) -> tuple[float, float]:
     return 0.0, 0.0
 
 
-def _layer_seconds(layer: object) -> float:
+def _own_masks(surface: LayeredMaterial, masks: Sequence[object]) -> Iterator[object]:
+    """The masks a layer is evaluated with: an ``of_layer`` mask costs what it stands for."""
+    for mask in masks:
+        if isinstance(mask, OfLayerMask):
+            yield from surface.layer_masks(mask.layer)
+        else:
+            yield mask
+
+
+def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
     if isinstance(layer, NoiseLayer):
         seconds = 0.15 * len(layer.scales_m) + (0.3 if layer.warp else 0.0)
     elif isinstance(layer, BlendLayer):
@@ -221,7 +250,7 @@ def _layer_seconds(layer: object) -> float:
     else:
         seconds = 0.6
     seconds += 0.02 * _random_shapes(layer)[1]
-    for mask in getattr(layer, "masks", ()):
+    for mask in _own_masks(surface, getattr(layer, "masks", ())):
         seconds += 0.1
         if isinstance(mask, InsideAreasMask):
             seconds += 0.03 * _edge_tests(mask)
@@ -244,7 +273,9 @@ def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
     seconds = 0.3 * len(surface.base.blend or ())
     seconds += 0.2 * (surface.base.brightness is not None)
     for layer in surface.layers:
-        seconds += _layer_seconds(layer) + 0.2 * (getattr(layer, "brightness", None) is not None)
+        seconds += _layer_seconds(layer, surface) + 0.2 * (
+            getattr(layer, "brightness", None) is not None
+        )
     return seconds
 
 
@@ -477,7 +508,8 @@ def surface_warnings(scene: "SceneSpec") -> list[Problem]:
     layered = {name for name, _ in surfaces_of(scene)}
     for key, obj in scene.objects.items():
         used = {obj.material, *(obj.slots or {}).values()}
-        if used & layered and obj.geometry.type not in ("plane", "box"):
+        flat_topped = ("plane", "box", "extruded_polygon")
+        if used & layered and obj.geometry.type not in flat_topped:
             found.append(
                 Problem(
                     ("objects", key, "material"),
@@ -487,4 +519,24 @@ def surface_warnings(scene: "SceneSpec") -> list[Problem]:
                     severity=Severity.WARNING,
                 )
             )
-    return found
+    return found + list(_provenance_problems(scene))
+
+
+def _provenance_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    """Entries of the provenance for objects or layers the scene no longer has."""
+    if scene.provenance is None:
+        return
+    layers = {layer.name for _, surface in surfaces_of(scene) for layer in surface.layers}
+    for field, names, known in (
+        ("objects", scene.provenance.objects, scene.objects),
+        ("layers", scene.provenance.layers, layers),
+    ):
+        missing = [n for n in names if n not in known]
+        if missing:
+            yield Problem(
+                ("provenance", field, missing[0]),
+                IssueCode.UNKNOWN_REFERENCE,
+                f"{len(missing)} entry(ies) name {field} that the scene does not have, such as "
+                f"{missing[0][:60]!r}: remove them, or they are credited for nothing",
+                severity=Severity.WARNING,
+            )

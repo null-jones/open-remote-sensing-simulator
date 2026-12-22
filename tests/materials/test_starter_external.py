@@ -220,3 +220,11 @@ def test_the_rising_snow_tail_is_missing(pack: MaterialPack, number: str) -> Non
     assert np.isnan(spectrum.values[beyond]).all()
     assert np.isfinite(spectrum.values[pack.grid.wavelength_nm == 2445]).all()
     assert spectrum.record.missing_ranges_nm[-1][2] == "unreliable_in_source"
+
+
+def test_the_map_builders_named_spectra_are_in_the_starter_pack(pack: MaterialPack) -> None:
+    """WP-2.10b: a scene built from a map names spectra by id."""
+    from orss.services.osm_scene.materials import SPECTRA
+
+    named = {i for ids in SPECTRA.values() for i in ids}
+    assert named <= set(pack.ids)

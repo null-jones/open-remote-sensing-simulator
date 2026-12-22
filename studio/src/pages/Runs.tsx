@@ -2,7 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { api, connection, unwrap, type Schema } from '../api/client';
+import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Dialog, Empty, Failure, Link, Loading, projectHref, when } from '../components/ui';
+import { useOnce } from '../lib/once';
+import { Segmented } from '../ui';
+import { jobOf, jobsQuery, jobTitle } from '../lib/jobs';
 import { navigate } from '../lib/router';
 import { useDocuments } from './Documents';
 import { JobLog } from './JobLog';
@@ -50,16 +54,7 @@ function useJobStreams(slug: string, jobs: Job[]) {
 }
 
 export function Runs({ slug, job }: { slug: string; job?: string }) {
-  const jobs = useQuery({
-    queryKey: ['jobs', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/jobs', {
-          params: { path: { slug }, query: { limit: 100 } },
-        }),
-      ),
-    refetchInterval: 2_000,
-  });
+  const jobs = useQuery({ ...jobsQuery(slug), refetchInterval: 2_000 });
   const list = jobs.data?.jobs ?? [];
   useJobStreams(slug, list);
   return (
@@ -117,9 +112,12 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
     return () => clearInterval(timer);
   }, [active]);
   const [confirming, setConfirming] = useState(false);
+  // A run that did not finish shows its log at once; the choice is the user's after that.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const details = chosen ?? (job.state === 'failed' || job.state === 'cancelled');
   const products = useQuery({
     queryKey: ['products', slug],
-    enabled: open && !active,
+    enabled: job.state === 'succeeded' || (open && !active),
     queryFn: () =>
       unwrap(
         api.GET('/api/v1/projects/{slug}/products', {
@@ -127,7 +125,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
         }),
       ),
   });
-  const made = products.data?.products.find((p) => p.path.startsWith(`${job.output_path}/`));
+  const made = products.data?.products.find((p) => jobOf([job], p.path));
   const refresh = () => void client.invalidateQueries({ queryKey: ['jobs', slug] });
   const cancel = useMutation({
     mutationFn: () =>
@@ -142,7 +140,7 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
     onSuccess: refresh,
   });
   const percent = Math.round(job.progress.fraction * 100);
-  const title = job.label || job.operation;
+  const title = jobTitle(job);
   const state = job.cancel_requested && active ? 'cancelling' : job.state;
   return (
     <li className={`job ${job.state}`} data-testid="job">
@@ -159,6 +157,17 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
         <span className="muted mono">{duration(job, now)}</span>
         <span className="muted">{when(job.submitted_utc)}</span>
         <span className="spacer" />
+        {made && job.state === 'succeeded' && (
+          <span className="ui">
+            <Link
+              to={projectHref(slug, 'images', made.product_id)}
+              className="ui-button"
+              button="main"
+            >
+              Open image
+            </Link>
+          </span>
+        )}
         {active && (
           <button type="button" disabled={job.cancel_requested} onClick={() => cancel.mutate()}>
             {job.cancel_requested ? 'Cancelling…' : 'Cancel'}
@@ -196,47 +205,53 @@ function JobRow({ slug, job, open }: { slug: string; job: Job; open: boolean }) 
               ))}
             </ul>
           ) : null}
-          <dl>
-            <dt>Operation</dt>
-            <dd className="mono">{job.operation}</dd>
-            <dt>Job id</dt>
-            <dd className="mono">{job.job_id}</dd>
-            {job.inputs.length > 0 && (
-              <>
-                <dt>Pinned inputs</dt>
-                <dd>
-                  {job.inputs.map((i) => (
-                    <Link
-                      key={i.kind + i.name}
-                      to={projectHref(slug, 'documents', i.kind, i.name)}
-                      className="chip"
-                    >
-                      {i.kind}/{i.name}
-                    </Link>
-                  ))}
-                </dd>
-              </>
+          <details
+            open={details}
+            onToggle={(e) => {
+              if (e.target === e.currentTarget) setChosen(e.currentTarget.open);
+            }}
+          >
+            <summary>Details</summary>
+            <dl>
+              <dt>Operation</dt>
+              <dd className="mono">{job.operation}</dd>
+              <dt>Job id</dt>
+              <dd className="mono">{job.job_id}</dd>
+              {job.inputs.length > 0 && (
+                <>
+                  <dt>Pinned inputs</dt>
+                  <dd>
+                    {job.inputs.map((i) => (
+                      <Link
+                        key={i.kind + i.name}
+                        to={projectHref(slug, 'documents', i.kind, i.name)}
+                        className="chip"
+                      >
+                        {i.kind}/{i.name}
+                      </Link>
+                    ))}
+                  </dd>
+                </>
+              )}
+              {job.output_path && (
+                <>
+                  <dt>Output</dt>
+                  <dd>
+                    <span className="mono">{job.output_path}</span>
+                    {job.outputs_partial && <span className="caution"> (partial)</span>}
+                  </dd>
+                </>
+              )}
+            </dl>
+            {job.error?.detail && (
+              <details>
+                <summary>Technical detail</summary>
+                <pre className="log">{job.error.detail}</pre>
+              </details>
             )}
-            {job.output_path && (
-              <>
-                <dt>Output</dt>
-                <dd>
-                  <span className="mono">{job.output_path}</span>
-                  {job.outputs_partial && <span className="caution"> (partial)</span>}{' '}
-                  {made && (
-                    <Link to={projectHref(slug, 'images', made.product_id)}>Open its image</Link>
-                  )}
-                </dd>
-              </>
-            )}
-          </dl>
-          {job.error?.detail && (
-            <details>
-              <summary>Technical detail</summary>
-              <pre className="log">{job.error.detail}</pre>
-            </details>
-          )}
-          <JobLog job={job.job_id} ended={!active} tail={job.log_tail} />
+            {/* Mounted only when shown: the log is not asked for while nobody reads it. */}
+            {details && <JobLog job={job.job_id} ended={!active} tail={job.log_tail} />}
+          </details>
           {!active && (
             <button type="button" onClick={() => setConfirming(true)}>
               Remove this run…
@@ -283,6 +298,12 @@ interface Parameter {
   max?: number;
 }
 
+/** A time estimate in words. */
+const about = (seconds: number) =>
+  seconds < 45
+    ? `About ${seconds.toFixed(0)} s`
+    : `About ${Math.max(1, Math.round(seconds / 60))} min`;
+
 function parameters(operation: Operation): Parameter[] {
   const schema = operation.parameters_schema as {
     properties?: Record<string, Record<string, unknown>>;
@@ -312,8 +333,27 @@ function StartJob({ slug }: { slug: string }) {
   });
   const documents = useDocuments(slug);
   const runs = documents.data?.documents.filter((d) => d.kind === 'run') ?? [];
-  const operation = operations.data?.find((o) => o.name === chosen) ?? operations.data?.[0];
-  const fields = operation ? parameters(operation) : [];
+  const operation =
+    operations.data?.find((o) => o.name === chosen) ??
+    operations.data?.find((o) => o.name === 'render.run') ??
+    operations.data?.[0];
+  // A simulation is of one run, and a preview unless the person asks for the full picture.
+  const needsRun = !!operation?.needs_run;
+  const runName = run || (needsRun ? (runs[0]?.name ?? '') : '');
+  const fields = operation
+    ? parameters(operation).map((f) => (f.name === 'preview' ? { ...f, initial: 'true' } : f))
+    : [];
+  const check = useQuery({
+    queryKey: ['run-check', slug, runName],
+    enabled: needsRun && !!runName,
+    retry: false,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/runs/{name}/check', {
+          params: { path: { slug, name: runName } },
+        }),
+      ),
+  });
   const body = () =>
     Object.fromEntries(
       fields.flatMap((f) => {
@@ -340,6 +380,7 @@ function StartJob({ slug }: { slug: string }) {
         }),
       ),
   });
+  const once = useOnce();
   const submit = useMutation({
     mutationFn: () =>
       unwrap(
@@ -348,7 +389,7 @@ function StartJob({ slug }: { slug: string }) {
           body: {
             operation: operation!.name,
             parameters: params,
-            run_name: run || null,
+            run_name: runName || null,
             label: label || null,
             inputs: [],
           },
@@ -358,10 +399,11 @@ function StartJob({ slug }: { slug: string }) {
       setLabel('');
       void client.invalidateQueries({ queryKey: ['jobs', slug] });
     },
+    onSettled: once.done,
   });
   const send = (event: FormEvent) => {
     event.preventDefault();
-    submit.mutate();
+    once.start(() => submit.mutate());
   };
 
   if (operations.isPending) return <Loading what="operations" />;
@@ -375,64 +417,89 @@ function StartJob({ slug }: { slug: string }) {
   return (
     <form onSubmit={send}>
       <h2>Start a run</h2>
-      <label className="field">
-        Operation
-        <select
-          value={operation.name}
-          onChange={(e) => {
-            setChosen(e.target.value);
-            setValues({});
-            submit.reset();
-          }}
-        >
-          {operations.data.map((o) => (
-            <option key={o.name}>{o.name}</option>
-          ))}
-        </select>
-        <small>{operation.description.replaceAll('``', '')}</small>
-      </label>
-      {fields.map((f) => (
-        <label key={`${operation.name}.${f.name}`} className="field">
-          <span className="mono">{f.name}</span>
-          {f.choices || f.type === 'boolean' ? (
-            <select
-              value={values[f.name] ?? f.initial}
-              required={f.required}
-              onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-            >
-              {f.required && !f.initial && <option value="">Choose…</option>}
-              {(f.choices ?? ['true', 'false']).map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              type={f.type === 'integer' || f.type === 'number' ? 'number' : 'text'}
-              step={f.type === 'integer' ? 1 : 'any'}
-              min={f.min}
-              max={f.max}
-              required={f.required}
-              value={values[f.name] ?? f.initial}
-              onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-            />
-          )}
-          {f.help && <small>{f.help.replaceAll('``', '')}</small>}
+      {operations.data.length > 1 && (
+        <label className="field">
+          Operation
+          <select
+            value={operation.name}
+            onChange={(e) => {
+              setChosen(e.target.value);
+              setValues({});
+              submit.reset();
+            }}
+          >
+            {operations.data.map((o) => (
+              <option key={o.name}>{o.name}</option>
+            ))}
+          </select>
         </label>
-      ))}
-      {runs.length > 0 && (
+      )}
+      {fields.map((f) =>
+        f.name === 'preview' && f.type === 'boolean' ? (
+          <div key={`${operation.name}.${f.name}`} className="field">
+            <span>Quality</span>
+            <span className="ui">
+              <Segmented
+                label="Quality"
+                value={values[f.name] ?? f.initial}
+                onChange={(v) => setValues((all) => ({ ...all, [f.name]: v }))}
+                options={[
+                  { value: 'true', label: 'Preview' },
+                  { value: 'false', label: 'Full' },
+                ]}
+              />
+            </span>
+          </div>
+        ) : (
+          <label key={`${operation.name}.${f.name}`} className="field">
+            <span className="mono">{f.name}</span>
+            {f.choices || f.type === 'boolean' ? (
+              <select
+                value={values[f.name] ?? f.initial}
+                required={f.required}
+                onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+              >
+                {f.required && !f.initial && <option value="">Choose…</option>}
+                {(f.choices ?? ['true', 'false']).map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type={f.type === 'integer' || f.type === 'number' ? 'number' : 'text'}
+                step={f.type === 'integer' ? 1 : 'any'}
+                min={f.min}
+                max={f.max}
+                required={f.required}
+                value={values[f.name] ?? f.initial}
+                onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+              />
+            )}
+            {f.help && <small>{f.help.replaceAll('``', '')}</small>}
+          </label>
+        ),
+      )}
+      {(runs.length > 0 || needsRun) && (
         <label className="field">
           <span>
-            Pin a run document <span className="muted">(optional)</span>
+            {needsRun ? (
+              'Run'
+            ) : (
+              <>
+                Pin a run document <span className="muted">(optional)</span>
+              </>
+            )}
           </span>
-          <select value={run} onChange={(e) => setRun(e.target.value)}>
-            <option value="">None</option>
+          <select value={runName} required={needsRun} onChange={(e) => setRun(e.target.value)}>
+            {!needsRun && <option value="">None</option>}
             {runs.map((r) => (
               <option key={r.name}>{r.name}</option>
             ))}
           </select>
-          <small>Records exactly which revisions this job used.</small>
+          {!needsRun && <small>Records exactly which revisions this job used.</small>}
         </label>
       )}
+      {check.data?.materials_problem && <MaterialsNotice problem={check.data.materials_problem} />}
       <label className="field">
         <span>
           Label <span className="muted">(optional)</span>
@@ -441,15 +508,15 @@ function StartJob({ slug }: { slug: string }) {
       </label>
       {estimate.data?.time_s != null && (
         <p className="muted" role="status">
-          About{' '}
-          {estimate.data.time_s < 90
-            ? `${estimate.data.time_s.toFixed(0)} s`
-            : `${(estimate.data.time_s / 60).toFixed(0)} min`}{' '}
-          ({estimate.data.confidence} confidence)
+          {about(estimate.data.time_s)}
         </p>
       )}
       {submit.error && <Failure title="Not started." error={submit.error} />}
-      <button type="submit" className="primary wide" disabled={submit.isPending}>
+      <button
+        type="submit"
+        className="primary wide"
+        disabled={submit.isPending || !!(needsRun && check.data?.materials_problem)}
+      >
         {submit.isPending ? 'Starting…' : 'Start run'}
       </button>
     </form>

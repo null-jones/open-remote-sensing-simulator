@@ -9,6 +9,7 @@ floor the sunlight that it intercepts, times ``F``.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -16,7 +17,7 @@ from tests.render.render_helpers import WL, parts_scene, plane, renders, setting
 from tests.render.test_specular import GRID, METALS, metal, pane, plate, white
 
 from orss.errors import RenderError
-from orss.render import glint, specular
+from orss.render import glint, specular, tracer
 from orss.render.camera import direction_vector
 from orss.render.fresnel import fresnel_reflectance
 from orss.render.fresnel import slab_reflectance_transmittance as slab
@@ -28,6 +29,9 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.renderer import Renderer
+from orss.render.scene import RenderScene, compile_scene
+from orss.render.split import split_first_hits
+from orss.scene.spec.models import SceneSpec
 
 
 def _steel():
@@ -484,3 +488,87 @@ def test_a_rough_surface_gets_only_the_part_of_the_sun_above_the_horizon():
     mean, error = ratio.mean(0), ratio.std(0, ddof=1) / math.sqrt(len(ratio))
     assert np.all(np.abs(mean - share) <= 0.01 + 5 * error), (mean, share, error)
     assert np.all(error <= 0.02)
+
+
+# --------------------------------------------------------------------------- dirty glazing
+
+
+def test_glint_on_glass_under_dirt_is_the_same_with_the_first_hit_split(monkeypatch):
+    """Glazing with two kinds of dirt on it is a layered surface. Its camera hits on dirt are
+    split over the diffuse materials (WP-1.10g); hits on glass must glint as before: by the
+    share of the pane in each pixel, and the same with the split switched off."""
+    mirror = pane(0.02, 0.0, WL)
+
+    def layer(material: str) -> dict:
+        return {
+            "type": "noise",
+            "name": material,
+            "material": material,
+            "coverage": 0.25,
+            "scales_m": [0.05],
+            "softness": 1.0,
+        }
+
+    document = {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
+        "ground": {"material": "dirty"},
+        "materials": {
+            "glass": {"reflectance": 0.5},
+            "dust": {"reflectance": 0.001},
+            "soot": {"reflectance": 0.002},
+            "dirty": {
+                "type": "layered",
+                "base": {"material": "glass"},
+                "layers": [layer("dust"), layer("soot")],
+            },
+        },
+    }
+    layered = compile_scene(SceneSpec.model_validate(document), seed=3)
+    table = layered.materials
+    names = list(table.names or [])
+    swapped = MaterialTable(
+        [mirror if n == "glass" else m for m, n in zip(table.materials, names, strict=True)],
+        names,
+    )
+    labels = replace(layered.labels, spectra=tuple(c.key for c in swapped.curves))
+    layered = replace(layered, materials=swapped, labels=labels)
+
+    def render(scene: RenderScene):
+        renderer = Renderer(
+            scene,
+            small_camera(
+                8,
+                8,
+                0.25,
+                view_zenith_deg=40.0,
+                view_azimuth_deg=330.0,
+                projection="orthographic",
+            ),
+            40.0,
+            150.0,
+            settings=settings(samples_per_pixel=512, seed=5),
+        )
+        return next(iter(renderer.tiles())), list(renderer.labels.materials)
+
+    splits = []
+
+    def spy(*args):
+        splits.append(split_first_hits(*args))
+        return splits[-1]
+
+    monkeypatch.setattr(tracer, "split_first_hits", spy)
+    on, materials = render(layered)
+    assert any(s is not None for s in splits)
+    monkeypatch.setattr(tracer, "split_first_hits", lambda *a: None)
+    off, _ = render(layered)
+    k_on = on.transfer(WL).k_dir
+    assert k_on == pytest.approx(off.transfer(WL).k_dir, rel=1e-3, abs=0)
+
+    clean = parts_scene([(*plane(200.0, 0.01), [0])], [mirror])
+    alone = render(clean)[0].transfer(WL).k_dir.mean((0, 1))
+    assert alone.min() > 1.0  # thousands of times what the dirt returns
+    share = on.truth.material_abundance[..., materials.index("glass")].mean()
+    assert 0.3 < share < 0.8
+    assert k_on.mean((0, 1)) == pytest.approx(share * alone, rel=0.03)

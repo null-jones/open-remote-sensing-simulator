@@ -35,6 +35,7 @@ from orss.render.intersect import make_intersector
 from orss.render.materials import SPECULAR
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
+from orss.render.split import spectra_per_hit
 from orss.render.terrain import TerrainGround
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -138,6 +139,9 @@ _TRACE_BYTES_PER_PIXEL = 3_000
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
+#: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
+#: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
+_SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
 #: one flattened triangle in the intersector and the scene arrays, bytes. A terrain triangle,
 #: held once however many workers, costs less: 145 while its intersector is built (of which
 #: Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
@@ -216,18 +220,22 @@ def tile_bytes(
     cols: int,
     n_sky_bases: int,
     n_wavelengths: int,
+    spectra_per_hit: int = 0,
     specular: bool = False,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
     The block is ``pixels * (1 + bases) * wavelengths`` values; the bytes per value and per
-    pixel were measured on macOS with 9 channels and 405 wavelengths.
+    pixel were measured on macOS with 9 channels and 405 wavelengths. ``spectra_per_hit`` is
+    what a camera hit of a layered surface is split into
+    (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
     # the random permutations of the three nets; glass or metal adds a fourth
     sampler = (8 if specular else 6) * settings.samples_per_pixel
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
-    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + values)
+    split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
+    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
 
 
 @dataclass(frozen=True)
@@ -237,6 +245,11 @@ class RenderEstimate:
     peak_bytes: int
     seconds: float
     tiles_in_flight: int
+
+
+def _split_spectra(scene: RenderScene) -> int:
+    layered = scene.layered
+    return 0 if layered is None else spectra_per_hit(scene.materials, layered)
 
 
 def estimate_render(
@@ -258,6 +271,7 @@ def estimate_render(
         camera.cols,
         n_sky_bases,
         n_wavelengths,
+        _split_spectra(scene),
         scene.materials.has_specular,
     )
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
@@ -671,6 +685,7 @@ class Renderer:
             self.camera.cols,
             len(self.sky_bases),
             n_wavelengths,
+            _split_spectra(self.scene),
             self.scene.materials.has_specular,
         )
         return max(1, min(workers, memory_budget(self.settings) // each))

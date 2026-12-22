@@ -1,7 +1,7 @@
 """The 3D view of a scene: a description and a GLB."""
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
@@ -12,6 +12,7 @@ from orss.api.context import Context, ContextDep
 from orss.services.material_library import (
     MaterialLibraryBuilding,
     material_library_building,
+    material_library_share,
     material_library_warming,
 )
 from orss.services.scene3d import SceneView, SceneViewInfo, build_view, view_revision
@@ -31,8 +32,17 @@ class MaterialLibraryState(BaseModel):
 
     building: bool
     """It is being built (only the first time), and views of measured materials wait."""
+    share: float | None = None
+    """How much of the build is done, 0 to 1, where known."""
 
 
+Detail = Annotated[
+    Literal["first", "full"],
+    Query(
+        description="`first` answers as soon as it can, with layered surfaces baked coarsely "
+        "unless the full view is already at hand (`coarse` says which)."
+    ),
+]
 Texture = Annotated[int, Query(ge=64, le=2048, description="Longest side of the ground texture.")]
 
 
@@ -43,37 +53,48 @@ async def _view(
     scene: str | None,
     run: str | None,
     texture: int,
+    detail: str,
 ) -> SceneView:
     """The view from the cache, or built in a slot of the heavy queue."""
     root = context.project(slug)
     key = await run_in_threadpool(view_revision, root, scene=scene, run=run, texture_px=texture)
     key = f"{slug}/{scene or ''}/{run or ''}/{key}"
     view = context.views.get(key)
+    coarse = view is None and detail == "first"
+    if coarse:
+        key = f"{key}/first"
+        view = context.views.get(key)
     if view is None:
 
         def build() -> SceneView:
-            return build_view(root, scene=scene, run=run, texture_px=texture)
+            return build_view(root, scene=scene, run=run, texture_px=texture, coarse=coarse)
 
         while True:
             try:
                 view = await context.heavy.run(request, build)
                 break
             except MaterialLibraryBuilding:
-                # Waited for outside the queue, so other requests are not held up.
-                while material_library_warming() and not await request.is_disconnected():
+                # Waited for outside the queue, so other requests are not held up. Another
+                # request may be the one building, or the background task.
+                while not await request.is_disconnected():
                     await asyncio.sleep(_POLL_S)
+                    if not (material_library_warming() or material_library_building()):
+                        break
         context.views.put(key, view)
     return view
 
 
 def _headers(view: SceneView) -> dict[str, str]:
-    return {"ETag": f'"{view.info.revision}"', "Cache-Control": "private, no-cache"}
+    tag = view.info.revision + ("-first" if view.info.coarse else "")
+    return {"ETag": f'"{tag}"', "Cache-Control": "private, no-cache"}
 
 
 @router.get("/material-library", operation_id="getMaterialLibrary")
 async def material_library() -> MaterialLibraryState:
     """Whether the material library is being built, to say why a view takes long."""
-    return MaterialLibraryState(building=material_library_building())
+    return MaterialLibraryState(
+        building=material_library_building(), share=material_library_share()
+    )
 
 
 @router.get(
@@ -90,9 +111,10 @@ async def info(
     scene: str | None = None,
     run: str | None = None,
     texture: Texture = 1024,
+    detail: Detail = "full",
 ) -> SceneViewInfo | Response:
     """What the 3D view of a saved scene (``scene``) or run (``run``) contains."""
-    view = await _view(request, context, slug, scene, run, texture)
+    view = await _view(request, context, slug, scene, run, texture, detail)
     headers = _headers(view)
     if unchanged(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
@@ -116,9 +138,10 @@ async def model(
     scene: str | None = None,
     run: str | None = None,
     texture: Texture = 1024,
+    detail: Detail = "full",
 ) -> Response:
     """The view as a binary glTF, positions relative to the description's ``origin_m``."""
-    view = await _view(request, context, slug, scene, run, texture)
+    view = await _view(request, context, slug, scene, run, texture, detail)
     headers = _headers(view)
     if unchanged(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)

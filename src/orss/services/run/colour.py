@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.model import AtmosphereTables
 from orss.instrument import band_radiance
+from orss.services.colour import TRUE_COLOUR_NM, nearest_bands
 from orss.services.run.plan import RunPlan
 
 __all__ = [
@@ -28,7 +29,6 @@ GAMMA = 2.2
 #: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
 #: among dark ground keep their colour.
 LOWEST_WHITE = 0.4
-TRUE_COLOUR_NM = (640.0, 550.0, 460.0)
 #: what a missing value is shown as
 MISSING = (255, 0, 255)
 
@@ -36,7 +36,7 @@ MISSING = (255, 0, 255)
 def quicklook_bands(plan: RunPlan) -> list[int]:
     """The bands shown as red, green and blue."""
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
-    return [int(np.argmin(np.abs(centres - w))) for w in TRUE_COLOUR_NM]
+    return nearest_bands(centres.tolist(), TRUE_COLOUR_NM)
 
 
 def irradiance_factor(plan: RunPlan, tables: AtmosphereTables) -> NDArray[np.float64]:

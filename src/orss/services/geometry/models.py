@@ -6,6 +6,8 @@ __all__ = [
     "GeometryProblem",
     "GeometryReport",
     "ObjectCounts",
+    "Qualities",
+    "QualityCheck",
     "RunSummary",
     "SceneExtent",
 ]
@@ -15,6 +17,22 @@ Point = tuple[float, float]
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class QualityCheck(_Model):
+    """Whether a run can be simulated at one quality."""
+
+    can_run: bool
+    reason: str | None = None
+    """Why it cannot, for a person; null if it can."""
+
+
+class Qualities(_Model):
+    """A run at each quality it can be asked for."""
+
+    preview: QualityCheck
+    """``--preview``: at most 320 pixels a side, fewer samples."""
+    full: QualityCheck
 
 
 class GeometryProblem(_Model):
@@ -28,6 +46,9 @@ class GeometryProblem(_Model):
     """Objects (for ``objects_overlap``, pairs) with this problem."""
     objects: tuple[str, ...] = ()
     """The first few of them."""
+    lines: tuple[tuple[str, tuple[str, ...]], ...] = Field(default=(), exclude=True)
+    """A short line for each of the first few instances, with the objects it is about (a group
+    by its name), for the 3D view; not serialised."""
 
 
 class ObjectCounts(_Model):
