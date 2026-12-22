@@ -129,6 +129,8 @@ class Patches:
     Attributes:
         angle_deg, angle_jitter_deg: orientation of rectangles and its spread.
         ragged_m: how far edges wander from the ideal shape, metres.
+        seam_m: above 0, cover only a band this wide inside each patch's edge (the sealed seam
+            of a repair); the same seed and parameters with 0 give the patches themselves.
     """
 
     seed: int
@@ -140,6 +142,7 @@ class Patches:
     angle_deg: float = 0.0
     angle_jitter_deg: float = 2.0
     ragged_m: float = 0.03
+    seam_m: float = 0.0
 
     _HARMONICS = ((2, 0.22), (3, 0.16), (5, 0.1))
 
@@ -160,6 +163,7 @@ class Patches:
         require_non_negative(self.angle_jitter_deg, "angle_jitter_deg")
         require(bool(np.isfinite(self.angle_deg)), "angle_deg", "must be finite")
         require_non_negative(self.ragged_m, "ragged_m")
+        require_non_negative(self.seam_m, "seam_m")
 
     @property
     def mean_area_m2(self) -> float:
@@ -205,7 +209,10 @@ class Patches:
                 rel = p - centres[i]
                 along = rel[:, 0] * cos[i] + rel[:, 1] * sin[i]
                 across = rel[:, 1] * cos[i] - rel[:, 0] * sin[i]
-                inside = (np.abs(along) <= half[i, 0]) & (np.abs(across) <= half[i, 1])
+                depth = np.minimum(half[i, 0] - np.abs(along), half[i, 1] - np.abs(across))
+                inside = depth >= 0.0
+                if self.seam_m > 0.0:
+                    inside &= depth <= self.seam_m
                 return np.asarray(inside.astype(np.float64), dtype=np.float64)
 
         else:
@@ -216,7 +223,11 @@ class Patches:
             def value(p: FloatArray, i: IntArray) -> FloatArray:
                 rel = p - centres[i]
                 limit = base[i] * shape.factor(np.arctan2(rel[:, 1], rel[:, 0]), i)
-                return (np.hypot(rel[:, 0], rel[:, 1]) <= limit).astype(np.float64)
+                depth = limit - np.hypot(rel[:, 0], rel[:, 1])
+                inside = depth >= 0.0
+                if self.seam_m > 0.0:
+                    inside &= depth <= self.seam_m
+                return inside.astype(np.float64)
 
         grown = radius[:, None] + margin
         index = GridIndex(np.concatenate([centres - grown, centres + grown], axis=1))
@@ -269,6 +280,7 @@ class Spots:
         diameter_m: range of diameters, log-uniform.
         strength: range of peak coverage.
         scatter_m: placed spots are moved randomly by up to this much.
+        presence: the chance that each spot is there at all (the share of bays with a stain).
     """
 
     seed: int
@@ -281,6 +293,7 @@ class Spots:
     core: float = 0.3
     droplets: int = 0
     scatter_m: float = 0.0
+    presence: float = 1.0
 
     _HARMONICS = ((2, 0.2), (3, 0.16), (5, 0.1), (9, 0.06))
 
@@ -301,6 +314,7 @@ class Spots:
         require_fraction(self.core, "core")
         require(0 <= self.droplets <= 40, "droplets", "must be from 0 to 40")
         require_non_negative(self.scatter_m, "scatter_m")
+        require_fraction(self.presence, "presence")
 
     def _placed(self, centres: Points) -> Scattered:
         xy = np.asarray(centres, dtype=np.float64).reshape(-1, 2)
@@ -349,6 +363,7 @@ class Spots:
         shape = _Harmonics.draw(
             items, tuple((k, a * self.irregularity) for k, a in self._HARMONICS), 10
         )
+        strength = np.where(items.uniform(5) < self.presence, strength, 0.0)
         out = self._discs(points, items.centres_m, radius, strength, shape)
         if self.droplets:
             count = len(radius)

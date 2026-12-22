@@ -86,6 +86,14 @@ view_zenith_deg towards view_azimuth_deg (the direction from the scene to the se
 row 0 is the top and columns run to the right; images are never mirrored. At nadir with no
 heading, north is up and east is right.
 
+## Layered surfaces (wear, markings, dirt)
+A material can be {type: layered, base: {material: asphalt}, layers: [...]}. Layers, bottom
+first, are noise, blend, patches, cracks, markings, paths or spots; each covers a fraction of
+what is below (see get_schema detail=json_schema for fields). Lengths are metres;
+rotation_deg is counter-clockwise from EAST. Name layers so their pattern survives edits; set
+the scene's seed for another variation. Base brightness {cv: 0.15} makes asphalt uneven.
+Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
+
 ## How results work
 - A write that does not validate is NOT saved: valid=false with issues (document, path as a
   JSON Pointer, message saying what is valid). Fix those paths and try again.

@@ -21,6 +21,24 @@ from orss.scene.surface._index import GridIndex
 from orss.scene.surface.fields import Points, PolylineDistance
 
 
+def _band(distance: FloatArray, distance_m: float, fade_m: float | None) -> FloatArray:
+    """1 up to ``distance_m - fade_m``, falling smoothly to 0 at ``distance_m``; ``fade_m``
+    ``None`` fades over the whole distance and 0 is a hard edge."""
+    fade = distance_m if fade_m is None else fade_m
+    if fade <= 0.0:
+        return (distance <= distance_m).astype(np.float64)
+    past = np.minimum((distance - (distance_m - fade)) / fade, 1.0)
+    return np.asarray(1.0 - smoothstep(past), dtype=np.float64)
+
+
+def _require_fade(fade_m: float | None, distance_m: float) -> None:
+    require(
+        fade_m is None or 0.0 <= fade_m <= distance_m,
+        "fade_m",
+        "must be from 0 to distance_m",
+    )
+
+
 def _ring(polygon: Points) -> Points:
     xy = np.asarray(polygon, dtype=np.float64)
     require(
@@ -63,9 +81,11 @@ class NearPolyline:
 
     polylines: tuple[Points, ...]
     distance_m: float
+    fade_m: float | None = None
 
     def __post_init__(self) -> None:
         require_positive(self.distance_m, "distance_m")
+        _require_fade(self.fade_m, self.distance_m)
         PolylineDistance(self.polylines, self.distance_m)
 
     @cached_property
@@ -73,8 +93,7 @@ class NearPolyline:
         return PolylineDistance(self.polylines, self.distance_m)
 
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
-        d = self._distance(points_m)
-        return 1.0 - smoothstep(np.minimum(d / self.distance_m, 1.0))
+        return _band(self._distance(points_m), self.distance_m, self.fade_m)
 
 
 @dataclass(frozen=True)
@@ -85,14 +104,16 @@ class NearEdge:
     polygon: Points
     distance_m: float
     inside_only: bool = True
+    fade_m: float | None = None
 
     def __post_init__(self) -> None:
         require_positive(self.distance_m, "distance_m")
+        _require_fade(self.fade_m, self.distance_m)
         _ring(self.polygon)
 
     @cached_property
     def _edge(self) -> NearPolyline:
-        return NearPolyline((_ring(self.polygon),), self.distance_m)
+        return NearPolyline((_ring(self.polygon),), self.distance_m, self.fade_m)
 
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         points = as_points(points_m)
@@ -125,9 +146,11 @@ class NearFootprints:
 
     footprints: tuple[Footprint, ...]
     distance_m: float = 0.0
+    fade_m: float | None = None
 
     def __post_init__(self) -> None:
         require_non_negative(self.distance_m, "distance_m")
+        _require_fade(self.fade_m, self.distance_m)
 
     @cached_property
     def _shapes(self) -> tuple[FloatArray, GridIndex]:
@@ -157,9 +180,7 @@ class NearFootprints:
                 np.maximum(np.abs(dx * cos + dy * sin) - half_length, 0.0),
                 np.maximum(np.abs(dy * cos - dx * sin) - half_width, 0.0),
             )
-            if self.distance_m > 0:
-                return 1.0 - smoothstep(gap / self.distance_m)
-            return np.asarray((gap <= 0.0).astype(np.float64), dtype=np.float64)
+            return _band(gap, self.distance_m, self.fade_m)
 
         return index.reduce(as_points(points_m), value)
 

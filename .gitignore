@@ -36,3 +36,5 @@ mise.local.toml
 
 # Downloaded third-party data (spectral libraries); never committed
 data/
+studio/test-results/
+studio/playwright-report/

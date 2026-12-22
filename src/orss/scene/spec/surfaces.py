@@ -1,0 +1,770 @@
+"""Layered surfaces (ADR-0002): a base material and ordered layers, each covering a fraction.
+
+Every position is in metres in the scene's frame (x east, y north) and every direction,
+``rotation_deg``, ``start_deg`` and ``sweep_deg``, is in degrees counter-clockwise from east,
+as for object and region rotations (and unlike the sun's azimuth).
+
+The models describe; :mod:`orss.scene.layered` turns them into functions of position.
+"""
+
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AllowInfNan,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Strict,
+    model_validator,
+)
+
+from orss.scene.spec.common import (
+    MAX_POLYGON_VERTICES,
+    MAX_SEED,
+    Angle,
+    ClassId,
+    Fraction,
+    Point2,
+    Region,
+    Size2,
+)
+from orss.specs.base import (
+    Id,
+    Problem,
+    SpecModel,
+    StrictInt,
+    duplicate_problems,
+    fixed_length,
+    raise_problems,
+)
+from orss.specs.codes import IssueCode
+
+MAX_LAYERS = 32
+"""Most layers in one surface."""
+MAX_BLEND = 8
+"""Most materials in one blend."""
+MAX_STROKES = 1000
+"""Most drawing elements written in one markings layer."""
+MAX_BAYS = 500
+MAX_LINE_POINTS = 1000
+MAX_LINES = 1000
+MAX_CENTERS = 5000
+MAX_FOOTPRINTS = 5000
+MAX_BRIGHTNESS_CV = 0.35
+MIN_SCALE_M = 0.005
+"""Smallest noise feature size in metres."""
+
+
+Size = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=10_000)]
+"""A width, spacing or diameter in metres."""
+Distance = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=10_000)]
+NoiseScale = Annotated[float, Strict(), AllowInfNan(False), Field(ge=MIN_SCALE_M, le=10_000)]
+Scales = Annotated[tuple[NoiseScale, ...], Field(min_length=1, max_length=8)]
+Range = Annotated[tuple[Size, Size], BeforeValidator(fixed_length(2, "[minimum, maximum]"))]
+FractionRange = Annotated[
+    tuple[Fraction, Fraction], BeforeValidator(fixed_length(2, "[minimum, maximum]"))
+]
+Line = Annotated[tuple[Point2, ...], Field(min_length=2, max_length=MAX_LINE_POINTS)]
+Lines = Annotated[tuple[Line, ...], Field(min_length=1, max_length=MAX_LINES)]
+Polygon = Annotated[tuple[Point2, ...], Field(min_length=3, max_length=MAX_POLYGON_VERTICES)]
+Seed = Annotated[int, Strict(), Field(ge=0, le=MAX_SEED)]
+
+
+def _problem(field: str, message: str, code: IssueCode = IssueCode.INVALID_VALUE) -> Problem:
+    return Problem((field,), code, message)
+
+
+def _ordered(field: str, value: tuple[float, float]) -> list[Problem]:
+    if value[0] <= value[1]:
+        return []
+    return [
+        _problem(
+            field,
+            f"must be [minimum, maximum] with minimum <= maximum; got [{value[0]!r}, {value[1]!r}]",
+            IssueCode.INVALID_RANGE,
+        )
+    ]
+
+
+def _one_of(model: SpecModel, first: str, second: str, what: str) -> list[Problem]:
+    given = [getattr(model, first) is not None, getattr(model, second) is not None]
+    if given == [False, False]:
+        return [
+            _problem(
+                first, f"is required: give '{first}' or '{second}' ({what})", IssueCode.REQUIRED
+            )
+        ]
+    if given == [True, True]:
+        return [
+            _problem(
+                second, f"give '{first}' or '{second}', not both", IssueCode.CONFLICTING_FIELDS
+            )
+        ]
+    return []
+
+
+# --------------------------------------------------------------------------- materials of layers
+
+
+class Brightness(SpecModel):
+    """A slow change of brightness at the same spectral shape.
+
+    The material is split by area into a darker and a lighter copy, its reflectance times
+    ``1 - d`` and ``1 + d`` with ``d = sqrt(3) cv``. The lighter share is uniform noise, so the
+    mean factor is 1 and the coefficient of variation is ``cv``. A spectrum times ``1 + d``
+    must not exceed 1.
+    """
+
+    cv: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=MAX_BRIGHTNESS_CV)] = Field(
+        description="Coefficient of variation of the brightness over the ground; airborne "
+        "asphalt shows 0.08 to 0.32."
+    )
+    scales_m: Scales = Field(
+        default=(15.0, 2.0), description="Feature sizes of the variation in metres."
+    )
+
+
+class _Painted(SpecModel):
+    """Something that is made of one material."""
+
+    material: Id | None = Field(
+        default=None,
+        description="Id of a material of the materials table (not itself layered). Give this "
+        "or 'class'.",
+    )
+    class_id: ClassId | None = Field(
+        default=None,
+        alias="class",
+        title="Material class",
+        description="A material class, instead of 'material': one spectrum is drawn from it "
+        "for the scene.",
+    )
+    brightness: Brightness | None = Field(
+        default=None, description="Vary the brightness of this material over the ground."
+    )
+
+    model_config = ConfigDict(
+        serialize_by_alias=True,
+        json_schema_extra={"oneOf": [{"required": ["material"]}, {"required": ["class"]}]},
+    )
+
+    def _paint_problems(self) -> list[Problem]:
+        return _one_of(self, "material", "class_id", "what this is made of")
+
+    @model_validator(mode="after")
+    def _check_paint(self) -> Self:
+        problems = self._paint_problems()
+        # Report under the name the document uses.
+        raise_problems(
+            [
+                Problem(
+                    tuple("class" if part == "class_id" else part for part in p.path),
+                    p.code,
+                    p.message.replace("class_id", "class"),
+                )
+                for p in problems
+            ]
+        )
+        return self
+
+
+class BlendPart(_Painted):
+    """One material of a blend and its mean share of the area."""
+
+    share: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1)] = Field(
+        description="Mean fraction of the blended area; the shares of a blend add to 1."
+    )
+
+
+Parts = Annotated[tuple[BlendPart, ...], Field(min_length=2, max_length=MAX_BLEND)]
+_SHARE_HELP = "Materials that alternate smoothly over the ground, each with its mean share."
+_BLEND_SCALES_HELP = "Sizes in metres of the areas where one material prevails."
+_SHARPNESS_HELP = "0 mixes everywhere in the given shares; larger values give distinct areas."
+
+
+def _share_problems(parts: tuple[BlendPart, ...] | None) -> list[Problem]:
+    if parts is None:
+        return []
+    total = sum(part.share for part in parts)
+    if abs(total - 1.0) <= 1e-6:
+        return []
+    return [_problem("blend", f"the shares must add to 1; they add to {total:.6g}")]
+
+
+class Base(_Painted):
+    """What lies under all layers: one material, or a blend of several."""
+
+    blend: Parts | None = Field(default=None, description=_SHARE_HELP)
+    scales_m: Scales = Field(default=(12.0, 4.0, 1.2), description=_BLEND_SCALES_HELP)
+    sharpness: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=50)] = Field(
+        default=2.0, description=_SHARPNESS_HELP
+    )
+
+    model_config = ConfigDict(
+        serialize_by_alias=True,
+        json_schema_extra={
+            "oneOf": [{"required": ["material"]}, {"required": ["class"]}, {"required": ["blend"]}]
+        },
+    )
+
+    def _paint_problems(self) -> list[Problem]:
+        if self.blend is None:
+            return _one_of(self, "material", "class_id", "or 'blend'")
+        extra = [
+            name
+            for name, value in (
+                ("material", self.material),
+                ("class_id", self.class_id),
+                ("brightness", self.brightness),
+            )
+            if value is not None
+        ]
+        return [
+            _problem(
+                name,
+                "not with 'blend': give it on the blend's materials",
+                IssueCode.CONFLICTING_FIELDS,
+            )
+            for name in extra
+        ] + _share_problems(self.blend)
+
+
+# --------------------------------------------------------------------------- masks
+
+
+class _Mask(SpecModel):
+    invert: bool = Field(default=False, description="Use everywhere except where the mask is.")
+
+
+class InsidePolygonMask(_Mask):
+    """Inside a polygon."""
+
+    type: Literal["inside_polygon"] = Field(description="Selects this mask.")
+    polygon_m: Polygon = Field(description="Corners [east, north] in metres, in order.")
+
+
+class _Banded(_Mask):
+    distance_m: Size = Field(description="How far the mask reaches, metres.")
+    fade_m: Distance | None = Field(
+        default=None,
+        description="Width of the soft outer part, at most distance_m; 0 is a hard edge. "
+        "Default: the whole distance.",
+    )
+
+    @model_validator(mode="after")
+    def _check_fade(self) -> Self:
+        if self.fade_m is not None and self.fade_m > self.distance_m:
+            raise_problems([_problem("fade_m", "must be at most distance_m")])
+        return self
+
+
+class NearEdgeMask(_Banded):
+    """Near the edge of a polygon (dirt along a kerb)."""
+
+    type: Literal["near_edge"] = Field(description="Selects this mask.")
+    polygon_m: Polygon = Field(description="Corners [east, north] in metres, in order.")
+    inside_only: bool = Field(default=True, description="Nothing outside the polygon.")
+
+
+class NearPolylineMask(_Banded):
+    """Near lines (a kerb, a drain, a fence)."""
+
+    type: Literal["near_polyline"] = Field(description="Selects this mask.")
+    polylines_m: Lines = Field(description="Lines, each a list of [east, north] points.")
+
+
+class FootprintSpec(SpecModel):
+    """An oriented rectangle on the ground."""
+
+    center_m: Point2 = Field(description="Centre [east, north] in metres.")
+    size_m: Size2 = Field(description="Length (along rotation_deg) and width in metres.")
+    rotation_deg: Angle = Field(default=0.0, description="Degrees counter-clockwise from east.")
+
+
+class _Around(_Mask):
+    distance_m: Distance = Field(
+        default=0.0, description="How far beyond the outlines the mask reaches, metres."
+    )
+    fade_m: Distance | None = Field(
+        default=None, description="Width of the soft outer part; 0 is a hard edge."
+    )
+
+    @model_validator(mode="after")
+    def _check_fade(self) -> Self:
+        if self.fade_m is not None and self.fade_m > self.distance_m:
+            raise_problems([_problem("fade_m", "must be at most distance_m")])
+        return self
+
+
+class NearFootprintsMask(_Around):
+    """Under and around rectangles given here."""
+
+    type: Literal["near_footprints"] = Field(description="Selects this mask.")
+    footprints: Annotated[
+        tuple[FootprintSpec, ...], Field(min_length=1, max_length=MAX_FOOTPRINTS)
+    ] = Field(description="The outlines.")
+
+
+class NearObjectsMask(_Around):
+    """Under and around the scene's objects of some label classes (stains under parked cars).
+
+    Outlines are the footprints of the (scattered) boxes, planes, spheres and cylinders, turned
+    by their rotation about the vertical; spheres and cylinders count as squares.
+    """
+
+    type: Literal["near_objects"] = Field(description="Selects this mask.")
+    semantic_classes: Annotated[tuple[Id, ...], Field(min_length=1, max_length=32)] = Field(
+        description="Label classes of the objects, for example [vehicle]."
+    )
+
+
+Mask = Annotated[
+    InsidePolygonMask | NearEdgeMask | NearPolylineMask | NearFootprintsMask | NearObjectsMask,
+    Field(discriminator="type"),
+]
+
+
+# --------------------------------------------------------------------------- drawing elements
+
+
+_WIDTH_HELP = "Width of the painted line in metres."
+
+
+class SegmentStroke(SpecModel):
+    """A straight painted line with flat ends."""
+
+    type: Literal["segment"] = Field(description="Selects a straight line.")
+    start_m: Point2 = Field(description="One end [east, north].")
+    end_m: Point2 = Field(description="The other end.")
+    width_m: Size = Field(default=0.1, description=_WIDTH_HELP)
+
+    @model_validator(mode="after")
+    def _ends(self) -> Self:
+        if self.start_m == self.end_m:
+            raise_problems([_problem("end_m", "must differ from start_m")])
+        return self
+
+
+class PolylineStroke(SpecModel):
+    """Straight lines through points, with rounded corners."""
+
+    type: Literal["polyline"] = Field(description="Selects connected lines.")
+    points_m: Line = Field(description="Points [east, north] in order.")
+    width_m: Size = Field(default=0.1, description=_WIDTH_HELP)
+
+
+class ArcStroke(SpecModel):
+    """Part of a circle."""
+
+    type: Literal["arc"] = Field(description="Selects an arc.")
+    center_m: Point2 = Field(description="Centre of the circle.")
+    radius_m: Size = Field(description="Radius of the middle of the line.")
+    start_deg: Angle = Field(default=0.0, description="Where it starts, from east.")
+    sweep_deg: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=360)] = Field(
+        default=360.0, description="How far it turns, counter-clockwise."
+    )
+    width_m: Size = Field(default=0.1, description=_WIDTH_HELP)
+
+    @model_validator(mode="after")
+    def _radius(self) -> Self:
+        if self.radius_m < self.width_m / 2:
+            raise_problems([_problem("radius_m", "must be at least width_m / 2")])
+        return self
+
+
+class RectangleStroke(SpecModel):
+    """The outline of a rectangle."""
+
+    type: Literal["rectangle"] = Field(description="Selects a rectangle outline.")
+    center_m: Point2 = Field(description="Centre [east, north].")
+    size_m: Size2 = Field(description="Side lengths, to the middle of the line.")
+    rotation_deg: Angle = Field(default=0.0, description="Turn of the first side from east.")
+    width_m: Size = Field(default=0.1, description=_WIDTH_HELP)
+
+    @model_validator(mode="after")
+    def _size(self) -> Self:
+        if min(self.size_m) <= self.width_m:
+            raise_problems([_problem("size_m", "both sides must be above width_m")])
+        return self
+
+
+class ArrowStroke(SpecModel):
+    """A filled arrow."""
+
+    type: Literal["arrow"] = Field(description="Selects a direction arrow.")
+    tail_m: Point2 = Field(description="Where the arrow starts.")
+    rotation_deg: Angle = Field(default=0.0, description="Direction it points, from east.")
+    length_m: Size = Field(default=2.0, description="Tail to tip.")
+    shaft_width_m: Size = Field(default=0.18, description="Width of the shaft.")
+    head_length_m: Size = Field(default=0.7, description="Length of the head.")
+    head_width_m: Size = Field(default=0.6, description="Width of the head.")
+
+    @model_validator(mode="after")
+    def _shape(self) -> Self:
+        problems = []
+        if self.length_m <= self.head_length_m:
+            problems.append(_problem("length_m", "must be above head_length_m"))
+        if self.head_width_m < self.shaft_width_m:
+            problems.append(_problem("head_width_m", "must be at least shaft_width_m"))
+        raise_problems(problems)
+        return self
+
+
+class CrossingStroke(SpecModel):
+    """A zebra crossing."""
+
+    type: Literal["crossing"] = Field(description="Selects a zebra crossing.")
+    center_m: Point2 = Field(description="Middle of the crossing.")
+    rotation_deg: Angle = Field(default=0.0, description="Walking direction, from east.")
+    span_m: Size = Field(default=6.0, description="Length walked (the road's width).")
+    length_m: Size = Field(default=3.0, description="Length of a stripe (along the road).")
+    stripe_m: Size = Field(default=0.5, description="Width of a stripe.")
+    gap_m: Size = Field(default=0.5, description="Gap between stripes.")
+
+    @model_validator(mode="after")
+    def _fits(self) -> Self:
+        if self.span_m < self.stripe_m:
+            raise_problems([_problem("span_m", "must hold at least one stripe (>= stripe_m)")])
+        if self.span_m / (self.stripe_m + self.gap_m) > 500:
+            raise_problems([_problem("span_m", "gives more than 500 stripes")])
+        return self
+
+
+class BaysStroke(SpecModel):
+    """A row of parking bays: the dividing lines, and optionally the line at their back.
+
+    The row runs from ``start_m`` towards ``rotation_deg``; the bays extend to the left of
+    that direction (counter-clockwise), so a row along east opens to the north, and
+    ``rotation_deg: 180`` from the east end opens to the south.
+    """
+
+    type: Literal["bays"] = Field(description="Selects a row of parking bays.")
+    start_m: Point2 = Field(description="Corner where the row starts.")
+    count: Annotated[int, Strict(), Field(ge=1, le=MAX_BAYS)] = Field(
+        description="Number of bays (count + 1 lines)."
+    )
+    bay_width_m: Size = Field(default=2.4, description="Along the row.")
+    depth_m: Size = Field(default=4.8, description="Length of a bay.")
+    rotation_deg: Angle = Field(default=0.0, description="Direction of the row, from east.")
+    width_m: Size = Field(default=0.1, description=_WIDTH_HELP)
+    back_line: bool = Field(default=False, description="Also paint the line along the far side.")
+
+
+Stroke = Annotated[
+    SegmentStroke
+    | PolylineStroke
+    | ArcStroke
+    | RectangleStroke
+    | ArrowStroke
+    | CrossingStroke
+    | BaysStroke,
+    Field(discriminator="type"),
+]
+
+
+# --------------------------------------------------------------------------- layers
+
+
+class WarpSpec(SpecModel):
+    """Domain warping, which turns round blobs into ragged ones."""
+
+    amplitude_m: Distance = Field(description="How far positions are moved, metres.")
+    scale_m: NoiseScale = Field(description="Size of the distortion, metres.")
+
+
+class _LayerCommon(SpecModel):
+    name: Id | None = Field(
+        default=None,
+        description="A name, unique in the surface. It fixes the layer's random pattern, so a "
+        "named layer keeps its pattern when others are added or its own numbers change.",
+    )
+    seed: Seed | None = Field(
+        default=None,
+        description="Set the random pattern directly instead of deriving it from the scene "
+        "seed, the surface and the layer's name (or content).",
+    )
+    masks: Annotated[tuple[Mask, ...], Field(max_length=8)] = Field(
+        default=(), description="Where the layer may be: the product of these masks."
+    )
+
+
+class NoiseLayer(_LayerCommon, _Painted):
+    """Irregular blotches: dirt, moss, dry or thin grass, bare soil, litter."""
+
+    type: Literal["noise"] = Field(description="Selects noise blotches.")
+    coverage: Fraction = Field(
+        description="Mean fraction of the ground covered (within the masks, where they are 1)."
+    )
+    scales_m: Scales = Field(
+        default=(6.0, 2.0, 0.6, 0.2), description="Sizes of the blotches, large to small."
+    )
+    softness: Fraction = Field(default=0.2, description="0 hard edges, 1 a gradual haze.")
+    warp: WarpSpec | None = Field(default=None, description="Make the shapes ragged.")
+
+
+class BlendLayer(_LayerCommon):
+    """Several materials of one kind alternating slowly (age, mix, wear)."""
+
+    type: Literal["blend"] = Field(description="Selects a blend.")
+    blend: Parts = Field(description=_SHARE_HELP)
+    coverage: Fraction = Field(default=1.0, description="Fraction of what lies below replaced.")
+    scales_m: Scales = Field(default=(12.0, 4.0, 1.2), description=_BLEND_SCALES_HELP)
+    sharpness: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=50)] = Field(
+        default=2.0, description=_SHARPNESS_HELP
+    )
+
+    @model_validator(mode="after")
+    def _shares(self) -> Self:
+        raise_problems(_share_problems(self.blend))
+        return self
+
+
+class Seam(_Painted):
+    """The sealed joint around a patch."""
+
+    width_m: Size = Field(default=0.04, description="Width of the seam, metres.")
+
+
+class PatchesLayer(_LayerCommon, _Painted):
+    """Repairs, resurfaced areas, replaced slabs, placed at random."""
+
+    type: Literal["patches"] = Field(description="Selects patches.")
+    coverage: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, lt=1)] | None = Field(
+        default=None, description="Mean fraction of the ground covered. Or density_per_m2."
+    )
+    density_per_m2: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=100)] | None = (
+        Field(default=None, description="Patches per square metre. Or coverage.")
+    )
+    size_m: Range = Field(default=(0.5, 3.0), description="Range of the long side, metres.")
+    shape: Literal["rectangle", "irregular"] = Field(
+        default="rectangle", description="Cut repairs are rectangles; wear and spills are not."
+    )
+    aspect_min: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1)] = Field(
+        default=0.3, description="Least ratio of the short side to the long one."
+    )
+    rotation_deg: Angle = Field(default=0.0, description="Direction of the long side, from east.")
+    rotation_jitter_deg: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=180)] = (
+        Field(default=2.0, description="Spread of the direction.")
+    )
+    ragged_m: Distance = Field(default=0.03, description="How far edges wander, metres.")
+    seam: Seam | None = Field(default=None, description="A sealed seam round each patch.")
+
+    @model_validator(mode="after")
+    def _check_patches(self) -> Self:
+        raise_problems(
+            _one_of(self, "coverage", "density_per_m2", "how much")
+            + _ordered("size_m", self.size_m)
+        )
+        return self
+
+
+class CracksLayer(_LayerCommon, _Painted):
+    """Cracks and sealed joints: lines (``linear``) or fatigue polygons (``block``)."""
+
+    type: Literal["cracks"] = Field(description="Selects cracks.")
+    pattern: Literal["linear", "block"] = Field(
+        default="linear", description="'linear': wandering lines. 'block': small polygons."
+    )
+    spacing_m: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.05, le=1000)] = Field(
+        description="Linear: typical distance between cracks (at least 0.5). Block: size of "
+        "the polygons."
+    )
+    width_m: Size = Field(default=0.01, description="Typical crack width, metres.")
+    area_fraction: Fraction | None = Field(
+        default=None, description="Block only: the fraction of the ground that is cracked."
+    )
+    broken: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, lt=1)] = Field(
+        default=0.25, description="Linear only: fraction of the length that is missing."
+    )
+    rotation_deg: Angle = Field(
+        default=0.0, description="Linear only: main direction, from east; also across it."
+    )
+    rotation_jitter_deg: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=180)] = (
+        Field(default=12.0, description="Linear only: spread of the direction.")
+    )
+    random_fraction: Fraction = Field(
+        default=0.2, description="Linear only: share of cracks in any direction."
+    )
+    branching: Fraction = Field(default=0.5, description="Linear only: chance of a side branch.")
+    jagged_m: Distance = Field(default=0.035, description="Linear only: small wandering.")
+
+    @model_validator(mode="after")
+    def _check_cracks(self) -> Self:
+        problems = []
+        if self.pattern == "linear":
+            if self.spacing_m < 0.5:
+                problems.append(_problem("spacing_m", "must be at least 0.5 m for linear cracks"))
+            elif self.width_m >= self.spacing_m / 4:
+                problems.append(_problem("width_m", "must be below spacing_m / 4"))
+            if self.area_fraction is not None:
+                problems.append(
+                    _problem(
+                        "area_fraction",
+                        "applies to pattern 'block' only",
+                        IssueCode.CONFLICTING_FIELDS,
+                    )
+                )
+        else:
+            if self.area_fraction is None:
+                problems.append(
+                    _problem("area_fraction", "is required for pattern 'block'", IssueCode.REQUIRED)
+                )
+            if self.width_m >= self.spacing_m:
+                problems.append(_problem("width_m", "must be below spacing_m"))
+        raise_problems(problems)
+        return self
+
+
+class MarkingsLayer(_LayerCommon, _Painted):
+    """Painted lines and symbols."""
+
+    type: Literal["markings"] = Field(description="Selects markings.")
+    strokes: Annotated[tuple[Stroke, ...], Field(min_length=1, max_length=MAX_STROKES)] = Field(
+        description="What is painted."
+    )
+    wear: Fraction | None = Field(
+        default=None, description="0 new, 1 nearly gone. Or paint_left. Default 0."
+    )
+    paint_left: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.17, le=1)] | None = Field(
+        default=None,
+        description="Instead of wear: the mean fraction of the painted area still covered.",
+    )
+
+    @model_validator(mode="after")
+    def _check_wear(self) -> Self:
+        if self.wear is not None and self.paint_left is not None:
+            raise_problems(
+                [
+                    _problem(
+                        "paint_left",
+                        "give 'wear' or 'paint_left', not both",
+                        IssueCode.CONFLICTING_FIELDS,
+                    )
+                ]
+            )
+        return self
+
+
+class PathsLayer(_LayerCommon, _Painted):
+    """Worn tracks, tyre wear, desire lines."""
+
+    type: Literal["paths"] = Field(description="Selects paths.")
+    polylines_m: Lines = Field(description="Middle lines, each a list of [east, north] points.")
+    width_m: Size = Field(default=0.8, description="Width of a track.")
+    softness_m: Distance = Field(default=0.3, description="Width of the soft edge.")
+    strength: Fraction = Field(default=0.9, description="Coverage in the middle of a track.")
+    gauge_m: Distance = Field(
+        default=0.0, description="Above 0: two tracks this far apart, as wheels leave."
+    )
+    ragged_m: Distance = Field(default=0.15, description="Irregularity of the edges.")
+    patchiness: Fraction = Field(
+        default=0.3, description="0 even wear; 1 the track disappears in places."
+    )
+
+
+class SpotsLayer(_LayerCommon, _Painted):
+    """Oil and rust stains, drips, litter, weeds."""
+
+    type: Literal["spots"] = Field(description="Selects spots.")
+    centers_m: Annotated[tuple[Point2, ...], Field(min_length=1, max_length=MAX_CENTERS)] | None = (
+        Field(default=None, description="Where spots may be. Or density_per_m2.")
+    )
+    density_per_m2: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=100)] | None = (
+        Field(default=None, description="Random spots per square metre. Or centers_m.")
+    )
+    diameter_m: Range = Field(default=(0.15, 0.8), description="Range of diameters.")
+    strength: FractionRange = Field(
+        default=(0.4, 0.95), description="Range of peak coverage, above 0."
+    )
+    share: Fraction = Field(
+        default=1.0, description="Chance that each place has its spot (share of bays stained)."
+    )
+    softness: Fraction = Field(default=0.5, description="0 sharp edge, 1 very soft.")
+    irregularity: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=1.5)] = Field(
+        default=1.0, description="0 round discs."
+    )
+    core: Fraction = Field(default=0.3, description="How much darker the middle is than the rim.")
+    droplets: Annotated[StrictInt, Field(ge=0, le=40)] = Field(
+        default=0, description="Small satellite drops per spot."
+    )
+    scatter_m: Distance = Field(default=0.0, description="Random shift of listed places.")
+
+    @model_validator(mode="after")
+    def _check_spots(self) -> Self:
+        problems = _one_of(self, "centers_m", "density_per_m2", "where")
+        problems += _ordered("diameter_m", self.diameter_m)
+        problems += _ordered("strength", self.strength)
+        if self.strength[0] <= 0:
+            problems.append(_problem("strength", "must be above 0"))
+        raise_problems(problems)
+        return self
+
+
+Layer = Annotated[
+    NoiseLayer | BlendLayer | PatchesLayer | CracksLayer | MarkingsLayer | PathsLayer | SpotsLayer,
+    Field(discriminator="type"),
+]
+
+
+class LayeredMaterial(SpecModel):
+    """A surface made of a base and layers that cover it, bottom first (ADR-0002).
+
+    Each layer covers a fraction ``c`` of every point, hiding that fraction of what is below:
+    ``w_top = c_n``, ``w_k = c_k prod_{j>k} (1 - c_j)``, and the rest is the base. The
+    weights are area fractions and add to 1.
+    """
+
+    type: Literal["layered"] = Field(description="Selects a layered surface.")
+    base: Base = Field(description="What lies under all layers.")
+    layers: Annotated[tuple[Layer, ...], Field(max_length=MAX_LAYERS)] = Field(
+        default=(), description="Layers from the bottom up."
+    )
+    area: Region | None = Field(
+        default=None,
+        description="Where the surface is meant to be, for checking markings and cost. The "
+        "ground itself is unbounded.",
+    )
+
+    @model_validator(mode="after")
+    def _unique_names(self) -> Self:
+        raise_problems(
+            duplicate_problems(
+                (
+                    (("layers", i, "name"), layer.name)
+                    for i, layer in enumerate(self.layers)
+                    if layer.name is not None
+                ),
+                what="layer name",
+                code=IssueCode.DUPLICATE_ID,
+            )
+        )
+        return self
+
+
+# --------------------------------------------------------------------------- per object
+
+
+class WeightedMaterial(SpecModel):
+    """One of the materials a scattered object may have."""
+
+    material: Id = Field(description="Id of a material.")
+    weight: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1e6)] = Field(
+        default=1.0, description="Relative frequency."
+    )
+
+
+class Dirt(_Painted):
+    """Dirt on an object: this fraction of its surface, evenly mixed."""
+
+    amount: Fraction = Field(description="Fraction of the surface that is dirt.")
+
+
+class DirtRange(_Painted):
+    """Dirt on scattered objects, a different amount on each."""
+
+    amount: FractionRange = Field(description="Range [minimum, maximum] of the dirt fraction.")
+
+    @model_validator(mode="after")
+    def _range(self) -> Self:
+        raise_problems(_ordered("amount", self.amount))
+        return self
