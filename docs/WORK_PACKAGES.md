@@ -135,7 +135,7 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 
 ### Public project (owner's request, 2026-12-22)
 
-The repository becomes public, with a documentation site on GitHub Pages (`elliej.dev/open-remote-sensing-simulator`), downloads for Windows, macOS and Linux, one visual identity, and scenes worth showing. Documentation layout: `README.md` (what it is, download, run), `docs/README.md` (index), `docs/guides/` (using it), `docs/science/` (physics, validation, research), `docs/development/` (plan, packages, status, orchestration, decisions, reviews).
+The repository becomes public, with a documentation site on GitHub Pages, downloads for Windows, macOS and Linux, one visual identity, and scenes worth showing. Documentation layout: `README.md` (what it is, download, run), `docs/README.md` (index), `docs/guides/` (using it), `docs/science/` (physics, validation, research), `docs/development/` (plan, packages, status, orchestration, decisions, reviews).
 
 | Package | Outcome | Needs | Review |
 |---|---|---|---|
@@ -164,7 +164,7 @@ The repository becomes public, with a documentation site on GitHub Pages (`ellie
 4. Package tree with an importable, documented `__init__.py` for each subpackage in the plan (core, materials, atmosphere, scene, render, platform, instrument, truth, io, factory, services, cli, api, mcp), plus `orss.errors` with a base `OrssError`.
 5. CLI (`typer`): `orss --version` prints the version; `orss doctor` reports Python version, platform, and whether optional components (Mitsuba, libRadtran `uvspec`, a CUDA device) are available, as a table and as `--json`. Exit code 0 when required components are present.
 6. Tests cover the CLI and package import; a test asserts that the default pytest run deselects the four markers.
-7. GitHub Actions workflow: on push and pull request, Ubuntu, runs the same `check` task. macOS job only on manual dispatch (private-repo minutes).
+7. GitHub Actions workflow: on push and pull request, Ubuntu, runs the same `check` task. macOS job only on manual dispatch, to save runner minutes.
 8. `.gitignore`, `.editorconfig`, `CONTRIBUTING.md` (setup, tasks, branch and commit conventions, how to run markers).
 
 ### WP-0.2 Spike S1: Mitsuba 3 across 400–2500 nm · `science`
