@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from orss.core import SpectralGrid
 from orss.errors import StarterPackDataError
 from orss.materials._build_entry import build_pack
+from orss.materials._progress import ProgressCallback
 from orss.materials._ranges import subtract_ranges
 from orss.materials.pack import MaterialPack
 from orss.materials.plausibility import PLAUSIBILITY_TESTS
@@ -301,9 +302,13 @@ def _missing_above(pack: MaterialPack, cuts: dict[str, float]) -> MaterialPack:
 
 
 def starter_pack(
-    openspeclib_dir: str | os.PathLike[str] | None = None, *, created: str | None = None
+    openspeclib_dir: str | os.PathLike[str] | None = None,
+    *,
+    created: str | None = None,
+    progress: ProgressCallback | None = None,
+    examine_all: bool = False,
 ) -> MaterialPack:
-    """Build the starter reflectance pack (takes about a minute; save it with ``pack.save``).
+    """Build the starter reflectance pack (save it with ``pack.save``).
 
     Leaf spectra are measured to 2400 nm only: from 2405 nm their values are NaN (missing, not
     held or invented). A run that needs those wavelengths skips them in ``pack.for_run`` unless
@@ -314,6 +319,9 @@ def starter_pack(
         openspeclib_dir: folder holding the OpenSpecLib v0.3.0 ``*.parquet`` files; default
             the environment variable ``ORSS_OPENSPECLIB_DIR``.
         created: optional RFC 3339 timestamp recorded in the pack.
+        progress: called while the files are read (:data:`ProgressCallback`).
+        examine_all: the audit of :func:`~orss.materials.build_pack`: give every other row of
+            the release its reason in the exclusion report, instead of counting the rows.
 
     Returns:
         A :class:`MaterialPack` holding exactly the spectra of
@@ -326,19 +334,29 @@ def starter_pack(
     definition = load_starter_definition()
     folder = _folder(openspeclib_dir)
     paths = _collection_paths(folder, definition.collections)
+    wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
     request = definition.request.model_copy(
         update={"class_rules": list(class_rule_requests()), "created": created}
     )
     with tempfile.TemporaryDirectory() as scratch:
         greys = write_grey_panels(Path(scratch) / f"{_SYNTHETIC}.parquet", definition.greys_percent)
-        full = build_pack([*paths, greys], definition.grid(), request=request)
-    wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
+        full = build_pack(
+            [*paths, greys],
+            definition.grid(),
+            request=request,
+            progress=progress,
+            spectrum_ids=wanted,
+            examine_all=examine_all,
+        )
     cuts = {i: nm for c in definition.classes.values() for i, nm in c.missing_above_nm.items()}
     return _missing_above(_listed(full, wanted, folder), cuts)
 
 
 def starter_transmittance_pack(
-    openspeclib_dir: str | os.PathLike[str] | None = None, *, created: str | None = None
+    openspeclib_dir: str | os.PathLike[str] | None = None,
+    *,
+    created: str | None = None,
+    examine_all: bool = False,
 ) -> MaterialPack:
     """Build the transmittance of the starter leaves, on the grid of :func:`starter_pack`.
 
@@ -349,6 +367,7 @@ def starter_transmittance_pack(
     Args:
         openspeclib_dir: as :func:`starter_pack` (only ``ecosis.parquet`` is read).
         created: optional RFC 3339 timestamp recorded in the pack.
+        examine_all: as :func:`starter_pack`.
 
     Raises:
         StarterPackDataError: as :func:`starter_pack`.
@@ -365,5 +384,7 @@ def starter_transmittance_pack(
             "created": created,
         }
     )
-    full = build_pack(paths, definition.grid(), request=request)
+    full = build_pack(
+        paths, definition.grid(), request=request, spectrum_ids=wanted, examine_all=examine_all
+    )
     return _listed(full, wanted, folder)

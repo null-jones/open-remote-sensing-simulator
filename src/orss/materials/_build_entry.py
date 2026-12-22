@@ -8,10 +8,11 @@ turns a request, given as a model, a mapping or a JSON string, into its argument
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 from orss.errors import InvalidBuildRequestError
+from orss.materials._progress import ProgressCallback
 from orss.materials.build import build_pack as _build_pack
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicencePolicy
 from orss.materials.request import BuildRequest, parse_build_request
@@ -34,6 +35,9 @@ def build_pack(
     class_rules: Sequence[ClassRule] = (),
     created: str | None = None,
     request: BuildRequest | dict[str, object] | str | bytes | None = None,
+    progress: ProgressCallback | None = None,
+    spectrum_ids: Iterable[str] | None = None,
+    examine_all: bool = False,
 ) -> MaterialPack:
     """Build a material pack from OpenSpecLib Format v1 collection files.
 
@@ -58,6 +62,9 @@ def build_pack(
             processing=processing,
             class_rules=class_rules,
             created=created,
+            progress=progress,
+            spectrum_ids=spectrum_ids,
+            examine_all=examine_all,
         )
     clash = [
         name
@@ -83,4 +90,7 @@ def build_pack(
         processing=arguments.processing,
         class_rules=arguments.class_rules,
         created=created if created is not None else arguments.created,
+        progress=progress,
+        spectrum_ids=spectrum_ids,
+        examine_all=examine_all,
     )

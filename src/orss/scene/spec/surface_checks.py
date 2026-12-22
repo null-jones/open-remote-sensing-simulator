@@ -6,9 +6,10 @@ per million evaluated points for each kind of layer, and bounds on how many rand
 surface may have and how many may overlap one point.
 """
 
+import functools
 import math
 from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -17,10 +18,12 @@ from orss.scene.spec.surfaces import (
     BlendLayer,
     CracksLayer,
     CrossingStroke,
+    InsideAreasMask,
     LayeredMaterial,
     MarkingsLayer,
     NearObjectsMask,
     NoiseLayer,
+    OfLayerMask,
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
@@ -33,12 +36,17 @@ from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
 if TYPE_CHECKING:
-    from orss.scene.spec.models import SceneSpec
+    import numpy as np
+
+    from orss.scene.spec.models import SceneSpec, Transform
 
 MAX_SECONDS_PER_MILLION = 30.0
 """Largest estimated time to evaluate one surface at a million points."""
 MAX_SHAPES = 1_000_000
 """Most random or listed shapes (patches, spots, crack pieces, strokes) over one surface."""
+MAX_EDGE_TESTS = 2000.0
+"""Most outline edges and line pieces one point may be tested against in an ``inside_areas``
+mask: about 20 microseconds per point on one core."""
 MAX_OVERLAP = 100.0
 """Most random shapes expected to overlap the neighbourhood of one point."""
 
@@ -137,6 +145,19 @@ def _inside(point: Point, polygon: Sequence[Point]) -> bool:
     return inside
 
 
+def _roof(outer_m: tuple[Point, ...], turn_deg: float, place: "Transform") -> list[Point]:
+    """An extruded polygon's outline on the ground (holes ignored)."""
+    c, s = math.cos(math.radians(turn_deg)), math.sin(math.radians(turn_deg))
+    east, north = place.translation_m[0], place.translation_m[1]
+    return [
+        (
+            east + c * x * place.scale[0] - s * y * place.scale[1],
+            north + s * x * place.scale[0] + c * y * place.scale[1],
+        )
+        for x, y in outer_m
+    ]
+
+
 def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list[Point]]:
     """Polygons the surface lies on: its ``area``, else the footprints of the flat objects that
     are its only users. Empty when unbounded or unknown."""
@@ -157,9 +178,15 @@ def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list
         if name not in (obj.material, *(obj.slots or {}).values()):
             continue
         geometry = obj.geometry
+        place = obj.transform
+        if geometry.type == "extruded_polygon":
+            # only its roof can be layered
+            if (obj.slots or {}).get("roof", obj.material) != name:
+                continue
+            found.append(_roof(geometry.outer_m, place.rotation_deg[2], place))
+            continue
         if geometry.type not in ("plane", "box"):
             return []
-        place = obj.transform
         size = (geometry.size_m[0] * place.scale[0], geometry.size_m[1] * place.scale[1])
         centre = (place.translation_m[0], place.translation_m[1])
         found.append(rectangle_corners(centre, size, place.rotation_deg[2]))
@@ -198,7 +225,16 @@ def _random_shapes(layer: object) -> tuple[float, float]:
     return 0.0, 0.0
 
 
-def _layer_seconds(layer: object) -> float:
+def _own_masks(surface: LayeredMaterial, masks: Sequence[object]) -> Iterator[object]:
+    """The masks a layer is evaluated with: an ``of_layer`` mask costs what it stands for."""
+    for mask in masks:
+        if isinstance(mask, OfLayerMask):
+            yield from surface.layer_masks(mask.layer)
+        else:
+            yield mask
+
+
+def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
     if isinstance(layer, NoiseLayer):
         seconds = 0.15 * len(layer.scales_m) + (0.3 if layer.warp else 0.0)
     elif isinstance(layer, BlendLayer):
@@ -214,7 +250,22 @@ def _layer_seconds(layer: object) -> float:
     else:
         seconds = 0.6
     seconds += 0.02 * _random_shapes(layer)[1]
-    return seconds + 0.1 * len(getattr(layer, "masks", ()))
+    for mask in _own_masks(surface, getattr(layer, "masks", ())):
+        seconds += 0.1
+        if isinstance(mask, InsideAreasMask):
+            seconds += 0.03 * _edge_tests(mask)
+    return seconds
+
+
+@functools.lru_cache(maxsize=512)
+def _edge_tests(mask: InsideAreasMask) -> float:
+    # loaded here: opening a document must not load numpy
+    from orss.scene.surface import InsideAreas
+
+    return InsideAreas(
+        tuple((area.outer_m, area.holes_m) for area in mask.areas),
+        tuple((line.points_m, line.width_m) for line in mask.lines),
+    ).tests_per_point
 
 
 def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
@@ -222,7 +273,9 @@ def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
     seconds = 0.3 * len(surface.base.blend or ())
     seconds += 0.2 * (surface.base.brightness is not None)
     for layer in surface.layers:
-        seconds += _layer_seconds(layer) + 0.2 * (getattr(layer, "brightness", None) is not None)
+        seconds += _layer_seconds(layer, surface) + 0.2 * (
+            getattr(layer, "brightness", None) is not None
+        )
     return seconds
 
 
@@ -237,6 +290,14 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
 
     shapes = 0.0
     for index, layer in enumerate(surface.layers):
+        for j, mask in enumerate(layer.masks):
+            if isinstance(mask, InsideAreasMask) and (tests := _edge_tests(mask)) > MAX_EDGE_TESTS:
+                yield problem(
+                    ("layers", index, "masks", j),
+                    f"a point would be tested against about {tests:.0f} edges and line pieces "
+                    f"(at most {MAX_EDGE_TESTS:.0f}): simplify ragged outlines, or overlap "
+                    "fewer areas and lines",
+                )
         density, overlap = _random_shapes(layer)
         if overlap > MAX_OVERLAP:
             yield problem(
@@ -269,10 +330,61 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
 # --------------------------------------------------------------------------- the rules
 
 
+_MOST_CHECKED_CORNERS = 2000
+"""Longer rings are not tested for crossing themselves: the test takes the square of them."""
+
+
+def _crosses_itself(ring: "np.ndarray[Any, Any]") -> bool:
+    """Whether two edges cross at a point inside both."""
+    import numpy as np
+
+    a, b = ring, np.roll(ring, -1, axis=0)
+    d = b - a
+    # side[i, j]: on which side of edge i the two ends of edge j lie
+    start = a[None, :, :] - a[:, None, :]
+    stop = b[None, :, :] - a[:, None, :]
+    first = d[:, None, 0] * start[..., 1] - d[:, None, 1] * start[..., 0]
+    second = d[:, None, 0] * stop[..., 1] - d[:, None, 1] * stop[..., 0]
+    apart = first * second < 0
+    return bool(np.any(apart & apart.T))
+
+
+@functools.lru_cache(maxsize=512)
+def _odd_ring(mask: InsideAreasMask) -> tuple[tuple[str | int, ...], str] | None:
+    """The first ring with no area or crossing itself, as (path in ``areas``, what)."""
+    import numpy as np
+
+    for i, area in enumerate(mask.areas):
+        rings: list[tuple[tuple[str | int, ...], tuple[tuple[float, float], ...]]] = [
+            ((i, "outer_m"), area.outer_m)
+        ]
+        rings += [((i, "holes_m", k), hole) for k, hole in enumerate(area.holes_m)]
+        for where, points in rings:
+            ring = np.array(points, dtype=np.float64)
+            ring = ring - ring[0]
+            x, y = ring[:, 0], ring[:, 1]
+            twice = abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+            crossing = len(ring) <= _MOST_CHECKED_CORNERS and _crosses_itself(ring)
+            if crossing:
+                return where, "the outline crosses itself"
+            if twice < 2e-6:
+                return where, "the outline has no area"
+    return None
+
+
 def _mask_problems(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> Iterator[Problem]:
-    """``near_objects`` masks must find objects whose outlines are known."""
+    """``near_objects`` masks must find objects whose outlines are known; an outline of an
+    ``inside_areas`` mask that looks mistaken is warned of."""
     for i, layer in enumerate(surface.layers):
         for j, mask in enumerate(layer.masks):
+            if isinstance(mask, InsideAreasMask) and (found := _odd_ring(mask)) is not None:
+                where, what = found
+                yield Problem(
+                    ("materials", name, "layers", i, "masks", j, "areas", *where),
+                    IssueCode.INVALID_VALUE,
+                    f"{what}; it is filled by the even-odd rule all the same",
+                    severity=Severity.WARNING,
+                )
             if not isinstance(mask, NearObjectsMask):
                 continue
             wanted = set(mask.semantic_classes)
@@ -396,7 +508,8 @@ def surface_warnings(scene: "SceneSpec") -> list[Problem]:
     layered = {name for name, _ in surfaces_of(scene)}
     for key, obj in scene.objects.items():
         used = {obj.material, *(obj.slots or {}).values()}
-        if used & layered and obj.geometry.type not in ("plane", "box"):
+        flat_topped = ("plane", "box", "extruded_polygon")
+        if used & layered and obj.geometry.type not in flat_topped:
             found.append(
                 Problem(
                     ("objects", key, "material"),
@@ -406,4 +519,24 @@ def surface_warnings(scene: "SceneSpec") -> list[Problem]:
                     severity=Severity.WARNING,
                 )
             )
-    return found
+    return found + list(_provenance_problems(scene))
+
+
+def _provenance_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    """Entries of the provenance for objects or layers the scene no longer has."""
+    if scene.provenance is None:
+        return
+    layers = {layer.name for _, surface in surfaces_of(scene) for layer in surface.layers}
+    for field, names, known in (
+        ("objects", scene.provenance.objects, scene.objects),
+        ("layers", scene.provenance.layers, layers),
+    ):
+        missing = [n for n in names if n not in known]
+        if missing:
+            yield Problem(
+                ("provenance", field, missing[0]),
+                IssueCode.UNKNOWN_REFERENCE,
+                f"{len(missing)} entry(ies) name {field} that the scene does not have, such as "
+                f"{missing[0][:60]!r}: remove them, or they are credited for nothing",
+                severity=Severity.WARNING,
+            )

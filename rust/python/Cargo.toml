@@ -1,0 +1,19 @@
+[package]
+name = "orss-core"
+description = "The Python boundary of the ORSS core: checks and copies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "orss_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+orss-kernel = { path = "../core" }
+pyo3 = { workspace = true, features = ["abi3-py312", "extension-module"] }
+
+[lints.rust]
+# This crate writes no `unsafe` itself; only PyO3's macros generate some.
+unsafe_op_in_unsafe_fn = "deny"

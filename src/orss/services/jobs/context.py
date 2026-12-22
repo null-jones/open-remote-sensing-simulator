@@ -30,11 +30,13 @@ import contextlib
 import math
 import os
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from orss._fsutil import atomic_write
 from orss.errors import InvalidProgressError, JobCancelledError, UnsafeJobOutputError
 from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import ProgressFile
@@ -101,6 +103,9 @@ class ProgressReporter:
         self._stage = ""
         self._log_bytes = 0
         self._log_full = False
+        # an operation may report and publish from another thread than its own
+        self._lock = threading.RLock()
+        self._last: ProgressFile | None = None
 
     def report(self, fraction: float, stage: str | None = None) -> None:
         """Record that the job is ``fraction`` (0 to 1) done, optionally naming the stage.
@@ -119,22 +124,42 @@ class ProgressReporter:
             raise InvalidProgressError(
                 f"progress fraction must be a number from 0 to 1, got {fraction!r}"
             )
-        if stage is not None:
-            self._stage = escape_text(stage, MAX_STAGE_CHARS)
+        with self._lock:
+            if stage is not None:
+                self._stage = escape_text(stage, MAX_STAGE_CHARS)
+            self._write(float(fraction))
+
+    def _write(self, fraction: float) -> None:
         self._sequence += 1
         record = ProgressFile(
             sequence=self._sequence,
-            fraction=float(fraction),
+            fraction=fraction,
             stage=self._stage,
             updated_utc=self._clock(),
         )
         write_text(self._progress_path, record.model_dump_json(), durable=False)
+        self._last = record
+
+    def publish_preview(self, image: bytes, state: str) -> None:
+        """Put a picture of the running job (PNG) and its state (JSON) where the server can read
+        them, and count it as a change of the job, so that event streams send it on. They are
+        not outputs: they are removed when the job ends."""
+        directory = self._progress_path.parent
+        for name, data in (("preview.png", image), ("preview.json", state.encode("utf-8"))):
+            atomic_write(directory, name, data, overwrite=True, durable=False)
+        with self._lock:
+            if self._last is not None:
+                self._write(self._last.fraction)
 
     def log(self, message: str) -> None:
         """Append one line (truncated to :data:`MAX_LOG_LINE_CHARS`) to the job's log.
 
         The log is capped at :data:`MAX_LOG_BYTES`; beyond that lines are dropped.
         """
+        with self._lock:
+            self._append(message)
+
+    def _append(self, message: str) -> None:
         if self._log_full:
             return
         line = escape_text(" ".join(str(message).split()), MAX_LOG_LINE_CHARS) + "\n"

@@ -49,6 +49,7 @@ from orss.scene.spec.surfaces import (
     Brightness,
     CracksLayer,
     CrossingStroke,
+    InsideAreasMask,
     InsidePolygonMask,
     Layer,
     LayeredMaterial,
@@ -59,6 +60,7 @@ from orss.scene.spec.surfaces import (
     NearObjectsMask,
     NearPolylineMask,
     NoiseLayer,
+    OfLayerMask,
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
@@ -76,6 +78,7 @@ from orss.scene.surface import (
     Cracks,
     Crossing,
     Footprint,
+    InsideAreas,
     InsidePolygon,
     Inverse,
     Markings,
@@ -98,6 +101,7 @@ from orss.scene.surface import (
     uniform_noise,
     wear_for_paint_left,
 )
+from orss.specs.hashing import LAYER_IDENTITY, hashed_form
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -308,33 +312,10 @@ def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
     return int.from_bytes(hashlib.sha256(text).digest()[:8], "little")
 
 
-# Fields added after the first format: left out of a layer's identity while at their default, so
-# that the pattern of an unnamed layer of an older document does not change.
-_LATER_FIELDS: dict[str, object] = {
-    "cluster": None,
-    "grain_m": 0.0,
-    "edge_m": 0.0,
-    "fade_m": 0.0,
-    "vary": 0.0,
-    "wander_m": 0.0,
-    "spread": 0.0,
-    "modulation": None,
-}
-
-
 def _identity(layer: Layer) -> dict[str, object]:
-    content = layer.model_dump(
-        mode="json", by_alias=True, exclude={"brightness", "seed", "semantic_class"}
-    )
-    for name, default in _LATER_FIELDS.items():
-        if name in content and content[name] == default:
-            del content[name]
-    # (spots have had their ``strength`` from the start)
-    if isinstance(layer, NoiseLayer) and layer.strength == 1.0:
-        del content["strength"]
-    if isinstance(layer, PatchesLayer) and layer.strength == (1.0, 1.0):
-        del content["strength"]
-    return content
+    # Fields added after the first format are left out while they say what a layer without them
+    # said (orss.specs.hashing), so the pattern of an unnamed layer of an older document stays.
+    return hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
 
 
 def _cluster(layer: Layer) -> Cluster | None:
@@ -482,11 +463,12 @@ def _stroke(stroke: Stroke) -> list[object]:
 
 def _footprint(obj: SceneObject) -> Footprint:
     geometry, place = obj.geometry, obj.transform
-    if geometry.type == "mesh":
+    if geometry.type in ("mesh", "extruded_polygon"):
         raise InvalidSurfaceParameterError(
             "semantic_classes",
-            "must select only box, plane, sphere or cylinder objects: the outline of a mesh "
-            "is not known here",
+            "must select only box, plane, sphere or cylinder objects: the outlines of meshes "
+            "and extruded polygons cannot be used here (use an 'inside_polygon' or "
+            "'near_edge' mask)",
         )
     if geometry.type in ("box", "plane"):
         length, width = geometry.size_m[0], geometry.size_m[1]
@@ -504,6 +486,11 @@ def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
     field: CoverageField
     if isinstance(mask, InsidePolygonMask):
         field = InsidePolygon(mask.polygon_m)
+    elif isinstance(mask, InsideAreasMask):
+        field = InsideAreas(
+            tuple((area.outer_m, area.holes_m) for area in mask.areas),
+            tuple((line.points_m, line.width_m) for line in mask.lines),
+        )
     elif isinstance(mask, NearEdgeMask):
         field = NearEdge(mask.polygon_m, mask.distance_m, mask.inside_only, mask.fade_m)
     elif isinstance(mask, NearPolylineMask):
@@ -524,8 +511,22 @@ def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
     return Inverse(field) if mask.invert else field
 
 
-def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
-    masks = tuple(_mask(mask, scene) for mask in layer.masks)
+def _masks(
+    masks: Sequence[Mask], surface: LayeredMaterial, scene: SceneSpec
+) -> tuple[CoverageField, ...]:
+    """The mask fields of a layer. ``of_layer`` stands for the masks it names, written here."""
+    fields: list[CoverageField] = []
+    for mask in masks:
+        if not isinstance(mask, OfLayerMask):
+            fields.append(_mask(mask, scene))
+            continue
+        named = _masks(surface.layer_masks(mask.layer), surface, scene)
+        fields.extend((Inverse(Product(named)),) if mask.invert else named)
+    return tuple(fields)
+
+
+def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) -> CoverageField:
+    masks = _masks(layer.masks, surface, scene)
     field: CoverageField
     if isinstance(layer, NoiseLayer):
         warps = (Warp(layer.warp.amplitude_m, layer.warp.scale_m),) if layer.warp else ()
@@ -638,7 +639,7 @@ def _layered(
     names: list[str] = []
     for layer, key in zip(surface.layers, _layer_keys(surface.layers), strict=True):
         own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
-        fields.append(_field(layer, own, table.scene))
+        fields.append(_field(layer, own, surface, table.scene))
         names.append(layer.name or layer.type)
         label = layer.semantic_class
         if isinstance(layer, BlendLayer):
@@ -649,7 +650,7 @@ def _layered(
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
-                seam = Product((*(_mask(m, table.scene) for m in layer.masks), seam))
+                seam = Product((*_masks(layer.masks, surface, table.scene), seam))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
             paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))

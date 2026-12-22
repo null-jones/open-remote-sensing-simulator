@@ -20,6 +20,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
+from types import MappingProxyType
 from typing import Literal
 
 import numpy as np
@@ -729,6 +730,8 @@ _MIX = {
            "mpv": 0.04, "van": 0.03, "coupe": 0.027, "truck": 0.003},
 }  # fmt: skip
 """Shares of kinds of vehicle in a European and a North American car park, chosen."""
+VEHICLE_KINDS: Mapping[str, tuple[str, ...]] = MappingProxyType(_MODELS)
+"""The library's vehicle models the recipe parks, by kind."""
 _OVERHANG_M = 0.7
 """How far a long vehicle may stick out of its bay into the aisle (chosen)."""
 _CLEARANCE_M = 0.02

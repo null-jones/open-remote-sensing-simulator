@@ -47,6 +47,7 @@ from orss.specs.base import (
     safe_count,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "MAX_GRID_POINTS",
@@ -280,6 +281,15 @@ class RunSpec(SpecModel):
     )
     samples_per_pixel: StrictInt = Field(
         default=64, ge=1, le=65_536, description="Monte Carlo samples per pixel."
+    )
+    strict_spectra: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
+        default=False,
+        description="Refuse a library spectrum that is not measured over every wavelength the "
+        "run needs. By default a gap of up to 50 nm, or an end of up to 100 nm (green "
+        "vegetation) or 75 nm (everything else), is estimated, listed in the provenance "
+        "('gap_fills') and noted (a short-wave end: up to 25 nm; never across the guarded "
+        "absorption features); surface_reflectance then holds estimated values in the "
+        "affected bands.",
     )
     seed: StrictInt = Field(
         ge=0,

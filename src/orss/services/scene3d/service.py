@@ -203,6 +203,7 @@ def build_view(
     scene: str | None = None,
     run: str | None = None,
     texture_px: int = DEFAULT_TEXTURE_PX,
+    coarse: bool = False,
     loader: MeshLoader | None = None,
     spectra: SpectrumLookup | None = None,
 ) -> SceneView:
@@ -249,6 +250,7 @@ def build_view(
             spectra=lookup,
             pack_problem=pack_problem,
             texture_px=texture_px,
+            coarse=coarse,
             notes=notes,
         )
     assert scene is not None  # noqa: S101 - checked by view_revision
@@ -275,5 +277,6 @@ def build_view(
         spectra=lookup,
         pack_problem=pack_problem,
         texture_px=texture_px,
+        coarse=coarse,
         notes=notes,
     )

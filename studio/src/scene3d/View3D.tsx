@@ -89,31 +89,48 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
 
 function Scene3D({ slug, source, choices }: { slug: string; source: Source; choices: string[] }) {
   const query = { [source.kind]: source.name } as { scene?: string; run?: string };
-  const info = useQuery({
+  const ask = async (detail: 'first' | 'full') =>
+    (await unwrap(
+      api.GET('/api/v1/projects/{slug}/view3d', {
+        params: { path: { slug }, query: { ...query, detail } },
+      }),
+    )) as Info;
+  // `first` comes back quickly, with coarse surfaces if the full view is not ready yet.
+  const first = useQuery({
     queryKey: ['view3d', slug, source.kind, source.name],
-    queryFn: async () =>
-      (await unwrap(
-        api.GET('/api/v1/projects/{slug}/view3d', { params: { path: { slug }, query } }),
-      )) as Info,
+    queryFn: () => ask('first'),
     // Saving the document (here or elsewhere) changes the revision, and the picture follows.
     refetchInterval: (q) => (q.state.error ? 5_000 : 2_500),
     retry: false,
   });
+  const [shownCoarse, setShownCoarse] = useState<string>();
+  const sharp = useQuery({
+    queryKey: ['view3d-full', slug, source.kind, source.name, first.data?.revision],
+    // Asked for once the coarse picture is on screen.
+    enabled: !!first.data?.coarse && shownCoarse === first.data.revision,
+    staleTime: Infinity,
+    gcTime: 30_000,
+    retry: 1,
+    queryFn: () => ask('full'),
+  });
+  const full = sharp.data?.revision === first.data?.revision ? sharp.data : undefined;
+  const info = { data: full ?? first.data, error: first.error, refetch: first.refetch };
   const revision = info.data?.revision;
+  const coarse = info.data?.coarse ?? false;
   const model = useQuery({
-    queryKey: ['view3d-model', slug, source.kind, source.name, revision],
+    queryKey: ['view3d-model', slug, source.kind, source.name, revision, coarse],
     enabled: !!revision,
     staleTime: Infinity,
     gcTime: 30_000,
     placeholderData: keepPreviousData,
     retry: false,
     queryFn: async () => {
-      const params = new URLSearchParams(query as Record<string, string>);
+      const params = new URLSearchParams({ ...query, detail: coarse ? 'first' : 'full' });
       const response = await send(
         `/api/v1/projects/${encodeURIComponent(slug)}/view3d/model.glb?${params}`,
       );
       if (!response.ok) throw await failure(response);
-      return { data: await response.arrayBuffer(), revision: revision! };
+      return { data: await response.arrayBuffer(), revision: revision!, coarse };
     },
   });
 
@@ -123,6 +140,8 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const [selected, setSelected] = useState<string | undefined>(
     () => new URLSearchParams(window.location.search).get('select') ?? undefined,
   );
+  // The objects of the check chosen in the list, outlined together.
+  const [framed, setFramed] = useState<string[]>();
   const [overlay, setOverlay] = useState<Overlay>();
   const [noWebGL, setNoWebGL] = useState<string>();
   const [drawn, setDrawn] = useState<string>();
@@ -183,23 +202,43 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
     const data = model.data;
     const described = info.data;
     if (!stage.current || !data || !described || data.revision !== described.revision) return;
+    if (data.coarse !== described.coarse) return;
     stage.current
       .load(data.data.slice(0), described, shownFor.current === id)
       .then(() => {
         shownFor.current = id;
         setShownLabel(`${source.kind} ${source.name}`);
         setBroken(undefined);
-        setDrawn(data.revision);
+        setDrawn(`${data.revision}${data.coarse ? ' coarse' : ''}`);
+        if (data.coarse) setShownCoarse(data.revision);
       })
       .catch((error: unknown) => setBroken(error));
     // The description of one revision does not change, so the revision is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model.data, revision]);
+  }, [model.data, revision, coarse]);
 
   useEffect(() => stage.current?.setMode(mode), [mode, drawn]);
   useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
   useEffect(() => stage.current?.setSelected(selected), [selected, drawn]);
   useEffect(() => stage.current?.setView(view, true), [view, drawn, shape]);
+  const select = (chosen: string | undefined) => {
+    setFramed(undefined);
+    setSelected(chosen);
+  };
+  const show = (check: Check) => {
+    const named = new Set(check.objects);
+    const ids = (info.data?.objects ?? [])
+      .filter((o) => named.has(o.id) || (o.group !== null && named.has(o.group)))
+      .map((o) => o.id);
+    // One object also gets its card.
+    setSelected(ids.length === 1 ? ids[0] : undefined);
+    setFramed(ids);
+    if (view === 'sensor') setView('orbit');
+  };
+  // After the view and the selection are in place.
+  useEffect(() => {
+    if (framed) stage.current?.frameObjects(framed);
+  }, [framed]);
 
   const keys = (event: KeyboardEvent) => {
     const s = stage.current;
@@ -247,12 +286,14 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const data = info.data;
   const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
-  const loading = !noWebGL && !error && (!data || drawn !== data.revision);
+  const loading = !noWebGL && !error && (!data || drawn?.split(' ')[0] !== data.revision);
   const [kindLabel, label] = [source.kind, source.name];
   const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
   const step = !data
     ? library.data?.building
-      ? 'Building the material library (only the first time)'
+      ? `Building the material library (only the first time)${
+          library.data.share == null ? '' : `: ${Math.round(library.data.share * 100)}%`
+        }`
       : `Preparing ${kindLabel} ${label}`
     : !model.data || model.data.revision !== data.revision
       ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
@@ -375,9 +416,16 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
 
       <div className="view3d-body">
         <div className="view3d-stage" ref={holder}>
+          {/* On the picture, not in the toolbar: a mark coming and going there would move it. */}
+          {coarse && !sharp.error && drawn?.endsWith('coarse') && (
+            <p className="view3d-sharpening" role="status">
+              Sharpening…
+            </p>
+          )}
           <canvas
             ref={canvas}
             style={shape}
+            data-detail={drawn?.endsWith('coarse') ? 'first' : drawn && 'full'}
             tabIndex={0}
             role="application"
             aria-label={`3D view of ${kindLabel} ${label}. Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. The list beside it says what is there.`}
@@ -418,7 +466,8 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
           info={data}
           mode={mode}
           selected={selected}
-          onSelect={setSelected}
+          onSelect={select}
+          onShow={show}
         />
       </div>
     </div>
@@ -475,7 +524,46 @@ function Compass({ overlay, view }: { overlay: Overlay; view: View }) {
   );
 }
 
-function Details(props: { slug: string; source: Source; info: Info; selected: string }) {
+type Check = Info['checks'][number];
+
+/** The findings that name an object; one line standing for them if none has its name. */
+function namingChecks(info: Info, o: Info['objects'][number]): Check[] {
+  const own = info.checks.filter(
+    (c) => c.objects.includes(o.id) || (o.group !== null && c.objects.includes(o.group)),
+  );
+  if (own.length) return own;
+  return [
+    { text: 'fails a geometry check', objects: [o.id], advice: o.problems.join(' '), more: 0 },
+  ];
+}
+
+function Checks({ checks, onShow }: { checks: Check[]; onShow: (check: Check) => void }) {
+  return (
+    <ul className="view3d-checks">
+      {checks.map((c) => (
+        <li key={`${c.text} ${c.objects.join()}`}>
+          {c.objects.length ? (
+            <button type="button" onClick={() => onShow(c)}>
+              {c.text}
+            </button>
+          ) : (
+            <span>{c.text}</span>
+          )}
+          {c.more > 0 && <span className="small">+{c.more} more</span>}
+          <About label={`About: ${c.text}`}>{c.advice}</About>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Details(props: {
+  slug: string;
+  source: Source;
+  info: Info;
+  selected: string;
+  onShow: (check: Check) => void;
+}) {
   const { slug, info, selected } = props;
   const scene = info.scene;
   const open = (object: string) =>
@@ -558,11 +646,7 @@ function Details(props: { slug: string; source: Source; info: Info; selected: st
         )}
       </dl>
       {o.note && <p className="caution">{o.note}</p>}
-      {o.problems.map((p) => (
-        <p key={p} className="bad">
-          ! {p}
-        </p>
-      ))}
+      {o.problems.length > 0 && <Checks checks={namingChecks(info, o)} onShow={props.onShow} />}
       <Link to={open(o.scatter ?? o.id)}>
         Show in document{o.scatter ? ` (scatter ${o.scatter})` : ''}
       </Link>
@@ -648,6 +732,7 @@ function Side(props: {
   mode: Mode;
   selected: string | undefined;
   onSelect: (id: string | undefined) => void;
+  onShow: (check: Check) => void;
 }) {
   const { info, mode, selected } = props;
   const [filter, setFilter] = useState('');
@@ -681,7 +766,13 @@ function Side(props: {
         </section>
       )}
       {info && selected && (
-        <Details slug={props.slug} source={props.source} info={info} selected={selected} />
+        <Details
+          slug={props.slug}
+          source={props.source}
+          info={info}
+          selected={selected}
+          onShow={props.onShow}
+        />
       )}
       {info && (
         <>
@@ -705,14 +796,10 @@ function Side(props: {
             filtered={wanted !== ''}
             onSelect={props.onSelect}
           />
-          {info.problems.length > 0 && (
+          {info.checks.length > 0 && (
             <section aria-label="Geometry checks">
               <h2>Geometry checks</h2>
-              {info.problems.map((p) => (
-                <p key={p} className="caution small">
-                  ! {p}
-                </p>
-              ))}
+              <Checks checks={info.checks} onShow={props.onShow} />
             </section>
           )}
           {props.source.kind === 'run' && <Simulated slug={props.slug} run={props.source.name} />}

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from orss.materials.pack import MaterialPack
 from orss.services.run.estimate import RunEstimate, estimate_run
+from orss.services.run.live import PreviewSink
 from orss.services.run.output import check_output
 from orss.services.run.pipeline import (
     Progress,
@@ -17,6 +18,7 @@ from orss.services.run.pipeline import (
     execute_run,
 )
 from orss.services.run.plan import load_run, plan_run
+from orss.services.run.product import require_product
 from orss.services.run.renderer import RenderBackend
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 
@@ -45,6 +47,7 @@ def run_simulation(
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
     tile_order: TileOrder | None = None,
+    live: PreviewSink | None = None,
 ) -> RunReport:
     """Simulate a loaded run and write its products into ``output_dir``.
 
@@ -65,6 +68,7 @@ def run_simulation(
         progress=progress,
         check_cancelled=check_cancelled,
         tile_order=tile_order,
+        live=live,
     )
 
 
@@ -93,7 +97,9 @@ def run_file(
         check_output(Path(output_dir).resolve(), overwrite)
     if progress:
         progress(0.0, "reading the documents")
-    estimate = estimate_run(load_run_bundle(Path(run_path)), preview=preview)
+    documents = load_run_bundle(Path(run_path))
+    require_product(documents, preview=preview)
+    estimate = estimate_run(documents, preview=preview)
     check_resources(estimate, Path(output_dir).resolve())
     if on_estimate:
         on_estimate(estimate)

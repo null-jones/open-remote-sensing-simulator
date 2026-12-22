@@ -71,6 +71,70 @@
       "title": "ArcStroke",
       "type": "object"
     },
+    "AreaShape": {
+      "additionalProperties": false,
+      "description": "An outline with holes.",
+      "properties": {
+        "outer_m": {
+          "description": "Corners [east, north] in order, either way round; the last joins the first (repeating the first at the end is allowed).",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20000,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "holes_m": {
+          "default": [],
+          "description": "Outlines of the parts left out: a point is in the area when it is inside outer_m and inside none of these. A hole reaching outside adds nothing.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 20000,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "title": "Holes (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "outer_m"
+      ],
+      "title": "AreaShape",
+      "type": "object"
+    },
     "ArrowStroke": {
       "additionalProperties": false,
       "description": "A filled arrow.",
@@ -384,17 +448,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -820,17 +892,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -1251,6 +1331,93 @@
       "title": "DirtRange",
       "type": "object"
     },
+    "ExtrudedPolygon": {
+      "additionalProperties": false,
+      "description": "A solid with vertical walls and a flat roof over an outline, such as a building.",
+      "properties": {
+        "type": {
+          "const": "extruded_polygon",
+          "description": "Selects an extruded polygon.",
+          "title": "Type",
+          "type": "string"
+        },
+        "outer_m": {
+          "description": "Corners [x, y] of the outline in the object's own frame, metres, in order round the boundary (either way; repeating the first at the end is allowed). Edges may not cross or touch. Outline and holes together have at most 2000 corners.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 2001,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "holes_m": {
+          "default": [],
+          "description": "Rings inside the outline that are left open, such as courtyards. They may not touch the outline or each other.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2001,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 100,
+          "title": "Holes (m)",
+          "type": "array"
+        },
+        "base_m": {
+          "default": 0.0,
+          "description": "Height of the underside above the object's origin, metres.",
+          "maximum": 1000000.0,
+          "minimum": -1000000.0,
+          "title": "Base (m)",
+          "type": "number"
+        },
+        "top_m": {
+          "description": "Height of the flat roof above the object's origin, metres; at least 0.01 above base_m.",
+          "maximum": 1000000.0,
+          "minimum": -1000000.0,
+          "title": "Top (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "outer_m",
+        "top_m"
+      ],
+      "title": "ExtrudedPolygon",
+      "type": "object"
+    },
     "FlatGround": {
       "additionalProperties": false,
       "description": "A flat ground plane at z = 0 under the whole scene. Its instance id is 0.",
@@ -1378,6 +1545,61 @@
       "title": "GeodeticOrigin",
       "type": "object"
     },
+    "InsideAreasMask": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "areas"
+          ]
+        },
+        {
+          "required": [
+            "lines"
+          ]
+        }
+      ],
+      "description": "Inside any of many areas, or within half its width of any of many lines (hard edges).\n\nAn area is decided by the even-odd rule over its outline and holes, with points on edges\ngoing to one side, so that each point on an edge shared by two areas lies in exactly one.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "inside_areas",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "areas": {
+          "default": [],
+          "description": "Outlines, which may overlap.",
+          "items": {
+            "$ref": "#/$defs/AreaShape"
+          },
+          "maxItems": 5000,
+          "title": "Areas",
+          "type": "array"
+        },
+        "lines": {
+          "default": [],
+          "description": "Lines with a width, such as roads.",
+          "items": {
+            "$ref": "#/$defs/WidthLine"
+          },
+          "maxItems": 5000,
+          "title": "Lines",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "InsideAreasMask",
+      "type": "object"
+    },
     "InsidePolygonMask": {
       "additionalProperties": false,
       "description": "Inside a polygon.",
@@ -1496,7 +1718,7 @@
               }
             ]
           },
-          "maxItems": 32,
+          "maxItems": 64,
           "title": "Layers",
           "type": "array"
         },
@@ -1663,17 +1885,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2294,17 +2524,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2450,6 +2688,38 @@
       "title": "NoiseLayer",
       "type": "object"
     },
+    "OfLayerMask": {
+      "additionalProperties": false,
+      "description": "Where an earlier layer of the same surface may be: the region of its masks.\n\nOnly the masks of that layer count, with their inversion: not its noise, strength or\ncover. Write a large region once and use it in several layers. The named layer must come\nearlier, have masks and use no ``of_layer`` itself.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "of_layer",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "layer": {
+          "description": "Name of an earlier layer of this surface.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Layer",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "layer"
+      ],
+      "title": "OfLayerMask",
+      "type": "object"
+    },
     "PatchesLayer": {
       "additionalProperties": false,
       "description": "Repairs, resurfaced areas, replaced slabs, placed at random.",
@@ -2547,17 +2817,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2855,17 +3133,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -3143,6 +3429,36 @@
         "points_m"
       ],
       "title": "PolylineStroke",
+      "type": "object"
+    },
+    "ProvenanceEntry": {
+      "additionalProperties": false,
+      "description": "Which source elements one object or ground layer was made from, and what was assumed.",
+      "properties": {
+        "elements": {
+          "default": [],
+          "description": "Element ids of the source, such as 'w123'.",
+          "items": {
+            "maxLength": 30,
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "title": "Elements",
+          "type": "array"
+        },
+        "assumed": {
+          "default": [],
+          "description": "Properties the source does not give.",
+          "items": {
+            "maxLength": 40,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Assumed",
+          "type": "array"
+        }
+      },
+      "title": "ProvenanceEntry",
       "type": "object"
     },
     "RandomLayout": {
@@ -3675,7 +3991,7 @@
             }
           ],
           "default": null,
-          "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
+          "description": "For a mesh or an extruded polygon: material id for each named material slot, for example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} ('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'.",
           "title": "Slots"
         },
         "materials": {
@@ -3770,6 +4086,7 @@
             "mapping": {
               "box": "#/$defs/Box",
               "cylinder": "#/$defs/Cylinder",
+              "extruded_polygon": "#/$defs/ExtrudedPolygon",
               "mesh": "#/$defs/Mesh",
               "plane": "#/$defs/Plane",
               "sphere": "#/$defs/Sphere"
@@ -3791,6 +4108,9 @@
             },
             {
               "$ref": "#/$defs/Mesh"
+            },
+            {
+              "$ref": "#/$defs/ExtrudedPolygon"
             }
           ],
           "title": "Geometry"
@@ -3855,7 +4175,7 @@
             }
           ],
           "default": null,
-          "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
+          "description": "For a mesh or an extruded polygon: material id for each named material slot, for example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} ('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'.",
           "title": "Slots"
         },
         "semantic_class": {
@@ -3909,6 +4229,100 @@
         "instance_id"
       ],
       "title": "SceneObject",
+      "type": "object"
+    },
+    "SceneProvenance": {
+      "additionalProperties": false,
+      "description": "Where the scene's content comes from. It changes nothing in the image or in the hash\nthat caches use; it is credited in the products made from the scene.",
+      "properties": {
+        "source": {
+          "description": "The data set, such as 'OpenStreetMap'.",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "attribution": {
+          "description": "The credit the source asks for.",
+          "maxLength": 500,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "licence": {
+          "description": "Name of its licence.",
+          "maxLength": 100,
+          "title": "Licence",
+          "type": "string"
+        },
+        "licence_url": {
+          "default": "",
+          "description": "Where the licence is.",
+          "maxLength": 500,
+          "title": "Licence url",
+          "type": "string"
+        },
+        "extract_time": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Time of the data, ISO 8601.",
+          "title": "Extract time"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GeodeticOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Origin the source's coordinates were projected about.",
+          "title": "Origin"
+        },
+        "objects": {
+          "description": "By object id.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "$ref": "#/$defs/ProvenanceEntry"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Objects",
+          "type": "object"
+        },
+        "layers": {
+          "description": "By the name of a ground layer.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "$ref": "#/$defs/ProvenanceEntry"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Layers",
+          "type": "object"
+        }
+      },
+      "required": [
+        "source",
+        "attribution",
+        "licence"
+      ],
+      "title": "SceneProvenance",
       "type": "object"
     },
     "Seam": {
@@ -4170,17 +4584,25 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
-                "near_polyline": "#/$defs/NearPolylineMask"
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
               },
               "propertyName": "type"
             },
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -4647,6 +5069,49 @@
       ],
       "title": "WeightedMaterial",
       "type": "object"
+    },
+    "WidthLine": {
+      "additionalProperties": false,
+      "description": "Connected straight lines of one width, with round ends and joins.",
+      "properties": {
+        "points_m": {
+          "description": "Points [east, north] in order.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20000,
+          "minItems": 2,
+          "title": "Points (m)",
+          "type": "array"
+        },
+        "width_m": {
+          "description": "Full width in metres, 0.05 to 200.",
+          "maximum": 200,
+          "minimum": 0.05,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "points_m",
+        "width_m"
+      ],
+      "title": "WidthLine",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -4690,6 +5155,19 @@
       },
       "description": "Name, description and references.",
       "title": "Metadata"
+    },
+    "provenance": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SceneProvenance"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Where the content comes from, for credit.",
+      "title": "Provenance"
     },
     "origin": {
       "anyOf": [

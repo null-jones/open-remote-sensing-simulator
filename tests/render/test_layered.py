@@ -141,10 +141,12 @@ def test_flat_layered_pixels_are_the_abundance_mixture_of_their_materials(
     assert 0.2 < np.mean(mixed) < 0.6  # both materials are there
     for differences in (np.stack(d_dir), np.stack(d_sky)):
         error = differences.std(0, ddof=1) / np.sqrt(len(differences))
-        z = np.where(error > 0, differences.mean(0) / np.maximum(error, 1e-30), 0.0)
+        # The camera hit records both materials, so little or no noise is left: the floor
+        # on the error is float32 rounding, which is not a random quantity.
+        z = differences.mean(0) / np.maximum(error, 1e-6)
         assert np.abs(z).max() < 5
-        # and over the whole image (64 pixels, 24 x 16 samples each; standard error 0.002)
-        assert np.abs(differences.mean(axis=(0, 1, 2))).max() < 0.01
+        # and over the whole image, where only rounding is left
+        assert np.abs(differences.mean(axis=(0, 1, 2))).max() < 1e-5
 
 
 def test_later_bounces_see_the_layers() -> None:
@@ -525,3 +527,21 @@ def _box(instance_id: int, material: str, **more: Any) -> dict[str, Any]:
         "instance_id": instance_id,
         **more,
     }
+
+
+def test_an_areas_mask_is_drawn_with_its_labels() -> None:
+    """A square of ``high`` with its own class over the middle four pixels of eight."""
+    square = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+    layer = {
+        "type": "noise",
+        "material": "high",
+        "coverage": 1,
+        "semantic_class": "lawn",
+        "masks": [{"type": "inside_areas", "areas": [{"outer_m": square}]}],
+    }
+    scene = compiled(document(layered(layer)))
+    found = renderer(scene, camera=small_camera(8, 8, 0.5))
+    share = truth_of(found)[2][..., scene.labels.materials.index("high")]
+    expected = np.zeros((8, 8))
+    expected[2:6, 2:6] = 1.0
+    assert share == pytest.approx(expected, abs=1e-6)

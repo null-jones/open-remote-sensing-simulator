@@ -1,0 +1,133 @@
+# The Rust core
+
+`rust/` holds the compiled part of the rendering core ([ADR-0006](adr/0006-rust-rendering-core.md)).
+It is optional: without it `orss` runs its Python version, which stays the reference. Today it
+holds the noise: the fractal sum, `uniform_noise` and the domain warps.
+
+| Folder | Crate or package | What it is |
+|---|---|---|
+| `rust/core` | `orss-kernel` | Plain Rust: `forbid(unsafe_code)`, no Python, no threads, no dependencies |
+| `rust/python` | `orss-core` (module `orss_core`) | The boundary: checks, copies, releases the interpreter lock, turns errors and panics into exceptions. Built by maturin, `abi3-py312` |
+
+`orss` stays pure Python. `orss-core` is its extra `orss[core]`, always at exactly the same
+version; a package of another version is not used.
+
+## Which core runs
+
+| `ORSS_CORE` | Behaviour |
+|---|---|
+| unset or `auto` | Rust where `orss-core` is installed, else Python, said once on the log |
+| `python` | Python |
+| `rust` | Rust, or an error that says why not |
+
+A run records the choice in its provenance (`extra.core`). It is not part of the input hash.
+
+## Setting up
+
+`mise run setup` builds and installs `orss-core` when it finds a toolchain of the pinned version
+(`ORSS_RUST_VERSION` in `mise.toml`, the only pin). Without one it says so in one line and
+everything else works. It never downloads Rust. It looks, in order:
+
+1. in `data/toolchains` of the **main checkout**, which all git worktrees share, so there is one
+   copy of about 500 MB (`ORSS_RUST_TOOLCHAINS` names another folder);
+2. on `PATH` (your own rustup).
+
+To install it into the shared folder, without touching `~/.cargo`, `~/.rustup` or shell files,
+fetch `rustup-init` from <https://static.rust-lang.org/rustup/dist/>, compare its checksum, and
+run, from the main checkout:
+
+```bash
+RUSTUP_HOME="$PWD/data/toolchains/rustup" CARGO_HOME="$PWD/data/toolchains/cargo" \
+  ./rustup-init --no-modify-path --profile minimal -c rustfmt -c clippy \
+  --default-toolchain <the version in mise.toml>
+```
+
+With a rustup of your own, `mise run rust-install` adds the pinned toolchain.
+
+The shared folder's toolchain may be installed under `stable` and not under the number, and then
+`cargo +<version>` would make rustup download a second copy. `RUSTUP_AUTO_INSTALL=0` stops
+that; the mise tasks and `mise exec` set it, and it belongs beside `RUSTUP_HOME` when you call
+cargo yourself.
+
+On macOS a bare `cargo build` of the boundary crate does not link (an extension module needs
+maturin's linker flags); build it with `mise run setup` or `mise run rust-wheel`. `cargo clippy`
+and `cargo test` of `orss-kernel` work.
+
+uv builds the wheel again only when a Rust source or manifest changed. `target/` is per worktree
+(`rust/target`); downloaded crates are shared in the toolchain folder. `uv sync` without
+`--extra core` removes the package (`uv run` leaves it); `mise run setup` puts it back from uv's
+cache.
+
+## Testing
+
+```bash
+mise run rust-check                                   # rustfmt, clippy (warnings are errors), cargo test
+mise exec -- uv run pytest --no-cov tests/test_rust_core.py tests/services/run/test_core_choice.py
+mise run rust-wheel                                   # the wheel, its licence files, its tests
+```
+
+`mise run check` includes `rust-check`; without a toolchain it says that it was skipped. CI
+always runs it (`ORSS_REQUIRE_RUST=1` makes a missing toolchain or package a failure). The
+Linux wheel is built and tested on every push to `main` and every pull request, the macOS arm64
+wheel only when `rust/`, the pin, `scripts/rust.py` or the workflow changed, or by hand, because
+macOS minutes cost ten times as much.
+
+## Why the two cores agree
+
+Python works out every constant that needs a cosine, a sine or a power (the gradient table and,
+for each octave, its key, turn, offset and weight) and passes them in. Both sides therefore start
+from the same numbers, and the loops only add, subtract, multiply, take floors and square roots
+and hash integers, which IEEE 754 and wrapping integer arithmetic fix to the bit. Rust does not
+fuse a multiplication and an addition, and neither does NumPy.
+
+**The promise is 1e-12** ([running.md](running.md#the-same-bytes)). Equal bytes were observed for
+`fractal_noise`, `uniform_noise` and the warps on macOS arm64; that is a measurement, not a
+guarantee for other functions or platforms. Do not write a test that needs it.
+
+Below a scale of 1e-6 m a coordinate of 1e8 m lies beyond 2^52 lattice spacings, where lattice
+indices stop being exact integers, so Python answers there.
+
+## Adding a function
+
+1. Write and prove it in Python first.
+2. Separate what depends only on parameters (in Python) from the loop over points.
+3. Add the loop to `rust/core` with the same order of operations. Check lengths and finite
+   numbers there and return `Error`; do not panic on bad input. No `unsafe`, no threads.
+4. Add the function to `rust/python/src/lib.rs`: copy in, run inside `detached`, copy out.
+5. Call it from Python through `rust_core.module()` and `rust_core.translated_errors`.
+6. Test it against the Python version in `tests/test_rust_core.py`: ordinary and hostile inputs,
+   1e-12, the same bytes on 1, 4 and 8 threads.
+
+A new crate needs the owner's approval, a place in `Cargo.lock` with its checksum, and, if its
+code ends up in the wheel, a row in `rust/python/THIRD-PARTY-NOTICES.md`
+(`tests/test_rust_core.py` checks both).
+
+## Licences in the wheel
+
+The wheel carries `LICENSE` (Apache-2.0) and
+[THIRD-PARTY-NOTICES.md](../rust/python/THIRD-PARTY-NOTICES.md), which names every crate linked
+into it. `mise run rust-wheel` fails on a wheel without them.
+
+## Speed
+
+CPU microseconds a point, boundary crossing included (`spikes/rust-core/speed.py`, Apple M2,
+2026-12-22, load average 83, one run each; treat the figures as approximate):
+
+| Function | Points | Python | Rust | Times faster |
+|---|---|---|---|---|
+| `uniform_noise`, 3 octaves | 256 | 1.11 | 0.20 | 5.5 |
+| `uniform_noise`, 3 octaves | 4,096 | 0.22 | 0.055 | 4.0 |
+| `uniform_noise`, 3 octaves | 262,144 | 0.18 | 0.040 | 4.6 |
+| one warp | 256 | 0.78 | 0.10 | 7.6 |
+| one warp | 4,096 | 0.19 | 0.037 | 5.1 |
+| one warp | 262,144 | 0.17 | 0.033 | 5.3 |
+
+A whole run of the worn car park (128 x 128 pixels, 64 samples, 5 bands, 1.37 million layered
+points; `spikes/rust-core/measure.py`, CPU seconds, three runs each, same machine under load):
+
+| | Python | Rust noise | Times faster |
+|---|---|---|---|
+| Layered surfaces | 10.3 to 10.7 | 6.7 to 6.9 | 1.55 |
+| Whole run | 27.2 to 28.1 | 23.4 to 24.3 | 1.17 |
+
+Only the noise is in Rust so far; the rest of the layered surfaces is WP-1.16c.

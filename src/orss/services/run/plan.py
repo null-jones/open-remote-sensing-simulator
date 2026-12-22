@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -17,8 +17,13 @@ from numpy.typing import NDArray
 from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
-from orss.errors import RenderError, SpecValidationError
-from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
+from orss.errors import RenderError, SpecValidationError, StarterPackDataError
+from orss.instrument import (
+    SensorBlur,
+    band_radiance,
+    band_set_from_spec,
+    detector_parameters_from_spec,
+)
 from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
@@ -37,15 +42,20 @@ from orss.services.run.estimate import (
     RunEstimate,
     estimate_run,
     memory_beside_renderer,
+    run_blur,
     run_camera,
+    traced_camera,
     with_gas_atmosphere,
 )
+from orss.services.run.fills import fill_note
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
+from orss.services.run.product import product_issues, require_product
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.solar import open_solar
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import INPUT_HASH, hashed_form
 from orss.specs.issues import Issue
 
 __all__ = [
@@ -54,6 +64,7 @@ __all__ = [
     "PreviewSettings",
     "RunPlan",
     "load_run",
+    "materials_problem",
     "open_leaves",
     "open_materials",
     "plan_run",
@@ -96,6 +107,34 @@ class RunPlan:
     solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
+    #: the sensor's blur and coarser bands; None: the image is what the renderer gives
+    blur: SensorBlur | None = None
+    #: what is not known about the sensor's blur; part of ``warnings``, and kept out of the
+    #: product so that a run without blur writes the same bytes as before there was one
+    blur_warnings: tuple[Issue, ...] = ()
+
+    @property
+    def blur_mtf(self) -> tuple[str, ...]:
+        """The MTF the image has beside the one the sensor states, one line per group of
+        bands; empty without blur."""
+        if self.blur is None:
+            return ()
+        return self.blur.reached([band.id for band in self.bundle.sensor.band_table()])
+
+    @property
+    def margin_px(self) -> int:
+        """Pixels rendered beyond every side of the frame."""
+        if self.blur is None:
+            return 0
+        return self.blur.margin(self.camera.rows, self.camera.columns)
+
+    @property
+    def traced_camera(self) -> Camera:
+        """What is rendered: the frame and its margin."""
+        return traced_camera(self.camera, self.margin_px)
+
+    #: the estimated stretches of the spectra drawn (``RunSpectra.gap_fills``)
+    gap_fills: tuple[dict[str, object], ...] = ()
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -119,11 +158,7 @@ def _input_hash(
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
-        data = spec.model_dump(mode="json", by_alias=True)
-        # An unset heading is left out, so that runs without one hash as before it existed.
-        acquisition = data.get("acquisition")
-        if acquisition and acquisition.get("image_top_azimuth_deg") is None:
-            acquisition.pop("image_top_azimuth_deg", None)
+        data = hashed_form(spec, INPUT_HASH)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -132,6 +167,25 @@ def _input_hash(
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
+
+
+def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list[Issue]:
+    """What the image's sharpness does not know about the sensor."""
+
+    def issue(code: IssueCode, message: str) -> Issue:
+        return Issue("sensor", "/optics/blur", code, message, severity=Severity.WARNING)
+
+    ids = [band.id for band in sensor.band_table()]
+    found = [issue(IssueCode.APPROXIMATED, text) for text in blur.notes(ids)]
+    if blur.rounded:
+        found.append(
+            issue(
+                IssueCode.APPROXIMATED,
+                f"bands {', '.join(blur.rounded)} have pixels that are not a whole number of "
+                f"the image's {camera.nadir_gsd_m:.3g} m ones; the nearest number is used",
+            )
+        )
+    return found
 
 
 def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
@@ -150,15 +204,55 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     return pointer
 
 
+def materials_problem() -> str | None:
+    """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
+
+    A cheap look, not a load: the saved pack is a Parquet file, or the release folder holds the
+    files the starter pack is built from. No path is named: the text reaches clients.
+    """
+    from orss.materials.starter import (
+        OPENSPECLIB_DIR_VARIABLE,
+        load_starter_definition,
+        starter_sources,
+    )
+
+    pack = os.environ.get(MATERIAL_PACK_VARIABLE)
+    if pack:
+        try:
+            with Path(pack).open("rb") as handle:
+                magic = handle.read(4)
+        except OSError as exc:
+            return f"the file {MATERIAL_PACK_VARIABLE} names cannot be read ({exc.strerror})"
+        return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
+    folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
+    if not folder:
+        return "no material spectra are set up"
+    if not Path(folder).is_dir():
+        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
+    try:
+        starter_sources()
+    except StarterPackDataError:
+        names = sorted(f"{n}.parquet" for n in load_starter_definition().collections)
+        lacking = [n for n in names if not (Path(folder) / n).is_file()]
+        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names lacks {', '.join(lacking)}"
+    return None
+
+
 def open_materials(
     source: MaterialPack | str | os.PathLike[str] | None,
+    *,
+    progress: Callable[[float | None], None] | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+    wait: bool = True,
 ) -> MaterialPack | None:
     """The pack a run takes spectra from.
 
     ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
     names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
     (under a minute; the built pack is
-    cached, see :mod:`orss.services.pack_cache`), or there is none.
+    cached, see :mod:`orss.services.pack_cache`), or there is none. ``progress``,
+    ``check_cancelled`` and ``wait`` are those of
+    :func:`~orss.services.pack_cache.cached_pack`, used only where a pack is built.
 
     Raises:
         MaterialError: the file or folder cannot be read.
@@ -172,7 +266,7 @@ def open_materials(
     from orss.services.pack_cache import cached_starter_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return cached_starter_pack()
+        return cached_starter_pack(progress=progress, check_cancelled=check_cancelled, wait=wait)
     return None
 
 
@@ -365,6 +459,11 @@ def plan_run(
         warnings.insert(0, sun_warning)
 
     camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
+    require_product(bundle, preview=preview)
+    blur = run_blur(bundle, camera)
+    blur_warnings = _blur_warnings(sensor, blur, camera)
+    warnings.extend(blur_warnings)
+    traced_image = traced_camera(camera, blur.margin(camera.rows, camera.columns))
 
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     band_set = band_set_from_spec(sensor, grid)
@@ -392,11 +491,23 @@ def plan_run(
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
+    resolver = RunSpectra(
+        transfer_nm, pack, needed, lambda: open_leaves(leaves), strict=run.strict_spectra
+    )
     surroundings, compiled = _compile(
         bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
     )
     warnings.extend(resolver.warnings)
+    # again with the compiled materials, which the abundance layer has one channel each of
+    if refused := product_issues(
+        bundle, preview=preview, settings=settings, materials=len(compiled.labels.materials)
+    ):
+        raise SpecValidationError(refused)
+    note = fill_note(resolver.gap_fills, sensor.band_table(), camera.altitude_m)
+    if note is not None:
+        warnings.append(
+            Issue("run", "/strict_spectra", IssueCode.APPROXIMATED, note, severity=Severity.WARNING)
+        )
 
     geometry = check_run(bundle, base, scene_dir).geometry
     packs = [pack if resolver.used else None, resolver.leaf_pack]
@@ -404,9 +515,12 @@ def plan_run(
     attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
-    traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size, noise_nm)
+    traced = backend.memory_bytes(
+        compiled, traced_image, samples, SKY_BASES, transfer_nm.size, noise_nm
+    )
     estimate = replace(
-        estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
+        estimate,
+        memory_bytes=traced + memory_beside_renderer(traced_image.rows * traced_image.columns),
     )
     if atmosphere.gas_table_sha256 is not None:
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
@@ -437,4 +551,7 @@ def plan_run(
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,
+        None if blur.is_identity else blur,
+        tuple(blur_warnings),
+        resolver.gap_fills,
     )

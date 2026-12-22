@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
@@ -15,6 +16,8 @@ import orss
 from orss.core import SpectralGrid
 from orss.errors import DuplicateCollectionError, InvalidSelectionError
 from orss.materials import _spec
+from orss.materials._progress import ProgressCallback
+from orss.materials._progress import report as report_progress
 from orss.materials.attributions import required_attributions
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import COMMERCIAL_REDISTRIBUTABLE, LicenceOutcome, LicencePolicy
@@ -387,6 +390,10 @@ def _refuse_physical_models(rules: tuple[ClassRule, ...]) -> None:
             )
 
 
+#: rows between two reports of progress
+_ROWS_PER_REPORT = 200
+
+
 def build_pack(
     paths: Sequence[str | os.PathLike[str]],
     grid: SpectralGrid,
@@ -396,6 +403,9 @@ def build_pack(
     processing: ProcessingOptions | None = None,
     class_rules: Sequence[ClassRule] = (),
     created: str | None = None,
+    progress: ProgressCallback | None = None,
+    spectrum_ids: Iterable[str] | None = None,
+    examine_all: bool = False,
 ) -> MaterialPack:
     """Build a material pack from OpenSpecLib Format v1 collection files.
 
@@ -421,6 +431,13 @@ def build_pack(
         class_rules: ordered rules assigning material classes; unmatched spectra take
             their ``material_category``.
         created: optional RFC 3339 timestamp to record.
+        progress: called while the files are read, in bytes of them.
+        spectrum_ids: build the pack of these spectra only. Unless ``examine_all``, no other
+            row is selected, checked for plausibility or resampled (all rows are still checked
+            for conformance); the report counts them in ``not_examined``. The kept spectra are
+            the same to the bit either way. An id that no file holds is simply not in the pack.
+        examine_all: with ``spectrum_ids``, the audit: examine every row and give each one
+            that is not in the pack its reason in the report (much slower).
 
     Returns:
         The pack, spectra sorted by id.
@@ -470,13 +487,27 @@ def build_pack(
         by_id[source.collection_id] = source
     ordered = [by_id[key] for key in sorted(by_id)]
 
+    wanted = None if spectrum_ids is None else frozenset(spectrum_ids)
+    only = None if examine_all else wanted
+    not_examined = 0
     builder = _Builder(grid, selection, policy, processing, rules, coverage)
-    for source in ordered:
+    # Progress is counted in bytes of the files: their rows differ too much in size and cost.
+    sizes = [Path(source.path).stat().st_size if progress else 0 for source in ordered]
+    done = 0
+    for source, size in zip(ordered, sizes, strict=True):
         refs = source.licence_ref_names
-        for row in source.rows():
-            builder.add(row, source, refs)
+        for number, row in enumerate(source.rows()):
+            if number % _ROWS_PER_REPORT == 0:
+                part = size * number // max(source.num_rows, 1)
+                report_progress(progress, "reading spectra", done + part, sum(sizes))
+            if only is None or row.id in only:
+                builder.add(row, source, refs)
+            else:
+                not_examined += 1
+        done += size
+    report_progress(progress, "reading spectra", done, sum(sizes))
     values, records = builder.finish()
-    report = ExclusionReport.from_entries(builder.exclusions)
+    report = ExclusionReport.from_entries(builder.exclusions, not_examined)
     sources_entries = [_source_entry(source) for source in ordered]
     metadata = {
         "pack_format_version": PACK_FORMAT_VERSION,
@@ -509,7 +540,10 @@ def build_pack(
         ),
         "exclusions": report.to_dict(),
     }
-    return MaterialPack(grid, values, records, metadata)
+    pack = MaterialPack(grid, values, records, metadata)
+    if wanted is None or not examine_all:
+        return pack
+    return pack.subset(wanted & set(pack.ids))
 
 
 def _count(items: Any) -> dict[str, int]:

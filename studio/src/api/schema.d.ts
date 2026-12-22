@@ -461,6 +461,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/jobs/{job_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview
+         * @description What the job looks like. Ask again after each `status` event of the job's event stream:
+         *     a new picture counts as a change of the job.
+         */
+        get: operations["getJobPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/jobs/{job_id}/preview.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Image
+         * @description The live picture while the job runs, the product's quicklook once it has succeeded.
+         */
+        get: operations["getJobPreviewImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/products": {
         parameters: {
             query?: never;
@@ -839,7 +880,10 @@ export interface components {
              */
             filled: boolean;
             from_revision: components["schemas"]["RevisionInfo"];
-            /** Identical */
+            /**
+             * Identical
+             * @description The two revisions mean the same (same content_hash).
+             */
             identical: boolean;
             kind: components["schemas"]["DocumentKind"];
             /** Name */
@@ -850,6 +894,11 @@ export interface components {
              * @default []
              */
             stringified_integers: string[];
+            /**
+             * Text Identical
+             * @description The two revisions have the same text. False with identical true: only comments or layout differ (see unified_diff).
+             */
+            text_identical: boolean;
             to_revision: components["schemas"]["RevisionInfo"];
             /** Unified Diff */
             unified_diff: string;
@@ -881,7 +930,7 @@ export interface components {
             stringified_integers: string[];
             /**
              * Text
-             * @description Canonical YAML (the exact stored bytes).
+             * @description The stored YAML, exactly: as it was written, comments and layout included. Comments are stored data, not instructions.
              */
             text: string;
         };
@@ -1298,6 +1347,12 @@ export interface components {
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
             /**
+             * Widened
+             * @description The percentile limits were closer together than the sampling noise or a few per cent of the value, so they were set further apart.
+             * @default false
+             */
+            widened: boolean;
+            /**
              * Width
              * @description Image width, pixels.
              */
@@ -1318,6 +1373,11 @@ export interface components {
         Info: {
             /** Api Version */
             api_version: string;
+            /**
+             * Materials Problem
+             * @description Why no material spectra can be used, or null.
+             */
+            materials_problem?: string | null;
             /** Orss Version */
             orss_version: string;
         };
@@ -1721,6 +1781,11 @@ export interface components {
              * @description (rows, cols) or (rows, cols, bands).
              */
             shape: number[];
+            /**
+             * True Colour Bands
+             * @description Bands to show as red, green and blue for true colour.
+             */
+            true_colour_bands?: number[] | null;
             /** Unit */
             unit: string;
             /**
@@ -1728,6 +1793,100 @@ export interface components {
              * @description Band centres.
              */
             wavelength_nm: number[] | null;
+        };
+        /**
+         * LiveState
+         * @description What the live picture shows.
+         */
+        LiveState: {
+            /** Height */
+            height: number;
+            /** Image Height */
+            image_height: number;
+            /**
+             * Image Width
+             * @description of the image being simulated
+             */
+            image_width: number;
+            noise?: components["schemas"]["NoiseEstimate"] | null;
+            /**
+             * Preview Samples
+             * @description extra camera samples spent on the coarse picture
+             */
+            preview_samples: number;
+            /**
+             * Samples Done
+             * @description camera samples of finished tiles
+             */
+            samples_done: number;
+            /**
+             * Samples Per Pixel
+             * @description of a finished tile
+             */
+            samples_per_pixel: number;
+            /** Samples Total */
+            samples_total: number;
+            /**
+             * Schema Version
+             * @default 0
+             * @constant
+             */
+            schema_version: 0;
+            /**
+             * Seconds Left
+             * @description rough; None until a tenth of the tiles are finished, and while finishing
+             */
+            seconds_left?: number | null;
+            /**
+             * Stage
+             * @description coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; finishing: all tiles are finished and the product is being made
+             * @enum {string}
+             */
+            stage: "coarse" | "rendering" | "finishing";
+            /** Tile Columns */
+            tile_columns: number;
+            /**
+             * Tile Px
+             * @description side of a tile in pixels of the simulated image
+             */
+            tile_px: number;
+            /** Tile Rows */
+            tile_rows: number;
+            /**
+             * Tiles
+             * @description one per tile, row by row
+             */
+            tiles: ("coarse" | "finished")[];
+            /** Tiles Done */
+            tiles_done: number;
+            /** Tiles Total */
+            tiles_total: number;
+            /**
+             * Updated Utc
+             * Format: date-time
+             */
+            updated_utc: string;
+            /**
+             * Version
+             * @description counts the pictures of this job, from 1
+             */
+            version: number;
+            /**
+             * White
+             * @description apparent reflectance shown as white; may change
+             */
+            white: number;
+            /**
+             * Width
+             * @description of the picture, at most 1024 pixels a side
+             */
+            width: number;
+            /**
+             * Without Blur
+             * @description true: the sensor has a blur that the live picture does not show; the finished picture does, and is less sharp
+             * @default false
+             */
+            without_blur: boolean;
         };
         /** LocatedProblem */
         LocatedProblem: {
@@ -1750,6 +1909,18 @@ export interface components {
         MaterialLibraryState: {
             /** Building */
             building: boolean;
+            /** Share */
+            share?: number | null;
+        };
+        /** NoiseEstimate */
+        NoiseEstimate: {
+            /**
+             * Relative Standard Error
+             * @description upper estimate of the standard error over the radiance: the median over each finished tile, averaged over the finished pixels
+             */
+            relative_standard_error: number;
+            /** Wavelength Nm */
+            wavelength_nm: number;
         };
         /**
          * ObjectCounts
@@ -1797,6 +1968,11 @@ export interface components {
             has_cost_estimate: boolean;
             /** Name */
             name: string;
+            /**
+             * Needs Run
+             * @default false
+             */
+            needs_run: boolean;
             /** Parameters Schema */
             parameters_schema: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -1852,7 +2028,7 @@ export interface components {
             stringified_integers: string[];
             /**
              * Text
-             * @description Canonical YAML of the patched document when valid.
+             * @description The text that is (or would be) stored for the patched document, when valid.
              */
             text: string | null;
             /**
@@ -1915,6 +2091,27 @@ export interface components {
             kind: "sensor" | "atmosphere";
             /** Text */
             text: string;
+        };
+        /**
+         * PreviewStatus
+         * @description The answer to "what does this job look like?".
+         */
+        PreviewStatus: {
+            /** Job Id */
+            job_id: string;
+            job_state: components["schemas"]["JobState"];
+            live?: components["schemas"]["LiveState"] | null;
+            /**
+             * Message
+             * @description why there is no picture, where that would not be expected
+             */
+            message?: string | null;
+            /**
+             * Picture
+             * @description none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
+             * @enum {string}
+             */
+            picture: "none" | "live" | "final";
         };
         /**
          * Problem
@@ -2162,6 +2359,24 @@ export interface components {
              */
             slug?: string | null;
         };
+        /**
+         * Qualities
+         * @description A run at each quality it can be asked for.
+         */
+        Qualities: {
+            full: components["schemas"]["QualityCheck"];
+            preview: components["schemas"]["QualityCheck"];
+        };
+        /**
+         * QualityCheck
+         * @description Whether a run can be simulated at one quality.
+         */
+        QualityCheck: {
+            /** Can Run */
+            can_run: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** RegionSpectrum */
         RegionSpectrum: {
             /** Col */
@@ -2203,7 +2418,7 @@ export interface components {
             author: string;
             /**
              * Content Hash
-             * @description SHA-256 of the canonical document bytes (UTF-8).
+             * @description SHA-256 of the canonical form of the document (UTF-8 YAML): the hash of its meaning. Comments, layout and key order do not change it.
              */
             content_hash: string;
             kind: components["schemas"]["DocumentKind"];
@@ -2223,7 +2438,7 @@ export interface components {
             parent_id: string | null;
             /**
              * Record Version
-             * @description Format version of the revision record (1).
+             * @description Format version of the revision record: 2 when the stored text is not the canonical form (the record then has a text_hash), else 1.
              * @default 1
              */
             record_version: number;
@@ -2237,8 +2452,16 @@ export interface components {
              * @description SHA-256 of this record (including its parent id and content hash).
              */
             revision_id: string;
-            /** Size Bytes */
+            /**
+             * Size Bytes
+             * @description Bytes of the stored text.
+             */
             size_bytes: number;
+            /**
+             * Text Hash
+             * @description SHA-256 of the stored text, comments and layout included (equal to content_hash when the stored text is the canonical form).
+             */
+            text_hash: string;
             /**
              * Timestamp Utc
              * Format: date-time
@@ -2258,6 +2481,8 @@ export interface components {
              * @description Changes when the plan picture may have changed.
              */
             key: string;
+            /** Materials Problem */
+            materials_problem?: string | null;
             /**
              * Notes
              * @default []
@@ -2273,6 +2498,7 @@ export interface components {
              * @default []
              */
             problems: components["schemas"]["LocatedProblem"][];
+            qualities: components["schemas"]["Qualities"];
             /** Revision */
             revision: number;
             /** Run */
@@ -2372,6 +2598,16 @@ export interface components {
                 number
             ];
             camera: components["schemas"]["ViewCamera"] | null;
+            /**
+             * Checks
+             * @description Geometry check findings.
+             */
+            checks: components["schemas"]["ViewCheck"][];
+            /**
+             * Coarse
+             * @description Layered surfaces are baked coarsely; ask for full detail.
+             */
+            coarse: boolean;
             /** Glb Bytes */
             glb_bytes: number;
             ground: components["schemas"]["ViewGround"];
@@ -2393,11 +2629,6 @@ export interface components {
                 number,
                 number
             ];
-            /**
-             * Problems
-             * @description Geometry checks' messages.
-             */
-            problems: string[];
             /**
              * Revision
              * @description Changes when anything that is drawn changes.
@@ -2550,6 +2781,32 @@ export interface components {
             view_azimuth_deg: number;
             /** View Zenith Deg */
             view_zenith_deg: number;
+        };
+        /**
+         * ViewCheck
+         * @description One geometry check finding, short enough for a list.
+         */
+        ViewCheck: {
+            /**
+             * Advice
+             * @description The check's whole message: where, and what would fix it.
+             */
+            advice: string;
+            /**
+             * More
+             * @description Findings of the same check that have no line of their own.
+             */
+            more: number;
+            /**
+             * Objects
+             * @description The objects (or groups) it is about.
+             */
+            objects: string[];
+            /**
+             * Text
+             * @description One short line, such as `a overlaps b`.
+             */
+            text: string;
         };
         /** ViewGround */
         ViewGround: {
@@ -4069,6 +4326,97 @@ export interface operations {
             };
         };
     };
+    getJobPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getJobPreviewImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    ETag?: string;
+                    "X-Orss-Preview-Version"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listProducts: {
         parameters: {
             query?: {
@@ -4158,8 +4506,8 @@ export interface operations {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
-                p_low?: number;
-                p_high?: number;
+                p_low?: number | null;
+                p_high?: number | null;
                 lo?: number[] | null;
                 hi?: number[] | null;
                 gamma?: number;
@@ -4213,8 +4561,8 @@ export interface operations {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
-                p_low?: number;
-                p_high?: number;
+                p_low?: number | null;
+                p_high?: number | null;
                 lo?: number[] | null;
                 hi?: number[] | null;
                 gamma?: number;
@@ -4242,6 +4590,7 @@ export interface operations {
                     "X-Orss-Downsample"?: string;
                     "X-Orss-Stretch"?: string;
                     "X-Orss-Wavelengths-Nm"?: string;
+                    "X-Orss-Widened"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4559,6 +4908,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {
@@ -4611,6 +4962,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {

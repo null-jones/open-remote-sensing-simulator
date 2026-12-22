@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 import orss
+from orss.api.conditional import unchanged
 from orss.api.context import Context, ContextDep
 from orss.api.errors import ApiError
 from orss.errors import OrssError
@@ -48,6 +49,7 @@ _IMAGE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "X-Orss-Bands": _HEADER,
             "X-Orss-Wavelengths-Nm": _HEADER,
             "X-Orss-Stretch": _HEADER,
+            "X-Orss-Widened": _HEADER,
         },
     },
     304: {"description": "The client's copy (If-None-Match) is current."},
@@ -85,17 +87,12 @@ def _cache_headers(context: Context, slug: str, product_id: str, key: object) ->
     }
 
 
-def _unchanged(request: Request, headers: dict[str, str]) -> bool:
-    wanted = request.headers.get("if-none-match", "")
-    return headers["ETag"] in (tag.strip().removeprefix("W/") for tag in wanted.split(","))
-
-
 @dataclass(frozen=True)
 class _ImageQuery:
     band: Annotated[list[int] | None, Query(max_length=3)] = None
     wavelength_nm: Annotated[list[float] | None, Query(max_length=3)] = None
-    p_low: float = 2.0
-    p_high: float = 98.0
+    p_low: float | None = None
+    p_high: float | None = None
     lo: Annotated[list[float] | None, Query(max_length=3)] = None
     hi: Annotated[list[float] | None, Query(max_length=3)] = None
     gamma: float = 1.0
@@ -118,7 +115,7 @@ async def _image(
     stretch = None if q.lo is None or q.hi is None else list(zip(q.lo, q.hi, strict=True))
     key = [slug, product_id, layer, repr(q)]
     headers = await run_in_threadpool(_cache_headers, context, slug, product_id, key)
-    if _unchanged(request, headers):
+    if unchanged(request, headers["ETag"]):
         return None, headers
     image = context.images.get(headers["ETag"])
     if image is None:
@@ -130,7 +127,12 @@ async def _image(
                 layer,
                 bands=None if q.band is None else tuple(q.band),
                 wavelength_nm=None if q.wavelength_nm is None else tuple(q.wavelength_nm),
-                percentiles=(q.p_low, q.p_high),
+                percentiles=None
+                if q.p_low is None and q.p_high is None
+                else (
+                    2.0 if q.p_low is None else q.p_low,
+                    98.0 if q.p_high is None else q.p_high,
+                ),
                 stretch=stretch,
                 gamma=q.gamma,
                 window=(q.row, q.col, q.rows, q.cols),
@@ -165,6 +167,7 @@ async def image_png(
         "X-Orss-Bands": json.dumps(info.band_indices),
         "X-Orss-Wavelengths-Nm": json.dumps(info.wavelength_nm),
         "X-Orss-Stretch": json.dumps(info.stretch),
+        "X-Orss-Widened": json.dumps(info.widened),
     }
     return Response(image.png, media_type="image/png", headers=headers)
 
@@ -229,7 +232,7 @@ async def labels(
 ) -> Response:
     key = [slug, product_id, layer, "labels", band, max_dim]
     headers = await run_in_threadpool(_cache_headers, context, slug, product_id, key)
-    if _unchanged(request, headers):
+    if unchanged(request, headers["ETag"]):
         return Response(status_code=304, headers=headers)
     work: Callable[[], tuple[bytes, int]] = lambda: label_image(  # noqa: E731
         context.project(slug), product_id, layer, band=band, max_dim=max_dim

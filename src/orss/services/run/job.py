@@ -40,7 +40,15 @@ class RenderRunParameters(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     preview: bool = Field(
-        default=False, description="quick low-quality version, at most 320 pixels a side"
+        default=False,
+        description="quick low-quality version of the whole run (its product is coarse), at "
+        "most 320 pixels a side; not the live_preview",
+    )
+    live_preview: bool = Field(
+        default=True,
+        description="while a full run works, publish a picture of it (GET "
+        "/projects/{project}/jobs/{job}/preview); the product is the same with or without. "
+        "Not the same as preview, which makes a quick low-quality run",
     )
 
 
@@ -72,6 +80,10 @@ class RenderRunResult(BaseModel):
     key_warnings: tuple[str, ...] = ()
 
 
+#: of the progress bar, where the material library has to be built first
+_LIBRARY_SHARE = 0.5
+
+
 def _in_project(directory: Path) -> bool:
     from orss.services.projects import open_project
 
@@ -90,6 +102,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     from orss.services.run.output import SUMMARY_NAME
     from orss.services.run.pipeline import check_resources
     from orss.services.run.plan import load_run, open_materials
+    from orss.services.run.product import require_product
     from orss.services.run.project import load_project_bundle
 
     run_path = getattr(parameters, "run_path", None)
@@ -97,15 +110,30 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     if output is None:
         raise RunRequestError("render.run needs an output directory")
     context.progress.report(0.0, "reading the documents")
+    said: list[str] = []
+
+    def library(share: float | None) -> None:
+        stage = "Building the material library (only the first time)"
+        if share is not None:
+            stage += f": {share:.0%}"
+        if not said or said[-1] != stage:
+            said.append(stage)
+            context.progress.report(_LIBRARY_SHARE * (share or 0.0), stage)
+
     if context.inputs:
         if run_path is not None:
             raise RunRequestError("give run_name or run_path, not both")
         bundle, base = load_project_bundle(output.parent.parent, context.inputs)
         # before the pack, which can take a minute to load
+        require_product(bundle, preview=parameters.preview)
         check_resources(estimate_run(bundle, preview=parameters.preview), output)
         surroundings = bundle.run.surroundings
         source = None if surroundings is None else surroundings.reflectance
-        pack = open_materials(None) if needs_pack(bundle.expanded_scene, source) else None
+        pack = None
+        if needs_pack(bundle.expanded_scene, source):
+            pack = open_materials(
+                None, progress=library, check_cancelled=context.cancel.raise_if_cancelled
+            )
     else:
         if run_path is None:
             raise RunRequestError("submit with run_name, which pins the run's documents")
@@ -114,9 +142,11 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         bundle, pack = load_run(run_path)
         base = Path(run_path).parent
 
+    built = _LIBRARY_SHARE if said else 0.0  # the bar does not go back after a build
+
     def progress(fraction: float, stage: str) -> None:
         context.check_output_dir()
-        context.progress.report(fraction, stage)
+        context.progress.report(built + (1.0 - built) * fraction, stage)
 
     report = run_simulation(
         bundle,
@@ -127,6 +157,10 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         into_existing=True,
         progress=progress,
         check_cancelled=context.cancel.raise_if_cancelled,
+        # a context built by hand may report progress without being able to show pictures
+        live=context.progress
+        if parameters.live_preview and hasattr(context.progress, "publish_preview")
+        else None,
     )
     for warning in report.warnings:
         context.progress.log(warning)
@@ -195,7 +229,8 @@ RENDER_RUN_SPEC = OperationSpec(
     estimator="orss.services.run.job:estimate_render_run",
     description=(
         "Simulate a run: at-sensor spectral cube, true-colour picture and labels. Submit with "
-        "run_name; preview gives a quick low-quality version."
+        "run_name; preview gives a quick low-quality version. live_preview (on by default) "
+        "only publishes pictures while a full run works."
     ),
     needs_run=True,
 )

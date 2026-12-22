@@ -23,6 +23,7 @@ _NOT_FOUND = (
     "document_not_found",
     "revision_not_found",
     "unknown_job",
+    "preview_not_available",
     "product_not_found",
     "unknown_schema",
     "unknown_preset",
@@ -41,6 +42,7 @@ _CONFLICT = (
     "document_edited",
     "hand_edit_not_discardable",
     "run_output",
+    "run_resources",
 )
 _INVALID = (
     "render_error",
@@ -72,6 +74,9 @@ _INVALID = (
     "osm_incomplete",
     "osm_file",
     "view_too_large",
+    "osm_scene_too_large",
+    "osm_scene_empty",
+    "osm_scene_invalid",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a

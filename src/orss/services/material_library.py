@@ -1,8 +1,8 @@
 """Building the material library ahead of the first view that needs it.
 
 With ``ORSS_OPENSPECLIB_DIR`` set (and no ``ORSS_MATERIAL_PACK``), the first use of a measured
-material builds the starter pack, some 45 CPU seconds. :func:`warm_material_library` does that
-in a separate process at low priority, so the server goes on answering meanwhile; the pack is
+material builds the starter pack, some 5 CPU seconds. :func:`warm_material_library` does that
+in a separate process, so the server goes on answering meanwhile; the pack is
 then read from the cache (:mod:`orss.services.pack_cache`). Without a cache there is nowhere
 to leave it, and the first view builds it as before.
 
@@ -20,18 +20,23 @@ import threading
 from collections.abc import Iterator
 
 from orss.errors import OrssError
-from orss.services.pack_cache import cached_starter_pack, pack_cache_root, starter_pack_cached
+from orss.services.pack_cache import (
+    build_share,
+    cached_starter_pack,
+    pack_cache_root,
+    starter_pack_cached,
+)
 from orss.services.run.plan import MATERIAL_PACK_VARIABLE
 
 __all__ = [
     "MaterialLibraryBuilding",
     "material_library_building",
+    "material_library_share",
     "material_library_warming",
     "warm_material_library",
 ]
 
 _OPENSPECLIB = "ORSS_OPENSPECLIB_DIR"
-_NICENESS = 10
 
 
 class MaterialLibraryBuilding(Exception):  # noqa: N818 - a state to wait out, not an error
@@ -65,8 +70,14 @@ def building() -> Iterator[None]:
 
 
 def material_library_building() -> bool:
-    """Whether the material library is being built now, here or in the background."""
-    return _building > 0
+    """Whether the material library is being built now: here, in the background or by
+    another process, such as a simulation."""
+    return _building > 0 or (_wanted() is not None and build_share()[0])
+
+
+def material_library_share() -> float | None:
+    """How much of the build is done, 0 to 1, where that is known."""
+    return None if _wanted() is None else build_share()[1]
 
 
 def material_library_warming() -> bool:
@@ -95,8 +106,9 @@ def _warm() -> None:
     except (OrssError, OSError):
         return  # the first view that needs the library says what is wrong
     with building():
+        # -P: a json.py in the folder the server was started from is not run
         process = subprocess.Popen(  # noqa: S603 - this interpreter and this module
-            [sys.executable, "-m", __name__],
+            [sys.executable, "-P", "-m", __name__],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -107,11 +119,10 @@ def _warm() -> None:
 
 
 def main() -> None:
-    """Build and cache the starter pack, giving way to everything else."""
-    if hasattr(os, "nice"):
-        # refused (macOS) where the priority cannot go that low: build all the same
-        with contextlib.suppress(OSError):
-            os.nice(_NICENESS)
+    """Build and cache the starter pack.
+
+    At normal priority: a view or a simulation soon waits for it, and a process cannot raise
+    its own priority again without privileges."""
     cached_starter_pack()
 
 

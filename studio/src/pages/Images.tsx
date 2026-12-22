@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { api, unwrap } from '../api/client';
 import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
+import { useJobs } from '../lib/jobs';
 import { Viewer } from '../viewer/Viewer';
 
 export function Images({ slug, product }: { slug: string; product?: string }) {
@@ -15,6 +16,13 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
       ),
     refetchInterval: 5_000,
   });
+  const jobs = useJobs(slug).data?.jobs ?? [];
+  const running = jobs.some((j) => ['queued', 'starting', 'running'].includes(j.state)) && (
+    <div className="banner" role="status">
+      <span>A run is in progress.</span>
+      <Link to={projectHref(slug, 'runs')}>Show it</Link>
+    </div>
+  );
   const list = products.data?.products ?? [];
   const chosen = list.find((p) => p.product_id === product) ?? list.find((p) => !p.problem);
 
@@ -33,6 +41,7 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
   if (list.length === 0)
     return (
       <div className="page">
+        {running}
         <Empty title="No images yet">
           <p>
             Images written by runs into this project’s <code>outputs</code> folder appear here by
@@ -69,5 +78,10 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
         </ul>
       </div>
     );
-  return <Viewer key={chosen.product_id} slug={slug} products={list} id={chosen.product_id} />;
+  return (
+    <>
+      {running}
+      <Viewer key={chosen.product_id} slug={slug} products={list} id={chosen.product_id} />
+    </>
+  );
 }

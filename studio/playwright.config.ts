@@ -1,8 +1,14 @@
+import os from 'node:os';
+import path from 'node:path';
+
 import { defineConfig, devices } from '@playwright/test';
 
 // The servers the tests start inherit this: tests never read or fill the user's cache of
 // atmosphere tables.
 process.env['ORSS_TABLE_CACHE'] = 'off';
+// The material packs are not the atmosphere tables: keep them, or every server builds them
+// again (most of a minute of CPU) while a test waits.
+process.env['ORSS_PACK_CACHE'] ??= path.join(os.tmpdir(), 'orss-e2e-packs');
 
 // Each worker starts its own real `orss serve` (e2e/server.ts); nothing is mocked.
 export default defineConfig({
