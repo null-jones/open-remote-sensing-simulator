@@ -46,7 +46,7 @@ Reason: explicit distributions in the document, no hidden randomness.
 - A new sensor band set or noise draw could reuse a trace, but the run service does not keep traces and the chips would be copies: not in v1.
 - Keep the material pack loaded in each worker and reuse the atmosphere cache; these do not couple chips. `manifest.jsonl` records scene index, split group, draws and hashes for every chip.
 ## 5. Run time, resources, failure
-- Samples: car park 64 to start. Lawn not fixed until a 256² lawn is measured at 64; if it would need 256, find why it is so noisy first.
+- Samples: 64 for both. **The lawn's is provisional**: measured at 256², sunlit median 3.2 % (560 nm), 2.2 % (840), 114 s wall at load 140. Cause: each path picks one of the ground's materials; WP-1.10g counts them all by share. Repeat the lawn when it is on main.
 - Render noise at most half of the chip sensor's own noise in sunlit pixels, computed from the sensor and checked in P3; shadow noise recorded per chip.
 - Chips run one at a time in the queue; the build is a job that stops and resumes by chip.
 - At the measured load: about 2 min per car park chip, so 3.5-4 h or more for 100 one at a time; less on a quiet machine.
