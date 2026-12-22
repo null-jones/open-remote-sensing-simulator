@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, 2026-12-21 (WP-2.9a) |
+| Status | Accepted, 2026-12-21 (WP-2.9a) |
 | Affects | WP-2.9b, 2.9c, 2.10a, 2.10b; scene spec, renderer, run service, geometry checks, views |
 
 A scene without terrain keeps today's code path and results.
@@ -13,13 +13,13 @@ A scene without terrain keeps today's code path and results.
 
 With R = 6371 km and d the distance from the origin:
 
-| d | Scale error d²/2R² | Grid north against true north, d·tan φ/R at 45° | Curvature drop d²/2R | Tilt of the true vertical d/R |
+| d | Scale error, at most d²/2R² | Grid north against true north, d·tan φ/R at 45° | Curvature drop d²/2R | Tilt of the true vertical d/R |
 |---|---|---|---|---|
 | 1 km | 0.01 ppm | 0.009° | 0.08 m | 0.009° |
 | 10 km | 1.2 ppm | 0.09° (0.16° at 60°) | 7.8 m | 0.09° |
 | 50 km | 31 ppm | 0.45° | 196 m | 0.45° |
 
-The drop is not applied: it affects only long lines of sight (terrain shadows and occlusion). Sun angles are those at the origin. **Limits:** silent to 10 km half-width; warning from 10 to 50 km stating drop and tilt; refused beyond 50 km.
+The scale error grows with the easting distance from the central meridian and convergence with it too, so both columns are upper bounds for a point d away. The drop is not applied: it affects only long lines of sight (terrain shadows and occlusion). Sun angles are those at the origin. **Limits:** silent to 10 km half-width; warning from 10 to 50 km stating drop and tilt; refused beyond 50 km. A scene at |latitude| > 85° is refused: grid north departs quickly from true north there (1° at 10 km) and terrain there is untested.
 
 **Rejected.** (a) UTM: scale error −400 to about +1000 ppm, grid north off by up to about 3°·sin φ, and a zone to choose. (b) Exact east-north-up through Earth-centred coordinates: correct curvature, but level ground falls away, the vertical varies across the scene, and z is no longer height; worth it only with a spherical atmosphere.
 
@@ -84,7 +84,7 @@ Lines marked † are on `wp/1.13f-natural-fields` (a44c51f); the others on main 
 
 ## 5. Light on slopes, and one atmosphere height
 
-**The decomposition stays valid.** `K_dir` is per unit irradiance on a plane normal to the beam, so incidence angle, self-shadow and cast shadow come from the traced geometry. `K_sky,j` integrates each sky basis over the directions actually visible, and light between slopes is in the paths. ADR-0001's corrected coupling closure does not assume a horizontal surface. Conditions: the anisotropic sky bases must be on (an isotropic sky is badly wrong on slopes), and terrain beyond the crop neither shades nor reflects.
+**The decomposition stays valid.** `K_dir` is per unit irradiance on a plane normal to the beam, so incidence angle, self-shadow and cast shadow come from the traced geometry. `K_sky,j` integrates each sky basis over the directions actually visible, and light between slopes is in the paths. ADR-0001's corrected coupling closure does not assume a horizontal surface. A slope that faces the sun receives more than flat ground, so `K_dir` is **not** bounded by the flat-ground value ρ·cos θs/π (only by ρ/π at first bounce, plus what neighbouring slopes reflect): no check, clamp or test may assume it. Conditions: the anisotropic sky bases must be on (an isotropic sky is badly wrong on slopes), and terrain beyond the crop neither shades nor reflects.
 
 **One surface height costs accuracy in path radiance and the two-way terms.** At-sensor radiance error when the atmosphere is computed for 500 m and the ground is at 0 or 1000 m, from the repository's discrete-ordinates backend (sun 30°, nadir, AOD 0.1 at the mean, aerosol scale height 2 km, no gases; sign positive for the lower ground):
 
@@ -136,7 +136,7 @@ Renders use independent seeds (`SeedSequence`) and assert |z| < 5 **and** the st
 | Test | Oracle | Tolerance and why |
 |---|---|---|
 | Tilted plane DEM, slopes 10° and 35°, several sun and slope azimuths | K_dir = ρ·max(0, cos i)/π, cos i = cos θ cos θs + sin θ sin θs cos Δφ; first bounce, isotropic sky: K_sky = ρ(1 + cos θ)/2 | 0.1% sun (exact on a plane; float32), 0.5% sky (Monte Carlo); one bounce so the skirt returns no light |
-| Triangular ridge of height H on flat ground | shadow reaches H·tan θs from the crest's foot, at two sun azimuths | each edge within one pixel: pixel coverage |
+| Triangular ridge of height H on flat ground | with δ the angle between the sun's azimuth and the ridge normal, the lee side is shaded only if the flank's slope α has tan α > cot θs / cos δ (steeper than the sun's elevation projected onto the plane across the ridge); the shadow then ends H·tan θs·cos δ from the point under the crest, measured across the ridge (H·tan θs along the sun's azimuth). Test δ = 0° and 50°, and one case with no shadow | each edge within one pixel: pixel coverage |
 | Long straight valley, flat floor of width w, walls rising at β to height H | floor centre sky share = cos e, e = atan(H/(w/2 + H/tan β)); length ≫ H (2-D view factor) | 0.5% absolute; first bounce |
 | Slopes of an analytic Gaussian hill sampled to a DEM | analytic gradient, and Horn's 3 × 3 differences computed in the test | error within cell × largest curvature, and falls at least as fast as the cell when halved |
 | Projection | a published UTM worked example (Snyder, USGS PP 1395); distances against Vincenty written in the test | 0.01 m; 1 ppm below 10 km |
