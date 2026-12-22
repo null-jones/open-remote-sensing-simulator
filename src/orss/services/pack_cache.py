@@ -1,5 +1,5 @@
 """The cache of the starter material packs that runs build from the OpenSpecLib release:
-building them takes some 45 CPU seconds, reading a saved one a fraction of a second.
+building them takes some 5 CPU seconds, reading a saved one a fraction of a second.
 
 An entry's name is a digest of everything a pack is made from: the bytes of the release files
 read, the code and catalogues under ``orss.materials`` and ``orss.core`` (which hold the pack

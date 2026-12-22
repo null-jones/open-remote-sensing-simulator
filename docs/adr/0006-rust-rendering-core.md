@@ -136,6 +136,35 @@ Every material, layer, map and curve is a row in a table and refers to others by
 
 **Assembly must stream by tiles.** 44 M pixels × 421 wavelengths are never held as a whole, on disk or in memory: after WP-1.17 a tile is traced, assembled, reduced to bands and written, then dropped. The band cube itself is 75 GB at 421 bands in float32, so files are written in chunks too. With a spectrometer, assembly will be the largest stage once the loop is in Rust. **Reopen this decision** when it takes more than a third of a target run.
 
+**Amendment (WP-1.16c1 experiment): layers may be evaluated a block at a time.** "One point at
+a time" was a choice of implementation, not a requirement. When the tracer's loop calls layers
+from Rust, evaluate each layer over a block of 256 to 1,024 points (structure of arrays), top
+down, with the list of points that still need it. The same list passes down into masks, amounts
+and products.
+
+Measured in a throwaway prototype on the worn scenes' largest surfaces, at 5,000 points a call,
+CPU µs a point, one thread of a busy Apple M1 Max (compare within a row only). "Today" is
+Python with the Rust noise.
+
+| Layers | Today | Rust, a point at a time | Rust, blocks | Against today | Largest difference |
+|---|---|---|---|---|---|
+| Car park, 8 noise layers | 0.99–1.04 | 0.93–1.03 | 0.60–0.62 | 1.6–1.7× | 3e-16 |
+| Lawn, 6 noise layers | 0.48–0.50 | 0.16–0.17 | 0.10–0.14 | 3.5–4.8× | 0 |
+| Car park and lawn, 9 path layers, each alone | 0.05–0.66 | not measured | 0.01–0.15 | 3.4–6× | 0 |
+| Car park, 3 worn marking layers | 0.06–0.09 | not measured | 0.005–0.013 | 5–17× | 0 |
+| 3 unworn marking layers | 0.02 | not measured | 0.012–0.023 | 0.8–1.7× | 0 |
+
+- The car park's noise layers are bound by the noise itself (0.52 of 0.90 µs when measured
+  apart), which already runs in Rust today. No layout removes it; only a faster noise kernel
+  would.
+- A block at a time beats a point at a time where most of the work is per layer (lists and
+  masks) and costs nothing elsewhere.
+- Not measured: footprints, patches, cracks, spots, scatter, masks other than as point calls,
+  and whole surfaces. These are over half of the worn car park's time.
+
+WP-1.16c1 paused on branch `wp/1.16c1-layers` (point at a time) because the gain over today was
+too small to pay for two implementations now.
+
 ### 7. Safety
 
 - `forbid(unsafe_code)` in `core`; in `python` only what PyO3's macros generate.
@@ -180,6 +209,56 @@ rust = { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy"
 ```
 
 By its documentation mise installs Rust through rustup and takes these homes from its settings, so nothing goes to `~/.cargo` or `~/.rustup`. The path must be the main checkout's, not each worktree's, or every worktree gets its own 500 MB; how to write that is for WP-1.16b. Today's copy is named `stable`: the numbered pin downloads the same version once more, after which `stable` can go. No `rust-toolchain.toml` beside it: one pin, one place.
+
+## The loop: WP-1.16d
+
+Planned on 2026-12-22, before the files it changes had stopped moving.
+
+**Measured bounds.** CPU seconds (exclusive, one busy Apple M1 Max) of the stages that move, so
+the most a port could save if it cost nothing:
+
+| Part | Car park demo 128² | Worn car park | Studio 320×240 | Grove of 300 trees (WP-1.18) |
+|---|---|---|---|---|
+| Whole run | 7.8 | 21.5, warm cache | 72.9, cold cache | 45.6 |
+| Camera rays, nets, sun and sky sampling | 1.84 | 1.8 | 8.1 | 3.8 |
+| Hit data | 0.58 | 0.50 | 2.1 | 2.9 |
+| Throughput, BSDF, spawn | 0.89 | 0.75 | 3.4 | 2.3 |
+| Path histories | 0.98 | 1.25 | 6.1 | 2.0 |
+| Noise groups | 1.27 | 1.6 | 7.2 | 2.7 |
+| Truth sums | 0.12 | 1.15 | 3.6 | 0.17 |
+| Sum | 5.7 | 7.1 | 30.5 | 13.9 |
+| Embree calls, stay | 0.61 | 1.0 | 3.7 | 20.5 |
+
+The worn car park's stages are from a run with a cold atmosphere cache; they do not depend on it.
+The worn car park and the Studio example are layered and gain nothing before d2. For d1's stop
+rule, the demo's loop (the sum and Embree, 6.3 s) has to fall to 2.5 s.
+
+**Order.** Random streams, nets, camera rays, sun and sky sampling; hit data of instanced meshes
+and the flat ground; Lambertian and leaf throughput, light records, spawn; path histories in the
+layout assembly reads today; noise groups and truth sums. Each has its own equality test before
+the next. The loop moves as a whole: porting single parts gains little.
+
+**Boundary.** No Embree in the loop: the core returns a batch of rays, Python calls the
+intersector it uses today, and the core goes on with the hits. So Embree's calls and buffers stay
+in `embree_c.py` (`max_isa=avx2` on x86, room for a `RayHit16` behind `rtcOccluded16`, packets
+owned by each call), and the core needs no `unsafe`. Layer fractions and picks (d2) are handed
+back in the same way, as material and position, until layers are in Rust.
+
+**Other features.** Gloss and glint (d3) are ported; glint adds up to two occlusion batches a
+bounce. Detail maps (d3) are textures passed once as tables. The random streams of WP-1.10h make
+every number a hash of (key, pixel, sample, bounce, purpose), which the core computes itself; the
+sky importance table is built in Python and passed in.
+
+**Equality.** Random numbers, nets, symbols and path keys: the same bytes. Path values: not the
+same bytes between the cores; the "Paths" row of the table below holds, float64 quantities within
+1e-12. To be tested first: whether NumPy's float32 `cos`, `sin` and `arctan2` differ from Rust's
+in the last bit (expected, not measured). One core on one machine gives the same bytes on 1, 4
+and 8 threads.
+
+**Needed on main first:** WP-1.16b; WP-1.10h (without its streams the numbers cannot be matched);
+WP-1.18 (the Embree calls and geometry arrays); WP-1.14d (camera and view geometry); WP-1.15c and
+WP-1.13h (they change the tracer's vertex, so porting before them means porting twice). The
+histories interface should be agreed with WP-1.17.
 
 ## Proof of equality
 

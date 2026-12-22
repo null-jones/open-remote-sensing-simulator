@@ -1,6 +1,7 @@
 /** What a saved run will see: summary, geometry checks and the plan, before anything renders. */
 import { ApiFailure } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
 import { PlanView } from './PlanView';
 import { useRunReport, type Report } from './report';
@@ -29,6 +30,7 @@ export function RunChecks(props: {
         </button>
       </div>
       {problem && <MaterialsNotice problem={problem} />}
+      {report.data?.simple_shapes && <SimpleShapesNotice />}
       {!problem && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">
         {report.isFetching ? 'Checking…' : ''}

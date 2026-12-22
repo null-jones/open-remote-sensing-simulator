@@ -12,6 +12,11 @@ node = "24.24.0"
 pnpm = "12.30.1"
 
 [env]
+# The one pin of the Rust toolchain (rust/, docs/rust.md). It is not under [tools]: `mise install`
+# must never download Rust. scripts/rust.py reads it and uses a toolchain only if it is this one.
+ORSS_RUST_VERSION = "1.100.1"
+# rustup must not fetch a toolchain because a command names one (`cargo +1.100.1`).
+RUSTUP_AUTO_INSTALL = "0"
 # Make uv use the mise-pinned interpreter instead of downloading its own.
 UV_PYTHON_PREFERENCE = "only-system"
 UV_PYTHON_DOWNLOADS = "never"
@@ -20,7 +25,8 @@ COVERAGE_RCFILE = "{{config_root}}/pyproject.toml"
 
 [tasks.setup]
 description = "Install pinned tools and the locked Python environment"
-run = ["mise install", "uv sync --locked"]
+# Also builds the Rust core (orss-core) where the pinned toolchain is there (scripts/rust.py).
+run = ["mise install", "uv sync --locked", "python scripts/rust.py build"]
 
 [tasks.fmt]
 description = "Apply formatting and autofixable lint fixes"
@@ -99,6 +105,24 @@ esac
 echo "$kind"
 '''
 
+[tasks.rust-changes]
+description = "Print 'true' if the CI event changed the Rust core, its pin or the workflow"
+quiet = true
+# Reads BASE_SHA. Every doubt (unknown base, failed diff) prints 'true'.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+changed=true
+if files="$(git diff --name-only --no-renames "${BASE_SHA:-unknown}" HEAD --)"; then
+  pin() { git show "$1:mise.toml" 2>/dev/null | grep '^ORSS_RUST_VERSION' || true; }
+  if ! grep -qE '^(rust/|scripts/rust\.py$|\.github/workflows/ci\.yml$)' <<<"$files" \
+    && [ "$(pin "$BASE_SHA")" = "$(pin HEAD)" ]; then
+    changed=false
+  fi
+fi
+echo "$changed"
+'''
+
 [tasks.test-docs]
 description = "Run the tests that validate documentation"
 # tests/test_tooling.py checks that every test file reading a Markdown file is listed here.
@@ -119,7 +143,20 @@ run = [
   { task = "fmt-check" },
   { task = "typecheck" },
   { task = "test" },
+  { task = "rust-check" },
 ]
+
+[tasks.rust-check]
+description = "rustfmt, clippy (warnings are errors) and cargo test; skipped without the toolchain"
+run = "python scripts/rust.py check"
+
+[tasks.rust-install]
+description = "Add the pinned Rust toolchain with an existing rustup (downloads about 500 MB)"
+run = "python scripts/rust.py install"
+
+[tasks.rust-wheel]
+description = "Build the orss-core wheel, check its licence files, install it and test it"
+run = "python scripts/rust.py wheel"
 
 [tasks.build-gas-table]
 description = "Download HITRAN lines once and build the gas absorption table (needs a HITRAN key)"
@@ -152,7 +189,7 @@ run = "pnpm run e2e"
 
 [tasks.clean]
 description = "Remove caches, coverage and build outputs (keeps .venv)"
-run = "rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage .coverage.* coverage.xml htmlcov dist build"
+run = "rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage .coverage.* coverage.xml htmlcov dist build rust/target"
 
 [tasks.validate]
 description = "Run the L1 validation cases against the renderer and write a report (out/validation/)"

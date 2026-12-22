@@ -21,12 +21,15 @@ describe('the kept theme', () => {
     ).toBe('system');
   });
 
-  it('goes round system, light and dark', () => {
-    expect([nextTheme('system'), nextTheme('light'), nextTheme('dark')]).toEqual([
-      'light',
-      'dark',
-      'system',
-    ]);
+  it('goes from the system to what it does not show, then the other, then the system', () => {
+    for (const [system, opposite] of [
+      ['dark', 'light'],
+      ['light', 'dark'],
+    ] as const) {
+      expect(nextTheme('system', system)).toBe(opposite);
+      expect(nextTheme(opposite, system)).toBe(system);
+      expect(nextTheme(system, system)).toBe('system');
+    }
   });
 });
 

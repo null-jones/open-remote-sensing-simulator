@@ -40,8 +40,8 @@ keep working.
 
 The project's name, top left, opens its menu: earlier runs, a new project and the examples, and
 the other projects, newest first. Without a project the Studio shows the list of projects. The
-half-filled circle, top right, goes round three themes: the system's (the start), light and dark;
-its tooltip says which is on.
+half-filled circle, top right, goes round three themes: from the system's (the start) to the one
+the system does not show, then the other, then the system's again; its tooltip says which is on.
 
 **Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
 reached.
@@ -56,6 +56,13 @@ reached.
 The car park takes spectra from a material pack: start the server with `ORSS_MATERIAL_PACK` (a
 saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
+
+The car park is written by the [car park recipe](recipes.md) as the example is made. With
+`ORSS_ASSET_LIBRARY` set where the server runs (the `assets` folder of the asset library) its
+cars and plants are real models, whose meshes are copied into the project (about 83 MB each
+time the example is made). Without it, or where it has no vehicles or cannot be read, there are
+fewer, simple box cars and no trees, and Set up, the run check and the scene
+document say so.
 
 On **Simulate**, choose the run and the quality, **Preview** or **Full**.
 

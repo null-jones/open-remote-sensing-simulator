@@ -22,6 +22,7 @@ from orss.scene.spec.models import (
     SceneSpec,
     SunAngles,
     SunFromTime,
+    TerrainGround,
 )
 from orss.specs.base import (
     FiniteFloat,
@@ -32,6 +33,7 @@ from orss.specs.base import (
     raise_problems,
 )
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = ["Acquisition", "EffectiveAcquisition", "effective_acquisition"]
 
@@ -91,7 +93,7 @@ class Acquisition(SpecModel):
         lt=360,
         description="Direction from the scene to the sensor, clockwise from north.",
     )
-    image_top_azimuth_deg: FiniteFloat | None = Field(
+    image_top_azimuth_deg: Annotated[FiniteFloat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         ge=0,
         lt=360,
@@ -326,7 +328,12 @@ def acquisition_problems(
             )
     model = atmosphere.model
     place = (a.place if a is not None else None) or scene.origin
-    if place is None or not isinstance(model, StandardProfileAtmosphere):
+    if (
+        place is None
+        or not isinstance(model, StandardProfileAtmosphere)
+        # on terrain a run checks the elevation against the ground in view
+        or isinstance(scene.ground, TerrainGround)
+    ):
         return problems
     elevation = model.surface_elevation_m
     if elevation is None or abs(elevation - place.height_m) <= ELEVATION_TOLERANCE_M:

@@ -277,7 +277,8 @@ input[type='radio'] {
   min-width: 0;
 }
 /* A stage's one h1 is in the frame; a page's own title looks as it did. */
-.page-head h2 {
+.page-head h2,
+.editor-title {
   font-size: 15px;
   letter-spacing: normal;
   text-transform: none;

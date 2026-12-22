@@ -23,19 +23,23 @@ export function keptTheme(read: () => string | null): ThemeChoice {
   }
 }
 
-export const nextTheme = (choice: ThemeChoice): ThemeChoice =>
-  choice === 'system' ? 'light' : choice === 'light' ? 'dark' : 'system';
+/** From the system's theme to the opposite of what it shows, so that the press is seen; then
+ * the other theme, then the system's again. */
+export function nextTheme(choice: ThemeChoice, system: Theme): ThemeChoice {
+  const opposite: Theme = system === 'dark' ? 'light' : 'dark';
+  return choice === 'system' ? opposite : choice === opposite ? system : 'system';
+}
 
 /** The system's theme until one is chosen here; the choice is kept in this browser. */
 export function useTheme() {
   const [choice, setChoice] = useState(() => keptTheme(() => localStorage.getItem(KEY)));
-  const system = useSyncExternalStore(follow, () => (media().matches ? 'light' : 'dark'));
+  const system = useSyncExternalStore<Theme>(follow, () => (media().matches ? 'light' : 'dark'));
   const theme: Theme = choice === 'system' ? system : choice;
   useEffect(() => {
     document.documentElement.dataset['theme'] = theme;
   }, [theme]);
   const onToggle = () => {
-    const next = nextTheme(choice);
+    const next = nextTheme(choice, system);
     setChoice(next);
     try {
       if (next === 'system') localStorage.removeItem(KEY);

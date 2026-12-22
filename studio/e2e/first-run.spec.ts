@@ -1,6 +1,7 @@
 /** WP-2.3c: the first five minutes, on servers with and without material spectra. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { Page } from '@playwright/test';
@@ -15,6 +16,7 @@ const CAN_RENDER_FLAT =
 const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 
 const NO_PACK = {
+  ORSS_ASSET_LIBRARY: undefined,
   ORSS_MATERIAL_PACK: undefined,
   ORSS_OPENSPECLIB_DIR: undefined,
   ORSS_LEAF_PACK: undefined,
@@ -25,6 +27,42 @@ async function served(env: Record<string, string | undefined>) {
   const server = new Server(await freePort(), env, false);
   await server.start();
   return server;
+}
+
+/**
+ * The 3D view from the sensor, as it opens, is about as bright as the run's own picture: the
+ * medians of the two (mostly ground) agree within `within`.
+ */
+async function asBrightAsSimulated(page: Page, server: Server, run: string, within = 0.1) {
+  const api = `${server.url}/api/v1/projects/example`;
+  const made = (await (await page.request.get(`${api}/products`)).json()).products[0];
+  const written = readFileSync(
+    path.join(server.workspace, 'example', path.dirname(made.path), 'quicklook.png'),
+  );
+  await page.goto(`${server.url}/p/example/view3d/run/${run}`);
+  const view = page.getByRole('application');
+  await expect(view).toHaveAttribute('data-detail', 'full', { timeout: 90_000 });
+  // The last simulated picture beside the view is stretched as the quicklook is.
+  const thumbnail = page.getByRole('img', { name: /^Simulated radiance/ });
+  await expect(thumbnail).toHaveAttribute('src', /[?&]hi=/);
+  await page.getByRole('button', { name: 'From sensor' }).click();
+  const median = async (png: Buffer) =>
+    page.evaluate(async (base64) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const picture = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const context = canvas.getContext('2d')!;
+      context.drawImage(picture, 0, 0);
+      const { data } = context.getImageData(0, 0, picture.width, picture.height);
+      const grey = [];
+      for (let i = 0; i < data.length; i += 4)
+        grey.push(0.2126 * data[i]! + 0.7152 * data[i + 1]! + 0.0722 * data[i + 2]!);
+      return grey.sort((a, b) => a - b)[grey.length >> 1]!;
+    }, png.toString('base64'));
+  const simulated = await median(written);
+  await expect
+    .poll(async () => Math.abs((await median(await view.screenshot())) / simulated - 1))
+    .toBeLessThan(within);
 }
 
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate' });
@@ -43,19 +81,30 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     );
     await shot(page, '29-empty-without-materials');
     await page.getByRole('button', { name: 'Car park example' }).click();
-    await expect(page).toHaveURL(/\/view3d\/run\/car_park_demo/);
+    await expect(page).toHaveURL(/\/view3d\/run\/car_park/);
     await expect(notice(page)).toContainText('This scene needs material spectra.');
+    // No asset library here: said in one line, with the way to get one behind the mark.
+    const models = page.getByRole('note', { name: 'Vehicle models' });
+    await expect(models).toContainText('Cars here are simple shapes.');
+    await expect(models).not.toContainText('ORSS_ASSET_LIBRARY');
+    await models.getByRole('button', { name: 'About Vehicle models' }).click();
+    await expect(models).toContainText('ORSS_ASSET_LIBRARY');
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('no material spectra are set up');
     await expect(notice(page)).toContainText('ORSS_OPENSPECLIB_DIR');
     await shot(page, '30-no-material-spectra');
+    // Said on Set up, where the example opens, and beside the run's check too.
+    await page.goto(`${server.url}/p/example/documents/run/car_park`);
+    await expect(models).toContainText('Cars here are simple shapes.');
 
     await page.goto(`${server.url}/p/example/runs`);
-    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park_demo');
+    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park');
     await expect(page.getByRole('radio', { name: 'Preview' })).toBeChecked();
     await expect(page.getByLabel('Operation')).toHaveCount(0);
     await expect(notice(page)).toBeVisible();
+    // the time is the range the server gives, not its lower end
+    await expect(page.getByText(/^\d[\d.]*( (s|min|h))? to \d[\d.]* (s|min|h)$/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
@@ -67,6 +116,39 @@ base('without material spectra the flat site comes first', async ({ page }) => {
   } finally {
     await server.stop();
     server.dispose();
+  }
+});
+
+base('with an asset library the cars are its models', async ({ page }) => {
+  // two made-up vehicles, from the tests of the recipes: no real library is needed
+  const folder = mkdtempSync(path.join(tmpdir(), 'orss-library-'));
+  const made = spawnSync(
+    path.join(ROOT, '.venv/bin/python'),
+    [
+      '-c',
+      'import sys, pathlib; from tests.scene.recipes.fake_library import make_library; ' +
+        'make_library(pathlib.Path(sys.argv[1]))',
+      path.join(folder, 'assets'),
+    ],
+    { cwd: ROOT },
+  );
+  expect(made.status, made.stderr.toString()).toBe(0);
+  const server = await served({ ...NO_PACK, ORSS_ASSET_LIBRARY: path.join(folder, 'assets') });
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    // Both notes come of one check, so with the first one there the other would be too.
+    await expect(notice(page)).toContainText('This scene needs material spectra.');
+    const models = page.getByRole('note', { name: 'Vehicle models' });
+    await expect(models).toHaveCount(0);
+    await shot(page, '31-car-park-with-models');
+    await page.goto(`${server.url}/p/example/documents/run/car_park`);
+    await expect(page.getByText('Checked, no problems')).toBeVisible({ timeout: 30_000 });
+    await expect(models).toHaveCount(0);
+  } finally {
+    await server.stop();
+    server.dispose();
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 
@@ -135,6 +217,9 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
       await expect(row).toContainText('≈');
     await expect(page.getByLabel('Picked pixel', { exact: true })).toContainText('≈ Not measured');
     await shot(page, '33-flat-site-true-colour');
+    // Seen from orbit, haze lifts this dark grass by about 14 %; the 3D view draws the
+    // surfaces alone.
+    await asBrightAsSimulated(page, server, 'flat_site_sentinel2', 0.2);
   } finally {
     await server.stop();
     server.dispose();
@@ -156,11 +241,15 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await carPark.click(); // 1
     await expect(simulate(page)).toBeEnabled();
     await shot(page, '29-after-first-click');
+    const clicked = Date.now();
     await simulate(page).click(); // 2
-    const job = page.getByTestId('job').filter({ hasText: 'car_park_demo' });
+    const job = page.getByTestId('job').filter({ hasText: 'car_park' });
     await expect(job.getByRole('progressbar')).toBeVisible();
     await shot(page, '31-simulating');
-    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 }); // 3
+    const open = job.getByRole('link', { name: 'Open image' });
+    await expect(open).toBeVisible({ timeout: 240_000 });
+    console.log(`first picture ${((Date.now() - clicked) / 1000).toFixed(1)} s after Simulate`);
+    await open.click(); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await expect(page.locator('.look-pins li')).toHaveCount(3);
     for (const text of ['Car park', 'UAV', 'UTC', 'clear'])
@@ -237,6 +326,7 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.getByTestId('stretch')).not.toContainText('as quicklook.png');
     await page.getByRole('button', { name: 'Reset contrast' }).click();
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
+    await asBrightAsSimulated(page, server, 'car_park');
   } finally {
     await server.stop();
     server.dispose();
