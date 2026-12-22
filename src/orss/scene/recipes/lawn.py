@@ -14,6 +14,7 @@ a desire line over less than one, as in the airborne images of docs/recipes.md.
 
 import math
 
+import numpy as np
 from pydantic import Field
 
 from orss.scene.recipes import _grass
@@ -32,6 +33,7 @@ from orss.scene.recipes._common import (
 )
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
+from orss.scene.spec.surfaces import MAX_LINES
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
@@ -88,6 +90,44 @@ def _near(rectangles: list[tuple[float, float, float, float]], distance: float =
     return [mask]
 
 
+def _dry_share(params: LawnParams) -> float:
+    return pick(params.dry_grass, params.condition, 0.20, 0.45)
+
+
+def _dry_areas(params: LawnParams) -> float:
+    """The part of the dry share that lies in areas of its own: up to half of it. The turf's
+    blend holds the rest, so that together they cover the share asked for."""
+    dry = _dry_share(params)
+    return round(dry / 2 * min(1.0, dry / 0.2), 4)
+
+
+def _turf(params: LawnParams, use: Materials) -> Document:
+    """The base: thin, dry and dead grass among the green, less what lies above it."""
+    areas = _dry_areas(params)
+    thatch = pick(params.thatch, params.condition, 0.05, 0.10)
+    return _grass.turf(
+        use,
+        pick(params.thin_grass, params.condition, 0.5, 0.7, new=0.3),
+        dry=round((_dry_share(params) - areas) / (1.0 - areas), 4),
+        thatch=round(min(thatch / (1.0 - areas), 1.0), 4),
+    )
+
+
+def _streaks(params: LawnParams, name: str, width_m: float) -> list[list[list[float]]]:
+    """Lines north to south, the way the mowing runs, five to ten times as long as wide,
+    scattered over the lawn: they cover about a third of it."""
+    rng = stream(params.seed, name)
+    half_x, half_y = params.width_m / 2, params.depth_m / 2
+    count = min(int(params.width_m * params.depth_m * 0.3 / (7.5 * width_m**2)), MAX_LINES)
+    x = rng.uniform(-half_x, half_x, count)
+    y = rng.uniform(-half_y, half_y, count)
+    half = rng.uniform(2.5, 5.0, count) * width_m
+    lean = half * np.tan(np.radians(rng.normal(0.0, 3.0, count)))
+    return [
+        [xy(a - d, b - h), xy(a + d, b + h)] for a, b, h, d in zip(x, y, half, lean, strict=True)
+    ]
+
+
 def _layers(
     params: LawnParams,
     use: Materials,
@@ -102,7 +142,7 @@ def _layers(
 
     stripes = params.stripes
     if stripes is None:
-        stripes = round(curve(c, 0.15, 0.0, new=0.3), 4)  # a neglected lawn is not mown
+        stripes = round(curve(c, 0.25, 0.0, new=0.45), 4)  # a neglected lawn is not mown
     if stripes > 0:
         x = -half_x + _STRIPE_M / 2
         passes = []
@@ -114,6 +154,29 @@ def _layers(
              "polylines_m": passes, "width_m": _STRIPE_M, "softness_m": 0.4,
              "strength": stripes, "patchiness": 0.3, "ragged_m": 0.08}
         )  # fmt: skip
+    # Turf lies and grows in streaks along the way it is cut, mown or not: narrow ones, and
+    # broad ones a few passes wide.
+    pale = use("grass_thin") if use.measured else use.tone("turf_pale", "grass_thin", factor=1.1)
+    dark = use("grass_lush") if use.measured else use.tone("turf_dark", "grass_lush", factor=0.9)
+    for name, material, wide in (
+        ("streaks_pale", pale, 0.6),
+        ("streaks_dark", dark, 0.6),
+        ("swathes_pale", pale, 2.2),
+        ("swathes_dark", dark, 2.2),
+    ):
+        layers.append(
+            {"type": "paths", "name": name, "material": material,
+             "polylines_m": _streaks(params, name, wide), "width_m": wide,
+             "softness_m": round(0.8 * wide, 2), "strength": 0.5, "ragged_m": 0.0,
+             "patchiness": 0.0, "fade_m": round(1.5 * wide, 2)}
+        )  # fmt: skip
+    # Where the soil is thin the grass dries first, in areas of all sizes with no clear edge.
+    areas = _dry_areas(params)
+    if areas > 0:
+        layers.append(
+            {**_grass.noise("dry_areas", use("grass_dry"), areas, [5.0, 1.6, 0.5]),
+             "spread": 1.2}
+        )  # fmt: skip
     weeds = pick(params.weeds_per_m2, c, 0.05, 0.2)
     if weeds > 0:
         layers.append(
@@ -123,8 +186,8 @@ def _layers(
     bare = pick(params.bare_soil, c, 0.05, 0.20)
     if bare > 0:
         layers.append(
-            _grass.noise("bare_patches", use("soil"), bare, [1.6, 0.6, 0.2, 0.07],
-                         softness=0.7, warp=(0.25, 1.2))
+            _grass.noise("bare_patches", use("soil"), bare, [4.0, 1.4, 0.45, 0.15],
+                         softness=0.8, warp=(0.25, 1.2))
         )  # fmt: skip
 
     trample = round(curve(c, 0.35, 0.8), 4) if params.bare_soil is None else min(1.0, 4 * bare)
@@ -258,12 +321,7 @@ def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Docum
 
     lawn: Document = {
         "type": "layered",
-        "base": _grass.turf(
-            use,
-            pick(params.thin_grass, params.condition, 0.5, 0.7, new=0.3),
-            dry=pick(params.dry_grass, params.condition, 0.20, 0.45),
-            thatch=pick(params.thatch, params.condition, 0.05, 0.10),
-        ),
+        "base": _turf(params, use),
         "layers": _layers(params, use, walks, lines, door, crowns),
         "area": {
             "type": "rectangle",

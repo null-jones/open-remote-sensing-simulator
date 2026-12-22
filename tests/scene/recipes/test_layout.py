@@ -140,7 +140,7 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
         (car_park, {"oil_bay_share": 0.0}, {"oil_drips", "oil_stains"}),
         (car_park, {"tyre_tracks": 0.0}, {"tyre_tracks", "pale_aisles"}),
         (car_park, {"kerb_dirt": 0.0}, {"kerb_dirt", "silt"}),
-        (car_park, {"dirt": 0.0}, {"dirt", "foot_grime", "track_grime"}),
+        (car_park, {"dirt": 0.0}, {"dirt", "drip_line", "foot_grime"}),
         (car_park, {"weeds": 0.0}, {"weeds"}),
         (car_park, {"litter_per_100m2": 0.0}, {"litter"}),
         (car_park, {"car_dirt": 0.0}, set()),
@@ -149,7 +149,7 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
         (lawn, {"weeds_per_m2": 0.0}, {"weeds"}),
         (lawn, {"stripes": 0.0}, {"mowing"}),
         (lawn, {"litter_per_100m2": 0.0}, {"litter"}),
-        (lawn, {"dry_grass": 0.6}, set()),
+        (lawn, {"dry_grass": 0.6}, {"dry_areas"}),
     ],
 )
 def test_an_override_changes_only_its_effect(
@@ -169,6 +169,14 @@ def test_an_override_changes_only_its_effect(
     if "dry_grass" in override:
         name = base["ground"]["material"]
         assert base["materials"][name]["base"] != other["materials"][name]["base"]
+
+
+@pytest.mark.parametrize(
+    "extra", [{}, {"rows": 1}, {"standard": "us"}, {"rows": 1, "standard": "us"}]
+)
+def test_the_largest_car_park_is_within_the_checkers_limits(extra: dict[str, Any]) -> None:
+    result = check_text(dump_yaml(car_park(bays=400, condition=1.0, **extra)), kind="scene")
+    assert not result.issues
 
 
 def test_a_200_bay_car_park_is_quick_and_within_the_limits() -> None:

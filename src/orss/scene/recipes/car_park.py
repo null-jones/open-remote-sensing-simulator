@@ -712,8 +712,12 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
     soil = curve(c, 0.05, 0.2)
     if soil > 0:
         layers.append(
-            _grass.noise("verge_soil", use("soil"), soil, [1.6, 0.6, 0.2, 0.07], softness=0.7,
-                         masks=outside, warp=(0.25, 1.2))
+            # most worn beside the paving, where feet and wheels stray, and less further out
+            _grass.noise("verge_soil", use("soil"), min(3 * soil, 1.0), [1.6, 0.6, 0.2, 0.07],
+                         softness=0.7, warp=(0.25, 1.2),
+                         masks=[*outside, {"type": "near_polyline",
+                                           "polylines_m": [_closed(plan.paved)],
+                                           "distance_m": 2.5, "fade_m": 2.5}])
         )  # fmt: skip
     if c > 0:
         half_x, half_y = plan.width_m / 2, plan.depth_m / 2

@@ -35,18 +35,17 @@ def _along_across(polylines: object) -> tuple[np.ndarray, np.ndarray]:
 
 def test_strips_and_bands_of_an_aisle_at_30_degrees_follow_its_line() -> None:
     layers = _layers()
-    along, across = _along_across(layers["paving_strips"]["polylines_m"])
-    assert np.allclose(across[:, 0], across[:, 1], atol=0.003)  # parallel, millimetre rounding
-    assert np.allclose(across[:, 0], [-4.5, 1.5], atol=0.003)  # every second 3 m pass from one edge
-    assert np.allclose(along, [-1.0, 41.0], atol=0.003)
-    for name in ("bands_pale", "bands_dark"):
-        along, across = _along_across(layers[name]["polylines_m"])
-        length = along[:, 1] - along[:, 0]
-        assert len(length) > 5
-        assert length.min() > 5.9  # drawn out along the line ...
-        assert np.median(np.abs(across[:, 1] - across[:, 0]) / length) < math.tan(math.radians(3))
-        middles = across.mean(axis=1)  # ... and inside its width
-        assert np.abs(middles).max() < WIDTH_M / 2 + 0.003
+    for name in ("paving_strips", "bands_dark"):
+        lines = layers[name]["polylines_m"]
+        assert len(lines) > 3
+        for line in lines:
+            along, across = _along_across(line)
+            assert np.all(np.diff(along) > 0)  # runs forward along the aisle
+            assert np.ptp(across) < 0.1 * (along[-1] - along[0]) + 0.6  # and hardly across it
+            assert abs(across.mean()) < WIDTH_M / 2 + 0.8
+    along, _ = _along_across([p for line in layers["paving_strips"]["polylines_m"] for p in line])
+    assert along.min() <= -0.9  # the passes run past both ends
+    assert along.max() >= 40.9
 
 
 def test_tracks_and_cracks_of_a_turned_aisle_follow_it_too() -> None:

@@ -8,7 +8,8 @@ metres, more at decimetres.
 
 from orss.scene.recipes._common import Document, Materials
 
-_MOTTLE = {"cv": 0.11, "scales_m": [0.7, 0.25, 0.08]}
+# Fitted to the brightness of turf on aerial photographs at 8 cm to 3 m (docs/recipes.md).
+_MOTTLE = {"cv": 0.2, "scales_m": [0.6, 0.25, 0.1]}
 
 
 def noise(
@@ -63,4 +64,5 @@ def turf(use: Materials, thin_share: float, dry: float = 0.0, thatch: float = 0.
         {"material": use(role), "share": share, "brightness": _MOTTLE}
         for (role, _), share in zip(used, shares, strict=True)
     ]
-    return {"scales_m": [9.0, 2.5, 0.7, 0.22, 0.07], "sharpness": 0.55, "blend": blend}
+    # patches from 20 cm to several metres, mixing softly into one another
+    return {"scales_m": [8.0, 2.7, 0.9, 0.2], "sharpness": 0.2, "blend": blend}

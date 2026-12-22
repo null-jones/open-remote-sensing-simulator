@@ -25,12 +25,21 @@ BROKEN = 0.25
 _CRACK_AREA = 0.71
 """Area of a crack field over width times its nominal length: its cracks taper to their ends,
 and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 to 6 m)."""
-_STRIP_M = 3.0
+_PASS_M = (2.5, 4.0)
 """Width of one pass of the paving machine (chosen)."""
+_PIECE_M = (14.0, 40.0)
+"""Length over which a pass keeps its tone before the joint fades out (chosen)."""
+# A pass is never laid dead straight: two waves of these amplitudes and lengths (chosen), shared
+# by every strip and band of an aisle so that they move together.
+_WANDER = ((0.18, (14.0, 18.0)), (0.12, (20.0, 26.0)))
+_VERTEX_M = 6.0
+# (the scene checker charges for every vertex, so there are no more than the waves need)
 # Bands drawn out along the driving direction, 5 to 8 times as long as wide, as the aerial
 # photographs of docs/recipes.md show. The share of the area and the strength are chosen.
 _BAND_WIDTH_M = 1.2
 _BAND_LENGTH_M = (6.0, 9.6)
+_PALE_LENGTH_M = (10.0, 20.0)
+"""The pale streaks lie in the passes' layer, 2.5 m wide, so they are longer for their shape."""
 _BAND_SHARE = 0.35
 _BAND_STRENGTH = 0.75
 _ROUND_SHARE = 0.35
@@ -79,36 +88,93 @@ def _at(ux: float, uy: float, along: float, across: float) -> list[float]:
     return xy(along * ux - across * uy, along * uy + across * ux)
 
 
-def _strips(centre_lines: Sequence[Line], width_m: float) -> list[list[list[float]]]:
-    """Middle lines of every second paving pass within ``width_m`` of each centre line."""
-    out = []
-    for line in centre_lines:
+Wander = Callable[[np.ndarray, float], np.ndarray]
+"""How far across a point of an aisle is moved, from its place along it and across it."""
+
+
+def _wander(rng: np.random.Generator) -> Wander:
+    waves = [
+        (amplitude, rng.uniform(*lengths), rng.uniform(0.0, 2 * math.pi), rng.uniform(-0.03, 0.03))
+        for amplitude, lengths in _WANDER
+    ]
+
+    def offset(along: np.ndarray, across: float) -> np.ndarray:
+        total = np.zeros_like(along)
+        for amplitude, length, phase, drift in waves:
+            total += amplitude * np.sin(2 * math.pi * along / length + phase + drift * across)
+        return total
+
+    return offset
+
+
+def _bent(
+    ux: float, uy: float, start: float, end: float, first: float, last: float, wander: Wander,
+    step_m: float = _VERTEX_M,
+) -> list[list[float]]:  # fmt: skip
+    """The line from ``(start, first)`` to ``(end, last)``, along and across, as it wanders."""
+    count = max(math.ceil((end - start) / step_m), 1) + 1
+    along = np.linspace(start, end, count)
+    across = np.linspace(first, last, count) + wander(along, (first + last) / 2)
+    return [_at(ux, uy, a, b) for a, b in zip(along, across, strict=True)]
+
+
+def _strips(
+    centre_lines: Sequence[Line],
+    width_m: float,
+    rng: np.random.Generator,
+    wanders: Sequence[Wander],
+) -> list[list[list[float]]]:
+    """Every second paving pass within ``width_m`` of each centre line, in pieces. A pass wider
+    than the narrowest is drawn as two lines side by side."""
+    out: list[list[list[float]]] = []
+    for line, wander in zip(centre_lines, wanders, strict=True):
         ux, uy, start, end, middle = _frame(line)
-        low = middle - width_m / 2
-        for k in range(int(width_m / (2 * _STRIP_M)) + 1):
-            across = low + _STRIP_M * (2 * k + 0.5)
-            if across < low + width_m:
-                out.append([_at(ux, uy, start - 1.0, across), _at(ux, uy, end + 1.0, across)])
+        edge = middle - width_m / 2
+        toned = True
+        while edge < middle + width_m / 2:
+            wide = rng.uniform(*_PASS_M)
+            centre = edge + wide / 2
+            if toned and centre < middle + width_m / 2:
+                half = (wide - _PASS_M[0]) / 2
+                sides = (-half, half) if half > 0.1 else (0.0,)
+                at = start - 1.0
+                while at < end + 1.0:
+                    stop = at + rng.uniform(*_PIECE_M)
+                    if end + 1.0 - stop < _PIECE_M[0] / 2:
+                        stop = end + 1.0
+                    stop = min(stop, end + 1.0)
+                    out += [
+                        _bent(ux, uy, at, stop, centre + side, centre + side, wander)
+                        for side in sides
+                    ]
+                    at = stop + rng.uniform(1.0, 4.0)
+            edge += wide
+            toned = not toned
     return out[:MAX_LINES]
 
 
 def _bands(
-    centre_lines: Sequence[Line], width_m: float, rng: np.random.Generator
+    centre_lines: Sequence[Line],
+    width_m: float,
+    rng: np.random.Generator,
+    wanders: Sequence[Wander],
+    length_m: tuple[float, float],
 ) -> list[list[list[float]]]:
     """Short lines along the aisles, scattered within ``width_m`` of them: the middles of bands
-    of binder and dust that rolling and traffic have drawn out in the driving direction."""
+    of binder and dust that rolling and traffic have drawn out in the driving direction. A band
+    is straight between its two ends, which move with the passes."""
     out: list[list[list[float]]] = []
-    for line in centre_lines:
+    for line, wander in zip(centre_lines, wanders, strict=True):
         ux, uy, start, end, middle = _frame(line)
         area = (end - start) * width_m
-        count = int(area * _BAND_SHARE / (_BAND_WIDTH_M * sum(_BAND_LENGTH_M) / 2))
+        count = int(area * _BAND_SHARE / (_BAND_WIDTH_M * sum(length_m) / 2))
         count = min(count, MAX_LINES - len(out))
         along = rng.uniform(start, end, count)
         across = rng.uniform(middle - width_m / 2, middle + width_m / 2, count)
-        half = rng.uniform(*_BAND_LENGTH_M, count) / 2
+        half = rng.uniform(*length_m, count) / 2
         rise = half * np.tan(np.radians(rng.normal(0.0, 1.5, count)))
         out += [
-            [_at(ux, uy, a - h, b - r), _at(ux, uy, a + h, b + r)]
+            _bent(ux, uy, a - h, a + h, b - r, b + r, wander, length_m[1])
             for a, b, h, r in zip(along, across, half, rise, strict=True)
         ]
     return out
@@ -125,18 +191,25 @@ def paving_layers(
 ) -> list[Document]:
     """Paving strips and soft bands of paler and darker binder along the centre lines, over
     ``width_m`` across each. They are there from the first day."""
+    rng = streams("wander")
+    wanders = [_wander(rng) for _ in centre_lines]
     strips: Document = {
         "type": "paths", "name": "paving_strips", "material": paler(use, ageing),
-        "polylines_m": _strips(centre_lines, width_m), "width_m": _STRIP_M, "softness_m": 0.5,
+        "polylines_m": _strips(centre_lines, width_m, streams("passes"), wanders),
+        "width_m": _PASS_M[0], "softness_m": 0.5, "fade_m": 3.0,
         "strength": round(curve(condition, 0.28, 0.24, new=0.24), 4), "ragged_m": 0.0,
         "patchiness": 0.0,
     }  # fmt: skip
+    # Broad paler streaks are of the passes' own material and share their layer: the scene
+    # checker bounds what a surface may cost to evaluate, and each layer counts.
+    pale = _bands(centre_lines, width_m, streams("bands_pale"), wanders, _PALE_LENGTH_M)
+    strips["polylines_m"] = (strips["polylines_m"] + pale)[:MAX_LINES]
     layers = [strips]
-    for tone, material in (("pale", paler(use, ageing)), ("dark", darker(use, ageing))):
-        bands = _bands(centre_lines, width_m, streams(f"bands_{tone}"))
+    for material in (darker(use, ageing),):
+        bands = _bands(centre_lines, width_m, streams("bands_dark"), wanders, _BAND_LENGTH_M)
         if bands:
             layers.append(
-                {"type": "paths", "name": f"bands_{tone}", "material": material,
+                {"type": "paths", "name": "bands_dark", "material": material,
                  "polylines_m": bands, "width_m": _BAND_WIDTH_M, "softness_m": 0.6,
                  "strength": _BAND_STRENGTH, "ragged_m": 0.0, "patchiness": 0.0, "fade_m": 1.0}
             )  # fmt: skip
@@ -153,6 +226,14 @@ def lane_lines(centre_lines: Sequence[Line], width_m: float) -> list[list[list[f
     return out
 
 
+def _beside(line: list[list[float]], off_m: float) -> list[list[list[float]]]:
+    """The two lines ``off_m`` to either side of a straight polyline."""
+    (ax, ay), (bx, by) = line[0], line[-1]
+    length = math.hypot(bx - ax, by - ay)
+    nx, ny = -(by - ay) / length * off_m, (bx - ax) / length * off_m
+    return [[xy(x + s * nx, y + s * ny) for x, y in line] for s in (-1.0, 1.0)]
+
+
 def traffic_layers(
     lanes: list[list[list[float]]],
     centres: list[list[list[float]]],
@@ -165,12 +246,13 @@ def traffic_layers(
     dirt: float | None = None,
 ) -> list[Document]:
     """What wheels leave: tyre tracks along ``lanes`` (polylines), a paler middle of each aisle
-    along ``centres``, a drip line, and grime in the tracks of a neglected lot. ``width_m`` is
-    the aisle's. ``tyre_tracks`` overrides their strength; a given ``dirt`` leaves the grime
-    out."""
+    along ``centres``, and a drip line, joined on a neglected lot by dirt in the wheel tracks.
+    ``width_m`` is the aisle's. ``tyre_tracks`` overrides their strength; a given ``dirt``
+    leaves the dirt in the tracks out."""
     layers: list[Document] = []
     # The materials are listed whether or not their layers are, in this order.
-    pale, oil, grime = paler(use, ageing), use("oil"), use("grime")
+    pale, oil = paler(use, ageing), use("oil")
+    use("grime")
     tracks = pick(tyre_tracks, condition, 0.2, 0.3)
     if tracks > 0:
         layers.append(
@@ -184,18 +266,16 @@ def traffic_layers(
              "strength": min(1.0, 2 * tracks), "patchiness": 0.6}
         )  # fmt: skip
     drips = round(curve(condition, 0.08, 0.2), 4)
+    # Dust bound by drips gathers where the wheels run, once a lot is no longer swept (chosen).
+    # It is drawn in the drip line's layer, two more lines beside each lane.
+    lines = lanes
+    if dirt is None and condition > 0.5:
+        lines = lanes + [beside for lane in lanes for beside in _beside(lane, 0.8)]
     if drips > 0:
         layers.append(
-            {"type": "paths", "name": "drip_line", "material": oil, "polylines_m": lanes,
-             "width_m": 0.3, "softness_m": 0.6, "strength": drips, "patchiness": 0.9}
-        )  # fmt: skip
-    # Dust bound by drips gathers where the wheels run, once a lot is no longer swept (chosen).
-    trails = round(max(0.0, curve(condition, 0.0, 0.3)), 4) if dirt is None else 0.0
-    if trails > 0:
-        layers.append(
-            {"type": "paths", "name": "track_grime", "material": grime,
-             "polylines_m": lanes, "width_m": 0.35, "gauge_m": 1.6, "softness_m": 0.5,
-             "strength": trails, "patchiness": 0.8, "vary": 0.8}
+            {"type": "paths", "name": "drip_line", "material": oil,
+             "polylines_m": lines[:MAX_LINES], "width_m": 0.3, "softness_m": 0.6,
+             "strength": drips, "patchiness": 0.9}
         )  # fmt: skip
     return layers
 

@@ -101,7 +101,7 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
         "verge",
         # sound asphalt is not flat: paving passes and drawn-out bands show from the first day
-        "paving_strips", "bands_pale", "bands_dark",
+        "paving_strips", "bands_dark",
     }  # fmt: skip
     assert layers(car_park(condition=0.0))["bay_lines"]["paint_left"] == 1.0
     old = set(layers(car_park(condition=1.0)))
@@ -112,7 +112,15 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     } <= old  # fmt: skip
     assert all("dirt" not in o for o in car_park(condition=0.0)["objects"].values())
     assert any("dirt" in o for o in car_park(condition=1.0)["objects"].values())
-    assert set(layers(lawn(condition=0.0))) == {"mowing", "walks", "walk_joints"}
+    assert set(layers(lawn(condition=0.0))) == {
+        "mowing",
+        "walks",
+        "walk_joints",
+        "streaks_pale",
+        "streaks_dark",
+        "swathes_pale",
+        "swathes_dark",  # turf is never flat
+    }
     assert {
         "weeds", "bare_patches", "trampled", "under_trees", "desire_margin", "desire_lines",
         "edge_wear", "overgrowth", "litter",
@@ -127,19 +135,22 @@ def test_new_asphalt_has_soft_tone_and_paving_strips() -> None:
     assert max(tone["scales_m"]) <= 8.0
     assert min(tone["scales_m"]) >= 1.0
     strips = layers(document)["paving_strips"]
-    assert strips["width_m"] == 3.0
-    ys = [line[0][1] for line in strips["polylines_m"]]
-    assert np.allclose(np.diff(ys), 6.0, atol=0.002)  # every second pass, along the aisles
-    assert all(line[0][1] == line[1][1] for line in strips["polylines_m"])
+    assert strips["fade_m"] > 0  # joints fade out along their length
+    long = [line for line in strips["polylines_m"] if line[-1][0] - line[0][0] > 21.0]
+    middles = np.sort([np.mean([p[1] for p in line]) for line in long])
+    passes = [g.mean() for g in np.split(middles, np.flatnonzero(np.diff(middles) > 2.0) + 1)]
+    assert np.ptp(np.diff(passes)) > 0.6  # passes of different widths do not repeat regularly
+    sway = [np.ptp([p[1] for p in line]) for line in strips["polylines_m"] if len(line) > 6]
+    assert 0.1 < np.median(sway) < 0.7  # a few decimetres over 10 to 20 m
 
 
 def test_soft_bands_run_along_the_aisles_four_to_eight_times_as_long_as_wide() -> None:
     surface = layers(car_park(condition=0.3))
-    for name in ("bands_pale", "bands_dark"):
+    for name in ("bands_dark",):
         band = surface[name]
-        ends = np.asarray(band["polylines_m"])
-        along, across = np.abs(ends[:, 1] - ends[:, 0]).T
+        ends = [(line[0], line[-1]) for line in band["polylines_m"]]
+        along, across = np.abs(np.diff(np.asarray(ends), axis=1))[:, 0].T
         ratio = along / band["width_m"]
-        assert ratio.min() >= 4.9  # 5 to 8, less the millimetre rounding of the ends
-        assert ratio.max() <= 8.1
-        assert np.median(across / along) < np.tan(np.radians(3.0))
+        assert ratio.min() >= 4.3  # 5 to 8 before the wander moves the ends apart
+        assert ratio.max() <= 8.6
+        assert np.median(across / along) < np.tan(np.radians(5.0))
