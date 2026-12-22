@@ -42,9 +42,11 @@ __all__ = [
     "CorruptRevisionError",
     "DocumentNotFoundError",
     "DuplicateCollectionError",
+    "GasBuildError",
     "GasError",
     "GasFitError",
     "GridMismatchError",
+    "HandEditNotDiscardableError",
     "IdempotencyConflictError",
     "InputShapeError",
     "InstrumentError",
@@ -71,6 +73,7 @@ __all__ = [
     "InvalidProductError",
     "InvalidProgressError",
     "InvalidProjectError",
+    "InvalidRecipeParameterError",
     "InvalidResponseError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
@@ -822,6 +825,13 @@ class GasFitError(GasError):
     code = "gas_fit_failed"
 
 
+class GasBuildError(AtmosphereError):
+    """The gas absorption table could not be built: missing key, failed or unusable download,
+    missing build dependency, or damaged build files."""
+
+    code = "gas_build_failed"
+
+
 class SolarPositionError(AtmosphereError):
     """Base class for invalid values given to the solar position functions
     (:mod:`orss.atmosphere.sun`); part of the atmosphere family."""
@@ -1165,6 +1175,13 @@ class InvalidDocumentNameError(ProjectError, ValueError):
     code = "invalid_document_name"
 
 
+class HandEditNotDiscardableError(ProjectError):
+    """A hand edit is not discarded, because that would destroy work no copy can be kept of
+    (or there is no saved revision to put back). The file is left as it is."""
+
+    code = "hand_edit_not_discardable"
+
+
 class DocumentNotFoundError(ProjectError):
     """The project has no document of that kind and name; the message lists the ones it has."""
 
@@ -1476,6 +1493,23 @@ class InvalidSurfaceParameterError(SurfaceError):
     ``details``: ``parameter`` (its name)."""
 
     code = "invalid_surface_parameter"
+
+    def __init__(self, parameter: str, requirement: str) -> None:
+        self.parameter = parameter
+        super().__init__(f"{parameter}: {requirement}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"parameter": self.parameter}
+
+
+class InvalidRecipeParameterError(SurfaceError):
+    """A parameter of a scene recipe (``car_park``, ``lawn``) is unknown or out of range. The
+    message names the parameter and says what is valid.
+
+    ``details``: ``parameter`` (its name)."""
+
+    code = "invalid_recipe_parameter"
 
     def __init__(self, parameter: str, requirement: str) -> None:
         self.parameter = parameter

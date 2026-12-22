@@ -40,6 +40,7 @@ _CONFLICT = (
     "store_changed",
     "document_edited",
     "run_output",
+    "hand_edit_not_discardable",
 )
 _INVALID = (
     "render_error",
@@ -63,6 +64,7 @@ _INVALID = (
     "mesh_format",
     "run_request",
     "invalid_surface_parameter",
+    "invalid_recipe_parameter",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
@@ -159,6 +161,7 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "invalid_gas_table",
         "outside_gas_table",
         "gas_fit_failed",
+        "gas_build_failed",
         "solar_position_error",
         "invalid_time",
         "naive_datetime",

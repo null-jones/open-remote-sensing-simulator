@@ -8,8 +8,10 @@ import {
 import { useEffect, useRef, useState } from 'react';
 
 import { api, ApiFailure, unwrap, type Kind, type Schema } from '../api/client';
-import { describe, Dialog, Failure, Loading, when } from '../components/ui';
+import { describe, Dialog, Failure, Loading, projectHref, when } from '../components/ui';
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
+import { RunChecks } from '../checks/RunChecks';
+import { navigate } from '../lib/router';
 import { hasComments } from './comments';
 import { Conflict } from './Conflict';
 import { drafts, useDraft, useOtherDrafts, type Draft, type OtherDraft } from './drafts';
@@ -36,6 +38,7 @@ export function DocumentEditor(props: {
   kind: Kind;
   name: string;
   documents: Summary[];
+  line?: number;
 }) {
   const { slug, kind, name } = props;
   const path = { slug, kind, name };
@@ -83,6 +86,7 @@ export function DocumentEditor(props: {
   const [reviewing, setReviewing] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [warning, setWarning] = useState(false);
+  const [showChecks, setShowChecks] = useState(true);
   const editor = useRef<EditorHandle>(null);
 
   const stored = content.data;
@@ -125,6 +129,15 @@ export function DocumentEditor(props: {
       setNotice(`Updated to revision ${number}, saved by ${author}.`);
     seen.current = number;
   }, [theirs, draft]);
+
+  // Go to the line asked for in the address, once the text is there; then forget it, so that
+  // asking for the same line again goes there again.
+  const ready = shown !== undefined;
+  useEffect(() => {
+    if (!props.line || !ready || !editor.current) return;
+    editor.current.goTo(props.line);
+    navigate(projectHref(slug, 'documents', kind, name), { replace: true });
+  }, [props.line, ready, slug, kind, name]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -269,6 +282,8 @@ export function DocumentEditor(props: {
       : undefined;
   const conflicted =
     save.error instanceof ApiFailure && save.error.info.code === 'revision_conflict';
+  const editedByHand =
+    save.error instanceof ApiFailure && save.error.info.code === 'document_edited';
 
   const extra = (keys: string[], key: string, source: string): string[] => {
     const named = (k: Kind) =>
@@ -361,6 +376,11 @@ export function DocumentEditor(props: {
             Discard
           </button>
         )}
+        {kind === 'run' && head.data && (
+          <button type="button" aria-pressed={showChecks} onClick={() => setShowChecks((v) => !v)}>
+            Run check
+          </button>
+        )}
         <button
           type="button"
           aria-pressed={showHistory}
@@ -418,12 +438,14 @@ export function DocumentEditor(props: {
           <span>
             {refused
               ? 'Not saved: fix the problems listed below first.'
-              : `Not saved. ${describe(save.error)}`}
+              : editedByHand
+                ? 'Not saved: the file was changed outside the Studio. Review that change above.'
+                : `Not saved. ${describe(save.error)}`}
           </span>
         </div>
       )}
 
-      <div className="editor-body">
+      <div className={kind === 'run' ? 'editor-body with-checks' : 'editor-body'}>
         <div className="editor-main">
           <CodeEditor
             handle={editor}
@@ -451,7 +473,13 @@ export function DocumentEditor(props: {
                 · Ctrl+Space completes · Esc, then Tab leaves the editor
               </span>
             </h2>
-            {check.error && <p className="muted">{describe(check.error)}</p>}
+            {check.error && (
+              <p className="muted">
+                {check.error instanceof ApiFailure && check.error.info.code === 'document_edited'
+                  ? 'The file was changed outside the Studio: review that change above first.'
+                  : describe(check.error)}
+              </p>
+            )}
             <ul>
               {problems.map((p, i) => (
                 <li key={i}>
@@ -467,6 +495,15 @@ export function DocumentEditor(props: {
             </ul>
           </section>
         </div>
+        {kind === 'run' && showChecks && !showHistory && head.data && (
+          <RunChecks
+            key={name}
+            slug={slug}
+            name={name}
+            stamp={props.documents.map((d) => d.current?.revision_id).join()}
+            dirty={dirty}
+          />
+        )}
         {showHistory && head.data && (
           <History
             {...path}
