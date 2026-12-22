@@ -279,23 +279,23 @@ def _membrane(
                 "center_m": [mm(centre[0]), mm(centre[1])],
                 "size_m": [mm(long), mm(short)],
                 "rotation_deg": round(math.degrees(math.atan2(frame.s, frame.c)), 2),
-                "width_m": 0.18,
+                "width_m": 0.12,
             }
         )
 
     seam = use.tone("roof_seam", "membrane", factor=0.72)
     pond = use.tone("roof_pond", "membrane", factor=0.62)
     dust = use.tone("roof_silt", "membrane", "concrete", 0.3)
-    fresh = use.tone("roof_repair_new", "membrane", factor=0.48)
-    old = use.tone("roof_repair_old", "membrane", "concrete", 0.45)
-    edge = use.tone("roof_repair_edge", "membrane", factor=0.3)
+    fresh = use.tone("roof_repair_new", "membrane", factor=0.65)
+    old = use.tone("roof_repair_old", "membrane", "concrete", 0.22)
+    edge = use.tone("roof_repair_edge", "membrane", factor=0.45)
     return [
         *_markings("seams", seam, seams, masks, 0.75),
         *_markings("roll_ends", seam, laps, masks, 0.75),
         *_spots("silt", dust, silt, masks, (2.0, 5.0), (0.35, 0.7)),
         *_spots("ponding", pond, low, masks, (1.8, 4.5), (0.55, 0.9)),
-        *_markings("repairs_new", fresh, fills[0], masks),
-        *_markings("repairs_old", old, fills[1], masks),
+        *_markings("repairs_new", fresh, fills[0], masks, 0.85),
+        *_markings("repairs_old", old, fills[1], masks, 0.85),
         *_markings("repair_edges", edge, outlines, masks),
     ]
 
