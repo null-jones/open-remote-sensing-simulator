@@ -17,7 +17,7 @@ from typing import Protocol
 
 import numpy as np
 
-from orss.errors import RenderError
+from orss.errors import RenderError, SpecValidationError
 from orss.render.assets import AssetFiles
 from orss.render.geometry import (
     Geometry,
@@ -30,6 +30,7 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.intersect import MAX_FLATTENED_TRIANGLES
+from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
 from orss.render.materials import (
     BiLambertian,
     Curve,
@@ -40,6 +41,8 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
+from orss.scene.layered import CompiledMaterial, brightness_use
+from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.spec.models import (
     Box,
     ClassSpectrum,
@@ -50,11 +53,14 @@ from orss.scene.spec.models import (
     Plane,
     SceneObject,
     SceneSpec,
+    SpectrumSource,
     Sphere,
     TabulatedSpectrum,
 )
+from orss.scene.spec.models import Material as DocumentMaterial
 from orss.scene.spec.surfaces import LayeredMaterial
-from orss.specs.issues import json_pointer
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue, json_pointer
 
 __all__ = [
     "RenderScene",
@@ -62,6 +68,7 @@ __all__ = [
     "SpectrumResolver",
     "build_scene",
     "compile_scene",
+    "draw_spectrum",
 ]
 
 _DRAW_STREAM = 0x5DEC
@@ -114,6 +121,8 @@ class RenderScene:
     labels: SceneLabels
     #: what was done to the inputs that the user should know
     issues: tuple[str, ...] = ()
+    #: the layered surfaces behind some entries of the material table
+    layered: LayeredSurfaces | None = None
     #: ``{path relative to the scene's directory: SHA-256}`` of the bytes compiled
     files: Mapping[str, str] = field(default_factory=dict)
 
@@ -169,6 +178,64 @@ def build_scene(
     )
 
 
+def _per_instance(source: object) -> bool:
+    return (isinstance(source, ClassSpectrum) and source.draw == "per_instance") or (
+        isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1
+    )
+
+
+def draw_spectrum(
+    material: str,
+    source: object,
+    *,
+    seed: int = 0,
+    resolver: SpectrumResolver | None = None,
+    instance_id: int = -1,
+) -> Curve:
+    """The spectrum :func:`compile_scene` gives a material on an object, for code that must show
+    or check the same one without compiling the scene.
+
+    Args:
+        material: the material's name (part of the random stream of a drawn spectrum).
+        source: its ``reflectance``: constant, tabulated, ``class`` or ``library``.
+        seed: the run's seed.
+        resolver: gives ``class`` and ``library`` spectra.
+        instance_id: the object's instance id, -1 for the ground. Only used when the
+            spectrum is drawn per object (``draw: per_instance``, or several library ids).
+
+    Returns:
+        Reflectance (fraction) against wavelength (nm); constant sources have no wavelengths.
+
+    Raises:
+        RenderError: a ``class`` or ``library`` spectrum and no resolver.
+    """
+    if isinstance(source, ConstantSpectrum):
+        return constant_curve(source.value)
+    if isinstance(source, TabulatedSpectrum):
+        digest = hashlib.sha256(
+            np.array([source.wavelength_nm, source.values], np.float64).tobytes()
+        ).hexdigest()
+        return Curve(
+            f"table:{digest[:16]}", np.array(source.wavelength_nm), np.array(source.values)
+        )
+    if resolver is None:
+        raise RenderError(
+            f"material {material!r} needs spectra from a material pack: pass a resolver "
+            "(the run service does), or give a constant or tabulated reflectance"
+        )
+    drawn_for = instance_id if _per_instance(source) else -1
+    entropy = [seed, _DRAW_STREAM, *_words(material), drawn_for + 1]
+    rng = np.random.default_rng(np.random.SeedSequence(entropy))
+    if isinstance(source, ClassSpectrum):
+        return resolver.draw(source.class_id, rng)
+    if isinstance(source, LibrarySpectrum):
+        chosen = source.spectrum_ids[int(rng.integers(len(source.spectrum_ids)))]
+        return resolver.spectrum(chosen)
+    raise RenderError(  # pragma: no cover - a new spectrum type in the scene spec
+        f"material {material!r}: reflectance type {type(source).__name__} is not supported"
+    )
+
+
 def _words(text: str) -> list[int]:
     digest = hashlib.sha256(text.encode("utf-8")).digest()
     return [int.from_bytes(digest[i : i + 4], "little") for i in range(0, 16, 4)]
@@ -179,15 +246,11 @@ class _Spectra:
         self.scene, self.seed, self.resolver = scene, seed, resolver
         self.cache: dict[tuple[str, int], Curve] = {}
 
-    def curve(self, material: str, instance_id: int) -> Curve:
-        entry = self.scene.materials[material]
-        if isinstance(entry, LayeredMaterial):
-            raise RenderError(
-                f"material {material!r} is a layered surface, which this renderer does not "
-                "draw yet; give it one reflectance",
-                pointer=json_pointer(["materials", material]),
-            )
-        source = entry.reflectance
+    def curve(self, material: str, instance_id: int, source: SpectrumSource | None = None) -> Curve:
+        if source is None:
+            entry = self.scene.materials[material]
+            assert isinstance(entry, DocumentMaterial)  # noqa: S101 - layered ones go by part
+            source = entry.reflectance
         drawn_per_instance = (
             isinstance(source, ClassSpectrum) and source.draw == "per_instance"
         ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
@@ -199,32 +262,79 @@ class _Spectra:
         return self.cache[key]
 
     def _make(self, material: str, source: object, instance_id: int) -> Curve:
-        if isinstance(source, ConstantSpectrum):
-            return constant_curve(source.value)
-        if isinstance(source, TabulatedSpectrum):
-            digest = hashlib.sha256(
-                np.array([source.wavelength_nm, source.values], np.float64).tobytes()
-            ).hexdigest()
-            return Curve(
-                f"table:{digest[:16]}",
-                np.array(source.wavelength_nm),
-                np.array(source.values),
-            )
-        if self.resolver is None:
-            raise RenderError(
-                f"material {material!r} needs spectra from a material pack: pass a resolver "
-                "(the run service does), or give a constant or tabulated reflectance"
-            )
-        entropy = [self.seed, _DRAW_STREAM, *_words(material), instance_id + 1]
-        rng = np.random.default_rng(np.random.SeedSequence(entropy))
-        if isinstance(source, ClassSpectrum):
-            return self.resolver.draw(source.class_id, rng)
-        if isinstance(source, LibrarySpectrum):
-            chosen = source.spectrum_ids[int(rng.integers(len(source.spectrum_ids)))]
-            return self.resolver.spectrum(chosen)
-        raise RenderError(  # pragma: no cover - a new spectrum type in the scene spec
-            f"material {material!r}: reflectance type {type(source).__name__} is not supported"
+        return draw_spectrum(
+            material, source, seed=self.seed, resolver=self.resolver, instance_id=instance_id
         )
+
+
+def _has_layers(scene: SceneSpec) -> bool:
+    """Whether anything the scene draws is a layered surface or has dirt."""
+    used = {scene.ground.material}
+    for obj in scene.objects.values():
+        used.update((obj.slots or {}).values())
+        if obj.material is not None:
+            used.add(obj.material)
+        if obj.dirt is not None:
+            return True
+    return any(isinstance(scene.materials[name], LayeredMaterial) for name in used)
+
+
+def _mixed(paint: Curve, dirt: Curve, amount: float) -> Curve:
+    """``(1 - amount) paint + amount dirt`` per wavelength, unknown (NaN) where either
+    spectrum with a share is.
+
+    For opaque Lambertian materials in fixed shares, the radiance is linear in each bounce's
+    reflectance and the choices at different bounces are independent, so reflecting with this
+    mean gives the same expected radiance as choosing one of the two for each path, without
+    the noise of choosing.
+    """
+    if amount <= 0:
+        return paint
+    if amount >= 1:
+        return dirt
+    key = f"mix:{paint.key}:{amount!r}:{dirt.key}"
+    grids = [c.wavelength_nm for c in (paint, dirt) if c.wavelength_nm is not None]
+    if not grids:
+        return Curve(key, None, (1 - amount) * paint.values + amount * dirt.values)
+    grid = np.unique(np.concatenate(grids))
+    grid = grid[(grid >= max(g[0] for g in grids)) & (grid <= min(g[-1] for g in grids))]
+    if not grid.size:  # no wavelength in common: unknown everywhere
+        grid, values = grids[0], np.full(grids[0].shape, np.nan)
+    else:
+        values = (1 - amount) * paint.evaluate(grid) + amount * dirt.evaluate(grid)
+    return Curve(key, grid, values)
+
+
+def _brightened(scene: SceneSpec, found: CompiledMaterial, curve: Curve) -> Curve:
+    """``curve`` times the brightness factor, refused if that exceeds 1 anywhere."""
+    values = curve.values * found.factor
+    peak = float(np.nanmax(values, initial=0.0))
+    if peak > 1.0 + 1e-9:
+        where, cv = brightness_use(scene, found.material_id, found.factor)
+        raise SpecValidationError(
+            [
+                Issue(
+                    "scene",
+                    json_pointer([*where, "brightness", "cv"]),
+                    IssueCode.OUT_OF_RANGE,
+                    f"material {found.material_id!r} in {_part_name(where)} of surface "
+                    f"{where[1]!r} is made {found.factor:.3f} times brighter for brightness "
+                    f"cv {cv}, which takes its reflectance to {peak:.3f}; it cannot exceed 1: "
+                    f"lower cv to at most {_largest_cv(curve):.3f}",
+                    cv,
+                )
+            ]
+        )
+    return Curve(f"{curve.key}*{found.factor!r}", curve.wavelength_nm, np.minimum(values, 1.0))
+
+
+def _part_name(path: Sequence[str | int]) -> str:
+    return "the base" if path[2] == "base" else f"layer {path[3]}"
+
+
+def _largest_cv(curve: Curve) -> float:
+    peak = float(np.nanmax(curve.values))
+    return max((1.0 / peak - 1.0) / float(np.sqrt(3.0)), 0.0)
 
 
 def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
@@ -270,9 +380,11 @@ def compile_scene(
     assets = AssetFiles(assets_dir)
     loaded: dict[str, TriangleMesh] = {}
     notes: list[str] = []
-    classes = sorted(
-        {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
-    )
+    layering = compile_surfaces(scene) if _has_layers(scene) else None
+    found = {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
+    for compiled_surface in layering.surfaces if layering else ():
+        found.update(c for c in compiled_surface.row_classes if c is not None)
+    classes = sorted(found)
     meshes: list[TriangleMesh] = []
     mesh_index: dict[str, int] = {}
     materials: list[Material] = []
@@ -318,7 +430,64 @@ def compile_scene(
                 meshes.append(read_mesh(object_id, geometry.path))
         return mesh_index[key]
 
-    ground = material(scene.ground.material, 0)
+    marker_index: dict[tuple[int, tuple[int, ...]], int] = {}
+    entries: list[tuple[int, SurfaceEntry]] = []  # (marker's table index, surface)
+
+    curves: dict[int, Curve] = {}  # of the materials inside layered surfaces
+    opaque: set[str] = set()  # leaf spectra on layered or dirty thin surfaces
+
+    def part(found: CompiledMaterial, instance_id: int) -> int:
+        """The table entry of one material of a layered surface: its spectrum times factor."""
+        curve = spectra.curve(found.material_id, instance_id, found.spectrum)
+        if found.factor != 1.0:
+            curve = _brightened(scene, found, curve)
+        key = (found.material_id, curve.key, False)
+        if key not in material_index:
+            material_index[key] = len(materials)
+            materials.append(Lambertian(curve))
+            names.append(found.material_id)
+        # the entry may be one a plain use of the material made, which noted no curve
+        curves[material_index[key]] = curve
+        return material_index[key]
+
+    def surface(
+        name: str,
+        instance_id: int,
+        slot: str | None = None,
+        thin: bool = False,
+        dirty: bool = False,
+        object_id: str | None = None,
+    ) -> int:
+        """The table entry for a material of the ground or of an object's slot: the material
+        itself, or the marker of its layers and dirt."""
+        if layering is None or not (dirty or isinstance(scene.materials[name], LayeredMaterial)):
+            return material(name, instance_id, thin)  # a plain one, leaves included
+        # by object: the members of a group share an instance id but not their surfaces
+        compiled = layering.surface(instance_id, slot, object_id=object_id)
+        rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
+        through = getattr(resolver, "transmittance", None) if thin else None
+        if through is not None and any(through(curves[row]) for row in rows):
+            opaque.add(name)
+        key = (id(compiled), rows)
+        if key not in marker_index:
+            marker_index[key] = len(materials)
+            # dirt on a plain material is the same everywhere: mix the reflectances once
+            # instead of picking paint or dirt path by path
+            mixed = dirty and not isinstance(scene.materials[name], LayeredMaterial)
+            table = materials[rows[0]]
+            if mixed and len(rows) == 2:
+                amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
+                table = Lambertian(_mixed(curves[rows[0]], curves[rows[1]], amount))
+            materials.append(table)
+            names.append(names[rows[0]])
+            labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]
+            entry = SurfaceEntry(
+                compiled, np.array(rows, np.int64), np.array(labels, np.int64), mixed
+            )
+            entries.append((marker_index[key], entry))
+        return marker_index[key]
+
+    ground = surface(scene.ground.material, 0)
     instances: list[Instance] = []
     for object_id, obj in scene.objects.items():
         geometry = obj.geometry
@@ -358,7 +527,8 @@ def compile_scene(
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
             thin = isinstance(geometry, Plane | Mesh)
-            per_slot.append(material(chosen, obj.instance_id, thin))
+            dirty = obj.dirt is not None
+            per_slot.append(surface(chosen, obj.instance_id, slot, thin, dirty, object_id))
         instances.append(
             Instance(
                 index,
@@ -385,7 +555,25 @@ def compile_scene(
         classes=classes,
         instance_names={o.instance_id: k for k, o in scene.objects.items()},
     )
+    if entries:
+        if len(compiled.labels.materials) > MAX_LAYERED_LABELS:
+            raise RenderError(
+                f"the scene has {len(compiled.labels.materials)} material labels; with "
+                f"layered surfaces or dirt at most {MAX_LAYERED_LABELS} are kept in the "
+                "abundance truth: use fewer materials"
+            )
+        entry_of = np.full(len(materials), -1, np.int64)
+        for number, (marker, _) in enumerate(entries):
+            entry_of[marker] = number
+        compiled = replace(
+            compiled, layered=LayeredSurfaces(entry_of, tuple(e for _, e in entries))
+        )
     noted: dict[str, str] = getattr(resolver, "issues", {})
     used = {curve.key for curve in compiled.materials.curves}
     notes += [noted[key] for key in sorted(used & set(noted))]
+    notes += [
+        f"material {name!r} has a leaf spectrum on a layered or dirty surface, which is drawn "
+        "opaque: its transmittance is left out"
+        for name in sorted(opaque)
+    ]
     return replace(compiled, issues=tuple(notes), files=dict(assets.digests))

@@ -30,6 +30,8 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
+from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
+from orss.scene.recipes.assets import Asset, AssetLibrary
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
@@ -216,8 +218,8 @@ def _bend(start: Point, end: Point, sideways: float) -> list[Point]:
     return out
 
 
-def build_lawn(params: LawnParams) -> Document:
-    """The scene document of validated parameters."""
+def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Document:
+    """The scene document of validated parameters, with the library's assets if one is given."""
     use = Materials(params)
     half_x, half_y = params.width_m / 2, params.depth_m / 2
     door = (0.0, half_y)
@@ -233,15 +235,26 @@ def build_lawn(params: LawnParams) -> Document:
     ]
 
     crowns: list[tuple[float, float, float]] = []
+    species = matching(library, params.pixel_m, "vegetation", "tree", "conifer")
+    planting = stream(params.seed, "planting")
     trees = stream(params.seed, "trees")
+    planted: list[tuple[Asset, float, float]] = []  # species, scale and turn of each crown
     for _ in range(200):
         radius = float(trees.uniform(1.2, min(2.8, params.depth_m / 8)))
-        x = float(trees.uniform(-half_x + radius, half_x - PATH_M - radius))
-        y = float(trees.uniform(radius * 0.5, half_y - radius))
+        if species:  # the crown is the model's own
+            tree = species[int(planting.integers(len(species)))]
+            grown = float(planting.uniform(0.75, 1.0))
+            turn = float(planting.uniform(0, 360))
+            radius = math.ceil(50 * grown * math.hypot(tree.length_m, tree.width_m)) / 100
+        x = float(trees.uniform(-half_x + radius, max(-half_x + radius, half_x - PATH_M - radius)))
+        y = float(trees.uniform(radius * 0.5, max(radius * 0.5, half_y - radius)))
         clear = all(math.hypot(x - a, y - b) > radius + r + 0.5 for a, b, r in crowns)
         walked = any(math.hypot(x - a, y - b) < radius + 1.0 for line in lines for a, b in line)
-        if len(crowns) < params.trees and clear and not walked:
+        inside = y + radius <= half_y and x + radius <= half_x
+        if len(crowns) < params.trees and clear and not walked and (inside or not species):
             crowns.append((round(x, 2), round(y, 2), round(radius, 2)))
+            if species:
+                planted.append((tree, grown, turn))
 
     lawn: Document = {
         "type": "layered",
@@ -271,26 +284,43 @@ def build_lawn(params: LawnParams) -> Document:
             "instance_id": len(objects) + 1,
         }
 
+    benches = matching(library, params.pixel_m, "infrastructure", "bench")
     wall = min(params.width_m * 0.5, 30.0)
     add("building", {"type": "box", "size_m": [mm(wall), 5.0, 3.5]},
         [0.0, mm(half_y + 2.501), 1.75], use("roof"), "building")  # fmt: skip
-    add("bench", {"type": "box", "size_m": [0.6, 1.8, 0.45]},
-        [mm(half_x - PATH_M - 0.8), mm(0.2 * half_y), 0.225], use("metal"), "bench")  # fmt: skip
+    seat = (half_x - PATH_M - 0.8, 0.2 * half_y)
+    if benches:
+        objects["bench"] = mesh_object(
+            benches[0], params.pixel_m, use, (seat[0], seat[1], 0.0), 90.0, "bench"
+        )
+    else:
+        add("bench", {"type": "box", "size_m": [0.6, 1.8, 0.45]},
+            [mm(seat[0]), mm(seat[1]), 0.225], use("metal"), "bench")  # fmt: skip
     for n, (x, y, radius) in enumerate(crowns, start=1):
-        add(f"tree_{n}", {"type": "sphere", "radius_m": radius},
-            [mm(x), mm(y), mm(radius + 1.6)], use("leaves"), "tree")  # fmt: skip
+        if planted:
+            tree, grown, turn = planted[n - 1]
+            objects[f"tree_{n}"] = mesh_object(
+                tree, params.pixel_m, use, (x, y, 0.0), turn, "tree", scale=grown
+            )
+        else:
+            add(f"tree_{n}", {"type": "sphere", "radius_m": radius},
+                [mm(x), mm(y), mm(radius + 1.6)], use("leaves"), "tree")  # fmt: skip
+    for number, entry in enumerate(objects.values(), start=1):
+        entry["instance_id"] = number
 
     text = description(
         [
             f"A {params.width_m:g} m by {params.depth_m:g} m lawn, condition "
             f"{params.condition:g}, seed {params.seed}. Written by the lawn recipe; edit freely.",
+            shapes_note(library),
+            *stretch_note(objects, library, params.pixel_m),
         ],
         use,
     )
     return {
         "kind": "scene",
         "schema_version": 0,
-        "metadata": {"name": "Lawn", "description": text},
+        "metadata": metadata("Lawn", text, objects, library),
         "seed": params.seed,
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
         "ground": {"material": "lawn", "semantic_class": "vegetation"},
@@ -299,10 +329,10 @@ def build_lawn(params: LawnParams) -> Document:
     }
 
 
-def lawn(**values: object) -> Document:
+def lawn(library: AssetLibrary | None = None, **values: object) -> Document:
     """An ordinary scene document of a lawn; see :class:`LawnParams` and the module.
 
     Raises:
         InvalidRecipeParameterError: a parameter is unknown or out of range.
     """
-    return build_lawn(parse(LawnParams, values))
+    return build_lawn(parse(LawnParams, values), library)

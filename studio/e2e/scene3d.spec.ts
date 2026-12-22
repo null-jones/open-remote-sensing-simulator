@@ -78,6 +78,14 @@ async function drawn(page: Page) {
   await expect(page.locator('.view3d-progress')).toHaveCount(0);
 }
 
+/** What is behind the information button beside "Preview". */
+async function about(page: Page) {
+  const region = page.getByRole('region', { name: 'About this preview' });
+  if (!(await region.count()))
+    await page.getByRole('button', { name: 'About this preview' }).click();
+  return region;
+}
+
 /** Where a point of the scene (east, north, up) is on the page, by the camera in use. */
 async function at(page: Page, point: Vec) {
   return canvas(page).evaluate((element, p) => {
@@ -159,8 +167,9 @@ test('a level surface in the sun shows the colour of its reflectance, and casts 
   const north = await colourAt(page, [12, 2.6, 0]);
   const south = await colourAt(page, [12, -2.6, 0]);
   expect(north[0]).toBeLessThan(south[0] - 40);
-  await expect(page.getByText('Quick preview, not a simulated image:')).toBeVisible();
-  await expect(page.getByText(/zenith 30\.0°, azimuth 180\.0°/)).toBeVisible();
+  await expect(page.locator('.view3d-mark').first()).toContainText('Preview');
+  await expect(await about(page)).toContainText('not a simulated image');
+  await expect(await about(page)).toContainText('zenith 30.0°, azimuth 180.0°');
 });
 
 test('from the sensor, the footprint corners are the image corners', async ({ page, request }) => {
@@ -206,7 +215,7 @@ test("the run's own sun is used and said", async ({ page, request }) => {
   );
   await page.goto('/p/sun/view3d/run/noon');
   await drawn(page);
-  await expect(page.getByText(/the run's own sun.*zenith 5\.0°, azimuth 90\.0°/)).toBeVisible();
+  await expect(await about(page)).toContainText(/the run's own sun.*zenith 5\.0°, azimuth 90\.0°/);
 });
 
 test('clicking an object tells all about it and leads to it in the document and back', async ({
@@ -331,9 +340,8 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   await page.goto('/p/light/view3d/run/park');
   await drawn(page);
   await page.getByLabel('Theme').selectOption('light');
-  await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
-    'cm per texel',
-  );
+  await expect(await about(page)).toContainText('cm per texel');
+  await page.keyboard.press('Escape');
   await shot(page, '3d-park-light');
   await page.getByRole('button', { name: 'Top' }).click();
   await page.waitForTimeout(200);
@@ -556,7 +564,7 @@ ${more}`;
   const listed = page.getByRole('button', { name: /^shed/ });
   await expect(listed).toContainText('building, height unknown');
   await expect(listed).toContainText('not drawn');
-  await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
+  await expect(await about(page)).toContainText(
     'not drawn, size unknown (a pin marks the place): 1 object (shed)',
   );
   // The pin is at its place and can be clicked; it says why and what to do.
@@ -596,9 +604,7 @@ test('exposure brightens and resets, keeping the relation between materials', as
   await expect
     .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 188))
     .toBeLessThan(4);
-  await expect(page.getByRole('region', { name: 'About this preview' })).toContainText(
-    'reflectance 1 in full sun is white',
-  );
+  await expect(await about(page)).toContainText('reflectance 1 in full sun is white');
 });
 
 test('the N of the compass is upright at the tip of its arrow, however the view is turned', async ({
@@ -634,7 +640,7 @@ test('the N of the compass is upright at the tip of its arrow, however the view 
   expect(turned.upright).toBe(true);
 });
 
-test('measured materials without a pack are grey, with one banner saying how to get them', async ({
+test('measured materials without a pack are grey, with one mark saying how to get them', async ({
   page,
   request,
 }) => {
@@ -651,10 +657,11 @@ test('measured materials without a pack are grey, with one banner saying how to 
   );
   await page.goto('/p/grey/view3d/scene/lawn');
   await drawn(page);
-  const banner = page.getByText('No real colour for some materials.');
-  await expect(banner).toHaveCount(1);
-  await expect(page.locator('.view3d-warning').nth(1)).toContainText('vegetation.leaf_grass');
-  await expect(page.locator('.view3d-warning').nth(1)).toContainText('ORSS_MATERIAL_PACK');
+  await expect(page.locator('.view3d-mark.warning')).toContainText(['Colours missing']);
+  await page.getByRole('button', { name: 'About the missing colours' }).click();
+  const why = page.getByRole('region', { name: 'About the missing colours' });
+  await expect(why).toContainText('vegetation.leaf_grass');
+  await expect(why).toContainText('ORSS_MATERIAL_PACK');
   await page.getByRole('button', { name: /^ground/ }).click();
   await expect(page.getByRole('region', { name: 'Selected' })).toContainText('placeholder grey');
   await shot(page, '3d-no-pack-dark');
@@ -678,10 +685,87 @@ test('another scene is drawn on the same canvas, the old picture staying until i
   });
   await page.getByLabel('Scene or run shown').selectOption('scene/other');
   const progress = page.locator('.view3d-progress');
-  await expect(progress).toContainText('loading the model');
-  await expect(progress).toContainText('The picture is still of scene compass.');
+  await expect(progress).toContainText('Loading the model');
+  await expect(progress).toContainText('Showing scene compass.');
   await expect(canvas(page)).toHaveAttribute('data-same', 'yes');
   release();
   await drawn(page);
   await expect(page.getByRole('button', { name: /^other_box/ })).toBeVisible();
+});
+
+test('the information button opens on hover, focus and tap, and Escape closes it', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'about');
+  await page.goto('/p/about/view3d/scene/compass');
+  await drawn(page);
+  const button = page.getByRole('button', { name: 'About this preview' });
+  const region = page.getByRole('region', { name: 'About this preview' });
+  // Nothing of it is on the page until asked for.
+  await expect(region).toHaveCount(0);
+  await expect(page.getByText('not a simulated image')).toHaveCount(0);
+  await button.hover();
+  await expect(region).toBeVisible();
+  await page.mouse.move(5, 500);
+  await expect(region).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open document' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(button).toBeFocused();
+  await expect(region).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(region).toHaveCount(0);
+  await expect(button).toBeFocused();
+  // A click (a tap) pins it: it stays when the pointer leaves, and a second click closes it.
+  await button.click();
+  await page.mouse.move(5, 500);
+  await expect(region).toBeVisible();
+  await shot(page, '3d-about-dark');
+  await button.click();
+  await page.mouse.move(5, 500);
+  await expect(region).toHaveCount(0);
+});
+
+test('a first view says that the material library is being built, and then draws', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'library');
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('**/view3d?*', async (route) => {
+    await held;
+    await route.continue();
+  });
+  // The server of these tests has no library to build, so its answer is given here.
+  await page.route('**/api/v1/material-library', (route) =>
+    route.fulfill({ json: { building: true } }),
+  );
+  await page.goto('/p/library/view3d/scene/compass');
+  await expect(page.locator('.view3d-progress')).toContainText(
+    'Building the material library (only the first time)',
+  );
+  release();
+  await drawn(page);
+});
+
+test('objects shown as boxes are marked, and the button says why', async ({ page, request }) => {
+  await project(request, 'boxes');
+  // Millions of triangles are too slow to make here (the server's choice is tested in Python),
+  // so one object of the answer is marked as it would be.
+  await page.route('**/view3d?*', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.objects[0].simplified = true;
+    await route.fulfill({ response, json });
+  });
+  await page.goto('/p/boxes/view3d/scene/compass');
+  await drawn(page);
+  await expect(page.getByText('1 as boxes')).toBeVisible();
+  await page.getByRole('button', { name: 'About the boxes' }).click();
+  await expect(page.getByRole('region', { name: 'About the boxes' })).toContainText(
+    'The simulation uses their full shapes.',
+  );
+  await expect(page.getByText('shown as a box')).toBeVisible();
+  await shot(page, '3d-boxes-dark');
 });

@@ -187,7 +187,11 @@ class NearFootprints:
 
 @dataclass(frozen=True)
 class Product:
-    """The product of fields: where all of them are."""
+    """The product of fields: where all of them are.
+
+    Each field is asked only about the points where those before it are not 0, so the cheapest
+    or most restrictive belong first.
+    """
 
     fields: tuple[CoverageField, ...]
 
@@ -196,9 +200,12 @@ class Product:
 
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         points = as_points(points_m)
-        out = np.ones(len(points))
-        for item in self.fields:
-            out *= item.evaluate(points)
+        out = np.array(self.fields[0].evaluate(points), dtype=np.float64)
+        for item in self.fields[1:]:
+            left = np.flatnonzero(out)
+            if not len(left):
+                break
+            out[left] *= item.evaluate(points[left])
         return out
 
 

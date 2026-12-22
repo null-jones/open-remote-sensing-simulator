@@ -8,6 +8,7 @@ from collections.abc import Sequence
 
 from orss.atmosphere.sun import solar_position
 from orss.render.setup import sun_angles_deg
+from orss.scene.layered import used_spectra
 from orss.scene.spec import Mesh, Plane, SceneSpec
 from orss.scene.spec.models import (
     ClassSpectrum,
@@ -59,10 +60,11 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
     found = {
-        n: _describe(m.reflectance)
-        for n in used_materials(scene)
-        if isinstance(m := scene.materials[n], Material)
+        name: _describe(material.reflectance)
+        for name in used_materials(scene)
+        if isinstance(material := scene.materials[name], Material)
     }
+    found.update({label: _describe(source) for label, source, _ in used_spectra(scene)[1]})
     if bundle.run.surroundings is not None:
         found["(surroundings)"] = _describe(bundle.run.surroundings.reflectance)
     return found

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -173,6 +174,68 @@ def test_an_unusable_result_file_stops_the_run(tmp_path: Path, records, content:
     (tmp_path / "H2O.data").write_text(content)
     with pytest.raises(GasBuildError, match="H2O"):
         lines.download_all(tmp_path, FakeClient(records), lambda text: None)
+
+
+class Extending(FakeClient):
+    """Gives one new line and one already held for water, and nothing for oxygen."""
+
+    def transitions(self, ids, low, high, folder, target: Path) -> None:
+        molecule = next(m for m in lines.MOLECULES if m.iso_ids == ids)
+        self.calls.append((molecule.name, low, high))
+        if molecule.name == "O2":
+            raise hitran.NoLinesError("HITRAN request for lines failed: HTTP 404")
+        rows = [self.records.par_line(molecule.number, "1", nu, 1e-25) for nu in (low + 1, 5000.0)]
+        target.write_text("\n".join(rows[: 1 if high < 5000 else 2]) + "\n")
+
+
+@pytest.mark.usefixtures("fake_hapi")
+def test_an_existing_folder_is_extended_not_downloaded_again(tmp_path: Path, records) -> None:
+    lines.download_all(tmp_path, FakeClient(records), lambda text: None, numin_cm1=3965.0)
+    before = (tmp_path / "H2O.data").read_text().splitlines()
+
+    client = Extending(records)
+    said: list[str] = []
+    manifest = lines.download_all(tmp_path, client, said.append, numin_cm1=3928.0)
+    asked = {call[1:] for call in client.calls if isinstance(call, tuple)}
+    assert asked == {(3928.0, 3965.0)}
+    after = (tmp_path / "H2O.data").read_text().splitlines()
+    assert len(after) == len(before) + 1
+    assert float(after[0][3:15]) == pytest.approx(3929.0)
+    water = manifest["files"]["H2O.data"]
+    assert water["rows"] == 3
+    assert water["requested_cm1"] == [3928.0, lines.NUMAX_CM1]
+    assert json.loads((tmp_path / "H2O.header").read_text())["number_of_rows"] == 3
+    # Oxygen has no lines there: its file stands, and is not asked for again.
+    assert manifest["files"]["O2.data"]["rows"] == 2
+    assert any("no lines" in text for text in said)
+    again = Extending(records)
+    lines.download_all(tmp_path, again, said.append, numin_cm1=3928.0)
+    assert again.calls == []
+
+
+def test_a_404_to_a_query_for_lines_is_told_apart(tmp_path: Path) -> None:
+    def missing(url: str) -> io.BytesIO:
+        raise urllib.error.HTTPError(url, 404, "no", {}, io.BytesIO(b""))
+
+    client = hitran.HitranClient(lambda: KEY, missing)
+    with pytest.raises(hitran.NoLinesError):
+        client.transitions((36,), 3928, 3965, "results", tmp_path / "x")
+    with pytest.raises(GasBuildError) as caught:
+        client.cia_file("O2-air_2024.cia", tmp_path / "x")
+    assert not isinstance(caught.value, hitran.NoLinesError)
+
+
+def test_the_requests_name_no_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = {}
+
+    class Opener:
+        def open(self, request, timeout):
+            seen.update(request.headers)
+            return io.BytesIO(b"")
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
+    hitran._default_open("https://hitran.org/x")
+    assert "orss" not in str(seen).lower()
 
 
 def test_a_damaged_manifest_is_reported(tmp_path: Path) -> None:

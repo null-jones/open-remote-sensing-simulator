@@ -15,7 +15,7 @@ import io
 import math
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -62,6 +62,7 @@ from orss.services.scene3d.models import (
 __all__ = [
     "DEFAULT_TEXTURE_PX",
     "MAX_GLB_BYTES",
+    "MAX_STORED_TRIANGLES",
     "MAX_TEXTURE_PX",
     "MAX_TRIANGLES",
     "SceneView",
@@ -71,8 +72,11 @@ __all__ = [
 
 FloatArray = NDArray[np.float64]
 
-MAX_TRIANGLES = 4_000_000
-"""Most triangles drawn, every copy counted."""
+MAX_TRIANGLES = 15_000_000
+"""Most triangles drawn, every copy counted: what the time of a frame follows."""
+MAX_STORED_TRIANGLES = 6_000_000
+"""Most triangles held, a model drawn many times counted once: what memory and loading follow.
+Both were measured on an Apple M2 (see docs/http-api.md)."""
 MAX_GLB_BYTES = 96 * 1024 * 1024
 MAX_TEXTURE_PX = 2048
 """Longest side of the ground texture."""
@@ -88,6 +92,8 @@ _FINEST_TEXEL_M = 0.005
 _MEAN_SAMPLES = 16
 _MIN_GROUND_M = 20.0
 _CHUNK = 250_000
+_TEXTURE_BYTES = 24 * 1024 * 1024
+"""Kept of :data:`MAX_GLB_BYTES` for textures and the rest, when choosing what to draw."""
 #: linear colours of the "no colour" pattern: magenta and near black
 _NO_COLOUR = (np.array([0.8, 0.0, 0.8]), np.array([0.02, 0.02, 0.02]))
 
@@ -374,6 +380,20 @@ class _Writer:
         self._pattern: int | None = None
         self.groups: dict[tuple[object, ...], list[_Placed]] = {}
         self.mesh_of: dict[tuple[object, ...], int] = {}
+        self._parts: dict[tuple[str, int, bool], Primitive] = {}
+        self.stored = 0
+
+    def shared_part(
+        self, key: str, number: int, mesh: ViewMesh, faces: NDArray[np.int64], material: int
+    ) -> Primitive:
+        """A part of a shape that is drawn as it is, in ``material``; its arrays are made once."""
+        textured = material in self.patterned
+        found = self._parts.get((key, number, textured))
+        if found is None:
+            found = _primitive_of(mesh, faces, material, None, textured=textured)
+            self._parts[key, number, textured] = found
+            self.stored += len(found.indices)
+        return replace(found, material=material)
 
     def material(
         self,
@@ -540,6 +560,10 @@ class _Kind:
     mesh: ViewMesh
     placeholder: bool = False
     thin: bool = False
+    simplified: bool = False
+    """A box in place of a shape, to keep the view within its limits."""
+    slot: str | None = None
+    """For a box: the slot of the replaced mesh whose material it shows."""
 
 
 def _sphere_key(obj: SceneObject, copies: int, gsd_m: float | None) -> tuple[str, int]:
@@ -592,6 +616,7 @@ def view_of(
     gsd_m = None if camera is None else camera.nadir_gsd_m
     loaded: dict[str, ViewMesh | str] = {}
     unique = 0
+    unread: set[str] = set()
     kinds: dict[str, tuple[str, _Kind]] = {}
     failed: dict[str, str] = {}
     for object_id, obj in scene.objects.items():
@@ -607,6 +632,10 @@ def view_of(
             continue
         assert isinstance(obj.geometry, Mesh)  # noqa: S101
         path = obj.geometry.path
+        if path not in loaded and 2 * unique > 3 * MAX_STORED_TRIANGLES:
+            unread.add(object_id)  # read no more: it is a box, of the size known from the file
+            kinds[object_id] = ("simplified", _Kind(shared["box"], simplified=True))
+            continue
         if path not in loaded:
             if loader is None:
                 loaded[path] = "mesh files are not read here"
@@ -618,9 +647,6 @@ def view_of(
                 else:
                     loaded[path] = mesh
                     unique += len(mesh.faces)
-                    if unique > MAX_TRIANGLES:  # stop reading; the count below refuses
-                        kinds[object_id] = (f"mesh:{path}", _Kind(mesh, thin=True))
-                        break
         found = loaded[path]
         if not isinstance(found, str):
             kinds[object_id] = (f"mesh:{path}", _Kind(found, thin=True))
@@ -632,6 +658,7 @@ def view_of(
             failed[object_id] = f"{found}. {remedy}."
             if object_id in index_of:
                 kinds[object_id] = ("placeholder", _Kind(shared["box"], placeholder=True))
+    kinds |= _simplify(scene, items, kinds, shared["box"])
     triangles = sum(len(k.mesh.faces) for _, k in kinds.values()) + 10
     if triangles > MAX_TRIANGLES:
         raise ViewTooLargeError(
@@ -696,13 +723,14 @@ def view_of(
                         "note": failed.get(object_id),
                         "drawn": False,
                         "placeholder": False,
+                        "simplified": False,
                     }
                 )
             )
             continue
         key, kind = kind_entry
         rotation = items.rotation[i]
-        if kind.placeholder:
+        if kind.placeholder or kind.simplified:
             translation = items.center[i] - origin
             scale = 2 * items.half[i]
         else:
@@ -725,6 +753,7 @@ def view_of(
                     "note": failed.get(object_id),
                     "drawn": True,
                     "placeholder": kind.placeholder,
+                    "simplified": kind.simplified,
                 }
             )
         )
@@ -746,6 +775,13 @@ def view_of(
         said.append(f"shown as an outlined box in place of the mesh: {_counted(boxed)}")
     if missing:
         said.append(f"not drawn, size unknown (a pin marks the place): {_counted(missing)}")
+
+    simple = [o.id for o in infos if o.simplified]
+    if simple:
+        said.append(
+            "shown as boxes, to keep the view quick (the largest and nearest are drawn in "
+            f"full): {_counted(simple)}"
+        )
 
     content_low = low if len(items) else np.array([-5.0, -5.0, 0.0])
     content_high = high if len(items) else np.array([5.0, 5.0, 0.0])
@@ -784,6 +820,7 @@ def view_of(
         sun=sun,
         textures=tuple(writer.textures),
         triangles=writer.triangles,
+        stored_triangles=writer.stored,
         glb_bytes=len(glb),
         problems=tuple(p.message for p in report.problems),
         notes=tuple(said),
@@ -820,6 +857,67 @@ def _vec3(v: FloatArray) -> tuple[float, float, float]:
     return float(v[0]), float(v[1]), float(v[2])
 
 
+def _dominant_slot(mesh: ViewMesh) -> str | None:
+    """The slot with most faces."""
+    if mesh.face_slot is None:
+        return None
+    return mesh.slots[int(np.bincount(mesh.face_slot).argmax())]
+
+
+def _simplify(
+    scene: SceneSpec,
+    items: Instances,
+    kinds: Mapping[str, tuple[str, _Kind]],
+    box: SimpleMesh,
+) -> dict[str, tuple[str, _Kind]]:
+    """The objects to draw as boxes so that the view stays within :data:`MAX_TRIANGLES`,
+    :data:`MAX_STORED_TRIANGLES` and :data:`MAX_GLB_BYTES`: none if everything fits, else the
+    smallest, and among equals those farthest from the middle."""
+    index_of = {n: i for i, n in enumerate(items.names)}
+    layered = {n for n, m in scene.materials.items() if isinstance(m, LayeredMaterial)}
+    middle = (items.low.min(axis=0) + items.high.max(axis=0)) / 2 if len(items) else np.zeros(3)
+
+    def rank(name: str) -> tuple[float, float]:
+        i = index_of.get(name)
+        if i is None:
+            return 0.0, 0.0
+        a, b = np.sort(items.half[i])[1:]
+        return -round(float(a * b), 2), float(np.linalg.norm(items.center[i] - middle))
+
+    costly = sorted((n for n, (_, k) in kinds.items() if len(k.mesh.faces) > 12), key=rank)
+    drawn = sum(len(k.mesh.faces) for _, k in kinds.values()) - sum(
+        len(kinds[n][1].mesh.faces) for n in costly
+    )
+    drawn += 12 * len(costly) + 10  # as if every one were a box
+    byte_limit = max(MAX_GLB_BYTES - _TEXTURE_BYTES, MAX_GLB_BYTES // 2)
+    stored = size = own = 0
+    held: set[str] = set()
+    boxed: dict[str, tuple[str, _Kind]] = {}
+    for name in costly:
+        key, kind = kinds[name]
+        obj, mesh = scene.objects[name], kind.mesh
+        faces = len(mesh.faces)
+        # a layered surface bakes its own coordinates, so its geometry is its own
+        textured = own < MAX_TEXTURED_OBJECTS and bool(
+            layered & {obj.material, *(obj.slots or {}).values()}
+        )
+        new = faces if textured or key not in held else 0
+        # indices, and positions, normals and texture coordinates per vertex
+        grows = (12 * faces + 32 * min(3 * faces, len(mesh.vertices))) if new else 0
+        if (
+            drawn + faces - 12 <= MAX_TRIANGLES
+            and stored + new <= MAX_STORED_TRIANGLES
+            and size + grows <= byte_limit
+        ):
+            drawn, stored, size = drawn + faces - 12, stored + new, size + grows
+            own += textured
+            held.add(key)
+        else:
+            slot = _dominant_slot(mesh) if key.startswith("mesh:") else None
+            boxed[name] = ("simplified", _Kind(box, simplified=True, slot=slot))
+    return boxed
+
+
 def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Colour, bool, int]:
     """Queue (or write) one object; returns its main colour, whether it is textured and its
     triangles."""
@@ -827,9 +925,11 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
     materials: list[tuple[NDArray[np.int64], int]] = []
     colour_of_first: _Colour | None = None
     textured = False
+    baked: set[int] = set()
     planar: FloatArray | None = None
     looks: list[object] = []
-    parts = _parts(mesh) if key.startswith("mesh:") else [(None, -1, np.arange(len(mesh.faces)))]
+    whole = [(kind.slot, -1, np.arange(len(mesh.faces)))]
+    parts = _parts(mesh) if key.startswith("mesh:") else whole
     for slot, mask, faces in parts:
         name = (obj.slots or {}).get(slot) if slot is not None else None
         name = name or obj.material
@@ -838,12 +938,13 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         if name is None:
             colour = _Colour(None, f"no material for slot {slot!r}")
             materials.append((faces, writer.material(colour, double_sided=True)))
-        elif writer.is_layered(name) and cut is None and not kind.placeholder:
+        elif writer.is_layered(name) and cut is None and not (kind.placeholder or kind.simplified):
             positions = _world(mesh, placed) + writer.origin
             index, rect, colour = writer.textured_material(placed, surface, name, positions)
             if index is not None:
                 textured = True
                 planar = _planar(positions, rect)
+                baked.add(index)
                 materials.append((faces, index))
             else:
                 materials.append((faces, writer.material(colour, double_sided=kind.thin)))
@@ -872,10 +973,13 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         extras["placeholder"] = True
     placed.extras = extras
     if textured:  # its texture coordinates are its own place
-        primitives = [
-            _primitive_of(mesh, faces, m, planar, textured=m in writer.patterned)
-            for faces, m in materials
-        ]
+        primitives = []
+        for number, (faces, m) in enumerate(materials):
+            if m in baked:
+                primitives.append(_primitive_of(mesh, faces, m, planar, textured=True))
+                writer.stored += len(faces)
+            else:  # a part that is the same on every copy
+                primitives.append(writer.shared_part(key, number, mesh, faces, m))
         writer.glb.node(
             placed.name,
             writer.glb.mesh(primitives),
@@ -889,8 +993,8 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         if group not in writer.mesh_of:
             writer.mesh_of[group] = writer.glb.mesh(
                 [
-                    _primitive_of(mesh, faces, m, None, textured=m in writer.patterned)
-                    for faces, m in materials
+                    writer.shared_part(key, number, mesh, faces, m)
+                    for number, (faces, m) in enumerate(materials)
                 ]
             )
         writer.groups.setdefault(group, []).append(placed)

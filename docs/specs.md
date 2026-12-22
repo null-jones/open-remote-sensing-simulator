@@ -263,6 +263,8 @@ clockwise-from-north).
 | `paths` | `polylines_m`, `width_m`, `strength`, `gauge_m` | tyre tracks, desire lines |
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share` | oil, litter, weeds |
 
+A `patches` `coverage` near 0.6 with a soft edge or a `cluster` can come out up to about 0.006 short.
+
 Strokes are `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing` and `bays` (a row of
 `count` bays that opens to the left of `rotation_deg`). Any layer may have `masks` (all must
 hold; `invert` flips one): `inside_polygon`, `near_edge`, `near_polyline`, `near_footprints`,
@@ -270,7 +272,9 @@ and `near_objects` (`semantic_classes`, for stains under parked vehicles; not me
 
 **Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
 `name` (or, unnamed, its content other than brightness), never its position, so inserting a
-layer changes no other. Name a layer to keep its pattern while you tune it, or set `seed`.
+layer changes no other. Naming a layer (or setting `seed`) keeps its seed while you tune it:
+noise, paths and markings then keep their pattern, but random patches, spots and cracks sit on a
+lattice that depends on their density and size, so changing those places them anew.
 
 **Checks** (`orss check`, the service layer): unknown or nested materials, a layer hidden by
 one above with coverage 1, a marking outside the surface (error if wholly, warning if partly),
@@ -278,6 +282,45 @@ brightness above reflectance 1, `near_objects` with no objects, and cost: at mos
 near a point, 1 000 000 shapes over `area`, and an estimated 30 s per million points per
 surface. A layered surface on anything but a plane or box warns (it is evaluated at the
 horizontal position).
+
+**Rendering and truth.** `orss run` draws layered surfaces and dirt: at every hit, camera ray
+and each later bounce, one material is picked with probability equal to its area fraction, and
+its spectrum times the brightness factor is used. A layered surface is opaque. In the product:
+
+- `abundance` `(rows, cols, materials)` is the mean *fraction* (not the picks) over each pixel's
+  camera samples; its names are in the provenance labels. Brightness copies share their
+  material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
+  appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
+- `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
+  those of the object or ground, except where a layer has a `semantic_class` (below).
+- `surface_reflectance` is the mixture by the fractions.
+
+A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
+naming the material and layer. Evaluating a worn surface costs several times the ray tracing
+itself (the worn examples render in about 4.8 times the time of plain materials); the job cost
+estimate includes it. `surface_reflectance` costs as much again as 40 samples per pixel, because it samples every pixel on its own 8 x 8 grid.
+
+**Natural variation** (all off by default; leaving them out keeps older scenes' patterns):
+
+- `cluster: {scale_m, contrast}` on noise, patches, random spots and linear cracks gathers them
+  into some places. The mean coverage or density stays as asked. A noise layer's contrast is
+  limited to `(1/coverage - 1)/3`; make `scale_m` several times the size of what is gathered.
+- `strength` on noise (one number) and patches (a range): below 1 the ground shows through, so
+  a dry area or a faint repair is a mixture. A noise layer's mean fraction is then
+  `coverage x strength`.
+- Soft edges that break into grain: `grain_m` on noise (the band's width comes from
+  `softness`), `edge_m` in metres on patches and spots.
+- Continuous cover on noise: `spread` above 0 makes the local cover rise smoothly over that
+  range of the noise value instead of at a threshold (1 gives every degree of cover, 3 mostly
+  partial cover), with the mean still `coverage`. `modulation: {scale_m, contrast}` adds a broad
+  even rise and fall over fine `scales_m`, so no two places look alike.
+- Paths: `fade_m` (both ends fade out), `vary` (width and strength along the track), `wander_m`
+  (a curved track).
+
+**A class of its own:** `semantic_class` on a layer (`road_marking` on painted lines, say) labels
+the share of a pixel where that layer shows with that class, instead of the class of the ground
+or object; `class_mask` is the largest share. It changes neither the layer's pattern nor any
+material. Even dirt on an object takes the object's class.
 
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without

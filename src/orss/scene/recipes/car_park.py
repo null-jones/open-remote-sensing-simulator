@@ -17,6 +17,7 @@ have stood and an engine's end of the bay.
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,6 +39,8 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
+from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
+from orss.scene.recipes.assets import Asset, AssetLibrary
 
 LINE_M = 0.1
 MARGIN_M = 0.3
@@ -487,7 +490,7 @@ def _patch(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
     if use.measured:
         return use("asphalt_dark")
-    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.82)
+    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.90)
 
 
 def _crack(use: Materials, ageing: float) -> str:
@@ -533,7 +536,8 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
     add(
         patches,
         {"type": "patches", "name": "patches", "material": _patch(use, ageing),
-         "coverage": _within_zones(patches, plan, zones), "size_m": [0.5, 3.0], "ragged_m": 0.06,
+         "coverage": _within_zones(patches, plan, zones), "size_m": [0.4, 4.5], "aspect_min": 0.18,
+         "ragged_m": 0.12, "rotation_jitter_deg": 3.0,
          "brightness": {"cv": 0.06, "scales_m": [2.5, 0.8]},
          "seam": {"material": _crack(use, ageing), "width_m": 0.02},
          "masks": [{"type": "near_footprints", "footprints": zones,
@@ -646,8 +650,8 @@ def _concrete_layers(params: CarParkParams, plan: Layout, use: Materials) -> lis
 def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     left = params.paint_left
     if left is None:
-        left = round(1.0 - curve(params.condition, 0.55, 0.80), 4)
-    fade = round(curve(params.condition, 0.5, 0.8), 4)
+        left = round(1.0 - curve(params.condition, 0.40, 0.75), 4)
+    fade = round(curve(params.condition, 0.30, 0.75), 4)
     # Paint fades towards the asphalt's tone as well as flaking off.
     white = use.tone("line_paint", "white_paint", "asphalt_aged", fade)
     traffic = round(max(0.17, 1.0 - 1.3 * (1.0 - left)), 4)
@@ -659,6 +663,22 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
         for x in (-plan.width_m / 4, plan.width_m / 4):
             at = y - plan.standard.aisle_m / 2 + 0.45
             drains.append(_segment((x - 0.22, at), (x + 0.22, at), 0.3))
+    # Where wheels roll over the crossing its stripes wear through first (chosen).
+    walk0, walk1 = plan.walkway_x
+    scuffed = round(min(1.0, 1.6 * (1.0 - left)), 4)
+    scuffs: list[Document] = []
+    if scuffed > 0:
+        rolled = [
+            _footprint(walk0, y - plan.standard.aisle_m / 2, walk1, y + plan.standard.aisle_m / 2)
+            for y in plan.aisles_y
+        ]
+        scuffs.append(
+            {"type": "paths", "name": "crossing_wear",
+             "material": _asphalt(use, _ageing(params)), "polylines_m": _lanes(plan),
+             "width_m": 0.55, "gauge_m": 1.6, "softness_m": 0.4, "strength": scuffed,
+             "patchiness": 0.7,
+             "masks": [{"type": "near_footprints", "footprints": rolled, "distance_m": 0.3}]}
+        )  # fmt: skip
     return [
         {"type": "markings", "name": "bay_lines", "material": white,
          "strokes": lines, "paint_left": left},
@@ -666,6 +686,7 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
          "strokes": accessible, "paint_left": left},
         {"type": "markings", "name": "aisle_marks", "material": white,
          "strokes": _aisle_marks(plan), "paint_left": traffic},
+        *scuffs,
         {"type": "markings", "name": "drains", "material": use("metal"), "strokes": drains},
     ]  # fmt: skip
 
@@ -759,16 +780,61 @@ _CARS = (
     _CarType("suv", (4.5, 1.9, 1.7), 0.3),
     _CarType("van", (4.7, 1.9, 1.95), 0.1),
 )
-_PAINTS = (
-    ("car_white", 0.20),
-    ("car_black", 0.24),
-    ("car_grey", 0.26),
-    ("car_silver", 0.14),
-    ("car_blue", 0.09),
-    ("car_red", 0.05),
-    ("car_green", 0.02),
-)
-"""Colour shares, chosen (white, black and grey dominate new-car sales)."""
+_PAINTS = {
+    "uk": (("car_grey", 0.26), ("car_white", 0.25), ("car_black", 0.22), ("car_blue", 0.10),
+           ("car_silver", 0.09), ("car_red", 0.05), ("car_brown", 0.01), ("car_green", 0.01),
+           ("car_yellow", 0.01)),
+    "us": (("car_white", 0.31), ("car_grey", 0.21), ("car_black", 0.19), ("car_blue", 0.10),
+           ("car_red", 0.07), ("car_silver", 0.08), ("car_brown", 0.015), ("car_green", 0.01),
+           ("car_yellow", 0.015)),
+}  # fmt: skip
+"""Shares of paint colours for Europe (``uk``) and North America (``us``), from the Axalta
+Global Automotive Color Popularity Report 2025 as reported by two trade sites. Europe: grey
+26 %, white 25 %, black 22 % (pcimag.com/articles/114283). North America: white 31 %, grey 21 %,
+black 19 %, blue 10 %, silver 8 %, red 7 % (autobodynews.com/news/
+what-axaltas-2025-color-data-reveals-about-refinish-complexity). The other shares are chosen to
+make up the rest. These are shares of new cars, not of parked ones."""
+
+_MODELS = {
+    "hatchback": ("hatchback_city", "hatchback_compact", "hatchback_supermini"),
+    "saloon": ("saloon_compact", "saloon_midsize"),
+    "estate": ("estate_midsize", "estate_large_1980s"),
+    "suv": ("suv_compact", "suv_large", "offroad_short"),
+    "mpv": ("mpv_large",),
+    "van": ("van_full_size", "van_panel_large"),
+    "pickup": ("pickup_extended_cab", "pickup_dual_rear_wheel"),
+    "coupe": ("coupe_fastback", "sports_car_mid_engine"),
+    "truck": ("truck_service_pickup", "truck_box_cabover", "truck_box_cabover_deflector"),
+}
+_MIX = {
+    "uk": {"hatchback": 0.44, "saloon": 0.12, "estate": 0.11, "suv": 0.22, "mpv": 0.04,
+           "van": 0.05, "coupe": 0.012, "pickup": 0.005, "truck": 0.003},
+    "us": {"saloon": 0.21, "suv": 0.42, "pickup": 0.18, "hatchback": 0.07, "estate": 0.02,
+           "mpv": 0.04, "van": 0.03, "coupe": 0.027, "truck": 0.003},
+}  # fmt: skip
+"""Shares of kinds of vehicle in a European and a North American car park, chosen."""
+_OVERHANG_M = 0.7
+"""How far a long vehicle may stick out of its bay into the aisle (chosen)."""
+_CLEARANCE_M = 0.02
+"""Least width of the bay a footprint leaves free, so that neighbours never touch."""
+
+
+def _models(library: AssetLibrary | None, std: _Standard, pixel_m: float) -> dict[str, list[Asset]]:
+    """The library's vehicles of each kind that fit a bay."""
+    if library is None:
+        return {}
+    out = {}
+    for kind, ids in _MODELS.items():
+        fitting = [
+            a
+            for a in (library.get(i, pixel_m) for i in ids)
+            if a is not None
+            and a.length_m <= std.bay_depth_m + _OVERHANG_M
+            and a.width_m <= std.bay_width_m - _CLEARANCE_M
+        ]
+        if fitting:
+            out[kind] = fitting
+    return out
 
 
 def _popularity(plan: Layout, seed: int, effect: str) -> list[int]:
@@ -805,15 +871,58 @@ def _stains(params: CarParkParams, plan: Layout) -> list[list[float]]:
     return out
 
 
+_MODEL_CAP = 0.2
+"""No one model is expected to make up more of the cars than this, when at least five qualify
+(chosen)."""
+
+
+def _model_shares(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> list[float]:
+    """The probability of each model, in the order of ``models``: its kind's share split among
+    the models of that kind, then capped, the excess going to the others."""
+    raw = np.array([mix[kind] / len(found) for kind, found in models.items() for _ in found])
+    shares = raw / raw.sum()
+    cap = max(_MODEL_CAP, 1.0 / len(shares))
+    capped = np.zeros(len(shares), dtype=bool)
+    while bool((shares > cap + 1e-12).any()):
+        capped |= shares > cap
+        rest = raw[~capped]
+        shares = np.full(len(raw), cap)
+        shares[~capped] = rest * (1.0 - cap * capped.sum()) / rest.sum()
+    return [float(s) for s in shares]
+
+
+def _mix_note(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> list[str]:
+    """A line for the description when the models that qualify cannot give the stated mix."""
+    if not models:
+        return []
+    shares = iter(_model_shares(models, mix))
+    got = {kind: sum(next(shares) for _ in found) for kind, found in models.items()}
+    total = sum(mix.values())
+    if max(abs(got.get(kind, 0.0) - share / total) for kind, share in mix.items()) <= 0.05:
+        return []
+    named = ", ".join(f"{kind} {share:.0%}" for kind, share in got.items())
+    count = sum(len(found) for found in models.values())
+    return [
+        f"Note: the vehicle models that qualify at this pixel and bay size ({count}) cannot "
+        f"give the stated mix of kinds; the mix here is {named}."
+    ]
+
+
 def _cars(
-    params: CarParkParams, plan: Layout, use: Materials
+    params: CarParkParams, plan: Layout, use: Materials, library: AssetLibrary | None
 ) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
     """``(objects, their layered surfaces)``. Every bay draws its car whether used or not, so
     that changing the occupancy does not change the cars."""
     n = len(plan.bays)
     rng = stream(params.seed, "cars")
     kind = rng.choice(len(_CARS), size=n, p=[t.share for t in _CARS])
-    paint = rng.choice(len(_PAINTS), size=n, p=[s for _, s in _PAINTS])
+    paints = _PAINTS[params.standard]
+    paint = rng.choice(len(paints), size=n, p=[s for _, s in paints])
+    models = _models(library, plan.standard, params.pixel_m)
+    mix = _MIX[params.standard]
+    drawn = stream(params.seed, "models").random(n)
+    fleet = [a for found in models.values() for a in found]
+    edges = np.cumsum(_model_shares(models, mix)) if fleet else np.zeros(0)
     offsets = np.clip(rng.normal(0.0, (0.08, 0.12), size=(n, 2)), -0.25, 0.25)
     yaw = np.clip(rng.normal(0.0, 1.5, size=n), -4.0, 4.0)
     soil = stream(params.seed, "car_dirt").random(n)
@@ -829,9 +938,17 @@ def _cars(
     for number, index in enumerate(used, start=1):
         bay, car = plan.bays[index], _CARS[kind[index]]
         length, width, height = car.size
+        asset = None
+        if fleet:
+            at = int(np.searchsorted(edges, drawn[index]))
+            asset = fleet[min(at, len(fleet) - 1)]
+            length, width, height = asset.length_m, asset.width_m, asset.height_m
         towards_back = 90.0 if bay.y_back > bay.y_open else 270.0
         heading = (towards_back if at_back[index] else towards_back + 180.0) % 360.0
-        heading = round(heading + float(yaw[index]), 2)
+        # a long, wide vehicle cannot stand as far out of line without crossing its bay
+        spare = max(0.0, bay.x1 - bay.x0 - _CLEARANCE_M - width)
+        limit = max(0.0, math.degrees(math.asin(min(1.0, spare / length))) - 0.005)
+        heading = round(heading + float(np.clip(yaw[index], -limit, limit)), 2)
         turn = math.radians(heading)
         cos, sin = abs(math.cos(turn)), abs(math.sin(turn))
         reach_x = (length * cos + width * sin) / 2
@@ -840,8 +957,20 @@ def _cars(
         slack_y = max(0.0, abs(bay.y_back - bay.y_open) / 2 - reach_y - 0.001)
         x = (bay.x0 + bay.x1) / 2 + float(np.clip(offsets[index, 0], -slack_x, slack_x))
         y = (bay.y_open + bay.y_back) / 2 + float(np.clip(offsets[index, 1], -slack_y, slack_y))
+        if 2 * reach_y > abs(bay.y_back - bay.y_open):  # it sticks out into the aisle
+            y = bay.y_back - math.copysign(reach_y, bay.y_back - bay.y_open)
         name = f"car_{number:03d}"
-        material = use(_PAINTS[paint[index]][0])
+        role = paints[paint[index]][0]
+        amount = round(float(most * soil[index]), 3)
+        if asset is not None:
+            entry = mesh_object(
+                asset, params.pixel_m, use, (x, y, 0.0), heading, "vehicle", paint=role
+            )
+            if amount > 0:
+                entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
+            objects.append((name, entry))
+            continue
+        material = use(role)
         if params.glazing:
             surface = f"surface_{name}"
             ahead = (math.cos(turn), math.sin(turn))
@@ -876,7 +1005,7 @@ def _cars(
                 ],
             }  # fmt: skip
             material = surface
-        entry: Document = {
+        entry = {
             "geometry": {"type": "box", "size_m": [length, width, height]},
             "transform": {
                 "translation_m": [mm(x), mm(y), mm(height / 2)],
@@ -885,7 +1014,6 @@ def _cars(
             "material": material,
             "semantic_class": "vehicle",
         }
-        amount = round(float(most * soil[index]), 3)
         if amount > 0:
             entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
         objects.append((name, entry))
@@ -927,7 +1055,7 @@ def _kerbs(plan: Layout, use: Materials) -> list[tuple[str, Document]]:
 
 
 def _islands(
-    params: CarParkParams, plan: Layout, use: Materials
+    params: CarParkParams, plan: Layout, use: Materials, library: AssetLibrary | None
 ) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
     """Kerbed planting at the row ends, with trees and lamp poles, and the islands' surface."""
     std = plan.standard
@@ -941,23 +1069,68 @@ def _islands(
         for x0, x1 in ((left, first - LINE_M), (last + LINE_M, -left)):
             islands.append((x0 + inset, low + inset, x1 - inset, high - inset))
     use("concrete")
+    planting = stream(params.seed, "planting")
+    trees = matching(library, params.pixel_m, "vegetation", "tree")
+    shrubs = matching(library, params.pixel_m, "vegetation", "shrub")
+    lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")
     for n, (x0, y0, x1, y1) in enumerate(islands, start=1):
         objects.append(
             (f"island_{n}", _box(x0, y0, x1, y1, KERB_HEIGHT_M, "island_surface", "island"))
         )
         centre = [mm((x0 + x1) / 2), mm((y0 + y1) / 2)]
-        if n % 3 == 1:
-            objects.append(
-                (
-                    f"lamp_{n}",
-                    {
-                        "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
-                        "transform": {"translation_m": [*centre, KERB_HEIGHT_M + 3.0]},
-                        "material": use("metal"),
-                        "semantic_class": "pole",
-                    },
+        low_m = min(x1 - x0, y1 - y0)
+        away = -1.0 if centre[0] < 0 else 1.0  # from the island's bays, toward the aisle
+        lamp: Document | None = None
+        taken: tuple[float, float, float] | None = None  # the lamp's x and half sizes
+        if n % 3 == 1 and lamps:
+            model = lamps[0]
+            turned = model.width_m < model.length_m  # the short side toward the bays
+            turn = (90.0 if turned else 0.0) + 180.0 * float(planting.integers(2))
+            half_x = min(model.length_m, model.width_m) / 2
+            half_y = max(model.length_m, model.width_m) / 2
+            shift = max(0.0, half_x - (x1 - x0) / 2)
+            if shift < (x1 - x0) / 2 - 0.2:  # the column still stands on the island
+                at_x = mm(centre[0] + away * shift)
+                lamp = mesh_object(
+                    model, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M), turn, "pole"
                 )
-            )
+                taken = (at_x, half_x, half_y)
+        if n % 3 == 1 and lamp is None:
+            lamp = {
+                "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
+                "transform": {"translation_m": [*centre, KERB_HEIGHT_M + 3.0]},
+                "material": use("metal"),
+                "semantic_class": "pole",
+            }
+            taken = (centre[0], 0.12, 0.12)
+        for k in range(int(planting.integers(1, 4)) if shrubs else 0):
+            bush = shrubs[int(planting.integers(len(shrubs)))]
+            size = max(bush.length_m, bush.width_m)
+            grown = float(planting.uniform(0.55, 0.85)) * min(1.0, low_m / size)
+            room = max(0.0, (x1 - x0 - grown * size) / 2)
+            at = (centre[0] + float(planting.uniform(-room, room)),
+                  y0 + (y1 - y0) * (0.2 + 0.6 * (k % 2)), KERB_HEIGHT_M)  # fmt: skip
+            turn = float(planting.uniform(0, 360))
+            reach = grown * math.hypot(bush.length_m, bush.width_m) / 2
+            if taken is not None and (
+                abs(at[0] - taken[0]) < taken[1] + reach
+                and abs(at[1] - centre[1]) < taken[2] + reach
+            ):
+                continue  # it would grow into the lamp
+            objects.append((f"shrub_{n}_{k + 1}", mesh_object(
+                bush, params.pixel_m, use, at, turn, "shrub", scale=grown)))  # fmt: skip
+        if lamp is not None:
+            objects.append((f"lamp_{n}", lamp))
+        elif trees:
+            tree = trees[int(planting.integers(len(trees)))]
+            across = math.hypot(tree.length_m, tree.width_m) / 2
+            # the crown may not reach over the bays: it is set toward the aisle instead
+            most = min(x1 - x0 - 0.2, (y1 - y0) / 2 + 0.1)
+            grown = float(planting.uniform(0.8, 1.0)) * min(1.0, most / across)
+            at_x = mm(centre[0] + away * max(0.0, grown * across - (x1 - x0) / 2))
+            objects.append((f"tree_{n}", mesh_object(
+                tree, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M),
+                float(planting.uniform(0, 360)), "tree", scale=grown)))  # fmt: skip
         else:
             radius = mm(min((x1 - x0) / 2 - 0.02, (y1 - y0) / 2 - 0.02, 1.3))
             objects.append((f"tree_{n}", _tree(centre, radius, 3.0, use)))
@@ -968,9 +1141,21 @@ def _islands(
     while x < half_x - 1.0:
         radius = round(float(rng.uniform(1.4, 2.6)), 2)
         number += 1
+        tall = trees + matching(library, params.pixel_m, "vegetation", "conifer")
+        verge: Asset | None = None
+        if tall:  # spaced by the model's own crown, whatever way it is turned
+            verge = tall[int(planting.integers(len(tall)))]
+            grown = float(planting.uniform(0.75, 1.0))
+            turn = float(planting.uniform(0, 360))
+            radius = math.ceil(50 * grown * math.hypot(verge.length_m, verge.width_m)) / 100
         if abs(x - door) > plan.width_m * 0.3 + radius + 0.5:
             centre = [mm(x), mm(y_top + KERB_M + radius + 0.3)]
-            objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
+            if verge is not None:
+                objects.append((f"tree_{number}", mesh_object(
+                    verge, params.pixel_m, use, (centre[0], centre[1], 0.0), turn, "tree",
+                    scale=grown)))  # fmt: skip
+            else:
+                objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
     building = _box(
         door - plan.width_m * 0.3,
@@ -1029,8 +1214,8 @@ def _tree(centre: list[float], radius: float, height: float, use: Materials) -> 
     }
 
 
-def build_car_park(params: CarParkParams) -> Document:
-    """The scene document of validated parameters."""
+def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
+    """The scene document of validated parameters, with the library's assets if one is given."""
     plan = layout(params)
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))
@@ -1041,8 +1226,8 @@ def build_car_park(params: CarParkParams) -> Document:
     layers += _dirt_layers(params, plan, use)
     layers += _verge_layers(params, plan, use)
 
-    cars, car_surfaces = _cars(params, plan, use)
-    islands, other_surfaces = _islands(params, plan, use)
+    cars, car_surfaces = _cars(params, plan, use, library)
+    islands, other_surfaces = _islands(params, plan, use, library)
     objects: dict[str, Document] = {}
     for number, (name, entry) in enumerate([*cars, *_kerbs(plan, use), *islands], start=1):
         entry["instance_id"] = number
@@ -1082,13 +1267,16 @@ def build_car_park(params: CarParkParams) -> Document:
             f"seed {params.seed}.",
             f"Paved area about {plan.width_m:.1f} m by {plan.depth_m:.1f} m. "
             "Written by the car_park recipe; edit freely.",
+            shapes_note(library),
+            *stretch_note(objects, library, params.pixel_m),
+            *_mix_note(_models(library, plan.standard, params.pixel_m), _MIX[params.standard]),
         ],
         use,
     )
     return {
         "kind": "scene",
         "schema_version": 0,
-        "metadata": {"name": "Car park", "description": text},
+        "metadata": metadata("Car park", text, objects, library),
         "seed": params.seed,
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
         "ground": {"material": "pavement", "semantic_class": "ground"},
@@ -1097,10 +1285,10 @@ def build_car_park(params: CarParkParams) -> Document:
     }
 
 
-def car_park(**values: object) -> Document:
+def car_park(library: AssetLibrary | None = None, **values: object) -> Document:
     """An ordinary scene document of a car park; see :class:`CarParkParams` and the module.
 
     Raises:
         InvalidRecipeParameterError: a parameter is unknown or out of range.
     """
-    return build_car_park(parse(CarParkParams, values))
+    return build_car_park(parse(CarParkParams, values), library)
