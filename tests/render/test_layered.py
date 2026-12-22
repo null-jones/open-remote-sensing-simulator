@@ -525,3 +525,21 @@ def _box(instance_id: int, material: str, **more: Any) -> dict[str, Any]:
         "instance_id": instance_id,
         **more,
     }
+
+
+def test_an_areas_mask_is_drawn_with_its_labels() -> None:
+    """A square of ``high`` with its own class over the middle four pixels of eight."""
+    square = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+    layer = {
+        "type": "noise",
+        "material": "high",
+        "coverage": 1,
+        "semantic_class": "lawn",
+        "masks": [{"type": "inside_areas", "areas": [{"outer_m": square}]}],
+    }
+    scene = compiled(document(layered(layer)))
+    found = renderer(scene, camera=small_camera(8, 8, 0.5))
+    share = truth_of(found)[2][..., scene.labels.materials.index("high")]
+    expected = np.zeros((8, 8))
+    expected[2:6, 2:6] = 1.0
+    assert share == pytest.approx(expected, abs=1e-6)

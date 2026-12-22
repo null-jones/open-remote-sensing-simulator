@@ -57,6 +57,7 @@ from orss.scene.spec.surfaces import (
     Brightness,
     CracksLayer,
     CrossingStroke,
+    InsideAreasMask,
     InsidePolygonMask,
     Layer,
     LayeredMaterial,
@@ -84,6 +85,7 @@ from orss.scene.surface import (
     Cracks,
     Crossing,
     Footprint,
+    InsideAreas,
     InsidePolygon,
     Inverse,
     Markings,
@@ -522,6 +524,11 @@ def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
     field: CoverageField
     if isinstance(mask, InsidePolygonMask):
         field = InsidePolygon(mask.polygon_m)
+    elif isinstance(mask, InsideAreasMask):
+        field = InsideAreas(
+            tuple((area.outer_m, area.holes_m) for area in mask.areas),
+            tuple((line.points_m, line.width_m) for line in mask.lines),
+        )
     elif isinstance(mask, NearEdgeMask):
         field = NearEdge(mask.polygon_m, mask.distance_m, mask.inside_only, mask.fade_m)
     elif isinstance(mask, NearPolylineMask):
