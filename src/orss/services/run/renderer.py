@@ -6,6 +6,7 @@ it window by window. :func:`default_backend` is the only place that names the im
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -38,6 +39,9 @@ FloatArray = NDArray[np.float64]
 #: Side of a render tile, pixels. A tile's random numbers depend on its position, so changing
 #: this changes the noise of a run.
 TILE_PX = 128
+#: Pixel samples of a tile at most, so that a tile takes about a second whatever the samples
+#: per pixel and a run can be stopped between tiles (128 x 128 pixels at 64 samples).
+_TILE_SAMPLES = 128 * 128 * 64
 #: Sub-pixel grid (per side) of the surface-reflectance truth.
 _TRUTH_SIDE = 8
 
@@ -115,6 +119,11 @@ class RenderBackend(Protocol):
         ...
 
 
+def _tile_px(samples_per_pixel: int) -> int:
+    """Side of a tile; it depends on the run alone, never on the machine."""
+    return max(16, min(TILE_PX, math.isqrt(_TILE_SAMPLES // samples_per_pixel)))
+
+
 class PathHistoryBackend:
     """:mod:`orss.render.renderer`, the path-history renderer."""
 
@@ -155,7 +164,7 @@ class _PathHistories:
             RenderSettings(
                 samples_per_pixel=request.samples_per_pixel,
                 seed=request.seed,
-                tile_size=TILE_PX,
+                tile_size=_tile_px(request.samples_per_pixel),
             ),
         )
         # Embree queries release the GIL and may run from several threads.

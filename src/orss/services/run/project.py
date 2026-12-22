@@ -54,6 +54,18 @@ def load_project_bundle(
     issues: list[Issue] = []
 
     def read(kind: DocumentKind, name: str) -> object:
+        if (kind, name) not in pinned:
+            raise SpecValidationError(
+                [
+                    Issue(
+                        "run",
+                        f"/{kind}",
+                        IssueCode.REQUIRED,
+                        f"the job pins no revision of {kind} {name!r}; submit it with run_name, "
+                        "which pins every document of the run",
+                    )
+                ]
+            )
         text = get_document(root, kind, name, pinned[kind, name]).text
         result = check_text(text, kind=kind, source=f"{kind}s/{name}.yaml")
         issues.extend(result.issues)

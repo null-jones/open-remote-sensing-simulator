@@ -15,10 +15,11 @@ import math
 import os
 import secrets
 import shutil
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, replace
 from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
@@ -41,7 +42,18 @@ from orss.render.assembly import (
     environment_from,
 )
 from orss.render.transfer import TransferBlock
+from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
 from orss.services.run.notes import key_notes, material_sources
+from orss.services.run.output import (
+    MARKER,
+    SUMMARY_NAME,
+    check_output,
+    release_lock,
+    replace_output,
+    staging_directory,
+    sweep_dead_runs,
+    written_files,
+)
 from orss.services.run.plan import RunPlan
 from orss.services.run.renderer import Renderer, RenderRequest, Window
 from orss.specs.issues import Issue
@@ -51,16 +63,12 @@ __all__ = [
     "QUICKLOOK_NAME",
     "SUMMARY_NAME",
     "RunReport",
-    "disk_bytes",
+    "check_resources",
     "execute_run",
 ]
 
 PRODUCT_NAME = "product.zarr"
 QUICKLOOK_NAME = "quicklook.png"
-SUMMARY_NAME = "summary.json"
-_MARKER = "orss.run_output"
-
-_STRIP_BYTES = 128 * 1024 * 1024
 _GAMMA = 2.2
 #: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
 #: among dark ground keep their colour.
@@ -110,14 +118,26 @@ class RunReport:
         return lines
 
 
-def disk_bytes(plan: RunPlan, sky_bases: int = 6) -> int:
-    """Upper estimate of the space a run needs while it works (scratch and output)."""
-    pixels = plan.camera.rows * plan.camera.columns
-    bands = plan.band_set.n_bands
-    scratch = (1 + sky_bases) * plan.transfer_nm.size * 4
-    spectral_layers = 4 * bands * 4 + 2 * bands  # radiance, two reflectances, DN, flags
-    labels = 4 * len(plan.scene.labels.materials) + 32
-    return pixels * (scratch + 2 * (spectral_layers + labels))
+def check_resources(estimate: RunEstimate, output: Path) -> None:
+    """Refuse a run that would run out of memory or disk, before anything slow starts.
+
+    Raises:
+        RunOutputError: saying what is needed, what there is and how to need less.
+    """
+    budget = memory_budget_bytes()
+    less = "try --preview, a smaller camera, fewer outputs or a coarser transfer_step_nm"
+    if estimate.memory_bytes > budget:
+        raise RunOutputError(
+            f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
+            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB); {less}"
+        )
+    existing = next((p for p in (output, *output.parents) if p.exists()), Path("/"))
+    free = shutil.disk_usage(existing).free
+    if estimate.disk_bytes > free:
+        raise RunOutputError(
+            f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB while it works and "
+            f"{existing} has {free / 1e9:.1f} GB free; {less}"
+        )
 
 
 class _Clock:
@@ -132,27 +152,6 @@ class _Clock:
 
     def total(self) -> None:
         self.seconds["total"] = round(time.perf_counter() - self._start, 3)
-
-
-def _replaceable(output: Path, overwrite: bool) -> None:
-    """Refuse an output directory that holds anything but, with ``overwrite``, an earlier run."""
-    if output.is_symlink() or (output.exists() and not output.is_dir()):
-        raise RunOutputError(f"{output} exists and is not a directory; choose another --output")
-    if not output.exists() or not any(output.iterdir()):
-        return
-    marker = output / SUMMARY_NAME
-    ours = False
-    if marker.is_file() and not marker.is_symlink() and marker.stat().st_size < 10_000_000:
-        try:
-            ours = json.loads(marker.read_text(encoding="utf-8")).get("kind") == _MARKER
-        except (ValueError, AttributeError):
-            ours = False
-    if not ours:
-        raise RunOutputError(
-            f"{output} is not empty and does not hold an earlier run; choose another --output"
-        )
-    if not overwrite:
-        raise RunOutputError(f"{output} already holds a run; pass --overwrite to replace it")
 
 
 def execute_run(
@@ -173,51 +172,59 @@ def execute_run(
         into_existing: keep ``output_dir`` itself (a job's directory) and move the results into
             it, the summary last, instead of renaming a finished directory into place.
         progress: called with a fraction in [0, 1] and what is happening.
-        check_cancelled: called between tiles and strips; raises to stop the run.
+        check_cancelled: called at least every few tenths of a second between tiles, strips and
+            while the atmosphere is computed; raises to stop the run.
         tile_order: reorders the render tiles (the result does not depend on it).
 
     Raises:
-        RunOutputError: the output directory is in use, or there is not enough disk space.
+        RunOutputError: the output directory is in use, or there is not enough disk or memory.
     """
     output = Path(output_dir).resolve()
     if not into_existing:
-        _replaceable(output, overwrite)
+        check_output(output, overwrite)
+        sweep_dead_runs(output.parent, output.name)
+    check_resources(plan.estimate, output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    needed = disk_bytes(plan)
-    free = shutil.disk_usage(output.parent).free
-    if needed > free:
-        raise RunOutputError(
-            f"the run needs about {needed / 1e9:.1f} GB while it works and {output.parent} has "
-            f"{free / 1e9:.1f} GB free; try --preview, a smaller camera or a coarser "
-            "transfer_step_nm"
-        )
     token = secrets.token_hex(4)
-    staging = (
-        output / f".partial-{token}"
-        if into_existing
-        else output.parent / f".{output.name}.partial-{token}"
-    )
-    staging.mkdir()
-    try:
+    place = output if into_existing else output.parent
+    stem = "" if into_existing else f".{output.name}"
+    with staging_directory(place / f"{stem}.partial-{token}") as staging:
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order)
+        release_lock(staging)
         if into_existing:
             for name in (PRODUCT_NAME, QUICKLOOK_NAME, SUMMARY_NAME):
                 (staging / name).replace(output / name)
-            staging.rmdir()
         else:
-            _replaceable(output, overwrite)
-            old = None
-            if output.exists():
-                old = output.parent / f".{output.name}.old-{token}"
-                output.replace(old)
-            staging.replace(output)
-            if old is not None:
-                shutil.rmtree(old, ignore_errors=True)
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
+            kept = replace_output(staging, output, token, overwrite)
+            if kept:
+                report = replace(report, warnings=(*report.warnings, kept))
     if progress:
         progress(1.0, "done")
     return report
+
+
+def _interruptible[T](work: Callable[[], T], check: Callable[[], None] | None) -> T:
+    """``work()``, calling ``check`` while it runs. When ``check`` raises, the work is left to
+    finish on a thread that does not keep the process alive."""
+    if check is None:
+        return work()
+    done: list[T] = []
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            done.append(work())
+        except BaseException as exc:  # carried to the caller
+            failed.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    while thread.is_alive():
+        thread.join(0.2)
+        check()
+    if failed:
+        raise failed[0]
+    return done[0]
 
 
 def _memmap(path: Path, dtype: Any, shape: tuple[int, ...]) -> NDArray[Any]:
@@ -233,6 +240,17 @@ _TRUTH_LAYERS = {
     "shadow_fraction": ("shadow_fraction", np.float32, LayerKind.TRUTH, "1", None),
     "height": ("height_m", np.float32, LayerKind.TRUTH, "m", None),
 }
+
+
+@dataclass(frozen=True)
+class _Simulated:
+    """What the slow part made, still on disk in the scratch directory."""
+
+    tables: AtmosphereTables
+    environment: Environment
+    spectral: dict[str, NDArray[Any]]
+    truth: dict[str, NDArray[Any]]
+    renderer: Renderer
 
 
 def _execute(
@@ -251,14 +269,27 @@ def _execute(
         if progress:
             progress(fraction, stage)
 
-    run = plan.bundle.run
     scratch = staging / "scratch"
     scratch.mkdir()
-    rows, columns = plan.camera.rows, plan.camera.columns
-    outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+    made = _simulate(plan, scratch, clock, tell, check_cancelled, tile_order)
+    tell(0.95, "writing")
+    report = _write(plan, made, staging, output, clock)
+    shutil.rmtree(scratch)
+    return report
 
+
+def _simulate(
+    plan: RunPlan,
+    scratch: Path,
+    clock: _Clock,
+    tell: Progress,
+    check_cancelled: Callable[[], None] | None,
+    tile_order: TileOrder | None,
+) -> _Simulated:
+    """Atmosphere, render, assembly and instrument."""
+    outputs = _outputs(plan)
     tell(0.0, "computing the atmosphere")
-    tables = plan.atmosphere.compute_tables()
+    tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
     clock.lap("atmosphere")
 
     tell(0.1, "building the scene")
@@ -272,72 +303,82 @@ def _execute(
             sky_bases=tables.sky_bases,
             wavelength_nm=plan.transfer_nm,
             samples_per_pixel=plan.samples_per_pixel,
-            seed=run.seed,
+            seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
         ),
     )
     transfer, truth, accumulator = _render(
-        plan, renderer, scratch, len(tables.sky_bases), outputs, tell, tile_order
+        plan, renderer, scratch, len(tables.sky_bases), outputs, tell, check_cancelled, tile_order
     )
     clock.lap("render")
 
     environment = _environment(plan, tables, accumulator)
     spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
     clock.lap("assembly")
+    return _Simulated(tables, environment, spectral, truth, renderer)
 
-    tell(0.95, "writing")
-    stretch, quicklook = _quicklook(plan, tables, spectral["radiance"])
+
+def _outputs(plan: RunPlan) -> set[str]:
+    return {"instance_mask" if o == "instance_id" else o for o in plan.bundle.run.outputs}
+
+
+def _write(
+    plan: RunPlan, made: _Simulated, staging: Path, output: Path, clock: _Clock
+) -> RunReport:
+    """The picture, the product and, last, the summary."""
+    environment = made.environment
+    stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"])
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
-    provenance = _provenance(plan, environment, labels, stretch, renderer)
-    layers = _layers(plan, spectral, truth, outputs)
+    provenance = _provenance(plan, environment, labels, stretch, made.renderer)
+    layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     warnings = _warning_texts(plan, environment)
-    warnings += [f"renderer: {text}" for text in renderer.provenance().get("issues", [])]
+    warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     materials = material_sources(plan.bundle)
-    provenance_record = environment.provenance
+    record = environment.provenance
+    clear = plan.bundle.atmosphere.model.type == "none"
     notes = key_notes(
         materials,
         sun_override=plan.sun_override,
-        no_gas_absorption=provenance_record.gas_absorption.startswith("none")
-        and plan.bundle.atmosphere.model.type != "none",
-        synthetic_sun=provenance_record.solar_is_synthetic,
-        image_surroundings=plan.surroundings is None
-        and plan.bundle.atmosphere.model.type != "none",
+        no_gas_absorption=record.gas_absorption.startswith("none") and not clear,
+        synthetic_sun=record.solar_is_synthetic,
+        image_surroundings=plan.surroundings is None and not clear,
         preview=plan.preview,
     )
+    written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
-        "kind": _MARKER,
+        "kind": MARKER,
         "schema_version": 0,
         "product": PRODUCT_NAME,
         "quicklook": QUICKLOOK_NAME,
         "quicklook_stretch": stretch,
         "layers": [layer.name for layer in layers],
-        "rows": rows,
-        "columns": columns,
+        "rows": plan.camera.rows,
+        "columns": plan.camera.columns,
         "bands": plan.band_set.n_bands,
         "preview": plan.preview,
         "input_documents_hash": provenance.input_documents_hash,
-        "seed": str(run.seed),
+        "seed": str(plan.bundle.run.seed),
         "labels": labels,
         "warnings": warnings,
         "key_warnings": list(notes),
         "materials": materials,
+        # exactly what --overwrite may remove
+        "files": sorted([*written, SUMMARY_NAME]),
     }
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    del layers, spectral, truth, transfer
-    shutil.rmtree(scratch)
     clock.lap("writing")
     clock.total()
     return RunReport(
         output,
         PRODUCT_NAME,
         QUICKLOOK_NAME,
-        tuple(summary["layers"]),  # type: ignore[arg-type]
-        rows,
-        columns,
+        tuple(layer.name for layer in layers),
+        plan.camera.rows,
+        plan.camera.columns,
         plan.band_set.n_bands,
         plan.preview,
         f"{plan.backend.name} {plan.backend.version}",
@@ -355,6 +396,7 @@ def _render(
     bases: int,
     outputs: set[str],
     tell: Progress,
+    check_cancelled: Callable[[], None] | None,
     tile_order: TileOrder | None,
 ) -> tuple[NDArray[Any], dict[str, NDArray[Any]], EnvironmentAccumulator]:
     rows, columns = plan.camera.rows, plan.camera.columns
@@ -374,14 +416,19 @@ def _render(
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
     workers = renderer.workers
-    with ThreadPoolExecutor(workers) as pool:
+    pool = ThreadPoolExecutor(workers)
+    try:
         for start in range(0, len(order), workers):
             tell(
                 0.1 + 0.7 * start / len(order),
                 f"rendering tile {start + 1} of {len(order)}",
             )
             group = order[start : start + workers]
-            for window, tile in zip(group, pool.map(renderer.render, group), strict=True):
+            pending = [pool.submit(renderer.render, window) for window in group]
+            while check_cancelled and wait(pending, timeout=0.2).not_done:
+                check_cancelled()
+            for window, future in zip(group, pending, strict=True):
+                tile = future.result()
                 block = tile.transfer
                 accumulator.add(block)
                 where = (
@@ -394,6 +441,8 @@ def _render(
                 for name, array in truth.items():
                     key = name if name == "surface_reflectance" else _TRUTH_LAYERS[name][0]
                     array[where] = tile.truth[key]
+    finally:
+        pool.shutdown(cancel_futures=True)
     return transfer, truth, accumulator
 
 
@@ -460,7 +509,7 @@ def _assemble(
         )
     dn_seed = np.random.SeedSequence([plan.bundle.run.seed, 0x444E])
     factor = _irradiance_factor(plan, tables)
-    step = max(1, _STRIP_BYTES // (columns * plan.grid.size * 8 * 4))
+    step = max(1, STRIP_BYTES // (columns * plan.grid.size * 8 * 4))
     for start in range(0, rows, step):
         tell(0.8 + 0.15 * start / rows, f"assembling rows {start + 1} to {min(rows, start + step)}")
         part = np.asarray(transfer[start : start + step], dtype=np.float64)
@@ -676,7 +725,7 @@ def _provenance(
     return Provenance(
         renderer_name=plan.backend.name,
         renderer_version=plan.backend.version,
-        input_documents_hash=plan.input_hash(),
+        input_documents_hash=plan.input_hash,
         seed=plan.bundle.run.seed,
         spectra=plan.spectra,
         extra=_clean(extra),
