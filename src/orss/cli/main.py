@@ -592,6 +592,9 @@ def _new_scene(
         built = recipe_document(recipe, parameters, library)
         for issue in built.issues:
             typer.echo(f"{issue.path}: {issue.message}", err=True)
+        if any(issue.severity == "error" for issue in built.issues):
+            typer.echo("error: the recipe's scene is not valid; nothing was written", err=True)
+            raise typer.Exit(code=1)
         if out is None:
             typer.echo(built.text, nl=False)
             if library is not None:

@@ -29,12 +29,13 @@ from orss.scene.recipes.parking.geometry import (
     add,
     left_of,
     segment_box,
+    simplified,
     unit,
     within,
 )
 
 Kind = Literal["car", "accessible", "parallel"]
-Planting = Literal["grass", "tree", "shrubs", "hedge", "lamp"]
+Planting = Literal["grass", "tree", "shrubs", "hedge"]
 
 
 @dataclass(frozen=True)
@@ -134,6 +135,8 @@ class Site:
     street: Aisle | None = None
     """The road the car park belongs to, from edge to edge of the scene."""
     drives: tuple[Polygon, ...] = ()
+    paths: tuple[Polygon, ...] = ()
+    """Paved footpaths from the lot to a building's door."""
 
 
 def _past_the_door(aisles: Sequence[Aisle], runs: Sequence[Run], door: Point) -> list[Run]:
@@ -301,7 +304,7 @@ def moved(site: Site, dx: float, dy: float) -> Site:
         return (round(q[0] + dx, 3) + 0.0, round(q[1] + dy, 3) + 0.0)
 
     def poly(q: Polygon) -> Polygon:
-        return tuple(p(x) for x in q)
+        return simplified(tuple(p(x) for x in q))
 
     def aisle(q: Aisle) -> Aisle:
         return replace(q, a=p(q.a), b=p(q.b), width_m=round(q.width_m, 3))
@@ -320,6 +323,41 @@ def moved(site: Site, dx: float, dy: float) -> Site:
         (*p((x0, y0)), *p((x1, y1))),
         None if site.street is None else aisle(site.street),
         tuple(poly(d) for d in site.drives),
+        tuple(poly(q) for q in site.paths),
+    )
+
+
+def turned(site: Site, degrees: float) -> Site:
+    """The site turned ``degrees`` anticlockwise about the origin (``extent`` is not turned:
+    set it afterwards)."""
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+
+    def p(q: Point) -> Point:
+        return (c * q[0] - s * q[1], s * q[0] + c * q[1])
+
+    def poly(q: Polygon) -> Polygon:
+        return tuple(p(x) for x in q)
+
+    def aisle(q: Aisle) -> Aisle:
+        return replace(q, a=p(q.a), b=p(q.b))
+
+    return Site(
+        site.standard,
+        poly(site.outline),
+        tuple(aisle(a) for a in site.aisles),
+        tuple(
+            replace(b, polygon=poly(b.polygon), axis_deg=(b.axis_deg + degrees) % 360.0)
+            for b in site.bays
+        ),
+        tuple(replace(i, polygon=poly(i.polygon)) for i in site.islands),
+        tuple(poly(h) for h in site.hatches),
+        tuple(poly(b) for b in site.buildings),
+        tuple(aisle(r) for r in site.roads),
+        p(site.door),
+        site.extent,
+        None if site.street is None else aisle(site.street),
+        tuple(poly(d) for d in site.drives),
+        tuple(poly(q) for q in site.paths),
     )
 
 

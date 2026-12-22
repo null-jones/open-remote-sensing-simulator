@@ -136,16 +136,31 @@ layout this page's photograph figures were fitted to, and its documents are unch
 | `blocks` | Rows back to back on several aisles, sometimes a second direction | 4 to 400 | 0.35 |
 | `angled` | 45 or 60 degree bays on one-way aisles | 8 to 400 | 0.15 |
 | `l_shape` | An L-shaped lot beside a building, its door in a wall facing the bays | 30 to 400 | 0.12 |
-| `ring` | A building ringed by an aisle and bays on both sides of it | 30 to 400 | 0.15 |
+| `ring` | A loop aisle with bays round the edge and rows in the middle, a building outside it | 30 to 400 | 0.15 |
 | `strip` | A long narrow lot, one aisle | 4 to 100 | 0.13 |
 | `roadside` | Parallel bays along a street with houses and drives | 4 to 60 | 0.10 |
 
-All but `roadside` lie beside a street that crosses the scene, with entrance roads, kerbs and a
-footway; half are mirrored. The number of bays is exactly the one asked for: surplus places
-become planted islands, mostly at row ends. Islands closer together than a bay are one island. Bays near the door fill first, 90 degree bays are
-entered nose in or out, angled bays nose in along the one-way aisle, and about one car in 25
-stands over its line. `standard` may also be `nl` (bays 2.5 x 5.13 m); `rows` is only the
-number of rows of `layout=rows`.
+All but `roadside` lie beside a street (5.5 to 7 m wide) that crosses the scene, with entrance
+roads, kerbs and a footway; half are mirrored, and **the whole site is turned by an angle drawn
+from the seed**, so that the street lies on any side. `--set heading_deg=0` states the turn
+(anticlockwise from the type's own frame); it is not for `rows`. A building stands across the
+lot from the way in, beside the lot, or beside the way in on the street's side, with a paved
+yard round it and a footpath to the lot through an opening in the planting. The number of bays
+is exactly the one asked for: surplus places become planted islands, mostly at row ends.
+Islands closer together than a bay are one island. Bays near the door fill first, 90 degree
+bays are entered nose in or out, angled bays nose in along the one-way aisle, and about one car
+in 25 stands over its line, never onto an island. `standard` may also be `nl` (bays 2.5 x
+5.13 m); `rows` is only the number of rows of `layout=rows`.
+
+**Turning places** (our rule, not a code's): a two-way aisle that runs more than about 30 m
+past its last junction has a hatched bay and a half kept free on both sides of its end.
+Cut corners never come within an aisle's width of a cross aisle or road.
+
+Aisle drains are dark grates at drawn places; street lamps stand on the street's footway only,
+their arms towards the street, at a spacing drawn per scene; give-way lines are only where a
+road meets the street. Line cracks are spaced wider on very large scenes so that the surface
+stays within its shape limit, and models are swapped for their coarser level if a scene would
+pass 20 million triangles. A scene that does not validate is not written.
 
 A layout is plain data (`orss.scene.recipes.parking.site.Site`); `fill()` places bays along
 aisle runs inside any outline and `propose_aisles()` suggests aisles for one, so that mapped
@@ -165,13 +180,23 @@ library trees in all because the renderer's default tracer copies every mesh and
 million triangles; further places take a shrub. Footways stain, crack and grow weeds with
 `condition`, and have joints and some darker slabs. Buildings have flat roofs of gravel, light membrane, bitumen or
 metal sheet with a parapet and roof units. Roofs are even; stains lie at the drains, along
-the drain sides and round the units, and patches lie on seams. Beside `roadside` streets stand houses of the asset
-library (those whose shape passes at `pixel_m`; at 0.1 m the farmhouse and the mobile home),
-scaled to their plots, else only front gardens with drives, never plain boxes. Bitumen and metal
+the drain sides and round the units, and patches lie on seams. Beside `roadside` streets stand houses with a terrace, a patio
+and a drive that reaches the wall: some are models of the asset library (those whose shape
+passes at `pixel_m`; at 0.1 m only the farmhouse and the mobile home, the library's other
+dwellings are judged unfit below 0.22 m), the rest are built of boxes with a pitched roof and a
+chimney, of drawn size, roof and wall material. Gable ends are open in the simple ones: seen
+from well off nadir that shows. Bitumen and metal
 roofs, shingles, tiles and brick are bound to measured classes; gravel, membrane, render and
 timber are drawn by hand (the pack has none).
 
 Not drawn: family, motorcycle and loading bays, trolley shelters, zebra crossings.
+
+**How far layouts differ.** With the bay size drawn per seed, none of the 9 held-out lots of
+the default splits has more than 32 % of its bays on those of one training lot (UK, US and NL;
+`tests/factory/test_layouts.py`). Much of that margin is centimetres: with every lot's bay size
+and aisle width fixed at the standard's, 3 of 9 (UK) and 4 of 9 (US, NL) exceed half, the worst
+0.76, because straight rows share their structure. The default datasets do not draw these
+layouts yet.
 
 ## Limits
 

@@ -62,6 +62,8 @@ class Slot:
 class Level:
     path: Path
     sha256: str
+    triangles: int = 0
+    """The manifest's ``triangle_count``; 0 if it gives none."""
 
 
 @dataclass(frozen=True)
@@ -252,7 +254,8 @@ def _levels(root: Path, directory: Path, value: object) -> dict[str, Level]:
             raise _FieldError(f"levels.{name}.sha256", "must be 64 hexadecimal digits")
         path = directory.joinpath(*relative.parts)
         if name in ("L0", "L1") and not relative.is_absolute() and _plain_file(root, path):
-            out[name] = Level(path, digest)
+            count = level.get("triangle_count", 0)
+            out[name] = Level(path, digest, count if type(count) is int and count > 0 else 0)
     return out
 
 
