@@ -44,6 +44,7 @@ class Case:
             Cases where one reflection is the whole answer ignore it.
         spheres: mesh objects that stand for a ported sphere, by object id.
         wavelength_nm: channels.
+        renders: independent renders needed for the image means to see a 1% error.
     """
 
     name: str
@@ -54,6 +55,7 @@ class Case:
     vertices: int | None = None
     spheres: Mapping[str, PortedSphere] = field(default_factory=dict)
     wavelength_nm: FloatArray = field(default_factory=lambda: WAVELENGTH_NM.copy())
+    renders: int = 16
 
     def oracle(self) -> Oracle:
         """The expected transfer."""
@@ -520,7 +522,8 @@ def all_cases() -> list[Case]:
         diagonal_mixture(28.0),
         panel_mosaic(),
         sloped_receiver(),
-        sloped_receiver(solar_azimuth_deg=90.0),
+        # the sunlit plate: 16 renders see only 1.07% under the gradient sky
+        replace(sloped_receiver(solar_azimuth_deg=90.0), renders=32),
         sloped_receiver(0.0),
         sloped_receiver(55.0, 200.0, wall=False),
         orientation_scene(),

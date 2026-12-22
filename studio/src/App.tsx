@@ -12,6 +12,8 @@ import { Projects } from './pages/Projects';
 const Documents = lazy(() => import('./pages/Documents').then((m) => ({ default: m.Documents })));
 const Images = lazy(() => import('./pages/Images').then((m) => ({ default: m.Images })));
 const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
+// three.js comes with this chunk, so it is loaded only when the 3D page is opened.
+const View3D = lazy(() => import('./scene3d/View3D').then((m) => ({ default: m.View3D })));
 
 type Theme = 'system' | 'dark' | 'light';
 
@@ -68,6 +70,7 @@ const SECTIONS = [
   ['documents', 'Documents'],
   ['runs', 'Runs'],
   ['images', 'Images'],
+  ['view3d', '3D view'],
 ] as const;
 
 export function App() {
@@ -171,6 +174,9 @@ export function App() {
             )}
             {route.page === 'images' && !gone && (
               <Images key={route.slug} slug={route.slug} product={route.product} />
+            )}
+            {route.page === 'view3d' && !gone && (
+              <View3D key={route.slug} slug={route.slug} kind={route.kind} name={route.name} />
             )}
             {route.page === 'missing' && (
               <Empty title="There is nothing at this address">

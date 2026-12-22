@@ -116,25 +116,29 @@ positions; `test_oracle_case_with_stratified_pixels` runs cases with stratificat
 ### Noise estimate per pixel
 
 `settings.noise_wavelength_nm` gives each tile `tile.noise`: the transfer at those wavelengths
-from each of four groups of the pixel's samples (sample number modulo four, random parts of the
-nets). Nothing traced changes, so the image is the same bytes with or without it.
+from each of four groups of the pixel's samples. Nothing traced changes, so the image is the
+same bytes with or without it. With a power of two of samples a group is a quarter of the
+pixel-position net (the two leading bits of each sample's index in it), so itself a net over the
+pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
-None. It is an **upper estimate**: parts of a stratified set do not show what stratification
+None. It is an **upper estimate**: parts of a stratified set do not show all that stratification
 across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
 
-How much it overstates, against 100 independent renders (car park demo scene, grey spectra,
-clear sky, 128 x 128 pixels of 0.12 m, 64 samples; median estimate over median true error):
+How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
+clear sky, 128 x 128 pixels of 0.12 m, 64 samples; median estimate over median true error,
+good to about 10 %):
 
 | pixels | 560 nm | 840 nm |
 |---|---|---|
-| sunlit (true error 0.3 to 0.4 %) | 2.1 | 1.5 |
-| part in shadow | 3.7 | 4.2 |
-| full shadow (true error 0.9 and 3.4 %) | 1.5 | 1.4 |
+| sunlit (true error 0.3 to 0.4 %) | 2.2 | 1.5 |
+| part in shadow | 1.6 | 1.5 |
+| full shadow (true error 0.9 and 3.3 %) | 1.5 | 1.4 |
 
-So it is good to about 1.5 times where the noise matters most, the shadows, and much too high in
-pixels cut by a shadow edge, where stratification gains most. Other sample counts were not
-calibrated.
+So it is good to about 1.5 times, except in sunlit pixels at short wavelengths, where the noise
+is smallest and comes from the sky and bounce directions, whose nets the groups do not follow.
+Other sample counts were not calibrated; those that are not powers of two keep the older
+grouping, which read about 4 times too high in pixels cut by a shadow edge.
 
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
@@ -149,4 +153,6 @@ ray casting, and (external) Mitsuba's `path` integrator and a second intersector
 ## Limits
 
 Frame cameras only (no pushbroom motion); triangle meshes are flattened for Embree (at most
-20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy.
+20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy. The
+cut-out texture of a mesh is a PNG or JPEG of at most 4096 pixels on a side, four such textures'
+worth per file; the size is read from the header before anything is decoded.

@@ -40,6 +40,7 @@ _CONFLICT = (
     "store_changed",
     "document_edited",
     "hand_edit_not_discardable",
+    "run_output",
 )
 _INVALID = (
     "render_error",
@@ -61,8 +62,10 @@ _INVALID = (
     "invalid_argument",
     "invalid_cursor",
     "mesh_format",
+    "run_request",
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
+    "view_too_large",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a

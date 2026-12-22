@@ -31,6 +31,7 @@ from orss.services.drafts import DraftStore
 from orss.services.jobs import JobRunner
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
+from orss.services.run.job import register_run_operation
 
 __all__ = [
     "MAX_REQUEST_BYTES",
@@ -54,8 +55,12 @@ _LOG = logging.getLogger(__name__)
 
 def available_tools(context: Context) -> tuple[ToolSpec, ...]:
     """The tools a client is offered: job tools only when a job can exist."""
-    operations = bool(context.runner.operations())
-    return tuple(t for t in TOOLS if operations or not t.needs_operations)
+    names = {o.name for o in context.runner.operations()}
+    return tuple(
+        t
+        for t in TOOLS
+        if (names or not t.needs_operations) and (t.operation is None or t.operation in names)
+    )
 
 
 def author_name(client_name: str | None) -> str:
@@ -164,6 +169,7 @@ def build_server(workspace: Workspace, runner: JobRunner | None = None) -> Serve
 
 def run_stdio(workspace: Workspace) -> None:
     """Serve one client over standard input and output until it closes. Logs go to stderr."""
+    register_run_operation()
     server = build_server(workspace)
 
     async def serve() -> None:
@@ -265,6 +271,7 @@ def run_http(
     """Serve streamable HTTP until interrupted."""
     import uvicorn
 
+    register_run_operation()
     app = http_app(workspace, host=host, port=port, allowed_hosts=allowed_hosts)
     uvicorn.run(app, host=host.strip("[]"), port=port, log_level="info")
 

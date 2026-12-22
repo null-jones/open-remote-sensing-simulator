@@ -83,7 +83,9 @@ _AEROSOL_TERMS = ((0.448, 0.270), (0.552, 2.83))
 _ENOUGH_SHARE = 0.9
 
 # Backends known to hold no gas absorption. For any other the provenance says it is not stated.
-_GAS_FREE_BACKENDS = frozenset({"analytic-single-scattering", "no-atmosphere"})
+_GAS_FREE_BACKENDS = frozenset(
+    {"analytic-single-scattering", "discrete-ordinates", "no-atmosphere"}
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -142,11 +144,12 @@ class AssemblyProvenance:
 def _provenance(
     tables: AtmosphereTables, environment: str, warnings: tuple[Issue, ...]
 ) -> AssemblyProvenance:
-    gas = (
-        "none: no gas absorption"
-        if tables.backend_name in _GAS_FREE_BACKENDS
-        else "not stated by the tables"
-    )
+    if tables.line_products is not None:
+        gas = tables.line_products.gas_absorption
+    elif tables.backend_name in _GAS_FREE_BACKENDS:
+        gas = "none: no gas absorption"
+    else:
+        gas = "not stated by the tables"
     toa = tables.solar_irradiance_toa_w_m2_nm
     lit = toa > 0.0
     down = tables.direct_irradiance_normal_w_m2_nm[lit] / toa[lit]
@@ -641,12 +644,34 @@ class EnvironmentAccumulator:
 
 
 def _adjacency_products(tables: AtmosphereTables) -> tuple[FloatArray, FloatArray]:
-    """``(t_d E_dir (n,), t_d E_sky_j (basis, n))`` from band values. A backend that resolves
-    gas lines will have to supply these (ADR-0001, note of 2026-12-21)."""
+    """``(t_d E_dir (n,), t_d E_sky_j (basis, n))``: the backend's own where the tables carry
+    them (gas lines, ADR-0001, note of 2026-12-21), else products of the tabulated values."""
+    lines = tables.line_products
+    if lines is not None:
+        return lines.adjacent_direct_w_m2_nm, lines.adjacent_sky_w_m2_sr_nm
     t_d = tables.transmittance_up_diffuse
     return (
         t_d * tables.direct_irradiance_normal_w_m2_nm,
         t_d * tables.sky_radiance_coeff_w_m2_sr_nm,
+    )
+
+
+def _coupling(tables: AtmosphereTables, environment: Environment) -> tuple[FloatArray, FloatArray]:
+    """``(T_dir dL_sky, t_d dL_sky)``, the coupled sky increment as the sensor sees it.
+
+    With line products these are the means of the products, from the series in
+    ``r - r0`` (``r`` the environment's isotropic transfer), not products of band values.
+    """
+    lines = tables.line_products
+    if lines is None:
+        increment = environment.sky_increment_w_m2_sr_nm
+        return tables.transmittance_up * increment, tables.transmittance_up_diffuse * increment
+    mean = np.vstack([environment.k_dir, *environment.k_sky])
+    step = environment.k_sky[0] - lines.reference_reflectance
+    powers = step ** np.arange(len(lines.coupling_direct))[:, np.newaxis]
+    return (
+        np.einsum("mkn,mn,kn->n", lines.coupling_direct, powers, mean),
+        np.einsum("mkn,mn,kn->n", lines.coupling_diffuse, powers, mean),
     )
 
 
@@ -676,7 +701,7 @@ def assemble_block(
 
     Validity: one environment for the whole image rather than the point-spread function; the
     ``t_d`` and coupling terms are products of band values, exact only without gas line
-    structure. Reference: ADR-0001, Amendment 1.
+    structure, unless the tables carry line products. Reference: ADR-0001, Amendment 1.
     """
     if tables.content_hash() != environment.tables_sha256:
         raise AssemblyMismatchError("the environment was formed with other tables")
@@ -687,17 +712,15 @@ def assemble_block(
     ):
         raise AssemblyMismatchError("the block is outside the environment's image")
     k_dir, *k_sky = _to_tables_grid(block, tables)
-    increment = environment.sky_increment_w_m2_sr_nm
+    seen_direct, seen_diffuse = _coupling(tables, environment)
     adjacent_direct, adjacent_sky = _adjacency_products(tables)
-    around = adjacent_direct * environment.k_dir + (
-        tables.transmittance_up_diffuse * increment * environment.k_sky[0]
-    )
+    around = adjacent_direct * environment.k_dir + seen_diffuse * environment.k_sky[0]
     for product, mean in zip(adjacent_sky, environment.k_sky, strict=True):
         around = around + product * mean
     radiance: FloatArray = k_dir * tables.two_way_direct_w_m2_nm
     for k, two_way in zip(k_sky, tables.two_way_sky_w_m2_sr_nm, strict=True):
         radiance += k * two_way
-    radiance += k_sky[0] * (tables.transmittance_up * increment)
+    radiance += k_sky[0] * seen_direct
     radiance += tables.path_radiance_w_m2_sr_nm + around
     return RadianceBlock(
         wavelength_nm=tables.grid.wavelength_nm,

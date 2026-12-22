@@ -136,6 +136,8 @@ __all__ = [
     "ResponseUndersampledError",
     "RevisionConflictError",
     "RevisionNotFoundError",
+    "RunOutputError",
+    "RunRequestError",
     "SamplingError",
     "SchemaExportError",
     "SkyBasisRegistryError",
@@ -175,6 +177,7 @@ __all__ = [
     "UnsupportedProjectVersionError",
     "UnsupportedSkyBasisError",
     "UnusableAxisError",
+    "ViewTooLargeError",
     "WorkingDirectoryTargetError",
     "YearOutOfRangeError",
 ]
@@ -233,6 +236,12 @@ class MeshFormatError(OrssError, ValueError):
     """A mesh file cannot be read for its material names or its extent."""
 
     code = "mesh_format"
+
+
+class ViewTooLargeError(OrssError, ValueError):
+    """A scene is too large to draw in the 3D view; the message says what to change."""
+
+    code = "view_too_large"
 
 
 class SpectralError(OrssError, ValueError):
@@ -1463,6 +1472,19 @@ class RenderError(OrssError, ValueError):
     @property
     def details(self) -> dict[str, object]:
         return {} if self.pointer is None else {"pointer": self.pointer}
+
+
+class RunOutputError(OrssError):
+    """A run's output cannot be written where asked: it exists, or there is not enough room."""
+
+    code = "run_output"
+
+
+class RunRequestError(OrssError):
+    """A simulation was asked for in a way that cannot work (for example neither a run name
+    nor a run file)."""
+
+    code = "run_request"
 
 
 class SurfaceError(OrssError, ValueError):

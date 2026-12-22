@@ -116,7 +116,7 @@ At AOD 0.3 the satellite dark-target case reaches 7%. **Gas bands are worse and 
 - **GeoTIFF** (as built in WP-2.9b-2): tifffile reads the tags; deflate uses `zlib` and LZW uses Pillow's libtiff on the bytes alone, with byte order and predictors undone in NumPy. Wrapping typed tiles for Pillow, as first proposed, gives wrong values for big-endian compressed data and cannot read float64. Wheel contents: [geodesy note](../physics/geodesy.md#libraries-for-elevation-files). Rejected: rasterio (licence); decoding whole files (a 10,812-square float tile is 470 MB).
 - **Coordinates:** only geographic WGS 84/NAD83/ETRS89 and UTM input; other systems are refused with the advice to reproject. Rejected: pyproj until a user needs another system.
 - **OSM XML:** refuse any DTD (entity expansion) and cap file size and element count; the PBF reader caps blob sizes as the format specifies.
-- **Existing matter, outside this package:** the installed macOS SciPy wheel bundles `libquadmath`, which is LGPL. SciPy is already a dependency, so the licence rule as written is not met today.
+- **Existing matter, outside this package:** the installed macOS SciPy wheel bundles `libquadmath`, which is LGPL. SciPy is already a dependency; the owner approved it as the one exception to the licence rule on 2026-12-21.
 
 ## 7. What OpenStreetMap scenes need (WP-2.10)
 

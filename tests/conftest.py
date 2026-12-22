@@ -1,11 +1,17 @@
 """Shared fixtures. Paths are derived from this file, never from the working directory."""
 
 import os
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+# Runs keep atmosphere tables in the user's cache folder by default; tests must neither write
+# there nor read what an earlier run left. Tests of the cache name a temporary directory.
+os.environ["ORSS_TABLE_CACHE"] = "off"
 
 
 @pytest.fixture(scope="session")
@@ -31,3 +37,22 @@ def clean_subprocess_env() -> dict[str, str]:
     env["PYTHONIOENCODING"] = "utf-8"
     env["NO_COLOR"] = "1"
     return env
+
+
+@pytest.fixture(autouse=True)
+def _restore_default_registry() -> Iterator[None]:
+    """``orss serve`` and ``orss mcp`` register operations for the whole process; a test that
+    runs them must not change what later tests see."""
+    module = sys.modules.get("orss.services.jobs.registry")
+    saved = dict(module.DEFAULT_REGISTRY._operations) if module else {}
+    yield
+    module = sys.modules.get("orss.services.jobs.registry")
+    if module:
+        module.DEFAULT_REGISTRY._operations.clear()
+        module.DEFAULT_REGISTRY._operations.update(saved)
+
+
+@pytest.fixture(autouse=True)
+def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests neither read nor fill the user's cache of material packs."""
+    monkeypatch.setenv("ORSS_PACK_CACHE", "off")

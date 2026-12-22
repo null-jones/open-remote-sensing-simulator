@@ -29,8 +29,11 @@ class Comparison:
         max_abs_z: largest ``|z|``, where ``z = (|error| - tolerance)+ / standard error``.
         rms_z: root mean square of ``error / standard error`` ignoring the tolerance. Near 1
             for an unbiased result with an honest standard error.
-        detectable: the largest error that could have gone unnoticed,
-            ``tolerance + z_limit * standard error`` at the noisiest value.
+        detectable: the offset from the expected value above which a value fails,
+            ``tolerance + threshold * standard error`` at the noisiest value, where the
+            threshold is what the pass rule counts: ``z_limit``, or with ``renders`` the
+            Student's t value of the same tail probability (about 8 for 16 renders and
+            ``z_limit`` 5).
         failures: number of values beyond the limit.
         worst: index of the value with the largest ``|z|``.
         reason: why it failed, empty if it passed.
@@ -113,7 +116,7 @@ def compare(
     plain = np.abs(difference[noisy]) / error[noisy]
     worst = int(np.argmax(z))
     failures = int(np.sum(z >= z_limit))
-    detectable = allowed + z_limit * float(error.max())
+    detectable = allowed + _threshold(z_limit, renders) * float(error.max())
     reason = ""
     if failures:
         reason = f"{failures} of {z.size} values beyond |z| = {z_limit:g}"
@@ -135,6 +138,13 @@ def compare(
         worst=tuple(int(i) for i in np.unravel_index(index.flat[worst], shape)),
         reason=reason,
     )
+
+
+def _threshold(z_limit: float, renders: int | None) -> float:
+    """The ratio of error to standard error at which the normal score reaches ``z_limit``."""
+    if renders is None:
+        return z_limit
+    return float(stats.t.isf(stats.norm.sf(z_limit), renders - 1))
 
 
 def _score(excess: FloatArray, error: FloatArray, renders: int | None) -> FloatArray:

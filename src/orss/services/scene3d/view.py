@@ -1,0 +1,1036 @@
+"""Turn a scene into one GLB for looking at, with a description of what is in it.
+
+The view draws the *same* scene the simulator renders: documents are loaded, scatter expanded
+and surfaces compiled by the same functions, object transforms are those of
+:func:`orss.services.geometry.instances.instances_of`, the camera that of the geometry checks,
+and layered surfaces are baked from the very weights the renderer samples. What differs is only
+the lighting and the colour: see :mod:`orss.services.scene3d.colour`.
+
+Positions in the GLB are relative to a local origin (whole metres, at the middle of the
+objects), because it holds 32-bit floats: 1 mm at 10 km from the scene origin would be lost.
+"""
+
+import hashlib
+import io
+import math
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+
+import numpy as np
+from numpy.typing import NDArray
+from PIL import Image
+
+from orss.errors import OrssError, ViewTooLargeError
+from orss.render.scene import sphere_level
+from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface, compile_scene
+from orss.scene.scatter import Bounds
+from orss.scene.spec.models import (
+    Box,
+    ClassSpectrum,
+    ConstantSpectrum,
+    Cylinder,
+    LibrarySpectrum,
+    Mesh,
+    Plane,
+    PolygonRegion,
+    RectangleRegion,
+    SceneObject,
+    SceneSpec,
+    Sphere,
+    TabulatedSpectrum,
+)
+from orss.scene.spec.surface_checks import estimate_seconds_per_million, rectangle_corners
+from orss.scene.spec.surfaces import LayeredMaterial
+from orss.services._common import escape_text
+from orss.services.geometry.camera import Camera
+from orss.services.geometry.checks import check_geometry
+from orss.services.geometry.instances import Instances, instances_of
+from orss.services.geometry.models import GeometryReport
+from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
+from orss.services.scene3d.gltf import GlbBuilder, Primitive
+from orss.services.scene3d.meshes import CutOut, MeshLoader, SimpleMesh, ViewMesh, primitive
+from orss.services.scene3d.models import (
+    SceneViewInfo,
+    ViewCamera,
+    ViewGround,
+    ViewObject,
+    ViewSun,
+    ViewTexture,
+)
+
+__all__ = [
+    "DEFAULT_TEXTURE_PX",
+    "MAX_GLB_BYTES",
+    "MAX_TEXTURE_PX",
+    "MAX_TRIANGLES",
+    "SceneView",
+    "SpectrumLookup",
+    "view_of",
+]
+
+FloatArray = NDArray[np.float64]
+
+MAX_TRIANGLES = 4_000_000
+"""Most triangles drawn, every copy counted."""
+MAX_GLB_BYTES = 96 * 1024 * 1024
+MAX_TEXTURE_PX = 2048
+"""Longest side of the ground texture."""
+DEFAULT_TEXTURE_PX = 1024
+MAX_TEXTURED_OBJECTS = 64
+"""Objects with their own baked texture; more are drawn in their mean colour."""
+MAX_BAKE_POINTS = 4_000_000
+"""Most surface points evaluated for all textures of a view."""
+BAKE_SECONDS = 15.0
+"""Time a view's textures may be expected to take (from the surfaces' cost estimates)."""
+_OBJECT_TEXTURE_PX = 256
+_FINEST_TEXEL_M = 0.005
+_MEAN_SAMPLES = 16
+_MIN_GROUND_M = 20.0
+_CHUNK = 250_000
+#: linear colours of the "no colour" pattern: magenta and near black
+_NO_COLOUR = (np.array([0.8, 0.0, 0.8]), np.array([0.02, 0.02, 0.02]))
+
+SpectrumLookup = Callable[[CompiledMaterial, int], "tuple[object, object] | str"]
+"""``(material, instance_id)`` to ``(wavelength_nm, values)`` or why there is none. Where the
+renderer's spectrum draws plug in, for ``library`` and ``class`` materials."""
+
+
+@dataclass(frozen=True)
+class SceneView:
+    """The description and the GLB of one view."""
+
+    info: SceneViewInfo
+    glb: bytes
+
+
+@dataclass(frozen=True)
+class _Colour:
+    rgb: tuple[float, float, float] | None
+    reason: str | None = None
+    #: the grey stands for a measured spectrum that cannot be read; not the material's colour
+    stand_in: bool = False
+
+
+def _hex(rgb: tuple[float, float, float] | None) -> str | None:
+    if rgb is None:
+        return None
+    r, g, b = np.round(linear_to_srgb(np.array(rgb)) * 255).astype(int)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def _measured_name(material: CompiledMaterial) -> str:
+    """The class of a measured material, or for spectral-library ids its material id."""
+    source = material.spectrum
+    return source.class_id if isinstance(source, ClassSpectrum) else material.material_id
+
+
+def _placeholder(material: CompiledMaterial) -> _Colour:
+    """A mid grey (linear 0.15 to 0.35, by the material's name, so that the parts of a layered
+    surface can be told apart) for a measured spectrum with no pack to read it from."""
+    source = material.spectrum
+    name = _measured_name(material)
+    value = 0.15 + 0.2 * hashlib.sha256(name.encode()).digest()[0] / 255
+    what = f"class {name!r}" if isinstance(source, ClassSpectrum) else "spectral-library ids"
+    reason = f"placeholder grey, not its colour: {what} needs a material pack"
+    return _Colour((value, value, value), reason, stand_in=True)
+
+
+class _Colours:
+    def __init__(self, scene: SceneSpec, lookup: SpectrumLookup | None) -> None:
+        self.scene, self.lookup = scene, lookup
+        #: names of the measured materials met, and of those shown in a placeholder grey
+        self.measured: set[str] = set()
+        self.stand_ins: set[str] = set()
+        self._found: dict[tuple[str, float, int], _Colour] = {}
+
+    def of(self, material: CompiledMaterial, instance_id: int) -> _Colour:
+        source = material.spectrum
+        per_copy = not isinstance(source, ConstantSpectrum | TabulatedSpectrum)
+        key = (material.material_id, material.factor, instance_id if per_copy else -1)
+        if key not in self._found:
+            self._found[key] = self._make(material, instance_id)
+        return self._found[key]
+
+    def _make(self, material: CompiledMaterial, instance_id: int) -> _Colour:
+        source, factor = material.spectrum, material.factor
+        if isinstance(source, ConstantSpectrum):
+            value = min(source.value * factor, 1.0)
+            return _Colour((value, value, value))
+        if isinstance(source, ClassSpectrum | LibrarySpectrum):
+            self.measured.add(_measured_name(material))
+        table: tuple[object, object] | str
+        if isinstance(source, TabulatedSpectrum):
+            table = (source.wavelength_nm, source.values)
+        elif self.lookup is not None:
+            table = self.lookup(material, instance_id)
+        else:
+            self.stand_ins.add(_measured_name(material))
+            return _placeholder(material)
+        if isinstance(table, str):
+            return _Colour(None, table)
+        wavelength, values = np.asarray(table[0], float), np.asarray(table[1], float) * factor
+        rgb = reflectance_to_linear_rgb(wavelength, np.minimum(values, 1.0))
+        if rgb is None:
+            return _Colour(None, "its spectrum does not cover the visible (400 to 700 nm)")
+        return _Colour((float(rgb[0]), float(rgb[1]), float(rgb[2])))
+
+
+def _checker(columns: int, rows: int, squares: int) -> FloatArray:
+    """The "no colour" pattern, ``(rows, columns, 3)`` linear."""
+    y, x = np.mgrid[0:rows, 0:columns]
+    dark = ((x // squares + y // squares) % 2).astype(bool)
+    return np.where(dark[..., None], _NO_COLOUR[1], _NO_COLOUR[0])
+
+
+def _png(image: NDArray[np.uint8]) -> bytes:
+    out = io.BytesIO()
+    Image.fromarray(image).save(out, "PNG", compress_level=4)
+    return out.getvalue()
+
+
+def _srgb8(linear: FloatArray) -> NDArray[np.uint8]:
+    return np.asarray(np.round(linear_to_srgb(linear) * 255), dtype=np.uint8)
+
+
+def _bake(
+    surface: CompiledSurface,
+    colours: list[_Colour],
+    rect: tuple[float, float, float, float],
+    width: int,
+    height: int,
+    samples: int,
+) -> FloatArray:
+    """Mean linear colour ``(height, width, 3)`` of each texel, row 0 at the north edge: the
+    abundance-weighted mean at ``samples x samples`` points a texel. Materials without a colour
+    show the pattern in proportion to their share."""
+    west, south, east, north = rect
+    xs = west + (np.arange(width * samples) + 0.5) * (east - west) / (width * samples)
+    ys = north - (np.arange(height * samples) + 0.5) * (north - south) / (height * samples)
+    squares = max(width // 24, 1)
+    pattern = _checker(width, height, squares).reshape(-1, 3)
+    known = np.array([c.rgb or (0.0, 0.0, 0.0) for c in colours])
+    unknown = np.array([0.0 if c.rgb else 1.0 for c in colours])
+    total = np.zeros((height * width, 3))
+    share = np.zeros(height * width)
+    rows_per = max(1, _CHUNK // (width * samples * samples))
+    for start in range(0, height, rows_per):
+        stop = min(start + rows_per, height)
+        y, x = np.meshgrid(ys[start * samples : stop * samples], xs, indexing="ij")
+        weights = surface.weights(np.column_stack([x.ravel(), y.ravel()]))
+        shape = (stop - start, samples, width, samples)
+        rgb = (known.T @ weights).reshape(3, *shape).mean(axis=(2, 4))
+        miss = (unknown @ weights).reshape(shape).mean(axis=(1, 3))
+        total[start * width : stop * width] = rgb.reshape(3, -1).T
+        share[start * width : stop * width] = miss.ravel()
+    total += pattern * share[:, None]
+    return total.reshape(height, width, 3)
+
+
+def _mixed(rgb: tuple[float, float, float], colours: list[_Colour]) -> _Colour:
+    """A colour mixed from several; a placeholder if any part of it is."""
+    held = next((c.reason for c in colours if c.stand_in), None)
+    return _Colour(rgb, held, stand_in=held is not None)
+
+
+def _mean_colour(
+    surface: CompiledSurface, colours: list[_Colour], rect: tuple[float, float, float, float]
+) -> _Colour:
+    reason = next((c.reason for c in colours if c.rgb is None), None)
+    if reason:
+        return _Colour(None, reason)
+    pixels = _bake(surface, colours, rect, 1, 1, _MEAN_SAMPLES * 4)
+    r, g, b = (float(v) for v in pixels[0, 0])
+    return _mixed((r, g, b), colours)
+
+
+class _Budget:
+    """Texture points left: a cap on count, and on the time the surfaces are expected to take."""
+
+    def __init__(self) -> None:
+        self.points = float(MAX_BAKE_POINTS)
+        self.seconds = BAKE_SECONDS
+
+    def size(
+        self, cost_s_per_million: float, width_m: float, height_m: float, side: int, share: float
+    ) -> tuple[int, int, int]:
+        """``(columns, rows, samples per side)`` of a texture of a ``width_m x height_m``
+        rectangle, its longest side at most ``side``, using at most ``share`` of what is left."""
+        cost = max(cost_s_per_million, 0.2)
+        allowed = min(self.points, self.seconds / cost * 1e6) * share
+        long_m = max(width_m, height_m)
+        texel = max(long_m / side, _FINEST_TEXEL_M)
+        columns, rows = math.ceil(width_m / texel), math.ceil(height_m / texel)
+        if columns * rows > allowed:
+            shrink = math.sqrt(allowed / (columns * rows))
+            columns, rows = int(columns * shrink), int(rows * shrink)
+        columns, rows = max(columns, 4), max(rows, 4)
+        samples = 2 if columns * rows * 4 <= allowed else 1
+        used = columns * rows * samples * samples
+        self.points = max(self.points - used, 0.0)
+        self.seconds = max(self.seconds - used * cost / 1e6, 0.0)
+        return columns, rows, samples
+
+
+def _planar(positions: FloatArray, rect: tuple[float, float, float, float]) -> FloatArray:
+    west, south, east, north = rect
+    u = (positions[:, 0] - west) / (east - west)
+    v = (positions[:, 1] - south) / (north - south)
+    return np.column_stack([u, v])
+
+
+def _area_bounds(surface: LayeredMaterial) -> tuple[float, float, float, float] | None:
+    area = surface.area
+    if isinstance(area, RectangleRegion):
+        points = rectangle_corners(area.center_m, area.size_m, area.rotation_deg)
+    elif isinstance(area, PolygonRegion):
+        points = list(area.vertices_m)
+    else:
+        return None
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _union(
+    a: tuple[float, float, float, float] | None, b: tuple[float, float, float, float] | None
+) -> tuple[float, float, float, float] | None:
+    if a is None or b is None:
+        return a or b
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
+
+
+def _padded(
+    rect: tuple[float, float, float, float], fraction: float, at_least_m: float
+) -> tuple[float, float, float, float]:
+    west, south, east, north = rect
+    pad_x = max((east - west) * fraction, (at_least_m - (east - west)) / 2, 0.0)
+    pad_y = max((north - south) * fraction, (at_least_m - (north - south)) / 2, 0.0)
+    return west - pad_x, south - pad_y, east + pad_x, north + pad_y
+
+
+def _shape(obj: SceneObject) -> tuple[str, tuple[float, float, float]]:
+    """The primitive drawn for an object and its size before the object's scale."""
+    g = obj.geometry
+    if isinstance(g, Box):
+        return "box", g.size_m
+    if isinstance(g, Plane):
+        return "plane", (g.size_m[0], g.size_m[1], 1.0)
+    if isinstance(g, Sphere):
+        return "sphere", (g.radius_m, g.radius_m, g.radius_m)
+    if isinstance(g, Cylinder):
+        return "cylinder", (g.radius_m, g.radius_m, g.height_m)
+    return "mesh", (1.0, 1.0, 1.0)
+
+
+def _own_size(half: FloatArray) -> tuple[float, float, float]:
+    return (float(2 * half[0]), float(2 * half[1]), float(2 * half[2]))
+
+
+@dataclass
+class _Placed:
+    """An object ready to be drawn."""
+
+    name: str
+    index: int
+    obj: SceneObject
+    translation: FloatArray
+    rotation: FloatArray
+    scale: FloatArray
+    extras: dict[str, object] = field(default_factory=dict)
+
+
+def _scatter_of(name: str, scatter_ids: tuple[str, ...]) -> str | None:
+    prefix, _, number = name.rpartition("-")
+    return prefix if number.isdigit() and prefix in scatter_ids else None
+
+
+def _material_name(obj: SceneObject) -> str:
+    parts = [f"{slot}: {m}" for slot, m in sorted((obj.slots or {}).items())]
+    if obj.material is not None:
+        parts.append(obj.material)
+    return ", ".join(parts)
+
+
+class _Writer:
+    """Puts the objects into a GLB, sharing one mesh between copies that look the same."""
+
+    def __init__(
+        self,
+        scene: SceneSpec,
+        compiled: CompiledScene,
+        colours: _Colours,
+        origin: FloatArray,
+        budget: _Budget,
+    ) -> None:
+        self.scene, self.compiled, self.colours = scene, compiled, colours
+        self.origin, self.budget = origin, budget
+        self.glb = GlbBuilder()
+        self.textures: list[ViewTexture] = []
+        self.textured = 0
+        self.triangles = 0
+        self._materials: dict[object, int] = {}
+        self.patterned: set[int] = set()
+        """Materials with a texture, which need texture coordinates."""
+        self._pattern: int | None = None
+        self.groups: dict[tuple[object, ...], list[_Placed]] = {}
+        self.mesh_of: dict[tuple[object, ...], int] = {}
+
+    def material(
+        self,
+        colour: _Colour,
+        *,
+        double_sided: bool = False,
+        mask: CutOut | None = None,
+        alpha: float = 1.0,
+    ) -> int:
+        key = (colour.rgb, colour.reason, double_sided, id(mask) if mask else None, alpha)
+        if key not in self._materials:
+            rgb = colour.rgb
+            texture = None
+            mode, cutoff = "OPAQUE", None
+            if mask is not None:
+                rows, columns = mask.alpha.shape
+                base = _checker(columns, rows, 4) if rgb is None else None
+                image = np.empty((*mask.alpha.shape, 4), dtype=np.uint8)
+                image[..., :3] = 255 if base is None else _srgb8(base)
+                image[..., 3] = mask.alpha
+                texture = self.glb.texture(_png(image), repeat=True)
+                mode, cutoff = "MASK", mask.cutoff
+            elif rgb is None:
+                if self._pattern is None:
+                    png = _png(_srgb8(_checker(32, 32, 4)))
+                    self._pattern = self.glb.texture(png, repeat=True)
+                texture = self._pattern
+            if alpha < 1:
+                mode = "BLEND"
+            extras = {"no_colour": colour.reason} if colour.reason else None
+            self._materials[key] = self.glb.material(
+                _hex(rgb) or "no colour",
+                (*(rgb or (1.0, 1.0, 1.0)), alpha),
+                texture=texture,
+                double_sided=double_sided,
+                alpha_mode=mode,
+                cutoff=cutoff,
+                extras=extras,
+            )
+            if texture is not None:
+                self.patterned.add(self._materials[key])
+        return self._materials[key]
+
+    def surface_colours(self, surface: CompiledSurface, instance_id: int) -> list[_Colour]:
+        return [self.colours.of(self.compiled.materials[i], instance_id) for i in surface.indices]
+
+    def is_layered(self, material: str | None) -> bool:
+        return material is not None and isinstance(
+            self.scene.materials.get(material), LayeredMaterial
+        )
+
+    def solid_colour(self, surface: CompiledSurface, instance_id: int) -> _Colour:
+        """The colour of a surface that is the same everywhere (one material, perhaps dirty)."""
+        colours = self.surface_colours(surface, instance_id)
+        weights = surface.weights(np.zeros((1, 2)))[:, 0]
+        missing = next(
+            (c.reason for c, w in zip(colours, weights, strict=True) if w > 0 and not c.rgb), None
+        )
+        if missing:
+            return _Colour(None, missing)
+        rgb = sum((w * np.array(c.rgb) for c, w in zip(colours, weights, strict=True) if c.rgb),
+                  np.zeros(3))  # fmt: skip
+        return _mixed((float(rgb[0]), float(rgb[1]), float(rgb[2])), colours)
+
+    def textured_material(
+        self, placed: _Placed, surface: CompiledSurface, material: str,
+        positions: FloatArray,
+    ) -> tuple[int | None, tuple[float, float, float, float], _Colour]:  # fmt: skip
+        """The texture of a layered surface on one object, or ``None`` and its mean colour."""
+        west, south = positions[:, 0].min(), positions[:, 1].min()
+        east, north = positions[:, 0].max(), positions[:, 1].max()
+        rect = (float(west), float(south), float(max(east, west + _FINEST_TEXEL_M)),
+                float(max(north, south + _FINEST_TEXEL_M)))  # fmt: skip
+        colours = self.surface_colours(surface, placed.obj.instance_id)
+        if self.textured >= MAX_TEXTURED_OBJECTS:
+            return None, rect, _mean_colour(surface, colours, rect)
+        self.textured += 1
+        layered = self.scene.materials[material]
+        assert isinstance(layered, LayeredMaterial)  # noqa: S101 - checked by is_layered
+        columns, rows, samples = self.budget.size(
+            estimate_seconds_per_million(layered),
+            rect[2] - rect[0],
+            rect[3] - rect[1],
+            _OBJECT_TEXTURE_PX,
+            0.25,
+        )
+        pixels = _bake(surface, colours, rect, columns, rows, samples)
+        texture = self.glb.texture(_png(_srgb8(pixels)))
+        self.textures.append(
+            ViewTexture(
+                target=placed.name,
+                width=columns,
+                height=rows,
+                texel_cm=100 * max((rect[2] - rect[0]) / columns, (rect[3] - rect[1]) / rows),
+            )
+        )
+        index = self.glb.material(f"surface:{placed.name}", texture=texture, double_sided=True)
+        self.patterned.add(index)
+        unknown = next((c.reason for c in colours if c.rgb is None), None)
+        return index, rect, _Colour(None, unknown)
+
+
+def _world(mesh: ViewMesh, placed: _Placed) -> FloatArray:
+    return np.asarray(
+        (mesh.vertices * placed.scale) @ placed.rotation.T + placed.translation, dtype=np.float64
+    )
+
+
+def _parts(mesh: ViewMesh) -> list[tuple[str | None, int, NDArray[np.int64]]]:
+    """The faces of a mesh by ``(slot, mask)``."""
+    count = len(mesh.faces)
+    slot = mesh.face_slot if mesh.face_slot is not None else np.zeros(count, np.int64)
+    mask = mesh.face_mask if mesh.face_mask is not None else np.full(count, -1)
+    out = []
+    for s, m in sorted(set(zip(slot.tolist(), mask.tolist(), strict=True))):
+        out.append((mesh.slots[s], int(m), np.flatnonzero((slot == s) & (mask == m))))
+    return out
+
+
+def _primitive_of(
+    mesh: ViewMesh,
+    faces: NDArray[np.int64],
+    material: int,
+    uvs: FloatArray | None,
+    *,
+    textured: bool,
+) -> Primitive:
+    """The chosen faces with their own vertices; ``uvs`` are per vertex of the whole mesh and
+    ``textured`` says whether the material needs any."""
+    chosen = mesh.faces[faces]
+    smooth = getattr(mesh, "normals", None)
+    corner_uvs = mesh.uvs if textured and uvs is None else None
+    if corner_uvs is not None or smooth is not None:  # per corner: join the equal ones
+        columns = [mesh.vertices[chosen].reshape(-1, 3)]
+        if smooth is not None:
+            columns.append(smooth[faces].reshape(-1, 3))
+        if corner_uvs is not None:
+            columns.append(corner_uvs[faces].reshape(-1, 2))
+        elif uvs is not None:
+            columns.append(uvs[chosen].reshape(-1, 2))
+        # joined at the GLB's precision
+        singles = np.concatenate(columns, axis=1).astype(np.float32)
+        found, joined = np.unique(singles, axis=0, return_inverse=True)
+        corners = found.astype(np.float64)
+        rest = corners[:, 3:]
+        return Primitive(
+            corners[:, :3],
+            joined.reshape(-1, 3),
+            material,
+            rest[:, -2:] if corner_uvs is not None or uvs is not None else None,
+            None if smooth is None else rest[:, :3],
+        )
+    used, indices = np.unique(chosen, return_inverse=True)
+    return Primitive(
+        mesh.vertices[used],
+        indices.reshape(-1, 3),
+        material,
+        None if uvs is None else uvs[used],
+    )
+
+
+@dataclass(frozen=True)
+class _Kind:
+    mesh: ViewMesh
+    placeholder: bool = False
+    thin: bool = False
+
+
+def _sphere_key(obj: SceneObject, copies: int, gsd_m: float | None) -> tuple[str, int]:
+    """The renderer's division of a sphere, coarser when there are very many."""
+    assert isinstance(obj.geometry, Sphere)  # noqa: S101
+    level = sphere_level(obj.geometry.radius_m * max(obj.transform.scale), gsd_m)
+    level = min(level, 4 if copies <= 200 else 2)
+    return f"sphere{level}", level
+
+
+def view_of(
+    scene: SceneSpec,
+    *,
+    name: str,
+    run: str | None,
+    revision: str,
+    mesh_bounds: Mapping[str, Bounds],
+    scatter_ids: tuple[str, ...] = (),
+    camera: Camera | None = None,
+    sun: ViewSun | None = None,
+    geometry: GeometryReport | None = None,
+    loader: MeshLoader | None = None,
+    spectra: SpectrumLookup | None = None,
+    pack_problem: str | None = None,
+    texture_px: int = DEFAULT_TEXTURE_PX,
+    notes: tuple[str, ...] = (),
+) -> SceneView:
+    """The view of an expanded scene (no ``scatter``).
+
+    ``loader`` reads mesh files; without one a mesh is drawn as its bounding box, marked as a
+    placeholder. ``spectra`` supplies ``library`` and ``class`` spectra; without it they are
+    shown in a placeholder grey (``pack_problem`` says why a configured pack was not read) and no
+    colour. ``texture_px`` is the longest side of the ground texture, at most
+    :data:`MAX_TEXTURE_PX`.
+
+    Raises:
+        ViewTooLargeError: more triangles or bytes than the view draws.
+    """
+    if scene.scatter:
+        raise ValueError("expand the scene's scatter first")
+    texture_px = min(max(texture_px, 64), MAX_TEXTURE_PX)
+    items = instances_of(scene, mesh_bounds)
+    index_of = {n: i for i, n in enumerate(items.names)}
+    said = list(notes)
+    report = geometry or check_geometry(scene, mesh_bounds=mesh_bounds, scatter_ids=scatter_ids)
+
+    # Mesh files and primitives, and the triangle count before anything large is made.
+    counts = Counter(_shape(o)[0] for o in scene.objects.values())
+    shared: dict[str, SimpleMesh] = {k: primitive(k) for k in ("box", "plane", "cylinder")}
+    gsd_m = None if camera is None else camera.nadir_gsd_m
+    loaded: dict[str, ViewMesh | str] = {}
+    unique = 0
+    kinds: dict[str, tuple[str, _Kind]] = {}
+    failed: dict[str, str] = {}
+    for object_id, obj in scene.objects.items():
+        shape = _shape(obj)[0]
+        if shape == "sphere":
+            key, level = _sphere_key(obj, counts["sphere"], gsd_m)
+            if key not in shared:
+                shared[key] = primitive("sphere", level)
+            kinds[object_id] = (key, _Kind(shared[key]))
+            continue
+        if shape != "mesh":
+            kinds[object_id] = (shape, _Kind(shared[shape], thin=shape == "plane"))
+            continue
+        assert isinstance(obj.geometry, Mesh)  # noqa: S101
+        path = obj.geometry.path
+        if path not in loaded:
+            if loader is None:
+                loaded[path] = "mesh files are not read here"
+            else:
+                try:
+                    mesh = loader(path)
+                except OrssError as error:
+                    loaded[path] = escape_text(f"the mesh cannot be drawn: {error}", 300)
+                else:
+                    loaded[path] = mesh
+                    unique += len(mesh.faces)
+                    if unique > MAX_TRIANGLES:  # stop reading; the count below refuses
+                        kinds[object_id] = (f"mesh:{path}", _Kind(mesh, thin=True))
+                        break
+        found = loaded[path]
+        if not isinstance(found, str):
+            kinds[object_id] = (f"mesh:{path}", _Kind(found, thin=True))
+        else:
+            remedy = (
+                f"Put a readable file at {path} beside the scene (in the project's "
+                "documents/scenes folder), or correct the path"
+            )
+            failed[object_id] = f"{found}. {remedy}."
+            if object_id in index_of:
+                kinds[object_id] = ("placeholder", _Kind(shared["box"], placeholder=True))
+    triangles = sum(len(k.mesh.faces) for _, k in kinds.values()) + 10
+    if triangles > MAX_TRIANGLES:
+        raise ViewTooLargeError(
+            f"the scene has {triangles} triangles to draw; the 3D view shows at most "
+            f"{MAX_TRIANGLES}. Use meshes with fewer triangles, or fewer copies (lower a "
+            "scatter's count or density)"
+        )
+
+    # Local origin: the middle of the objects, whole metres.
+    if len(items):
+        low, high = items.low.min(axis=0), items.high.max(axis=0)
+    else:
+        low, high = np.zeros(3), np.zeros(3)
+    origin = np.round((low + high) / 2)
+    origin[2] = 0.0
+
+    compiled = compile_scene(scene, mesh_bounds)
+    colours = _Colours(scene, spectra)
+    budget = _Budget()
+    writer = _Writer(scene, compiled, colours, origin, budget)
+
+    # The ground first: it gets the largest share of the texture budget.
+    ground_info = _ground(writer, scene, items, camera, texture_px)
+
+    infos: list[ViewObject] = []
+    problem_of: dict[str, list[str]] = {}
+    for p in report.problems:
+        for n in p.objects:
+            problem_of.setdefault(n, []).append(p.message)
+    for object_id, obj in scene.objects.items():
+        _, base_size = _shape(obj)
+        i = index_of.get(object_id)
+        kind_entry = kinds.get(object_id)
+        t = obj.transform
+        flagged = tuple(problem_of.get(object_id, ()))
+        if not flagged and object_id in report.flagged:
+            flagged = ("a geometry check names this object; see the run's checks",)
+        scatter = _scatter_of(object_id, scatter_ids)
+        common: dict[str, object] = {
+            "id": object_id,
+            "scatter": scatter,
+            "group": obj.group,
+            "instance_id": obj.instance_id,
+            "semantic_class": obj.semantic_class,
+            "material": _material_name(obj),
+            "shape": obj.geometry.type,
+            "heading_deg": t.rotation_deg[2],
+            "problems": flagged,
+        }
+        if i is None or kind_entry is None:
+            infos.append(
+                ViewObject.model_validate(
+                    {
+                        **common,
+                        "size_m": None,
+                        "height_m": None,
+                        "base_m": t.translation_m[2],
+                        "center_m": t.translation_m,
+                        "colour": None,
+                        "no_colour": None,
+                        "textured": False,
+                        "note": failed.get(object_id),
+                        "drawn": False,
+                        "placeholder": False,
+                    }
+                )
+            )
+            continue
+        key, kind = kind_entry
+        rotation = items.rotation[i]
+        if kind.placeholder:
+            translation = items.center[i] - origin
+            scale = 2 * items.half[i]
+        else:
+            translation = np.array(t.translation_m) - origin
+            scale = np.array(t.scale) * np.array(base_size)
+        placed = _Placed(object_id, i, obj, translation, rotation, scale)
+        colour, textured, triangle_count = _place(writer, key, kind, placed)
+        writer.triangles += triangle_count
+        infos.append(
+            ViewObject.model_validate(
+                {
+                    **common,
+                    "size_m": _own_size(items.half[i]),
+                    "height_m": float(2 * items.extent[i, 2]),
+                    "base_m": float(items.center[i, 2] - items.extent[i, 2]),
+                    "center_m": tuple(float(v) for v in items.center[i]),
+                    "colour": _hex(colour.rgb),
+                    "no_colour": colour.reason,
+                    "textured": textured,
+                    "note": failed.get(object_id),
+                    "drawn": True,
+                    "placeholder": kind.placeholder,
+                }
+            )
+        )
+    _write_groups(writer)
+
+    if writer.textured >= MAX_TEXTURED_OBJECTS:
+        said.append(
+            f"only the first {MAX_TEXTURED_OBJECTS} layered objects have their surface drawn; "
+            "the rest show its mean colour"
+        )
+    shown: list[ViewObject | ViewGround] = [*infos, ground_info]
+    if any(o.colour is None and o.no_colour for o in shown):
+        said.append("surfaces in a magenta and black pattern have no colour to show")
+    if run is None and spectra is not None and colours.measured:
+        said.append("measured spectra are drawn with seed 0; open a run to see its own draws")
+    boxed = [o.id for o in infos if o.placeholder]
+    missing = [o.id for o in infos if not o.drawn]
+    if boxed:
+        said.append(f"shown as an outlined box in place of the mesh: {_counted(boxed)}")
+    if missing:
+        said.append(f"not drawn, size unknown (a pin marks the place): {_counted(missing)}")
+
+    content_low = low if len(items) else np.array([-5.0, -5.0, 0.0])
+    content_high = high if len(items) else np.array([5.0, 5.0, 0.0])
+    camera_info = None
+    if camera is not None:
+        right, up, forward = camera.axes
+        camera_info = ViewCamera(
+            position_m=_vec3(camera.position_m),
+            right=_vec3(right),
+            up=_vec3(up),
+            forward=_vec3(forward),
+            rows=camera.rows,
+            columns=camera.columns,
+            nadir_gsd_m=camera.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+            view_zenith_deg=camera.view_zenith_deg,
+            view_azimuth_deg=camera.view_azimuth_deg,
+            footprint_m=camera.footprint(),
+        )
+    glb = writer.glb.to_bytes({"orss": {"origin_m": [float(v) for v in origin], "scene": name}})
+    if len(glb) > MAX_GLB_BYTES:
+        raise ViewTooLargeError(
+            f"the view of the scene is {len(glb)} bytes; at most {MAX_GLB_BYTES} are sent. Use "
+            "meshes with fewer triangles, fewer copies or a smaller texture"
+        )
+    info = SceneViewInfo(
+        scene=name,
+        run=run,
+        revision=revision,
+        origin_m=_vec3(origin),
+        bounds_min_m=_vec3(content_low),
+        bounds_max_m=_vec3(content_high),
+        objects=tuple(infos),
+        ground=ground_info,
+        camera=camera_info,
+        sun=sun,
+        textures=tuple(writer.textures),
+        triangles=writer.triangles,
+        glb_bytes=len(glb),
+        problems=tuple(p.message for p in report.problems),
+        notes=tuple(said),
+        material_notice=_material_notice(colours.stand_ins, pack_problem),
+    )
+    return SceneView(info, glb)
+
+
+def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
+    """How to get real colours, when measured materials had to be shown in placeholder greys."""
+    if not stand_ins:
+        return None
+    names = sorted(stand_ins)
+    listed = ", ".join(escape_text(n, 80) for n in names[:6]) + (", ..." if len(names) > 6 else "")
+    why = (
+        "no material pack is configured"
+        if problem is None
+        else f"the configured material pack cannot be read ({escape_text(problem, 300)})"
+    )
+    return (
+        f"Measured materials ({listed}) are shown in placeholder greys, not their real "
+        f"colours: {why}. To see them, set ORSS_MATERIAL_PACK to a saved pack, or "
+        "ORSS_OPENSPECLIB_DIR to an OpenSpecLib release, where `orss serve` runs, and start "
+        "it again (docs/running.md)."
+    )
+
+
+def _counted(names: list[str]) -> str:
+    listed = f"{', '.join(names[:5])}{' ...' if len(names) > 5 else ''}"
+    return f"{len(names)} object{'s' if len(names) > 1 else ''} ({listed})"
+
+
+def _vec3(v: FloatArray) -> tuple[float, float, float]:
+    return float(v[0]), float(v[1]), float(v[2])
+
+
+def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Colour, bool, int]:
+    """Queue (or write) one object; returns its main colour, whether it is textured and its
+    triangles."""
+    obj, mesh = placed.obj, kind.mesh
+    materials: list[tuple[NDArray[np.int64], int]] = []
+    colour_of_first: _Colour | None = None
+    textured = False
+    planar: FloatArray | None = None
+    looks: list[object] = []
+    parts = _parts(mesh) if key.startswith("mesh:") else [(None, -1, np.arange(len(mesh.faces)))]
+    for slot, mask, faces in parts:
+        name = (obj.slots or {}).get(slot) if slot is not None else None
+        name = name or obj.material
+        surface = writer.compiled.surface(obj.instance_id, slot)
+        cut = None if mask < 0 else mesh.masks[mask]
+        if name is None:
+            colour = _Colour(None, f"no material for slot {slot!r}")
+            materials.append((faces, writer.material(colour, double_sided=True)))
+        elif writer.is_layered(name) and cut is None and not kind.placeholder:
+            positions = _world(mesh, placed) + writer.origin
+            index, rect, colour = writer.textured_material(placed, surface, name, positions)
+            if index is not None:
+                textured = True
+                planar = _planar(positions, rect)
+                materials.append((faces, index))
+            else:
+                materials.append((faces, writer.material(colour, double_sided=kind.thin)))
+        else:
+            if writer.is_layered(name):
+                west, south = placed.translation[:2] + writer.origin[:2]
+                colours = writer.surface_colours(surface, obj.instance_id)
+                colour = _mean_colour(surface, colours, (west, south, west + 1, south + 1))
+            else:
+                colour = writer.solid_colour(surface, obj.instance_id)
+            alpha = 0.55 if kind.placeholder else 1.0
+            materials.append(
+                (faces, writer.material(colour, double_sided=kind.thin, mask=cut, alpha=alpha))
+            )
+        looks.append(materials[-1][1])
+        colour_of_first = colour_of_first or colour
+    assert colour_of_first is not None  # noqa: S101 - a mesh has faces
+    extras: dict[str, object] = {
+        "id": placed.name,
+        "group": obj.group,
+        "instance_id": obj.instance_id,
+        "class": obj.semantic_class,
+        "material": _material_name(obj),
+    }
+    if kind.placeholder:
+        extras["placeholder"] = True
+    placed.extras = extras
+    if textured:  # its texture coordinates are its own place
+        primitives = [
+            _primitive_of(mesh, faces, m, planar, textured=m in writer.patterned)
+            for faces, m in materials
+        ]
+        writer.glb.node(
+            placed.name,
+            writer.glb.mesh(primitives),
+            placed.translation,
+            placed.rotation,
+            placed.scale,
+            extras,
+        )
+    else:
+        group = (key, *looks)
+        if group not in writer.mesh_of:
+            writer.mesh_of[group] = writer.glb.mesh(
+                [
+                    _primitive_of(mesh, faces, m, None, textured=m in writer.patterned)
+                    for faces, m in materials
+                ]
+            )
+        writer.groups.setdefault(group, []).append(placed)
+    return colour_of_first, textured, len(mesh.faces)
+
+
+def _write_groups(writer: _Writer) -> None:
+    for number, (group, members) in enumerate(writer.groups.items()):
+        mesh = writer.mesh_of[group]
+        if len(members) == 1:
+            p = members[0]
+            writer.glb.node(p.name, mesh, p.translation, p.rotation, p.scale, p.extras)
+            continue
+        writer.glb.instances(
+            f"instances-{number}",
+            mesh,
+            np.array([p.translation for p in members]),
+            np.array([p.rotation for p in members]),
+            np.array([p.scale for p in members]),
+            {"instances": [p.extras for p in members]},
+        )
+
+
+def _ground(
+    writer: _Writer,
+    scene: SceneSpec,
+    items: Instances,
+    camera: Camera | None,
+    texture_px: int,
+) -> ViewGround:
+    """The ground: a rectangle round everything, its detail part finely textured."""
+    material = scene.materials[scene.ground.material]
+    layered = material if isinstance(material, LayeredMaterial) else None
+    content: tuple[float, float, float, float] | None = None
+    if len(items):
+        low, high = items.low.min(axis=0), items.high.max(axis=0)
+        content = (float(low[0]), float(low[1]), float(high[0]), float(high[1]))
+    area = None if layered is None else _area_bounds(layered)
+    seen = None
+    footprint = None if camera is None else camera.footprint()
+    if footprint is not None:
+        xs, ys = [p[0] for p in footprint], [p[1] for p in footprint]
+        seen = (min(xs), min(ys), max(xs), max(ys))
+    everything = _union(_union(content, area), seen) or (-25.0, -25.0, 25.0, 25.0)
+    view = _padded(everything, 0.1, _MIN_GROUND_M)
+    detail = _padded(area or content or everything, 0.05, 10.0)
+    detail = (
+        max(detail[0], view[0]),
+        max(detail[1], view[1]),
+        min(detail[2], view[2]),
+        min(detail[3], view[3]),
+    )
+    surface = writer.compiled.surface(0)
+    origin = writer.origin
+
+    def quad(rect: tuple[float, float, float, float]) -> FloatArray:
+        west, south, east, north = rect
+        return np.array(
+            [[west, south, 0], [east, south, 0], [east, north, 0], [west, north, 0]], float
+        )
+
+    def plate(
+        rects: list[tuple[float, float, float, float]],
+        material_index: int,
+        texture_rect: tuple[float, float, float, float] | None,
+        name: str,
+    ) -> None:
+        corners = np.concatenate([quad(r) for r in rects])
+        faces = np.array(
+            [[4 * i, 4 * i + 1, 4 * i + 2] for i in range(len(rects))]
+            + [[4 * i, 4 * i + 2, 4 * i + 3] for i in range(len(rects))]
+        )
+        uvs = None if texture_rect is None else _planar(corners, texture_rect)
+        if uvs is None:  # the pattern repeats every 2 m
+            uvs = corners[:, :2] / 2.0
+        mesh = writer.glb.mesh([Primitive(corners - origin, faces, material_index, uvs)])
+        writer.triangles += len(faces)
+        writer.glb.node(
+            name,
+            mesh,
+            np.zeros(3),
+            np.eye(3),
+            np.ones(3),
+            {
+                "ground": True,
+                "id": "ground",
+                "instance_id": 0,
+                "class": scene.ground.semantic_class,
+                "material": scene.ground.material,
+            },
+        )
+
+    if layered is None:
+        colour = writer.solid_colour(surface, 0)
+        plate([view], writer.material(colour), None, "ground")
+    else:
+        colours = writer.surface_colours(surface, 0)
+        cost = estimate_seconds_per_million(layered)
+        split = (view[2] - view[0]) * (view[3] - view[1]) > 1.3 * (
+            (detail[2] - detail[0]) * (detail[3] - detail[1])
+        )
+        if not split:
+            detail = view
+        rects = [(detail, "ground", texture_px, 0.75)]
+        if split:
+            rects.append((view, "ground (surroundings)", texture_px // 2, 0.5))
+        for rect, label, side, share in rects:
+            columns, rows, samples = writer.budget.size(
+                cost, rect[2] - rect[0], rect[3] - rect[1], side, share
+            )
+            pixels = _bake(surface, colours, rect, columns, rows, samples)
+            index = writer.glb.material(
+                f"surface:{label}", texture=writer.glb.texture(_png(_srgb8(pixels)))
+            )
+            writer.textures.append(
+                ViewTexture(
+                    target=label,
+                    width=columns,
+                    height=rows,
+                    texel_cm=100 * max((rect[2] - rect[0]) / columns, (rect[3] - rect[1]) / rows),
+                )
+            )
+            if label == "ground":
+                plate([rect], index, rect, "ground")
+            else:
+                west, south, east, north = view
+                d_west, d_south, d_east, d_north = detail
+                around = [
+                    (west, south, east, d_south),
+                    (west, d_north, east, north),
+                    (west, d_south, d_west, d_north),
+                    (d_east, d_south, east, d_north),
+                ]
+                around = [r for r in around if r[2] - r[0] > 1e-9 and r[3] - r[1] > 1e-9]
+                plate(around, index, view, "ground (surroundings)")
+        colour = _mean_colour(surface, colours, detail)
+    return ViewGround(
+        material=scene.ground.material,
+        semantic_class=scene.ground.semantic_class,
+        colour=_hex(colour.rgb),
+        no_colour=colour.reason,
+        extent_m=view,
+    )

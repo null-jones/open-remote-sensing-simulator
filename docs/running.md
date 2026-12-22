@@ -1,0 +1,192 @@
+# Running a simulation
+
+`orss run` turns a run document and the documents it references ([specs.md](specs.md)) into a
+spectral image, a picture and labels.
+
+In a checkout of the repository the command is `mise exec -- uv run orss`; it is shortened to
+`orss` below.
+
+```bash
+orss run examples/vehicles_uav.run.yaml                      # writes outputs/vehicles_uav/
+orss run examples/car_park_demo.run.yaml --pack starter.parquet
+orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
+```
+
+## Material packs
+
+Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin
+surfaces (planes and meshes) also need the leaf transmittances. Both are built from a folder
+holding the OpenSpecLib v0.3.0 Parquet files (about a minute each):
+
+```bash
+mise exec -- uv run python -c '
+from orss.materials.starter import starter_pack, starter_transmittance_pack
+starter_pack("data/openspeclib/v0.3.0").save("starter.parquet")
+starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
+'
+export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
+```
+
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
+under a second. An entry is named by the release files' contents, the code and pack rules and the
+library versions, so a changed one of these builds anew; a damaged entry is built again.
+`ORSS_PACK_CACHE` names another directory or `off` (`ORSS_TABLE_CACHE=off` turns it off too), and
+`ORSS_PACK_CACHE_MB` bounds its size (default 200).
+
+| Option | Meaning |
+|---|---|
+| `--output`, `-o` | Output directory; default `outputs/<run name>` (`-preview` added for a preview) |
+| `--preview` | At most 320 pixels a side over the same ground, 8 samples per pixel, a 10 nm transfer step. The atmosphere is computed as for a full run |
+| `--pack` | Material pack file; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
+| `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
+| `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
+| `--quiet`, `-q` | No progress lines |
+| `--verbose`, `-v` | Also print every warning with its source, the notes in full and the time of each stage |
+
+On a terminal, progress is one line that updates in place with the stage, the percentage and, once
+rendering is under way, the time left. Elsewhere (a pipe, a log) a line is written when the stage
+changes or another tenth is done. `--quiet` writes no progress.
+
+At the end the command lists what most limits the picture, each in a line or two and the most
+important first, says where the rest is, and ends with the cube, how to read a pixel of it and the
+picture's path. Every warning, with the document and field it comes from, is in `summary.json`
+(`warnings`, and the notes in full in `key_warnings`); `--verbose` prints them.
+
+### The atmosphere
+
+Runs use the multiple-scattering backend ([physics/atmosphere.md](physics/atmosphere.md), §7).
+These environment variables apply to it:
+
+| Variable | Meaning |
+|---|---|
+| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
+| `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
+
+Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
+listed with its document and field, and nothing has been rendered); 2 other failures; 130
+interrupted (Ctrl-C); 143 terminated (SIGTERM).
+
+## Time, memory and disk
+
+The command first prints what to expect. The time is a range, measured on an eight-core machine
+with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
+(1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
+(expected at most 2.7 GB) at 1.3 GB (macOS peak memory footprint; the resident size some tools
+show is higher, as it counts pages of the scratch files, which the system can drop). On that
+machine, loaded with other work, the demo took under 5 minutes and the preview 13 seconds. A run
+that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
+more disk than is free is refused before anything is loaded or rendered.
+
+## What is written
+
+| File | Contents |
+|---|---|
+| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`; and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
+| `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
+| `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
+
+A material whose reflectance is a number or a table typed into a document is marked
+**illustrative**: nothing says it was measured. `library` and `class` spectra come from the
+material pack.
+
+The output appears only when the run is complete: it is assembled in a hidden directory beside it
+and renamed. An interrupted or failed run leaves the directory as it was, and the hidden
+directory is removed: by the run, by a small watcher process if the run is killed, or by the next
+run into the same place. The same documents,
+seed and pack give identical files.
+
+## Reading the products
+
+**`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
+reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+
+**One view angle.** The atmosphere is computed for the view angle at the image centre and used for
+every pixel. The run computes the atmosphere again for the view directions of the frame's corners
+and edges and records the largest error for a dark target (reflectance 0.05) near 450 nm in
+`summary.json` (`view_angle_error`); above 1 % it warns and says at which part of the image. Wide
+fields of view in haze are affected most, bright targets and long wavelengths least.
+
+**Leaves.** A leaf transmits light only if its spectrum is a `library` or `class` spectrum of a
+leaf (`vegetation.leaf_broadleaf`, `vegetation.leaf_grass`, `vegetation.leaf_needle`), it is on a
+plane or a mesh, and there is a leaf pack. A number or a table typed into a document cannot state a
+transmittance, so such a surface is opaque, and foliage made that way is far too dark in the near
+infrared; the run names materials worth checking. Solid shapes (box, sphere, cylinder) are
+opaque by intent.
+
+## Sampling noise
+
+The image is computed from random light paths, so every pixel carries noise, which falls as one
+over the square root of `samples_per_pixel`. In the car park example at 64 samples the median noise
+of a pixel is 0.47 % in sunlight and, in full shadow (lit only by sky and surroundings), 5.2 % at
+560 nm and 8.6 % at 840 nm, with a 95th percentile of 12.7 %. It is shared between bands (the noise
+at those two wavelengths correlates at 0.88), so in a spectrum it looks like real variation and
+**averaging bands does not remove it**.
+
+By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
+`radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
+fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
+pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
+the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
+sunlight and 1.6 and 1.5 in partial shadow, and never below the true error on average
+([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
+estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
+were not calibrated.
+**One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
+pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
+the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
+number is conservative, since it is worked out from an estimate that is high.
+
+The image is the same with or without the estimate; `noise_estimate: false` in the run document
+only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
+
+## As a job
+
+The operation `render.run` runs the same simulation in the background, with progress by tile,
+cancellation and a cost estimate ([jobs.md](jobs.md)).
+
+- `orss serve` offers it: `POST /api/v1/projects/<slug>/jobs` with
+  `{"operation": "render.run", "run_name": "main"}` ([http-api.md](http-api.md)).
+- `orss mcp` offers the tool `start_run`, which returns a job id and the estimate at once;
+  `watch_job` shows progress and, when done, the picture.
+- From Python:
+
+```python
+from orss.services.jobs import JobRunner
+from orss.services.run.job import register_run_operation
+
+register_run_operation()
+runner = JobRunner.for_workspace(workspace)
+job = runner.submit("render.run", {"preview": True}, project="yard", run_name="main")
+runner.wait(job.job_id, 30.0)
+```
+
+A job takes its run by `run_name`, which pins the document revisions (a submit without one is
+refused), and its packs from the environment variables. The results are the files above in the
+job's output directory. Parameters: `preview`. The job's cost estimate is that run's own; the
+`/jobs/estimate` route names no run, so it can only give an order of magnitude. Library code may
+register with `run_files=True` to also accept a `run_path`; never offer that to clients, since it
+reads whatever file they name.
+
+## From Python
+
+```python
+from orss.services.run import run_file
+
+report = run_file("examples/vehicles_uav.run.yaml", "outputs/vehicles", preview=True)
+print("\n".join(report.lines()))
+```
+
+## Limits
+
+- Results are not yet validated against field measurements.
+- Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
+  continuum, NO2 and line mixing; the solar spectrum is synthetic.
+- Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
+  a scene but are refused. One surroundings reflectance for the whole image.
+- No camera heading in the documents: the top of the image points north.
+- Uniform plates, orientation and label alignment are tested; general scenes are not compared
+  with an independent renderer through the whole chain.

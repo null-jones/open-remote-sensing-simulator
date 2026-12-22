@@ -1,0 +1,417 @@
+"""Resolve a run before anything slow starts: everything that can be refused is refused here."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+
+from orss.atmosphere.solar_irradiance import SolarSpectrum, synthetic_solar_irradiance
+from orss.core import BandSet, SpectralGrid
+from orss.errors import RenderError, SpecValidationError
+from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
+from orss.instrument.params import DetectorParameters
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
+from orss.io import SpectrumSource
+from orss.materials.pack import MaterialPack
+from orss.render.scene import RenderScene
+from orss.scene.catalog import MaterialCatalog
+from orss.scene.spec import SceneSpec
+from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
+from orss.services.geometry.camera import Camera
+from orss.services.geometry.run import check_run
+from orss.services.run.accuracy import noise_wavelengths
+from orss.services.run.estimate import (
+    SKY_BASES,
+    PreviewSettings,
+    RunEstimate,
+    estimate_run,
+    memory_beside_renderer,
+    run_camera,
+    with_gas_atmosphere,
+)
+from orss.services.run.materials import RunSpectra, needs_pack
+from orss.services.run.notes import sun_override_warning
+from orss.services.run.renderer import RenderBackend, default_backend
+from orss.services.specs.crosscheck import RunBundle, load_run_bundle
+from orss.specs.codes import IssueCode, Severity
+from orss.specs.issues import Issue
+
+__all__ = [
+    "LEAF_PACK_VARIABLE",
+    "MATERIAL_PACK_VARIABLE",
+    "PreviewSettings",
+    "RunPlan",
+    "load_run",
+    "open_leaves",
+    "open_materials",
+    "plan_run",
+]
+
+#: Environment variable naming a saved material pack.
+LEAF_PACK_VARIABLE = "ORSS_LEAF_PACK"
+MATERIAL_PACK_VARIABLE = "ORSS_MATERIAL_PACK"
+
+
+@dataclass(frozen=True)
+class RunPlan:
+    """A run resolved down to what the slow part needs."""
+
+    bundle: RunBundle
+    base_dir: Path
+    scene_dir: str
+    camera: Camera
+    grid: SpectralGrid
+    band_set: BandSet
+    transfer_nm: NDArray[np.float64]
+    samples_per_pixel: int
+    atmosphere: AtmosphereSetup
+    scene: RenderScene
+    spectra: tuple[SpectrumSource, ...]
+    surroundings: NDArray[np.float64] | None
+    detector: DetectorParameters | None
+    backend: RenderBackend
+    pack_sha256: str | None
+    attributions: tuple[object, ...]
+    warnings: tuple[Issue, ...]
+    geometry_problems: tuple[str, ...]
+    preview: bool
+    #: ``sha256:`` over the documents, the mesh files, the pack and what preview changes; taken
+    #: before anything is rendered
+    input_hash: str
+    estimate: RunEstimate
+    solar_1au: SolarSpectrum
+    #: the run's sun replaced the scene's (the warning's text), or None
+    sun_override: str | None = None
+
+    @property
+    def image_extent_m(self) -> tuple[float, float]:
+        """Height and width of the image on the ground, metres (flat ground, centre pixels)."""
+        camera = self.camera
+        stretch = 1.0 / math.cos(math.radians(camera.view_zenith_deg))
+        return (
+            camera.rows * camera.nadir_gsd_m * stretch,
+            camera.columns * camera.nadir_gsd_m * stretch,
+        )
+
+
+def _input_hash(
+    bundle: RunBundle,
+    files: Mapping[str, str],
+    pack_sha256: Sequence[str],
+    preview: bool,
+    samples_per_pixel: int,
+    gas_sha256: str | None,
+) -> str:
+    digest = hashlib.sha256()
+    for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
+        data = spec.model_dump(mode="json", by_alias=True)
+        digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
+    digest.update(json.dumps(dict(files), sort_keys=True).encode())
+    digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    if gas_sha256 is not None:
+        digest.update(f"|gas:{gas_sha256}".encode())
+    return f"sha256:{digest.hexdigest()}"
+
+
+def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
+    """Where in the scene document the renderer's complaint is about: its pointer, turned back
+    from a scattered copy to the scatter entry."""
+    if pointer is None:
+        named = re.search(r"object '([^']+)'", message)
+        if named is None:
+            return "/objects"
+        pointer = f"/objects/{named[1]}"
+    parts = pointer.split("/")
+    if len(parts) > 2 and parts[1] == "objects" and parts[2] not in scene.objects:
+        for name in sorted(scene.scatter or {}, key=len, reverse=True):
+            if parts[2].startswith(name):
+                return f"/scatter/{name}"
+    return pointer
+
+
+def open_materials(
+    source: MaterialPack | str | os.PathLike[str] | None,
+) -> MaterialPack | None:
+    """The pack a run takes spectra from.
+
+    ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
+    names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
+    (under a minute; the built pack is
+    cached, see :mod:`orss.services.pack_cache`), or there is none.
+
+    Raises:
+        MaterialError: the file or folder cannot be read.
+    """
+    if isinstance(source, MaterialPack):
+        return source
+    path = source or os.environ.get(MATERIAL_PACK_VARIABLE)
+    if path:
+        return MaterialPack.load(path)
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import cached_starter_pack
+
+    if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
+        return cached_starter_pack()
+    return None
+
+
+def open_leaves(source: MaterialPack | str | os.PathLike[str] | None) -> MaterialPack | None:
+    """The pack of leaf transmittances: ``source`` (a pack or the path of a saved one), else
+    the pack ``ORSS_LEAF_PACK`` names, else built from ``ORSS_OPENSPECLIB_DIR``, else none.
+
+    Raises:
+        MaterialError: the file or folder cannot be read.
+    """
+    if isinstance(source, MaterialPack):
+        return source
+    path = source or os.environ.get(LEAF_PACK_VARIABLE)
+    if path:
+        return MaterialPack.load(path)
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import cached_starter_transmittance_pack
+
+    if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
+        return cached_starter_transmittance_pack()
+    return None
+
+
+def load_run(
+    run_path: str | os.PathLike[str],
+    materials: MaterialPack | str | os.PathLike[str] | None = None,
+) -> tuple[RunBundle, MaterialPack | None]:
+    """Load a run file and, if its scene needs one, the material pack.
+
+    With a pack, unknown classes and spectrum ids are reported as document errors.
+
+    Raises:
+        SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
+    """
+    path = Path(run_path)
+    bundle = load_run_bundle(path)
+    surroundings = bundle.run.surroundings
+    if not needs_pack(
+        bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
+    ):
+        return bundle, None
+    pack = open_materials(materials)
+    if pack is not None:
+        catalog = MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+        bundle = load_run_bundle(path, catalog=catalog)
+    return bundle, pack
+
+
+def _view(
+    bundle: RunBundle, preview: bool, settings: PreviewSettings, warnings: list[Issue]
+) -> tuple[Camera, int, float]:
+    """The camera, samples per pixel and transfer step; a preview's are reduced and warned
+    about."""
+    if Camera.of(bundle.sensor, bundle.acquisition).footprint() is None:
+        document, _, path = bundle.acquisition.sources["view_zenith_deg"].partition(":")
+        raise SpecValidationError(
+            [
+                Issue(
+                    document,
+                    path,
+                    IssueCode.UNSUPPORTED_BY_BACKEND,
+                    "the horizon is in view; reduce the view zenith angle or the field of view",
+                    bundle.acquisition.view_zenith_deg,
+                )
+            ]
+        )
+    camera = run_camera(bundle, preview, settings)
+    samples, step = bundle.run.samples_per_pixel, bundle.run.transfer_step_nm
+    if preview:
+        samples = min(samples, settings.samples_per_pixel)
+        step = max(step, settings.transfer_step_nm)
+        warnings.append(
+            Issue(
+                "run",
+                "",
+                IssueCode.APPROXIMATED,
+                f"preview: {camera.columns} x {camera.rows} pixels of "
+                f"{camera.nadir_gsd_m:.3g} m, {samples} samples per pixel; digital numbers and "
+                "noise are not those of the full run",
+                severity=Severity.WARNING,
+            )
+        )
+    return camera, samples, step
+
+
+def _compile(
+    bundle: RunBundle,
+    scene: SceneSpec,
+    resolver: RunSpectra,
+    backend: RenderBackend,
+    assets_dir: Path,
+    gsd_m: float,
+) -> tuple[NDArray[np.float64] | None, RenderScene]:
+    """The surroundings' albedo and the scene ready for the renderer."""
+    run = bundle.run
+    surroundings = None
+    if run.surroundings is not None:
+        surroundings = resolver.surroundings(run.surroundings.reflectance, run.seed)
+    prepared = resolver.prepare(scene)
+    try:
+        return surroundings, backend.compile(prepared, resolver, run.seed, assets_dir, gsd_m)
+    except RenderError as exc:
+        message = str(exc)
+        where = _object_path(bundle.scene, exc.pointer, message)
+        raise SpecValidationError(
+            [Issue("scene", where, IssueCode.UNSUPPORTED_BY_BACKEND, message)]
+        ) from exc
+
+
+#: A band with more than this share of its response beyond the gas table is named.
+_BEYOND_SHARE = 0.01
+_BEYOND_NAMED = 8
+
+
+def _beyond_gas_table(
+    atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
+) -> list[Issue]:
+    """Which bands rest on gas absorption extrapolated beyond the table, and how much."""
+    table = getattr(atmosphere.backend, "gas_table", None)
+    if table is None:
+        return []
+    low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+    edges = grid.bin_edges_nm
+    inside = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
+    outside = 1.0 - inside / np.diff(edges)
+    if not outside.any():
+        return []
+    share = band_radiance(outside, grid, band_set).mean_radiance_w_m2_sr_nm
+    named = [
+        f"{band.center_nm:g} nm ({100 * s:.0f} %)"
+        for band, s in zip(sensor.band_table(), share, strict=True)
+        if s > _BEYOND_SHARE
+    ]
+    if not named:
+        return []
+    more = f" and {len(named) - _BEYOND_NAMED} more" if len(named) > _BEYOND_NAMED else ""
+    message = (
+        f"gas absorption beyond the table ({low:g} to {high:g} nm) is that of its end cell, an "
+        "extrapolation; share of the response there: " + ", ".join(named[:_BEYOND_NAMED]) + more
+    )
+    return [
+        Issue(
+            "atmosphere",
+            "/model/profile",
+            IssueCode.APPROXIMATED,
+            message,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
+def plan_run(
+    bundle: RunBundle,
+    base_dir: str | os.PathLike[str],
+    *,
+    pack: MaterialPack | None = None,
+    leaves: MaterialPack | str | os.PathLike[str] | None = None,
+    preview: bool = False,
+    preview_settings: PreviewSettings | None = None,
+    backend: RenderBackend | None = None,
+    solar_1au: SolarSpectrum | None = None,
+) -> RunPlan:
+    """Resolve everything about a loaded run that needs no rendering.
+
+    Args:
+        bundle: from :func:`load_run_bundle`.
+        base_dir: the run document's directory (mesh paths start there).
+        pack: material pack, if the scene needs one (:func:`load_run`).
+        leaves: leaf transmittance pack (:func:`open_leaves`), opened only if needed.
+        preview: a quick low-quality version: at most ``max_side_px`` pixels a side over the
+            same ground, fewer samples and a coarser transfer grid.
+        backend: renderer; default :func:`default_backend`.
+        solar_1au: solar irradiance; default the synthetic spectrum, which is warned about.
+
+    Raises:
+        SpecValidationError: anything the run asks for that cannot be done, naming the
+            document and field the value came from.
+    """
+    base = Path(base_dir)
+    run, sensor = bundle.run, bundle.sensor
+    scene = bundle.expanded_scene
+    scene_dir = run.scene.path.rpartition("/")[0]
+    backend = backend or default_backend()
+    settings = preview_settings or PreviewSettings()
+    warnings: list[Issue] = list(bundle.warnings)
+    sun_warning = sun_override_warning(bundle)
+    if sun_warning is not None:
+        warnings.insert(0, sun_warning)
+
+    camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
+
+    grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
+    band_set = band_set_from_spec(sensor, grid)
+    steps = math.ceil((grid.stop_nm - grid.start_nm) / transfer_step - 1e-9)
+    transfer_nm = np.round(grid.start_nm + transfer_step * np.arange(max(steps, 1) + 1), 9)
+
+    detector = None
+    if "dn" in run.outputs:
+        detector = detector_parameters_from_spec(sensor)
+
+    solar_1au = solar_1au or synthetic_solar_irradiance()
+    atmosphere = resolve_atmosphere(
+        bundle.atmosphere,
+        acquisition=bundle.acquisition,
+        solar_1au=solar_1au,
+        grid=grid,
+    )
+    warnings.extend(atmosphere.warnings)
+    warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
+
+    needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
+    resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
+    surroundings, compiled = _compile(
+        bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
+    )
+    warnings.extend(resolver.warnings)
+
+    geometry = check_run(bundle, base, scene_dir).geometry
+    packs = [pack if resolver.used else None, resolver.leaf_pack]
+    shas = [p.content_sha256 for p in packs if p is not None]
+    attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
+    estimate = estimate_run(bundle, preview=preview, settings=settings)
+    noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
+    traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size, noise_nm)
+    estimate = replace(
+        estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
+    )
+    if atmosphere.gas_table_sha256 is not None:
+        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
+    return RunPlan(
+        bundle,
+        base,
+        scene_dir,
+        camera,
+        grid,
+        band_set,
+        transfer_nm,
+        samples,
+        atmosphere,
+        compiled,
+        resolver.spectra,
+        surroundings,
+        detector,
+        backend,
+        shas[0] if packs[0] is not None else None,
+        tuple(attributions),
+        tuple(dict.fromkeys(warnings)),
+        tuple(f"{p.code}: {p.message}" for p in geometry.problems),
+        preview,
+        _input_hash(bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256),
+        estimate,
+        solar_1au,
+        None if sun_warning is None else sun_warning.message,
+    )
