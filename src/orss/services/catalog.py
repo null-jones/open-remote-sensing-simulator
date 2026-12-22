@@ -7,7 +7,7 @@ only ever compared with the known ones; nothing is resolved as a path from a cal
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -72,8 +72,7 @@ def _nadir_gsd_m(text: str, source: str) -> float:
     from orss.services.specs.documents import load_text
 
     spec = load_text(text.encode("utf-8"), kind="sensor", source=source)
-    assert isinstance(spec, SensorSpec)
-    camera = spec.camera
+    camera = cast(SensorSpec, spec).camera
     if isinstance(camera, FramingCamera):
         return (
             spec.platform.altitude_m

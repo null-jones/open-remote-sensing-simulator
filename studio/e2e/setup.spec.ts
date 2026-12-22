@@ -336,6 +336,37 @@ test('choosing a scene by keyboard copies it in and shows it', async ({ page, re
   await expect(page.locator('.setup-why')).toHaveCount(0);
 });
 
+test('the view refits to its new width until the camera has been moved', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'refit');
+  await page.goto('/p/refit');
+  const canvas = page.locator('canvas[data-detail="full"]');
+  await expect(canvas).toBeAttached();
+  const camera = () =>
+    canvas.evaluate((element) => {
+      type Drawn = { orssStage: { camera: { position: { toArray(): number[] } } } };
+      const at = (element as unknown as Drawn).orssStage.camera.position.toArray();
+      return at.map((v) => Math.round(v)).join();
+    });
+  const details = page.getByRole('button', { name: 'Details' });
+  const atFirst = await camera();
+  await details.click();
+  await expect.poll(camera).not.toBe(atFirst);
+  await details.click();
+  await expect.poll(camera).toBe(atFirst);
+  // Turned by the reader: from now on the camera stays where it was put.
+  await canvas.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(camera).not.toBe(atFirst);
+  const turned = await camera();
+  const width = (await canvas.boundingBox())!.width;
+  await details.click();
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeLessThan(width);
+  expect(await camera()).toBe(turned);
+});
+
 test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'words');
