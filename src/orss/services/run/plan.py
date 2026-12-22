@@ -14,7 +14,8 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.atmosphere.solar_irradiance import SolarSpectrum, synthetic_solar_irradiance
+from orss.atmosphere.gas_tables import stated_range_nm
+from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
 from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
@@ -29,6 +30,7 @@ from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.run.accuracy import noise_wavelengths
+from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
     SKY_BASES,
     PreviewSettings,
@@ -41,6 +43,7 @@ from orss.services.run.estimate import (
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
+from orss.services.solar import open_solar
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
@@ -81,6 +84,8 @@ class RunPlan:
     backend: RenderBackend
     pack_sha256: str | None
     attributions: tuple[object, ...]
+    #: who made the 3D models
+    credits: tuple[AssetCredit, ...]
     warnings: tuple[Issue, ...]
     geometry_problems: tuple[str, ...]
     preview: bool
@@ -110,6 +115,7 @@ def _input_hash(
     preview: bool,
     samples_per_pixel: int,
     gas_sha256: str | None,
+    solar: SolarSpectrum,
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
@@ -119,6 +125,8 @@ def _input_hash(
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
+    if not solar.is_synthetic:
+        digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
 
 
@@ -282,7 +290,7 @@ def _beyond_gas_table(
     table = getattr(atmosphere.backend, "gas_table", None)
     if table is None:
         return []
-    low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+    low, high = stated_range_nm(table)
     edges = grid.bin_edges_nm
     inside = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
     outside = 1.0 - inside / np.diff(edges)
@@ -298,8 +306,10 @@ def _beyond_gas_table(
         return []
     more = f" and {len(named) - _BEYOND_NAMED} more" if len(named) > _BEYOND_NAMED else ""
     message = (
-        f"gas absorption beyond the table ({low:g} to {high:g} nm) is that of its end cell, an "
-        "extrapolation; share of the response there: " + ", ".join(named[:_BEYOND_NAMED]) + more
+        f"gas absorption beyond the table (stated range {low:g} to {high:g} nm) is an "
+        "extrapolation of its end cell; share of the response there: "
+        + ", ".join(named[:_BEYOND_NAMED])
+        + more
     )
     return [
         Issue(
@@ -333,7 +343,7 @@ def plan_run(
         preview: a quick low-quality version: at most ``max_side_px`` pixels a side over the
             same ground, fewer samples and a coarser transfer grid.
         backend: renderer; default :func:`default_backend`.
-        solar_1au: solar irradiance; default the synthetic spectrum, which is warned about.
+        solar_1au: solar irradiance; default :func:`~orss.services.solar.open_solar`.
 
     Raises:
         SpecValidationError: anything the run asks for that cannot be done, naming the
@@ -361,7 +371,13 @@ def plan_run(
     if "dn" in run.outputs:
         detector = detector_parameters_from_spec(sensor)
 
-    solar_1au = solar_1au or synthetic_solar_irradiance()
+    if solar_1au is None:
+        sun = open_solar()
+        solar_1au = sun.spectrum
+        if sun.note:
+            warnings.append(
+                Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
+            )
     atmosphere = resolve_atmosphere(
         bundle.atmosphere,
         acquisition=bundle.acquisition,
@@ -407,10 +423,13 @@ def plan_run(
         backend,
         shas[0] if packs[0] is not None else None,
         tuple(attributions),
+        asset_credits(scene, base / scene_dir),
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
-        _input_hash(bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256),
+        _input_hash(
+            bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256, solar_1au
+        ),
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,

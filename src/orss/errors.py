@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 __all__ = [
     "AssemblyError",
     "AssemblyMismatchError",
+    "AssetLibraryError",
     "AtmosphereError",
     "BackendResultMismatchError",
     "BandCoverageError",
@@ -103,6 +104,11 @@ __all__ = [
     "NonUtcTimezoneError",
     "OperationRegistrationError",
     "OrssError",
+    "OsmError",
+    "OsmFileError",
+    "OsmFormatError",
+    "OsmIncompleteError",
+    "OsmLimitError",
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
     "OutsideGasTableError",
@@ -1527,6 +1533,14 @@ class InvalidRecipeParameterError(SurfaceError):
         return {"parameter": self.parameter}
 
 
+class AssetLibraryError(SurfaceError):
+    """The asset library of the scene recipes, or the copying of its files beside a document,
+    failed: no such directory, a manifest that cannot be read, a file that does not match its
+    manifest, a symbolic link, or a different file already in place. The message names it."""
+
+    code = "asset_library_error"
+
+
 class GeoError(OrssError):
     """A georeferencing request cannot be carried out (:mod:`orss.geo`)."""
 
@@ -1581,3 +1595,35 @@ class OutsideTerrainError(GeoError):
     """A point is not on the terrain mesh; heights are never extrapolated."""
 
     code = "outside_terrain"
+
+
+class OsmError(OrssError, ValueError):
+    """An OpenStreetMap extract cannot be read (:mod:`orss.osm`). The message names the file,
+    the place in it and what is wrong."""
+
+    code = "osm_error"
+
+
+class OsmFormatError(OsmError):
+    """The file is not a well-formed OSM XML or Overpass JSON extract: broken, truncated, in
+    another encoding, with a DTD, duplicate ids or coordinates out of range."""
+
+    code = "osm_format"
+
+
+class OsmLimitError(OsmError):
+    """The extract is beyond a limit of :mod:`orss.osm.limits`."""
+
+    code = "osm_limit"
+
+
+class OsmIncompleteError(OsmError):
+    """An Overpass reply reports a runtime error or remark, so data may be missing."""
+
+    code = "osm_incomplete"
+
+
+class OsmFileError(OsmError):
+    """The file cannot be opened or read, or is not a regular file."""
+
+    code = "osm_file"

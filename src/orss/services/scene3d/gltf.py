@@ -85,6 +85,7 @@ class GlbBuilder:
         self._views: list[dict[str, Any]] = []
         self._accessors: list[dict[str, Any]] = []
         self._materials: list[dict[str, Any]] = []
+        self._shared: dict[tuple[int, ...], tuple[dict[str, Any], Primitive]] = {}
         self._meshes: list[dict[str, Any]] = []
         self._nodes: list[dict[str, Any]] = []
         self._images: list[dict[str, Any]] = []
@@ -164,6 +165,15 @@ class GlbBuilder:
     def mesh(self, primitives: Sequence[Primitive]) -> int:
         out = []
         for p in primitives:
+            out.append({**self._geometry(p), "material": p.material})
+        self._meshes.append({"primitives": out})
+        return len(self._meshes) - 1
+
+    def _geometry(self, p: Primitive) -> dict[str, Any]:
+        """The accessors of a primitive's arrays. Primitives made of the same arrays share
+        them, so that a model in several colours is held once."""
+        key = (id(p.positions), id(p.indices), id(p.normals), id(p.uvs))
+        if key not in self._shared:
             attributes = {
                 "POSITION": self._accessor(to_gltf(p.positions), "VEC3", _FLOAT, _ARRAY, True)
             }
@@ -174,17 +184,10 @@ class GlbBuilder:
             if p.uvs is not None:
                 flipped = np.column_stack([p.uvs[:, 0], 1.0 - p.uvs[:, 1]])
                 attributes["TEXCOORD_0"] = self._accessor(flipped, "VEC2", _FLOAT, _ARRAY, False)
-            out.append(
-                {
-                    "attributes": attributes,
-                    "indices": self._accessor(
-                        p.indices.reshape(-1), "SCALAR", _UINT32, _ELEMENTS, False
-                    ),
-                    "material": p.material,
-                }
-            )
-        self._meshes.append({"primitives": out})
-        return len(self._meshes) - 1
+            indices = self._accessor(p.indices.reshape(-1), "SCALAR", _UINT32, _ELEMENTS, False)
+            # the primitive is kept so that the ids of its arrays stay theirs
+            self._shared[key] = ({"attributes": attributes, "indices": indices}, p)
+        return self._shared[key][0]
 
     def node(
         self,

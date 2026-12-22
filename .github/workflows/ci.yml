@@ -15,7 +15,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # One group per pull request, and one per commit elsewhere. With one group for all of main, GitHub
+  # drops a waiting run when a newer push arrives, and a documentation push could then hide code
+  # that was never checked (it happened on 2026-12-22).
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   # Cancel superseded runs on pull requests only; every push to main runs to completion.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

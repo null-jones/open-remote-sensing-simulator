@@ -12,6 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # Runs keep atmosphere tables in the user's cache folder by default; tests must neither write
 # there nor read what an earlier run left. Tests of the cache name a temporary directory.
 os.environ["ORSS_TABLE_CACHE"] = "off"
+# A measured solar spectrum in data/solar must not change what the tests compute.
+os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
 
 
 @pytest.fixture(scope="session")
@@ -37,6 +39,12 @@ def clean_subprocess_env() -> dict[str, str]:
     env["PYTHONIOENCODING"] = "utf-8"
     env["NO_COLOR"] = "1"
     return env
+
+
+@pytest.fixture(autouse=True)
+def _no_asset_library(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's asset library must not change what the recipes write in tests."""
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -2,6 +2,9 @@
 
 * :func:`build_view` for a saved scene or run of a project, :func:`view_revision` to cache it.
 * :func:`view_of` for an expanded scene in hand.
+
+The material library that colours measured materials is built in the background by
+:mod:`orss.services.material_library`.
 """
 
 from orss.services.scene3d.models import SceneViewInfo

@@ -49,7 +49,7 @@ def test_check_reports_summary_and_locates_objects(client: httpx.Client, run: No
 
     # A panel moved far outside the picture is named, at its line in the stored scene.
     stored = client.get(f"{DOCUMENTS}/scene/flat_site").json()["text"]
-    moved = stored.replace("[-40.0, 0.0, 0.01]", "[9000.0, 0.0, 0.01]")
+    moved = stored.replace("[-40, 0, 0.01]", "[9000, 0, 0.01]")
     put(client, "scene", "flat_site", moved, base=1)
     changed = client.get(f"{RUN}/check").json()
     assert changed["key"] != report["key"]
@@ -71,7 +71,7 @@ def test_plan_is_a_png_cached_by_revision(client: httpx.Client, run: None) -> No
     assert again.status_code == 304
 
     stored = client.get(f"{DOCUMENTS}/scene/flat_site").json()["text"]
-    put(client, "scene", "flat_site", stored.replace("[40.0, 0.0", "[60.0, 0.0"), base=1)
+    put(client, "scene", "flat_site", stored.replace("[40, 0, 0.01]", "[60, 0, 0.01]"), base=1)
     after = client.get(f"{RUN}/plan.png", headers={"If-None-Match": etag})
     assert after.status_code == 200
     assert after.headers["etag"] != etag
@@ -114,12 +114,12 @@ def test_a_hand_edit_is_listed_shown_and_taken_in(
 ) -> None:
     assert _edits(client) == []
     path = scene_file(server)
-    path.write_text(path.read_text().replace("solar_zenith_deg: 35.0", "solar_zenith_deg: 50.0"))
+    path.write_text(path.read_text().replace("solar_zenith_deg: 35", "solar_zenith_deg: 50"))
     (edit,) = _edits(client)
     assert (edit["kind"], edit["name"]) == ("scene", "flat_site")
 
     shown = client.get(FILE).json()
-    assert "+  solar_zenith_deg: 50.0" in shown["diff"]
+    assert "+  solar_zenith_deg: 50" in shown["diff"]
     assert shown["can_take_in"] is True
     assert shown["recovery"] == "history"
 
@@ -133,35 +133,38 @@ def test_a_discarded_edit_can_be_got_back_from_the_history(
 ) -> None:
     path = scene_file(server)
     saved = path.read_text()
-    path.write_text(saved.replace("solar_zenith_deg: 35.0", "solar_zenith_deg: 50.0"))
+    path.write_text(saved.replace("solar_zenith_deg: 35", "solar_zenith_deg: 50"))
     digest = client.get(FILE).json()["digest"]
 
     stale = client.post(f"{FILE}/discard", json={"digest": "0" * 64})
     assert (stale.status_code, stale.json()["code"]) == (409, "revision_conflict")
-    assert "50.0" in path.read_text()
+    assert "solar_zenith_deg: 50" in path.read_text()
 
     done = client.post(f"{FILE}/discard", json={"digest": digest}).json()
     assert done["recovery"] == "history"
     assert path.read_text() == saved
     assert _edits(client) == []
     kept = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
-    assert "solar_zenith_deg: 50.0" in kept["text"]
+    assert "solar_zenith_deg: 50" in kept["text"]
     now = client.get(f"{DOCUMENTS}/scene/flat_site").json()
     assert (now["revision"]["number"], now["text"]) == (3, saved)
 
 
 @pytest.mark.parametrize(
     ("change", "takeable"),
-    [(lambda text: text + "nonsense: [\n", False), (lambda text: "# a note\n" + text, True)],
-    ids=["invalid", "comment-only"],
+    [
+        (lambda text: text + "nonsense: [\n", False),
+        (lambda text: text.replace("\n", "\r\n"), True),
+    ],
+    ids=["invalid", "line-ends-only"],
 )
 def test_an_edit_that_history_cannot_hold_says_so(
     client: httpx.Client, server: Server, run: None, change: object, takeable: bool
 ) -> None:
     path = scene_file(server)
-    saved = path.read_text()
-    edited = change(saved)  # type: ignore[operator]
-    path.write_text(edited)
+    saved = path.read_bytes()
+    edited = change(saved.decode()).encode()  # type: ignore[operator]
+    path.write_bytes(edited)
     shown = client.get(FILE).json()
     assert shown["can_take_in"] is takeable
     assert shown["recovery"] == "file"
@@ -169,13 +172,13 @@ def test_an_edit_that_history_cannot_hold_says_so(
     if not takeable:
         refused = client.post(f"{FILE}/take-in", json={})
         assert refused.status_code == 422
-        assert path.read_text() == edited
+        assert path.read_bytes() == edited
 
     done = client.post(f"{FILE}/discard", json={"digest": shown["digest"]}).json()
     assert done["recovery"] == "file"
-    assert path.read_text() == saved
+    assert path.read_bytes() == saved
     kept = list((server.workspace / "survey" / "revisions" / "objects").glob("*.yaml"))
-    assert edited in [k.read_text() for k in kept]
+    assert edited in [k.read_bytes() for k in kept]
     history = client.get(f"{DOCUMENTS}/scene/flat_site/history").json()
     assert len(history["revisions"]) == 1
 
@@ -252,3 +255,18 @@ scatter:
         ("scatter", "trees", 7),
         (None, None, None),
     ]
+
+
+def test_a_discarded_comment_only_edit_is_in_the_history(
+    client: httpx.Client, server: Server, run: None
+) -> None:
+    path = scene_file(server)
+    saved = path.read_text()
+    path.write_text("# a note\n" + saved)
+    shown = client.get(FILE).json()
+    assert (shown["can_take_in"], shown["recovery"]) == (True, "history")
+    done = client.post(f"{FILE}/discard", json={"digest": shown["digest"]}).json()
+    assert done["recovery"] == "history"
+    assert path.read_text() == saved
+    second = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
+    assert second["text"] == "# a note\n" + saved

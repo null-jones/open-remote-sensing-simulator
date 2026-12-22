@@ -123,7 +123,7 @@ At AOD 0.3 the satellite dark-target case reaches 7%. **Gas bands are worse and 
 Interfaces only:
 
 - `orss.geo`: `to_local(lat, lon)` and `from_local(x, y)`, vectorised, usable without any DEM.
-- Polygons with holes in local metres, clipped to the scene rectangle. Area surfaces (parking, lawns, water) and **roads are surface layers on the ground, evaluated in (x, y)**, so they follow any terrain with no geometry of their own (rejected: draped ribbon meshes, which fight the ground and complicate labels).
+- Polygons with holes in local metres. Reading (2.10a) keeps shapes whole and can only select those that touch a rectangle; the scene builder (2.10b) cuts areas to the scene when it paints them on the ground, and keeps a building whole or leaves it out (cutting one would make a false wall). Area surfaces (parking, lawns, water) and **roads are surface layers on the ground, evaluated in (x, y)**, so they follow any terrain with no geometry of their own (rejected: draped ribbon meshes, which fight the ground and complicate labels).
 - Buildings: a new extruded-polygon geometry (own triangulation, no Shapely), seated `lowest`; walls reach the lowest ground under the outline, and the roof sits at the median ground height plus the tagged height.
 - `TerrainSurface.height`, `.normal` and footprint minimum and median.
 - A warning when buildings or trees are placed on a surface model such as GLO-30, which already contains them; bare earth is preferred.

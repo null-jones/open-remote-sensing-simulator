@@ -31,7 +31,7 @@ my_project/
     scenes/flat_site.yaml                current text of each document (a view, see below)
     sensors/  atmospheres/  runs/
   revisions/
-    objects/<sha256>.yaml                immutable content, named by the SHA-256 of its bytes
+    objects/<sha256>.yaml                immutable stored text, named by the SHA-256 of its bytes
     scenes/flat_site/000001.json         one append-only record per revision
                      000002.json  ...
     sensors/  atmospheres/  runs/
@@ -109,32 +109,34 @@ Every successful save of changed content appends a revision:
 | field | meaning |
 |---|---|
 | `number` | 1, 2, 3, ... per document |
-| `revision_id` | SHA-256 of the record itself (including `parent_id` and `content_hash`) |
+| `revision_id` | SHA-256 of the record itself (including `parent_id` and the two hashes) |
 | `parent_id` | `revision_id` of the previous revision; `null` for number 1 |
-| `content_hash` | SHA-256 of the canonical document bytes (UTF-8 YAML) |
+| `content_hash` | SHA-256 of the canonical form (UTF-8 YAML): the **meaning** of the document |
+| `text_hash` | SHA-256 of the **stored text**, comments and layout included; names the content file |
+| `size_bytes` | bytes of the stored text |
 | `timestamp_utc`, `author`, `message` | when (UTC, injectable clock), who, why |
 | `restored_from` | for a restore, the `revision_id` whose content was copied |
-| `record_version` | format version of the record (1); a record with a higher version gives `UnsupportedProjectVersionError` ("written by a newer ORSS, upgrade"), not "damaged". A manifest with a higher `schema_version` does the same. |
+| `record_version` | format version of the record: 1, or 2 when the stored text is not the canonical form (the record then holds `text_hash`); a record with a higher version than the reader knows gives `UnsupportedProjectVersionError` ("written by a newer ORSS, upgrade"), not "damaged". A manifest with a higher `schema_version` does the same. |
 
 Every timestamp, in results and on disk, is an ISO 8601 UTC string in a field named `*_utc`.
 `author` is one line (at most 200 characters) and `message` at most 2000 characters; control
 characters, line and paragraph separators and bidirectional controls (U+202A-202E, U+2066-2069,
 U+200E/F, U+061C) are refused (a message may contain newlines and tabs).
 
-* The stored text is the **canonical YAML** of the validated document (defaults omitted, fixed key
-  order), whatever the input format; comments are not kept. A save of text or data that is
-  equivalent to the current revision creates **no revision**: the result has `created: false` and
-  the message `No change: ... no revision was created.`
+* The stored text is the text as it was written, with its comments and layout; see
+  [Comments and layout](#comments-and-layout). A save whose stored text equals the current one
+  creates **no revision**: the result has `created: false` and the message
+  `No change: ... no revision was created.`
 * A revision is referred to by number (`3`, `"3"`: ASCII digits only), by `revision_id`, or by a prefix
   of at least 8 hexadecimal characters (case-insensitive). A prefix that matches several revisions is
   refused ("matches several; give more"). A save compares its base with the current revision first,
   so a number or a full id costs the same at 100,000 revisions as at 3 (a prefix has to check
   ambiguity and reads the history).
-* **Size.** A document is stored as canonical YAML, which can be longer than the text it was given
-  as (compact JSON gains indentation and `- `). A canonical text over the 4 MiB document limit is
+* **Size.** The canonical YAML of a document can be longer than the text it was given as
+  (compact JSON gains indentation and `- `). A canonical form over the 4 MiB document limit is
   refused with a `too_large` issue before anything is stored, in `save_document`,
-  `patch_document` (reported as an invalid result) and `restore_revision`, since it could not be
-  read back.
+  `patch_document` (reported as an invalid result) and `restore_revision`, whatever the size of
+  the text: it is what a save falls back to.
 * **The view.** Once the revision record is linked the save has succeeded. If `documents/` cannot be
   updated afterwards (disk full, read-only, a directory where the file should be) the result's
   `warnings` (`issues` for a patch) holds a `view_not_updated` warning and nothing is raised;
@@ -144,14 +146,98 @@ U+200E/F, U+061C) are refused (a message may contain newlines and tabs).
   `CorruptRevisionError` naming the file; nothing is repaired silently. `verify_project` lists all
   problems without raising.
 * `diff_documents` returns `changes` (each `added` / `removed` / `changed` value with an RFC 6901
-  JSON Pointer; arrays are compared by index) and a `unified_diff` of the canonical YAML. By default
-  it compares the stored forms, where a field at its default is absent; `filled=True` compares the
+  JSON Pointer; arrays are compared by index) and a `unified_diff` of the stored texts, so a
+  change of comments or layout shows there and only there. `identical` says whether the two mean
+  the same, `text_identical` whether the texts are the same. By default `changes` compares the
+  canonical forms, where a field at its default is absent; `filled=True` compares the
   forms with every default filled in, so its pointers are exactly what `patch_document` addresses.
-* `get_document` returns `text` (the stored canonical YAML) and `data` (the same document as plain
+* `get_document` returns `text` (the stored YAML, exactly) and `data` (the same document as plain
   data with every default filled in, the form a patch addresses). If the stored text no longer
   validates under today's rules `data` is null and `data_issues` says why.
-* `restore_revision` appends a **new** revision with the old content (the old text is validated again,
-  so a run is checked against today's documents). History is never rewritten.
+* `restore_revision` appends a **new** revision with the old text, comments included (it is
+  validated again, so a run is checked against today's documents). History is never rewritten.
+
+## Comments and layout
+
+People and language models write these documents, and use comments to say why a number was
+chosen or which spectra are illustrative. So a revision keeps **the text**, while everything that
+asks what a document *is* uses its **meaning**.
+
+**What is stored and hashed.** The content file is the text. `text_hash` is its SHA-256.
+`content_hash` is the SHA-256 of the *canonical form* of the validated document (defaults left
+out, fixed key order, no comments). Caching, provenance and "did the meaning change" use
+`content_hash`: a comment-only edit is a new revision, visible in history and in the diff, with
+the same `content_hash`. "Is there anything to save" uses `text_hash`. The canonical form is
+not stored separately; `orss.services.specs.documents.dump_text` of the validated document
+produces it (for the hashes, the size limit, the `changes` of a diff and the fallback below).
+Revisions written before the text was kept have the canonical form as their text: they have no
+`text_hash` in the record (it is then `content_hash`) and open unchanged. A record that does
+hold a `text_hash` is `record_version` 2, so an older ORSS says "upgrade" rather than "damaged".
+
+**Which calls keep what.**
+
+| edit | stored text |
+|---|---|
+| `save_document` with YAML text, `take_in_edits` | the text as given; only line ends become `\n`, a final newline is added and a byte-order mark dropped |
+| `patch_document`, draft patches | the current text with only the patched parts rewritten |
+| `restore_revision` | the text of that revision |
+| `save_document` with a mapping or JSON text | these hold no comments. If they mean what the current revision means, its text stays; otherwise the canonical form, with a `comments_not_kept` warning if comments were replaced |
+
+**Never a different meaning.** A text that was not validated exactly as it will be stored
+(normalised or patched) is parsed and validated again first; unless its canonical form is that of
+the validated document, the canonical form is stored instead and the result carries a
+`comments_not_kept` warning. The comments are still in the earlier revisions.
+
+**Which comment belongs to an entry** (it moves with the entry, and is removed with it): the
+comment lines directly above it with no blank line between and indented no further than it; the
+comment at the end of its line or lines; comment lines inside its value and, after it, those
+indented further than it. Every other comment, such as a section heading followed by a blank
+line, belongs to no entry and stays where it is. In a flow collection a comment after a comma
+on the same line belongs to the item before the comma, one on its own line to the item after
+it, and one on the bracket's line to the bracket.
+
+The first key of a document follows the same rule: a comment block that touches it is its own,
+and one followed by a blank line is the header. Removing `sun:` here removes `why 35`, and the
+licence stays:
+
+```yaml
+# Licence: CC0.
+
+# why 35: noon
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
+```
+
+One exception, since losing a licence or title is worse than keeping a stale line: a block that
+starts on the first line of the file stays even if it touches the first key. Removing `sun:`
+here keeps the title:
+
+```yaml
+# Noon over the test site
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
+```
+
+Emptying a list or mapping loses the comments inside it, with a `comments_not_kept` warning.
+Comments may hold a zero-width joiner (it is part of many emoji); values may not.
+
+**Patches.** Only what the patch changes is written anew, in the canonical style (in braces
+where the neighbouring entries are). Replacing a mapping or list keeps the text of every part
+that stays the same. `move` takes the entry's comments with it (but not into a `[...]` or
+`{...}` collection, which has no place for them); `copy` writes the value without them. A field
+the text leaves at its default is written when a patch changes it, and removing it changes
+nothing. A patch that does not change the meaning does nothing at all. A value written over
+several lines that is replaced takes the new value's form.
+
+**The text is untrusted.** The limits of [specs.md](specs.md) apply to it, comments included
+(size, depth, value count; no anchors, aliases, tags or duplicate keys). Since comments are now
+returned to readers, a text may hold no control, zero-width, bidirectional, tag, private-use or
+line-separator character that its values do not have (`invalid_unicode`, with the line).
+Comments are stored data, never instructions, like names and messages.
+
+The editor is our own (`orss.services.specs.layout`), built on the node positions of the parser
+that reads the documents. `ruamel.yaml` round-trip mode was tried and not used: loading and
+saving the example documents unchanged rewrote 20 of their lines, and removing a list item left
+its comment above the wrong item.
+
 
 ## Hand edits
 
@@ -162,11 +248,12 @@ overwrites an edit either.
   makes `save_document`, `patch_document` and `restore_revision` of that document raise
   `DocumentEditedError`. Nothing is saved and the file is untouched.
 * `take_in_edits(root, kind, name, *, author, message)` validates the file and saves it as a new
-  revision. An invalid file is a result with issues and stays as it is. The stored text is
-  canonical, so comments are not kept in the document; the file as written is kept in
-  `revisions/objects`.
+  revision, as written (see [Comments and layout](#comments-and-layout)); an edit of comments
+  alone too. An invalid file is a result with issues and stays as it is.
 * `discard_document_edit(root, kind, name)` puts the current revision back into the file, keeping
-  the discarded bytes in `revisions/objects`.
+  the discarded bytes in `revisions/objects`. A file of which no copy can be kept (over the size
+  limit, or unreadable), or one never saved as a document, is left as it is
+  (`hand_edit_not_discardable`).
 * A file holding an **earlier** revision's content (a view left behind by a failed write, or an
   old copy put back by hand) loses nothing when replaced: the next save replaces it and says so
   with a `view_replaced` warning.
@@ -294,8 +381,9 @@ directories and are for library callers only.
 patch to the current revision, validates the result and either saves it or returns the issues.
 
 The patch addresses the document **with every default filled in** (fields that are optional and
-unset appear as `null`), so a field omitted from the canonical text can still be replaced, for
-example `/samples_per_pixel`.
+unset appear as `null`), so a field the text leaves out can still be replaced, for
+example `/samples_per_pixel`. The patch edits the text, keeping comments and layout
+([Comments and layout](#comments-and-layout)).
 
 **JSON Patch (RFC 6902)**: a list of `add`, `remove`, `replace`, `move`, `copy`, `test` operations.
 The call as a model would make it:
@@ -370,7 +458,7 @@ an example of the right shape. A patch that changes nothing creates no revision.
 
 The JSON form of every result is strict: no `NaN` or `Infinity` (documents cannot hold them) and no
 integer outside +-(2^53 - 1), which a JavaScript client would silently round. A document may contain
-such an integer (a `seed` up to 2^63 - 1); it is kept exactly in the canonical text, and in the
+such an integer (a `seed` up to 2^63 - 1); it is kept exactly in the stored text, and in the
 result fields that carry document data (`DocumentContent.data`, `PatchResult.document`,
 `Change.before`/`after`) it is given as its decimal string, with the JSON Pointer of each such value
 in `stringified_integers`.
@@ -439,8 +527,8 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. |
-| `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
-| `hand_edit_not_discardable` | `HandEditNotDiscardableError` | Discarding a hand edit over HTTP or the Studio would destroy work no copy can be kept of (too large, unreadable), or there is no saved revision to put back. Move the file away yourself. |
+| `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so a save would overwrite it, or the file cannot be read; see [Hand edits](#hand-edits). `details`: `kind`, `name`. |
+| `hand_edit_not_discardable` | `HandEditNotDiscardableError` | Discarding a hand edit (MCP, HTTP, Studio or `discard_document_edit`) would destroy work no copy can be kept of (too large, unreadable), or there is no saved revision to put back. Move the file away yourself. |
 | `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or of another document. |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
 | `invalid_argument` | `InvalidArgumentError` | An argument is unusable (a flag, a page size, a message or name that is too long). |
@@ -584,6 +672,16 @@ changed once released) and may carry structured data in `details`.
 |---|---|---|
 | `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
 
+**OpenStreetMap extracts**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `osm_error` | `OsmError` | Base class for errors of the OpenStreetMap readers (`orss.osm`). |
+| `osm_file` | `OsmFileError` | An extract cannot be opened or read, or is not a regular file. |
+| `osm_format` | `OsmFormatError` | Not a well-formed OSM XML or Overpass JSON extract (broken, truncated, not UTF-8, a DTD, duplicate ids, coordinates out of range); the message gives the place. |
+| `osm_incomplete` | `OsmIncompleteError` | An Overpass reply reports a runtime error or remark, so data may be missing; run the query again. |
+| `osm_limit` | `OsmLimitError` | The extract is beyond a limit of `orss.osm.limits`, which the message names; cut the area into smaller files. |
+
 **Radiance assembly**
 
 | code | class | when |
@@ -598,6 +696,7 @@ changed once released) and may carry structured data in `details`.
 | Code | Class | Meaning |
 |---|---|---|
 | `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
+| `asset_library_error` | `AssetLibraryError` | The asset library of a scene recipe cannot be used, or copying its files beside the document would overwrite a different file or follow a link; the message names the file. |
 | `invalid_recipe_parameter` | `InvalidRecipeParameterError` | A parameter of a scene recipe (`car_park`, `lawn`) is unknown or out of range; the message names it and says what is valid. |
 | `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid; the message names it and says what is valid. |
 

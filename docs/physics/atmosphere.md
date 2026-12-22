@@ -65,6 +65,33 @@ source, neither tied to a grid:
 * **Tabulated.** `solar_irradiance_from_arrays` and `load_solar_irradiance_text` keep the samples
   the user supplies. No measured spectrum is bundled.
 
+**The measured sun (`solar_file.py`).** A run reads the TSIS-1 Hybrid Solar Reference Spectrum,
+version 2 (Coddington et al. 2021, doi:10.1029/2020GL091709; data doi:10.25980/ta3f-7h90; 0.1 nm
+samples of `Vacuum Wavelength` and `SSI` at 1 AU, 202 to 2730 nm), if the user has it: see
+`ORSS_SOLAR_SPECTRUM` in `docs/running.md`. It is not bundled (no licence statement was found).
+Its wavelengths are vacuum ones, as ORSS's and the gas table's are. Checked against independent
+figures: the Ca II, H-alpha and Ca-triplet cores lie within 0.04 nm of the published air
+wavelengths converted to vacuum; box means over the Landsat 7 ETM+ band limits are within 4 % of
+the USGS band irradiances (ChKur spectrum: +2.3, +0.6, +0.3, -1.1, -1.5, -3.5 % for bands 1-5
+and 7); it integrates to 1325.8 W m⁻² over 202-2730 nm (97.4 % of a total solar irradiance of
+1361) and 1202.3 W m⁻² over 400-2400 nm (no published figure for that interval was found).
+
+**Sun times gas: what remains.** A band radiance is the average of sun × transmittance over the
+band. The gas table holds one solar value per 1 nm cell (the cell's mean) and resolves
+transmittance inside it. Line by line (standard atmosphere, 1/cos 40° + 1), comparing this with
+sun × transmittance averaged inside each cell, the neglected correlation is at most 0.27 % for a
+1 nm band, 0.14 % for 5 nm and 0.04 % for 10 nm (all at the O2 A band; under 0.02 % at the
+Fraunhofer lines). Multiplying whole-band averages instead would be 0.5 to 0.7 % off at O2 A.
+The larger limit is the **1 nm cells themselves**: a band is rebuilt from values constant over
+1 nm, so at the centre of a line the error for Gaussian bands of 1 / 5 / 10 nm width is about
+33 / 0.5 / 0.2 % at Ca H and K, 8 / 0.1 / 0.01 % at H-alpha, 12 / 0.15 / 0.02 % at the Ca triplet
+and 37 / 1.0 / 0.2 % at O2 A. (An emulation of the cells with exact band integrals, not the
+run's response matrix.) **Bands near 1 nm wide at strong lines are not to be trusted:** they can be 8 to 37 % off.
+Bands of 5 nm and wider are within about 1 %.
+The bundled library states no wavelength medium for material spectra (see `spectral.md`). The
+h5py wheel (BSD-3-Clause) bundles HDF5 (BSD-style, `hdf5.txt` in the wheel) and zlib; its licence
+files and the libraries' links showed no GPL or LGPL part (macOS arm64 wheel checked).
+
 Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU. A `SolarSpectrum` is **always
 the spectrum at 1 AU** (the constructors take no distance); only the atmosphere backends divide
 it by `d²`, once.
@@ -817,9 +844,39 @@ wavelength.
 **Beyond the ends of the table.** Band tails may reach up to 25 nm past it. Cells of 1 nm are
 added there with the gas cross-sections of the end cell only; solar irradiance and scattering
 are the added cell's own. The absorption there is an extrapolation: the run names every band
-with more than 1 % of its response there, with the share. The line lists on disk begin at
-3965 cm-1 (2522 nm), so with their 25 cm-1 wings the table could be rebuilt only to about
-2506 nm; 2530 nm needs lines down to about 3928 cm-1.
+with more than 1 % of its response there, with the share. The table ends at 2529.5 nm
+([gas-table-build.md](gas-table-build.md), "Range"). The one exception is just below 399.5 nm.
+
+**Near ultraviolet, 384.5 to 399.5 nm.** Below a table that starts at or below 399.5 nm, added
+cells down to 384.5 nm hold ozone only (the end cell's cross-section), no warning is raised
+for them, and the run's provenance says so. Two-way, down and up, sun at 70 degrees (air mass
+3.92), on a 10 nm Gaussian band, what this gets wrong is at most about:
+
+| Absorber | Effect | Basis |
+|---|---|---|
+| O2-O2 collision band, left out | 0.009 % | Calculated from `O2-O2_2024.cia`, US Standard 1976, sea level |
+| Ozone, the 399.5 nm value held | 0.02 % | Serdyuchenko cross-sections: 6e-24 to 1.1e-23 cm2 here; whole depth at 500 DU is 1.7e-4 |
+| Water, left out | about 0.04 %, an estimate | See below |
+| Line absorption by other gases | none | No lines of CO2, CH4, N2O, CO here |
+
+Water is the weakest of these. No line list held here goes below 399 nm. From the lines that
+are held, the mean optical depth of 4 cm of water over 10 nm bins from 400 to 440 nm is about
+1e-4 (0.04 % two-way), and near-ultraviolet water bands are weaker still towards the blue: the
+largest detected near 363 nm is 2.7e-27 cm2 at 0.5 nm resolution (Lampel et al. 2017, Atmos.
+Chem. Phys. 17, 1271), 0.14 % if it filled a whole 10 nm band. Measurements at 393 to 397 nm
+are reported to agree with HITRAN2020 (Dupre et al. 2005, as cited in Atmos. Meas. Tech. 15,
+4463, 2022). The laboratory upper limit, 5e-26 cm2 from 340 to 420 nm (Wilson et al. 2016,
+JQSRT 170, 194), would allow 2.6 %, so it does not by itself prove the 0.1 %. These papers
+were read on the web as abstracts and summaries.
+
+Below 384.5 nm the warning stays. The O2-O2 band at 380 nm would change a 10 nm band by 0.30 %
+two-way and no file holding it reaches a run.
+
+**NO2 is not modelled**, here or anywhere in the table, and near 400 nm it absorbs far more
+than the above: with about 6e-19 cm2, a clean column (4e15 cm-2) changes the two-way value by
+about 0.9 % and a polluted one (5e16 cm-2) by about 11 % at the same air mass (0.55 % and 7 %
+with the sun at 40 degrees). The cross-section and columns are typical values from memory,
+not checked against a source.
 
 `points_in_intervals(table, band_supports)` selects the cells a sensor uses.
 

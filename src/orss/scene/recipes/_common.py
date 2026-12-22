@@ -18,8 +18,9 @@ from orss.errors import InvalidRecipeParameterError
 Document = dict[str, Any]
 Point = tuple[float, float]
 
-WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0)
-"""Where the illustrative spectra are tabulated."""
+WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0, 2600.0)
+"""Where the illustrative spectra are tabulated: far enough for the widest shipped sensor, whose
+last band reads to 2510 nm (full support 2515 nm), with a margin."""
 
 
 def curve(condition: float, worn: float, neglected: float, new: float = 0.0) -> float:
@@ -62,6 +63,13 @@ class RecipeParams(BaseModel):
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected; drives every effect."
     )
     seed: int = Field(default=0, ge=0, le=2**53, description="Same seed, same document.")
+    pixel_m: float = Field(
+        default=0.1,
+        ge=0.01,
+        le=10,
+        description="The ground pixel the scene is meant for: it chooses the level of detail of "
+        "library assets and leaves out those whose shape does not pass at it.",
+    )
     spectra: Literal["natural", "illustrative", "measured"] = Field(
         default="natural",
         description="'natural': measured classes for soil and vegetation, hand-drawn for "
@@ -100,11 +108,11 @@ def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
 
 # --------------------------------------------------------------------------- spectra
 
-_ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
+_DRAWN: dict[str, tuple[float, ...]] = {
     # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
     # 450-2200 nm in docs/research/surface-variation.md, section 1. Not measurements.
-    "asphalt_dark": (0.05, 0.060, 0.070, 0.078, 0.088, 0.109, 0.106, 0.09),
-    "asphalt_aged": (0.12, 0.146, 0.176, 0.189, 0.197, 0.201, 0.178, 0.16),
+    "asphalt_dark": (0.055, 0.069, 0.083, 0.096, 0.110, 0.134, 0.128, 0.11),
+    "asphalt_aged": (0.14, 0.172, 0.213, 0.238, 0.250, 0.255, 0.226, 0.20),
     "concrete": (0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.30, 0.27),
     "concrete_new": (0.20, 0.26, 0.33, 0.36, 0.38, 0.40, 0.36, 0.33),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
@@ -120,6 +128,15 @@ _ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
     "grass_thin": (0.04, 0.060, 0.110, 0.095, 0.42, 0.33, 0.20, 0.12),
     "grass_dry": (0.06, 0.075, 0.135, 0.160, 0.38, 0.35, 0.21, 0.16),
     "thatch": (0.07, 0.09, 0.16, 0.23, 0.33, 0.38, 0.26, 0.21),
+    "rubber": (0.03, 0.035, 0.038, 0.040, 0.042, 0.040, 0.040, 0.040),
+    "plastic": (0.10, 0.20, 0.22, 0.24, 0.26, 0.22, 0.15, 0.12),
+    "aluminium": (0.45, 0.55, 0.58, 0.58, 0.55, 0.65, 0.68, 0.68),
+    "galvanised": (0.25, 0.30, 0.33, 0.34, 0.36, 0.45, 0.50, 0.50),
+    "fabric": (0.04, 0.05, 0.05, 0.05, 0.20, 0.18, 0.10, 0.08),
+    "bark": (0.04, 0.06, 0.09, 0.12, 0.25, 0.30, 0.20, 0.15),
+    "needles": (0.02, 0.030, 0.060, 0.035, 0.38, 0.22, 0.12, 0.07),
+    "car_brown": (0.04, 0.05, 0.065, 0.11, 0.18, 0.15, 0.10, 0.08),
+    "car_yellow": (0.05, 0.08, 0.45, 0.55, 0.60, 0.40, 0.20, 0.15),
     "weeds": (0.03, 0.045, 0.095, 0.055, 0.45, 0.30, 0.17, 0.09),
     "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
@@ -131,9 +148,12 @@ _ILLUSTRATIVE: dict[str, tuple[float, ...]] = {
     "car_grey": (0.14, 0.17, 0.18, 0.18, 0.20, 0.18, 0.12, 0.10),
     "car_silver": (0.35, 0.45, 0.47, 0.47, 0.46, 0.38, 0.22, 0.18),
     "car_blue": (0.08, 0.20, 0.09, 0.035, 0.12, 0.10, 0.08, 0.07),
-    "car_red": (0.04, 0.045, 0.050, 0.40, 0.62, 0.30, 0.15, 0.10),
+    "car_red": (0.04, 0.040, 0.035, 0.28, 0.40, 0.30, 0.15, 0.10),
     "car_green": (0.04, 0.06, 0.15, 0.055, 0.14, 0.11, 0.08, 0.07),
 }
+
+_ILLUSTRATIVE = {role: (*values, values[-1]) for role, values in _DRAWN.items()}
+"""At 2600 nm each spectrum keeps its value at 2500 nm (chosen)."""
 
 MEASURED: dict[str, str] = {
     # Ids and classes of the starter pack (catalog/starter_pack.yaml); the asphalt ids are the

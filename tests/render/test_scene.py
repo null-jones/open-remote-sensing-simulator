@@ -10,7 +10,7 @@ from orss.errors import RenderError
 from orss.render.camera import Camera
 from orss.render.materials import Curve
 from orss.render.renderer import Renderer, RenderSettings
-from orss.render.scene import compile_scene
+from orss.render.scene import compile_scene, draw_spectrum
 from orss.scene.spec import SceneSpec
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
@@ -193,3 +193,23 @@ def test_smooth_sphere_shades_like_a_sphere():
     inside = r2.max(axis=(-1, -2)) < 0.64
     np.testing.assert_allclose(block.k_dir[..., 0][inside], expected[inside], atol=2e-3)
     assert tile.truth.instance_id[10, 10] == 1
+
+
+def test_draw_spectrum_gives_the_spectrum_the_compiled_scene_has():
+    """The public draw is the compiler's: same seed, material and instance, same curve."""
+    drawn = {"type": "class", "class": "soil.dry", "draw": "per_instance"}
+    objects = {f"b{i}": box(2 * i, "m", i) for i in range(1, 4)}
+    described = scene(objects, {"m": {"reflectance": drawn}})
+    built = compile_scene(described, seed=7, resolver=Resolver())
+    source = described.materials["m"].reflectance
+    curves = [
+        draw_spectrum("m", source, seed=7, resolver=Resolver(), instance_id=i) for i in range(1, 4)
+    ]
+    assert len({c.key for c in curves}) == 3
+    compiled = {m.reflectance.key for m in built.materials.materials}
+    assert {c.key for c in curves} <= compiled
+    assert draw_spectrum("m", source, seed=8, resolver=Resolver(), instance_id=1).key != (
+        curves[0].key
+    )
+    with pytest.raises(RenderError, match="material pack"):
+        draw_spectrum("m", source, seed=7)

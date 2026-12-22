@@ -741,26 +741,29 @@ def many_chunk_store(tmp_path: Path, rows: int, cols: int) -> Path:
     return store
 
 
-def _open_seconds(store: Path) -> float:
-    best = float("inf")
-    for _ in range(3):
-        start = time.perf_counter()
-        read_zarr(store).close()
-        best = min(best, time.perf_counter() - start)
+def _open_cpu_seconds(*stores: Path) -> list[float]:
+    """The least processor time of seven opens of each store, taken in turn: other programs on a
+    busy machine add to the elapsed time but not to this, and a slow spell hits every store."""
+    best = [float("inf")] * len(stores)
+    for _ in range(7):
+        for i, store in enumerate(stores):
+            start = time.process_time()
+            read_zarr(store).close()
+            best[i] = min(best[i], time.process_time() - start)
     return best
 
 
 def test_m4_open_time_is_linear_in_the_number_of_chunks(tmp_path: Path) -> None:
     """M4 (WP-1.7i item 13: the 20 000-chunk test is ``slow``; this default-run version
     asserts the scaling it guarded): opening 2 000 and then 4 000 one-pixel chunks takes about
-    twice as long, not four times (quadratic): the best of three opens at 4 000 is under 3.2x
-    the best of three at 2 000, plus 20 ms of noise allowance. Measured ratio about 2.0; the
-    old quadratic code gave about 4."""
+    twice as long, not four times (quadratic): the least processor time at 4 000 is under 3.2x
+    that at 2 000, plus 20 ms of noise allowance. Measured ratio about 2.0; the old quadratic
+    code gave about 4."""
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     small = many_chunk_store(tmp_path / "a", 40, 50)  # 2 000 chunks
     large = many_chunk_store(tmp_path / "b", 80, 50)  # 4 000 chunks
-    t_small, t_large = _open_seconds(small), _open_seconds(large)
+    t_small, t_large = _open_cpu_seconds(small, large)
     assert t_large < 3.2 * t_small + 0.02, (t_small, t_large)
     with read_zarr(large) as opened:
         assert opened["labels"].shape == (80, 50)

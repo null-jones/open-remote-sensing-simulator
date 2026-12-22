@@ -62,6 +62,7 @@ These environment variables apply to it:
 |---|---|
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
+| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 
@@ -86,6 +87,7 @@ more disk than is free is refused before anything is loaded or rendered.
 |---|---|
 | `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`; and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
+| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
 A material whose reflectance is a number or a table typed into a document is marked
@@ -102,7 +104,9 @@ seed and pack give identical files.
 
 **`surface_reflectance` is the albedo of the materials** each pixel sees. It is not the apparent
 reflectance of the image: shadow, shading, slopes and light from neighbours are not in it. Use it
-as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees.
+as the truth about materials, and `toa_reflectance` or `radiance` for what the sensor sees. It is
+the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
+scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
 **One view angle.** The atmosphere is computed for the view angle at the image centre and used for
 every pixel. The run computes the atmosphere again for the view directions of the frame's corners
@@ -184,7 +188,11 @@ print("\n".join(report.lines()))
 
 - Results are not yet validated against field measurements.
 - Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
-  continuum, NO2 and line mixing; the solar spectrum is synthetic.
+  continuum, NO2 and line mixing; the solar spectrum is synthetic unless a measured one is given
+  (`ORSS_SOLAR_SPECTRUM`).
+- Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
+  line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
+  37 % (O2 A). At 5 nm these are 1 % or less.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.

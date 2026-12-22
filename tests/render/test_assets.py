@@ -126,9 +126,7 @@ def test_a_vertex_very_far_away_is_reported(tmp_path):
     assert "units" in note
 
 
-def test_layered_surfaces_are_refused_by_name():
+def test_layered_surfaces_are_compiled_with_their_layers():
     road = {"type": "layered", "base": {"material": "grey"}}
-    document = scene({"a": box(0, "road")}, {"road": road})
-    with pytest.raises(RenderError, match="layered") as failure:
-        compile_scene(document)
-    assert failure.value.pointer == "/materials/road"
+    compiled = compile_scene(scene({"a": box(0, "road")}, {"road": road}))
+    assert compiled.layered is not None

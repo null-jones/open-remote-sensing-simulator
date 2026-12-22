@@ -79,7 +79,10 @@ def small_limit(monkeypatch: pytest.MonkeyPatch, root: Path, scene_text: str) ->
     """A project with a saved scene, then a canonical-size limit just above that scene."""
     first = save_document(root, "scene", "flat", scene_text)
     assert first.revision is not None
-    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", first.revision.size_bytes + 40)
+    checked = check_data(yaml.safe_load(scene_text), "scene")
+    assert checked.spec is not None
+    limit = len(dump_text(checked.spec).encode()) + 40
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", limit)
     return root
 
 
@@ -119,7 +122,8 @@ def test_commit_itself_refuses_oversize_text(root: Path, scene_text: str) -> Non
             layout,
             "scene",
             "x",
-            "a: " + "b" * (MAX_DOCUMENT_BYTES + 1),
+            "a: 1",
+            canonical="a: " + "b" * (MAX_DOCUMENT_BYTES + 1),
             base=None,
             author="a",
             message="",

@@ -169,6 +169,12 @@ def _areas(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> list[list
 # --------------------------------------------------------------------------- cost
 
 
+def _peak(layer: object) -> float:
+    """How much denser than its mean a gathered layer is at most (and is generated at)."""
+    cluster = getattr(layer, "cluster", None)
+    return 1.0 if cluster is None else 1.0 + 3.0 * cluster.contrast
+
+
 def _random_shapes(layer: object) -> tuple[float, float]:
     """``(shapes per square metre, shapes expected near one point)`` of a layer's random ones."""
     if isinstance(layer, PatchesLayer):
@@ -179,14 +185,15 @@ def _random_shapes(layer: object) -> tuple[float, float]:
         if density is None:
             assert layer.coverage is not None  # noqa: S101 - the model requires one of the two
             density = -math.log1p(-layer.coverage) / (mean_square * aspect)
+        density *= _peak(layer)
         return density, density * (1.5 * high) ** 2
     if isinstance(layer, SpotsLayer):
         reach = layer.diameter_m[1] * (1.6 if layer.droplets == 0 else 6.4)
-        density = layer.density_per_m2 or 0.0
+        density = (layer.density_per_m2 or 0.0) * _peak(layer)
         return density * (1 + layer.droplets), density * reach**2
     if isinstance(layer, CracksLayer) and layer.pattern == "linear":
         step = min(layer.spacing_m / 10, 0.4)
-        pieces = 2.0 / layer.spacing_m / step
+        pieces = 2.0 / layer.spacing_m / step * _peak(layer)
         return pieces, pieces * 0.25
     return 0.0, 0.0
 
