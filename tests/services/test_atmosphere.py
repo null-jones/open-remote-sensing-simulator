@@ -240,7 +240,7 @@ def test_angles_and_grid_outside_the_backend_are_refused_when_resolved() -> None
     assert refusal(spec(), sun=sun(75)).path == "/sun/solar_zenith_deg"
     view = Platform(type="fixed", altitude_m=786_000.0, view_zenith_deg=75)
     assert refusal(spec(), platform=view).path == "/platform/view_zenith_deg"
-    assert refusal(spec(), grid=SpectralGrid([500.0, 2700.0])).path == "/spectral_grid"
+    assert refusal(spec(), grid=SpectralGrid([200.0, 700.0])).path == "/spectral_grid"
 
 
 EXAMPLE_RUNS = (
@@ -341,3 +341,16 @@ def test_sun_from_time_needs_an_origin_and_daylight() -> None:
     origin = GeodeticOrigin(latitude_deg=35.2, longitude_deg=-115.6)
     with pytest.raises(SpecValidationError, match="below the horizon"):
         resolve(spec(), sun=night, origin=origin)
+
+
+@pytest.mark.parametrize("name", ["none", "midlatitude_summer_clear"])
+def test_a_grid_beyond_2600_nm_is_refused_with_either_atmosphere(name: str) -> None:
+    """WP-6.0b: also at the start of a run, whatever the sun's spectrum covers."""
+    atmosphere = load_preset("atmosphere", name)
+    assert isinstance(atmosphere, AtmosphereSpec)
+    resolve(atmosphere, grid=SpectralGrid.regular(2500.0, 2600.0, 10.0))
+    with pytest.raises(SpecValidationError) as caught:
+        resolve(atmosphere, grid=SpectralGrid.regular(2500.0, 2610.0, 10.0))
+    (issue,) = caught.value.issues
+    assert issue.code is IssueCode.THERMAL_NOT_SIMULATED
+    assert issue.path == "/spectral_grid/stop_nm"
