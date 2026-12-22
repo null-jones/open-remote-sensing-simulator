@@ -4369,7 +4369,9 @@ export interface operations {
     };
     createCarParkExample: {
         parameters: {
-            query?: never;
+            query?: {
+                scene_only?: boolean;
+            };
             header?: never;
             path: {
                 slug: string;

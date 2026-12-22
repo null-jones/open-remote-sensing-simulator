@@ -80,13 +80,20 @@ export async function copyExample(slug: string, kind: Kind, name: string): Promi
   );
 }
 
+/** The car park, which the server writes: its cars depend on what the server has. With
+ * `sceneOnly`, just the scene, for a project that has its own sensor and run. */
+export async function writeCarPark(slug: string, sceneOnly = false): Promise<void> {
+  await unwrap(
+    api.POST('/api/v1/projects/{slug}/examples/car-park', {
+      params: { path: { slug }, query: { scene_only: sceneOnly } },
+    }),
+  );
+}
+
 /** A project filled with the shipped example documents. */
 export async function createExample(example: Example, taken: string[]): Promise<string> {
   const slug = await createProject(example, taken);
-  if (!example.documents.length)
-    await unwrap(
-      api.POST('/api/v1/projects/{slug}/examples/car-park', { params: { path: { slug } } }),
-    );
+  if (!example.documents.length) await writeCarPark(slug);
   for (const [kind, name] of example.documents) await copyExample(slug, kind, name);
   return slug;
 }

@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { api, unwrap, type Kind } from '../api/client';
 import { projectHref } from '../components/ui';
-import { copyExample, EXAMPLES } from '../lib/example';
+import { copyExample, EXAMPLES, writeCarPark } from '../lib/example';
 import { navigate } from '../lib/router';
 import { toasts } from '../ui';
 import { SCENES } from './choices';
@@ -14,7 +14,7 @@ import { pictureOf } from './pictures';
 type Start = { run: string; documents: readonly (readonly [Kind, string])[] };
 
 const STARTS: Record<(typeof SCENES)[number]['name'], Start> = {
-  car_park_demo: EXAMPLES.carPark,
+  car_park: EXAMPLES.carPark,
   orchard: {
     run: 'orchard',
     documents: [
@@ -37,6 +37,8 @@ export function Start({ slug }: { slug: string }) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       );
+      if (!start.documents.length && !has.documents.some((d) => d.kind === 'run'))
+        await writeCarPark(slug);
       for (const [kind, name] of start.documents)
         if (!has.documents.some((d) => d.kind === kind && d.name === name))
           await copyExample(slug, kind, name);

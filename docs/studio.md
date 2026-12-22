@@ -64,7 +64,7 @@ somebody has edited since. This is remembered while the page is open: a reload f
 
 A minus typed in latitude or longitude means south or west; the letter beside the field switches
 sides. **Simulate** waits for changes still being saved, and is off while the sun is down. A new,
-empty project offers the three scenes to start from.
+empty project, new ones included, opens here and offers the three scenes to start from.
 
 A scene card shows a simulated picture (your own scenes: the last one made). A sensor card,
 marked *Preview*, is 48 m of ground seen from above and averaged to that sensor's pixel: no air,

@@ -65,12 +65,14 @@ function useBareAddress(slug: string | null) {
   const [stayed, setStayed] = useState<string | null>(null);
   if (stayed !== null && stayed !== slug) setStayed(null);
   const known = !!slug && documents.isFetchedAfterMount && !documents.isError;
-  const run = !!documents.data?.documents.some((d) => d.kind === 'run');
+  // With a run there is something to set up, and an empty project is offered scenes there.
+  const found = documents.data?.documents;
+  const setUp = !!found && (found.length === 0 || found.some((d) => d.kind === 'run'));
   useEffect(() => {
     if (!slug || stayed === slug || !known) return;
-    if (run) navigate(stageHref(slug, 'setup'), { replace: true });
+    if (setUp) navigate(stageHref(slug, 'setup'), { replace: true });
     else setStayed(slug);
-  }, [slug, stayed, known, run]);
+  }, [slug, stayed, known, setUp]);
   return !!slug && stayed !== slug && !documents.isError;
 }
 

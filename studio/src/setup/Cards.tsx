@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, unwrap, type Kind } from '../api/client';
 import { Link, projectHref } from '../components/ui';
 import { documentsQuery } from '../lib/documents';
-import { copyExample } from '../lib/example';
+import { copyExample, writeCarPark } from '../lib/example';
 import { POLL } from '../lib/poll';
 import { useLastPicture } from '../scene3d/Simulated';
 import { PATCH_M } from '../scene3d/patch';
@@ -244,7 +244,8 @@ export function Cards(props: {
     try {
       // A shipped example is copied in the first time it is chosen.
       if (name && !names(kind).includes(name)) {
-        await copyExample(slug, kind, name);
+        if (kind === 'scene' && name === 'car_park') await writeCarPark(slug, true);
+        else await copyExample(slug, kind, name);
         await documents.refetch();
       }
       props.save('run', props.run, patch as Record<string, unknown>, news);

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
+import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
 import { About } from './About';
@@ -28,18 +29,6 @@ type Source = { kind: 'scene' | 'run'; name: string };
 const LIST_LIMIT = 200;
 const SCALE_PX = 120;
 
-function useSources(slug: string) {
-  return useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-  });
-}
-
 /** The scene seen from straight above, and what stands in it. */
 export type TopView = { picture: HTMLCanvasElement; classes: string[] };
 
@@ -51,7 +40,7 @@ export function View3D(props: {
   onTopView?: (view: TopView) => void;
 }) {
   const { slug, kind, name } = props;
-  const documents = useSources(slug);
+  const documents = useQuery(documentsQuery(slug));
   const found = (documents.data?.documents ?? []).filter(
     (d) => d.kind === 'scene' || d.kind === 'run',
   );

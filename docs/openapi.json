@@ -7102,6 +7102,16 @@
               "title": "Slug",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "scene_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Scene Only",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
