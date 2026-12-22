@@ -48,6 +48,9 @@ def test_save_and_load_round_trip(make, tmp_path):
     checksum = save_gas_table(table, tmp_path / "gas.npz")
     assert len(checksum) == 64
     loaded = load_gas_table(tmp_path / "gas.npz")
+    assert table.content_sha256 == checksum
+    assert loaded.content_sha256 == checksum
+    assert make(provenance="other").content_sha256 != checksum
     assert loaded.wavelength_medium == "vacuum"
     assert loaded.absent == ("H2O continuum",)
     assert loaded.n_cells == 2
