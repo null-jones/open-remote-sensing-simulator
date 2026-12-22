@@ -44,7 +44,9 @@ class RunCheck:
         """The top-down plan as PNG bytes."""
         camera = Camera.of(self.bundle.sensor, self.bundle.acquisition)
         items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
-        return draw_plan(items, camera, sun_angles(self.bundle.acquisition), self.geometry)
+        sun = sun_angles(self.bundle.acquisition)
+        ground = self.bundle.scene.ground.semantic_class
+        return draw_plan(items, camera, sun, self.geometry, ground)
 
     def brief(self) -> dict[str, object]:
         """The few facts of the summary that say whether the picture is the intended one,
@@ -81,6 +83,11 @@ class RunCheck:
             "partly": counts.partly_in_view,
             "out": counts.out_of_view,
         }
+        if counts.partly_in_view:
+            named = counts.partly_in_view_names[:5]
+            out["partly_in_view"] = [*named]
+            if counts.partly_in_view > len(named):
+                out["partly_in_view_more"] = counts.partly_in_view - len(named)
         sun = s.sun
         if sun is not None:
             out["shadows"] = {

@@ -42,7 +42,7 @@ def test_a_clean_scene_has_a_summary_and_no_layout_warnings(project: Call) -> No
     summary = run["summary"]
     # 120 m up, 3.45 um pixels, 8 mm lens... the full example sensor: H * p / f.
     assert summary["gsd_nadir_m"] > 0
-    assert summary["objects"] == {"total": 4, "in_view": 4, "partly": 0, "out": 0}
+    assert summary["objects"] == {"total": 5, "in_view": 5, "partly": 0, "out": 0}
     east = summary["footprint_m"]["east"]
     assert east[1] == -east[0] > 0
     assert summary["camera"]["position_m"] == [0.0, 0.0, 120.0]

@@ -10,6 +10,7 @@ import os
 import re
 import stat
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,16 @@ def _brace_header(separator: bytes, size: int) -> bytes:
     return head + separator * count + tail
 
 
+def _cpu_seconds(parse: Callable[[bytes], object], data: bytes) -> float:
+    """Processor time of ``parse(data)``: the best of three, each at least a clock tick."""
+    best = float("inf")
+    for _ in range(3):
+        start = time.process_time()
+        parse(data)
+        best = min(best, time.process_time() - start)
+    return max(best, 1e-4)
+
+
 @pytest.mark.parametrize(
     ("separator", "lines"), [(b"1\n", 520_000), (b"\f", 1_040_000)], ids=["newline", "formfeed"]
 )
@@ -73,18 +84,18 @@ def test_header_at_the_size_limit_with_one_brace_field_parses_in_linear_time(
     separator: bytes, lines: int
 ) -> None:
     """M3: a header of exactly max_header_bytes holding a brace field over about a million lines
-    parses in well under a second. Measured: 0.03 s (newlines) and 0.08 s (form feeds) here, against
-    8 s and 16 s for the quadratic parser; the bound of 2 s is at least 25 times the measured
-    time."""
+    parses in time proportional to its size. Eight times the size takes about 8 times as long with
+    a linear parser and about 64 times with a quadratic one; the bound of 24 is a factor of about
+    2.7 from both. Processor time is used, best of three, so that a busy machine does not matter
+    (a limit of 2 s of clock time once failed on a slow CI runner)."""
     data = _brace_header(separator, DEFAULT_READ_LIMITS.max_header_bytes)
     assert len(data) <= DEFAULT_READ_LIMITS.max_header_bytes
     assert len(data) > DEFAULT_READ_LIMITS.max_header_bytes - len(separator)
     assert data.count(separator) > lines
-    start = time.perf_counter()
-    header = parse_envi_header(data)
-    elapsed = time.perf_counter() - start
-    assert "wavelength" in header.fields
-    assert elapsed < 2.0, f"{elapsed:.2f} s"
+    assert "wavelength" in parse_envi_header(data).fields
+    small = _brace_header(separator, DEFAULT_READ_LIMITS.max_header_bytes // 8)
+    growth = _cpu_seconds(parse_envi_header, data) / _cpu_seconds(parse_envi_header, small)
+    assert growth < 24.0, f"8 times the size took {growth:.1f} times as long"
 
 
 def test_brace_field_across_many_lines_keeps_its_values() -> None:
