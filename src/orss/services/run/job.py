@@ -135,7 +135,10 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         into_existing=True,
         progress=progress,
         check_cancelled=context.cancel.raise_if_cancelled,
-        live=context.progress if parameters.live_preview else None,
+        # a context built by hand may report progress without being able to show pictures
+        live=context.progress
+        if parameters.live_preview and hasattr(context.progress, "publish_preview")
+        else None,
     )
     for warning in report.warnings:
         context.progress.log(warning)
