@@ -271,7 +271,8 @@ def _gas_tables(
         )
 
         two_way, adjacent = binned(products.direct), binned(products.diffuse)
-        t_up = mean(up)
+        # a mean of ones can round to just above 1 (a sensor on the ground)
+        t_up = np.minimum(mean(up), 1.0)
         tables = AtmosphereTables(
             grid=grid,
             solar_irradiance_toa_w_m2_nm=binned(solar_cell[used]),

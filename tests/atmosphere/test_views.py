@@ -11,6 +11,7 @@ import sys
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 import pytest
@@ -160,9 +161,8 @@ def test_a_node_does_not_depend_on_the_others_asked_for() -> None:
     assert alone[ViewNode(9, 2)].content_hash() == together[ViewNode(9, 2)].content_hash()
 
 
-def gas_backend(workers: int = 1) -> DiscreteOrdinatesBackend:
-    """Invented lines of two gases around 940 nm, so that the two-way, adjacency and coupling
-    products of the gas path are all non-trivial."""
+def synthetic_lines() -> ModuleType:
+    """``gas/synthetic.py``, loaded by path (the suite uses importlib import mode)."""
     name = "gas_synthetic_lines"
     if name not in sys.modules:
         source = Path(__file__).parent / "gas" / "synthetic.py"
@@ -172,10 +172,16 @@ def gas_backend(workers: int = 1) -> DiscreteOrdinatesBackend:
         module = importlib.util.module_from_spec(spec)
         sys.modules[name] = module
         spec.loader.exec_module(module)
-    syn = sys.modules[name]
-    edges = np.array([938.0, 940.0, 942.0, 944.0])
+    return sys.modules[name]
+
+
+def gas_backend(workers: int = 1, first_nm: float = 938.0) -> DiscreteOrdinatesBackend:
+    """Invented lines of two gases in three 2 nm cells, so that the two-way, adjacency and
+    coupling products of the gas path are all non-trivial."""
+    syn = synthetic_lines()
+    edges = first_nm + 2.0 * np.arange(4)
     points = [syn.uniform_points(low, high, 0.5) for low, high in pairwise(edges)]
-    centre = 1e7 / 941.0
+    centre = 1e7 / (first_nm + 3.0)
     lines = {
         "H2O": [syn.Line(centre, 4e-23, 0.07, 0.35, 0.7, 100.0, -0.01, 18.0)],
         "O2": [syn.Line(centre + 3.0, 1e-24, 0.05, 0.05, 0.7, 50.0, 0.0, 32.0)],
@@ -198,6 +204,35 @@ def test_with_gases_a_node_is_what_compute_gives(altitude: float | None) -> None
         assert np.ptp(direct.transmittance_up) > 0.01  # the lines do absorb
         assert tables.line_products.gas_absorption == direct.line_products.gas_absorption
         assert_same(direct, tables, 1e-10)
+
+
+def test_with_gases_a_node_is_what_compute_gives_below_the_table_near_400_nm() -> None:
+    """Below a table that starts at 399.5 nm the added cells are clear apart from ozone
+    (WP-1.9e); a node takes the same cells as a single view."""
+    backend = gas_backend(first_nm=399.5)
+    grid = SpectralGrid([390.0, 395.0, 400.0, 403.0])
+    base = geometry(3000.0)
+    node = ViewNode(9, 2)
+    tables = backend.compute_views(STATE, base, grid, [node])[node]
+    direct = backend.compute(STATE, node.geometry(base), grid)
+    assert direct.line_products is not None
+    assert tables.line_products is not None
+    assert "taken as clear" in direct.line_products.gas_absorption
+    assert tables.line_products.gas_absorption == direct.line_products.gas_absorption
+    assert_same(direct, tables, 1e-10)
+
+
+def test_with_gases_a_sensor_on_the_ground_sees_through_nothing() -> None:
+    """The mean of a transmittance of 1 over a cell's points rounds to just above 1."""
+    base = geometry(0.0)
+    backend = gas_backend()
+    single = backend.compute(STATE, base, GAS_GRID)
+    nodes = backend.compute_views(STATE, base, GAS_GRID, CHECKED[:3])
+    for tables in (single, *nodes.values()):
+        assert np.all(tables.transmittance_up <= 1.0)
+        np.testing.assert_allclose(tables.transmittance_up, 1.0, rtol=1e-12, atol=0)
+        assert np.all(tables.transmittance_up_diffuse == 0.0)
+        assert np.all(tables.path_radiance_w_m2_sr_nm == 0.0)
 
 
 def test_worker_processes_give_the_same_node_tables() -> None:
