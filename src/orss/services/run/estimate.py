@@ -21,12 +21,24 @@ from orss.services.specs.crosscheck import RunBundle
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
+    "VIEW_LAYERS",
     "PreviewSettings",
     "RunEstimate",
     "estimate_run",
     "memory_budget_bytes",
     "run_camera",
 ]
+
+#: The per-pixel geometry layers a run can write: unit and description.
+VIEW_LAYERS = {
+    "view_zenith_deg": ("deg", "Zenith angle of the camera at the ground the pixel centre sees"),
+    "view_azimuth_deg": ("deg", "Azimuth towards the camera there, clockwise from north"),
+    "sun_zenith_deg": ("deg", "Zenith angle of the sun there; the image is lit by one sun"),
+    "sun_azimuth_deg": ("deg", "Azimuth towards the sun there, clockwise from north"),
+    "slant_range_m": ("m", "Distance from the camera to that point, spherical Earth"),
+    "gsd_across_m": ("m", "Ground length of the pixel between its left and right edges"),
+    "gsd_along_m": ("m", "Ground length of the pixel between its top and bottom edges"),
+}
 
 #: Environment variable that limits the memory a run may plan to use, in GB (10^9 bytes).
 MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
@@ -197,6 +209,7 @@ def estimate_run(
         "abundance": 4 * materials,
         "shadow_fraction": 4,
         "height": 4,
+        **dict.fromkeys(VIEW_LAYERS, 4),
     }
     scratch = (1 + bases) * nodes * 4 + 4 * bands  # transfer, and radiance always
     if "surface_reflectance" in outputs:

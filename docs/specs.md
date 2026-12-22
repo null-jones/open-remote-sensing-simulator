@@ -630,7 +630,8 @@ place or angles give another sun than the scene states, `orss run` warns with bo
 
 Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
 `class_mask`, `instance_mask`, `instance_id`, `abundance` (material fractions per pixel),
-`shadow_fraction`, `height`; each at most once. `instance_id` and `instance_mask` name the same
+`shadow_fraction`, `height`, `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`,
+`sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m`; each at most once. `instance_id` and `instance_mask` name the same
 layer. `dn` needs the sensor's
 `optics.aperture_diameter_mm`.
 

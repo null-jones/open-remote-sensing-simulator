@@ -990,3 +990,25 @@ With the HITRAN table in O2, water and CO2 bands (two cases, 16 views, so a smal
 `T_up` 0.04 / 0.004, path radiance 0.13 / 0.12, `t_d` 0.08 / 0.04, two-way direct 0.06 / 0.006,
 two-way sky 0.69 / 0.25, adjacency 0.14 / 0.04, direct coupling 0.39 / 0.03. The two-way sky
 figure is above 0.5 percent; it is inside the 1 percent budget.
+
+### Pixel geometry and control points
+
+`orss.render.view_geometry` meets each pixel's ray with a sphere (mean radius 6 371 008.8 m) at
+the height of what the pixel sees, and gives the angles from the vertical there, the range and
+the pixel's size on the ground. The one sun of the image is seen from each point's own vertical.
+The camera's distance is `sqrt((R cos z)^2 + h^2 + 2Rh) - R cos z` where the flat `h / cos z`
+differs by more than 0.1 %: a satellite 30 degrees off nadir at 600 km is 1.7 % nearer than on
+a flat Earth; aircraft keep their bytes. Refraction and the scene's own curvature are not
+modelled (the ground is the target's tangent plane).
+
+Tables are to be formed at control points of the image at most 1 degree apart and blended
+bilinearly between them. Measured against interpolation at the cell's middle and edge middles
+(two atmospheres, sun 30 and 70 degrees, 65 cell centres each, turned at random; 450, 670 and
+1650 nm; no gas), maximum / 95th percentile in percent:
+
+| Spacing | path radiance | `T_up` | `t_d` |
+|---|---|---|---|
+| 1 degree | 0.11 / 0.04 | 0.12 / 0.02 | 0.02 / 0.01 |
+| 2 degrees | 0.43 / 0.16 | 0.46 / 0.07 | 0.08 / 0.04 |
+
+The maxima are at view zenith 60 to 70; below 45 degrees 2 degrees of spacing gives 0.18.

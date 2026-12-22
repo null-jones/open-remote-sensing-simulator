@@ -12,7 +12,8 @@ The conventions are the ones the renderer is tested against (``validation/l1/geo
   ``nadir_gsd_m``: the GSD at nadir is altitude x pixel pitch / focal length.
 * Pixel ``(row, column)`` covers ``row <= v <= row + 1``, ``column <= u <= column + 1``.
 
-Flat-Earth geometry, as in ``docs/specs.md``.
+Flat ground, as in ``docs/specs.md``; the camera's distance is that of a spherical Earth where
+it differs (:func:`orss.render.view_geometry.slant_range_m`).
 """
 
 import math
@@ -22,6 +23,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.instrument.spec.models import FramingCamera, SensorSpec
+from orss.render.view_geometry import slant_range_m
 from orss.services.specs.acquisition import EffectiveAcquisition
 
 __all__ = ["Camera", "azimuth_deg", "direction"]
@@ -96,7 +98,7 @@ class Camera:
     @property
     def slant_range_m(self) -> float:
         """Distance from the camera to the target."""
-        return self.altitude_m / math.cos(math.radians(self.view_zenith_deg))
+        return slant_range_m(self.altitude_m, self.view_zenith_deg)
 
     @property
     def position_m(self) -> FloatArray:

@@ -129,6 +129,8 @@ Where these differ from the text above, these hold.
 
 - Amended in WP-1.14b: the lattice is 5° × 15° (208 nodes), not 5° × 30°, and the interpolation is Catmull-Rom cubic convolution (continuous first derivative) on the variables listed in `docs/physics/atmosphere.md`, "Between the nodes". With 5° × 30° and the values themselves the path radiance was up to 5.5 % off between 60 and 70° at sun 70°; logarithms on 5° × 15° give 0.38 %. Evaluating more nodes costs little, as they come from the same solves; cache entries per full lattice grow from 112 to 208. Measured on 144 wavelengths with the gas table: 109 kB a node, so about 330 MB for a full lattice at 2101 wavelengths, and the default 500 MB bound holds one such set.
 
+- Amended in WP-1.14c: control points are at most 1° apart, not 2°. At 2° the blend differs from interpolation by up to 0.47 % (above the 0.05 % expected here), at 1° by up to 0.12 %. Satellite ranges differ from the flat ones by 1.7 % at 30° off nadir (33° at the ground) from 600 km.
+
 ## Testing
 
 | Test | Oracle and tolerance |

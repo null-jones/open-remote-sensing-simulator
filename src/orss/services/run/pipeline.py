@@ -44,6 +44,7 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.render.view_geometry import pixel_geometry
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
@@ -60,7 +61,12 @@ from orss.services.run.accuracy import (
     view_angle_text,
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
-from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
+from orss.services.run.estimate import (
+    STRIP_BYTES,
+    VIEW_LAYERS,
+    RunEstimate,
+    memory_budget_bytes,
+)
 from orss.services.run.notes import (
     brief_notes,
     key_notes,
@@ -467,6 +473,7 @@ def _write(
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
+    layers += _view_layers(plan, made, staging / "scratch")
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     credit = attribution_text(plan.credits, plan.spectra, plan.attributions)
     if credit:
@@ -581,7 +588,9 @@ def _render(
     transfer = _memmap(scratch / "transfer.npy", np.float32, (rows, columns, 1 + bases, nodes))
     materials = len(plan.scene.labels.materials)
     truth: dict[str, NDArray[Any]] = {}
-    for name in sorted(outputs & set(_TRUTH_LAYERS)):
+    # the view layers are measured to the surface each pixel sees
+    needed = outputs | ({"height"} if outputs & set(VIEW_LAYERS) else set())
+    for name in sorted(needed & set(_TRUTH_LAYERS)):
         _, dtype, *_ = _TRUTH_LAYERS[name]
         shape = (rows, columns, materials) if name == "abundance" else (rows, columns)
         truth[name] = _memmap(scratch / f"{name}.npy", dtype, shape)
@@ -757,6 +766,34 @@ def _band_table(plan: RunPlan) -> BandTable:
     )
 
 
+def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer, ...]:
+    """The per-pixel geometry layers the run asks for, strip by strip (ADR-0005)."""
+    wanted = [name for name in VIEW_LAYERS if name in _outputs(plan)]
+    if not wanted:
+        return ()
+    camera = render_camera(plan.camera)
+    geometry = plan.atmosphere.geometry
+    shape = (camera.rows, camera.cols)
+    out = {name: _memmap(scratch / f"{name}.npy", np.float32, shape) for name in wanted}
+    step = max(1, STRIP_BYTES // (camera.cols * 512))
+    for start in range(0, camera.rows, step):
+        strip = slice(start, start + step)
+        # a pixel that sees nothing is measured at the height of the target
+        height = np.nan_to_num(made.truth["height"][strip], nan=camera.target_m[2])
+        seen = pixel_geometry(
+            camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
+        )
+        for name, array in out.items():
+            array[strip] = getattr(seen, name)
+    layers = []
+    for name in wanted:
+        unit, description = VIEW_LAYERS[name]
+        layers.append(
+            Layer(name, out[name], LayerKind.TRUTH, unit, None, np.nan, description, copy=False)
+        )
+    return tuple(layers)
+
+
 def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
     if made.noise is None:
         return ()
@@ -868,7 +905,7 @@ def _layers(
                 )
             )
     for name, (_, _, kind, unit, nodata) in _TRUTH_LAYERS.items():
-        if name in truth:
+        if name in truth and name in outputs:
             layers.append(Layer(name, truth[name], kind, unit, None, nodata, copy=False))
     return tuple(layers)
 
