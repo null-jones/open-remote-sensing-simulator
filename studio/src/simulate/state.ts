@@ -1,6 +1,5 @@
 /** What the Simulate stage says, worked out from what the server says: nothing here is guessed. */
 import type { Schema } from '../api/client';
-import { ACTIVE } from '../frame/work';
 
 type Job = Schema<'JobStatus'>;
 type Live = Schema<'LiveState'>;
@@ -38,7 +37,7 @@ export function chooseJob(jobs: readonly Job[], asked?: string, shown?: string) 
   if (asked) return asked;
   const held = jobs.find((j) => j.job_id === shown);
   if (held) {
-    if (ACTIVE.has(held.state)) return held.job_id;
+    // A run that has not ended has no end for anything to come after.
     const ended = held.finished_utc ? Date.parse(held.finished_utc) : Infinity;
     const later = jobs.find((j) => Date.parse(j.submitted_utc) > ended);
     return later?.job_id ?? held.job_id;
@@ -99,7 +98,9 @@ export function failureText(error: Job['error']): { what: string; todo: string }
   if (!error) return { what: 'The run failed.', todo: 'Try again from Set up.' };
   if (error.code === 'worker_crashed' || error.code === 'worker_start_failed')
     return { what: 'The simulation process stopped unexpectedly.', todo: 'Try again from Set up.' };
-  const what = shorten(error.message);
+  // The exception's class name is for the log, not for the screen.
+  const said = shorten(error.message.replace(/^\w*(Error|Exception): /, ''));
+  const what = said.charAt(0).toUpperCase() + said.slice(1);
   const ended = /[.!?…]$/.test(what) ? what : `${what}.`;
   const todo =
     error.exception_type === 'RunResourceError'

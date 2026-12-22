@@ -1,0 +1,311 @@
+// WP-2.4c, Simulate with the live picture: each acceptance point on a real `orss serve`.
+// Counting jobs stand in for runs where no picture is needed; the picture is checked on a real
+// render (needs Mitsuba and the OpenSpecLib release, as CI has not).
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+
+import type { APIRequestContext, Page } from '@playwright/test';
+
+import { createExample, FULL_RUN, served } from './simulate-helpers';
+import { createProject, expect, freePort, Server, shot, test } from './server';
+
+const bar = (page: Page) => page.locator('.simulate-bar');
+const stageArea = (page: Page) => page.locator('.simulate-stage');
+const picture = (page: Page) => page.locator('.simulate-picture canvas');
+const stop = (page: Page) => page.getByRole('button', { name: 'Stop' });
+/** What is announced: the page's one live region. */
+const told = (page: Page) => page.locator('.simulate [role="status"].ui-sr');
+
+async function submit(
+  request: APIRequestContext,
+  slug: string,
+  data: object,
+): Promise<{ job_id: string }> {
+  const made = await request.post(`/api/v1/projects/${slug}/jobs`, { data });
+  expect(made.status()).toBe(202);
+  return (await made.json()) as { job_id: string };
+}
+const count = (request: APIRequestContext, slug: string, steps = 600, interval = 0.1) =>
+  submit(request, slug, {
+    operation: 'test.sleep_count',
+    parameters: { steps, step_interval_s: interval },
+  });
+const state = async (request: APIRequestContext, job: string) =>
+  ((await (await request.get(`/api/v1/jobs/${job}`)).json()) as { state: string }).state;
+const cancel = (request: APIRequestContext, job: string) =>
+  request.post(`/api/v1/jobs/${job}/cancel`);
+
+/** The words the eye reads in the whole window, numbers and units' numbers left out. */
+const words = (page: Page) =>
+  page.evaluate(() => {
+    const found: string[] = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const holder = node.parentElement!;
+      const clipped = holder.closest('.ui-sr') || holder.getBoundingClientRect().width <= 1;
+      if (clipped || !holder.checkVisibility()) continue;
+      found.push(...(node.textContent!.match(/[\p{L}’']{2,}/gu) ?? []));
+    }
+    return found;
+  });
+
+test('no run yet: one sentence and the way to Set up', async ({ page, request }) => {
+  await createProject(request, 'none');
+  await page.goto('/p/none/runs');
+  await expect(stageArea(page)).toHaveText(/^Nothing simulated yet\.\s*Set up$/);
+  await expect(bar(page)).toHaveCount(0);
+  await shot(page, '70-simulate-none');
+  await stageArea(page).getByRole('link', { name: 'Set up' }).click();
+  await expect(page).toHaveURL(/\/p\/none\/view3d$/);
+});
+
+test('a run is followed: progress, one Stop that answers at once, and what was kept', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'follow');
+  const { job_id } = await count(request, 'follow');
+  await page.goto(`/p/follow/runs`);
+  const progress = page.getByRole('progressbar', { name: 'Progress' });
+  await expect(progress).toBeVisible();
+  const first = Number(await progress.getAttribute('aria-valuenow'));
+  await expect
+    .poll(async () => Number(await progress.getAttribute('aria-valuenow')))
+    .toBeGreaterThan(first);
+  // No estimate of time, paths or noise is given by this work, so none is shown.
+  await expect(bar(page)).not.toContainText(/left|Light paths|Noise/);
+  await expect(stageArea(page)).toContainText(/Step \d+ of 600/);
+  await expect(told(page)).toHaveText('Simulating');
+  expect((await words(page)).length).toBeLessThanOrEqual(30);
+  await shot(page, '71-simulate-counting');
+
+  // Held back so that what the page says before the server answers can be seen.
+  let release = () => {};
+  await page.route('**/cancel', async (route) => {
+    await new Promise<void>((r) => (release = r));
+    await route.continue();
+  });
+  await stop(page).focus();
+  await page.keyboard.press('Enter');
+  await expect(bar(page)).toContainText('Stopping');
+  await expect(stop(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(stop(page)).toBeFocused();
+  release();
+  await expect(stageArea(page)).toContainText('Stopped. Nothing was saved.');
+  await expect(stop(page)).toHaveCount(0);
+  await expect(told(page)).toHaveText('Stopped');
+  // Focus moves to what took Stop's place.
+  await expect(bar(page).getByRole('link', { name: 'Set up' })).toBeFocused();
+  expect(await state(request, job_id)).toBe('cancelled');
+});
+
+test('a queued run says so, with its place', async ({ page, request }) => {
+  await createProject(request, 'queue');
+  const jobs = [];
+  for (let i = 0; i < 4; i += 1) jobs.push((await count(request, 'queue')).job_id);
+  await page.goto(`/p/queue/runs/${jobs[3]}`);
+  await expect(stageArea(page)).toContainText('Queued, number 2 in line.');
+  await expect(bar(page)).toContainText('Queued, number 2 in line');
+  await expect(told(page)).toHaveText('Queued');
+  await shot(page, '72-simulate-queued');
+  await cancel(request, jobs[2]!);
+  await expect(stageArea(page)).toContainText('Queued, next in line.');
+  // It takes its turn without a reload.
+  await cancel(request, jobs[0]!);
+  await expect(bar(page)).toContainText('Simulating');
+  for (const job of jobs) await cancel(request, job);
+});
+
+test('a failure says what went wrong and what to do, with the log behind a mark', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'broken');
+  const { job_id } = await submit(request, 'broken', {
+    operation: 'test.fail',
+    parameters: { message: 'the atmosphere table is missing' },
+  });
+  await page.goto('/p/broken/runs');
+  const alert = stageArea(page).getByRole('alert');
+  await expect(alert).toContainText('The atmosphere table is missing.');
+  await expect(alert).toContainText('Change it in Set up and try again.');
+  await expect(told(page)).toContainText('Failed. ');
+  // The technical id is behind the mark, not on screen.
+  await expect(page.getByText(job_id, { exact: true })).toHaveCount(0);
+  await shot(page, '73-simulate-failed');
+  await bar(page).getByRole('button', { name: 'About This run' }).click();
+  await expect(page.getByText(job_id, { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Log', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByText(job_id, { exact: true })).toHaveCount(0);
+  await expect(bar(page).getByRole('link', { name: 'Set up' })).toBeVisible();
+});
+
+test('a finished run keeps everything it logged behind the mark', async ({ page, request }) => {
+  await createProject(request, 'logs');
+  const { job_id } = await count(request, 'logs', 60, 0);
+  await expect.poll(() => state(request, job_id)).toBe('succeeded');
+  const logged: string[] = [];
+  page.on('request', (r) => r.url().includes(`/jobs/${job_id}/log`) && logged.push(r.url()));
+  await page.goto(`/p/logs/runs/${job_id}`);
+  await expect(bar(page)).toContainText('Finished');
+  // Not asked for while nobody reads it.
+  await expect(page.getByLabel('Log', { exact: true })).toHaveCount(0);
+  expect(logged).toEqual([]);
+  await bar(page).getByRole('button', { name: 'About This run' }).click();
+  const log = page.getByLabel('Log', { exact: true });
+  await expect(log).toContainText('finished step 1\n');
+  await expect(log).toContainText('finished step 60');
+});
+
+test('a reload and a second tab come back to the run, and a new run is followed', async ({
+  page,
+  request,
+  context,
+}) => {
+  await createProject(request, 'tabs');
+  const first = (await count(request, 'tabs', 100)).job_id;
+  await page.goto('/p/tabs/runs');
+  await expect(bar(page)).toContainText('Simulating');
+  await page.reload();
+  await expect(bar(page)).toContainText('Simulating');
+  const other = await context.newPage();
+  await other.goto('/p/tabs/runs');
+  await expect(bar(other)).toContainText('Simulating');
+  await expect(bar(page)).toContainText('Finished', { timeout: 60_000 });
+  await expect(bar(other)).toContainText('Finished');
+  const second = (await count(request, 'tabs')).job_id;
+  for (const tab of [page, other]) await expect(bar(tab)).toContainText('Simulating');
+  await cancel(request, second);
+  expect(await state(request, first)).toBe('succeeded');
+});
+
+test('a lost connection and a restarted server come back by themselves', async ({ page }) => {
+  const server = new Server(await freePort());
+  await server.start();
+  try {
+    const request = page.request;
+    await request.post(`${server.url}/api/v1/projects`, {
+      data: { slug: 'gone', name: 'gone' },
+    });
+    const made = await request.post(`${server.url}/api/v1/projects/gone/jobs`, {
+      data: { operation: 'test.sleep_count', parameters: { steps: 600, step_interval_s: 0.1 } },
+    });
+    const { job_id } = (await made.json()) as { job_id: string };
+    await page.goto(`${server.url}/p/gone/runs`);
+    const progress = page.getByRole('progressbar', { name: 'Progress' });
+    await expect(progress).toBeVisible();
+    await server.stop();
+    await expect(page.getByText('Server not reachable.')).toBeVisible();
+    // What was last known stays on screen.
+    await expect(bar(page)).toContainText('Simulating');
+    const before = Number(await progress.getAttribute('aria-valuenow'));
+    await server.start();
+    await expect(page.getByText('Server not reachable.')).toHaveCount(0);
+    await expect
+      .poll(async () => Number(await progress.getAttribute('aria-valuenow')))
+      .toBeGreaterThan(before);
+    await request.post(`${server.url}/api/v1/jobs/${job_id}/cancel`);
+    await expect(bar(page)).toContainText('Stopped');
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+test('a hidden page asks for nothing about the picture', async ({ page, request }) => {
+  await createProject(request, 'hidden');
+  const { job_id } = await count(request, 'hidden');
+  const asked: string[] = [];
+  page.on('request', (r) => r.url().includes('/preview') && asked.push(r.url()));
+  await page.goto('/p/hidden/runs');
+  await expect.poll(() => asked.length).toBeGreaterThan(1);
+  const hide = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => (hidden ? 'hidden' : 'visible'),
+      });
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    }, hidden);
+  await hide(true);
+  await page.waitForTimeout(500);
+  const held = asked.length;
+  await page.waitForTimeout(6_000);
+  expect(asked.length).toBe(held);
+  await hide(false);
+  await expect.poll(() => asked.length).toBeGreaterThan(held);
+  await cancel(request, job_id);
+});
+
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const RELEASE = process.env['ORSS_OPENSPECLIB_DIR'] ?? path.join(ROOT, 'data/openspeclib/v0.3.0');
+const CAN_RENDER =
+  spawnSync(path.join(ROOT, '.venv/bin/python'), ['-c', 'import mitsuba']).status === 0 &&
+  existsSync(RELEASE);
+
+/** What the canvas holds, as a fingerprint. */
+const pixels = (page: Page) => picture(page).evaluate((c) => (c as HTMLCanvasElement).toDataURL());
+
+test('a real render: the coarse picture, then tiles, then the finished one', async ({ page }) => {
+  test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
+  test.setTimeout(600_000);
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
+  try {
+    const slug = await createExample(page.request, server.url);
+    const made = await page.request.post(`${server.url}/api/v1/projects/${slug}/jobs`, {
+      data: FULL_RUN,
+    });
+    const { job_id } = (await made.json()) as { job_id: string };
+    const images: string[] = [];
+    page.on('request', (r) => r.url().endsWith('/preview.png') && images.push(r.url()));
+    await page.goto(`${server.url}/p/${slug}/runs/${job_id}`);
+
+    await expect(picture(page)).toBeVisible({ timeout: 300_000 });
+    const first = await picture(page).getAttribute('data-version');
+    expect(Number(first)).toBeGreaterThan(0);
+    // The true aspect ratio and sharp pixels.
+    const shape = await picture(page).evaluate((c) => {
+      const canvas = c as HTMLCanvasElement;
+      const box = canvas.getBoundingClientRect();
+      return {
+        drawn: canvas.width / canvas.height,
+        shown: box.width / box.height,
+        rendering: getComputedStyle(canvas).imageRendering,
+      };
+    });
+    expect(Math.abs(shape.shown / shape.drawn - 1)).toBeLessThan(0.01);
+    expect(shape.rendering).toBe('pixelated');
+    const early = await pixels(page);
+    await expect(bar(page)).toContainText('Light paths', { timeout: 300_000 });
+    await expect(bar(page)).toContainText(/Noise ≈/);
+    await expect(bar(page)).toContainText(/left/, { timeout: 300_000 });
+    await expect.poll(() => pixels(page)).not.toBe(early);
+    expect((await words(page)).length).toBeLessThanOrEqual(30);
+    await shot(page, '74-simulate-live-dark');
+    await page.getByRole('button', { name: 'Light theme' }).click();
+    await shot(page, '75-simulate-live-light');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(picture(page)).toBeInViewport({ ratio: 1 });
+    await expect(stop(page)).toBeInViewport({ ratio: 1 });
+    await expect(bar(page).getByText('Light paths')).toBeInViewport({ ratio: 1 });
+    await shot(page, '76-simulate-live-phone');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('button', { name: 'Dark theme' }).click();
+
+    await expect(picture(page)).toHaveAttribute('data-version', 'final', { timeout: 400_000 });
+    await expect(bar(page)).toContainText('Finished');
+    await expect(bar(page).getByRole('link', { name: 'Look' })).toBeVisible();
+    await shot(page, '77-simulate-finished');
+    // A finished picture is fetched once and then left alone.
+    const fetched = images.length;
+    await page.waitForTimeout(6_000);
+    expect(images.length).toBe(fetched);
+    await bar(page).getByRole('link', { name: 'Look' }).click();
+    await expect(page).toHaveURL(/\/images\//);
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});

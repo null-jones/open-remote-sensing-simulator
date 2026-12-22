@@ -52,11 +52,10 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await shot(page, '30-no-material-spectra');
 
     await page.goto(`${server.url}/p/example/runs`);
-    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park_demo');
-    await expect(page.getByRole('radio', { name: 'Preview' })).toBeChecked();
-    await expect(page.getByLabel('Operation')).toHaveCount(0);
+    await expect(page.locator('.simulate-stage')).toContainText('Nothing simulated yet.');
+    await page.locator('.simulate-stage').getByRole('link', { name: 'Set up' }).click();
     await expect(notice(page)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled();
+    await expect(simulate(page)).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
     await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site_sentinel2/);
@@ -117,8 +116,10 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await expect(page).toHaveURL(/\/runs\/job-/);
     expect(started).toBe(1);
     await expect(page.getByRole('heading', { name: 'Simulate' })).toBeFocused();
-    const job = page.getByTestId('job').filter({ hasText: 'flat_site_sentinel2' });
-    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 });
+    await page
+      .locator('.simulate-bar')
+      .getByRole('link', { name: 'Look' })
+      .click({ timeout: 240_000 });
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await expect(page.getByRole('button', { name: 'True colour' })).toHaveAttribute(
       'aria-pressed',
@@ -147,10 +148,12 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(simulate(page)).toBeEnabled();
     await shot(page, '29-after-first-click');
     await simulate(page).click(); // 2
-    const job = page.getByTestId('job').filter({ hasText: 'car_park_demo' });
-    await expect(job.getByRole('progressbar')).toBeVisible();
+    await expect(page.locator('.simulate-bar').getByRole('progressbar')).toBeVisible();
     await shot(page, '31-simulating');
-    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 }); // 3
+    await page
+      .locator('.simulate-bar')
+      .getByRole('link', { name: 'Look' })
+      .click({ timeout: 240_000 }); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await expect(page.getByLabel(/^Image/).first()).toContainText('car_park_demo · ');
     await shot(page, '32-after-third-click');

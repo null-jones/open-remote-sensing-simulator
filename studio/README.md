@@ -20,6 +20,17 @@ mise exec -- uv run python studio/scripts/make_sample_products.py ~/orss-workspa
 `--test-operations` on `orss serve` adds jobs that count and fail on purpose, for trying the
 Simulate stage.
 
+## Simulate
+
+The picture of the running simulation fills the stage: the rough first pass, then the finished
+tiles, fading in (not with reduced motion). Under it are the time left, the light paths per pixel
+done and the noise, each only when the service states it, and one **Stop**. A stopped run keeps
+nothing on the server; the last picture stays on screen, marked "Not saved", until the page is
+reloaded. The log, ids and files of the run are behind its information mark. The picture is asked
+for only when the job has changed and only while the page is visible. A quick run has no live
+picture. `e2e/simulate.spec.ts` follows a real render, which needs Mitsuba and the OpenSpecLib
+release.
+
 ## 3D view
 
 The 3D view (the **Set up** stage) draws a saved scene, or a run with its sensor's camera and sun, so that you
@@ -69,6 +80,6 @@ changes its own draft. A draft left by a closed tab is offered on its document.
 ## Layout
 
 `src/api` typed client, `src/editor` YAML editor, completion, merge and history, `src/viewer`
-canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the pages of the stages, `src/frame` the rail, project menu and theme around them, `src/ui` the design
+canvas, chart and CSV, `src/scene3d` the 3D view, `src/simulate` the Simulate stage, `src/pages` the pages of the other stages, `src/frame` the rail, project menu and theme around them, `src/ui` the design
 system (rules in `docs/design/README.md`; `pnpm dev` shows every part at `/ui`), `e2e` Playwright
 journeys.

@@ -52,6 +52,9 @@
     max-width: min(520px, 100% - 32px);
     text-align: center;
     font-size: var(--ui-text-l);
+    & .ui-button {
+      text-decoration: none;
+    }
   }
   & .simulate-over {
     position: absolute;
@@ -109,6 +112,7 @@
     margin-left: auto;
     & .ui-button {
       min-width: 96px;
+      text-decoration: none;
       &[aria-disabled] {
         color: var(--ui-muted);
         cursor: default;

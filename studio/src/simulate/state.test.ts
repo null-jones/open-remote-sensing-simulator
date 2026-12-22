@@ -110,7 +110,8 @@ describe('what a failure says', () => {
 
   it('keeps the first sentence and ends it', () => {
     expect(failureText(error({ message: 'At 0.5 nm. Two.' })).what).toBe('At 0.5 nm.');
-    expect(failureText(error({ message: 'no table' })).what).toBe('no table.');
+    expect(failureText(error({ message: 'no table' })).what).toBe('No table.');
+    expect(failureText(error({ message: 'RuntimeError: no table' })).what).toBe('No table.');
     expect(shorten('word '.repeat(100), 20)).toBe('word word word word…');
   });
 

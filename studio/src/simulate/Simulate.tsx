@@ -123,7 +123,7 @@ function Run({ slug, job }: { slug: string; job: Job }) {
   const next = phase === 'done' && made ? 'look' : active ? 'stop' : 'setup';
   useEffect(() => {
     if (hadFocus.current && !action.current?.contains(document.activeElement))
-      action.current?.querySelector<HTMLElement>('a, button')?.focus();
+      action.current?.querySelector<HTMLElement>('.ui-button')?.focus();
   }, [next]);
 
   return (

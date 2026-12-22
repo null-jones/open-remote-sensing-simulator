@@ -418,7 +418,7 @@ for (const [width, height] of [
     // What says that each stage's page has arrived.
     const arrived = {
       'Set up': page.locator('canvas[data-detail="full"]'),
-      Simulate: page.getByRole('heading', { name: 'Runs' }),
+      Simulate: page.locator('.simulate-bar'),
       Look: page.locator('.stage canvas'),
       Documents: page.getByRole('heading', { name: 'Choose a document' }),
     };
