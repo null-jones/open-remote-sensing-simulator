@@ -12,8 +12,11 @@ References: TIFF Revision 6.0 (Adobe, 1992); OGC GeoTIFF Standard 1.1 (OGC 19-00
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
+import os
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
@@ -54,9 +57,25 @@ _UTM_CODES = (
     (6269, 59, 60, False, "NAD83(2011)"),
     (25800, 28, 38, False, "ETRS89"),
 )
-_VERTICAL_DATUMS = {3855: "EGM2008", 5703: "NAVD88", 5773: "EGM96"}
-_FOOT_VERTICAL_CODES = {5702, 6358, 6360, 8228}
+_VERTICAL_DATUMS = {3855: "EGM2008", 5103: "NAVD88", 5703: "NAVD88", 5773: "EGM96"}
+#: vertical CRS codes (EPSG) that are not heights in metres
+_REFUSED_VERTICAL = {
+    5702: "is in feet",
+    6358: "is a depth in feet",
+    6360: "is in feet",
+    8228: "is in feet",
+    8050: "is in feet",
+    8051: "is a depth in feet",
+    8052: "is in feet",
+    8053: "is a depth in feet",
+    5715: "is a depth, positive downwards",
+    6357: "is a depth, positive downwards",
+}
+_NAVD88_NAMES = {"navd88", "navd88 height", "north american vertical datum of 1988"}
 _ELLIPSOIDAL_CODES = {4979, *range(5001, 5100)}
+_UNDECLARED_NODATA = -9999.0
+"""The commonest nodata value: refused when neither the file nor the caller declares it."""
+
 _METRE = 9001
 _DEGREE = 9102
 _METRE_NAMES = {"m", "metre", "metres", "meter", "meters"}
@@ -64,6 +83,21 @@ _METRE_NAMES = {"m", "metre", "metres", "meter", "meters"}
 _TAGS = {254, 256, 257, 258, 259, 266, 273, 274, 277, 278, 279, 317, 322, 323, 324, 325, 339}
 _TAGS |= {33550, 33922, 34264, 34735, 34737, 42112, 42113}  # GeoTIFF and GDAL
 _DTYPES = {(16, 2): np.int16, (32, 3): np.float32, (64, 3): np.float64}
+
+
+class _Quiet(logging.Filter):
+    """Drops what tifffile logs while this module reads: damage is reported as an error."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reading = threading.local()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not getattr(self.reading, "active", False)
+
+
+_QUIET = _Quiet()
+logging.getLogger("tifffile").addFilter(_QUIET)
 
 
 @dataclass(frozen=True)
@@ -75,12 +109,15 @@ class ElevationLimits:
         max_block_bytes: decoded size of one strip or tile.
         max_grid_bytes: size of the elevation array returned.
         max_blocks: strips or tiles in the file.
+        max_decoded_bytes: strips or tiles the crop touches times their decoded size, which
+            bounds the work of decoding.
     """
 
     max_file_bytes: int = 4 * 2**30
     max_block_bytes: int = 64 * 2**20
     max_grid_bytes: int = 2**30
     max_blocks: int = 2**20
+    max_decoded_bytes: int = 4 * 2**30
 
 
 @dataclass(frozen=True)
@@ -148,6 +185,8 @@ class ElevationGrid:
         vertical_datum_from_file: whether ``vertical_datum`` came from the file.
         sha256: of the whole file, hex.
         window: ``(row, col)`` of sample ``(0, 0)`` in the file's image.
+        nodata: the value that was read as missing, or ``None``.
+        nodata_from_file: whether ``nodata`` came from the file.
     """
 
     elevation_m: NDArray[np.floating[Any]]
@@ -161,6 +200,8 @@ class ElevationGrid:
     vertical_datum_from_file: bool
     sha256: str
     window: tuple[int, int]
+    nodata: float | None = None
+    nodata_from_file: bool = False
 
     @property
     def x(self) -> FloatArray:
@@ -188,6 +229,8 @@ def read_elevation(
     expected_sha256: str | None = None,
     elevation_unit: Literal["m"] | None = None,
     vertical_datum: str | None = None,
+    nodata: float | None = None,
+    allow_minus_9999: bool = False,
     limits: ElevationLimits | None = None,
 ) -> ElevationGrid:
     """The samples of ``path`` that cover ``crop``, with one beyond it on each side.
@@ -198,8 +241,15 @@ def read_elevation(
         require_cover: refuse a file that does not reach all of ``crop``; if false, return
             the part it has.
         expected_sha256: the file's SHA-256 in hex, to be checked before it is parsed.
-        elevation_unit: ``"m"``, required when the file does not name its unit.
-        vertical_datum: what the elevations are measured from, for a file that does not say.
+        elevation_unit: ``"m"``, required when the file does not name its unit and only if
+            the elevations are in metres; feet are not supported, convert first. USGS 3DEP
+            is metres (NAVD88) and Copernicus GLO-30 metres (EGM2008).
+        vertical_datum: what the elevations are measured from, for a file that does not say:
+            ``"NAVD88"`` for USGS 3DEP, ``"EGM2008"`` for Copernicus GLO-30.
+        nodata: the value that marks missing samples, for a file that does not declare one;
+            a value other than the file's own is refused.
+        allow_minus_9999: -9999 is a real height or depth here. Otherwise a sample of exactly
+            -9999 that is not the declared nodata is refused.
         limits: the most the read may involve.
 
     Returns:
@@ -212,8 +262,11 @@ def read_elevation(
         ProductNotFoundError, ProductAccessError, UnsafePathError: the path cannot be read.
     """
     limits = limits or ElevationLimits()
+    if nodata is not None and (isinstance(nodata, bool) or not isinstance(nodata, int | float)):
+        raise InvalidGeoValueError("nodata", f"must be a number, got {nodata!r}")
     handle, size = open_untrusted(Path(path), "elevation file")
     with handle:
+        before = _state(handle)
         if size > limits.max_file_bytes:
             limit = limits.max_file_bytes
             raise ElevationLimitError("file", f"is {size} bytes; the limit is {limit}")
@@ -224,17 +277,24 @@ def read_elevation(
         image = _Image.read(handle, size, limits)
         unit_named, datum_named = image.vertical()
         if not unit_named and elevation_unit is None:
-            raise ElevationFileError(
-                "elevation_unit", 'must be given as "m": the file does not name its unit'
-            )
+            raise ElevationFileError("elevation_unit", _unit_advice(datum_named))
         if elevation_unit not in (None, "m"):
             raise InvalidGeoValueError("elevation_unit", f'must be "m", got {elevation_unit!r}')
         if datum_named and vertical_datum is not None and vertical_datum != datum_named:
             raise ElevationFileError(
                 "vertical_datum", f"is {vertical_datum!r} but the file says {datum_named!r}"
             )
+        nodata_from_file = image.nodata is not None
+        if nodata is not None:
+            if image.nodata is not None and not image.same_value(image.nodata, float(nodata)):
+                raise ElevationFileError(
+                    "nodata", f"is {nodata!r} but the file declares {image.nodata!r}"
+                )
+            image.nodata = float(nodata)
         rows, cols = image.window(crop, require_cover)
-        grid = image.decode(rows, cols, limits)
+        grid = image.decode(rows, cols, limits, allow_minus_9999)
+        if _state(handle) != before:
+            raise ElevationFileError("file", "changed while it was read")
     grid.setflags(write=False)
     off = image.offset
     return ElevationGrid(
@@ -249,6 +309,8 @@ def read_elevation(
         vertical_datum_from_file=datum_named is not None,
         sha256=digest,
         window=(rows[0], cols[0]),
+        nodata=image.nodata,
+        nodata_from_file=nodata_from_file,
     )
 
 
@@ -280,6 +342,7 @@ class _Image:
 
     @classmethod
     def read(cls, handle: BinaryIO, size: int, limits: ElevationLimits) -> _Image:
+        _QUIET.reading.active = True
         try:
             handle.seek(0)
             with tifffile.TiffFile(handle, name="elevation.tif") as tiff:
@@ -291,6 +354,8 @@ class _Image:
             raise
         except Exception as exc:  # a damaged file can make a parser raise anything
             raise ElevationFileError("file", f"cannot be parsed: {type(exc).__name__}") from exc
+        finally:
+            _QUIET.reading.active = False
 
     @classmethod
     def _from_tags(
@@ -334,7 +399,8 @@ class _Image:
             raise ElevationFileError(
                 "Compression", f"{compression} is not supported; use deflate or LZW"
             )
-        predictor = whole(317, "Predictor", 1)
+        # libtiff and others ignore the tag on uncompressed data, and writers leave it there
+        predictor = 1 if compression == _tiff.NONE else whole(317, "Predictor", 1)
         if predictor not in (1, 2, 3) or (predictor == 3 and dtype.kind != "f"):
             raise ElevationFileError("Predictor", f"{predictor} does not apply to {dtype}")
         tiled = 322 in tags
@@ -402,9 +468,13 @@ class _Image:
     def vertical(self) -> tuple[bool, str | None]:
         """Whether the file names its unit (metres), and the vertical datum it names."""
         unit_named = False
-        items = re.findall(
-            r'<Item[^>]*\brole="(scale|offset|unittype)"[^>]*>([^<]*)</Item>', self.metadata
-        )
+        items = [
+            (role, text)
+            for _, role, text in re.findall(
+                r"""<Item[^>]*\brole\s*=\s*(["'])(scale|offset|unittype)\1[^>]*>([^<]*)</Item>""",
+                self.metadata,
+            )
+        ]
         for role, text in items:
             text = text.strip()
             if role == "unittype":
@@ -422,14 +492,19 @@ class _Image:
             unit_named = True
         code = self.keys.get(4096)
         citation = str(self.keys.get(4097, "")).strip() or None
-        if code in _FOOT_VERTICAL_CODES:
-            raise ElevationFileError("VerticalGeoKey", f"EPSG:{code} is in feet")
+        if isinstance(code, int) and code in _REFUSED_VERTICAL:
+            raise ElevationFileError("VerticalGeoKey", f"EPSG:{code} {_REFUSED_VERTICAL[code]}")
         if code in _ELLIPSOIDAL_CODES:
             raise ElevationFileError(
                 "VerticalGeoKey", f"EPSG:{code}: ellipsoidal heights are not supported"
             )
         if isinstance(code, int) and code not in (0, 32767):
             return unit_named, _VERTICAL_DATUMS.get(code, f"EPSG:{code}")
+        if citation is not None:
+            if re.search(r"ftus|feet|foot|\(ft", citation, re.IGNORECASE):
+                raise ElevationFileError("VerticalCitationGeoKey", f"{citation[:40]!r} is in feet")
+            if citation.lower() in _NAVD88_NAMES:
+                citation = "NAVD88"
         return unit_named, citation
 
     def window(
@@ -473,24 +548,49 @@ class _Image:
         )
         return rows, cols
 
+    def coverage(self) -> str:
+        """Where the file's samples lie, in degrees."""
+        x = self.x0 + self.x_step * (self.offset + np.array([0, self.width - 1]))
+        y = self.y0 - self.y_step * (self.offset + np.array([0, self.height - 1]))
+        if self.crs.zone is None:
+            longitude, latitude = np.mod(x + 180.0, 360.0) - 180.0, y
+            about = ""
+        else:
+            latitude, longitude = from_utm(
+                *np.meshgrid(x, y), zone=self.crs.zone, south=self.crs.south
+            )
+            longitude, latitude = longitude.mean(axis=0), latitude.mean(axis=1)
+            about = "about "
+        return (
+            f"which reaches {about}longitude {longitude[0]:.5f} to {longitude[1]:.5f} and "
+            f"latitude {latitude[1]:.5f} to {latitude[0]:.5f} degrees"
+        )
+
+    def same_value(self, a: float, b: float) -> bool:
+        """Whether two nodata values mark the same samples."""
+        if math.isnan(a) or math.isnan(b):
+            return math.isnan(a) and math.isnan(b)
+        if self.dtype.kind != "f":
+            return a == b
+        with np.errstate(over="ignore"):
+            return bool(np.asarray(a).astype(self.dtype) == np.asarray(b).astype(self.dtype))
+
     def _range(self, low: float, high: float, size: int, require_cover: bool) -> tuple[int, int]:
         first = math.floor(low)
         last = max(math.ceil(high), first + 1)
         if require_cover and (first < 0 or last >= size):
-            x = (self.x0 + self.offset * self.x_step, self.x0 + (size - 1) * self.x_step)
-            raise ElevationFileError(
-                "crop",
-                f"is not covered by the file, which starts at x {x[0]:.8g}, y "
-                f"{self.y0 - self.offset * self.y_step:.8g} with {self.width} by {self.height} "
-                f"samples every {self.x_step:.8g} by {self.y_step:.8g}",
-            )
+            raise ElevationFileError("crop", f"is not covered by the file, {self.coverage()}")
         first, last = max(first, 0), min(last, size - 1)
         if last <= first:
             raise ElevationFileError("crop", "does not overlap the file")
         return first, last + 1
 
     def decode(
-        self, rows: tuple[int, int], cols: tuple[int, int], limits: ElevationLimits
+        self,
+        rows: tuple[int, int],
+        cols: tuple[int, int],
+        limits: ElevationLimits,
+        allow_minus_9999: bool,
     ) -> NDArray[np.floating[Any]]:
         out_type = np.dtype(np.float64 if self.dtype.itemsize == 8 else np.float32)
         shape = (rows[1] - rows[0], cols[1] - cols[0])
@@ -516,6 +616,14 @@ class _Image:
             # LZW and deflate expand incompressible data by at most half
             if count > 2 * block_bytes + 1024:
                 raise ElevationLimitError("file", f"has a strip or tile of {count} bytes")
+        present = sum(1 for row, col in wanted if self.counts[row * across + col] > 0)
+        if present * block_bytes > limits.max_decoded_bytes:
+            raise ElevationLimitError(
+                "crop",
+                f"needs {present} strips or tiles of {block_bytes} bytes decoded; the limit is "
+                f"{limits.max_decoded_bytes} bytes in all: ask for a smaller area",
+            )
+        undeclared = 0
         out = np.full(shape, np.nan, dtype=out_type)
         for row, col in wanted:
             index = row * across + col
@@ -538,6 +646,14 @@ class _Image:
             part = block[r0 - top : r1 - top, c0 - left : c1 - left]
             values = self._values(part, out_type)
             out[r0 - rows[0] : r1 - rows[0], c0 - cols[0] : c1 - cols[0]] = values
+            undeclared += int(np.count_nonzero(values == _UNDECLARED_NODATA))
+        if undeclared and not allow_minus_9999:
+            raise ElevationFileError(
+                "nodata",
+                f"{undeclared} of {out.size} samples are exactly -9999, which is not declared "
+                "as missing: pass nodata=-9999 if it marks missing data, or "
+                "allow_minus_9999=True if it is a real height or depth",
+            )
         return out
 
     def _values(
@@ -555,6 +671,10 @@ class _Image:
                 missing |= part == self.nodata
         elif self.nodata is not None:
             missing |= part == self.nodata
+        if self.nodata is not None and abs(self.nodata) > 1e30 and self.dtype.kind == "f":
+            # "-3.40282e+38" is how the lowest float32 is often written: not the same number
+            wide = part.astype(np.float64)  # or the nodata would be cast, perhaps to infinity
+            missing |= np.isclose(wide, self.nodata, rtol=1e-5, atol=0.0)
         values[missing] = np.nan
         present = values[~missing]
         if present.size and not (
@@ -567,6 +687,23 @@ class _Image:
                 "(a nodata value the file does not declare?)",
             )
         return values
+
+
+def _state(handle: BinaryIO) -> tuple[int, int, int]:
+    status = os.fstat(handle.fileno())
+    return status.st_size, status.st_mtime_ns, status.st_ctime_ns
+
+
+def _unit_advice(datum_named: str | None) -> str:
+    """What to write for a file that names no unit. Common products are examples; which one a
+    file is cannot be told from it, so nothing is assumed."""
+    datum = "" if datum_named else " (and say what they are measured from with vertical_datum)"
+    return (
+        "is needed: the file does not name the unit of its elevations. If they are in metres "
+        f'pass elevation_unit="m"{datum}; feet are not supported, convert first. USGS 3DEP is '
+        'metres (vertical_datum="NAVD88"), Copernicus GLO-30 is metres '
+        '(vertical_datum="EGM2008")'
+    )
 
 
 def _number(text: str) -> float:

@@ -66,20 +66,27 @@ A single-band GeoTIFF or BigTIFF, cloud-optimised included, on the local disk.
 | Compression | none, LZW, deflate; predictor 1, 2, or 3 (floating point) |
 | Layout | strips or tiles, either byte order; absent tiles of sparse files are missing |
 | Coordinates | geographic WGS 84, NAD83, ETRS89; UTM on those datums |
-| Elevation unit | metres; `elevation_unit="m"` must be given if the file names none |
+| Elevation unit | metres; `elevation_unit="m"` must be given if the file names none (feet are not read) |
+| Missing samples | NaN, the `GDAL_NODATA` value or the caller's `nodata`; absent tiles of a sparse file become missing |
 | Vertical datum | as the file names it (GeoKeys 4096, 4097), else as the caller states, else unknown |
+
+USGS 3DEP is metres above NAVD88 and Copernicus GLO-30 metres above EGM2008; neither file
+says so. A sample of exactly -9999 that is not declared as nodata is refused, unless
+`allow_minus_9999` says it is a real height or depth. A Predictor tag on uncompressed data is
+ignored, as libtiff does.
 
 Sample positions follow OGC 19-008r4: the tie point is the sample itself for PixelIsPoint and
 the cell's corner for PixelIsArea (the default), so area samples sit half a cell in. Missing
 samples (NaN, the `GDAL_NODATA` value, absent tiles) are NaN, never zero. A crop returns the
 samples covering a latitude and longitude box with one beyond each side.
 
-**Refused:** ellipsoidal heights, other units, a scale or offset on the values, rotated grids,
+**Refused:** ellipsoidal heights, other units, depths (positive down), a scale or offset on the values, rotated grids,
 transparency masks, several bands, and elevations outside -12 000 to 10 000 m (usually an
 undeclared nodata value).
 
 **Safety.** Every directory and offset is checked against the file before parsing; sizes are
-checked before decoding (`ElevationLimits`: file 4 GiB, strip or tile 64 MiB, result 1 GiB);
+checked before decoding (`ElevationLimits`: file 4 GiB, strip or tile 64 MiB, result 1 GiB,
+all the strips or tiles decoded 4 GiB);
 no strip or tile is inflated past its declared size. The file is read once whole for its
 SHA-256, then only the blocks the crop touches. Not detected: a changed sample in an
 uncompressed file, except through the hash.

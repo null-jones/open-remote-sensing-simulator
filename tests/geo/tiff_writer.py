@@ -69,7 +69,7 @@ def encode_block(block: np.ndarray, order: str, predictor: int, compression: int
     """The bytes of one strip or tile."""
     size = block.dtype.itemsize
     stored = block.astype(block.dtype.newbyteorder(order))
-    if predictor == 1:
+    if predictor == 1 or compression == 1:  # the tag means nothing on uncompressed data
         raw = stored.tobytes()
     elif predictor == 2:
         # section 14: differences of whole samples, taken as integers of the same width

@@ -1,13 +1,16 @@
 """orss.geo.read_elevation against files written by hand (tiff_writer) and by libtiff."""
 
 import hashlib
+import logging
 import struct
 import tracemalloc
 import zlib
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+import tifffile
 from PIL import Image
 from PIL.TiffImagePlugin import ImageFileDirectory_v2
 
@@ -20,7 +23,14 @@ from orss.errors import (
     ProductNotFoundError,
     UnsafePathError,
 )
-from orss.geo import ElevationGrid, ElevationLimits, GeographicBox, from_utm, read_elevation
+from orss.geo import (
+    ElevationGrid,
+    ElevationLimits,
+    GeographicBox,
+    from_utm,
+    read_elevation,
+    to_utm,
+)
 
 from .tiff_writer import ASCII, DOUBLE, LONG, SHORT, GeoTiff, encode_block, lzw
 
@@ -60,7 +70,8 @@ def test_every_encoding_reads_exactly(
     tmp_path: Path, dtype: str, predictor: int, compression: int, order: str, layout: dict
 ) -> None:
     """All sample types, predictors, compressions, byte orders and layouts, edge tiles and a
-    short last strip included (the image is 23 by 37), whole and cropped. Exact equality."""
+    short last strip included (the image is 23 by 37), whole and cropped. Exact equality.
+    An uncompressed file is stored plain whatever its Predictor tag says."""
     values = field(dtype)
     spec = GeoTiff(values, order=order, compression=compression, predictor=predictor, **layout)
     grid = read(tmp_path, spec)
@@ -181,6 +192,7 @@ def test_crop_across_the_date_line(tmp_path: Path) -> None:
         (26910, 10, False, "NAD83"),
         (6339, 10, False, "NAD83(2011)"),
         (25832, 32, False, "ETRS89"),
+        (25828, 28, False, "ETRS89"),
     ],
 )
 def test_utm_files(tmp_path: Path, code: int, zone: int, south: bool, datum: str) -> None:
@@ -250,8 +262,18 @@ def test_impossible_elevations_are_refused(tmp_path: Path, bad: float) -> None:
 def test_units_and_vertical_datum(tmp_path: Path) -> None:
     values = field("float32")
     bare = GeoTiff(values)
-    with pytest.raises(ElevationFileError, match="elevation_unit"):
+    with pytest.raises(ElevationFileError, match="elevation_unit") as caught:
         read(tmp_path, bare, elevation_unit=None)
+    for advice in (
+        'If they are in metres pass elevation_unit="m"',
+        "feet are not supported, convert first",
+        'USGS 3DEP is metres (vertical_datum="NAVD88")',
+        'Copernicus GLO-30 is metres (vertical_datum="EGM2008")',
+    ):
+        assert advice in str(caught.value)
+    with pytest.raises(ElevationFileError) as caught:
+        read(tmp_path, GeoTiff(values, keys={4096: 5703}), elevation_unit=None)
+    assert "say what they are measured from" not in str(caught.value)
     grid = read(tmp_path, bare)
     assert (grid.vertical_datum, grid.vertical_datum_from_file) == (None, False)
     grid = read(tmp_path, bare, vertical_datum="EGM2008")
@@ -303,7 +325,7 @@ def test_units_and_vertical_datum(tmp_path: Path) -> None:
         ({"tags": {33922: (DOUBLE, [0.0] * 12)}}, {}, "ModelTiepoint"),
         ({"nodata": "none"}, {}, "GDAL_NODATA"),
         ({"compression": 1, "tags": {259: (SHORT, [50000])}}, {}, "Compression"),
-        ({"tags": {317: (SHORT, [3])}}, {}, "Predictor"),
+        ({"compression": 8, "tags": {317: (SHORT, [3])}}, {}, "Predictor"),
         ({"tags": {277: (SHORT, [3])}}, {}, "SamplesPerPixel"),
         ({"tags": {274: (SHORT, [3])}}, {}, "Orientation"),
         ({"tags": {258: (SHORT, [8])}}, {}, "BitsPerSample"),
@@ -626,3 +648,221 @@ def test_damaged_files_raise_only_orss_errors(tmp_path: Path) -> None:
 @pytest.mark.exhaustive
 def test_damaged_files_long_fuzz(tmp_path: Path) -> None:
     read_damaged(tmp_path, 2, 60_000)
+
+
+# -- review of WP-2.9b-2 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_a_predictor_tag_on_uncompressed_data_is_ignored(tmp_path: Path, order: str) -> None:
+    """As libtiff reads it: 100 everywhere stays 100, not 100, 200, 300."""
+    values = np.full((5, 7), 100, dtype="int16")
+    spec = GeoTiff(values, order=order, tags={317: (SHORT, [2])})
+    np.testing.assert_array_equal(read(tmp_path, spec).elevation_m, values)
+
+
+@pytest.mark.parametrize("dtype", ["int16", "float32", "float64"])
+def test_undeclared_minus_9999_is_refused_until_the_caller_says(tmp_path: Path, dtype: str) -> None:
+    values = field(dtype)
+    values[3, 3] = values[9, 20] = -9999
+    for spec in (GeoTiff(values), GeoTiff(values, nodata="-32768")):
+        with pytest.raises(ElevationFileError, match="2 of 851 samples are exactly -9999"):
+            read(tmp_path, spec)
+    declared = read(tmp_path, GeoTiff(values, nodata="-9999"))
+    assert (declared.nodata, declared.nodata_from_file) == (-9999.0, True)
+    stated = read(tmp_path, GeoTiff(values), nodata=-9999)
+    assert (stated.nodata, stated.nodata_from_file) == (-9999.0, False)
+    for grid in (declared, stated):
+        assert int(np.isnan(grid.elevation_m).sum()) == 2
+    real = read(tmp_path, GeoTiff(values), allow_minus_9999=True)
+    np.testing.assert_array_equal(real.elevation_m, values)
+    assert (real.nodata, real.nodata_from_file) == (None, False)
+    # outside the crop it does not matter
+    box = GeographicBox(10.0 + 30.5e-3, 50.0 - 22.5e-3, 10.0 + 36.5e-3, 50.0 - 15.5e-3)
+    read(tmp_path, GeoTiff(values), crop=box)
+
+
+def test_a_stated_nodata_must_agree_with_the_files(tmp_path: Path) -> None:
+    spec = GeoTiff(field("float32"), nodata="-9999.9")
+    assert read(tmp_path, spec, nodata=-9999.9).nodata_from_file
+    with pytest.raises(ElevationFileError, match="the file declares") as caught:
+        read(tmp_path, spec, nodata=-32768)
+    assert caught.value.field == "nodata"
+    assert read(tmp_path, GeoTiff(field("float32"), nodata="nan"), nodata=float("nan"))
+    with pytest.raises(ElevationFileError):
+        read(tmp_path, GeoTiff(field("int16"), nodata="5"), nodata=6)
+    for bad in ("-9999", True):
+        with pytest.raises(InvalidGeoValueError, match="nodata"):
+            read(tmp_path, spec, nodata=bad)
+
+
+@pytest.mark.parametrize("text", ["-3.40282e+38", "-3.4028235e+38"])
+def test_the_lowest_float32_written_short_is_still_nodata(tmp_path: Path, text: str) -> None:
+    values = field("float32")
+    values[2, 2] = np.finfo("float32").min
+    grid = read(tmp_path, GeoTiff(values, nodata=text))
+    assert int(np.isnan(grid.elevation_m).sum()) == 1
+
+
+def test_decoding_work_is_capped_before_it_starts(tmp_path: Path) -> None:
+    """Six 16 by 16 float32 tiles are 6144 bytes decoded; absent tiles cost nothing."""
+    values = field("float32")
+    spec = GeoTiff(values, tile=(16, 16), compression=8)
+    with pytest.raises(ElevationLimitError, match="6 strips or tiles of 1024 bytes"):
+        read(tmp_path, spec, limits=ElevationLimits(max_decoded_bytes=6143))
+    read(tmp_path, spec, limits=ElevationLimits(max_decoded_bytes=6144))
+    sparse = GeoTiff(values, tile=(16, 16), absent_blocks=(0, 1))
+    read(tmp_path, sparse, limits=ElevationLimits(max_decoded_bytes=4096))
+
+
+def test_crop_window_counts_the_half_cell_on_every_side(tmp_path: Path) -> None:
+    """Area samples sit at column + 0.5 and row + 0.5. A box from column 3.2 to 7.8 and row
+    5.2 to 9.8 lies between the samples 2 and 8, and 4 and 10."""
+    values = field("float32")
+    box = GeographicBox(10.0032, 50.0 - 9.8e-3, 10.0078, 50.0 - 5.2e-3)
+    grid = read(tmp_path, GeoTiff(values), crop=box)
+    assert grid.window == (4, 2)
+    np.testing.assert_array_equal(grid.elevation_m, values[4:11, 2:9])
+
+
+def test_a_south_up_transformation_is_refused(tmp_path: Path) -> None:
+    matrix = [0.001, 0, 0, 20.0, 0, 0.001, 0, 40.0, 0, 0, 0, 0, 0, 0, 0, 1]
+    spec = GeoTiff(field("int16"), tags={33922: None, 33550: None, 34264: (DOUBLE, matrix)})
+    with pytest.raises(ElevationFileError, match="north-up"):
+        read(tmp_path, spec)
+
+
+@pytest.mark.parametrize(
+    ("spec", "field_name"),
+    [
+        ({"values": field("uint16")}, "BitsPerSample"),
+        ({"values": field("int16"), "tags": {266: (SHORT, [2])}}, "FillOrder"),
+    ],
+)
+def test_unsigned_samples_and_reversed_bits_are_refused(
+    tmp_path: Path, spec: dict[str, Any], field_name: str
+) -> None:
+    with pytest.raises(ElevationFileError) as caught:
+        read(tmp_path, GeoTiff(**spec))
+    assert caught.value.field == field_name
+
+
+def test_a_file_with_longitudes_from_0_to_360(tmp_path: Path) -> None:
+    values = field("int16")
+    spec = GeoTiff(values, raster_type=2, origin=(350.0, 1.0))
+    grid = read(tmp_path, spec, crop=GeographicBox(-9.995, 0.99, -9.99, 0.995))
+    np.testing.assert_array_equal(grid.elevation_m, values[5:11, 5:11])
+    assert grid.latitude_longitude()[1][0, 0] == pytest.approx(-9.995, abs=1e-9)
+
+
+def test_utm_crop_holds_the_bend_of_its_edges(tmp_path: Path) -> None:
+    """At 70 N a parallel 4 degrees long dips more than a kilometre below its ends on the
+    zone's central meridian: the corners alone would miss those rows."""
+    south, north = 70.0, 70.3
+    _, corner_northing, _, _ = to_utm(south, 7.0, zone=32, south=False)
+    _, middle_northing, _, _ = to_utm(south, 9.0, zone=32, south=False)
+    assert float(corner_northing) - float(middle_northing) > 1000.0
+    top = float(middle_northing) + 60_000.0
+    spec = GeoTiff(
+        np.zeros((80, 200), "float32"),
+        model=1,
+        crs=32632,
+        raster_type=2,
+        scale=(1000.0, 1000.0),
+        origin=(400_000.0, top),
+    )
+    grid = read(tmp_path, spec, crop=GeographicBox(7.0, south, 11.0, north))
+    assert grid.y[-1] <= float(middle_northing) < grid.y[-1] + 1000.0
+
+
+@pytest.mark.parametrize(
+    ("code", "words"),
+    [
+        (8050, "in feet"),
+        (8051, "depth in feet"),
+        (8052, "in feet"),
+        (8053, "depth in feet"),
+        (6357, "positive downwards"),
+        (5715, "positive downwards"),
+        (6358, "depth in feet"),
+    ],
+)
+def test_vertical_codes_in_feet_or_positive_down(tmp_path: Path, code: int, words: str) -> None:
+    with pytest.raises(ElevationFileError, match=words):
+        read(tmp_path, GeoTiff(field("int16"), keys={4096: code, 4099: 9001}))
+
+
+@pytest.mark.parametrize(
+    "keys", [{4096: 5103}, {4097: "NAVD88 height"}, {4096: 32767, 4097: "NAVD88"}]
+)
+def test_navd88_by_its_other_names(tmp_path: Path, keys: dict[int, int | str]) -> None:
+    grid = read(tmp_path, GeoTiff(field("int16"), keys=keys), vertical_datum="NAVD88")
+    assert (grid.vertical_datum, grid.vertical_datum_from_file) == ("NAVD88", True)
+
+
+def test_a_citation_in_feet_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ElevationFileError, match="in feet"):
+        read(tmp_path, GeoTiff(field("int16"), keys={4097: "NAVD88 height (ftUS)"}))
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "<Item name='SCALE' sample='0' role='scale'>0.1</Item>",
+        "<Item name='OFFSET' role = 'offset' sample='0'>100</Item>",
+        "<Item name='UNITTYPE' role='unittype'>ft</Item>",
+    ],
+)
+def test_single_quoted_metadata_is_not_lost(tmp_path: Path, item: str) -> None:
+    with pytest.raises(ElevationFileError, match="GDAL_METADATA"):
+        read(tmp_path, GeoTiff(field("int16"), tags={42112: (ASCII, item)}))
+
+
+def test_tifffile_is_silent_while_reading_and_only_then(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Noisy(tifffile.TiffFile):
+        def __init__(self, *args: Any, **options: Any) -> None:
+            logging.getLogger("tifffile").error("noise from the parser")
+            super().__init__(*args, **options)
+
+    monkeypatch.setattr(tifffile, "TiffFile", Noisy)
+    read(tmp_path, GeoTiff(field("int16")))
+    logging.getLogger("tifffile").error("after")
+    assert [record.getMessage() for record in caplog.records] == ["after"]
+
+
+def test_a_file_that_changes_while_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from orss.geo import elevation
+
+    original = elevation._Image.decode
+
+    def touching(self: Any, *args: Any) -> Any:
+        out = original(self, *args)
+        with (tmp_path / "dem.tif").open("ab") as other:
+            other.write(b"\0")
+        return out
+
+    monkeypatch.setattr(elevation._Image, "decode", touching)
+    with pytest.raises(ElevationFileError, match="changed while it was read"):
+        read(tmp_path, GeoTiff(field("int16")))
+
+
+@pytest.mark.parametrize("model", [2, 1])
+def test_not_covered_is_told_in_degrees(tmp_path: Path, model: int) -> None:
+    spec = GeoTiff(field("int16"))
+    if model == 1:
+        spec = GeoTiff(field("int16"), model=1, crs=32632, scale=(30.0, 30.0), origin=(5e5, 5e6))
+    with pytest.raises(ElevationFileError, match=r"longitude .* latitude .* degrees"):
+        read(tmp_path, spec, crop=GeographicBox(1.0, 1.0, 2.0, 2.0))
+
+
+def test_a_deflate_stream_that_stops_before_its_end_is_refused(tmp_path: Path) -> None:
+    """All the samples, but not the closing checksum."""
+    values = field("int16", 8, 8)
+    path = tmp_path / "open.tif"
+    path.write_bytes(with_one_strip(values, 8, encode_block(values, "<", 1, 8)[:-4]))
+    with pytest.raises(ElevationFileError, match="does not end"):
+        read_elevation(path, elevation_unit="m")
