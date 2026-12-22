@@ -27,7 +27,13 @@ from orss.services.dataset_jobs import (
     plan_project_dataset,
 )
 from orss.services.drafts import DraftStore, patch_draft
-from orss.services.geometry import RunCheck, check_project_run, run_effects
+from orss.services.geometry import (
+    RunCheck,
+    check_project_run,
+    run_effects,
+    run_qualities,
+    with_disk_warning,
+)
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.projects import (
     IssueInfo,
@@ -52,9 +58,11 @@ from orss.services.recipes import (
     save_recipe,
 )
 from orss.services.run.picture import job_picture
+from orss.services.run.product import product_issues
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
+from orss.specs.codes import IssueCode
 
 __all__ = ["TOOLS", "Context", "ToolSpec"]
 
@@ -583,10 +591,17 @@ def _layout_issues(check: RunCheck, run: str, seen: dict[str, str]) -> list[dict
     return found
 
 
+def _disk_warnings(check: RunCheck) -> list[IssueInfo]:
+    """What checking the run for this machine added to the documents' own warnings."""
+    return [IssueInfo.from_issue(i) for i in check.warnings if i.code is IssueCode.LOW_DISK_SPACE]
+
+
 def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
     try:
         pinned = snapshot_run(root, run)
-        check = check_project_run(root, run)
+        check = with_disk_warning(check_project_run(root, run), root / "outputs")
+        qualities = run_qualities(check, root / "outputs")
+        unwritable = product_issues(check.bundle, preview=True)
     except (SpecValidationError, SpecLoadError) as exc:
         broken = tuple(IssueInfo.from_issue(i) for i in exc.issues)
         return {"run": run, "valid": False, **results.issues(broken)}
@@ -600,11 +615,22 @@ def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
     }
     return {
         "run": run,
-        "valid": True,
+        # a run too large only at full quality is still valid: see "qualities"
+        "valid": not unwritable,
+        "qualities": qualities.model_dump(exclude_none=True),
         "revision": pinned.run.number,
         "uses": references,
         "summary": check.brief(),
-        **_with_layout(results.issues(pinned.warnings), _layout_issues(check, run, seen)),
+        **_with_layout(
+            results.issues(
+                (
+                    *(IssueInfo.from_issue(i) for i in unwritable),
+                    *pinned.warnings,
+                    *_disk_warnings(check),
+                )
+            ),
+            _layout_issues(check, run, seen),
+        ),
     }
 
 

@@ -48,6 +48,8 @@ EXPECTED = {
     # the view lattice (WP-1.14a)
     "ViewNode",
     "ALL_VIEW_NODES",
+    "view_stencil",
+    "interpolate_tables",
 }
 
 

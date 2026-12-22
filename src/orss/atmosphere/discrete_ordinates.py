@@ -84,6 +84,10 @@ FloatArray = NDArray[np.float64]
 TOP_OF_ATMOSPHERE_M = 100_000.0
 #: Largest magnitude of the aerosol asymmetry parameter accepted.
 MAX_ASYMMETRY = 0.95
+#: Above this ``|g|`` the streams do not resolve the forward peak:
+#: :meth:`~DiscreteOrdinatesBackend.compute` says so in its ``approximation``, and views are
+#: refused.
+MAX_VIEW_ASYMMETRY = 0.85
 # The solver refuses a single-scattering albedo of 1; 1e-6 below it changes fluxes by about
 # 1e-6 times the optical depth.
 _MAX_OMEGA = 1.0 - 1e-6
@@ -378,7 +382,7 @@ class DiscreteOrdinatesBackend:
             f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}"
         )
 
-    def _approximation(self, sensor_altitude_m: float | None) -> str:
+    def _approximation(self, sensor_altitude_m: float | None, asymmetry: float) -> str:
         """The tables' account of what was left out, with the sizes measured for it."""
         parts = [
             "multiple scattering (discrete ordinates)",
@@ -392,6 +396,12 @@ class DiscreteOrdinatesBackend:
             parts.append(
                 f"sensor inside the atmosphere, assumed aerosol scale height "
                 f"{self.aerosol_scale_height_m:g} m"
+            )
+        if abs(asymmetry) > MAX_VIEW_ASYMMETRY:
+            parts.append(
+                f"aerosol asymmetry above {MAX_VIEW_ASYMMETRY:g}: too few streams for so sharp "
+                "a forward peak, path radiance may be off by about 3 percent at 0.90 and 8 "
+                "percent at 0.95"
             )
         return "; ".join(parts)
 
@@ -558,7 +568,9 @@ class DiscreteOrdinatesBackend:
         """
         profile, altitude = self._case(state, geometry)
         if self.gas_table is not None:
-            return compute_with_gas(self, state, geometry, grid, self._approximation(altitude))
+            return compute_with_gas(
+                self, state, geometry, grid, self._approximation(altitude, state.aerosol_asymmetry)
+            )
         return self._clear_tables(state, geometry, grid, profile, altitude, None)[0]
 
     def compute_views(
@@ -588,15 +600,22 @@ class DiscreteOrdinatesBackend:
 
         Raises:
             InvalidGeometryError: no node, or a bad one.
-            InvalidSolarSpectrumError, OutsideAnalyticValidityError: as :meth:`compute`.
+            InvalidSolarSpectrumError, OutsideAnalyticValidityError: as :meth:`compute`; also
+                ``|g|`` above :data:`MAX_VIEW_ASYMMETRY`.
         """
         wanted = view_nodes(nodes)
         if not isinstance(geometry, SunViewGeometry):
             raise InvalidGeometryError("geometry must be a SunViewGeometry")
         base = replace(geometry, view_zenith_deg=0.0, view_azimuth_deg=0.0)
         profile, altitude = self._case(state, base)
+        if abs(state.aerosol_asymmetry) > MAX_VIEW_ASYMMETRY:
+            raise OutsideAnalyticValidityError(
+                f"aerosol_asymmetry must be in [-{MAX_VIEW_ASYMMETRY}, {MAX_VIEW_ASYMMETRY}] for "
+                f"compute_views, got {state.aerosol_asymmetry!r}: the streams do not resolve so "
+                "sharp a forward peak and interpolation between views is off by up to 20 percent"
+            )
         if self.gas_table is not None:
-            note = self._approximation(altitude)
+            note = self._approximation(altitude, state.aerosol_asymmetry)
             tables = compute_views_with_gas(self, state, base, grid, note, wanted)
         else:
             tables = self._clear_tables(state, base, grid, profile, altitude, wanted)
@@ -686,7 +705,7 @@ class DiscreteOrdinatesBackend:
                     backend_version=self.version,
                     solar_label=self.solar_1au.label,
                     solar_is_synthetic=self.solar_1au.is_synthetic,
-                    approximation=self._approximation(altitude),
+                    approximation=self._approximation(altitude, state.aerosol_asymmetry),
                 )
             )
         return out

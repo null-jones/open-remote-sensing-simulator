@@ -222,7 +222,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         Exits 0 on success, 1 when the documents ask for something that cannot be done (every
         problem is listed, and nothing has been rendered), 2 for other failures.
         """
-        from orss.errors import OrssError, SpecError
+        from orss.errors import OrssError, RunResourceError, SpecError
         from orss.services.run import run_file
         from orss.services.run.output import Terminated, stop_on_sigterm
 
@@ -256,6 +256,13 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             line.clear()
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from None
+        except RunResourceError as exc:
+            line.clear()
+            advice = "a smaller camera, fewer outputs or a coarser transfer_step_nm"
+            if not preview:
+                advice = f"--preview, {advice}"
+            typer.echo(f"error: {exc}; try {advice}", err=True)
+            raise typer.Exit(code=2) from None
         except (OrssError, OSError, MemoryError) as exc:
             line.clear()
             typer.echo(f"error: {exc or type(exc).__name__}", err=True)

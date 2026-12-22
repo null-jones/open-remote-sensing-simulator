@@ -29,3 +29,4 @@ detector:
 optics:
   aperture_diameter_mm: 2.5
   transmission: 0.85
+  blur: {type: parts, diffraction: true, gaussian_px: 0.45}  # illustrative, not a measurement
