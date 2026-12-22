@@ -391,3 +391,23 @@ def test_a_brightness_map_beside_a_mix_changes_the_first_material_only(tmp_path)
 def test_the_two_maps_go_together(tmp_path, extra):
     with pytest.raises(ValidationError, match="brightness_map"):
         scene(tmp_path, png(HALF), extra)
+
+
+def test_the_label_follows_the_brightness_factor_point_by_point(tmp_path):
+    """An irregular brightness map, many texels to a pixel: the label must change by the same
+    factor as the sunlit radiance, pixel by pixel, and the factors must average out as the
+    map's own do (mean level 128, so 1)."""
+    rng = np.random.default_rng(5)
+    half = rng.integers(1, 256, 512)
+    levels = rng.permutation(np.concatenate([half, 256 - half])).reshape(32, 32).astype(np.uint8)
+    b = 0.3
+    _, plain = render(tmp_path, scene(tmp_path, png(np.full((32, 32), 128)), {"brightness": b}))
+    _, mapped = render(tmp_path, scene(tmp_path, png(levels), {"brightness": b}))
+    radiance = np.asarray(mapped.transfer(WL).k_dir) / np.asarray(plain.transfer(WL).k_dir)
+    label = mapped.surface_reflectance(WL) / plain.surface_reflectance(WL)
+    np.testing.assert_allclose(label, radiance, rtol=1e-4)  # float32 sums over the samples
+    assert np.ptp(label) > 0.05  # the map does vary from pixel to pixel
+    assert label.min() >= 1 - b
+    assert label.max() <= 1 + b
+    # 8 x 8 pixels of 0.5 m see the whole 4 m quad once: texel mean 1, sampled 64 times a pixel
+    assert label.mean() == pytest.approx(1.0, abs=0.01)
