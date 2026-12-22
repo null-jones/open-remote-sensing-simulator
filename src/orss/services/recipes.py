@@ -1,4 +1,5 @@
-"""Scene documents written by a recipe (``car_park``, ``lawn``), for the CLI and MCP server.
+"""Scene documents written by a recipe (``car_park``, ``lawn``,
+``container_terminal``), for the CLI and MCP server.
 
 The result is an ordinary scene document: it is validated like any other, and can be edited and
 saved like any other.
@@ -12,7 +13,14 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from orss.errors import AssetLibraryError, InvalidRecipeParameterError
-from orss.scene.recipes import CarParkParams, LawnParams, car_park, lawn
+from orss.scene.recipes import (
+    CarParkParams,
+    ContainerTerminalParams,
+    LawnParams,
+    car_park,
+    container_terminal,
+    lawn,
+)
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
 from orss.services.projects.documents import RevisionRef
@@ -30,6 +38,7 @@ ASSET_LIBRARY_ENV = "ORSS_ASSET_LIBRARY"
 
 RECIPES: dict[str, Recipe] = {
     "car_park": Recipe(CarParkParams, car_park),
+    "container_terminal": Recipe(ContainerTerminalParams, container_terminal),
     "lawn": Recipe(LawnParams, lawn),
 }
 

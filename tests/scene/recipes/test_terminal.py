@@ -1,0 +1,142 @@
+"""The container terminal recipe (WP-2.13f)."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.scene.recipes.fake_library import add_asset
+from tests.scene.recipes.helpers import spec_of
+
+from orss.errors import InvalidRecipeParameterError
+from orss.scene.recipes import container_terminal
+from orss.scene.recipes.assets import AssetLibrary
+from orss.scene.recipes.terminal import (
+    _SIZES,
+    BERTH_M,
+    CONTAINER_HEIGHT_M,
+    QUAY_EDGE_M,
+    TRAILER_M,
+    TRAILER_PARK,
+    ContainerTerminalParams,
+    footprint,
+    terminal_layout,
+)
+from orss.services.geometry.checks import check_geometry
+from orss.services.recipes import recipe_document
+
+
+def counts(document: dict[str, Any]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for entry in document["objects"].values():
+        label = entry["semantic_class"]
+        found[label] = found.get(label, 0) + 1
+    return found
+
+
+def test_a_seed_gives_one_scene_of_thousands_of_objects() -> None:
+    first = container_terminal(seed=3)
+    assert first == container_terminal(seed=3)
+    assert first != container_terminal(seed=4)
+    assert 2000 <= len(first["objects"]) <= 5000
+    assert counts(first)["container"] > 1200
+    assert "opaque surface" in first["metadata"]["description"]
+    assert "No asset library" in first["metadata"]["description"]
+
+
+@pytest.mark.parametrize("seed", [0, 7, 21])
+def test_nothing_overlaps(seed: int) -> None:
+    document = container_terminal(seed=seed, fill=1.0, traffic=2.0)
+    assert len(document["objects"]) <= 5000  # the scene format's limit
+    report = check_geometry(spec_of(document))
+    assert [p.code for p in report.problems] == []
+
+
+def test_every_upper_container_stands_on_one() -> None:
+    places = terminal_layout(ContainerTerminalParams(seed=5)).placements
+    boxes = [p for p in places if p.label == "container"]
+    assert {round(p.z / CONTAINER_HEIGHT_M, 6) for p in boxes} == {0.0, 1.0, 2.0, 3.0}
+    for box in (p for p in boxes if p.z > 0):
+        assert any(
+            abs(box.z - p.z - CONTAINER_HEIGHT_M) < 1e-9
+            and abs(box.x - p.x) < 0.2
+            and abs(box.y - p.y) < 0.3
+            and box.asset == p.asset
+            for p in boxes
+        ), box
+
+
+def test_the_berth_is_left_for_a_ship() -> None:
+    places = terminal_layout(ContainerTerminalParams(seed=2, traffic=2.0)).placements
+    afloat = [p for p in places if p.y < QUAY_EDGE_M and p.label != "crane"]
+    assert afloat
+    assert not [p for p in afloat if BERTH_M[0] - 6 < p.x < BERTH_M[1] + 6]
+
+
+def test_wear_and_colours_vary_and_a_new_yard_is_not_rusty() -> None:
+    worn = terminal_layout(ContainerTerminalParams(seed=1, condition=1.0)).placements
+    new = terminal_layout(ContainerTerminalParams(seed=1, condition=0.0)).placements
+    worn_paints = {p.paint for p in worn if p.label == "container"}
+    new_paints = {p.paint for p in new if p.label == "container"}
+    assert len({p.split("/")[0] for p in worn_paints if p}) >= 6
+    assert any(p and p.endswith("/rusty") for p in worn_paints)
+    assert not any(p and p.endswith("/rusty") for p in new_paints)
+
+
+def test_fill_and_tiers_control_the_stacks() -> None:
+    assert counts(container_terminal(fill=0.0)).get("container", 0) == 0
+    low = terminal_layout(ContainerTerminalParams(max_tiers=1)).placements
+    assert {p.z for p in low if p.label == "container"} == {0.0}
+
+
+def test_a_wrong_parameter_is_named() -> None:
+    with pytest.raises(InvalidRecipeParameterError, match="max_tiers"):
+        container_terminal(max_tiers=9)
+
+
+def test_library_models_take_the_paint_of_each_box(tmp_path: Path) -> None:
+    root = tmp_path / "lib"
+    shell = {"name": "shell", "material_class": "paint.container",
+             "allowed_variants": ["paint.container", "paint.automotive.*"]}  # fmt: skip
+    hardware = {"name": "hardware", "material_class": "metal.galvanised_steel"}
+    for name, length in (("iso_container_20ft", 6.058), ("iso_container_40ft", 12.192)):
+        add_asset(root, "containers", name, (length, 2.438, 2.591), 0.05, [shell, hardware])
+    roof = {"name": "roof", "material_class": "roof.metal_sheet"}
+    add_asset(root, "buildings", "warehouse_gable_long", (54.9, 33.0, 11.7), 0.1, [roof])
+    library = AssetLibrary.open([root])
+
+    document = container_terminal(library, seed=1)
+    spec_of(document)
+    boxes = [o for o in document["objects"].values() if o["semantic_class"] == "container"]
+    assert all(o["geometry"]["type"] == "mesh" for o in boxes)
+    assert len({o["slots"]["shell"] for o in boxes}) > 10
+    assert all(o["slots"]["shell"].startswith("illustrative_box_") for o in boxes)
+    assert {o["slots"]["hardware"] for o in boxes} == {"illustrative_galvanised"}
+    warehouse = [o for o in document["objects"].values() if o["semantic_class"] == "building"]
+    meshes = [o for o in warehouse if o["geometry"]["type"] == "mesh"]
+    assert [o["slots"]["roof"] for o in meshes] == ["roof_metal"]
+    assert any("A. Maker" in line for line in document["metadata"]["references"])
+
+
+def test_the_services_know_the_recipe() -> None:
+    text = recipe_document("container_terminal", {"seed": 2, "fill": 0.1})
+    assert "container_terminal recipe" in text.text
+    assert not [i for i in text.issues if i.severity == "error"]
+
+
+def test_room_is_left_for_trailers() -> None:
+    yard = terminal_layout(ContainerTerminalParams(seed=4, traffic=2.0))
+    assert len(yard.trailer_slots) > TRAILER_PARK[3]  # the park, and some behind trucks
+    taken = [
+        footprint(p.x, p.y, p.heading_deg, *_SIZES[p.asset][:2])
+        for p in yard.placements
+        if p.z == 0
+    ]
+    slots = [footprint(*slot, *TRAILER_M) for slot in yard.trailer_slots]
+    for n, slot in enumerate(slots):
+        others = taken + slots[n + 1 :]
+        hits = [
+            o
+            for o in others
+            if slot[0] < o[2] and o[0] < slot[2] and slot[1] < o[3] and o[1] < slot[3]
+        ]
+        assert not hits, (yard.trailer_slots[n], hits)
