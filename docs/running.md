@@ -89,10 +89,11 @@ opaque by intent.
 ## Sampling noise
 
 The image is computed from random light paths, so every pixel carries noise, which falls as one
-over the square root of `samples_per_pixel`. It is shared between bands, so in a spectrum it looks
-like real variation. In sunlight it is small (about 0.5 % at 64 samples); in full shadow, lit only
-by sky and surroundings, it is large (around 7 % at 560 nm and 10 % at 840 nm at 64 samples in the
-car park example).
+over the square root of `samples_per_pixel`. In the car park example at 64 samples the median noise
+of a pixel is 0.47 % in sunlight and, in full shadow (lit only by sky and surroundings), 5.2 % at
+560 nm and 8.6 % at 840 nm, with a 95th percentile of 12.7 %. It is shared between bands (the noise
+at those two wavelengths correlates at 0.88), so in a spectrum it looks like real variation and
+**averaging bands does not remove it**.
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a

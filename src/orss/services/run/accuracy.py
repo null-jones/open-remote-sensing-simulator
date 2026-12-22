@@ -280,5 +280,6 @@ def noise_text(
     )
     return (
         f"Pixels in full shadow are noisy: their typical (median) sampling noise is {levels} of "
-        f"the radiance, shared between bands, so it can pass for real variation; {how}."
+        f"the radiance. It is shared between bands, so it can pass for real variation and "
+        f"averaging bands does not remove it; {how}."
     )
