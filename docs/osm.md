@@ -1,0 +1,76 @@
+# Reading OpenStreetMap extracts
+
+`orss.osm` reads an extract that is already saved on disk. It downloads nothing and projects
+nothing; turning elements into buildings and roads is a later step.
+
+```python
+from orss.osm import read_osm
+
+extract = read_osm("area.osm")  # or an Overpass JSON file
+print(len(extract.ways), extract.timestamp, extract.attribution, extract.licence)
+print(extract.report())  # what is missing; empty for a complete extract
+```
+
+## What is read
+
+| Format | Accepted |
+|---|---|
+| OSM XML (`.osm`) | `<osm>` from the OSM API, editors such as JOSM, and Overpass `[out:xml]` |
+| Overpass JSON | `[out:json]` with `out body`, `out geom` or `out center` |
+
+PBF is not read yet. The formats are described on the OSM wiki pages
+[OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML),
+[Overpass QL](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL) and
+[Elements](https://wiki.openstreetmap.org/wiki/Elements), and in the Overpass
+[output formats](https://dev.overpass-api.de/output_formats.html).
+
+The result (`OsmExtract`) holds nodes, ways and relations by id, with tags, members, the bounds
+the file declares, the time the data was current, the generator and the file's copyright note.
+Ids may be negative. Version, changeset and user of an element are not kept; a version is used only to refuse two
+copies of one element that state different ones. A declared box
+whose `min_lon_deg` is above its `max_lon_deg` crosses the antimeridian; `bounds()`, computed
+from the positions held, does not wrap. Extracts can be pickled. Their mappings are safe against
+ids chosen to collide; a `dict` or `set` that you build from an untrusted file's ids is not.
+
+Tag values and other text come from the file and can hold control and bidirectional
+characters. Escape them before showing them, and never use them raw in file names or paths.
+
+- **Missing data is normal.** Ways with absent nodes and relations with absent members are kept
+  as written and counted (`report()`); nothing is filled in.
+- Elements marked deleted (`visible="false"`, or `action="delete"`), nodes without a position,
+  and ways or relations with no references, tags, centre or points are left out and counted.
+- With `out ids geom` and `out tags geom` a way has points but no node ids
+  (`OsmWay.geometry`). `OsmExtract.member_positions` finds a member's points wherever they are.
+- With `out geom`, node positions given inside ways and node members become nodes (without tags,
+  unless the node is also listed). Points of a way member whose way is not listed stay on the
+  member (`OsmMember.geometry`); a member with no point at all has none. Two different positions for one node are refused.
+- An element may be printed more than once, as in the common Overpass query
+  `out body; >; out skel qt;`. Copies are merged and counted: what one leaves out (position,
+  references, members, tags, centre, geometry) is taken from the other. Copies that state
+  different values, or of which only one is deleted, are refused, naming the id and what differs.
+- An Overpass reply with a `remark` or `error` (for example a timeout) is refused, because data
+  may be missing.
+
+## Checked against real files
+
+OSM XML has been read from one real Overpass extract (`tests/osm/test_external.py`, run with
+`ORSS_OSM_EXTRACT` set). Overpass JSON is **not yet checked on a real reply**: it is tested only
+on hand-written fixtures that follow the public documentation.
+
+## Limits
+
+A file is untrusted. Any document type declaration is refused, so no entity can be declared.
+The file must be UTF-8 and uncompressed. The limits are constants in `orss.osm.limits`, each
+with its reason: file size 256 MiB, 2 million elements, 8 million references, 4 million tags,
+1 000 tags per element, 1 024 characters per text, 10 000 nodes per way, 50 000 members per
+relation, and bounds on the size and nesting of one XML tag or JSON element.
+
+Reading OSM XML holds the elements only. Reading Overpass JSON also holds the file itself once.
+
+## Attribution and licence
+
+OpenStreetMap data is © OpenStreetMap contributors and available under the
+[Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Every
+`OsmExtract` carries `attribution`, `licence` and `licence_url` so that they can travel with
+what is made from it. What the licence asks of a particular product is for its user to decide
+(see [ADR-0003](adr/0003-georeferencing-and-terrain.md), section 7).

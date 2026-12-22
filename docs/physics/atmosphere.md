@@ -65,6 +65,33 @@ source, neither tied to a grid:
 * **Tabulated.** `solar_irradiance_from_arrays` and `load_solar_irradiance_text` keep the samples
   the user supplies. No measured spectrum is bundled.
 
+**The measured sun (`solar_file.py`).** A run reads the TSIS-1 Hybrid Solar Reference Spectrum,
+version 2 (Coddington et al. 2021, doi:10.1029/2020GL091709; data doi:10.25980/ta3f-7h90; 0.1 nm
+samples of `Vacuum Wavelength` and `SSI` at 1 AU, 202 to 2730 nm), if the user has it: see
+`ORSS_SOLAR_SPECTRUM` in `docs/running.md`. It is not bundled (no licence statement was found).
+Its wavelengths are vacuum ones, as ORSS's and the gas table's are. Checked against independent
+figures: the Ca II, H-alpha and Ca-triplet cores lie within 0.04 nm of the published air
+wavelengths converted to vacuum; box means over the Landsat 7 ETM+ band limits are within 4 % of
+the USGS band irradiances (ChKur spectrum: +2.3, +0.6, +0.3, -1.1, -1.5, -3.5 % for bands 1-5
+and 7); it integrates to 1325.8 W m⁻² over 202-2730 nm (97.4 % of a total solar irradiance of
+1361) and 1202.3 W m⁻² over 400-2400 nm (no published figure for that interval was found).
+
+**Sun times gas: what remains.** A band radiance is the average of sun × transmittance over the
+band. The gas table holds one solar value per 1 nm cell (the cell's mean) and resolves
+transmittance inside it. Line by line (standard atmosphere, 1/cos 40° + 1), comparing this with
+sun × transmittance averaged inside each cell, the neglected correlation is at most 0.27 % for a
+1 nm band, 0.14 % for 5 nm and 0.04 % for 10 nm (all at the O2 A band; under 0.02 % at the
+Fraunhofer lines). Multiplying whole-band averages instead would be 0.5 to 0.7 % off at O2 A.
+The larger limit is the **1 nm cells themselves**: a band is rebuilt from values constant over
+1 nm, so at the centre of a line the error for Gaussian bands of 1 / 5 / 10 nm width is about
+33 / 0.5 / 0.2 % at Ca H and K, 8 / 0.1 / 0.01 % at H-alpha, 12 / 0.15 / 0.02 % at the Ca triplet
+and 37 / 1.0 / 0.2 % at O2 A. (An emulation of the cells with exact band integrals, not the
+run's response matrix.) **Bands near 1 nm wide at strong lines are not to be trusted:** they can be 8 to 37 % off.
+Bands of 5 nm and wider are within about 1 %.
+The bundled library states no wavelength medium for material spectra (see `spectral.md`). The
+h5py wheel (BSD-3-Clause) bundles HDF5 (BSD-style, `hdf5.txt` in the wheel) and zlib; its licence
+files and the libraries' links showed no GPL or LGPL part (macOS arm64 wheel checked).
+
 Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU. A `SolarSpectrum` is **always
 the spectrum at 1 AU** (the constructors take no distance); only the atmosphere backends divide
 it by `d²`, once.
@@ -801,11 +828,26 @@ transmittance, path radiance, spherical albedo and sky coefficients. Form produc
 then `cell_mean`. `compute` itself still has no gas absorption.
 
 pydisort takes one wavelength at a time, so each point is solved with 8 streams and multiplied
-by the 32/8-stream ratio at anchors (wavelengths at most a factor 1.2 apart; column gas depths
-0, 0.03, 0.2, 0.8, 2.5, 8 and 30), interpolated linearly in `ln lambda` and `log10` depth. An
-anchor takes the vertical distribution of the nearest requested point. Point skies are
-interpolated between the anchors' 32-stream skies, so their error on a shaded surface was
-bounded only on synthetic points (5 % of the diffuse irradiance, depths below 3).
+by the 32/8-stream ratio at anchors: fixed wavelengths a factor 1.2 apart from 250 nm; column
+gas depths 0, 0.03, 0.2, 0.8, 2.5, 8 and 30; and three vertical distributions (exponential,
+scale heights 8, 4.2 and 1.4 km: 0.22, 0.38 and 0.76 of the depth below 2 km). The ratio is
+interpolated linearly in `ln lambda`, `log10` depth and the point's own share below 2 km, and
+the point's sky between the anchors' 32-stream skies. The sky shapes are chosen from a fixed
+set of anchors, so no point's result depends on which other bands are asked for (up to the
+review of WP-1.4k an anchor took the profile of the nearest requested point, and walls were 4
+to 22 % low in O2 A on wide grids). Against 32 streams at the same point (688 to 935 nm,
+depths 0.5 to 4, scale heights 1.4, 4.2 and 8 km, sun 45 degrees), the diffuse irradiance on
+vertical walls relative to the horizontal one is within 3 % facing the sun or sideways and 8.4 %
+facing away. Scattering is evaluated at the centre of a point's 1 nm cell, whatever its own
+wavelength.
+
+**Beyond the ends of the table.** Band tails may reach up to 25 nm past it. Cells of 1 nm are
+added there with the gas cross-sections of the end cell only; solar irradiance and scattering
+are the added cell's own. The absorption there is an extrapolation: the run names every band
+with more than 1 % of its response there, with the share. The line lists on disk begin at
+3965 cm-1 (2522 nm), so with their 25 cm-1 wings the table could be rebuilt only to about
+2506 nm; 2530 nm needs lines down to about 3928 cm-1.
+
 `points_in_intervals(table, band_supports)` selects the cells a sensor uses.
 
 Measured on the first table of WP-1.9b, since being rebuilt (10,281 points in 2101 cells; standard profile, AOD 0.2, sun 30
@@ -827,6 +869,25 @@ is zero to six decimals of the clear-sky one.
 
 Time with 4 worker processes, on a loaded Mac (load average 60 to 80, lowest priority): 38 s for
 all 10,281 points, 7 s for five visible and near-infrared bands (663 points).
+
+### 7.9 Tables with gas absorption (`gas_tables.py`)
+
+With a gas table (`orss.atmosphere.gas`) the backend solves every representative point of the
+cells under the grid, with that point's layer optical depths, and averages only finished
+products: `E T`, `E t_d`, the two-way terms, `t_d E` and the coupling terms
+`T E_k (s / (1 - s r0))^m`, `m = 1..3`, `r0 = 0.5` (`LineProducts`). Assembly expands the
+coupling in `<K_sky,iso> - r0`, whose truncation error is below `(s / (1 - s r0))^3 |r - r0|^3`,
+under 0.1 % for `s <= 0.2`. Solar irradiance is constant within a cell. Gas pressures and
+temperatures are those of the US Standard 1976 atmosphere whatever the document's profile; the
+document's water vapour and ozone columns scale it. The adjacent ground's mean transfer is
+still a band value: line structure in the *surface* terms is not resolved (surfaces are
+smooth in wavelength).
+
+Ozone enters only through the gas table: the Rayleigh depth is molecular scattering and the
+aerosol depth is the document's particle depth, so neither holds it. With no `ozone_du` the
+US Standard profile's 344 DU is used (300 DU gives an optical depth of 0.0415 at 603 nm with
+the HITRAN-based table). What the table says it does not hold (`absent`) is in the run's
+warnings, key notes and provenance.
 
 ## References
 

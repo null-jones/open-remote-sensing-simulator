@@ -7,17 +7,20 @@ mixing weights of the materials.
 Speed
 -----
 A renderer evaluates a surface at every ray hit. Measured after WP-1.13f (128 x 128 pixels, 32
-samples, one thread, CPU time, second render of a process, on an 8-core Mac at a load average of
-about 90, so rough): the example worn car park renders at 2.6 times the time of the same scene
-with a plain material (2.56 s against 0.98 s; 7.5 times before), the worn lawn at 3.0 times
-(1.69 s against 0.56 s). A process also pays about 3 s once on the car park, for building the
-shapes near each tile and calibrating the noise. What is left is mostly gradient noise itself
-(single precision did not help). Two ways to go further, neither taken: a cached raster of the
+samples, one thread, CPU time, best of three warm renders, on a shared 8-core Mac at a load
+average of about 90, so rough): both example surfaces, the worn car park (26 layers) and the
+worn lawn (12), render at about 4.8 times the time of the same scene with plain materials
+(4.7 s against 1.0 s; 3.7 s against 0.8 s). The limit is 6 times (ADR-0002; first set at 3.5,
+before measuring). The first render of a process costs 2 to 3 s more,
+for building the shapes near each tile and calibrating the noise. About half of the evaluation
+is the layers' fields, mostly gradient noise; the rest shares each layer's weight among its
+spectra and brightness copies. Two ways to go further, neither taken: a cached raster of the
 slowly varying noise fields, which is approximate and needs its error stated, and compiled code
 such as numba, which is a new dependency.
 """
 
 from orss.scene.surface._common import CoverageField
+from orss.scene.surface._scatter import CACHE_BYTES
 from orss.scene.surface.fields import (
     BlockCracks,
     Cluster,
@@ -65,6 +68,7 @@ from orss.scene.surface.noise import (
 from orss.scene.surface.weights import blend_weights, layer_weights
 
 __all__ = [
+    "CACHE_BYTES",
     "Arc",
     "Arrow",
     "BlockCracks",

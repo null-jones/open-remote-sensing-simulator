@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, replace
 
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
+from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
@@ -36,12 +37,17 @@ SKY_BASES = 9
 
 _ATMOSPHERE_S = 4.0
 _BUILD_S = 2.5
+# Atmosphere with a gas table: about 6 s up to 600 nm of spectrum, 22 s for 400 to 2500 nm.
+_GAS_ATMOSPHERE_S = 6.0
+_GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
 _SAMPLES_PER_S = 5.0e5
 _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: Layered surfaces: surface hits per camera sample, and how much faster than one core the
 #: tracing threads evaluate them together.
 _HITS_PER_SAMPLE = 1.5
 _SURFACE_THREADS = 2.0
+#: Memory a thread takes while it builds and looks up the shapes of a surface.
+_SURFACE_WORK_BYTES = 100_000_000
 #: The range quoted around the modelled time: a little faster on a quiet machine (the car park
 #: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
 _FAST_FACTOR = 0.7
@@ -152,6 +158,13 @@ def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     return hits * per_million / 1e6 / _SURFACE_THREADS
 
 
+def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
+    """``estimate`` with the atmosphere's share raised for a gas table over ``span_nm``."""
+    extra = max(_GAS_ATMOSPHERE_S, _GAS_ATMOSPHERE_PER_NM_S * span_nm) - _ATMOSPHERE_S
+    seconds = estimate.time_s + extra
+    return replace(estimate, time_s=seconds, time_max_s=_SLOW_FACTOR * seconds + 10.0)
+
+
 def estimate_run(
     bundle: RunBundle, *, preview: bool = False, settings: PreviewSettings | None = None
 ) -> RunEstimate:
@@ -203,6 +216,8 @@ def estimate_run(
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    if surfaces:  # the shapes kept, and those being built
+        memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     return RunEstimate(
         camera.rows,
         camera.columns,

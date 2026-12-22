@@ -178,6 +178,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/material-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Material Library
+         * @description Whether the material library is being built, to say why a view takes long.
+         */
+        get: operations["getMaterialLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations": {
         parameters: {
             query?: never;
@@ -612,6 +632,46 @@ export interface paths {
          * @description The top-down plan of a saved run.
          */
         get: operations["getRunPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/view3d": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Info
+         * @description What the 3D view of a saved scene (``scene``) or run (``run``) contains.
+         */
+        get: operations["getSceneView"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/view3d/model.glb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Model
+         * @description The view as a binary glTF, positions relative to the description's ``origin_m``.
+         */
+        get: operations["getSceneModel"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1684,6 +1744,14 @@ export interface components {
             objects: components["schemas"]["ObjectSource"][];
         };
         /**
+         * MaterialLibraryState
+         * @description What the server is doing about the material library.
+         */
+        MaterialLibraryState: {
+            /** Building */
+            building: boolean;
+        };
+        /**
          * ObjectCounts
          * @description Objects of the expanded scene, the ground not counted. The view counts are ``None``
          *     without a camera; they ignore one object hiding another.
@@ -2289,6 +2357,70 @@ export interface components {
              */
             warnings: components["schemas"]["IssueInfo"][];
         };
+        /** SceneViewInfo */
+        SceneViewInfo: {
+            /** Bounds Max M */
+            bounds_max_m: [
+                number,
+                number,
+                number
+            ];
+            /** Bounds Min M */
+            bounds_min_m: [
+                number,
+                number,
+                number
+            ];
+            camera: components["schemas"]["ViewCamera"] | null;
+            /** Glb Bytes */
+            glb_bytes: number;
+            ground: components["schemas"]["ViewGround"];
+            /**
+             * Material Notice
+             * @description Set when measured materials are shown in placeholder greys: why, and how to configure the material pack.
+             */
+            material_notice: string | null;
+            /**
+             * Notes
+             * @description What is approximated or missing.
+             */
+            notes: string[];
+            /** Objects */
+            objects: components["schemas"]["ViewObject"][];
+            /** Origin M */
+            origin_m: [
+                number,
+                number,
+                number
+            ];
+            /**
+             * Problems
+             * @description Geometry checks' messages.
+             */
+            problems: string[];
+            /**
+             * Revision
+             * @description Changes when anything that is drawn changes.
+             */
+            revision: string;
+            /** Run */
+            run: string | null;
+            /** Scene */
+            scene: string;
+            /**
+             * Stored Triangles
+             * @description Triangles held, a repeated model counted once.
+             */
+            stored_triangles: number;
+            sun: components["schemas"]["ViewSun"] | null;
+            /** Textures */
+            textures: components["schemas"]["ViewTexture"][];
+            /**
+             * Triangles
+             * @description Triangles drawn, every copy counted.
+             */
+            triangles: number;
+        };
         /** SchemaList */
         SchemaList: {
             /** Kinds */
@@ -2371,6 +2503,202 @@ export interface components {
             solar_azimuth_deg: number;
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
+        };
+        /** ViewCamera */
+        ViewCamera: {
+            /** Altitude M */
+            altitude_m: number;
+            /** Columns */
+            columns: number;
+            /**
+             * Footprint M
+             * @description Ground points of the image corners: top left, top right, bottom right, bottom left; null if the horizon is in view.
+             */
+            footprint_m: [
+                number,
+                number
+            ][] | null;
+            /** Forward */
+            forward: [
+                number,
+                number,
+                number
+            ];
+            /** Nadir Gsd M */
+            nadir_gsd_m: number;
+            /** Position M */
+            position_m: [
+                number,
+                number,
+                number
+            ];
+            /** Right */
+            right: [
+                number,
+                number,
+                number
+            ];
+            /** Rows */
+            rows: number;
+            /** Up */
+            up: [
+                number,
+                number,
+                number
+            ];
+            /** View Azimuth Deg */
+            view_azimuth_deg: number;
+            /** View Zenith Deg */
+            view_zenith_deg: number;
+        };
+        /** ViewGround */
+        ViewGround: {
+            /** Colour */
+            colour: string | null;
+            /**
+             * Extent M
+             * @description [west, south, east, north] of the ground drawn (it has no end in the simulation).
+             */
+            extent_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Material */
+            material: string;
+            /** No Colour */
+            no_colour: string | null;
+            /** Semantic Class */
+            semantic_class: string;
+        };
+        /** ViewObject */
+        ViewObject: {
+            /**
+             * Base M
+             * @description Height of its lowest point above the ground plane.
+             */
+            base_m: number;
+            /**
+             * Center M
+             * @description Centre of its bounding box.
+             */
+            center_m: [
+                number,
+                number,
+                number
+            ];
+            /**
+             * Colour
+             * @description Natural colour as #rrggbb (sRGB), if it has one.
+             */
+            colour: string | null;
+            /**
+             * Drawn
+             * @description False: its size is unknown, only its place.
+             */
+            drawn: boolean;
+            /** Group */
+            group: string | null;
+            /**
+             * Heading Deg
+             * @description Rotation about the vertical, counter-clockwise.
+             */
+            heading_deg: number;
+            /**
+             * Height M
+             * @description Vertical extent as placed; null if unknown.
+             */
+            height_m: number | null;
+            /** Id */
+            id: string;
+            /** Instance Id */
+            instance_id: number;
+            /**
+             * Material
+             * @description Material id, or 'slot: id, ...' for a mesh with slots.
+             */
+            material: string;
+            /**
+             * No Colour
+             * @description Why there is no colour, or why the colour is a placeholder grey.
+             */
+            no_colour: string | null;
+            /**
+             * Note
+             * @description Why it is drawn differently, or not at all.
+             */
+            note: string | null;
+            /**
+             * Placeholder
+             * @description Drawn as a box in place of its mesh.
+             */
+            placeholder: boolean;
+            /**
+             * Problems
+             * @description Geometry checks that name it.
+             */
+            problems: string[];
+            /**
+             * Scatter
+             * @description The scatter entry that placed it, if one did.
+             */
+            scatter: string | null;
+            /** Semantic Class */
+            semantic_class: string;
+            /** Shape */
+            shape: string;
+            /**
+             * Simplified
+             * @description A box in place of its shape, to keep the view quick.
+             */
+            simplified: boolean;
+            /**
+             * Size M
+             * @description Its own size after scaling, along its own x, y, z; null if unknown.
+             */
+            size_m: [
+                number,
+                number,
+                number
+            ] | null;
+            /**
+             * Textured
+             * @description Its surface is layered and baked to a texture.
+             */
+            textured: boolean;
+        };
+        /** ViewSun */
+        ViewSun: {
+            /**
+             * Azimuth Deg
+             * @description Clockwise from north.
+             */
+            azimuth_deg: number;
+            /**
+             * Source
+             * @description Which document's sun this is, in words.
+             */
+            source: string;
+            /** Zenith Deg */
+            zenith_deg: number;
+        };
+        /** ViewTexture */
+        ViewTexture: {
+            /** Height */
+            height: number;
+            /**
+             * Target
+             * @description 'ground', 'ground (surroundings)' or an object id.
+             */
+            target: string;
+            /**
+             * Texel Cm
+             * @description Ground size of one texel.
+             */
+            texel_cm: number;
+            /** Width */
+            width: number;
         };
     };
     responses: never;
@@ -2811,6 +3139,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobOutcome"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getMaterialLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaterialLibraryState"];
                 };
             };
             /** @description The request was refused. */
@@ -4157,6 +4523,110 @@ export interface operations {
                 };
                 content: {
                     "image/png": string;
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getSceneView: {
+        parameters: {
+            query?: {
+                scene?: string | null;
+                run?: string | null;
+                /** @description Longest side of the ground texture. */
+                texture?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SceneViewInfo"];
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getSceneModel: {
+        parameters: {
+            query?: {
+                scene?: string | null;
+                run?: string | null;
+                /** @description Longest side of the ground texture. */
+                texture?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "model/gltf-binary": string;
                 };
             };
             /** @description The client's copy (If-None-Match) is current. */

@@ -224,8 +224,9 @@ def test_default_app_doctor_uses_the_default_collector(monkeypatch: pytest.Monke
         "Mitsuba 3",
         "libRadtran (uvspec)",
         "CUDA device",
+        "h5py (measured sun)",
     ]
-    assert [c["available"] for c in data["components"]] == [True, False, False, False]
+    assert [c["available"] for c in data["components"]] == [True, False, False, False, False]
 
 
 # --------------------------------------------------------------------------- entry points

@@ -263,6 +263,8 @@ clockwise-from-north).
 | `paths` | `polylines_m`, `width_m`, `strength`, `gauge_m` | tyre tracks, desire lines |
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share` | oil, litter, weeds |
 
+A `patches` `coverage` near 0.6 with a soft edge or a `cluster` can come out up to about 0.006 short.
+
 Strokes are `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing` and `bays` (a row of
 `count` bays that opens to the left of `rotation_deg`). Any layer may have `masks` (all must
 hold; `invert` flips one): `inside_polygon`, `near_edge`, `near_polyline`, `near_footprints`,
@@ -270,7 +272,9 @@ and `near_objects` (`semantic_classes`, for stains under parked vehicles; not me
 
 **Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
 `name` (or, unnamed, its content other than brightness), never its position, so inserting a
-layer changes no other. Name a layer to keep its pattern while you tune it, or set `seed`.
+layer changes no other. Naming a layer (or setting `seed`) keeps its seed while you tune it:
+noise, paths and markings then keep their pattern, but random patches, spots and cracks sit on a
+lattice that depends on their density and size, so changing those places them anew.
 
 **Checks** (`orss check`, the service layer): unknown or nested materials, a layer hidden by
 one above with coverage 1, a marking outside the surface (error if wholly, warning if partly),
@@ -288,13 +292,14 @@ its spectrum times the brightness factor is used. A layered surface is opaque. I
   material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
   appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
 - `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
-  those of the object or ground (layers carry no class of their own).
+  those of the object or ground, except where a layer has a `semantic_class` (below).
 - `surface_reflectance` is the mixture by the fractions, over the same camera samples.
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
 naming the material and layer. Evaluating a worn surface costs several times the ray tracing
-itself (about 5 to 10 microseconds per hit for the examples); the job cost estimate includes it. `surface_reflectance` comes from the same camera
-samples as the labels and costs no extra rays.
+itself (the worn examples render in about 4.8 times the time of plain materials); the job cost
+estimate includes it. `surface_reflectance` comes from the same camera samples as the labels
+and costs no extra rays.
 
 **Natural variation** (all off by default; leaving them out keeps older scenes' patterns):
 

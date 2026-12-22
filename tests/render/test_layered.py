@@ -1,5 +1,6 @@
 """WP-1.13c part 2: the renderer draws layered surfaces."""
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -106,14 +107,29 @@ def seeds(count: int, entropy: int) -> list[int]:
     return [int(s) for s in np.random.SeedSequence(entropy).generate_state(count)]
 
 
-def test_flat_layered_pixels_are_the_abundance_mixture_of_their_materials() -> None:
+def spectrum(first: float, last: float) -> dict[str, Any]:
+    return {
+        "type": "tabulated",
+        "wavelength_nm": [400, 600, 900],
+        "values": [first, (first + last) / 2, last],
+    }
+
+
+@pytest.mark.parametrize(
+    "spectra",
+    [(R1, R2), (spectrum(0.05, 0.4), spectrum(0.85, 0.5))],
+    ids=["grey", "coloured"],
+)
+def test_flat_layered_pixels_are_the_abundance_mixture_of_their_materials(
+    spectra: tuple[Any, Any],
+) -> None:
     """Flat ground, so each plain material renders exactly; a layered pixel must equal its
     abundances times those, up to the noise of the picks (|z| < 5 over 24 renders)."""
-    plain = {
-        name: truth_of(renderer(compiled(document({"reflectance": value}))))
-        for name, value in (("low", R1), ("high", R2))
+    own = {
+        name: {"reflectance": value} for name, value in zip(("low", "high"), spectra, strict=True)
     }
-    scene = compiled(document(layered(NOISE)))
+    plain = {name: truth_of(renderer(compiled(document(own[name])))) for name in own}
+    scene = compiled(document(layered(NOISE), **own))
     low, high = scene.labels.materials.index("low"), scene.labels.materials.index("high")
     d_dir, d_sky, mixed = [], [], []
     for seed in seeds(24, 1301):
@@ -156,6 +172,12 @@ def test_later_bounces_see_the_layers() -> None:
     on_wall = wall_pixels.max(axis=-1) > 0
     assert on_wall.any()
     assert b_sky.mean() > 1.2 * dark_sky.mean()
+    # Every path picks for itself, so each render is near the mixture: about 0.01 of the
+    # effect from it (root mean square), against 0.07 when the paths of a batch share one number.
+    each = a_sky[:, :, on_wall].mean(axis=(1, 2, 3))
+    mixed_wall = b_sky[:, :, on_wall].mean()
+    effect = mixed_wall - dark_sky[:, :, on_wall].mean()
+    assert np.sqrt(np.mean((each - mixed_wall) ** 2)) < 0.03 * effect
 
 
 def test_one_material_layered_equals_the_plain_material() -> None:
@@ -172,14 +194,25 @@ def test_one_material_layered_equals_the_plain_material() -> None:
         assert np.abs(z_of_means(first, second)).max() < 5
 
 
-def test_abundances_sum_to_one_and_are_the_fractions_averaged_over_the_pixel() -> None:
+@pytest.mark.parametrize(("x", "y"), [(0.0, 0.0), (41.0, -27.0)], ids=["origin", "elsewhere"])
+def test_abundances_sum_to_one_and_are_the_fractions_averaged_over_the_pixel(
+    x: float, y: float
+) -> None:
     stripe = {
         "type": "markings",
         "material": "paint",
-        "strokes": [{"type": "segment", "start_m": [-3, 0.3], "end_m": [3, 0.3], "width_m": 0.4}],
+        "strokes": [
+            {
+                "type": "segment",
+                "start_m": [x - 3, y + 0.3],
+                "end_m": [x + 3, y + 0.3],
+                "width_m": 0.4,
+            }
+        ],
     }
     scene = compiled(document(layered(NOISE, stripe), paint={"reflectance": 0.5}))
-    found = renderer(scene, samples_per_pixel=256)
+    camera = small_camera(gsd=0.5, target_m=(x, y, 0.0))
+    found = renderer(scene, camera=camera, samples_per_pixel=256)
     abundance = truth_of(found)[2]
     assert np.abs(abundance.sum(-1) - 1).max() < 1e-6
     assert scene.layered is not None
@@ -447,3 +480,48 @@ def test_a_layer_with_its_own_class_takes_that_share_of_the_class_truth() -> Non
     # one material, so the material truth does not split
     low = found.labels.materials.index("low")
     assert tile.truth.material_abundance[..., low] == pytest.approx(np.ones((8, 8)), abs=1e-6)
+
+
+class _NoLeaves:
+    """A resolver that knows no leaf transmittance."""
+
+    def transmittance(self, reflectance: Curve) -> None:
+        return None
+
+
+@pytest.mark.parametrize("order", [("clean", "dirty"), ("dirty", "clean")])
+def test_one_paint_used_clean_and_dirty_compiles_in_either_order(order: tuple[str, str]) -> None:
+    doc = document({"reflectance": R1}, grit={"reflectance": 0.3})
+    doc["objects"] = {}
+    for number, name in enumerate(order, 1):
+        doc["objects"][name] = _box(number, "high")
+    doc["objects"]["dirty"]["dirt"] = {"material": "grit", "amount": 0.2}
+    assert compiled(doc).layered is not None
+
+
+@pytest.mark.parametrize("shape", ["ground_and_dirty_box", "layered_plane", "layered_mesh"])
+def test_a_material_used_plain_and_in_a_surface_compiles(shape: str, tmp_path: Path) -> None:
+    doc = document({"reflectance": R1}, grit={"reflectance": 0.3}, deck=layered(NOISE))
+    doc["ground"]["material"] = "low"
+    if shape == "ground_and_dirty_box":
+        doc["ground"]["material"] = "high"
+        doc["objects"] = {"b": _box(1, "high", dirt={"material": "grit", "amount": 0.2})}
+    else:
+        geometry: dict[str, Any] = {"type": "plane", "size_m": [2, 2]}
+        if shape == "layered_mesh":
+            (tmp_path / "t.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+            geometry = {"type": "mesh", "path": "t.obj"}
+        doc["objects"] = {"b": _box(1, "deck") | {"geometry": geometry}}
+    scene = compile_scene(SceneSpec.model_validate(doc), assets_dir=tmp_path, resolver=_NoLeaves())
+    assert scene.layered is not None
+
+
+def _box(instance_id: int, material: str, **more: Any) -> dict[str, Any]:
+    return {
+        "geometry": {"type": "box", "size_m": [1, 1, 1]},
+        "transform": {"translation_m": [2.5 * instance_id, 0, 0.5]},
+        "material": material,
+        "semantic_class": "vehicle",
+        "instance_id": instance_id,
+        **more,
+    }

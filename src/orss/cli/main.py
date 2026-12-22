@@ -15,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from orss import __version__
+from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport, collect_report
 
 if TYPE_CHECKING:
@@ -201,6 +202,14 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             ),
         ] = None,
         quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress lines.")] = False,
+        verbose: Annotated[
+            bool,
+            typer.Option(
+                "--verbose",
+                "-v",
+                help="Also print every warning with its source and the notes in full.",
+            ),
+        ] = False,
     ) -> None:
         """Simulate a run: a spectral image (Zarr), a true-colour picture and labels.
 
@@ -212,12 +221,17 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.services.run.output import Terminated, stop_on_sigterm
 
         console = Console(stderr=True)
+        line = ProgressLine(
+            lambda text: typer.echo(_encodable(console, text), nl=False, err=True),
+            terminal=console.is_terminal,
+        )
 
         def progress(fraction: float, stage: str) -> None:
             if not quiet:
-                _print_plain(console, f"[{100 * fraction:3.0f}%] {stage}")
+                line(fraction, stage)
 
         def estimated(estimate: "RunEstimate") -> None:
+            line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
         try:
@@ -233,17 +247,21 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
                     on_estimate=estimated,
                 )
         except SpecError as exc:
+            line.clear()
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from None
         except (OrssError, OSError, MemoryError) as exc:
+            line.clear()
             typer.echo(f"error: {exc or type(exc).__name__}", err=True)
             raise typer.Exit(code=2) from None
         except KeyboardInterrupt as exc:
+            line.clear()
             typer.echo("interrupted; no output was written", err=True)
             raise typer.Exit(code=143 if isinstance(exc, Terminated) else 130) from None
+        line.clear()
         out = Console()
-        for line in report.lines():
-            _print_plain(out, line)
+        for text in report.lines(verbose=verbose):
+            _print_plain(out, text)
 
     scene_app = typer.Typer(
         name="scene",
@@ -343,6 +361,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
+        from orss.services.material_library import warm_material_library
         from orss.services.run.job import register_run_operation
 
         token = None
@@ -379,6 +398,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             )
         else:
             typer.echo(f"Web Studio: http://{host}:{port}/", err=True)
+        warm_material_library()
         server.serve(application, host=host, port=port)
 
     @app.command()

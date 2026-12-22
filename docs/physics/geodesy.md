@@ -1,0 +1,115 @@
+# Geodesy: map projection, local frame and elevation files
+
+Code: `orss.geo`. Design: [ADR-0003](../adr/0003-georeferencing-and-terrain.md).
+
+## Transverse Mercator
+
+Krüger's series to sixth order in the third flattening `n = f / (2 - f)`, as given by
+C. F. F. Karney, *Transverse Mercator with an accuracy of a few nanometers*, J. Geodesy 85,
+475-485 (2011), [arXiv:1002.1417](https://arxiv.org/abs/1002.1417).
+
+With latitude `phi`, longitude `lambda` from the central meridian and eccentricity `e`:
+
+    tau    = tan(phi)
+    sigma  = sinh(e atanh(e tau / sqrt(1 + tau^2)))
+    tau'   = tau sqrt(1 + sigma^2) - sigma sqrt(1 + tau^2)          conformal latitude
+    xi'    = atan2(tau', cos(lambda))
+    eta'   = asinh(sin(lambda) / sqrt(tau'^2 + cos^2(lambda)))
+    xi     = xi'  + sum_j alpha_j sin(2j xi') cosh(2j eta')          j = 1..6
+    eta    = eta' + sum_j alpha_j cos(2j xi') sinh(2j eta')
+    A      = a / (1 + n) * (1 + n^2/4 + n^4/64 + n^6/256)
+    E      = FE + k0 A eta
+    N      = FN + k0 A (xi - xi_0)                                   xi_0: xi at (phi_0, 0)
+
+The inverse subtracts the same form with coefficients `beta_j` and recovers `tau` from `tau'`
+by Newton's method. Grid convergence (bearing of grid north, clockwise from true north) and
+point scale follow from the derivatives of the series (equations 23-26 of the paper).
+
+**Validity.** Errors below 5 nm within 3900 km of the central meridian (Karney); points
+further off are refused. The coefficients are for ellipsoids like the Earth's.
+
+## Frames
+
+| Frame | Central meridian | Latitude of origin | k0 | False easting, northing (m) |
+|---|---|---|---|---|
+| `LocalFrame` | the origin's | the origin's | 1 | 0, 0 |
+| UTM zone z | 6z - 183 | 0 | 0.9996 | 500 000, 0 (north) or 10 000 000 (south) |
+
+The local frame refuses origins beyond 85 degrees of latitude. UTM is defined from 80 S to
+84 N; the Norway and Svalbard zone exceptions of the military grid are not applied.
+
+In the local frame the grid exceeds true distance by at most `d^2 / (2 R^2)` of itself at
+`d` from the origin: 1.2 parts in a million at 10 km. Grid north differs from true north by
+about `x tan(phi) / R` at `x` east of the origin.
+
+NAD83 and ETRS89 coordinates are used as WGS 84; the difference, of the order of a metre,
+is not corrected.
+
+## Checks
+
+| Oracle | Test |
+|---|---|
+| EPSG 9807 worked example ([epsg.io/9807-method](https://epsg.io/9807-method)) | British National Grid point to 5 mm |
+| PROJ's printed output ([utm](https://proj.org/en/stable/operations/projections/utm.html)) | two UTM points, north and south, to 5 mm |
+| Closed forms on a sphere | position, scale, convergence |
+| Meridian arc by numerical integration | northing on the central meridian, pole included |
+| Finite differences of the projection with the meridian radius | scale, convergence |
+| Vincenty's inverse geodesic (1975), written in the test | local-frame distance and bearing |
+
+## Elevation files (`read_elevation`)
+
+A single-band GeoTIFF or BigTIFF, cloud-optimised included, on the local disk.
+
+| Item | Accepted |
+|---|---|
+| Samples | int16, float32, float64 |
+| Compression | none, LZW, deflate; predictor 1, 2, or 3 (floating point) |
+| Layout | strips or tiles, either byte order; absent tiles of sparse files are missing |
+| Coordinates | geographic WGS 84, NAD83, ETRS89; UTM on those datums |
+| Elevation unit | metres; `elevation_unit="m"` must be given if the file names none (feet are not read) |
+| Missing samples | NaN, the `GDAL_NODATA` value or the caller's `nodata`; absent tiles of a sparse file become missing |
+| Vertical datum | as the file names it (GeoKeys 4096, 4097), else as the caller states, else unknown |
+
+USGS 3DEP is metres above NAVD88 and Copernicus GLO-30 metres above EGM2008; neither file
+says so. A sample of exactly -9999 that is not declared as nodata is refused, unless
+`allow_minus_9999` says it is a real height or depth. A Predictor tag on uncompressed data is
+ignored, as libtiff does.
+
+Sample positions follow OGC 19-008r4: the tie point is the sample itself for PixelIsPoint and
+the cell's corner for PixelIsArea (the default), so area samples sit half a cell in. Missing
+samples (NaN, the `GDAL_NODATA` value, absent tiles) are NaN, never zero. A crop returns the
+samples covering a latitude and longitude box with one beyond each side.
+
+**Refused:** ellipsoidal heights, other units, depths (positive down), a scale or offset on the values, rotated grids,
+transparency masks, several bands, and elevations outside -12 000 to 10 000 m (usually an
+undeclared nodata value).
+
+**Safety.** Every directory and offset is checked against the file before parsing; sizes are
+checked before decoding (`ElevationLimits`: file 4 GiB, strip or tile 64 MiB, result 1 GiB,
+all the strips or tiles decoded 4 GiB);
+no strip or tile is inflated past its declared size. The file is read once whole for its
+SHA-256, then only the blocks the crop touches. Not detected: a changed sample in an
+uncompressed file, except through the hash.
+
+**Memory.** For a 102 by 102 crop of a 10 000 by 10 000 float32 file (330 to 400 MB), the
+traced peak was 3 MB with 512-pixel deflate tiles or 16-row strips and 8 MB with uncompressed
+1024-pixel tiles, in 0.4 to 0.6 s including the hash (macOS arm64, 2026-12-21). Reading that
+whole file peaked at 388 MB, little more than the 381 MiB grid itself.
+
+**Decoding.** `tifffile` reads the tags. Deflate uses `zlib`. LZW uses Pillow's libtiff, which
+is given the bytes as an 8-bit image: given the real sample type, Pillow 13.0.0 cannot read
+float64, and returns wrong values without an error for big-endian compressed int16 and
+float32. Byte order and predictors are undone with NumPy.
+
+## Libraries for elevation files
+
+Inspected in the installed macOS arm64 wheels on 2026-12-21; Linux wheels were not inspected.
+
+| Wheel | Licence | Bundled |
+|---|---|---|
+| tifffile 2026.12.12 | BSD-3-Clause | nothing: pure Python (`py3-none-any`), needs only NumPy |
+| Pillow 13.0.0 | MIT-CMU | libtiff, libjpeg-turbo, zlib-ng, liblzma, libwebp, OpenJPEG, libavif, FreeType (FTL), HarfBuzz, Little CMS, libxcb, brotli; its SBOM and `.dylibs` |
+
+Pillow's SBOM also lists FriBiDi (LGPL-2.1+) and libimagequant (GPL-3.0+) as *optional*.
+Neither is in the wheel. libimagequant support is not built. FriBiDi is not linked, but
+Pillow's text layout would load it at run time if the system had one.

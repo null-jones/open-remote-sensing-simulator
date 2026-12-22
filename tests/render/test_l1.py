@@ -15,6 +15,7 @@ from validation.l1.checks import (
 )
 from validation.l1.path_histories import PathHistoryRenderer, with_limit
 from validation.l1.radiometry import gradient_sky, lobe_sky
+from validation.report.entries import reciprocity_plates
 
 from orss.render.intersect import available_backends
 
@@ -91,8 +92,7 @@ def test_linearity_in_reflectance():
 @pytest.mark.slow
 @pytest.mark.parametrize("projection", ["orthographic", "perspective"])
 def test_reciprocity(projection):
-    case = _plates()
-    case = case.with_view(replace(case.view, projection=projection))
+    case = reciprocity_plates(projection).with_vertices(8)
     result = check_reciprocity(PathHistoryRenderer(), case, (25.0, 60.0), np.random.SeedSequence(4))
     assert result.passed, result
 
@@ -101,5 +101,5 @@ def test_reciprocity(projection):
 def test_the_sky_is_a_sum_of_suns():
     case = _plates()
     case = replace(case.with_view(replace(case.view, rows=8, columns=8)), sky=cases.SKIES)
-    results = check_sky_from_sun(PathHistoryRenderer(), case, np.random.SeedSequence(5))
+    results = check_sky_from_sun(PathHistoryRenderer(), case, np.random.SeedSequence(5), suns=512)
     assert all(r.passed for r in results), summary(results)

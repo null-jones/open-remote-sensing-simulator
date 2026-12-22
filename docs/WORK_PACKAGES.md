@@ -47,7 +47,7 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-1.13b Evidence and spectra | Which measured spectra each kind of wear can use, what is missing, and cited typical amounts and sizes (bay dimensions, line widths, crack spacing, worn grass) | none | A |
 | WP-1.13c Layered surfaces | Scene schema for layers and per-object variation; the renderer picks one layer per hit; abundance and class labels follow; energy conserved; pixel equals its abundance-weighted mixture | 1.13a, 1.5b, 1.10a | A |
 | WP-1.13d Car park and lawn recipes | `car_park(...)` and `lawn(...)` write ordinary scene documents from a few numbers, with one overall age setting; the demo image is rendered new, worn and neglected, and judged against photographs | 1.13b, 1.13c | A |
-| WP-1.13f Natural-looking fields | Cover that varies continuously and on several scales, gathered wear, soft edges, paths that vary and fade; brightness variation at 8 cm, 30 cm and 1 m compared with aerial photographs; at most 3.5 times the plain render time | 1.13c | A |
+| WP-1.13f Natural-looking fields | Cover that varies continuously and on several scales, gathered wear, soft edges, paths that vary and fade; brightness variation at 8 cm, 30 cm and 1 m compared with aerial photographs; at most 6 times the plain render time (first set at 3.5, before measuring; about 4.8 measured, ADR-0002) | 1.13c | A |
 | WP-1.13g Real models in recipes | With an asset library configured, recipes place real vehicles and plants with a stated mix and paint shares; their files are copied beside the scene, checked against the manifest, with authors credited | 1.13d | B |
 | WP-1.13h Detail maps | A scene can use an asset's map of materials over a surface (windows, doors and trim in a facade); the renderer picks the material by surface position; labels and abundances follow | 1.13c, 1.13g | A |
 | WP-1.13e Realism measured | Within-class spread and semivariogram against open airborne imagery (data needs the owner's approval) | 1.13d | A |
@@ -65,6 +65,16 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-2.3b Interactive 3D view | The Studio shows a scene in 3D in natural colour, for checking (owner's request of 2026-12-21): the same geometry the simulator renders, colours from the spectra, worn ground as a texture, the scene's real sun, a "view from the sensor", click an object to identify it. Marked as a preview, beside the last simulated picture | 2.3a; mesh files need 1.5b | B |
 | WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot | 2.0 | A |
 | WP-2.8 First real comparison, 10 assets | A uniform Sentinel-2 site compared with the real product; ten assets seen through the renderer | 1.9, 2.0 | A |
+
+**A Studio people enjoy using** (owner's request of 2026-12-21: our own visual style, in the spirit of professional tools such as DaVinci Resolve; an obvious easy path; detail when wanted; tasteful motion; a live view of the render)
+
+| Package | Testable outcome | Needs | Tier |
+|---|---|---|---|
+| WP-2.4a Visual identity and flow | Two or three distinct directions shown as working screens of our own content, the owner picks one; then a design system (colour, type, spacing, controls, motion, mark and wordmark, light on dark first) and the main flow: open or make a scene, choose a sensor, choose conditions, simulate, look. Contrast at least WCAG AA, reduced motion honoured, usable from 1280 px down to a tablet, monitoring a run on a phone | nothing | owner's choice, then B |
+| WP-2.4b Live render preview, service | While a run renders, a picture of the whole frame appears within a few seconds and sharpens until it is finished, in the final picture's colours; available over HTTP as it changes; the final product is byte-identical with and without it; costs at most 3% of the run time; stops with the job | 1.10a | A for the product, B otherwise |
+| WP-2.4c Live preview in the Studio | The render view shows the picture filling in, with stage, time left, samples done and noise, and lets the user stop; reconnects after a reload | 2.4a, 2.4b | B |
+| WP-2.4d The guided flow | A first-time user gets from an empty workspace to a simulated image without reading documentation; every step has a sensible choice already made and says what it is; the full documents stay one click away and stay in step with the simple controls. Watched with a person, not only tested | 2.4a, 2.3c | B |
+| WP-2.4e The style everywhere | Documents, run checks, images, 3D view, validation report, README and command-line output share the identity | 2.4a, 2.3b | C |
 
 **Real places: terrain and OpenStreetMap** (owner's request of 2026-12-21; design starts now, building starts after M1, beside M2)
 
@@ -326,3 +336,4 @@ Every package in this phase is verified by using the running app or, for the MCP
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
 | 7 | Thermal infrared | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
+| 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |

@@ -13,6 +13,14 @@ Where the fractions are the same all over a surface (dirt on a plain material), 
 instead the mixture itself, its reflectance the fraction-weighted mean: the same expected
 radiance without the noise of picking. Nothing is picked there; the fractions still make the
 abundances.
+
+Possible improvement, not taken: stratify the pick jointly with the direction. The first pick
+has a stratified dimension of its own, and later picks are independent of everything. Measured
+with a wall beside an even half-and-half mix of reflectance 0.15 and 0.75 (16 seeds, 8 x 8
+pixels), the relative noise of the mixed ground was 2 to 3 times that of the plain mean grey in
+the sun term (0.026 against 0.012 at 16 samples, 0.012 against 0.004 at 64) and 1.6 to 2 times
+in the sky term (0.099 against 0.061, 0.045 against 0.022). Plain grey is the most that could
+be gained; how much a joint stratification would reach is not known.
 """
 
 from __future__ import annotations

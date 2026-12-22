@@ -126,8 +126,18 @@ def by_grid(found: Renderer) -> np.ndarray:
     return out
 
 
-@pytest.mark.parametrize("ground", ["low", "worn"], ids=["mixed_edges", "layered"])
-def test_surface_reflectance_is_the_mean_of_what_the_pixel_sees(ground: str) -> None:
+@pytest.mark.parametrize(
+    ("ground", "target_m", "entropy"),
+    [
+        ("low", (0.0, 0.0, 0.0), 1100),
+        ("worn", (0.0, 0.0, 0.0), 1101),
+        ("worn", (30.0, 30.0, 0.0), 1102),
+    ],
+    ids=["mixed_edges", "layered", "layered_away_from_the_origin"],
+)
+def test_surface_reflectance_is_the_mean_of_what_the_pixel_sees(
+    ground: str, target_m: tuple[float, float, float], entropy: int
+) -> None:
     """|z| < 5 against the grid for every pixel and band, over independent renders. The
     allowance of 0.002 (reflectance) is for the grid itself, which places an edge to half a grid
     step (below 0.004 of the contrast), and for slivers that 16 renders of 64 samples rarely meet.

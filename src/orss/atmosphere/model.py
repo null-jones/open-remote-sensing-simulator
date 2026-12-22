@@ -66,6 +66,7 @@ __all__ = [
     "AtmosphereTables",
     "Backend",
     "IsotropicSky",
+    "LineProducts",
     "NoAtmosphereBackend",
     "SkyBasis",
     "SunViewGeometry",
@@ -95,6 +96,87 @@ TABLE_ARRAY_FIELDS = (
     "two_way_direct_w_m2_nm",
     "two_way_sky_w_m2_sr_nm",
 )
+
+
+#: Names of the arrays of :class:`LineProducts`, in hash and serialisation order.
+LINE_ARRAY_FIELDS = (
+    "adjacent_direct_w_m2_nm",
+    "adjacent_sky_w_m2_sr_nm",
+    "coupling_direct",
+    "coupling_diffuse",
+)
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class LineProducts:
+    """The products with gas line structure that assembly needs besides the two-way fields.
+
+    Each is formed at the backend's own spectral resolution before averaging to the grid,
+    because the mean of a product is not the product of the means (ADR-0001, Amendment 1).
+    ``E_k`` is ``E_dir`` for ``k = 0`` and the sky coefficient ``E_sky,k-1`` above it, ``s``
+    the spherical albedo and ``r0`` the reference reflectance.
+
+    Attributes:
+        gas_absorption: what absorption data were used, for provenance (table hash included).
+        reference_reflectance: ``r0`` in [0, 1].
+        adjacent_direct_w_m2_nm: mean of ``t_d E_dir``, ``(n,)``.
+        adjacent_sky_w_m2_sr_nm: mean of ``t_d E_sky,j``, ``(n_bases, n)``.
+        coupling_direct: mean of ``T_dir E_k (s / (1 - s r0))**m``, ``m = 1..order``, shape
+            ``(order, 1 + n_bases, n)``.
+        coupling_diffuse: the same with ``t_d``.
+
+    Raises:
+        TableShapeError, TableValueError, UnsupportedArrayTypeError: a bad value.
+    """
+
+    gas_absorption: str
+    reference_reflectance: float
+    adjacent_direct_w_m2_nm: FloatArray
+    adjacent_sky_w_m2_sr_nm: FloatArray
+    coupling_direct: FloatArray
+    coupling_diffuse: FloatArray
+
+    def __post_init__(self) -> None:
+        require_text("gas_absorption", self.gas_absorption, error=TableValueError)
+        r0 = real_scalar(
+            "reference_reflectance",
+            self.reference_reflectance,
+            lo=0.0,
+            hi=1.0,
+            lo_inclusive=True,
+            hi_inclusive=True,
+            error=TableValueError,
+        )
+        object.__setattr__(self, "reference_reflectance", r0)
+        adjacent = _to_float_array("adjacent_sky_w_m2_sr_nm", self.adjacent_sky_w_m2_sr_nm)
+        coupling = _to_float_array("coupling_direct", self.coupling_direct)
+        if adjacent.ndim != 2 or coupling.ndim != 3 or coupling.shape[0] < 1:
+            raise TableShapeError(
+                "adjacent_sky_w_m2_sr_nm must be (bases, n) and coupling_direct "
+                "(order, 1 + bases, n)"
+            )
+        bases, n = adjacent.shape
+        shapes = (
+            (n,),
+            (bases, n),
+            (coupling.shape[0], 1 + bases, n),
+            (coupling.shape[0], 1 + bases, n),
+        )
+        for name, shape in zip(LINE_ARRAY_FIELDS, shapes, strict=True):
+            array = _frozen(name, getattr(self, name), shape)
+            _require_non_negative(name, array)
+            object.__setattr__(self, name, array)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, LineProducts):
+            return NotImplemented
+        return (
+            self.gas_absorption == other.gas_absorption
+            and self.reference_reflectance == other.reference_reflectance
+            and all(np.array_equal(getattr(self, n), getattr(other, n)) for n in LINE_ARRAY_FIELDS)
+        )
+
+    __hash__ = None  # type: ignore[assignment]
 
 
 # ---------------------------------------------------------------------------- state
@@ -909,6 +991,7 @@ class AtmosphereTables:
     solar_label: str
     solar_is_synthetic: bool
     approximation: str
+    line_products: LineProducts | None = None
     # Private, computed at construction (the tables are immutable): the identity of each basis
     # and the content hash, cached on first use.
     _basis_keys: tuple[tuple[str, str, float], ...] = field(
@@ -938,6 +1021,13 @@ class AtmosphereTables:
 
         n = self.grid.size
         k = len(bases)
+        lines = self.line_products
+        if lines is not None and (
+            not isinstance(lines, LineProducts) or lines.adjacent_sky_w_m2_sr_nm.shape != (k, n)
+        ):
+            raise TableShapeError(f"line_products must be LineProducts for {k} bases and {n} bins")
+        if lines is not None and not self.two_way_resolved:
+            raise TableValueError("tables with line_products have two_way_resolved = True")
         vector = (n,)
         matrix = (k, n)
         arrays = {
@@ -1124,7 +1214,10 @@ class AtmosphereTables:
         Together with :meth:`to_metadata` and the grid they are everything needed to rebuild
         the tables with :meth:`from_arrays_and_metadata`.
         """
-        return {name: getattr(self, name) for name in TABLE_ARRAY_FIELDS}
+        arrays: dict[str, FloatArray] = {name: getattr(self, name) for name in TABLE_ARRAY_FIELDS}
+        if self.line_products is not None:
+            arrays |= {n: getattr(self.line_products, n) for n in LINE_ARRAY_FIELDS}
+        return arrays
 
     def to_metadata(self) -> dict[str, Any]:
         """Everything except the arrays and the grid, as JSON-serialisable values.
@@ -1135,7 +1228,19 @@ class AtmosphereTables:
         of ``{"name", "spec"}``), ``two_way_resolved``, ``solar_label``,
         ``solar_is_synthetic`` and ``approximation``.
         """
+        lines = self.line_products
+        extra = (
+            {}
+            if lines is None
+            else {
+                "line_products": {
+                    "gas_absorption": lines.gas_absorption,
+                    "reference_reflectance": lines.reference_reflectance,
+                }
+            }
+        )
         return {
+            **extra,
             "metadata_version": _METADATA_VERSION,
             "backend_name": self.backend_name,
             "backend_version": self.backend_version,
@@ -1170,7 +1275,9 @@ class AtmosphereTables:
             UnsupportedSkyBasisError, InvalidSkyBasisSpecError: a basis cannot be rebuilt.
             AtmosphereError: (subclasses) as for the constructor and for state and geometry.
         """
-        if not isinstance(arrays, Mapping) or set(arrays) != set(TABLE_ARRAY_FIELDS):
+        with_lines = isinstance(metadata, Mapping) and "line_products" in metadata
+        names = TABLE_ARRAY_FIELDS + (LINE_ARRAY_FIELDS if with_lines else ())
+        if not isinstance(arrays, Mapping) or set(arrays) != set(names):
             got = sorted(arrays) if isinstance(arrays, Mapping) else type(arrays).__name__
             raise TableValueError(
                 f"arrays must have exactly the keys {TABLE_ARRAY_FIELDS}, got {got}"
@@ -1187,6 +1294,8 @@ class AtmosphereTables:
             "solar_is_synthetic",
             "approximation",
         }
+        if with_lines:
+            expected_keys.add("line_products")
         if not isinstance(metadata, Mapping) or set(metadata) != expected_keys:
             got = sorted(metadata) if isinstance(metadata, Mapping) else type(metadata).__name__
             raise TableValueError(
@@ -1217,6 +1326,21 @@ class AtmosphereTables:
             raise TableValueError("metadata['sky_bases'] must be a list of {'name', 'spec'}")
         bases = tuple(sky_basis_from_spec(e["name"], e["spec"]) for e in entries)
         array_kwargs: dict[str, Any] = {name: arrays[name] for name in TABLE_ARRAY_FIELDS}
+        if with_lines:
+            record = metadata["line_products"]
+            if not isinstance(record, Mapping) or set(record) != {
+                "gas_absorption",
+                "reference_reflectance",
+            }:
+                raise TableValueError(
+                    "metadata['line_products'] must hold gas_absorption and reference_reflectance"
+                )
+            line_arrays: dict[str, Any] = {name: arrays[name] for name in LINE_ARRAY_FIELDS}
+            array_kwargs["line_products"] = LineProducts(
+                gas_absorption=record["gas_absorption"],
+                reference_reflectance=record["reference_reflectance"],
+                **line_arrays,
+            )
         return cls(
             grid=grid,
             sky_bases=bases,
@@ -1303,6 +1427,13 @@ class AtmosphereTables:
         update_text(digest, self.backend_version)
         update_text(digest, self.solar_label)
         update_text(digest, self.approximation)
+        if self.line_products is not None:
+            # Appended, so that tables without line products keep their hash.
+            update_text(digest, "line_products")
+            update_text(digest, self.line_products.gas_absorption)
+            digest.update(pack_floats(self.line_products.reference_reflectance))
+            for name in LINE_ARRAY_FIELDS:
+                update_array(digest, getattr(self.line_products, name))
         result = digest.hexdigest()
         object.__setattr__(self, "_content_hash", result)
         return result
@@ -1322,6 +1453,7 @@ class AtmosphereTables:
             and self.solar_label == other.solar_label
             and self.solar_is_synthetic == other.solar_is_synthetic
             and self.approximation == other.approximation
+            and self.line_products == other.line_products
         )
 
     def __hash__(self) -> int:

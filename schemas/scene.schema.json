@@ -360,7 +360,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -796,7 +796,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -1639,7 +1639,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -2270,7 +2270,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -2523,7 +2523,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -2831,7 +2831,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {
@@ -4146,7 +4146,7 @@
             }
           ],
           "default": null,
-          "description": "A name, unique in the surface. It fixes the layer's random pattern, so a named layer keeps its pattern when others are added or its own numbers change.",
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
           "title": "Name"
         },
         "seed": {

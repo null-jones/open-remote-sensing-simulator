@@ -2,6 +2,7 @@
 
 import copy
 import pickle
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -34,15 +35,49 @@ def test_kept_tiles_give_the_same_values_as_building_for_the_points(
     assert kept.max() > 0
 
 
-def test_kept_shapes_are_not_pickled_and_a_full_cache_starts_again(
+def test_kept_shapes_are_not_pickled_and_the_cache_stays_within_its_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_scatter, "_TILES", 2)
-    field = Spots(seed=5, density_per_m2=0.3)
-    points = np.stack([np.arange(0.0, 160.0, 4.0), np.zeros(40)], axis=1)
+    points = np.stack([np.arange(0.0, 4096.0, 0.25) % 160.0, np.zeros(16_384)], axis=1)
+    monkeypatch.setattr(_scatter, "STORE", _scatter._Store())  # empty, and this test's own
+    field = Spots(seed=5, density_per_m2=3.0)
     first = field.evaluate(points)
-    assert np.array_equal(field.evaluate(points), first)
+    assert 0 < _scatter.STORE.bytes <= _scatter.CACHE_BYTES
     assert "_tiles" not in pickle.loads(pickle.dumps(field)).__dict__  # noqa: S301
+    # room for one or two tiles: others are dropped, and built again the same
+    monkeypatch.setattr(_scatter, "CACHE_BYTES", 60_000)
+    monkeypatch.setattr(_scatter, "STORE", _scatter._Store())
+    again = copy.deepcopy(FIELDS["spots"])
+    once = again.evaluate(points)
+    assert _scatter.STORE.bytes <= 60_000
+    assert np.array_equal(again.evaluate(points), once)
+    assert np.array_equal(Spots(seed=5, density_per_m2=3.0).evaluate(points), first)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        Cracks(seed=1, spacing_m=4.0, width_m=0.01),
+        Cracks(seed=1, spacing_m=0.5, width_m=0.01),
+        Spots(seed=1, density_per_m2=1.0, droplets=3),
+        Spots(seed=1, density_per_m2=100.0, diameter_m=(0.05, 0.3)),
+    ],
+    ids=["cracks", "dense cracks", "dripping spots", "many spots"],
+)
+def test_points_far_apart_cost_bounded_memory(field: Cracks | Spots) -> None:
+    """8192 points at about 30 m spacing, as the pixels of a high-altitude tile: the shapes
+    near them are built a group of neighbours at a time. Before, the default cracks took
+    2.5 GB; the bound of 500 MB leaves the groups and a full cache ample room."""
+    points = np.random.default_rng(1).uniform(0.0, 2700.0, (8192, 2))
+    tracemalloc.start()
+    try:
+        together = field.evaluate(points)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 500e6
+    some = slice(0, 300)
+    assert np.array_equal(copy.deepcopy(field).evaluate(points[some]), together[some])
 
 
 def test_looking_cells_up_in_a_table_matches_searching(monkeypatch: pytest.MonkeyPatch) -> None:

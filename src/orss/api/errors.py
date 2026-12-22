@@ -39,8 +39,8 @@ _CONFLICT = (
     "patch_test_failed",
     "store_changed",
     "document_edited",
-    "run_output",
     "hand_edit_not_discardable",
+    "run_output",
 )
 _INVALID = (
     "render_error",
@@ -65,6 +65,12 @@ _INVALID = (
     "run_request",
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
+    "osm_error",
+    "osm_format",
+    "osm_limit",
+    "osm_incomplete",
+    "osm_file",
+    "view_too_large",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
@@ -196,6 +202,12 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "outside_analytic_validity",
         "solar_spectrum_file",
         "solar_spectrum_file_not_found",
+        "geo_error",
+        "invalid_geo_value",
+        "outside_projection",
+        "elevation_file",
+        "elevation_limit",
+        "elevation_hash",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

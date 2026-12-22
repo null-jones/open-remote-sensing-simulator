@@ -62,6 +62,8 @@ where cars stand) with faint thin lines and hardly any sharp cracks; the recipes
 
 ## Limits
 
+* The photograph figures are compared with renders that have no haze or camera blur, both of
+  which lower the contrast of a real image, most at the finest scale.
 * Cars are single boxes, trees are spheres, the building is a box.
 * Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
   or fades a path at its ends.

@@ -13,6 +13,8 @@ from orss.errors import OrssError
 # Subpackages named in docs/DEVELOPMENT_PLAN.md section 10 and WP-0.1 AC4.
 PLANNED_SUBPACKAGES = (
     "core",
+    "geo",
+    "osm",
     "materials",
     "atmosphere",
     "scene",

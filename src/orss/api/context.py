@@ -11,8 +11,33 @@ from orss.api.gate import Gate
 from orss.services.jobs import JobRunner
 from orss.services.products import LayerImage
 from orss.services.projects import Workspace
+from orss.services.scene3d import SceneView
 
-__all__ = ["Context", "ContextDep", "ImageCache"]
+__all__ = ["Context", "ContextDep", "ImageCache", "ViewCache"]
+
+
+class ViewCache:
+    """The most recently built 3D views by revision key, bounded by their GLB size. Used from
+    the event loop only."""
+
+    def __init__(self, max_bytes: int = 128 << 20) -> None:
+        self.max_bytes = max_bytes
+        self._entries: OrderedDict[str, SceneView] = OrderedDict()
+        self._size = 0
+
+    def get(self, key: str) -> SceneView | None:
+        view = self._entries.get(key)
+        if view is not None:
+            self._entries.move_to_end(key)
+        return view
+
+    def put(self, key: str, view: SceneView) -> None:
+        if key not in self._entries:
+            self._entries[key] = view
+            self._size += len(view.glb)
+        while self._size > self.max_bytes and len(self._entries) > 1:
+            _, old = self._entries.popitem(last=False)
+            self._size -= len(old.glb)
 
 
 class ImageCache:
@@ -46,6 +71,7 @@ class Context:
     heavy: Gate = field(default_factory=Gate)
     """Whole-layer reads (images, region statistics) use memory and every core."""
     images: ImageCache = field(default_factory=ImageCache)
+    views: ViewCache = field(default_factory=ViewCache)
     event_streams: int = 0
     closing: bool = False
     """The server is shutting down: event streams end."""
