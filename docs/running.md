@@ -132,11 +132,14 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
+fraction of that radiance. It is **usually too high, but can be too low**; it comes from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
 the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
-sunlight and 1.6 and 1.5 in partial shadow, and never below the true error on average
-([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
+sunlight and 1.6 and 1.5 in partial shadow
+([rendering.md](physics/rendering.md)). Elsewhere it has been below the true error: 0.57 of it
+on a checkerboard aligned with the pixels, and 0.90 in the worn car park's shadow at 8 samples. On worn ground (layered surfaces) it is higher at 560 nm:
+1.9 to 3.5 times the true error in sunlight, more with more samples, so **fewer samples may do
+than the figure suggests**. When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
 **One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
@@ -170,10 +173,22 @@ runner.wait(job.job_id, 30.0)
 
 A job takes its run by `run_name`, which pins the document revisions (a submit without one is
 refused), and its packs from the environment variables. The results are the files above in the
-job's output directory. Parameters: `preview`. The job's cost estimate is that run's own; the
+job's output directory. Parameters: `preview` (a quick low-quality run: its product is coarse) and
+`live_preview` (default true: publish pictures while a full run works, see below). The job's cost estimate is that run's own; the
 `/jobs/estimate` route names no run, so it can only give an order of magnitude. Library code may
 register with `run_files=True` to also accept a `run_path`; never offer that to clients, since it
 reads whatever file they name.
+
+### Live preview
+
+A full `render.run` job shows the frame while it works ([http-api.md](http-api.md#live-preview)):
+first a coarse picture of the whole frame (at most 256 pixels a side, 4 samples or the run's if fewer), refined while
+the first tiles are traced and replaced tile by tile with finished ones. It is made beside the run:
+the products are the same bytes with it or without, it is not recorded in them, its files live in
+the job's directory and are removed when the job ends, and if it fails it stops with one line in the
+job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more,
+up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
+pass would add a good part to it. `orss run` on the command line makes none.
 
 ## From Python
 

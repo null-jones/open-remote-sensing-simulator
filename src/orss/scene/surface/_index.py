@@ -10,6 +10,8 @@ from orss.scene.surface._common import CHUNK_POINTS, FloatArray, IntArray
 _Y_BIAS = 1 << 31
 _MAX_ENTRIES = 4_000_000
 _MAX_DENSE_CELLS = 1 << 18
+_MIN_ENTRIES = 200_000
+_ENTRIES_PER_SHAPE = 32
 
 
 def _cell_key(ix: IntArray, iy: IntArray) -> IntArray:
@@ -43,7 +45,10 @@ class GridIndex:
             high = np.floor(boxes[:, 2:] / cell).astype(np.int64)
             span = high - low + 1
             entries = int(np.sum(span[:, 0] * span[:, 1]))
-            if entries <= max(_MAX_ENTRIES, 8 * self.size):
+            # A few shapes need few entries: one huge shape beside tiny ones would
+            # otherwise fill millions of cells.
+            most = max(_MIN_ENTRIES, _ENTRIES_PER_SHAPE * self.size)
+            if entries <= min(max(_MAX_ENTRIES, 8 * self.size), most):
                 break
             cell *= 1.6
         self.cell_m = cell

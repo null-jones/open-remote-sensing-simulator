@@ -14,7 +14,26 @@ export interface Display {
   rgb?: number[];
   low: number;
   high: number;
+  /** Unset: that of the quicklook where it is shown, else 1. */
+  gamma?: number;
+  /** Set once the person moves a contrast slider; until then a run's picture is shown as its
+      quicklook.png. */
+  contrast?: 'own';
+}
+
+interface Quicklook {
+  bands: number[];
+  radiance_white_w_m2_sr_nm: number[];
+  /** The apparent reflectance shown as white. */
+  white: number;
   gamma: number;
+}
+
+/** The stretch of the run's quicklook.png, where the product records it. */
+function quicklookOf(product: Product): Quicklook | undefined {
+  const extra = product.provenance['extra'] as { quicklook_stretch?: Partial<Quicklook> } | null;
+  const q = extra?.quicklook_stretch;
+  return q?.bands && q.radiance_white_w_m2_sr_nm && q.gamma ? (q as Quicklook) : undefined;
 }
 
 function useStored<T>(key: string, initial: T) {
@@ -33,7 +52,6 @@ export function useDisplay(slug: string, id: string, product: Product) {
   const [display, setDisplay] = useStored<Display>(`orss.view.${slug}.${id}`, {
     low: 2,
     high: 98,
-    gamma: 1,
   });
   const set = (patch: Partial<Display>) => setDisplay((d) => ({ ...d, ...patch }));
 
@@ -46,12 +64,23 @@ export function useDisplay(slug: string, id: string, product: Product) {
 
   const wavelengths = useMemo(() => layer?.wavelength_nm ?? [], [layer]);
   const bandCount = layer?.bands ?? 1;
-  const presets = useMemo(() => presetsFor(wavelengths), [wavelengths]);
+  const trueColour = layer?.true_colour_bands;
+  const presets = useMemo(() => presetsFor(wavelengths, trueColour), [wavelengths, trueColour]);
   const mode = display.mode ?? (presets.length ? 'rgb' : 'grey');
   const within = (b: number) => Math.min(bandCount - 1, Math.max(0, b));
   const grey = within(display.grey ?? (wavelengths.length ? nearestBand(wavelengths, 860) : 0));
-  const rgb = (display.rgb ?? presets[0]?.bands ?? [bandCount - 1, bandCount >> 1, 0]).map(within);
+  const quicklook = layer?.name === 'radiance' ? quicklookOf(product) : undefined;
+  const rgb = (
+    display.rgb ??
+    quicklook?.bands ??
+    presets[0]?.bands ?? [bandCount - 1, bandCount >> 1, 0]
+  ).map(within);
   const shown = mode === 'rgb' && bandCount >= 3 ? rgb : [grey];
+  const picture =
+    quicklook && display.contrast !== 'own' && shown.join() === quicklook.bands.join()
+      ? quicklook
+      : undefined;
+  const gamma = display.gamma ?? picture?.gamma ?? 1;
 
   return {
     display,
@@ -67,6 +96,9 @@ export function useDisplay(slug: string, id: string, product: Product) {
     mode,
     rgb,
     shown,
+    /** Set while the image is drawn as quicklook.png is. */
+    picture,
+    gamma,
   };
 }
 

@@ -114,6 +114,7 @@ from orss.materials.attributions import (
     AttributionRule,
     required_attributions,
 )
+from orss.materials.bridging import BridgedRange, GapBridge
 from orss.materials.collection import CollectionFile, SourceRow, open_collection
 from orss.materials.licence import (
     ANY_STATED,
@@ -217,6 +218,7 @@ __all__ = [
     "TIERS",
     "TIGHT_PACK_LIMITS",
     "AttributionRule",
+    "BridgedRange",
     "BuildArguments",
     "BuildRequest",
     "ClassCriteriaRequest",
@@ -230,6 +232,7 @@ __all__ = [
     "Exclusion",
     "ExclusionReport",
     "FillPolicy",
+    "GapBridge",
     "InvalidBuildRequestError",
     "InvalidRunRequestError",
     "InvalidSelectionError",

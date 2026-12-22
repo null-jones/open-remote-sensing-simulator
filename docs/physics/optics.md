@@ -1,6 +1,6 @@
 # Optics of glass and bare metal
 
-`orss.render.fresnel` and `orss.render.optical_constants` (WP-1.15a, [ADR-0004](../adr/0004-glossy-surfaces.md)). The renderer does not use them yet.
+`orss.render.fresnel` and `orss.render.optical_constants` (WP-1.15a, [ADR-0004](../adr/0004-glossy-surfaces.md)). How the renderer uses them: [rendering](rendering.md#glass-and-bare-metal).
 
 ## Interface and pane
 

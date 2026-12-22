@@ -44,9 +44,10 @@ are seldom drawn (0.015 % at 0.95).
 | BiLambertian (leaf) | `ρ/π` reflected, `τ/π` transmitted | `ρ + τ ≤ 1`; planes and meshes whose spectrum has a paired transmittance |
 | Mixture | `((1−w) ρ_a + w ρ_b)/π` | `w` constant or a map; abundance truth is split by `w` |
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
+| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; Python only, no scene document yet |
 
 Alpha-masked mesh cards are holes where the map is below the cut-off. The ground is the endless
-plane `z = 0`.
+plane `z = 0`, unless the render has terrain.
 
 ### Gloss
 
@@ -67,6 +68,45 @@ scatter twice between microfacets: with `alpha` = 1 and `f0` = 1 the lobe return
 
 `E` is tabulated at 128 cosines by quadrature over the visible normals (Heitz, JCGT 7(4), 2018),
 with 0.001 added so that the tabulation error cannot create energy.
+
+## Terrain
+
+`Renderer(..., terrain=TerrainSurface)` puts the mesh of `orss.geo` (two triangles a cell of
+elevation posts) where the plane was, with the ground's material and class and instance id 0.
+Facets are flat: cells larger than pixels give uniform facets, not smoothed relief. The sun and
+sky are the same at every height (one atmosphere, ADR-0003, decision 5).
+
+- **Camera.** `camera.on_terrain(terrain)` puts the target on the ground, so `altitude_m` is the
+  height above it. The renderer refuses a target off the ground, a camera not above the highest
+  terrain, and a frame that sees past the mesh (naming how far).
+- **Beyond the mesh** there is nothing: below the horizon it is dark, above it is sky. Rays to
+  the sun or sky that hit nothing and cross the mesh's outline lower than its highest point are
+  counted (`Renderer.edge_shares`, in the provenance); above 1% `issues` says so. The count is
+  no bound either way: on open slopes much of it looks at lower ground, and ground beyond the
+  mesh that is higher than anything in it could shade rays that are not counted. Camera rays
+  that pass the edge leave their pixel missing, and `issues` counts them.
+- **Memory.** The intersector is built from float32 posts and uint32 faces and nothing else is
+  stored. Measured at 0.5, 2 and 4 million triangles (macOS arm64, 2026-12-22): peak of the
+  build 140 to 145 bytes a triangle, nearly all Embree's, and 578 MB at 4 million, plus 50 MB
+  for the surface itself. `estimate_render` counts 200; the terrain is shared by the workers.
+- **Single precision.** The frame's origin is the camera's target, height included. Embree's
+  error grows with the coordinates and with the size of the triangle, so a ray leaving a
+  surface starts 2⁻²⁰ (1 m + its largest coordinate + the terrain's largest facet edge) off it:
+  0.3 mm with 300 m cells at the target, 4 mm 4 km from it. Light can leak only past a wall or
+  crest thinner than that. An object wins over the terrain if it is less than
+  10⁻⁶ of the ray's length plus the same distance behind it, measured along the ray.
+- **Layers.** `height_m` is above the terrain under each point, and `ground_elevation_m` is that
+  terrain's elevation in its vertical datum.
+
+Tests (`tests/render/test_terrain_render.py`), for a ground of albedo ρ under a sun of unit
+irradiance and a sky of unit radiance:
+
+| Case | Closed form |
+|---|---|
+| Plane of slope a | `K_dir = ρ max(0, cos i)/π`, `K_sky = ρ (1 + cos a)/2` |
+| Ridge of height H, sun zenith θ, δ from the crest's normal | shadow ends `H tan θ cos δ` from the crest |
+| Floor of a valley, walls seen to elevation e | `K_sky = ρ cos e` (first bounce) |
+| V valley, two bounces | 2-D view factors, integrated numerically in the test |
 
 ## Missing values and repaired inputs
 
@@ -122,7 +162,7 @@ pixel-position net (the two leading bits of each sample's index in it), so itsel
 pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
-None. It is an **upper estimate**: parts of a stratified set do not show all that stratification
+None. It is **meant as an upper estimate** (exceptions below): parts of a stratified set do not show all that stratification
 across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
 
 How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
@@ -140,9 +180,100 @@ is smallest and comes from the sky and bounce directions, whose nets the groups 
 Other sample counts were not calibrated; those that are not powers of two keep the older
 grouping, which read about 4 times too high in pixels cut by a shadow edge.
 
+On layered (worn) ground the estimate is higher still at short wavelengths. The camera hit
+records every diffuse material there (`orss.render.split`), so little of the choosing is left,
+and what is left comes from the pick and the directions of later bounces and from the sky, which
+the groups do not follow. Median estimate over median true error, sunlit, 128 x 128 pixels, at
+560 and 840 nm (5 to 8 independent renders):
+
+| samples | lawn | worn car park |
+|---|---|---|
+| 8 | 2.3 and 1.2 | 1.9 and 1.1 |
+| 16 | 2.6 and 1.2 | 2.1 and 1.3 |
+| 32 | 3.0 and 1.2 | 2.4 and 1.5 |
+| 64 | 3.5 and 1.3 | 2.5 and 1.6 |
+
+In shadow it is 1.0 to 1.8 at 64 samples; at 8 samples the car park's shadow reads 0.90, below
+the truth, and a checkerboard aligned with the pixels reads 0.57 (with or without the averaging).
+
+The estimate is high because the groups follow the pixel-position net only. A better one has been
+tried and is not yet used: making each group an aligned block of *every* net (blocks paired at
+random in each pixel) gave a ratio of 1.59 and 1.23 on the lawn at 64 samples instead of 3.41
+and 1.65, for the same image error and almost no cost. It changes the bytes of every scene.
+
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
 calibration and the run does not use it.
+
+### Glass and bare metal
+
+```
+f = D G F(o·h) / (4 cos_o cos_i) + g(cos_o) g(cos_i) F_ms / (π n)
+      + T(cos_o) T(cos_i) ρ / (π (1 − ρ F̄))
+F_ms = F̄² (1 − n) / (1 − F̄ n),   F̄ = 2 ∫₀¹ F μ dμ
+```
+
+`D`, `G`, `g` and `n` as for gloss, with `alpha` in [0.01, 1]. `F` is the Fresnel reflectance of
+the metal, or of the pane, from [optics](optics.md). The second term returns what single
+scattering loses (Kulla and Conty, SIGGRAPH 2017 course); it is exact for `F = 1` and an
+approximation otherwise (below). The third is the interior of a pane, `ρ`, seen through it twice,
+with the light that goes back and forth between it and the pane's inner face summed as
+`1 / (1 − ρ F̄)`; an opaque surface has no third term. `T` and `F_ms` use the surface normal, `F`
+the microfacet's.
+
+**How far the second term is off** for coloured metals, against a random walk on the same surface
+(Heitz et al., ACM TOG 35(4), 2016; gold-like and aluminium-like test indices, views of 0° and
+60°): it is low by at most 0.01 of albedo at `alpha` = 0.3, 0.02 at 0.6 and 0.065 at 1.0 (about a
+tenth of the value there). For a white metal it agrees to 0.001.
+
+**Coarse smooth meshes.** With smooth vertex normals a sharp surface can reflect below its own
+facet, and that light is lost: on a 320-face sphere at `alpha` = 0.01 the darkest pixel, at the
+outline, is 0.73 of what it should be. Flat shading, 5120 faces, or a matt material show no such
+loss. Box-shaped objects (the car park's cars) are flat shaded; a smooth-shaded mesh of a few
+hundred faces given glass or metal would have dark rims.
+
+`F` and `T` are read between 24 angle nodes, each a spectrum in the path histories, with weights
+that do not depend on wavelength. So `f` is reciprocal and one trace still serves every
+wavelength. The error against exact Fresnel is below 0.004 for the indices named in optics.md.
+
+`g` is tabulated as for gloss but with points clustered at the ends. The 128 midpoints that gloss
+uses are off by up to 0.0026 (high, at `alpha` = 0.05) and 0.0035 (low, near 0.063). Where they are
+low, gloss with `f0 = 1` over a white substrate has an albedo of 1.0025; for paint, `f0` about
+0.04, the error is about 1e-4.
+
+Albedo is at most 1 at every angle, roughness and wavelength (checked by quadrature, up to the
+brightest interior). A white metal returns 0.999.
+
+**Sampling.** One direction from a mixture of three densities: visible normals for the lobe,
+`g(cos_i) cos_i` for the second term, `cos_i` for the interior. Sample weights are bounded.
+**Sky light** is combined with this by multiple importance sampling (balance heuristic): when the
+sky has more than one basis, each vertex also draws a direction from the sky's shape, and each of
+the two estimates is weighted by its share of the summed densities. For a small `alpha` the lobe's
+density is far above the sky's inside the lobe, so lobe sampling carries the reflection of a smooth
+sky, and light sampling helps where a small bright part of the sky lies in the lobe's tail.
+Relative noise of one pixel, a flat metal at `alpha` 0.05 whose only light is a bright disc of sky
+in the mirror direction (16 seeds):
+
+| Disc radius | Samples | Light and lobe | Lobe only | Matt surface, light and lobe |
+|---|---|---|---|---|
+| 2° | 64 | 7.4 % | 8.8 % | 18.6 % |
+| 2° | 256 | 3.2 % | 4.6 % | 6.5 % |
+| 5° | 64 | 2.8 % | 2.8 % | 8.8 % |
+| 5° | 256 | 1.0 % | 1.2 % | 3.1 % |
+
+The sun is still a point, and a diffuse surface lit by the sun through a smooth one (a caustic) is
+very noisy at small `alpha`. No scene document can make these materials yet.
+
+**Cost.** The worn car park (192 × 256 pixels, 16 samples, one glazing material, 2 % of the
+image) with its windscreens as Fresnel glass at `alpha` 0.02 takes the same CPU time as with matt
+glazing (10.7 to 12.0 s either way, on a loaded machine, so differences under about 10 % would
+not show). It records 7 % more path histories (2.59 against 2.42 million), 13 % more distinct
+(pixel, history) pairs, and its largest tile's history table is 92 MB against 86 MB. A scene
+with much glass, or several glass materials, would cost more: not measured.
+
+**The `surface_reflectance` truth** of such a surface is its reflectance at normal incidence, for
+view and light both head-on (a pane: with its interior, `R₀ + T₀² ρ / (1 − ρ F̄)`). For a matt surface the layer is the albedo, the same from every
+direction; a smooth surface has no such number, and reflects more at grazing angles.
 
 ## Checks
 
@@ -156,3 +287,11 @@ Frame cameras only (no pushbroom motion); triangle meshes are flattened for Embr
 20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy. The
 cut-out texture of a mesh is a PNG or JPEG of at most 4096 pixels on a side, four such textures'
 worth per file; the size is read from the header before anything is decoded.
+
+**Large triangles in ordinary meshes can shade themselves.** A ray leaving a surface starts
+2⁻²⁰ (1 m + its largest coordinate) off it, which does not grow with the triangle's size as
+Embree's error does (terrain adds its facet edge; see above). Measured on a mesh of two triangles
+L wide with the middle 5 m up at the frame's origin, 5 cm pixels and the sun at 40° from the
+zenith: with L = 300 m, a 35° slope loses 7.1% of `K_dir` (worst pixel 23%) and a 60° slope 0.9%
+(worst 7.8%); at 10° there is no loss, and none at any of these slopes for L up to 100 m. The same
+applies to a large object standing in a scene with terrain.
