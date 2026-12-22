@@ -579,6 +579,7 @@ changed once released) and may carry structured data in `details`.
 | `idempotency_conflict` | `IdempotencyConflictError` | An idempotency key was already used for a job with a different operation, parameters, inputs or output location. `details`: `existing_job_id`, `idempotency_key`. |
 | `job_error` | `JobError` | Base class for errors raised by the job runner. |
 | `job_storage_error` | `JobStorageError` | The jobs directory cannot be read or written (deleted, read-only, disk full, no permission). `details`: `path`, `os_error`. |
+| `preview_not_available` | `PreviewNotAvailableError` | The job has no picture to show: none published yet, it ended without succeeding, or it makes none. |
 | `job_not_finished` | `JobNotFinishedError` | A result was asked for a job that has not reached a final state; poll its status or wait for it first. |
 | `unknown_job` | `UnknownJobError` | No job with this id exists in the jobs directory. |
 | `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |
@@ -652,6 +653,7 @@ changed once released) and may carry structured data in `details`.
 | `non_utc_timezone` | `NonUtcTimezoneError` | A datetime has a UTC offset other than zero; ORSS rejects it rather than converting. |
 | `outside_analytic_validity` | `OutsideAnalyticValidityError` | The analytic single-scattering backend was asked for a case outside its stated validity: a zenith angle, slant optical depth or wavelength beyond the documented limits. |
 | `outside_projection` | `OutsideProjectionError` | A point is too far from a projection's central meridian for its series to hold. |
+| `outside_terrain` | `OutsideTerrainError` | A point is not on the terrain mesh; heights are never extrapolated. |
 | `pickle_refused` | `PickleRefusedError` | Pickling or unpickling an atmosphere object was refused: a pickle that restores state directly (instead of going through the constructor, which validates), or an instance of a subclass (which the constructor-based reduction would silently turn into the base class). |
 | `sky_basis_registry` | `SkyBasisRegistryError` | A sky basis registration is invalid: an empty name, a factory that is not callable, or a name that is already registered with a different factory. |
 | `gas_build_failed` | `GasBuildError` | The gas absorption table could not be built: missing key, failed or unusable download, missing build dependency, or damaged build files. |
@@ -661,6 +663,7 @@ changed once released) and may carry structured data in `details`.
 | `table_consistency` | `TableConsistencyError` | Two `AtmosphereTables` fields contradict each other: direct irradiance above the top-of-atmosphere value, or a two-way product above its un-attenuated counterpart. |
 | `table_shape` | `TableShapeError` | An `AtmosphereTables` array does not have the required shape, or the number of coefficient rows differs from the number of sky bases. |
 | `table_value` | `TableValueError` | An `AtmosphereTables` array holds non-finite, negative or out-of-range values. |
+| `terrain` | `TerrainError` | A terrain surface cannot be built from an elevation grid as asked. |
 | `unsupported_array_type` | `UnsupportedArrayTypeError` | A table array is a masked array (its hidden values would be used silently) or a complex array (its imaginary part would be dropped); only plain real arrays are accepted. |
 | `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
 | `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |

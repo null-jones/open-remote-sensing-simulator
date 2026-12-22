@@ -11,8 +11,6 @@ import math
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-import numpy as np
-
 from orss.scene.spec.surfaces import (
     ArcStroke,
     ArrowStroke,
@@ -34,11 +32,12 @@ from orss.scene.spec.surfaces import (
     SpotsLayer,
     Stroke,
 )
-from orss.scene.surface import InsideAreas
 from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from orss.scene.spec.models import SceneSpec, Transform
 
 MAX_SECONDS_PER_MILLION = 30.0
@@ -260,6 +259,9 @@ def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
 
 @functools.lru_cache(maxsize=512)
 def _edge_tests(mask: InsideAreasMask) -> float:
+    # loaded here: opening a document must not load numpy
+    from orss.scene.surface import InsideAreas
+
     return InsideAreas(
         tuple((area.outer_m, area.holes_m) for area in mask.areas),
         tuple((line.points_m, line.width_m) for line in mask.lines),
@@ -334,6 +336,8 @@ _MOST_CHECKED_CORNERS = 2000
 
 def _crosses_itself(ring: "np.ndarray[Any, Any]") -> bool:
     """Whether two edges cross at a point inside both."""
+    import numpy as np
+
     a, b = ring, np.roll(ring, -1, axis=0)
     d = b - a
     # side[i, j]: on which side of edge i the two ends of edge j lie
@@ -348,6 +352,8 @@ def _crosses_itself(ring: "np.ndarray[Any, Any]") -> bool:
 @functools.lru_cache(maxsize=512)
 def _odd_ring(mask: InsideAreasMask) -> tuple[tuple[str | int, ...], str] | None:
     """The first ring with no area or crossing itself, as (path in ``areas``, what)."""
+    import numpy as np
+
     for i, area in enumerate(mask.areas):
         rings: list[tuple[tuple[str | int, ...], tuple[tuple[float, float], ...]]] = [
             ((i, "outer_m"), area.outer_m)

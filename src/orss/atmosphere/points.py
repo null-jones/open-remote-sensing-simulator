@@ -64,11 +64,11 @@ class Node(Protocol):
     """What a solve at one point returns."""
 
     @property
-    def path(self) -> float: ...
+    def path(self) -> float | FloatArray: ...
     @property
     def diffuse_irradiance(self) -> float: ...
     @property
-    def upward_diffuse(self) -> float: ...
+    def upward_diffuse(self) -> float | FloatArray: ...
     @property
     def spherical_albedo(self) -> float: ...
     @property
@@ -114,19 +114,28 @@ class PointSolution:
     sky_coeff: FloatArray
 
 
-def _solve_chunk(args: tuple[Solver, FloatArray, FloatArray]) -> FloatArray:
-    """``(n, 4)``: path, diffuse irradiance, diffuse transmittance and albedo of each point."""
-    solver, wavelength_nm, absorption = args
-    out = np.empty((wavelength_nm.size, 4))
-    for i, wavelength in enumerate(wavelength_nm):
-        node = solver.solve(float(wavelength), absorption[i], sky=False)
-        out[i] = (
-            node.path,
+def _quantities(node: Node) -> FloatArray:
+    """``(4, views)``: path, diffuse irradiance, diffuse transmittance and albedo. The
+    irradiance and the albedo do not depend on the view and are repeated."""
+    return np.stack(
+        np.broadcast_arrays(
+            np.atleast_1d(node.path),
             node.diffuse_irradiance,
             node.upward_diffuse,
             node.spherical_albedo,
         )
-    return out
+    )
+
+
+def _solve_chunk(args: tuple[Solver, FloatArray, FloatArray]) -> FloatArray:
+    """``(n, 4, views)``: :func:`_quantities` of each point."""
+    solver, wavelength_nm, absorption = args
+    return np.stack(
+        [
+            _quantities(solver.solve(float(wavelength), absorption[i], sky=False))
+            for i, wavelength in enumerate(wavelength_nm)
+        ]
+    )
 
 
 @contextmanager
@@ -273,16 +282,15 @@ def solve_points(
     with _pool(workers) as pool:
         nodes = _map(_anchor, tasks, pool)
         solved = _solve_all(coarse, wavelength_nm, absorption, pool)
-    anchors = np.array(
-        [[n.path, n.diffuse_irradiance, n.upward_diffuse, n.spherical_albedo] for n in nodes]
-    ).reshape(len(keys), 2, 4)
+    anchors = np.stack([_quantities(n) for n in nodes])
+    anchors = anchors.reshape(len(keys), 2, *anchors.shape[1:])  # (keys, fine/coarse, 4, views)
     skies = [n.sky_bins for n in nodes[::2]]
     ratio = np.where(anchors[:, 1] > _TINY, anchors[:, 0] / np.maximum(anchors[:, 1], _TINY), 1.0)
     candidates = [a for a, key in enumerate(keys) if key in _SKY_REFERENCES]
-    fit = SkyFit(np.stack(skies), anchors[:, 0, 1], sky_shapes, candidates)
+    fit = SkyFit(np.stack(skies), anchors[:, 0, 1, 0], sky_shapes, candidates)
 
     where = {key: a for a, key in enumerate(keys)}
-    correction = np.zeros((n, 4))
+    correction = np.zeros((n, *ratio.shape[1:]))
     targets = np.zeros((n, fit.targets.shape[1]))
     for i, j, profiles, w in corners:
         index = np.array(
@@ -292,19 +300,24 @@ def solve_points(
             ],
             dtype=np.int64,
         )
-        correction += w[:, np.newaxis] * ratio[index]
+        correction += w[:, np.newaxis, np.newaxis] * ratio[index]
         targets += w[:, np.newaxis] * fit.targets[index]
 
     values = solved * correction
-    diffuse = np.maximum(values[:, 1], 0.0)
+    diffuse = np.maximum(values[:, 1, 0], 0.0)
+    # (views, n), as transmittance_up is when it holds several views
+    path = np.maximum(values[:, 0].T, 0.0)
+    up_diffuse = np.clip(values[:, 2].T, 0.0, 1.0 - np.atleast_2d(transmittance_up))
+    if transmittance_up.ndim == 1:
+        path, up_diffuse = path[0], up_diffuse[0]
     return PointSolution(
         wavelength_nm=wavelength_nm.copy(),
         transmittance_down=transmittance_down,
         transmittance_up=transmittance_up,
         diffuse_irradiance=diffuse,
-        transmittance_up_diffuse=np.clip(values[:, 2], 0.0, 1.0 - transmittance_up),
-        path_radiance=np.maximum(values[:, 0], 0.0),
-        spherical_albedo=np.clip(values[:, 3], 0.0, 1.0),
+        transmittance_up_diffuse=up_diffuse,
+        path_radiance=path,
+        spherical_albedo=np.clip(values[:, 3, 0], 0.0, 1.0),
         sky_bases=(
             IsotropicSky(),
             *(TabulatedSky(solar_azimuth_deg, shape.tolist()) for shape in fit.shapes),

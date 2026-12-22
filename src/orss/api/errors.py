@@ -23,6 +23,7 @@ _NOT_FOUND = (
     "document_not_found",
     "revision_not_found",
     "unknown_job",
+    "preview_not_available",
     "product_not_found",
     "unknown_schema",
     "unknown_preset",
@@ -210,6 +211,8 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "elevation_file",
         "elevation_limit",
         "elevation_hash",
+        "terrain",
+        "outside_terrain",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

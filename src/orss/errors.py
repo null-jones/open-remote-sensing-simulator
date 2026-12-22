@@ -123,6 +123,7 @@ __all__ = [
     "PatchPathError",
     "PatchTestFailedError",
     "PickleRefusedError",
+    "PreviewNotAvailableError",
     "ProductAccessError",
     "ProductClosedError",
     "ProductError",
@@ -1361,6 +1362,13 @@ class UnknownJobError(JobError):
     code = "unknown_job"
 
 
+class PreviewNotAvailableError(JobError):
+    """The job has no picture to show: it has not published one yet, it ended without
+    succeeding, or it makes none."""
+
+    code = "preview_not_available"
+
+
 class JobNotFinishedError(JobError):
     """A result was asked for a job that has not reached a final state; poll its status or
     wait for it first."""
@@ -1589,6 +1597,18 @@ class ElevationHashError(GeoError):
     """An elevation file is not the one whose SHA-256 was given."""
 
     code = "elevation_hash"
+
+
+class TerrainError(GeoError):
+    """A terrain surface cannot be built from an elevation grid as asked."""
+
+    code = "terrain"
+
+
+class OutsideTerrainError(GeoError):
+    """A point is not on the terrain mesh; heights are never extrapolated."""
+
+    code = "outside_terrain"
 
 
 class OsmError(OrssError, ValueError):

@@ -13,28 +13,37 @@ where ``w_i = f cos / pdf`` at vertex i is one spectrum times a wavelength-indep
 ``K_dir`` is per unit irradiance on a plane normal to the beam, ``K_sky,j`` radiance per unit
 radiance of the basis ``g_j``. All randomness comes from the generator passed in.
 
-The ground is the endless plane z = 0, intersected here exactly; it blocks light from both
-sides.
+The ground is the endless plane z = 0, intersected here exactly, and blocks light from both
+sides; or the terrain mesh of :mod:`orss.render.terrain`, if the scene has one.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, fields, replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.render import specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
 from orss.render.gloss import TABLE_SIZE
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
 from orss.render.layered import LayeredSurfaces, Part
-from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
+from orss.render.materials import (
+    GLOSS,
+    LEAF,
+    NO_SYMBOL,
+    SPECULAR,
+    MaterialTable,
+    sample_texture,
+)
 from orss.render.sampling import ScrambledNet, SkyImportance
+from orss.render.terrain import TerrainGround
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
 
@@ -66,7 +75,8 @@ class TraceScene:
     second_name: NDArray[np.int64]  # of a mixture's second component
     n_material_names: int
     n_classes: int
-    top_m: float  # highest point of any object
+    top_m: float  # highest point of any object or of the terrain
+    terrain: TerrainGround | None = None  # instead of the plane
     layered: LayeredSurfaces | None = None
 
 
@@ -105,6 +115,11 @@ class TraceResult:
     vertices_per_path: float
     #: (groups, channels, pixels, noise wavelengths), or None
     noise: FloatArray | None = None
+    #: with terrain, the mean ground elevation under what was seen, m, else None
+    ground_elevation_m: FloatArray | None = None
+    #: with terrain, rays to the sun and to the sky that hit nothing, and those of them that
+    #: left the mesh lower than its highest point: ((sun, sun low), (sky, sky low))
+    edge_rays: NDArray[np.int64] | None = None
     #: with ``settings.surface_shares``: (pixel, symbol, share of the pixel's visible surface
     #: whose reflectance is that spectrum), sorted by pixel and symbol
     surface_shares: SurfaceShares | None = None
@@ -142,6 +157,9 @@ class _Surface:
     uv: Float32
     material: NDArray[np.int64]
     instance: NDArray[np.int64]  # -1 for the ground
+
+    def take(self, which: np.ndarray) -> _Surface:
+        return _Surface(*(getattr(self, f.name)[which] for f in fields(self)))
 
 
 def _append(
@@ -252,6 +270,14 @@ class _Tracer:
         self.settings = settings
         self.keys = symbol_keys(max(scene.materials.n_symbols, 1))
         self.sky_importance = SkyImportance(sky) if sky and settings.sky_sampling else None
+        self.edge_rays = np.zeros((2, 2), np.int64)
+
+    def count_edge(self, kind: int, origin: Float32, direction: Float32) -> None:
+        """Count rays that hit nothing: kind 0 towards the sun, 1 towards the sky."""
+        terrain = self.scene.terrain
+        if terrain is not None and len(origin):
+            low = terrain.leaves_low(origin, direction)
+            self.edge_rays[kind] += (len(origin), int(np.count_nonzero(low)))
 
     # -- geometry ---------------------------------------------------------------------------
 
@@ -260,11 +286,22 @@ class _Tracer:
         found = self.scene.intersector.intersect(origin, direction)
         distance = np.full(len(origin), np.inf)
         distance[found.index] = found.t
-        with np.errstate(divide="ignore", invalid="ignore"):
-            to_ground = -origin[:, 2].astype(np.float64) / direction[:, 2]
-        to_ground[~(to_ground > 0)] = np.inf
+        terrain = self.scene.terrain
+        if terrain is None:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                to_ground = -origin[:, 2].astype(np.float64) / direction[:, 2]
+            to_ground[~(to_ground > 0)] = np.inf
+        else:
+            to_ground, facet = terrain.hits(origin, direction)
         # an object lying on the ground wins over the ground
-        on_object = np.isfinite(distance) & (distance <= to_ground * (1 + 1e-6) + 1e-6)
+        slack: np.ndarray | float = 1e-6
+        if terrain is not None:
+            # as far as single precision can separate the two: see :meth:`spawn`
+            met = np.flatnonzero(np.isfinite(to_ground))
+            point = origin[met] + to_ground[met, None] * direction[met]
+            slack = np.zeros(len(origin))
+            slack[met] = RAY_OFFSET * (1.0 + terrain.cell_m + np.abs(point).max(axis=1))
+        on_object = np.isfinite(distance) & (distance <= to_ground * (1 + 1e-6) + slack)
         ground = ~on_object & np.isfinite(to_ground)
         index = np.flatnonzero(on_object | ground)
 
@@ -279,8 +316,13 @@ class _Tracer:
 
         from_ground = ground[index]
         g = index[from_ground]
-        p = origin[g].astype(np.float64) + to_ground[g, None] * direction[g]
-        p[:, 2] = 0.0
+        if terrain is None:
+            p = origin[g].astype(np.float64) + to_ground[g, None] * direction[g]
+            p[:, 2] = 0.0
+        else:
+            p, normal = terrain.surface_points(origin[g], direction[g], to_ground[g], facet[g])
+            geometric[from_ground] = normal
+            shading[from_ground] = normal
         point[from_ground] = p
         uv[from_ground] = p[:, :2] + self.scene.geometry.origin_m[:2]
 
@@ -302,7 +344,11 @@ class _Tracer:
 
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
-        offset = RAY_OFFSET * (1.0 + np.abs(point).max(axis=1, keepdims=True))
+        terrain = self.scene.terrain
+        # Embree's error grows with the size of the triangle as well as with the coordinates.
+        # The terrain's largest also serves what lies on it, so it is added at every hit
+        reach = 0.0 if terrain is None else terrain.cell_m
+        offset = RAY_OFFSET * (1.0 + reach + np.abs(point).max(axis=1, keepdims=True))
         side = np.sign(_dot(normal, direction)[:, None])
         out: Float32 = (point + offset * side * normal).astype(np.float32)
         return out
@@ -331,10 +377,12 @@ def trace_block(
     rng: np.random.Generator,
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
+    check: Callable[[], None] | None = None,
 ) -> TraceResult:
     """Trace the pixels of ``block`` = (row, col, rows, cols).
 
-    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
+    ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first. ``check``
+    is called before every bounce and stops the block by raising; it changes no result.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
     :data:`NOISE_GROUPS` samples per pixel the records are also summed in that many groups of
@@ -364,7 +412,10 @@ def trace_block(
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
-    for start, child in zip(batches, rng.spawn(len(batches)), strict=True):
+    children = rng.spawn(len(batches))
+    # spawned after them and only when needed, so that no other number moves
+    spares = rng.spawn(len(batches)) if scene.materials.has_specular else [None] * len(batches)
+    for start, child, spare in zip(batches, children, spares, strict=True):
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
@@ -387,7 +438,15 @@ def trace_block(
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
+            if check is not None:
+                check()
             index, surface = tracer.hits(paths.origin, paths.direction)
+            if bounce == 0 and scene.terrain is not None:
+                # a camera ray that meets the ground from below has come past its edge
+                under = surface.instance < 0
+                under &= _dot(surface.geometric, paths.direction[index]) > 0
+                if under.any():
+                    index, surface = index[~under], surface.take(~under)
             escaped = np.ones(len(paths.pixel), bool)
             escaped[index] = False
             if escaped.any():
@@ -395,6 +454,7 @@ def trace_block(
                 if bounce == 0:
                     truth.miss(gone.pixel // groups)
                 elif sky:
+                    tracer.count_edge(1, gone.origin, gone.direction)
                     weight = tracer.sky_values(gone.direction) * (gone.weight[:, None] / spp)
                     if tracer.sky_importance is not None:
                         # the share of this direction that next-event estimation did not take
@@ -431,12 +491,14 @@ def trace_block(
                 stratified,
                 stratified_sky,
                 parts,
+                spare,
             )
         histories.compact()
 
     histories.compact()
     result = truth.result(histories, truncated / (n_pix * spp), vertices / (n_pix * spp))
-    return replace(result, noise=recorder.group_estimates(spp))
+    edge = None if scene.terrain is None else tracer.edge_rays
+    return replace(result, noise=recorder.group_estimates(spp), edge_rays=edge)
 
 
 def _camera_paths(
@@ -482,6 +544,7 @@ def _scatter(
     stratified: Float32 | None,
     stratified_sky: Float32 | None,
     parts: list[Part],
+    spare: np.random.Generator | None,
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
@@ -518,7 +581,9 @@ def _scatter(
 
     # the sun
     sun = np.broadcast_to(tracer.sun32, shading.shape)
-    index, lit = _visible(tracer, vertex, surface.point, sun, ground_above=tracer.sun32[2] > 0)
+    index, lit = _visible(
+        tracer, vertex, surface.point, sun, ground_above=tracer.sun32[2] > 0, edge_kind=0
+    )
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
@@ -533,10 +598,12 @@ def _scatter(
         if stratified_sky is not None:
             numbers = stratified_sky
         towards, density = tracer.sky_importance.sample(numbers)
-        index, _ = _visible(tracer, vertex, surface.point, towards, ground_above=True)
+        index, _ = _visible(tracer, vertex, surface.point, towards, ground_above=True, edge_kind=1)
         if len(index):
             wi = towards[index]
-            other = _bsdf_density(table, material[index], shading[index], wo[index], wi)
+            other = _bsdf_density(
+                table, material[index], shading[index], wo[index], wi, cos_o[index]
+            )
             share = tracer.sky_values(wi) / (
                 (density[index] + other)[:, None] * settings.samples_per_pixel
             )
@@ -551,6 +618,25 @@ def _scatter(
     if stratified is not None:
         u[:, :2] = stratified
     new_direction, symbol, factor = _sample(table, material, symbol, shading, wo, cos_o, u, rng)
+    extra = None
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    if len(fresnel):
+        assert spare is not None  # noqa: S101 - the table has such a material
+        sampled, chosen_symbols, gain = specular.sample(
+            table,
+            material[fresnel],
+            shading[fresnel],
+            wo[fresnel],
+            cos_o[fresnel],
+            u[fresnel],
+            new_direction[fresnel],
+            spare.random((len(fresnel), 3)),
+        )
+        new_direction[fresnel] = sampled
+        factor[fresnel] = gain.astype(np.float32)
+        symbol[fresnel] = chosen_symbols[:, 0]
+        extra = np.full((len(material), specular.TERM_SYMBOLS - 1), NO_SYMBOL)
+        extra[fresnel] = chosen_symbols[:, 1:]
     weight = weight * factor
     # a sample below the true surface (smooth normals) carries nothing
     above = _dot(geometric, new_direction)
@@ -564,10 +650,20 @@ def _scatter(
     symbols, length, key = _append(
         paths.symbols[index], paths.length[index], paths.key[index], symbol[index], tracer.keys
     )
+    if extra is not None:  # the second and third spectrum of a pane's interior
+        for column in range(extra.shape[1]):
+            symbols, length, key = _append(symbols, length, key, extra[index, column], tracer.keys)
     origin = tracer.spawn(surface.point[index], geometric[index], new_direction[index])
     pdf = np.zeros(len(index), np.float32)
     if tracer.sky_importance is not None:
-        pdf = _bsdf_density(table, material[index], shading[index], wo[index], new_direction[index])
+        pdf = _bsdf_density(
+            table,
+            material[index],
+            shading[index],
+            wo[index],
+            new_direction[index],
+            cos_o[index],
+        )
     return _Paths(
         paths.pixel[index],
         origin,
@@ -603,6 +699,7 @@ def _visible(
     point: FloatArray,
     towards: np.ndarray,
     ground_above: bool,
+    edge_kind: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     """``(index, lit)``: the vertices a light from ``towards`` reaches, and the same as a mask.
 
@@ -618,7 +715,11 @@ def _visible(
         direction = np.ascontiguousarray(towards[need], np.float32)
         origin = tracer.spawn(point[need], vertex.geometric[need], direction)
         blocked = tracer.scene.intersector.occluded(origin, direction)
-        if ground_above:
+        terrain = tracer.scene.terrain
+        if terrain is not None:
+            blocked |= terrain.occluded(origin, direction)
+            tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
+        elif ground_above:
             blocked |= origin[:, 2] < 0
         lit[need] = ~blocked
     return np.flatnonzero(lit), lit
@@ -648,6 +749,8 @@ def _light_records(
     through = (kind == LEAF) & (cosine < 0)
     first = np.where(through, table.second[material], vertex.symbol_1[index])
     base = vertex.weight[index] * np.abs(cosine) * np.float32(1.0 / math.pi)
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    base[fresnel] = 0.0  # recorded term by term below
     glossy = np.flatnonzero(kind == GLOSS)
     if len(glossy):  # the substrate under the gloss gets what the lobe leaves it
         base[glossy] *= _substrate(
@@ -659,6 +762,8 @@ def _light_records(
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
+    if len(fresnel):
+        _specular_records(tracer, histories, vertex, index, paths, wi, channel, share, fresnel)
     if len(glossy):
         value, schlick = _ggx_term(
             normal[glossy],
@@ -675,6 +780,39 @@ def _light_records(
             tracer, histories, part, f0, channel, share[glossy] * (value * (1 - schlick))[:, None]
         )
         _record(tracer, histories, part, white, channel, share[glossy] * (value * schlick)[:, None])
+
+
+def _specular_records(
+    tracer: _Tracer,
+    histories: _Recorder,
+    vertex: _Vertex,
+    index: np.ndarray,
+    paths: _Paths,
+    wi: np.ndarray,
+    channel: int,
+    share: np.ndarray,
+    rows: np.ndarray,
+) -> None:
+    """The records of the Fresnel surfaces among the lit vertices (``rows`` of ``index``)."""
+    at = index[rows]
+    found = specular.terms(
+        tracer.scene.materials,
+        vertex.material[at],
+        vertex.shading[at],
+        vertex.wo[at],
+        wi[rows],
+        vertex.cos_o[at],
+    )
+    part = paths.take(rows)
+    for symbols, value in found:
+        weight = share[rows] * (vertex.weight[at] * value.astype(np.float32))[:, None]
+        keep = np.flatnonzero(np.any(weight != 0, axis=1))
+        if not len(keep):
+            continue
+        names, length, key = part.symbols[keep], part.length[keep], part.key[keep]
+        for column in range(symbols.shape[1]):
+            names, length, key = _append(names, length, key, symbols[keep, column], tracer.keys)
+        histories.add(part.pixel[keep], key, names, length, channel, weight[keep])
 
 
 def _record(
@@ -695,7 +833,12 @@ def _record(
 
 
 def _bsdf_density(
-    table: MaterialTable, material: np.ndarray, n: np.ndarray, wo: np.ndarray, wi: np.ndarray
+    table: MaterialTable,
+    material: np.ndarray,
+    n: np.ndarray,
+    wo: np.ndarray,
+    wi: np.ndarray,
+    cos_o: np.ndarray,
 ) -> Float32:
     """Density per steradian with which :func:`_sample` draws ``wi``."""
     kind = table.kind[material]
@@ -713,6 +856,11 @@ def _bsdf_density(
         a2 = table.alpha[material[gloss]].astype(np.float64) ** 2
         d = a2 / (math.pi * (c_h**2 * (a2 - 1) + 1) ** 2)
         out[gloss] = 0.5 * out[gloss] + 0.5 * d * c_h / (4 * o_h)
+    fresnel = np.flatnonzero(kind == SPECULAR)
+    if len(fresnel):
+        out[fresnel] = specular.density(
+            table, material[fresnel], n[fresnel], wo[fresnel], wi[fresnel], cos_o[fresnel]
+        )
     result: Float32 = out.astype(np.float32)
     return result
 
@@ -833,7 +981,7 @@ def _sample_gloss(
     wi = np.where(specular[:, None], reflected, direction[index]).astype(np.float32)
 
     cos_i = _dot(normal, wi)
-    pdf = _bsdf_density(table, material[index], normal, out, wi)
+    pdf = _bsdf_density(table, material[index], normal, out, wi, cos_o[index])
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
     ok = cos_i > 0
     substrate = _substrate(table, material[index], cos_o[index], cos_i)
@@ -865,6 +1013,8 @@ class _TruthSums:
         self.shadow = np.zeros(n_pix)
         self.height = np.zeros(n_pix)
         self.missed = np.zeros(n_pix, bool)
+        self.ground = np.zeros(n_pix)
+        self.over_ground = np.zeros(n_pix)  # samples with terrain under them
         ids = scene.geometry.instance_id
         #: instance ids, the ground (id 0) last
         self.ids = np.concatenate([ids, [0]])
@@ -918,8 +1068,29 @@ class _TruthSums:
         )
         self.count += np.bincount(pixel, minlength=n)
         self.shadow += np.bincount(pixel, weights=~lit, minlength=n)
-        self.height += np.bincount(pixel, weights=surface.point[:, 2], minlength=n)
+        height = surface.point[:, 2]
+        if scene.terrain is None:
+            self.height += np.bincount(pixel, weights=height, minlength=n)
+        else:
+            ground = self._ground(scene.terrain, surface)
+            over = np.isfinite(ground)
+            height = (height - ground)[over]
+            z0 = scene.terrain.surface.reference_m + scene.terrain.origin_m[2]
+            self.height += np.bincount(pixel[over], weights=height, minlength=n)
+            self.ground += np.bincount(pixel[over], weights=ground[over] + z0, minlength=n)
+            self.over_ground += np.bincount(pixel[over], minlength=n)
         self.seen.append(pixel * len(self.ids) + slot)
+
+    def _ground(self, terrain: TerrainGround, surface: _Surface) -> FloatArray:
+        """z of the terrain under each hit: the hit itself on the terrain, else looked up (NaN
+        for an object beyond the mesh)."""
+        ground = surface.point[:, 2].copy()
+        above = np.flatnonzero(surface.instance >= 0)
+        if above.size:
+            x, y = (surface.point[above, :2] + terrain.origin_m[:2]).T
+            z = terrain.surface.height(x, y, outside_nan=True)
+            ground[above] = z - terrain.origin_m[2]
+        return ground
 
     def _add_shares(
         self,
@@ -980,6 +1151,8 @@ class _TruthSums:
             first = order[np.unique(pixel[order], return_index=True)[1]]
             instance[pixel[first]] = self.ids[slot[first]]
         seen = np.maximum(self.count, 1)
+        heights = self.count if self.scene.terrain is None else self.over_ground
+        with_height = np.maximum(heights, 1)
         return TraceResult(
             histories,
             self.missed,
@@ -988,9 +1161,12 @@ class _TruthSums:
             np.maximum(self.classes, 0).reshape(self.n_pix, -1) / self.spp,
             instance,
             self.shadow / seen,
-            np.where(self.count > 0, self.height / seen, np.nan),
+            np.where(heights > 0, self.height / with_height, np.nan),
             truncated,
             vertices,
+            ground_elevation_m=None
+            if self.scene.terrain is None
+            else np.where(heights > 0, self.ground / with_height, np.nan),
             surface_shares=self._surface_shares(),
         )
 
