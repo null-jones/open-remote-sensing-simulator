@@ -160,6 +160,21 @@ it('StageRail marks where you are and shows a word for what changed', () => {
   expect(out).toContain('--reached:0.4');
 });
 
+it('StageRail makes links of stages with an address, and reads out what the line shows', () => {
+  const out = html(
+    <StageRail
+      current="look"
+      onGo={nothing}
+      stages={[
+        { id: 'look', label: 'Look', icon: null, href: '/p/a/images', says: 'has an image' },
+      ]}
+    />,
+  );
+  const id = /aria-describedby="([^"]+)"/.exec(out)?.[1];
+  expect(out).toMatch(/<a href="\/p\/a\/images" aria-current="page"/);
+  expect(out).toContain(`<span class="ui-sr" id="${id}">has an image</span>`);
+});
+
 describe('Progress', () => {
   const bar = (stage: number, done?: number) =>
     html(<Progress label="Run" stages={['Air', 'Light']} stage={stage} done={done} />);

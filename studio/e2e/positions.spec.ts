@@ -87,7 +87,8 @@ test('no data is never a number, on screen or in the file', async ({ page }) => 
   await expect(page.locator('.tooltip')).toContainText('row 7, col 15 —');
   await expect(page.locator('.nodata-key')).toContainText('no data');
   for (const theme of ['Dark', 'Light']) {
-    await page.getByLabel('Theme').selectOption(theme.toLowerCase());
+    // The journeys start dark.
+    if (theme === 'Light') await page.getByRole('button', { name: 'Light theme' }).click();
     await shot(page, `22-no-data-hatch-${theme.toLowerCase()}`);
   }
 });
@@ -177,7 +178,7 @@ test('a malformed address and a project removed while open', async ({ page, requ
   await expect(page.getByText('There is nothing at this address')).toBeVisible();
   await createProject(request, 'doomed');
   await page.goto('/p/doomed/runs');
-  await expect(page.getByRole('heading', { name: 'Runs' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Simulate' })).toBeVisible();
   server.remove('doomed');
   await expect(page.getByText('This project is not there')).toBeVisible();
 });

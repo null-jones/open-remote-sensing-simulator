@@ -34,7 +34,7 @@ base('without material spectra the flat site comes first', async ({ page }) => {
   const server = await served(NO_PACK);
   try {
     await page.goto(server.url);
-    await expect(page.getByText('Start with an example.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'No projects yet' })).toBeVisible();
     const flat = page.getByRole('button', { name: 'Flat site example' });
     await expect(flat).toHaveAttribute('data-kind', 'main');
     await expect(page.getByRole('button', { name: 'Car park example' })).toHaveAttribute(
@@ -43,7 +43,7 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     );
     await shot(page, '29-empty-without-materials');
     await page.getByRole('button', { name: 'Car park example' }).click();
-    await expect(page).toHaveURL(/\/documents\/run\/car_park_demo/);
+    await expect(page).toHaveURL(/\/view3d\/run\/car_park_demo/);
     await expect(notice(page)).toContainText('This scene needs material spectra.');
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
@@ -59,7 +59,7 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
-    await expect(page).toHaveURL(/\/p\/example-2\/documents\/run\/flat_site_sentinel2/);
+    await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site_sentinel2/);
     await expect(notice(page)).toHaveCount(0);
     await expect(simulate(page)).toBeEnabled();
     const listed = await (await page.request.get(`${server.url}/api/v1/projects`)).json();
@@ -94,6 +94,8 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await page.getByRole('button', { name: 'Flat site example' }).click();
     // Unsaved text is not simulated.
     await expect(simulate(page)).toBeEnabled();
+    await page.goto(`${server.url}/p/example/documents/run/flat_site_sentinel2`);
+    await expect(simulate(page)).toBeEnabled();
     await page.locator('.cm-line', { hasText: 'name:' }).first().click();
     await page.keyboard.press('End');
     await page.keyboard.type(' edited');
@@ -114,7 +116,7 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await expect(simulate(page)).toBeDisabled();
     await expect(page).toHaveURL(/\/runs\/job-/);
     expect(started).toBe(1);
-    await expect(page.getByRole('heading', { name: 'Runs' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Simulate' })).toBeFocused();
     const job = page.getByTestId('job').filter({ hasText: 'flat_site_sentinel2' });
     await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 });
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');

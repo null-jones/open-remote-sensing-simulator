@@ -1,5 +1,5 @@
-/* A light table for imagery: neutral greys (a tint would bias how colour is judged), one amber
-   accent for what you can act on, and a stage that stays dark in both themes. */
+/* A light table for imagery: neutral greys (a tint would bias how colour is judged), one accent
+   (that of ui/tokens.css) for what you can act on, and a stage that stays dark in both themes. */
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
@@ -11,8 +11,8 @@
   --control-line: #6b6b6b;
   --text: #e4e4e4;
   --muted: #a2a2a2;
-  --accent: #e8a33d;
-  --accent-text: #161616;
+  --accent: var(--ui-accent);
+  --accent-text: var(--ui-on-accent);
   --focus: #7cc4ff;
   --bad: #ff8f85;
   --caution: #f0c24e;
@@ -43,8 +43,8 @@
   --control-line: #7d7d7d;
   --text: #1b1b1b;
   --muted: #585858;
-  --accent: #8a5200;
-  --accent-text: #ffffff;
+  --accent: var(--ui-accent);
+  --accent-text: var(--ui-on-accent);
   --focus: #0b63c5;
   --bad: #b3261e;
   --caution: #7a5300;
@@ -83,10 +83,6 @@ body {
     -apple-system,
     'Segoe UI',
     sans-serif;
-}
-.app {
-  display: flex;
-  flex-direction: column;
 }
 main {
   flex: 1;
@@ -237,61 +233,6 @@ button[aria-pressed='true'] {
 input[type='range'],
 input[type='radio'] {
   accent-color: var(--accent);
-}
-
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  height: 40px;
-  flex: none;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
-}
-.topbar a {
-  text-decoration: none;
-  color: var(--text);
-}
-.brand {
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-.brand span {
-  font-weight: 400;
-  color: var(--muted);
-}
-.crumb {
-  color: var(--muted);
-}
-.project-name {
-  font-weight: 600;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.topbar nav {
-  display: flex;
-  height: 100%;
-  margin-left: 14px;
-}
-.topbar nav a {
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
-  color: var(--muted);
-  border-bottom: 2px solid transparent;
-}
-.topbar nav a[aria-current] {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-.theme {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  color: var(--muted);
 }
 
 .offline,
@@ -1050,10 +991,6 @@ a.stretch::after {
   .editor {
     height: 75vh;
   }
-  .theme span,
-  .brand span {
-    display: none;
-  }
 }
 @media (pointer: coarse) {
   button,
@@ -1098,23 +1035,6 @@ ul.values li {
   flex-wrap: wrap;
   gap: 0.75rem;
   padding: 0.15rem 0;
-}
-
-@media (max-width: 560px) {
-  .topbar {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: 40px;
-    gap: 6px;
-  }
-  .topbar nav {
-    height: 34px;
-    margin-left: 0;
-  }
-  .topbar nav a {
-    padding: 0 8px;
-    white-space: nowrap;
-  }
 }
 
 /* The check of a run, beside its text. */

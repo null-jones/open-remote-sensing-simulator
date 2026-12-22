@@ -131,7 +131,7 @@ test('from above, east is right, north is up and nothing is mirrored', async ({
   await project(request, 'top');
   await page.goto('/p/top/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const middle = await at(page, [0, 0, 0]);
   const east = await at(page, [12, 0, 2]);
   const north = await at(page, [0, 12, 2]);
@@ -161,7 +161,7 @@ test('a level surface in the sun shows the colour of its reflectance, and casts 
   await project(request, 'colour');
   await page.goto('/p/colour/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   // sRGB of linear 0.5 is 188 (IEC 61966-2-1); 3 units for the renderer's rounding.
   for (const channel of await colourAt(page, [8, 8, 0]))
     expect(Math.abs(channel - 188)).toBeLessThan(4);
@@ -227,7 +227,7 @@ test('clicking an object tells all about it and leads to it in the document and 
   await project(request, 'pick');
   await page.goto('/p/pick/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const north = await at(page, [0, 12, 2]);
   await page.mouse.click(...north.page);
   const selected = page.getByRole('region', { name: 'Selected' });
@@ -297,7 +297,7 @@ test('a check line selects and frames what it names', async ({ page, request }) 
   expect(Math.hypot(north.x - south.x, north.y - south.y)).toBeGreaterThan(20);
   expect(after).not.toEqual(before);
   await shot(page, '3d-check-framed-dark');
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
   const top = await at(page, [11.5, 0, 1]);
   expect(Math.hypot(top.x - box.width / 2, top.y - box.height / 2)).toBeLessThan(box.width * 0.1);
@@ -307,7 +307,7 @@ test('by class and by material colour each object by name', async ({ page, reque
   await project(request, 'modes');
   await page.goto('/p/modes/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const natural = await colourAt(page, [12, 0, 2]);
   await page.getByRole('button', { name: 'By class' }).click();
   const legend = page.getByRole('region', { name: 'Legend' });
@@ -325,7 +325,7 @@ test('the picture follows a saved document', async ({ page, request }) => {
   await project(request, 'follow');
   await page.goto('/p/follow/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   expect(dominant(await colourAt(page, [12, 12, 2]))).toBe('');
   const before = await canvas(page).getAttribute('data-revision');
   await put(
@@ -379,14 +379,14 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   await put(request, 'light', 'run', 'park', run('car_park_worn'));
   await page.goto('/p/light/view3d/run/park');
   await drawn(page);
-  await page.getByLabel('Theme').selectOption('light');
+  await page.getByRole('button', { name: 'Light theme' }).click();
   await expect(await about(page)).toContainText('cm per texel');
   await page.keyboard.press('Escape');
   await shot(page, '3d-park-light');
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   await page.waitForTimeout(200);
   await shot(page, '3d-park-top-light');
-  await page.getByLabel('Theme').selectOption('dark');
+  await page.getByRole('button', { name: 'Dark theme' }).click();
   await shot(page, '3d-park-top-dark');
   await page.getByRole('button', { name: 'From sensor' }).click();
   await page.waitForTimeout(200);
@@ -400,7 +400,7 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   expect(overflow).toBeLessThanOrEqual(0);
   await expect(canvas(page)).toBeVisible();
   await shot(page, '3d-narrow-dark');
-  await page.getByLabel('Theme').selectOption('light');
+  await page.getByRole('button', { name: 'Light theme' }).click();
   // Equal things are folded together; the group opens to its members.
   const group = page.getByRole('button', { name: /^vehicle, \d+$/ });
   await expect(group).toHaveAttribute('aria-expanded', 'false');
@@ -591,14 +591,14 @@ ${more}`;
   );
   await page.goto('/p/mesh/view3d/scene/far');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const size = (await canvas(page).boundingBox())!;
   const pin = await at(page, [-60, -12, 0]);
   expect(pin.x).toBeGreaterThan(0);
   expect(pin.x).toBeLessThan(size.width);
   await page.goto('/p/mesh/view3d/scene/models');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   expect(dominant(await colourAt(page, [-1.5, -12, 3]))).toBe('green');
   expect(dominant(await colourAt(page, [1.5, -12, 3]))).toBe('blue');
   const listed = page.getByRole('button', { name: /^shed/ });
@@ -618,7 +618,7 @@ ${more}`;
   await expect(selected).toContainText('Put a readable file');
   await expect(selected).toContainText('Heightunknown');
   await shot(page, '3d-pin-dark');
-  await page.getByLabel('Theme').selectOption('light');
+  await page.getByRole('button', { name: 'Light theme' }).click();
   await shot(page, '3d-pin-light');
 });
 
@@ -629,7 +629,7 @@ test('exposure brightens and resets, keeping the relation between materials', as
   await project(request, 'expose');
   await page.goto('/p/expose/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   // Linear 0.5 is sRGB 188; twice that is white (255).
   expect((await colourAt(page, [8, 8, 0]))[0]).toBeLessThan(192);
   const slider = page.getByRole('slider', { name: 'Exposure' });
@@ -669,7 +669,7 @@ test('the N of the compass is upright at the tip of its arrow, however the view 
         upright: element.querySelector('text')!.getAttribute('transform') === null,
       };
     });
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   await expect.poll(async () => Math.abs((await bearings()).n)).toBeLessThan(3);
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await canvas(page).focus();
@@ -932,7 +932,7 @@ test('buildings from outlines are solid, with courts, wall and roof colours, and
   await page.goto('/p/town/view3d/scene/town');
   await drawn(page);
   await shot(page, '3d-town-dark');
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   // The roofs: the L's layered one (blue south arm, red north arm) and the yard's green.
   expect(dominant(await colourAt(page, [-6, -6, 6]))).toBe('blue');
   expect(dominant(await colourAt(page, [-16, 4, 6]))).toBe('red');
