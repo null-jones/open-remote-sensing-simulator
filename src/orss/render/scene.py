@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import dataclass, field, replace
+from pathlib import Path, PurePosixPath
 from typing import Protocol
 
 import numpy as np
@@ -22,6 +22,7 @@ from orss.materials.pack import MaterialPack
 from orss.materials.runview import RunView
 from orss.materials.sampling import SamplingOptions, draw_rows
 from orss.materials.starter import load_starter_definition
+from orss.render.assets import AssetFiles
 from orss.render.geometry import (
     Geometry,
     Instance,
@@ -32,6 +33,7 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
+from orss.render.intersect import MAX_FLATTENED_TRIANGLES
 from orss.render.materials import (
     BiLambertian,
     Curve,
@@ -55,6 +57,8 @@ from orss.scene.spec.models import (
     Sphere,
     TabulatedSpectrum,
 )
+from orss.scene.spec.surfaces import LayeredMaterial
+from orss.specs.issues import json_pointer
 
 __all__ = [
     "PackResolver",
@@ -66,7 +70,12 @@ __all__ = [
 ]
 
 _DRAW_STREAM = 0x5DEC
-MAX_MESH_BYTES = 512 * 2**20
+#: farthest a sphere's facets may lie from the sphere when the pixel size is not given
+SPHERE_ERROR_M = 0.005
+#: farthest the facets lie, as a fraction of the radius, by subdivision level
+SPHERE_RADIUS_ERROR = (0.146, 0.0379, 0.0096, 0.0024, 0.0006, 0.00015)
+#: a mesh vertex farther than this from the origin is reported
+FAR_VERTEX_M = 1.0e6
 
 
 class SpectrumResolver(Protocol):
@@ -238,6 +247,8 @@ class RenderScene:
     labels: SceneLabels
     #: what was done to the inputs that the user should know
     issues: tuple[str, ...] = ()
+    #: ``{path relative to the scene's directory: SHA-256}`` of the bytes compiled
+    files: Mapping[str, str] = field(default_factory=dict)
 
     def geometry(self, origin_m: np.ndarray) -> Geometry:
         """The packed geometry relative to ``origin_m``."""
@@ -302,7 +313,14 @@ class _Spectra:
         self.cache: dict[tuple[str, int], Curve] = {}
 
     def curve(self, material: str, instance_id: int) -> Curve:
-        source = self.scene.materials[material].reflectance
+        entry = self.scene.materials[material]
+        if isinstance(entry, LayeredMaterial):
+            raise RenderError(
+                f"material {material!r} is a layered surface, which this renderer does not "
+                "draw yet; give it one reflectance",
+                pointer=json_pointer(["materials", material]),
+            )
+        source = entry.reflectance
         drawn_per_instance = (
             isinstance(source, ClassSpectrum) and source.draw == "per_instance"
         ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
@@ -342,32 +360,18 @@ class _Spectra:
         )
 
 
-class _Assets:
-    """Mesh files under the scene's directory, each read once."""
+def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
+    """How finely to divide the icosahedron for a sphere of ``radius_m``.
 
-    def __init__(self, directory: Path | None) -> None:
-        self.directory = None if directory is None else Path(directory).resolve()
-        self.meshes: dict[str, TriangleMesh] = {}
-
-    def read(self, relative: str) -> bytes:
-        if self.directory is None:
-            raise RenderError(f"pass assets_dir: the scene refers to the file {relative!r}")
-        path = (self.directory / relative).resolve()
-        if not path.is_relative_to(self.directory):
-            raise RenderError(f"{relative!r} leads outside the scene's directory")
-        if not path.is_file():
-            raise RenderError(f"there is no file {relative!r} in {self.directory}")
-        if path.stat().st_size > MAX_MESH_BYTES:
-            raise RenderError(f"{relative!r} is larger than {MAX_MESH_BYTES} bytes")
-        return path.read_bytes()
-
-    def mesh(self, relative: str) -> TriangleMesh:
-        if relative not in self.meshes:
-            parent = Path(relative).parent
-            self.meshes[relative] = load_mesh(
-                self.read(relative), relative, lambda name: self.read(str(parent / name))
-            )
-        return self.meshes[relative]
+    The coarsest level whose facets stay within :data:`SPHERE_ERROR_M` (or a tenth of the
+    pixel, with ``gsd_m``) of the sphere, between levels 2 (320 triangles, 0.95 per cent of the
+    radius) and 5 (20480 triangles, 0.015 per cent). The facets' area equals the sphere's.
+    """
+    tolerance = SPHERE_ERROR_M if gsd_m is None else 0.1 * gsd_m
+    for level in (2, 3, 4):
+        if SPHERE_RADIUS_ERROR[level] * radius_m <= tolerance:
+            return level
+    return 5
 
 
 def compile_scene(
@@ -376,11 +380,19 @@ def compile_scene(
     seed: int = 0,
     resolver: SpectrumResolver | None = None,
     assets_dir: Path | None = None,
+    gsd_m: float | None = None,
 ) -> RenderScene:
     """Compile an expanded scene document.
 
     ``assets_dir`` is the scene document's directory (for mesh files). Expand ``scatter``
-    entries first (:func:`orss.services.specs.crosscheck.expand_scene`).
+    entries first (:func:`orss.services.specs.crosscheck.expand_scene`). ``gsd_m``, the pixel
+    on the ground, sets how finely spheres are divided (:func:`sphere_level`).
+
+    The scene's ``files`` records what was read, ``issues`` what the user should be told.
+
+    Raises:
+        RenderError: something the renderer does not do, a file it cannot use, or more
+            triangles than it can hold; ``pointer`` names the place in the document.
     """
     if scene.scatter:
         raise RenderError(
@@ -388,7 +400,9 @@ def compile_scene(
             "orss.services.specs.crosscheck.expand_scene (or orss.scene.scatter.expand_scatter)"
         )
     spectra = _Spectra(scene, seed, resolver)
-    assets = _Assets(assets_dir)
+    assets = AssetFiles(assets_dir)
+    loaded: dict[str, TriangleMesh] = {}
+    notes: list[str] = []
     classes = sorted(
         {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
     )
@@ -409,7 +423,19 @@ def compile_scene(
             names.append(name)
         return material_index[key]
 
-    def mesh(key: str, obj: SceneObject) -> int:
+    def read_mesh(object_id: str, path: str) -> TriangleMesh:
+        if path not in loaded:
+            parent = PurePosixPath(path).parent
+            try:
+                loaded[path] = load_mesh(
+                    assets.read(path), path, lambda name: assets.read(str(parent / name))
+                )
+            except RenderError as exc:
+                where = json_pointer(["objects", object_id, "geometry", "path"])
+                raise RenderError(str(exc), pointer=where) from exc
+        return loaded[path]
+
+    def mesh(key: str, object_id: str, obj: SceneObject, level: int) -> int:
         if key not in mesh_index:
             mesh_index[key] = len(meshes)
             geometry = obj.geometry
@@ -418,11 +444,11 @@ def compile_scene(
             elif isinstance(geometry, Plane):
                 meshes.append(plane_mesh())
             elif isinstance(geometry, Sphere):
-                meshes.append(sphere_mesh())
+                meshes.append(sphere_mesh(level))
             elif isinstance(geometry, Cylinder):
                 meshes.append(cylinder_mesh())
             else:
-                meshes.append(assets.mesh(geometry.path))
+                meshes.append(read_mesh(object_id, geometry.path))
         return mesh_index[key]
 
     ground = material(scene.ground.material, 0)
@@ -441,10 +467,22 @@ def compile_scene(
             size = np.array([geometry.radius_m, geometry.radius_m, geometry.height_m])
         elif isinstance(geometry, Mesh):
             key = f"mesh:{geometry.path}"
-        index = mesh(key, obj)
+        level = 0
+        if isinstance(geometry, Sphere):
+            level = sphere_level(geometry.radius_m * max(obj.transform.scale), gsd_m)
+            key = f"sphere:{level}"
+        index = mesh(key, object_id, obj, level)
         t = obj.transform
         matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
         matrix[:, :3] *= size
+        if isinstance(geometry, Mesh):
+            placed = meshes[index].vertices @ matrix[:, :3].T + matrix[:, 3]
+            furthest = float(np.abs(placed).max())
+            if furthest > FAR_VERTEX_M:
+                notes.append(
+                    f"{json_pointer(['objects', object_id, 'geometry', 'path'])}: a vertex lies "
+                    f"{furthest:.3g} m from the scene's origin; check the mesh's units"
+                )
         per_slot = []
         for slot in meshes[index].slots:
             chosen = (obj.slots or {}).get(slot) if slot is not None else None
@@ -463,6 +501,13 @@ def compile_scene(
                 classes.index(obj.semantic_class),
             )
         )
+    triangles = sum(len(meshes[i.mesh].faces) for i in instances)
+    if triangles > MAX_FLATTENED_TRIANGLES:
+        raise RenderError(
+            f"the objects add up to {triangles} triangles; the renderer holds at most "
+            f"{MAX_FLATTENED_TRIANGLES}. Use fewer objects or meshes with fewer triangles",
+            pointer="/objects",
+        )
     compiled = build_scene(
         meshes,
         instances,
@@ -475,4 +520,5 @@ def compile_scene(
     )
     noted: dict[str, str] = getattr(resolver, "issues", {})
     used = {curve.key for curve in compiled.materials.curves}
-    return replace(compiled, issues=tuple(noted[key] for key in sorted(used & set(noted))))
+    notes += [noted[key] for key in sorted(used & set(noted))]
+    return replace(compiled, issues=tuple(notes), files=dict(assets.digests))

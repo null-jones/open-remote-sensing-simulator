@@ -15,7 +15,7 @@ A tile keeps its histories, so new spectra need only shading.
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -223,6 +223,11 @@ class Renderer:
         )
 
     @property
+    def files(self) -> Mapping[str, str]:
+        """``{path: SHA-256}`` of the files the scene was compiled from."""
+        return self.scene.files
+
+    @property
     def labels(self) -> SceneLabels:
         """Names behind the numbers of the truth layers and the spectra rows."""
         return self.scene.labels
@@ -340,5 +345,6 @@ class Renderer:
             "camera": asdict(self.camera),
             "sky": [{"name": b.name, "spec": b.to_spec()} for b in self.sky_bases],
             "spectra": list(self.labels.spectra),
+            "files": dict(self.files),
             "issues": list(self.issues),
         }

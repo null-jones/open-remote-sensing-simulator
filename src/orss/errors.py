@@ -1438,6 +1438,15 @@ class RenderError(OrssError, ValueError):
 
     code = "render_error"
 
+    def __init__(self, message: str, *, pointer: str | None = None) -> None:
+        #: the JSON pointer into the scene document of what is wrong, if one thing is
+        self.pointer = pointer
+        super().__init__(message if pointer is None else f"{pointer}: {message}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {} if self.pointer is None else {"pointer": self.pointer}
+
 
 class SurfaceError(OrssError, ValueError):
     """Base class for errors of the surface fields (:mod:`orss.scene.surface`)."""
