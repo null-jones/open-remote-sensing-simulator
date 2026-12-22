@@ -785,14 +785,15 @@ _PAINTS = {
            ("car_silver", 0.09), ("car_red", 0.05), ("car_brown", 0.01), ("car_green", 0.01),
            ("car_yellow", 0.01)),
     "us": (("car_white", 0.31), ("car_grey", 0.21), ("car_black", 0.19), ("car_blue", 0.10),
-           ("car_red", 0.07), ("car_silver", 0.09), ("car_brown", 0.01), ("car_green", 0.01),
-           ("car_yellow", 0.01)),
+           ("car_red", 0.07), ("car_silver", 0.08), ("car_brown", 0.015), ("car_green", 0.01),
+           ("car_yellow", 0.015)),
 }  # fmt: skip
-"""Shares of paint colours, for Europe (``uk``) and North America (``us``), after the Axalta
-Global Automotive Color Popularity Report 2025 as reported by PCI Magazine
-(pcimag.com/articles/114283): Europe grey 26 %, white 25 %, black 22 %; North America white
-31 %, black 19 %, blue 10 %, red 7 %. The other shares are chosen to make up the rest. These
-are shares of new cars, not of parked ones."""
+"""Shares of paint colours for Europe (``uk``) and North America (``us``), from the Axalta
+Global Automotive Color Popularity Report 2025 as reported by two trade sites. Europe: grey
+26 %, white 25 %, black 22 % (pcimag.com/articles/114283). North America: white 31 %, grey 21 %,
+black 19 %, blue 10 %, silver 8 %, red 7 % (autobodynews.com/news/
+what-axaltas-2025-color-data-reveals-about-refinish-complexity). The other shares are chosen to
+make up the rest. These are shares of new cars, not of parked ones."""
 
 _MODELS = {
     "hatchback": ("hatchback_city", "hatchback_compact", "hatchback_supermini"),
