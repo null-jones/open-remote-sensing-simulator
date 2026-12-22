@@ -1,0 +1,180 @@
+"""One saved run, checked and tied to the revisions it was checked at.
+
+:func:`report_run` is what an interface shows for a run document: the summary, the geometry
+problems with where each named object is written in the scene document, a text form of both,
+and a key that changes whenever anything the plan picture is drawn from changes.
+"""
+
+import hashlib
+import json
+import os
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+import orss
+from orss.errors import OrssError, RevisionConflictError
+from orss.services.geometry.models import GeometryProblem, ObjectCounts, RunSummary
+from orss.services.geometry.run import RunCheck, check_project_run
+from orss.services.geometry.text import render_check
+from orss.services.projects import IssueInfo, RunSnapshot, get_document, snapshot_run
+
+__all__ = [
+    "LocatedProblem",
+    "ObjectSource",
+    "PinnedInput",
+    "RunReport",
+    "report_run",
+    "run_report",
+]
+
+_ATTEMPTS = 3
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+class PinnedInput(_Model):
+    """What the run used for its scene, sensor or atmosphere."""
+
+    kind: str
+    reference: str
+    """The path or preset id as the run writes it."""
+    name: str | None
+    """The document's name; null for a preset."""
+    revision: int | None
+
+
+class ObjectSource(_Model):
+    """Where an object of the expanded scene is written in the scene document."""
+
+    id: str
+    section: str | None
+    """``objects`` or ``scatter``; null if the object was not found in the text."""
+    key: str | None
+    """The entry's id: a scatter copy is written under its scatter entry."""
+    line: int | None
+    """Line of the entry in the scene document's text, from 1."""
+
+
+class LocatedProblem(_Model):
+    code: str
+    message: str
+    count: int
+    objects: tuple[ObjectSource, ...] = ()
+
+
+class RunReport(_Model):
+    """A run's summary and geometry checks at the revisions in ``inputs``."""
+
+    run: str
+    revision: int
+    inputs: tuple[PinnedInput, ...]
+    summary: RunSummary
+    counts: ObjectCounts
+    problems: tuple[LocatedProblem, ...] = ()
+    notes: tuple[str, ...] = ()
+    warnings: tuple[IssueInfo, ...] = ()
+    """Warnings of the documents themselves."""
+    text: str
+    """The summary and problems as short plain text."""
+    key: str = Field(description="Changes when the plan picture may have changed.")
+
+
+def _lines(text: str) -> dict[tuple[str, str], int]:
+    """Line of every entry of ``objects`` and ``scatter`` in a scene document's text."""
+    found: dict[tuple[str, str], int] = {}
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    if not isinstance(root, yaml.MappingNode):
+        return found
+    for section, body in root.value:
+        if section.value in ("objects", "scatter") and isinstance(body, yaml.MappingNode):
+            for key, _ in body.value:
+                found[(section.value, str(key.value))] = key.start_mark.line + 1
+    return found
+
+
+def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], int]) -> LocatedProblem:
+    sources = []
+    for name in problem.objects:
+        # A scatter copy is called "<entry>-0001".
+        places = (("objects", name), ("scatter", name), ("scatter", name.rpartition("-")[0]))
+        place = next((p for p in places if p in lines), None)
+        sources.append(
+            ObjectSource(
+                id=name,
+                section=None if place is None else place[0],
+                key=None if place is None else place[1],
+                line=None if place is None else lines[place],
+            )
+        )
+    return LocatedProblem(
+        code=problem.code, message=problem.message, count=problem.count, objects=tuple(sources)
+    )
+
+
+def _revisions(snapshot: RunSnapshot) -> list[str]:
+    pins = (snapshot.scene, snapshot.sensor, snapshot.atmosphere)
+    return [snapshot.run.revision_id] + [
+        p.reference if p.revision is None else p.revision.revision_id for p in pins
+    ]
+
+
+def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, RunCheck]:
+    """The report of a saved run and the check it came from (whose ``plan_png()`` draws the
+    plan of the same revisions).
+
+    Raises:
+        DocumentNotFoundError, SpecValidationError: as
+            :func:`~orss.services.geometry.check_project_run`.
+        RevisionConflictError: the documents kept changing; try again.
+    """
+    for _ in range(_ATTEMPTS):
+        snapshot = snapshot_run(root, run_name)
+        check = check_project_run(root, run_name)
+        if _revisions(snapshot_run(root, run_name)) == _revisions(snapshot):
+            break
+    else:
+        raise RevisionConflictError("the documents of the run kept changing; try again")
+
+    inputs = []
+    lines: dict[tuple[str, str], int] = {}
+    for pin in (snapshot.scene, snapshot.sensor, snapshot.atmosphere):
+        name = None
+        if pin.revision is not None:
+            name = pin.revision.name
+            if pin.kind == "scene":
+                text = get_document(root, "scene", name, revision=pin.revision.revision_id).text
+                try:
+                    lines = _lines(text)
+                except yaml.YAMLError as exc:  # pragma: no cover - the text was validated
+                    raise OrssError(f"the scene could not be read: {exc}") from None
+        inputs.append(
+            PinnedInput(
+                kind=pin.kind,
+                reference=pin.reference,
+                name=name,
+                revision=None if pin.revision is None else pin.revision.number,
+            )
+        )
+    meshes = sorted((k, repr(v)) for k, v in check.mesh_bounds.items())
+    key = json.dumps([orss.__version__, _revisions(snapshot), meshes])
+    report = RunReport(
+        run=run_name,
+        revision=snapshot.run.number,
+        inputs=tuple(inputs),
+        summary=check.summary,
+        counts=check.geometry.counts,
+        problems=tuple(_locate(p, lines) for p in check.geometry.problems),
+        notes=check.geometry.notes,
+        warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
+        text=render_check(check),
+        key=hashlib.sha256(key.encode()).hexdigest()[:32],
+    )
+    return report, check
+
+
+def run_report(root: str | os.PathLike[str], run_name: str) -> RunReport:
+    """:func:`report_run` without the check."""
+    return report_run(root, run_name)[0]
