@@ -12,6 +12,7 @@ objects), because it holds 32-bit floats: 1 mm at 10 km from the scene origin wo
 
 import hashlib
 import io
+import json
 import math
 import pickle
 from collections import Counter
@@ -102,8 +103,10 @@ _KEPT_POINTS = 4_000
 """Textures with fewer points are quicker made than read."""
 _KEPT_FACES = 5_000
 """So are joined meshes with fewer faces."""
-_TEXTURE_BYTES = 24 * 1024 * 1024
-"""Kept of :data:`MAX_GLB_BYTES` for textures and the rest, when choosing what to draw."""
+_NODE_JSON, _INSTANCED_JSON, _MESH_JSON, _PART_JSON, _MATERIAL_JSON = 400, 600, 150, 900, 300
+"""Generous bytes of the GLB's JSON for a node, what a second copy adds to it (the arrays of
+instances), a mesh, the arrays of a part and a material: what an estimate adds to the arrays
+and images, which it counts exactly."""
 #: linear colours of the "no colour" pattern: magenta and near black
 _NO_COLOUR = (np.array([0.8, 0.0, 0.8]), np.array([0.02, 0.02, 0.02]))
 
@@ -275,6 +278,26 @@ def _baked(
     return total.reshape(height, width, 3)
 
 
+@dataclass(frozen=True)
+class _Baked:
+    """The texture of one part of one object."""
+
+    png: bytes
+    columns: int
+    rows: int
+    rect: tuple[float, float, float, float]
+    colour: _Colour
+
+
+def _cut_out_png(mask: CutOut, rgb: tuple[float, float, float] | None) -> bytes:
+    """The image of a cut-out: white, or the no-colour pattern, with the mask as alpha."""
+    rows, columns = mask.alpha.shape
+    image = np.empty((*mask.alpha.shape, 4), dtype=np.uint8)
+    image[..., :3] = 255 if rgb is not None else _srgb8(_checker(columns, rows, 4))
+    image[..., 3] = mask.alpha
+    return _png(image)
+
+
 def _mixed(rgb: tuple[float, float, float], colours: list[_Colour]) -> _Colour:
     """A colour mixed from several; a placeholder if any part of it is."""
     held = next((c.reason for c in colours if c.stand_in), None)
@@ -432,6 +455,8 @@ class _Writer:
         self.mesh_of: dict[tuple[object, ...], int] = {}
         self._parts: dict[tuple[str, int, bool], Primitive] = {}
         self.stored = 0
+        self.ready: dict[tuple[str, int], _Baked] = {}
+        self._written: set[tuple[str, int, bool]] = set()
         self.states = {id(surface): _state(surface) for surface in compiled.surfaces}
 
     def shared_part(
@@ -439,12 +464,21 @@ class _Writer:
     ) -> Primitive:
         """A part of a shape that is drawn as it is, in ``material``; its arrays are made once."""
         textured = material in self.patterned
-        found = self._parts.get((key, number, textured))
-        if found is None:
-            found = _primitive_of(mesh, faces, material, None, textured=textured)
-            self._parts[key, number, textured] = found
+        found = self.geometry(key, number, mesh, faces, textured)
+        if (key, number, textured) not in self._written:
+            self._written.add((key, number, textured))
             self.stored += len(found.indices)
         return replace(found, material=material)
+
+    def geometry(
+        self, key: str, number: int, mesh: ViewMesh, faces: NDArray[np.int64], textured: bool
+    ) -> Primitive:
+        """The arrays of a part of a shape, made once, whether or not it is then written."""
+        found = self._parts.get((key, number, textured))
+        if found is None:
+            found = _primitive_of(mesh, faces, 0, None, textured=textured)
+            self._parts[key, number, textured] = found
+        return found
 
     def material(
         self,
@@ -460,12 +494,7 @@ class _Writer:
             texture = None
             mode, cutoff = "OPAQUE", None
             if mask is not None:
-                rows, columns = mask.alpha.shape
-                base = _checker(columns, rows, 4) if rgb is None else None
-                image = np.empty((*mask.alpha.shape, 4), dtype=np.uint8)
-                image[..., :3] = 255 if base is None else _srgb8(base)
-                image[..., 3] = mask.alpha
-                texture = self.glb.texture(_png(image), repeat=True)
+                texture = self.glb.texture(_cut_out_png(mask, rgb), repeat=True)
                 mode, cutoff = "MASK", mask.cutoff
             elif rgb is None:
                 if self._pattern is None:
@@ -509,19 +538,16 @@ class _Writer:
                   np.zeros(3))  # fmt: skip
         return _mixed((float(rgb[0]), float(rgb[1]), float(rgb[2])), colours)
 
-    def textured_material(
-        self, placed: _Placed, surface: CompiledSurface, material: str,
+    def bake_ahead(
+        self, placed: _Placed, number: int, surface: CompiledSurface, material: str,
         positions: FloatArray,
-    ) -> tuple[int | None, tuple[float, float, float, float], _Colour]:  # fmt: skip
-        """The texture of a layered surface on one object, or ``None`` and its mean colour."""
-        west, south = positions[:, 0].min(), positions[:, 1].min()
-        east, north = positions[:, 0].max(), positions[:, 1].max()
-        rect = (float(west), float(south), float(max(east, west + _FINEST_TEXEL_M)),
-                float(max(north, south + _FINEST_TEXEL_M)))  # fmt: skip
+    ) -> None:  # fmt: skip
+        """Make the texture of part ``number`` of an object, so that its size is known before
+        it is decided what is drawn. At most :data:`MAX_TEXTURED_OBJECTS` are made."""
+        if len(self.ready) >= MAX_TEXTURED_OBJECTS:
+            return
+        rect = _surface_rect(positions)
         colours = self.surface_colours(surface, placed.obj.instance_id)
-        if self.textured >= MAX_TEXTURED_OBJECTS:
-            return None, rect, _mean_colour(surface, colours, rect, self.states[id(surface)])
-        self.textured += 1
         layered = self.scene.materials[material]
         assert isinstance(layered, LayeredMaterial)  # noqa: S101 - checked by is_layered
         columns, rows, samples = self.budget.size(
@@ -532,19 +558,43 @@ class _Writer:
             0.25,
         )
         pixels = _bake(surface, colours, rect, columns, rows, samples, self.states[id(surface)])
-        texture = self.glb.texture(_png(_srgb8(pixels)))
+        unknown = next((c.reason for c in colours if c.rgb is None), None)
+        self.ready[placed.name, number] = _Baked(
+            _png(_srgb8(pixels)), columns, rows, rect, _Colour(None, unknown)
+        )
+
+    def textured_material(
+        self, placed: _Placed, number: int, surface: CompiledSurface, positions: FloatArray
+    ) -> tuple[int | None, tuple[float, float, float, float], _Colour]:
+        """The texture of a layered surface on one object, or ``None`` and its mean colour."""
+        found = self.ready.get((placed.name, number))
+        if found is None:
+            rect = _surface_rect(positions)
+            colours = self.surface_colours(surface, placed.obj.instance_id)
+            return None, rect, _mean_colour(surface, colours, rect, self.states[id(surface)])
+        self.textured += 1
+        texture = self.glb.texture(found.png)
+        rect = found.rect
         self.textures.append(
             ViewTexture(
                 target=placed.name,
-                width=columns,
-                height=rows,
-                texel_cm=100 * max((rect[2] - rect[0]) / columns, (rect[3] - rect[1]) / rows),
+                width=found.columns,
+                height=found.rows,
+                texel_cm=100
+                * max((rect[2] - rect[0]) / found.columns, (rect[3] - rect[1]) / found.rows),
             )
         )
         index = self.glb.material(f"surface:{placed.name}", texture=texture, double_sided=True)
         self.patterned.add(index)
-        unknown = next((c.reason for c in colours if c.rgb is None), None)
-        return index, rect, _Colour(None, unknown)
+        return index, rect, found.colour
+
+
+def _surface_rect(positions: FloatArray) -> tuple[float, float, float, float]:
+    """The rectangle a texture over these points covers."""
+    west, south = positions[:, 0].min(), positions[:, 1].min()
+    east, north = positions[:, 0].max(), positions[:, 1].max()
+    return (float(west), float(south), float(max(east, west + _FINEST_TEXEL_M)),
+            float(max(north, south + _FINEST_TEXEL_M)))  # fmt: skip
 
 
 def _world(mesh: ViewMesh, placed: _Placed) -> FloatArray:
@@ -814,13 +864,15 @@ def view_of(
     # The ground first: it gets the largest share of the texture budget.
     ground_info = _ground(writer, scene, items, camera, texture_px)
 
+    _bake_objects(writer, scene, index_of, items, kinds)
+    kinds |= _fit_bytes(writer, scene, index_of, items, kinds, shared["box"])[0]
+
     infos: list[ViewObject] = []
     problem_of: dict[str, list[str]] = {}
     for p in report.problems:
         for n in p.objects:
             problem_of.setdefault(n, []).append(p.message)
     for object_id, obj in scene.objects.items():
-        _, base_size = _shape(obj)
         i = index_of.get(object_id)
         kind_entry = kinds.get(object_id)
         t = obj.transform
@@ -860,14 +912,7 @@ def view_of(
             )
             continue
         key, kind = kind_entry
-        rotation = items.rotation[i]
-        if kind.placeholder or kind.simplified:
-            translation = items.center[i] - origin
-            scale = 2 * items.half[i]
-        else:
-            translation = np.array(t.translation_m) - origin
-            scale = np.array(t.scale) * np.array(base_size)
-        placed = _Placed(object_id, i, obj, translation, rotation, scale)
+        placed = _placed(object_id, i, obj, kind, items, origin)
         colour, textured, triangle_count = _place(writer, key, kind, placed)
         writer.triangles += triangle_count
         infos.append(
@@ -1017,17 +1062,9 @@ def _dominant_slot(mesh: ViewMesh) -> str | None:
     return mesh.slots[int(np.bincount(mesh.face_slot).argmax())]
 
 
-def _simplify(
-    scene: SceneSpec,
-    items: Instances,
-    kinds: Mapping[str, tuple[str, _Kind]],
-    box: SimpleMesh,
-) -> dict[str, tuple[str, _Kind]]:
-    """The objects to draw as boxes so that the view stays within :data:`MAX_TRIANGLES`,
-    :data:`MAX_STORED_TRIANGLES` and :data:`MAX_GLB_BYTES`: none if everything fits, else the
-    smallest, and among equals those farthest from the middle."""
+def _by_size(items: Instances, names: list[str]) -> list[str]:
+    """Largest first, and among equals those nearest the middle: the order of keeping."""
     index_of = {n: i for i, n in enumerate(items.names)}
-    layered = {n for n, m in scene.materials.items() if isinstance(m, LayeredMaterial)}
     middle = (items.low.min(axis=0) + items.high.max(axis=0)) / 2 if len(items) else np.zeros(3)
 
     def rank(name: str) -> tuple[float, float]:
@@ -1037,13 +1074,159 @@ def _simplify(
         a, b = np.sort(items.half[i])[1:]
         return -round(float(a * b), 2), float(np.linalg.norm(items.center[i] - middle))
 
-    costly = sorted((n for n, (_, k) in kinds.items() if len(k.mesh.faces) > 12), key=rank)
+    return sorted(names, key=rank)
+
+
+def _bake_objects(
+    writer: _Writer,
+    scene: SceneSpec,
+    index_of: Mapping[str, int],
+    items: Instances,
+    kinds: Mapping[str, tuple[str, _Kind]],
+) -> None:
+    """The textures of the layered surfaces of objects, in the scene's order."""
+    for name, obj in scene.objects.items():
+        i = index_of.get(name)
+        if i is None or name not in kinds:
+            continue
+        key, kind = kinds[name]
+        if kind.placeholder or kind.simplified:
+            continue
+        for number, (slot, mask, _) in enumerate(_parts_drawn(key, kind)):
+            material = (obj.slots or {}).get(slot) if slot is not None else None
+            material = material or obj.material
+            if material is None or mask >= 0 or not writer.is_layered(material):
+                continue
+            placed = _placed(name, i, obj, kind, items, writer.origin)
+            positions = _world(kind.mesh, placed) + writer.origin
+            surface = writer.compiled.surface(obj.instance_id, slot)
+            writer.bake_ahead(placed, number, surface, material, positions)
+
+
+def _fit_bytes(
+    writer: _Writer,
+    scene: SceneSpec,
+    index_of: Mapping[str, int],
+    items: Instances,
+    kinds: Mapping[str, tuple[str, _Kind]],
+    box: SimpleMesh,
+) -> tuple[dict[str, tuple[str, _Kind]], int]:
+    """The objects to draw as boxes so that the GLB stays within :data:`MAX_GLB_BYTES`, and the
+    estimated size of the GLB with them.
+
+    What is written so far (the ground), the arrays of every part and every image are counted
+    as they will be written; only the JSON about them is estimated, generously. A coarse view
+    allows for the textures of the full one (16 times the texels), so both choose alike.
+    """
+    scale = 16 if writer.budget.coarse else 1
+    total = len(writer.glb.to_bytes({}))
+    total += (scale - 1) * sum(3 * t.width * t.height for t in writer.textures)
+    held: set[tuple[object, ...]] = set()
+
+    def object_bytes(name: str, kind: _Kind) -> int:
+        extras = json.dumps(_extras(name, scene.objects[name], kind), separators=(",", ":"))
+        return len(extras) + 45  # and its place among instances
+
+    def cost(name: str, key: str, kind: _Kind) -> tuple[int, dict[tuple[object, ...], int]]:
+        """The bytes an object adds to what is held, and what it would add to that, each with
+        its own bytes."""
+        obj = scene.objects[name]
+        added: dict[tuple[object, ...], int] = {}
+        size = object_bytes(name, kind)
+        looks: list[object] = []
+        own = False
+
+        def once(item: tuple[object, ...], bytes_: int) -> None:
+            nonlocal size
+            if item not in held and item not in added:
+                added[item] = bytes_
+                size += bytes_
+
+        def arrays(p: Primitive, uvs: bool) -> int:
+            per_vertex = 12 + (12 if p.normals is not None else 0) + (8 if uvs else 0)
+            return per_vertex * len(p.positions) + 4 * p.indices.size + _PART_JSON
+
+        for number, (slot, mask, faces) in enumerate(_parts_drawn(key, kind)):
+            material = (obj.slots or {}).get(slot) if slot is not None else None
+            material = material or obj.material
+            cut = None if mask < 0 else kind.mesh.masks[mask]
+            baked = writer.ready.get((name, number))
+            if baked is not None:
+                own = True
+                image = len(baked.png) * scale
+                texels = 3 * (4 if scale > 1 else 1) ** 2 * baked.columns * baked.rows
+                found = writer.geometry(key, number, kind.mesh, faces, False)
+                once((name, number), arrays(found, True) + min(image, texels + 1024))
+                size += _MATERIAL_JSON
+                continue
+            surface = writer.compiled.surface(obj.instance_id, slot)
+            colours = [] if material is None else writer.surface_colours(surface, obj.instance_id)
+            missing = not colours or any(c.rgb is None for c in colours)
+            textured = cut is not None or missing
+            found = writer.geometry(key, number, kind.mesh, faces, textured)
+            once((key, number, textured), arrays(found, found.uvs is not None))
+            look = (tuple(c.rgb for c in colours), id(cut) if cut else None, kind.thin)
+            once(("material", *look, kind.placeholder), _MATERIAL_JSON)
+            if cut is not None:
+                once(
+                    ("image", id(cut), look[0]),
+                    len(_cut_out_png(cut, None if missing else (1, 1, 1))),
+                )
+            looks.append(look)
+        if own:
+            size += _NODE_JSON + _MESH_JSON
+        elif ("group", key, *looks) in held:
+            once(("instanced", key, *looks), _INSTANCED_JSON)
+        else:
+            once(("group", key, *looks), _NODE_JSON + _MESH_JSON)
+        return size, added
+
+    drawn = [n for n in scene.objects if n in kinds and n in index_of]
+    costly = _by_size(items, [n for n in drawn if len(kinds[n][1].mesh.faces) > 12])
+
+    def as_box(name: str) -> _Kind:
+        key, kind = kinds[name]
+        slot = _dominant_slot(kind.mesh) if key.startswith("mesh:") else None
+        return _Kind(box, simplified=True, slot=slot)
+
+    # What any of them would need as a box, so that there is room for it whenever one is
+    # chosen: the box, its materials and groups once, and for each object its own entry.
+    for name in costly:
+        _, added = cost(name, "simplified", as_box(name))
+        total += sum(added.values())
+        held |= added.keys()
+    reserve = {n: object_bytes(n, kinds[n][1]) for n in costly}
+    total += sum(reserve.values())
+    boxed: dict[str, tuple[str, _Kind]] = {}
+    for name in [n for n in drawn if n not in reserve] + costly:
+        key, kind = kinds[name]
+        size, added = cost(name, key, kind)
+        room = reserve.get(name, 0)
+        if name in reserve and total - room + size > MAX_GLB_BYTES:
+            kind = as_box(name)
+            boxed[name] = ("simplified", kind)
+            size, added = cost(name, "simplified", kind)
+        total += size - room
+        held |= added.keys()
+    return boxed, total
+
+
+def _simplify(
+    scene: SceneSpec,
+    items: Instances,
+    kinds: Mapping[str, tuple[str, _Kind]],
+    box: SimpleMesh,
+) -> dict[str, tuple[str, _Kind]]:
+    """The objects to draw as boxes so that the view stays within :data:`MAX_TRIANGLES` and
+    :data:`MAX_STORED_TRIANGLES`: none if everything fits, else the last by :func:`_by_size`.
+    :func:`_fit_bytes` then sees to :data:`MAX_GLB_BYTES`."""
+    layered = {n for n, m in scene.materials.items() if isinstance(m, LayeredMaterial)}
+    costly = _by_size(items, [n for n, (_, k) in kinds.items() if len(k.mesh.faces) > 12])
     drawn = sum(len(k.mesh.faces) for _, k in kinds.values()) - sum(
         len(kinds[n][1].mesh.faces) for n in costly
     )
     drawn += 12 * len(costly) + 10  # as if every one were a box
-    byte_limit = max(MAX_GLB_BYTES - _TEXTURE_BYTES, MAX_GLB_BYTES // 2)
-    stored = size = own = 0
+    stored = own = 0
     held: set[str] = set()
     boxed: dict[str, tuple[str, _Kind]] = {}
     for name in costly:
@@ -1055,20 +1238,46 @@ def _simplify(
             layered & {obj.material, *(obj.slots or {}).values()}
         )
         new = faces if textured or key not in held else 0
-        # indices, and positions, normals and texture coordinates per vertex
-        grows = (12 * faces + 32 * min(3 * faces, len(mesh.vertices))) if new else 0
-        if (
-            drawn + faces - 12 <= MAX_TRIANGLES
-            and stored + new <= MAX_STORED_TRIANGLES
-            and size + grows <= byte_limit
-        ):
-            drawn, stored, size = drawn + faces - 12, stored + new, size + grows
+        if drawn + faces - 12 <= MAX_TRIANGLES and stored + new <= MAX_STORED_TRIANGLES:
+            drawn, stored = drawn + faces - 12, stored + new
             own += textured
             held.add(key)
         else:
             slot = _dominant_slot(mesh) if key.startswith("mesh:") else None
             boxed[name] = ("simplified", _Kind(box, simplified=True, slot=slot))
     return boxed
+
+
+def _parts_drawn(key: str, kind: _Kind) -> list[tuple[str | None, int, NDArray[np.int64]]]:
+    if key.startswith("mesh:"):
+        return _parts(kind.mesh)
+    return [(kind.slot, -1, np.arange(len(kind.mesh.faces)))]
+
+
+def _extras(name: str, obj: SceneObject, kind: _Kind) -> dict[str, object]:
+    extras: dict[str, object] = {
+        "id": name,
+        "group": obj.group,
+        "instance_id": obj.instance_id,
+        "class": obj.semantic_class,
+        "material": _material_name(obj),
+    }
+    if kind.placeholder:
+        extras["placeholder"] = True
+    return extras
+
+
+def _placed(
+    name: str, i: int, obj: SceneObject, kind: _Kind, items: Instances, origin: FloatArray
+) -> _Placed:
+    """Where an object's mesh goes: its own transform, or the box of its extent."""
+    if kind.placeholder or kind.simplified:
+        translation = items.center[i] - origin
+        scale = 2 * items.half[i]
+    else:
+        translation = np.array(obj.transform.translation_m) - origin
+        scale = np.array(obj.transform.scale) * np.array(_shape(obj)[1])
+    return _Placed(name, i, obj, translation, items.rotation[i], scale)
 
 
 def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Colour, bool, int]:
@@ -1081,9 +1290,8 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
     baked: set[int] = set()
     planar: FloatArray | None = None
     looks: list[object] = []
-    whole = [(kind.slot, -1, np.arange(len(mesh.faces)))]
-    parts = _parts(mesh) if key.startswith("mesh:") else whole
-    for slot, mask, faces in parts:
+    parts = _parts_drawn(key, kind)
+    for number, (slot, mask, faces) in enumerate(parts):
         name = (obj.slots or {}).get(slot) if slot is not None else None
         name = name or obj.material
         surface = writer.compiled.surface(obj.instance_id, slot)
@@ -1093,7 +1301,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
             materials.append((faces, writer.material(colour, double_sided=True)))
         elif writer.is_layered(name) and cut is None and not (kind.placeholder or kind.simplified):
             positions = _world(mesh, placed) + writer.origin
-            index, rect, colour = writer.textured_material(placed, surface, name, positions)
+            index, rect, colour = writer.textured_material(placed, number, surface, positions)
             if index is not None:
                 textured = True
                 planar = _planar(positions, rect)
@@ -1117,15 +1325,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
         looks.append(materials[-1][1])
         colour_of_first = colour_of_first or colour
     assert colour_of_first is not None  # noqa: S101 - a mesh has faces
-    extras: dict[str, object] = {
-        "id": placed.name,
-        "group": obj.group,
-        "instance_id": obj.instance_id,
-        "class": obj.semantic_class,
-        "material": _material_name(obj),
-    }
-    if kind.placeholder:
-        extras["placeholder"] = True
+    extras = _extras(placed.name, obj, kind)
     placed.extras = extras
     if textured:  # its texture coordinates are its own place
         primitives = []

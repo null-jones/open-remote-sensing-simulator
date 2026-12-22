@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,11 +15,16 @@ from view_helpers import Glb, box, scene_of
 from orss.errors import OrssError, RenderError, ViewTooLargeError
 from orss.scene.layered import compile_scene
 from orss.scene.scatter import expand_scatter
+from orss.scene.spec.models import SceneSpec
 from orss.services.geometry.models import GeometryProblem, GeometryReport, ObjectCounts
+from orss.services.projects import Workspace
+from orss.services.recipes import asset_library, recipe_document, save_recipe
+from orss.services.scene3d import build_view
 from orss.services.scene3d import view as view_module
 from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
 from orss.services.scene3d.meshes import CutOut, SimpleMesh, file_mesh_loader, primitive
 from orss.services.scene3d.view import view_of
+from orss.services.specs.documents import check_text
 
 RED = {"reflectance": {"type": "tabulated", "wavelength_nm": [350, 590, 610, 1100],
                        "values": [0.05, 0.05, 0.7, 0.7]}}  # fmt: skip
@@ -463,22 +469,21 @@ def test_a_model_in_two_colours_is_held_once() -> None:
     assert view.info.stored_triangles < 250  # the model once (200) and the ground
 
 
-@pytest.mark.parametrize(("limit", "value"), [("MAX_TRIANGLES", 500), ("MAX_GLB_BYTES", 60_000)])
+@pytest.mark.parametrize(("limit", "value"), [("MAX_TRIANGLES", 500), ("MAX_GLB_BYTES", 0)])
 def test_beyond_a_limit_the_smallest_are_boxes_and_the_rest_are_whole(
     monkeypatch: pytest.MonkeyPatch, limit: str, value: int
 ) -> None:
     """WP-2.3d: a scene is never refused for what boxes can stand in for."""
     scene, how = models(1, 3, 2)
     if limit == "MAX_GLB_BYTES":  # a model per object, so that bytes add up
-        monkeypatch.setattr(view_module, "_TEXTURE_BYTES", 45_000)
         scene, how = models(1, 3)
         second = scene.objects["o2"]
         scene.objects["o2"] = second.model_copy(
             update={"geometry": second.geometry.model_copy(update={"path": "n.obj"})}
         )
         how["mesh_bounds"]["n.obj"] = how["mesh_bounds"]["m.obj"]
-        how["loader"] = lambda path: grid(30)
-        value = 120_000
+        how["loader"] = lambda path: grid(30 if path == "m.obj" else 29)  # distinct
+        value = len(drawn_of(scene, how).glb) - 10_000  # one of the two models too many
     monkeypatch.setattr(view_module, limit, value)
     view = drawn_of(scene, how)
     simplified = {o.id for o in view.info.objects if o.simplified}
@@ -705,3 +710,125 @@ def test_a_finding_about_the_whole_scene_counts_nothing_left_out() -> None:
         ("objects fill very little of the image", 0),
         ("made without lines", 0),
     ]
+
+
+def car_park() -> tuple[SceneSpec, dict]:
+    """The recipe's 40-bay car park of built-in shapes, with its worn surfaces."""
+    text = recipe_document("car_park", {"bays": 40, "seed": 0}).text
+    scene = check_text(text, kind="scene").spec
+    assert isinstance(scene, SceneSpec)
+    if scene.scatter:
+        scene = expand_scatter(scene, {})
+    return scene, {"mesh_bounds": {}}
+
+
+def scattered() -> tuple[SceneSpec, dict]:
+    """5,000 scattered objects: two models and two shapes in two materials each."""
+    choices = [
+        {"geometry": geometry, "material": material, "semantic_class": "plant"}
+        for material in ("red", "dull")
+        for geometry in (
+            {"type": "mesh", "path": "m.obj"},
+            {"type": "mesh", "path": "n.obj"},
+            {"type": "box", "size_m": [1, 1, 1]},
+            {"type": "sphere", "radius_m": 0.5},
+        )
+    ]
+    scene = scene_of(
+        {},
+        {"red": RED, "dull": {"reflectance": 0.2}},
+        scatter={
+            "s": {
+                "count": 5000,
+                "region": {"type": "rectangle", "size_m": [400, 400]},
+                "choices": choices,
+                "min_spacing_m": 2.0,
+            }
+        },
+        seed=3,
+    )
+    square = (np.array([-0.5, -0.5, 0.0]), np.array([0.5, 0.5, 0.0]))
+    bounds = {"m.obj": square, "n.obj": square}
+    how = {"mesh_bounds": bounds, "loader": lambda path: grid(40 if path == "m.obj" else 20)}
+    return expand_scatter(scene, bounds), how
+
+
+def estimated(monkeypatch: pytest.MonkeyPatch, scene: SceneSpec, how: dict) -> tuple:
+    """The view and the size of its GLB as estimated before it was written."""
+    found: list[int] = []
+    fit = view_module._fit_bytes
+
+    def watched(*arguments):
+        boxed, size = fit(*arguments)
+        found.append(size)
+        return boxed, size
+
+    monkeypatch.setattr(view_module, "_fit_bytes", watched)
+    view = drawn_of(scene, how)
+    monkeypatch.setattr(view_module, "_fit_bytes", fit)
+    return view, found[0]
+
+
+@pytest.mark.parametrize("make", [car_park, scattered])
+def test_the_size_estimate_is_close_to_the_written_size(
+    monkeypatch: pytest.MonkeyPatch, make
+) -> None:
+    """WP-2.3e: never too low, at most 20 % too high; so nothing is a box without need."""
+    scene, how = make()
+    view, estimate = estimated(monkeypatch, scene, how)
+    size = len(view.glb)
+    assert size <= estimate <= 1.2 * size, (size, estimate)
+    assert not any(o.simplified for o in view.info.objects)
+    # a limit just above the estimate, so within 20 % of the real size: nothing is a box
+    monkeypatch.setattr(view_module, "MAX_GLB_BYTES", estimate)
+    assert not any(o.simplified for o in drawn_of(scene, how).info.objects)
+
+
+def test_a_view_over_the_byte_limit_boxes_until_it_is_within(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scene, how = scattered()
+    for name in list(scene.objects)[:40]:  # models of their own, so that boxing saves bytes
+        obj = scene.objects[name]
+        if obj.geometry.type == "mesh":
+            path = f"{name}.obj"
+            geometry = obj.geometry.model_copy(update={"path": path})
+            scene.objects[name] = obj.model_copy(update={"geometry": geometry})
+            how["mesh_bounds"][path] = how["mesh_bounds"]["m.obj"]
+    sides: dict[str, int] = {}
+    how["loader"] = lambda path: grid(sides.setdefault(path, 40 + len(sides)))  # all distinct
+    size = len(drawn_of(scene, how).glb)
+    limit = size - 1_000_000
+    monkeypatch.setattr(view_module, "MAX_GLB_BYTES", limit)
+    view = drawn_of(scene, how)
+    assert any(o.simplified for o in view.info.objects)
+    # within the limit, and no more boxed than that takes
+    assert 0.8 * limit < len(view.glb) <= limit
+
+
+@pytest.mark.external
+def test_the_size_estimate_for_the_car_park_with_real_models(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    # not ORSS_ASSET_LIBRARY, which every test starts without
+    folder = os.environ.get("ORSS_TEST_ASSET_LIBRARY")
+    if not folder:
+        pytest.skip("set ORSS_TEST_ASSET_LIBRARY to the assets' folder")
+    library = asset_library([folder])
+    workspace = Workspace(tmp_path / "ws", create=True)
+    workspace.create("p", "p", "")
+    root = workspace.path("p")
+    save_recipe(root, "park", "car_park", {"bays": 40, "seed": 0}, library=library)
+    found: list[int] = []
+    fit = view_module._fit_bytes
+
+    def watched(*arguments):
+        boxed, size = fit(*arguments)
+        found.append(size)
+        return boxed, size
+
+    monkeypatch.setattr(view_module, "_fit_bytes", watched)
+    view = build_view(root, scene="park")
+    size = len(view.glb)
+    assert size <= found[0] <= 1.2 * size, (size, found[0])
+    assert not any(o.simplified for o in view.info.objects)
