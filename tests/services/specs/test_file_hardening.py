@@ -1,6 +1,7 @@
 """WP-1.2b: reading referenced files: size bound, case portability, descriptor leaks, FIFOs."""
 
 import contextlib
+import gc
 import os
 import signal
 import sys
@@ -161,6 +162,7 @@ def test_no_file_descriptor_leaks_over_1000_bundles(bundle: Path) -> None:
     if hasattr(os, "mkfifo"):
         targets.append("scenes/pipe.yaml")
     original = bundle.read_text(encoding="utf-8")
+    gc.collect()  # close what earlier tests in this process left to the collector
     before = open_descriptors()
     with watchdog(120):
         for i in range(1000):
@@ -168,7 +170,9 @@ def test_no_file_descriptor_leaks_over_1000_bundles(bundle: Path) -> None:
             bundle.write_text(original.replace("scenes/flat_site.yaml", target), encoding="utf-8")
             with contextlib.suppress(SpecValidationError, SpecLoadError):
                 load_run_bundle(bundle)
-    assert open_descriptors() == before
+    # Not equality: a descriptor left by an earlier test may close meanwhile. A leak on any one
+    # path would add at least 1000 // len(targets) descriptors.
+    assert open_descriptors() <= before
 
 
 # --------------------------------------------------------------------------- hanging reads

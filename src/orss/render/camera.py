@@ -19,9 +19,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.errors import RenderError
-from orss.instrument.spec.models import FramingCamera, GsdCamera, SensorSpec
 
-__all__ = ["Camera", "camera_from_sensor", "direction_vector"]
+__all__ = ["Camera", "direction_vector"]
 
 FloatArray = NDArray[np.float64]
 
@@ -108,38 +107,3 @@ class Camera:
         direction = forward * self.altitude_m + offset
         direction /= np.linalg.norm(direction, axis=-1, keepdims=True)
         return np.broadcast_to(position, offset.shape).copy(), direction
-
-
-def camera_from_sensor(
-    sensor: SensorSpec,
-    *,
-    view_zenith_deg: float | None = None,
-    view_azimuth_deg: float | None = None,
-    altitude_m: float | None = None,
-    scene_centre_offset_m: tuple[float, float] = (0.0, 0.0),
-    heading_deg: float = 0.0,
-) -> Camera:
-    """The camera of a sensor document, looking at the ground.
-
-    Pass the values of the run's :class:`~orss.services.specs.acquisition.EffectiveAcquisition`
-    (view angles, altitude, scene centre); what is not given comes from the sensor.
-    """
-    platform, camera = sensor.platform, sensor.camera
-    altitude = platform.altitude_m if altitude_m is None else altitude_m
-    if isinstance(camera, FramingCamera):
-        rows, cols = camera.rows, camera.columns
-        gsd = altitude * (camera.pixel_pitch_um * 1e-6) / (camera.focal_length_mm * 1e-3)
-    elif isinstance(camera, GsdCamera):
-        rows, cols, gsd = camera.rows(), camera.columns(), camera.gsd_m
-    else:  # pragma: no cover - a new camera type in the sensor spec
-        raise RenderError(f"camera type {camera.type!r} is not supported")
-    return Camera(
-        rows,
-        cols,
-        gsd,
-        altitude,
-        platform.view_zenith_deg if view_zenith_deg is None else view_zenith_deg,
-        platform.view_azimuth_deg if view_azimuth_deg is None else view_azimuth_deg,
-        heading_deg,
-        (scene_centre_offset_m[0], scene_centre_offset_m[1], 0.0),
-    )

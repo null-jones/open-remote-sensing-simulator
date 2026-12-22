@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -81,6 +81,11 @@ class TraceSettings:
     sky_sampling: bool = False  # next-event estimation of the sky, with MIS
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
+    noise_sub_nets: bool = False  # draw each group as its own net, for calibrating the estimate
+
+
+#: groups that each pixel's samples are split into for the noise estimate
+NOISE_GROUPS = 4
 
 
 @dataclass(frozen=True, eq=False)
@@ -96,11 +101,13 @@ class TraceResult:
     height_m: FloatArray
     truncated_fraction: float  # of camera paths cut off by max_depth
     vertices_per_path: float
+    #: (groups, channels, pixels, noise wavelengths), or None
+    noise: FloatArray | None = None
 
 
 @dataclass
 class _Paths:
-    pixel: NDArray[np.int64]
+    pixel: NDArray[np.int64]  # virtual: pixel * groups + group
     origin: Float32
     direction: Float32
     weight: Float32
@@ -147,6 +154,64 @@ def _append(
     rows = np.flatnonzero(used)
     symbols[rows, length[rows]] = symbol[rows]
     return symbols, length + used, key + np.where(used, keys[np.maximum(symbol, 0)], 0)
+
+
+class _Recorder:
+    """Takes the records of virtual pixels ``pixel * groups + group``.
+
+    The histories are per pixel whatever the groups, so the image does not depend on the noise
+    estimate; the estimate sums each group's records at a few wavelengths.
+    """
+
+    def __init__(
+        self,
+        histories: Histories,
+        groups: int,
+        noise_spectra: np.ndarray | None,
+        n_pixels: int,
+    ) -> None:
+        self.histories, self.groups = histories, groups
+        self.spectra = None
+        if noise_spectra is not None and groups > 1:
+            self.spectra = np.ascontiguousarray(noise_spectra, np.float64)
+            shape = (n_pixels * groups, histories.n_channels, self.spectra.shape[1])
+            self.sums = np.zeros(shape)
+
+    def add(
+        self,
+        pixel: np.ndarray,
+        key: np.ndarray,
+        symbols: np.ndarray,
+        length: np.ndarray,
+        channel: int,
+        weight: np.ndarray,
+    ) -> None:
+        """As :meth:`Histories.add`, with virtual pixels."""
+        self.histories.add(pixel // self.groups, key, symbols, length, channel, weight)
+        if self.spectra is None or not len(pixel):
+            return
+        product = np.ones((len(pixel), self.spectra.shape[1]))
+        for i in range(symbols.shape[1]):
+            rows = np.flatnonzero(length > i)
+            product[rows] *= self.spectra[symbols[rows, i]]
+        columns = weight[:, None] if weight.ndim == 1 else weight
+        n_virtual = len(self.sums)
+        for c in range(columns.shape[1]):
+            for w in range(product.shape[1]):
+                self.sums[:, channel + c, w] += np.bincount(
+                    pixel, weights=columns[:, c] * product[:, w], minlength=n_virtual
+                )
+
+    def group_estimates(self, samples_per_pixel: int) -> FloatArray | None:
+        """``(groups, channels, pixels, wavelengths)``, each a whole estimate from one group."""
+        if self.spectra is None:
+            return None
+        n_virtual, channels, n_wl = self.sums.shape
+        of_group = np.arange(samples_per_pixel) % self.groups
+        scale = samples_per_pixel / np.bincount(of_group, minlength=self.groups)
+        sums = self.sums.reshape(n_virtual // self.groups, self.groups, channels, n_wl)
+        out: FloatArray = np.moveaxis(sums * scale[None, :, None, None], (1, 2, 0), (0, 1, 2))
+        return out
 
 
 class _Tracer:
@@ -242,24 +307,36 @@ def trace_block(
     settings: TraceSettings,
     rng: np.random.Generator,
     block: tuple[int, int, int, int],
+    noise_spectra: np.ndarray | None = None,
 ) -> TraceResult:
     """Trace the pixels of ``block`` = (row, col, rows, cols).
 
     ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
+
+    ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
+    :data:`NOISE_GROUPS` samples per pixel the records of sample ``s`` are also summed by
+    ``s % NOISE_GROUPS``, without any change to what is traced. With
+    ``settings.noise_sub_nets`` each group is instead drawn as its own net, which makes the
+    groups independent estimates and the image noisier.
     """
     r0, c0, rows, cols = block
     n_pix = rows * cols
     tracer = _Tracer(scene, sun, sky, settings)
     spp = settings.samples_per_pixel
     histories = Histories(n_pix, 1 + len(sky), settings.buffer_limit)
-    truth = _TruthSums(scene, n_pix, spp)
+    groups = NOISE_GROUPS if noise_spectra is not None and spp >= NOISE_GROUPS else 1
+    truth = _TruthSums(scene, n_pix, spp, groups)
+    recorder = _Recorder(histories, groups, noise_spectra, n_pix)
+    nets = groups if settings.noise_sub_nets else 1
     vertices, truncated = 0, 0
-    pixel_net = ScrambledNet(rng, n_pix, spp)
-    direction_net = ScrambledNet(rng, n_pix, spp)
-    sky_net = ScrambledNet(rng, n_pix, spp)
+    pixel_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+    direction_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+    sky_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
     # only made when needed, so that other scenes use the same numbers as before
     pick_net = (
-        None if scene.layered is None or not scene.layered.picks else ScrambledNet(rng, n_pix, spp)
+        ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+        if scene.layered is not None and scene.layered.picks
+        else None
     )
 
     batches = range(0, spp, settings.samples_per_batch)
@@ -268,15 +345,20 @@ def trace_block(
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
+        virtual = pixel * groups + sample % groups
+        # which net, and which of its points
+        net_pixel = virtual if nets > 1 else pixel
+        point = sample // nets
         if settings.stratify_pixels:
-            jitter = pixel_net.points(pixel, sample)
+            jitter = pixel_net.points(net_pixel, point)
         else:
             jitter = child.random((len(pixel), 2), dtype=np.float32)
         paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel)
+        paths.pixel = virtual
         # the first scattering direction of each path still alive, in the same order
-        first_direction: Float32 | None = direction_net.points(pixel, sample)
-        first_sky: Float32 | None = sky_net.points(pixel, sample)
-        first_pick = None if pick_net is None else pick_net.points(pixel, sample)[:, 0]
+        first_direction: Float32 | None = direction_net.points(net_pixel, point)
+        first_sky: Float32 | None = sky_net.points(net_pixel, point)
+        first_pick = None if pick_net is None else pick_net.points(net_pixel, point)[:, 0]
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
@@ -286,14 +368,14 @@ def trace_block(
             if escaped.any():
                 gone = paths.take(np.flatnonzero(escaped))
                 if bounce == 0:
-                    truth.miss(gone.pixel)
+                    truth.miss(gone.pixel // groups)
                 elif sky:
                     weight = tracer.sky_values(gone.direction) * (gone.weight[:, None] / spp)
                     if tracer.sky_importance is not None:
                         # the share of this direction that next-event estimation did not take
                         other = tracer.sky_importance.density(gone.direction)
                         weight *= (gone.pdf / np.maximum(gone.pdf + other, 1e-30))[:, None]
-                    histories.add(gone.pixel, gone.key, gone.symbols, gone.length, 1, weight)
+                    recorder.add(gone.pixel, gone.key, gone.symbols, gone.length, 1, weight)
             if bounce == settings.max_depth:
                 truncated += len(index)
                 break
@@ -317,7 +399,7 @@ def trace_block(
                 tracer,
                 paths,
                 surface,
-                histories,
+                recorder,
                 truth,
                 bounce,
                 child,
@@ -328,7 +410,8 @@ def trace_block(
         histories.compact()
 
     histories.compact()
-    return truth.result(histories, truncated / (n_pix * spp), vertices / (n_pix * spp))
+    result = truth.result(histories, truncated / (n_pix * spp), vertices / (n_pix * spp))
+    return replace(result, noise=recorder.group_estimates(spp))
 
 
 def _camera_paths(
@@ -367,7 +450,7 @@ def _scatter(
     tracer: _Tracer,
     paths: _Paths,
     surface: _Surface,
-    histories: Histories,
+    histories: _Recorder,
     truth: _TruthSums,
     bounce: int,
     rng: np.random.Generator,
@@ -414,7 +497,7 @@ def _scatter(
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
-        truth.first_hit(paths.pixel, surface, reflected & lit, mix, parts)
+        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts)
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
@@ -517,7 +600,7 @@ def _visible(
 
 def _light_records(
     tracer: _Tracer,
-    histories: Histories,
+    histories: _Recorder,
     vertex: _Vertex,
     index: np.ndarray,
     wi: np.ndarray,
@@ -570,7 +653,7 @@ def _light_records(
 
 def _record(
     tracer: _Tracer,
-    histories: Histories,
+    histories: _Recorder,
     paths: _Paths,
     symbol: np.ndarray,
     channel: int,
@@ -742,8 +825,9 @@ def _sample_gloss(
 
 
 class _TruthSums:
-    def __init__(self, scene: TraceScene, n_pix: int, spp: int) -> None:
+    def __init__(self, scene: TraceScene, n_pix: int, spp: int, groups: int) -> None:
         self.scene, self.n_pix, self.spp = scene, n_pix, spp
+        self.groups = groups
         self.material = np.zeros(n_pix * scene.n_material_names)
         self.classes = np.zeros(n_pix * scene.n_classes)
         self.count = np.zeros(n_pix)

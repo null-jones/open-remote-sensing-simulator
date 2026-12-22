@@ -1,9 +1,10 @@
-"""Scrambled two-dimensional nets for the pixel position and the first scattering direction.
+"""Scrambled two-dimensional nets for the pixel position, the first scattering direction and sky.
 
-The first two dimensions of the Sobol sequence, XOR-scrambled per pixel (Kollig and Keller,
-Computer Graphics Forum 21, 557, 2002): every point is uniform, so estimates stay unbiased, and
-any power-of-two run of samples is stratified, which lowers the noise. Different renders draw
-different scrambles, so their scatter measures the error.
+The first two dimensions of the Sobol sequence, for each pixel and net with its own random
+permutation of the sample index and its own nested uniform (Owen) scramble of the values, by
+hashing (Laine and Karras 2011; Burley, JCGT 9(4), 2020). Every point is uniform, so estimates
+stay unbiased; a full net (a power of two of samples) is stratified, which lowers the noise;
+and the nets of a pixel pair their points as independent nets do.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
 
-__all__ = ["ScrambledNet", "SkyImportance"]
+__all__ = ["ScrambledNet", "SkyImportance", "owen_scramble"]
 
 
 @lru_cache(maxsize=8)
@@ -36,21 +37,43 @@ def _sobol(count: int) -> tuple[NDArray[np.uint32], NDArray[np.uint32]]:
     return first, second
 
 
+def _reverse_bits(x: NDArray[np.uint32]) -> NDArray[np.uint32]:
+    # swap neighbouring bits, then pairs, then nibbles, then the bytes
+    for shift, mask in ((1, 0x55555555), (2, 0x33333333), (4, 0x0F0F0F0F)):
+        by, keep = np.uint32(shift), np.uint32(mask)
+        x = np.bitwise_or((x >> by) & keep, (x & keep) << by)
+    return x.byteswap()
+
+
+def owen_scramble(x: NDArray[np.uint32], seed: NDArray[np.uint32]) -> NDArray[np.uint32]:
+    """Nested uniform scramble of 32-bit fractions (or indices) by the Laine-Karras hash.
+
+    With the constants of Burley, "Practical hash-based Owen scrambling", JCGT 9(4), 2020.
+    """
+    y = _reverse_bits(x) + seed
+    for constant in (0x6C50B47C, 0xB82F1E52, 0xC7AFE638, 0x8D22F6E6):
+        y ^= y * np.uint32(constant)
+    return _reverse_bits(y)
+
+
 class ScrambledNet:
     """One independently scrambled and shuffled net for each of ``n_pixels``."""
 
     def __init__(self, rng: np.random.Generator, n_pixels: int, samples: int) -> None:
         self.size = 1 << max(samples - 1, 0).bit_length()
         self.scramble = rng.integers(0, 2**32, size=(n_pixels, 2), dtype=np.uint32)
-        self.shuffle = rng.integers(0, self.size, size=n_pixels, dtype=np.uint32)
+        # an unrestricted random permutation for each pixel: nets whose indices are linked
+        # (an XOR, or even a nested scramble) pair their points less like independent ones
+        order = np.arange(self.size, dtype=np.uint16 if self.size <= 2**16 else np.uint32)
+        self.order = rng.permuted(np.tile(order, (n_pixels, 1)), axis=1)
 
     def points(self, pixel: np.ndarray, sample: np.ndarray) -> NDArray[np.float32]:
         """``(n, 2)`` points in [0, 1) for sample number ``sample`` of ``pixel``."""
         first, second = _sobol(self.size)
-        index = sample.astype(np.uint32) ^ self.shuffle[pixel]
+        index = self.order[pixel, sample]
         out = np.empty((len(pixel), 2), np.float32)
         for k, values in enumerate((first, second)):
-            bits = values[index] ^ self.scramble[pixel, k]
+            bits = owen_scramble(values[index], self.scramble[pixel, k])
             # 24 bits: exact in float32 and below 1
             out[:, k] = (bits >> np.uint32(8)).astype(np.float32) * np.float32(2.0**-24)
         return out
@@ -88,24 +111,40 @@ class SkyImportance:
                 total += binned / binned.mean()
         probability = (1 - floor) * total.ravel() / total.sum() + floor / total.size
         self.probability = probability / probability.sum()
-        self.cumulative = np.concatenate([[0.0], np.cumsum(self.probability)])
-        self.cumulative[-1] = 1.0
+        # the marginal of the rows and the distribution of azimuth within each row
+        table = self.probability.reshape(n_mu, n_azimuth)
+        self.row_probability = table.sum(axis=1)
+        self.row_cumulative = np.concatenate([[0.0], np.cumsum(self.row_probability)])
+        self.row_cumulative[-1] = 1.0
+        within = np.cumsum(table, axis=1) / self.row_probability[:, None]
+        within[:, -1] = 1.0
+        self.column_cumulative = within
         self.bin_solid_angle = 2 * math.pi / total.size
 
     def sample(self, u: np.ndarray) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
-        """Directions (east, north, up) and their density per steradian from ``(n, 2)`` numbers."""
-        u0 = u[:, 0].astype(np.float64)
-        flat = np.searchsorted(self.cumulative, u0, side="right") - 1
-        flat = np.clip(flat, 0, len(self.probability) - 1)
-        within = np.clip((u0 - self.cumulative[flat]) / self.probability[flat], 0.0, 1.0)
-        row, column = np.divmod(flat, self.n_azimuth)
-        mu = np.clip((row + within) / self.n_mu, 1e-6, 1.0)
-        azimuth_rad = (column + u[:, 1].astype(np.float64)) * (2 * math.pi / self.n_azimuth)
+        """Directions (east, north, up) and their density per steradian from ``(n, 2)`` numbers.
+
+        The first number picks the zenith (rows, by their marginal), the second the azimuth
+        (given the row), so that stratified numbers give stratified directions in both.
+        """
+        u0, u1 = u[:, 0].astype(np.float64), u[:, 1].astype(np.float64)
+        row = np.searchsorted(self.row_cumulative, u0, side="right") - 1
+        row = np.clip(row, 0, self.n_mu - 1)
+        mu_within = np.clip((u0 - self.row_cumulative[row]) / self.row_probability[row], 0.0, 1.0)
+        # row r of the table is searched as the numbers from r to r + 1
+        steps = (self.column_cumulative + np.arange(self.n_mu)[:, None]).ravel()
+        column = np.searchsorted(steps, row + u1, side="right") - row * self.n_azimuth
+        column = np.clip(column, 0, self.n_azimuth - 1)
+        low = np.where(column > 0, self.column_cumulative[row, column - 1], 0.0)
+        width = self.column_cumulative[row, column] - low
+        az_within = np.clip((u1 - low) / width, 0.0, 1.0)
+        mu = np.clip((row + mu_within) / self.n_mu, 1e-6, 1.0)
+        azimuth_rad = (column + az_within) * (2 * math.pi / self.n_azimuth)
         sine = np.sqrt(1.0 - mu * mu)
         direction = np.stack(
             [sine * np.sin(azimuth_rad), sine * np.cos(azimuth_rad), mu], axis=1
         ).astype(np.float32)
-        density = self.probability[flat] / self.bin_solid_angle
+        density = self.probability[row * self.n_azimuth + column] / self.bin_solid_angle
         return direction, density.astype(np.float32)
 
     def density(self, direction: np.ndarray) -> NDArray[np.float32]:

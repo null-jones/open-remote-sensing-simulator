@@ -44,6 +44,10 @@ orss = "orss.cli.main:main"
 Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
 
 [project.optional-dependencies]
+gas-table = [
+    "hitran-api>=1.3.0.0",
+    "sasktran2>=2026.11.0",
+]
 render = [
     "embreex>=4.4.0.post1",
     "mitsuba==3.9.1",
@@ -126,6 +130,9 @@ warn_unreachable = true
 module = [
   "pyarrow",
   "pyarrow.*",
+  "hapi",
+  "sasktran2",
+  "sasktran2.*",
   "PythonicDISORT",
   "PythonicDISORT.*",
   "embreex",
