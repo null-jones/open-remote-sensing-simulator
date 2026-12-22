@@ -26,6 +26,7 @@ from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
 from orss.scene.catalog import MaterialCatalog
+from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.models import TerrainGround
 from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_atmosphere
@@ -562,7 +563,9 @@ def plan_run(
         estimate,
         memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns),
         heaviest=_heaviest(compiled, bundle.scene),
-        terrain_bytes=0 if ground is None else ground.surface.triangle_count * 200,
+        terrain_bytes=0
+        if ground is None
+        else ground.surface.triangle_count * 200 + (SEATING_BYTES if compiled.instances else 0),
     )
     if atmosphere.gas_table_sha256 is not None:
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)

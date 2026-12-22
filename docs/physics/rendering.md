@@ -106,20 +106,27 @@ sky are the same at every height (one atmosphere, ADR-0003, decision 5).
   Copernicus GLO-30 tile of Skye (whole tiles, subdivided by 8): the surface goes past the four
   corner heights of its cell by more than 0.1 m on 0.4 % of it and by more than 1 m on 0.01 %
   and 0.02 %, by 6.4 m and 8.9 m at most (cliffs: beside a step between posts the cubic
-  overshoots by 2/27 of it per axis); part of this is real shape, a crest between posts. It
+  overshoots by 2/27 of it per axis inside, 12.5 % in the outermost cells, 15.4 % at an inside
+  corner of a cliff); part of this is real shape, a crest between posts. It
   differs from flat or bilinear cells by up to 10 and 12 m. It adds no measured detail.
 - **One atmosphere height.** Measured with the gas table on the Colorado site (1 km, ground
-  1854 to 2198 m, atmosphere at the mean 1977 m; sun zenith 55, nadir, camera about 2 km above
-  ground, midlatitude summer; 10 nm bands; error of the radiance, at the lowest / highest
-  ground):
+  1854 to 2198 m, atmosphere at the mean 1977 m; midlatitude summer, continental aerosol of
+  optical depth 0.08, sun zenith 55, nadir, 10 nm bands). Percent of the radiance per 100 m of
+  height, the larger of the lowest and highest ground, of reflectance 0.05 and 0.2, and of
+  cameras 800 m, 2 km and 800 km up:
 
-  | Reflectance | 550 nm | 760 nm | 865 nm | 940 nm | 1400 nm |
-  |---|---|---|---|---|---|
-  | 0.05 | -0.9 / +1.7 % | +0.1 / -0.2 % | -0.2 / +0.4 % | +0.6 / -1.0 % | +2.2 / -4.4 % |
-  | 0.2 | -0.2 / +0.3 % | +0.4 / -0.7 % | -0.0 / +0.1 % | +0.9 / -1.6 % | +4.8 / -8.4 % |
+  | nm | 400 | 450 | 550 | 650 | 760 | 865 | 940 | 1130 | 1340 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | % | 3.1 | 2.1 | 1.07 | 0.59 | 0.38 | 0.29 | 1.6 | 2.2 | 1.5 |
 
-  The radiance at 1400 nm is about a thousandth of that at 865 nm. A run names the bands this
-  puts above 1 %, scaling these with the height difference.
+  | nm | 1400 | 1600 | 1850 | 1880 | 1940 | 2010 | 2060 | 2200 | 2450 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | % | 9.0 | 0.1 | 16.5 | 12.5 | 5.5 | 3.2 | 0.99 | 0.24 | 1.8 |
+
+  A low camera is the worst case: at 1400 nm it is 9.0 % at 800 m, 5.4 % at 2 km and about 1 %
+  from orbit. Deep water bands carry very little radiance. A run names the bands this puts above
+  1 %, scaling with the height difference; between measured bands it takes the larger. Another
+  atmosphere, sun or view changes the figures, which are an indication and not a bound.
 
 Tests (`tests/render/test_terrain_render.py`), for a ground of albedo ρ under a sun of unit
 irradiance and a sky of unit radiance:

@@ -14,12 +14,14 @@ from numpy.typing import NDArray
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from orss.errors import RenderError
 from orss.geo import TerrainSurface
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec, TerrainGround
+from orss.scene.terrain import post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
     CYLINDER,
@@ -683,17 +685,28 @@ def check_geometry(
             lines=[("sun below the horizon", ())],
         )
     if camera is not None and camera.footprint() is None:
-        found.add(
-            "horizon_in_view",
-            "part of the image looks above the horizon"
-            f"{' or past the edge of the terrain' if terrain is not None else ''} (view zenith "
-            f"{_n(camera.view_zenith_deg)} degrees), so the footprint is unbounded",
-            [],
-            [],
-            "Reduce view_zenith_deg or narrow the field of view",
-            count=0,
-            lines=[("horizon in the image", ())],
-        )
+        past = _past_terrain(camera, terrain) if terrain is not None else None
+        if past is not None:
+            found.add(
+                "frame_past_terrain",
+                past_terrain_message(*past),
+                [],
+                [],
+                PAST_TERRAIN_REMEDY,
+                count=0,
+                lines=[(f"frame past the {past[1]} edge", ())],
+            )
+        else:
+            found.add(
+                "horizon_in_view",
+                "part of the image looks above the horizon (view zenith "
+                f"{_n(camera.view_zenith_deg)} degrees), so the footprint is unbounded",
+                [],
+                [],
+                "Reduce view_zenith_deg or narrow the field of view",
+                count=0,
+                lines=[("horizon in the image", ())],
+            )
 
     total = len(items)
     things = len(set(items.things))
@@ -768,6 +781,47 @@ def check_geometry(
     )
 
 
+def past_terrain_message(beyond_m: float, side: str) -> str:
+    """What to say of a frame that sees ``beyond_m`` metres past the ``side`` of the ground, in
+    the terms of the documents."""
+    return (
+        f"the frame reaches up to {beyond_m:.0f} m past the {side} side of the ground the "
+        "elevation file holds"
+    )
+
+
+PAST_TERRAIN_REMEDY = (
+    "Use a smaller view_zenith_deg or a narrower field of view, lower altitude_m, move "
+    "acquisition.scene_centre_offset_m inwards, or use an elevation file that reaches farther"
+)
+
+
+def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] | None:
+    """How far the frame sees past the terrain and on which side; ``None`` if it does not, or
+    looks at the horizon."""
+    # imported here: most checks need no tracer
+    from orss.render.camera import Camera as RenderCamera
+    from orss.render.renderer import frame_overhang
+    from orss.render.terrain import TerrainMesh
+
+    x, y = camera.target_m
+    render = RenderCamera(
+        camera.rows,
+        camera.columns,
+        camera.nadir_gsd_m,
+        camera.altitude_m,
+        camera.view_zenith_deg,
+        camera.view_azimuth_deg,
+        heading_deg=camera.image_top_azimuth_deg,
+        target_m=(x, y, float(terrain.height(x, y))),
+        projection="perspective",
+    )
+    try:
+        return frame_overhang(render, TerrainMesh(terrain, np.asarray(render.target_m)))
+    except RenderError:  # the horizon
+        return None
+
+
 def _terrain_checks(
     scene: SceneSpec,
     items: Instances,
@@ -837,9 +891,7 @@ def _camera_over(
             count=0,
         )
         return None
-    cols = terrain.vertices_m.shape[1]
-    mesh = abs(float(terrain.vertices_m[0, -1, 0] - terrain.vertices_m[0, 0, 0])) / (cols - 1)
-    cell = mesh * terrain.subdivision
+    cell = post_spacing_m(terrain)
     if terrain.subdivision > 1:
         notes.append(
             f"elevation posts are {_n(cell)} m apart and pixels {_n(camera.nadir_gsd_m)} m: "

@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, replace
 
 from orss.geo.terrain import MAX_TRIANGLES
+from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
@@ -235,6 +236,8 @@ def estimate_run(
     if isinstance(ground, TerrainGround):
         # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
         terrain_bytes = (ground.elevation.max_triangles or MAX_TRIANGLES) * _TERRAIN_BYTES
+        if bundle.expanded_scene.objects:
+            terrain_bytes += SEATING_BYTES  # finding the ground under them
         memory += terrain_bytes
     return RunEstimate(
         camera.rows,

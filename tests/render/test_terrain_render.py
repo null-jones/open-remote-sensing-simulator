@@ -728,3 +728,12 @@ def test_sky_light_is_stopped_by_terrain_with_two_sky_bases():
     sampled, unsampled = renders_of(True, 2947), renders_of(False, 2948)
     assert_matches(sampled[:, 0], R * math.cos(math.atan2(30, 50)), rel=5e-3)
     assert np.abs(z_of_means(sampled[:, 1], unsampled[:, 1])).max() < 5
+
+
+def test_parallel_rays_may_not_start_under_the_ground():
+    # seen from 80 degrees off nadir, the lower edge of a parallel camera's plane is below the
+    # ground although its middle is above it
+    terrain = terrain_of(level, 1500, 1500, dx=10, dy=10)
+    camera = Camera(64, 64, 4.0, altitude_m=100.0, view_zenith_deg=80.0, projection="orthographic")
+    with pytest.raises(RenderError, match="above the ground beneath it"):
+        bare(terrain, camera)

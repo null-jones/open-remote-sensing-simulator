@@ -168,11 +168,14 @@ def _check_camera(camera: Camera, terrain: TerrainSurface) -> None:
         )
 
 
-def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
-    """Refuse a frame whose rim sees past the edge of the terrain, saying how far past.
+def frame_overhang(camera: Camera, ground: TerrainMesh) -> tuple[float, str] | None:
+    """How far past the edge of the terrain the rim of the frame sees, metres, and past which
+    side (``'north'``...); ``None`` if it does not. A quick look: what slips between its rays is
+    found while tracing and reported in :attr:`Renderer.issues`.
 
-    A quick look: what slips between its rays is found while tracing and reported in
-    :attr:`Renderer.issues`."""
+    Raises:
+        RenderError: part of the frame looks at or above the horizon.
+    """
     u = np.linspace(0.0, camera.cols, _FRAME_POINTS)
     v = np.linspace(0.0, camera.rows, _FRAME_POINTS)
     ends = np.full(_FRAME_POINTS, 0.0)
@@ -188,17 +191,26 @@ def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
     # a ray that passes under the edge and then meets the ground from below has also seen past it
     missed = ~np.isfinite(distance) | ground.from_below(direction, face)
     if not missed.any():
-        return
+        return None
     o, d = origin[missed], direction[missed]
     if (d[:, 2] >= 0).any():
         raise RenderError("part of the frame looks at or above the horizon; tilt the camera less")
-    # how far out those rays still are between the highest ground and the lowest
-    beyond = max(
-        float(ground.overhang_m(o + ((level - o[:, 2]) / d[:, 2])[:, None] * d).max())
-        for level in (ground.top_m, ground.low_m)
+    # where those rays still are between the highest ground and the lowest
+    found = np.concatenate(
+        [o + ((level - o[:, 2]) / d[:, 2])[:, None] * d for level in (ground.top_m, ground.low_m)]
     )
+    beyond = float(ground.overhang_m(found).max())
+    return max(float(math.ceil(beyond)), 1.0), ground.side_of(found)
+
+
+def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
+    """Refuse a frame that sees past the edge of the terrain, saying how far past."""
+    past = frame_overhang(camera, ground)
+    if past is None:
+        return
+    beyond, side = past
     raise RenderError(
-        f"the frame reaches up to {max(math.ceil(beyond), 1)} m beyond the terrain; use "
+        f"the frame reaches up to {beyond:.0f} m beyond the terrain, on its {side} side; use "
         "terrain at least that much wider (build_terrain's extent_m), a smaller image "
         "or a steeper view"
     )
@@ -471,10 +483,7 @@ class Renderer:
         self.check: Callable[[], None] | None = None
         self.required_nm = required_nm
         self.shadows_covered = shadows_covered
-        self._notes: list[str] = list(scene.issues)
-        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
-        self._edge: dict[tuple[int, int], np.ndarray] = {}
-        self._missed: dict[tuple[int, int], int] = {}
+        self.start_counts(scene.issues)
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
@@ -509,6 +518,16 @@ class Renderer:
             terrain=ground,
             layered=scene.layered,
         )
+
+    def start_counts(self, notes: Sequence[str] = ()) -> None:
+        """Begin what traced tiles add up to afresh. Everything a tile writes on the renderer is
+        made here, so that a copy that calls this shares none of it."""
+        self._notes: list[str] = list(notes)
+        #: per tile: the share of paths cut, and its pixels
+        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
+        #: per tile: rays that left the terrain at its sides, and pixels that see past it
+        self._edge: dict[tuple[int, int], np.ndarray] = {}
+        self._missed: dict[tuple[int, int], int] = {}
 
     @property
     def issues(self) -> list[str]:

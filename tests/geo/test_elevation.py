@@ -262,13 +262,13 @@ def test_impossible_elevations_are_refused(tmp_path: Path, bad: float) -> None:
 def test_units_and_vertical_datum(tmp_path: Path) -> None:
     values = field("float32")
     bare = GeoTiff(values)
-    with pytest.raises(ElevationFileError, match="elevation_unit") as caught:
+    with pytest.raises(ElevationFileError, match=r"^unit is needed") as caught:
         read(tmp_path, bare, elevation_unit=None)
     for advice in (
-        'If they are in metres pass elevation_unit="m"',
+        "If they are in metres set unit: m",
         "feet are not supported, convert first",
-        'USGS 3DEP is metres (vertical_datum="NAVD88")',
-        'Copernicus GLO-30 is metres (vertical_datum="EGM2008")',
+        "USGS 3DEP is metres (vertical_datum: NAVD88)",
+        "Copernicus GLO-30 is metres (vertical_datum: EGM2008)",
     ):
         assert advice in str(caught.value)
     with pytest.raises(ElevationFileError) as caught:
@@ -346,7 +346,7 @@ def test_unsupported_and_absurd_files_are_refused(
 
 
 def test_bad_unit_argument(tmp_path: Path) -> None:
-    with pytest.raises(InvalidGeoValueError, match="elevation_unit"):
+    with pytest.raises(InvalidGeoValueError, match=r"^unit "):
         read(tmp_path, GeoTiff(field("int16")), elevation_unit="ft")
 
 

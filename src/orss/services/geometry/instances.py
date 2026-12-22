@@ -117,7 +117,8 @@ def seated(items: Instances, seats: Mapping[str, Placement]) -> Instances:
         center[k] = seat.pivot + seat.rotation @ (items.center[k] - (px, py, 0.0))
         rotation[k] = seat.rotation @ items.rotation[k]
         if seat.seat == "tilt":
-            extent[k] = np.abs(seat.rotation) @ items.extent[k]
+            # the oriented box's own reach, not that of the box round its upright one
+            extent[k] = np.abs(rotation[k]) @ items.half[k]
             radius[k] = np.nan
     return replace(items, center=center, rotation=rotation, extent=extent, round_radius=radius)
 

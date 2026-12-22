@@ -112,6 +112,14 @@ class TerrainMesh:
         out: FloatArray = (point_m[:, :2] @ self._outward.T - self._offset).max(axis=1)
         return out
 
+    def side_of(self, point_m: FloatArray) -> str:
+        """The compass side of the mesh that the farthest of the points ``(n, 3)`` is beyond."""
+        out = point_m[:, :2] @ self._outward.T - self._offset
+        east, north = self._outward[np.unravel_index(int(out.argmax()), out.shape)[1]]
+        if abs(east) > abs(north):
+            return "east" if east > 0 else "west"
+        return "north" if north > 0 else "south"
+
     def leaves_low(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
         """``(n,)``: does the ray, which hits nothing, cross the mesh's outline lower than the
         highest terrain?"""

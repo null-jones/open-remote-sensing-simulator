@@ -114,6 +114,24 @@ class TerrainSurface:
         xy = self.vertices_m[..., :2]
         return xy.min(axis=(0, 1)), xy.max(axis=(0, 1))
 
+    @cached_property
+    def column_span_m(self) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """Least, greatest and mean ``x`` of each column of posts, kept: a footprint is looked
+        up without a pass over the mesh."""
+        x = self.vertices_m[..., 0]
+        return x.min(axis=0), x.max(axis=0), x.mean(axis=0)
+
+    @cached_property
+    def row_span_m(self) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """As :attr:`column_span_m`, ``y`` of each row."""
+        y = self.vertices_m[..., 1]
+        return y.min(axis=1), y.max(axis=1), y.mean(axis=1)
+
+    @cached_property
+    def memo(self) -> dict[object, object]:
+        """What was worked out from this surface and may be asked for again (object seats)."""
+        return {}
+
     @property
     def triangle_count(self) -> int:
         """Triangles of the mesh."""
@@ -386,7 +404,11 @@ def build_terrain(
     try:
         reference = float(full.height(0.0, 0.0))
     except OutsideTerrainError as exc:
-        raise TerrainError("extent_m", "the terrain does not cover the scene origin") from exc
+        raise TerrainError(
+            "origin",
+            f"({frame.origin_latitude_deg:g}, {frame.origin_longitude_deg:g}) is not on the "
+            "terrain: move the scene's origin into the elevation file",
+        ) from exc
     vertices[..., 2] -= reference
     step, error, kept_rows, kept_cols = _choose_step(vertices, max_triangles, max_error_m)
     if step > 1:

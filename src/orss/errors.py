@@ -1605,6 +1605,12 @@ class OutsideTerrainError(GeoError):
     code = "outside_terrain"
 
 
+class FrameOutsideTerrainError(GeoError):
+    """The camera's frame sees past the ground the elevation file holds."""
+
+    code = "frame_past_terrain"
+
+
 class TerrainUnsupportedError(GeoError):
     """A terrain scene was given to something that only handles flat ground so far."""
 

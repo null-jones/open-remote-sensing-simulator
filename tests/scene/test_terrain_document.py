@@ -10,7 +10,13 @@ import pytest
 from pydantic import ValidationError
 from tests.geo.tiff_writer import GeoTiff
 
-from orss.errors import ElevationHashError, TerrainError, TerrainUnsupportedError
+from orss.errors import (
+    ElevationFileError,
+    ElevationHashError,
+    OutsideTerrainError,
+    TerrainError,
+    TerrainUnsupportedError,
+)
 from orss.render.scene import compile_scene
 from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.terrain import load_terrain, post_spacing_m, refuse_terrain
@@ -183,3 +189,28 @@ def test_wp29b6_smooth_where_pixels_are_fine_and_facets_when_chosen(tmp_path: Pa
     # within max_triangles: four times the posts' 2 x 4 x 4 triangles at least
     limit = SceneSpec.model_validate(document(sha, max_triangles=5 * plain.triangle_count))
     assert load_terrain(limit, tmp_path, pixel_m=0.1).subdivision == 2
+
+
+def test_s6_what_the_document_says_about_the_file_reaches_the_reader(tmp_path: Path) -> None:
+    values = np.full((101, 101), 100.0, np.float32)
+    values[50, 51:53] = -9999.0  # beside the origin
+    origin = (LON - 50 * STEP_DEG, LAT + 50 * STEP_DEG)
+    data = GeoTiff(values, scale=(STEP_DEG, STEP_DEG), origin=origin, raster_type=2).bytes()
+    (tmp_path / "dem.tif").write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+
+    def load(**elevation: Any) -> Any:
+        doc = SceneSpec.model_validate(document(sha, **elevation))
+        return load_terrain(doc, tmp_path)
+
+    with pytest.raises(ElevationFileError, match="-9999"):
+        load()
+    with pytest.raises(TerrainError, match="missing"):
+        load(nodata=-9999)
+    assert load(nodata=-9999, fill_holes_m=100.0).filled_posts == 2
+
+    near = load(nodata=-9999, fill_holes_m=100.0)
+    with pytest.raises(OutsideTerrainError):
+        near.height(350.0, 0.0)
+    far = load(nodata=-9999, fill_holes_m=100.0, extent_m=[-400, -400, 400, 400])
+    assert float(far.height(390.0, 0.0)) == pytest.approx(0.0, abs=0.1)

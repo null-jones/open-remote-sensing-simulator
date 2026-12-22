@@ -1,6 +1,7 @@
 """The smooth surface between elevation posts (WP-2.9b-6), against a cosine hill."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -76,11 +77,31 @@ def test_wp29b6_its_curvature_is_within_the_derived_error(axis: int) -> None:
     assert np.abs(measured - truth).max() <= bound + 1e-6
 
 
-def test_wp29b6_a_plane_stays_a_plane_to_its_edges() -> None:
-    posts = terrain_of(lambda x, y: 0.3 * x - 0.1 * y, 100, 100, dx=20, dy=20)
+def test_wp29b6_a_quadratic_is_exact_up_to_the_edges() -> None:
+    # The kernel with quadratic ghost posts reproduces a quadratic everywhere. A plane proves
+    # nothing: x and y are interpolated as z is, so z stays on it whatever the edge rule.
+    def bowl(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return np.asarray(2e-3 * x**2 + 1e-3 * y**2)
+
+    posts = terrain_of(bowl, 100, 100, dx=20, dy=20)
     smooth = refine_terrain(posts, 5)
     x, y, z = np.moveaxis(smooth.vertices_m, -1, 0)
-    assert z == pytest.approx(0.3 * x - 0.1 * y, abs=1e-3)
+    assert z == pytest.approx(bowl(x, y), abs=2e-3)
+    np.testing.assert_allclose(np.diff(x, axis=1), 4.0, atol=1e-3)
+    np.testing.assert_allclose(np.diff(y, axis=0), -4.0, atol=1e-3)
+
+
+def test_wp29b6_a_filled_post_stays_marked_between_posts() -> None:
+    posts = terrain_of(lambda x, y: 0 * x, 100, 100, dx=20, dy=20)
+    filled = posts.filled.copy()
+    filled[5, 5] = True
+    smooth = refine_terrain(replace(posts, filled=filled), 4)
+    at = smooth.vertices_m[20, 20]  # the filled post, and a quarter cell east of it
+    assert smooth.is_filled(at[0] + 2.0, at[1] - 1.0)
+    assert smooth.is_filled(at[0] - 2.0, at[1] + 1.0)
+    # triangles that do not touch the post itself, but lie between it and the next post
+    assert smooth.is_filled(at[0] + 12.0, at[1] - 12.0)
+    assert not smooth.is_filled(at[0] + 50.0, at[1])
 
 
 def test_wp29b6_what_cannot_be_refined() -> None:

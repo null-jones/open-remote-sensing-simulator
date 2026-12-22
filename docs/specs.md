@@ -221,7 +221,9 @@ ground:
 Optional: `nodata`, `fill_holes_m`, `max_triangles`, `extent_m` and `surface`. Where pixels are
 smaller than half the spacing of the posts, the ground between them is by default a `smooth`
 cubic surface through every post, which shades without facets and adds no real detail;
-`surface: facets` keeps flat triangles. `summary.json` says which was used. **Heights in the document
+`surface: facets` keeps flat triangles, which is for exact comparison with other work, not for
+scenes with objects: across the edge between two facets a tilted car stands clear or sinks by
+tens of centimetres. `summary.json` says which was used. **Heights in the document
 are above the ground** under each thing: a box resting on the ground has `z` = half its height,
 as on flat ground. Objects are placed by `seat`:
 
@@ -238,6 +240,10 @@ object on the level of an extruded polygon, for the other parts of one building:
 the lowest ground under all of them that reach the ground. The named object may not itself have
 `level_with`. Objects of one `group` are seated as one thing.
 
+Limits: the origin must be in the elevation file and within 85 degrees of the equator; nothing
+in the scene is farther than 50 km from it in x or y; the file is beside the scene document or
+below it and not reached through a symbolic link, so copy a tile there.
+
 A terrain scene can be validated, checked, drawn as a plan and run. The 3D view refuses it
 (`terrain_unsupported`). In a run:
 
@@ -248,12 +254,17 @@ A terrain scene can be validated, checked, drawn as a plan and run. The 3D view 
 - The `height` layer is above the ground under each point, and comes with `ground_elevation`.
 - The atmosphere has one height. Where the ground in view is so far from it that a band is off
   by more than 1 %, the summary names the bands.
+  The figures were measured for one case (midlatitude summer, sun 55 degrees from the zenith,
+  looking down; [rendering](physics/rendering.md)) and indicate the size rather than bound it.
+- A frame that sees past the elevation file is refused before anything is computed
+  (`frame_past_terrain`).
 - Elevation is read towards the sun as far as ground there can shade the image, at most 5 km.
-  Where the sun is too low for that, the summary says below which elevation shadows may be
-  missing.
+  Where the file or its posts end sooner, the summary always says how far it was read and how
+  high ground beyond would have to stand to shade the image; where 5 km were read and the sun is
+  lower than that reach covers, below which elevation shadows may be missing.
 - `summary.json` has `terrain` (datum, elevations, cell size, range of height and pixel size) and
   `georeference` (the frame, the camera and the corners in latitude and longitude). The image is
-  not orthorectified. `credit` is written to `attribution.md`.
+  not orthorectified. `credit` is written to `ATTRIBUTION.md`.
 
 `check` warns when `credit` is missing, and when objects stand
 on Copernicus GLO-30, which is a surface model that already contains buildings and trees.
@@ -1060,6 +1071,7 @@ with north at the top of the image as nearly as the line of sight allows.
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
 | `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |
 | `horizon_in_view`, `sun_below_horizon` | The footprint is unbounded; the image is dark |
+| `frame_past_terrain` | Terrain: the camera sees past the ground the elevation file holds |
 | `buried_by_slope` | Terrain: the ground under an object rises above its top |
 | `steep_terrain` | Terrain: ground round the objects is steeper than 30 degrees |
 | `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the elevation file does not cover the point looked at; the camera is not above the ground beneath it |

@@ -272,14 +272,14 @@ def read_elevation(
             raise ElevationLimitError("file", f"is {size} bytes; the limit is {limit}")
         digest = hashlib.file_digest(handle, "sha256").hexdigest()
         if expected_sha256 is not None and expected_sha256.lower() != digest:
-            raise ElevationHashError("expected_sha256", f"does not match the file's {digest}")
+            raise ElevationHashError("sha256", f"does not match the file's, {digest}")
         _tiff.check_directories(handle, size)
         image = _Image.read(handle, size, limits)
         unit_named, datum_named = image.vertical()
         if not unit_named and elevation_unit is None:
-            raise ElevationFileError("elevation_unit", _unit_advice(datum_named))
+            raise ElevationFileError("unit", _unit_advice(datum_named))
         if elevation_unit not in (None, "m"):
-            raise InvalidGeoValueError("elevation_unit", f'must be "m", got {elevation_unit!r}')
+            raise InvalidGeoValueError("unit", f'must be "m", got {elevation_unit!r}')
         if datum_named and vertical_datum is not None and vertical_datum != datum_named:
             raise ElevationFileError(
                 "vertical_datum", f"is {vertical_datum!r} but the file says {datum_named!r}"
@@ -582,7 +582,7 @@ class _Image:
             raise ElevationFileError("crop", f"is not covered by the file, {self.coverage()}")
         first, last = max(first, 0), min(last, size - 1)
         if last <= first:
-            raise ElevationFileError("crop", "does not overlap the file")
+            raise ElevationFileError("crop", f"does not overlap the file, {self.coverage()}")
         return first, last + 1
 
     def decode(
@@ -651,8 +651,8 @@ class _Image:
             raise ElevationFileError(
                 "nodata",
                 f"{undeclared} of {out.size} samples are exactly -9999, which is not declared "
-                "as missing: pass nodata=-9999 if it marks missing data, or "
-                "allow_minus_9999=True if it is a real height or depth",
+                "as missing: if it marks missing data, say so with nodata: -9999 (beside the "
+                "file's other settings)",
             )
         return out
 
@@ -697,12 +697,12 @@ def _state(handle: BinaryIO) -> tuple[int, int, int]:
 def _unit_advice(datum_named: str | None) -> str:
     """What to write for a file that names no unit. Common products are examples; which one a
     file is cannot be told from it, so nothing is assumed."""
-    datum = "" if datum_named else " (and say what they are measured from with vertical_datum)"
+    datum = "" if datum_named else " (and say what they are measured from, vertical_datum)"
     return (
         "is needed: the file does not name the unit of its elevations. If they are in metres "
-        f'pass elevation_unit="m"{datum}; feet are not supported, convert first. USGS 3DEP is '
-        'metres (vertical_datum="NAVD88"), Copernicus GLO-30 is metres '
-        '(vertical_datum="EGM2008")'
+        f"set unit: m{datum}; feet are not supported, convert first. USGS 3DEP is "
+        "metres (vertical_datum: NAVD88), Copernicus GLO-30 is metres "
+        "(vertical_datum: EGM2008)"
     )
 
 

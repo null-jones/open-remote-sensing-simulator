@@ -291,8 +291,7 @@ class _PathHistories:
         other.renderer.settings = replace(
             _settings(samples_per_pixel, seed, ()), tile_size=_VARIANT_TILE_PX
         )
-        other.renderer._truncated = {}
-        other.renderer._notes = []
+        other.renderer.start_counts()  # a preview's tiles count for nothing in the run's
         return other
 
     def windows(self) -> list[Window]:

@@ -426,7 +426,7 @@ def _simulate(
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
-            shadows_covered=plan.ground is not None and plan.ground.shadow_note is None,
+            shadows_covered=plan.ground is not None and plan.ground.shadows_covered,
             check_cancelled=check_cancelled,
         ),
     )
