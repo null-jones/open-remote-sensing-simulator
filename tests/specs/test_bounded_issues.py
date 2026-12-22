@@ -1,6 +1,7 @@
 """WP-1.2b: every issue is bounded where it is created; work stops once the list is full."""
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -110,11 +111,18 @@ def test_summarizing_a_huge_container_does_not_encode_all_of_it() -> None:
     """WP-1.2b: summarising a 2-million-item list stops encoding once enough text exists."""
     import time
 
+    def seconds(work: Callable[[], object]) -> float:
+        best = float("inf")
+        for _ in range(3):
+            start = time.process_time()
+            work()
+            best = min(best, time.process_time() - start)
+        return best
+
     huge = list(range(2_000_000))
-    start = time.perf_counter()
-    summarize_value(huge)
-    # Measured about 0.1 ms; a full json.dumps of this list takes about 0.15 s.
-    assert time.perf_counter() - start < 0.5
+    # Measured about 0.1 ms against 150 ms for encoding all of it, on any machine a factor of
+    # about 1000; compared with each other so that the speed of the machine does not matter.
+    assert seconds(lambda: summarize_value(huge)) < 0.1 * seconds(lambda: json.dumps(huge))
 
 
 # --------------------------------------------------------------------------- listings
