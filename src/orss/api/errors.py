@@ -74,6 +74,16 @@ _INVALID = (
     "osm_incomplete",
     "osm_file",
     "view_too_large",
+    # a terrain scene's elevation file, or a place that does not fit it
+    "elevation_file",
+    "elevation_limit",
+    "elevation_hash",
+    "terrain",
+    "outside_terrain",
+    "frame_past_terrain",
+    "terrain_unsupported",
+    "invalid_geo_value",
+    "outside_projection",
     "osm_scene_too_large",
     "osm_scene_empty",
     "osm_scene_invalid",
@@ -209,13 +219,6 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "solar_spectrum_file",
         "solar_spectrum_file_not_found",
         "geo_error",
-        "invalid_geo_value",
-        "outside_projection",
-        "elevation_file",
-        "elevation_limit",
-        "elevation_hash",
-        "terrain",
-        "outside_terrain",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

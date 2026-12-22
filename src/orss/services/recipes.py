@@ -109,6 +109,7 @@ def save_recipe(
     message: str = "",
     dry_run: bool = False,
     library: AssetLibrary | None = None,
+    sun: Mapping[str, object] | None = None,
 ) -> SaveResult:
     """Write a recipe's scene into a project as the scene document ``name``.
 
@@ -118,6 +119,9 @@ def save_recipe(
     document), and only then are the mesh files copied into ``documents/scenes``.
     """
     built = recipe_document(recipe, parameters, library)
+    if sun is not None:
+        document = {**built.document, "sun": dict(sun)}
+        built = RecipeText(dump_yaml(document), built.issues, document)
 
     def save(dry: bool) -> SaveResult:
         return save_document(

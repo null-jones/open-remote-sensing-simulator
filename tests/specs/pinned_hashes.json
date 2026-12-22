@@ -14,7 +14,7 @@
  },
  "car_park_demo.run.yaml": {
   "content": "bbef5d46bc06c34fdf94050cd627445aa92cb817f3a5e45a90299be7a7173fa5",
-  "input": "sha256:d6e14c7bd78cfd998355433ec42cafba1a762f671e1aa5ef2ba98d2b23a733bd"
+  "input": "sha256:547d8a916922e7cba5b87040d19d54807bb4231cfc3f4cd54556cd1a072d894e"
  },
  "field_spectrometer.run.yaml": {
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
@@ -405,7 +405,7 @@
   "layers": {}
  },
  "scenes/car_park_demo.yaml": {
-  "content": "bdb1dca7beaa44f1e6284d836cb995cc297e71dc4f572a19b8659a53fc75d08a",
+  "content": "3e0f1a67ed2aee9a9673f1741ddc0c34332f9473b5e23a9c504a0ce6836ea60c",
   "layers": {}
  },
  "scenes/car_park_worn.yaml": {
@@ -530,7 +530,7 @@
   "layers": {}
  },
  "scenes/vehicles.yaml": {
-  "content": "df1679cdb6300f329762ec16a680215245fe973f6be862ec1bd83138faf3214f",
+  "content": "82dd9d8da13d1e3c56e4eac9b9e48a9331370dd91868edba526982463aa84762",
   "layers": {}
  },
  "sensors/airborne_spectrometer.yaml": {
@@ -544,6 +544,6 @@
  },
  "vehicles_uav.run.yaml": {
   "content": "0a6dcc6eefaeb36b6f27742b2ab6b4052dbfcc7ae1ec907f738c1b51355bd4d3",
-  "input": "sha256:fdf7f6b9df7d4fcbda066cc881adc83b88267c85959e1f2d3fd928ca31c0e301"
+  "input": "sha256:af8ee3860f64ad2f9831861922aec4563708493005b6b47d3fcca0ac36761f41"
  }
 }

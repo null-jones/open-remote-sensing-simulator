@@ -99,7 +99,7 @@ def test_neither_file_names_its_unit_and_the_refusal_says_what_to_write(site: st
     path = SITES[site][0]
     if not path.exists():
         pytest.skip(f"{path.name} is not in {DEM_DIR}")
-    with pytest.raises(ElevationFileError, match=r'elevation_unit="m"'):
+    with pytest.raises(ElevationFileError, match="unit: m"):
         read_elevation(path)
 
 
