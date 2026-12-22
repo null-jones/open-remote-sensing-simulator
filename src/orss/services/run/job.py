@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -61,6 +62,16 @@ class RenderRunFileParameters(RenderRunParameters):
     )
 
 
+class KeyCaveat(BaseModel):
+    """One thing that limits the picture."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    code: str
+    severity: Literal["note", "caution"]
+    text: str
+
+
 class RenderRunResult(BaseModel):
     """What the job wrote into its output directory."""
 
@@ -77,6 +88,8 @@ class RenderRunResult(BaseModel):
     warnings: tuple[str, ...]
     warning_count: int
     key_warnings: tuple[str, ...] = ()
+    key_caveats: tuple[KeyCaveat, ...] = ()
+    """``key_warnings`` with a code and a severity each, for a viewer."""
 
 
 #: of the progress bar, where the material library has to be built first
@@ -175,6 +188,9 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         warnings=report.warnings[:_MAX_RESULT_WARNINGS],
         warning_count=len(report.warnings),
         key_warnings=report.notes,
+        key_caveats=tuple(
+            KeyCaveat(code=c.code, severity=c.severity, text=c.text) for c in report.caveats
+        ),
     )
 
 

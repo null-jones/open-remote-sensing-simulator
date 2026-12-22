@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from orss.io import Layer, LayerKind, Product, Provenance, write_zarr
+from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.services.picks import choose_pixels, pick_pixels
 from orss.services.projects import create_project
 
@@ -131,3 +131,86 @@ def test_the_purest_part_of_a_surface_is_preferred_and_picks_stand_apart() -> No
     assert purity[row, col] == 1.0
     assert labels[row, col] == 0
     assert np.hypot(row - r2, col - c2) >= 0.08 * np.hypot(100, 100)
+
+
+def test_a_pixel_without_data_is_never_picked() -> None:
+    spectra = np.full((30, 30, 4), 0.3)
+    spectra[:, 15:] = 0.6
+    spectra[:, :, 3] = np.nan  # an absorption band: nowhere has data, so it says nothing
+    spectra[10:20, 10:20] = np.nan
+    labels = np.zeros((30, 30), dtype=np.int64)
+    labels[10:20, 10:20] = 1  # a surface of nothing but holes is no surface
+    picked = choose_pixels(labels, spectra)
+    assert len(picked) == 3
+    assert all(np.isfinite(spectra[r, c, :3]).all() and value == 0 for r, c, value in picked)
+
+
+def test_nothing_is_picked_where_nothing_has_data() -> None:
+    assert choose_pixels(None, np.full((8, 8, 3), np.nan)) == []
+
+
+def test_picks_on_one_surface_stand_in_different_places() -> None:
+    labels = np.zeros((100, 100), dtype=np.int64)
+    picked = choose_pixels(labels, np.full((100, 100, 1), 0.2))
+    for i, (row, col, _) in enumerate(picked):
+        for other_row, other_col, _ in picked[i + 1 :]:
+            assert np.hypot(row - other_row, col - other_col) >= 0.19 * np.hypot(100, 100)
+
+
+def _radiance(cube: NDArray[np.float32]) -> Layer:
+    centres = np.linspace(500.0, 600.0, cube.shape[2])
+    table = BandTable(centres, np.full(cube.shape[2], 10.0))
+    return Layer("radiance", cube, LayerKind.RADIANCE, "W m-2 sr-1 nm-1", table)
+
+
+def _write(project: Path, layers: list[Layer]) -> None:
+    out = project / "outputs" / "job-1"
+    out.mkdir(parents=True, exist_ok=True)
+    write_zarr(Product(layers, _provenance({})), out, "product.zarr", overwrite=True, chunk_side=16)
+
+
+def test_a_large_image_is_searched_coarsely_and_answers_in_its_own_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create_project(tmp_path, "p")
+    monkeypatch.setattr("orss.services.picks._SEARCH_PIXELS", 900)  # every 4th of 120 x 120
+    monkeypatch.setattr("orss.services.picks._SEARCH_BANDS", 5)
+    labels = np.zeros((120, 120), np.int16)
+    labels[60:110, 70:110] = 1
+    cube = np.where(labels[:, :, None] == 1, 0.7, 0.2).astype(np.float32).repeat(20, axis=2)
+    cube[0:40, 0:40] = np.nan
+    _write(
+        tmp_path,
+        [
+            Layer("material_id", labels, LayerKind.MASK, "1", None, -1),
+            Layer("surface_reflectance", cube, LayerKind.TRUTH, "1", None, None),
+        ],
+    )
+    picks = pick_pixels(tmp_path, "job-1~product.zarr").picks
+    assert [p.value for p in picks[:2]] == [0, 1]
+    for p in picks:
+        assert labels[p.row, p.col] == p.value
+        assert np.isfinite(cube[p.row, p.col]).all()
+    assert 60 < picks[1].row < 110  # a row of the image, not of the sample
+    assert 70 < picks[1].col < 110
+
+
+def test_picks_are_remembered_until_the_product_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import orss.services.picks as module
+
+    create_project(tmp_path, "p")
+    cube = np.full((8, 8, 2), 0.5, np.float32)
+    _write(tmp_path, [_radiance(cube)])
+    searches = []
+    search = module._search
+    monkeypatch.setattr(module, "_search", lambda p: searches.append(1) or search(p))
+    first = pick_pixels(tmp_path, "job-1~product.zarr")
+    assert pick_pixels(tmp_path, "job-1~product.zarr") == first
+    assert len(searches) == 1
+    _write(
+        tmp_path, [_radiance(cube[:4])]
+    )
+    pick_pixels(tmp_path, "job-1~product.zarr")
+    assert len(searches) == 2

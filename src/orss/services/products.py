@@ -99,6 +99,7 @@ class ProductSummary(_Model):
     rows: int | None = None
     cols: int | None = None
     layers: tuple[str, ...] = ()
+    scene: str | None = Field(default=None, description="Title of the scene it pictures.")
     problem: str | None = Field(default=None, description="Why the product cannot be read.")
 
 
@@ -347,8 +348,15 @@ def list_products(
         )
         try:
             with open_product(root, product_id) as product:
+                made = product.provenance.extra.get("settings") if product.provenance else None
+                title = made.get("scene") if isinstance(made, Mapping) else None
                 summary = summary.model_copy(
-                    update={"rows": product.rows, "cols": product.cols, "layers": product.names}
+                    update={
+                        "rows": product.rows,
+                        "cols": product.cols,
+                        "layers": product.names,
+                        "scene": title if isinstance(title, str) else None,
+                    }
                 )
         except OrssError as exc:
             summary = summary.model_copy(update={"problem": escape_text(exc, 500)})

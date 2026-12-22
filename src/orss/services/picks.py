@@ -1,12 +1,18 @@
 """Which pixels of a product to look at first: a few on clearly different materials.
 
-The choice depends only on the product, so it is the same every time.
+The choice depends only on the product, so it is the same every time. Its cost is bounded: the
+search is over at most :data:`_SEARCH_PIXELS` pixels and :data:`_SEARCH_BANDS` bands, read one
+chunk at a time, and the answer is remembered for as long as the product does not change.
 """
 
 from __future__ import annotations
 
+import math
 import os
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Final
 
@@ -15,13 +21,19 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 from scipy import ndimage
 
-from orss.io import ZarrProduct
-from orss.services.products import open_product
+from orss.io import ZarrLayer, ZarrProduct
+from orss.services.products import open_product, product_revision
 
 __all__ = ["PickedPixel", "PixelPicks", "choose_pixels", "pick_pixels"]
 
 PICK_COUNT: Final = 3
-_SEARCH_SIDE: Final = 1024  # larger images are searched on every n-th pixel
+_SEARCH_PIXELS: Final = 66_000  # larger images are searched on every n-th pixel
+_SEARCH_BANDS: Final = 60  # spread over the range
+_READERS: Final = 4  # chunks decoded at once
+_REMEMBERED: Final = 64  # products whose picks are kept
+_HAS_DATA: Final = 0.9  # of the bands that have data anywhere
+_ELSEWHERE: Final = 0.2  # of the image's diagonal, between picks on the same surface
+_NEARLY: Final = 0.9  # as different as the most different, for a place to count
 _DEPTH_PX: Final = 8  # deeper inside a surface than this is no better
 _SHADOWED: Final = 0.2
 _PURE: Final = 0.95  # a share of one material that is as good as all of it
@@ -59,6 +71,7 @@ def _deepest(
     lit: NDArray[np.bool_],
     purity: NDArray[np.float64] | None,
     taken: list[tuple[int, int, int | None]],
+    apart: float = _APART,
 ) -> tuple[int, int]:
     """The best pixel of ``mask`` to look at.
 
@@ -67,7 +80,7 @@ def _deepest(
     first in reading order. A wish that no pixel meets is dropped.
     """
     rows, cols = np.indices(mask.shape)
-    gap = _APART * float(np.hypot(*mask.shape))
+    gap = apart * float(np.hypot(*mask.shape))
     away = np.ones(mask.shape, dtype=bool)
     for row, col, _ in taken:
         away &= np.hypot(rows - row, cols - col) >= gap
@@ -103,43 +116,65 @@ def choose_pixels(
     The largest surface comes first. Each next one has the greatest distance between its mean
     spectrum and those taken, times the fourth root of its area: a large surface that differs
     well counts for more than a small one that differs a little more. With fewer surfaces than
-    ``count``, the rest are the pixels whose spectrum is furthest from those taken.
+    ``count``, the rest are the pixels whose spectrum is furthest from those taken, elsewhere
+    in the image where that can be. A pixel without data (in more than a tenth of the bands that
+    have data anywhere) is never one of them.
     """
-    values = _unit(spectra)
+    raw = np.asarray(spectra, dtype=np.float64)
+    finite = np.isfinite(raw)
+    somewhere = finite.any(axis=(0, 1))
+    if not somewhere.any():
+        return []
+    valid = finite[:, :, somewhere].mean(axis=-1) >= _HAS_DATA
+    if labels is not None:
+        labels = np.where(valid, labels, -1)
+    values = _unit(raw)
     lit = np.ones(values.shape[:2], dtype=bool) if shadow is None else _unit(shadow) < _SHADOWED
     pure = None if purity is None else _unit(purity)
     found: list[tuple[int, int, int | None]] = []
     taken: list[NDArray[np.float64]] = []
     if labels is not None and (labels >= 0).any():
-        kinds, sizes = np.unique(labels[labels >= 0], return_counts=True)
+        on = labels >= 0
+        kinds, which, sizes = np.unique(labels[on], return_inverse=True, return_counts=True)
+        # the mean spectrum of every surface at once: a mask of objects may hold thousands
+        means = np.stack(
+            [np.bincount(which, values[:, :, b][on], len(kinds)) for b in range(values.shape[2])],
+            axis=1,
+        ) / sizes[:, None].astype(np.float64)
         big = sizes >= max(9, labels.size // 1000)
         if big.any():
-            kinds, sizes = kinds[big], sizes[big]
-        means = [values[labels == k].mean(axis=0) for k in kinds]
+            kinds, sizes, means = kinds[big], sizes[big], means[big]
         order = [int(np.argmax(sizes))]
+        nearest = np.full(len(kinds), np.inf)
         while len(order) < min(count, len(kinds)):
-            worth = [
-                -1.0
-                if i in order
-                else min(float(np.linalg.norm(m - means[j])) for j in order)
-                * float(sizes[i]) ** 0.25
-                for i, m in enumerate(means)
-            ]
+            nearest = np.minimum(nearest, np.linalg.norm(means - means[order[-1]], axis=1))
+            worth = nearest * sizes.astype(np.float64) ** 0.25
+            worth[order] = -1.0
             order.append(int(np.argmax(worth)))
         for i in order:
             row, col = _deepest(labels == kinds[i], lit, pure, found)
             found.append((row, col, int(kinds[i])))
             taken.append(values[row, col])
-    while len(found) < min(count, values.shape[0] * values.shape[1]):
-        apart_map: NDArray[np.float64] = np.zeros(values.shape[:2])
+    rows, cols = np.indices(valid.shape)
+    while len(found) < min(count, int(valid.sum())):
+        apart_map: NDArray[np.float64] = np.zeros(valid.shape)
         if taken:
             distances = np.stack([np.linalg.norm(values - t, axis=-1) for t in taken])
             apart_map = np.asarray(distances.min(axis=0), dtype=np.float64)
+        free = valid.copy()
         for row, col, _ in found:
-            apart_map[row, col] = -1.0
-        best = apart_map >= apart_map.max() - 1e-9
-        row, col = _deepest(best, lit, None, found)
-        found.append((row, col, None if labels is None else int(labels[row, col])))
+            free[row, col] = False
+        elsewhere = free.copy()
+        for row, col, _ in found:
+            elsewhere &= np.hypot(rows - row, cols - col) >= _ELSEWHERE * np.hypot(*valid.shape)
+        # Elsewhere is only preferred among pixels about as different.
+        most = float(apart_map[free].max())
+        if (apart_map[elsewhere] >= _NEARLY * most).any():
+            free = elsewhere
+        best = free & (apart_map >= _NEARLY * float(apart_map[free].max()) - 1e-9)
+        row, col = _deepest(best, lit, None, found, _ELSEWHERE)
+        kind = None if labels is None or labels[row, col] < 0 else int(labels[row, col])
+        found.append((row, col, kind))
         taken.append(values[row, col])
     return found
 
@@ -153,12 +188,35 @@ def _names(extra: Mapping[str, Any], layer: str) -> dict[str, str]:
     return {}
 
 
+def _sample(layer: ZarrLayer, step: int, bands: NDArray[np.intp] | None = None) -> NDArray[Any]:
+    """Every ``step``-th pixel of a layer, in ``bands`` only, holding a few chunks at a time."""
+    rows, cols = layer.shape[:2]
+    deep = layer.shape[2:] if bands is None else (len(bands),)
+    out = np.empty((len(range(0, rows, step)), len(range(0, cols, step)), *deep), layer.dtype)
+    high, wide = layer.chunks[:2]
+
+    def read(corner: tuple[int, int]) -> None:
+        top, left = corner
+        first_row, first_col = -top % step, -left % step
+        block = layer[top : top + high, left : left + wide]
+        part = block[first_row::step, first_col::step]
+        if bands is not None:
+            part = part[..., bands]
+        row, col = (top + first_row) // step, (left + first_col) // step
+        out[row : row + part.shape[0], col : col + part.shape[1]] = part
+
+    corners = [(top, left) for top in range(0, rows, high) for left in range(0, cols, wide)]
+    with ThreadPoolExecutor(_READERS) as readers:
+        list(readers.map(read, corners))
+    return out
+
+
 def _labels_of(product: ZarrProduct, step: int) -> tuple[str | None, NDArray[np.int64] | None]:
     for name in _LABEL_LAYERS:
         if name not in product:
             continue
         layer = product[name]
-        data = layer[::step, ::step]
+        data = _sample(layer, step)
         if len(layer.shape) == 3:  # abundance: the material with the largest share
             share = np.nan_to_num(data)
             found = np.where(share.max(axis=-1) > 0, share.argmax(axis=-1), -1)
@@ -168,37 +226,54 @@ def _labels_of(product: ZarrProduct, step: int) -> tuple[str | None, NDArray[np.
     return None, None
 
 
+def _search(product: ZarrProduct) -> PixelPicks:
+    spectral = next((n for n in _SPECTRA_LAYERS if n in product), None)
+    if spectral is None:
+        return PixelPicks(label_layer=None, names={}, picks=())
+    cube = product[spectral]
+    rows, cols = cube.shape[:2]
+    step = max(1, math.ceil(math.sqrt(rows * cols / _SEARCH_PIXELS)))
+    layer, labels = _labels_of(product, step)
+    shadow = _sample(product["shadow_fraction"], step) if "shadow_fraction" in product else None
+    purity = None
+    if "abundance" in product:
+        purity = np.nan_to_num(_sample(product["abundance"], step)).max(axis=-1)
+    bands = None
+    if len(cube.shape) == 3:
+        count = min(_SEARCH_BANDS, cube.shape[2])
+        bands = np.unique(np.linspace(0, cube.shape[2] - 1, count).round().astype(np.intp))
+    spectra = np.asarray(_sample(cube, step, bands), dtype=np.float64)
+    if spectra.ndim == 2:
+        spectra = spectra[:, :, None]
+    names = _names(product.provenance.extra, layer) if layer else {}
+    picks = tuple(
+        PickedPixel(
+            row=row * step,
+            col=col * step,
+            value=value,
+            name=None if value is None else names.get(str(value)),
+        )
+        for row, col, value in choose_pixels(labels, spectra, shadow, purity)
+    )
+    return PixelPicks(label_layer=layer, names=names, picks=picks)
+
+
+_lock = threading.Lock()  # one search at a time: its memory is the bound
+_found: OrderedDict[tuple[str, str, str], PixelPicks] = OrderedDict()
+
+
 def pick_pixels(project: str | os.PathLike[str], product_id: str) -> PixelPicks:
     """Up to three pixels on clearly different materials of a product, the same every time.
 
     Raises:
         ProductNotFoundError, UnsafePathError.
     """
-    with open_product(Path(project), product_id) as product:
-        spectral = next((n for n in _SPECTRA_LAYERS if n in product), None)
-        if spectral is None:
-            return PixelPicks(label_layer=None, names={}, picks=())
-        cube = product[spectral]
-        step = max(1, -(-max(cube.shape[:2]) // _SEARCH_SIDE))
-        layer, labels = _labels_of(product, step)
-        shadow = (
-            product["shadow_fraction"][::step, ::step] if "shadow_fraction" in product else None
-        )
-        purity = None
-        if "abundance" in product:
-            purity = np.nan_to_num(product["abundance"][::step, ::step]).max(axis=-1)
-        spectra = cube[::step, ::step]
-        if spectra.ndim == 2:
-            spectra = spectra[:, :, None]
-        extra = product.provenance.extra
-        names = _names(extra, layer) if layer else {}
-        picks = tuple(
-            PickedPixel(
-                row=row * step,
-                col=col * step,
-                value=value,
-                name=None if value is None else names.get(str(value)),
-            )
-            for row, col, value in choose_pixels(labels, spectra, shadow, purity)
-        )
-        return PixelPicks(label_layer=layer, names=names, picks=picks)
+    key = (os.fspath(project), product_id, product_revision(project, product_id))
+    with _lock:
+        if key not in _found:
+            with open_product(Path(project), product_id) as product:
+                _found[key] = _search(product)
+            while len(_found) > _REMEMBERED:
+                _found.popitem(last=False)
+        _found.move_to_end(key)
+        return _found[key]

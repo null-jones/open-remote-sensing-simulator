@@ -135,6 +135,9 @@ def test_a_submitted_job_runs_and_returns_its_files(
     assert result["rows"] == result["columns"] == 16
     assert result["warning_count"] >= len(result["warnings"])
     assert any("Illustrative" in note for note in result["key_warnings"])
+    assert [c["text"] for c in result["key_caveats"]] == result["key_warnings"]
+    typed_note = next(c for c in result["key_caveats"] if c["code"] == "typed_spectra")
+    assert typed_note["severity"] == "caution"
     with read_zarr(output / result["product"]) as product:
         assert product.provenance is not None
         made_with = product.provenance.extra["settings"]

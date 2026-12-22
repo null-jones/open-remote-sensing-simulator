@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.model import AtmosphereTables
 from orss.instrument import band_radiance
-from orss.services.colour import TRUE_COLOUR_NM, nearest_bands
+from orss.services.colour import TRUE_COLOUR_NM, colour_bands
 from orss.services.run.plan import RunPlan
 
 __all__ = [
@@ -36,7 +36,7 @@ MISSING = (255, 0, 255)
 def quicklook_bands(plan: RunPlan) -> list[int]:
     """The bands shown as red, green and blue."""
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
-    return nearest_bands(centres.tolist(), TRUE_COLOUR_NM)
+    return colour_bands(centres.tolist())
 
 
 def irradiance_factor(plan: RunPlan, tables: AtmosphereTables) -> NDArray[np.float64]:

@@ -70,9 +70,13 @@ def product(slug: str, product_id: str, context: ContextDep) -> ProductDetails:
 
 
 @router.get(_PRODUCT + "/picks", operation_id="getProductPicks")
-def picks(slug: str, product_id: str, context: ContextDep) -> PixelPicks:
+async def picks(slug: str, product_id: str, request: Request, context: ContextDep) -> PixelPicks:
     """A few pixels on clearly different materials, to look at first."""
-    return pick_pixels(context.project(slug), product_id)
+
+    def work() -> PixelPicks:
+        return pick_pixels(context.project(slug), product_id)
+
+    return await context.heavy.run(request, work)
 
 
 def _cache_headers(context: Context, slug: str, product_id: str, key: object) -> dict[str, str]:

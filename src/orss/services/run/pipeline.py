@@ -83,6 +83,7 @@ from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
     ILLUSTRATIVE,
+    Caveat,
     assumed_heights_note,
     brief_notes,
     key_notes,
@@ -152,6 +153,8 @@ class RunReport:
     brief: tuple[str, ...] = ()
     #: warnings that are not in ``summary.json`` (they arose after it was written)
     late_warnings: tuple[str, ...] = ()
+    #: the notes with the code and severity of each
+    caveats: tuple[Caveat, ...] = ()
 
     def lines(self, *, verbose: bool = False) -> list[str]:
         """The summary for a terminal: the short notes, where the full text is, and last the
@@ -525,7 +528,7 @@ def _write(
         warnings.append(view_angle_text(off_axis))
     record = environment.provenance
     clear = plan.bundle.atmosphere.model.type == "none"
-    notes = key_notes(
+    caveats = key_notes(
         materials,
         sun_override=plan.sun_override,
         no_gas_absorption=record.gas_absorption.startswith("none") and not clear,
@@ -535,18 +538,20 @@ def _write(
         preview=plan.preview,
     )
     if heights := assumed_heights_note(plan.bundle.scene):
-        notes = (*notes, heights)
+        caveats = (*caveats, Caveat("assumed_heights", heights))
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
-        notes = (*notes, opaque_vegetation_text(opaque))
+        text = opaque_vegetation_text(opaque)
+        caveats = (*caveats, Caveat("opaque_leaves", text, "caution"))
         warnings.append(opaque_vegetation_text(opaque))
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
-        notes = (*notes, view_angle_text(off_axis).capitalize() + ".")
+        angle = view_angle_text(off_axis).capitalize() + "."
+        caveats = (*caveats, Caveat("one_view_angle", angle))
     sampling_noise, noisy = _sampling_noise(plan, made)
     if noisy:
-        notes = (*notes, noisy)
+        caveats = (*caveats, Caveat("noise", noisy))
     bands = plan.bundle.sensor.band_table()
     if filled := fill_note(plan.gap_fills, bands, plan.camera.altitude_m):
-        notes = (*notes, filled)
+        caveats = (*caveats, Caveat("filled_spectra", filled))
     brief = brief_notes(
         filled=fill_brief(plan.gap_fills, bands),
         preview=plan.preview,
@@ -571,10 +576,11 @@ def _write(
     )
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
-        notes = (*notes, f"Sharpness: {sharper}.")
+        caveats = (*caveats, Caveat("blur", f"Sharpness: {sharper}."))
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
-    notes = (*notes, *layer_notes.values())
+    caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
+    notes = tuple(c.text for c in caveats)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
         "kind": MARKER,
@@ -621,6 +627,7 @@ def _write(
         clock.seconds,
         notes,
         brief,
+        caveats=caveats,
     )
 
 
