@@ -106,6 +106,19 @@ def test_the_process_gives_way_and_leaves_the_pack_in_the_cache(
     assert done == [10, "built"]
 
 
+def test_a_priority_that_cannot_go_lower_does_not_stop_the_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(_: int) -> None:
+        raise PermissionError("Operation not permitted")
+
+    built: list[int] = []
+    monkeypatch.setattr(library.os, "nice", refused)
+    monkeypatch.setattr(library, "cached_starter_pack", lambda: built.append(1))
+    library.main()
+    assert built == [1]
+
+
 def test_the_module_runs_by_itself() -> None:
     """As the server starts it; without a release it says so and ends."""
     found = subprocess.run(

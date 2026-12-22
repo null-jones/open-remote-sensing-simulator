@@ -109,7 +109,9 @@ def _warm() -> None:
 def main() -> None:
     """Build and cache the starter pack, giving way to everything else."""
     if hasattr(os, "nice"):
-        os.nice(_NICENESS)
+        # refused (macOS) where the priority cannot go that low: build all the same
+        with contextlib.suppress(OSError):
+            os.nice(_NICENESS)
     cached_starter_pack()
 
 
