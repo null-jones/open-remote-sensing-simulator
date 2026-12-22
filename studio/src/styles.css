@@ -922,6 +922,9 @@ a.stretch::after {
 .chart .grid {
   stroke: var(--line);
 }
+.chart .band {
+  stroke: var(--muted);
+}
 .chart .shown {
   stroke: var(--muted);
   stroke-dasharray: 1 3;

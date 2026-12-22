@@ -5,29 +5,25 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, when } from '../components/ui';
 import { jobOf, jobTitle, useJobs } from '../lib/jobs';
-import { Button, Caveats, Info, Segmented } from '../ui';
+import { Button, Caveats, Info, Segmented, icons } from '../ui';
 import { ImageCanvas, type Mark, type Tool } from '../viewer/ImageCanvas';
 import { format, unitLabel, zoomAt, type View } from '../viewer/math';
 import { shapeOf } from '../viewer/shapes';
 import { useDisplay, type Product } from '../viewer/useDisplay';
 import { useImages } from '../viewer/useImages';
-import { COLORS, useSelections, useValueAt } from '../viewer/useSelections';
+import { COLORS, useMaskAt, useSelections, useValueAt } from '../viewer/useSelections';
 import { classText, valueText } from '../viewer/values';
 import { caveatsOf } from './caveats';
-import { Display, type Overlay } from './Display';
+import { Display } from './Display';
+import { Labels, type Overlay } from './Labels';
 import './look.css';
 import { PinPanel } from './PinPanel';
 import { useStartPins, usePinFacts } from './pins';
+import { materialName } from './names';
 import { extraOf, settingsOf } from './record';
 import { Spectra } from './Spectra';
 
 type Summary = Schema<'ProductSummary'>;
-
-const LABEL_NAMES: Record<string, string> = {
-  class_mask: 'Classes',
-  instance_mask: 'Objects',
-  material_id: 'Materials',
-};
 
 export function Look(props: { slug: string; products: Summary[]; id: string }) {
   const details = useQuery({
@@ -93,6 +89,7 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
     product.layers,
     picks?.label_layer,
     picks?.names ?? {},
+    extraOf(product).labels?.abundance,
     picked.selections,
   );
   const [chosen, setChosen] = useState<number>();
@@ -108,6 +105,13 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
     picked.selections.findIndex((s) => s.slot === chosen),
   );
   const current = picked.selections[at];
+
+  const classes = useMaskAt(slug, id, images.mask, images.maskBand, picked.selections);
+  const chips = picked.selections.map((s, i) =>
+    images.mask && !s.area
+      ? `${images.mask.name}: ${classText(classes[i], images.legend.data)}`
+      : '',
+  );
 
   const [view, setView] = useState<View | null>(null);
   const [tool, setTool] = useState<Tool>('inspect');
@@ -138,14 +142,22 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
     );
 
   const typed = new Set(extraOf(product).settings?.typed_materials ?? []);
+  // The materials of each pin that were typed in: its curve is then an estimate.
+  const unmeasured = picked.selections.map((_, i) => {
+    const pin = facts[i];
+    const of = pin?.shares.length ? pin.shares.map((m) => m.material) : [pin?.material];
+    return curveLayer.name === 'surface_reflectance'
+      ? of.filter((m): m is string => !!m && typed.has(m))
+      : [];
+  });
   const approx = new Set(
-    picked.selections.flatMap((s, i) => {
-      const material = facts[i]?.material;
-      return curveLayer.name === 'surface_reflectance' && material && typed.has(material)
-        ? [s.slot]
-        : [];
-    }),
+    picked.selections.flatMap((s, i) => (unmeasured[i]!.length ? [s.slot] : [])),
   );
+  const named = picked.selections.map((s, i) => {
+    const material = facts[i]?.material;
+    if (s.area) return `Area ${s.slot + 1}`;
+    return material ? materialName(material) : `Pixel ${s.slot + 1}`;
+  });
   const marks: Mark[] = picked.selections.map((s) => ({
     ...s,
     id: String(s.slot),
@@ -171,7 +183,24 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
       label: `${name}${p.partial ? ' (partial)' : ''}${p.problem ? ' (unreadable)' : ''}`,
     };
   });
-  const labelLayers = state.labels.filter((l) => l.name in LABEL_NAMES);
+  const shownText =
+    state.shown.length === 3
+      ? `R ${bandText(state.shown[0]!)} · G ${bandText(state.shown[1]!)} · B ${bandText(state.shown[2]!)}`
+      : layer.bands === null
+        ? layer.name
+        : bandText(state.shown[0]!);
+  const stretchText =
+    sharp && sharp.stretch.length > 0
+      ? [
+          `${sharp.stretch.length === 1 ? 'black–white ' : 'ranges '}${sharp.stretch
+            .map(([a, b]) => `${format(a, 3)}–${format(b, 3)}`)
+            .join(', ')} ${unitLabel(layer.unit, layer.kind)}`,
+          state.picture ? 'as quicklook.png' : '',
+          sharp.widened ? 'widened past the noise' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
   const preset = state.presets.find(
     (p) => state.mode === 'rgb' && p.bands.join() === state.rgb.join(),
   );
@@ -253,35 +282,27 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
           <Button kind="quiet" aria-label="Zoom in" onClick={() => zoom(1.25)}>
             +
           </Button>
+          {/* What the picture shows, told to those who cannot see it without opening the mark. */}
+          <span className="ui-sr">
+            {!state.masksOnly && <span data-testid="shown">{shownText}</span>}{' '}
+            {stretchText && <span data-testid="stretch">{stretchText}</span>}
+          </span>
           <Info title="this picture">
             <p>
               Click a pixel for its spectrum; Shift-click adds one; dragging takes the mean of an
               area. Scroll to zoom. Keys: arrows move, Enter picks, 0 fits, 1 is one to one, H pans.
             </p>
-            {!state.masksOnly && (
-              <p data-testid="shown">
-                {state.shown.length === 3
-                  ? `R ${bandText(state.shown[0]!)} · G ${bandText(state.shown[1]!)} · B ${bandText(state.shown[2]!)}`
-                  : layer.bands === null
-                    ? layer.name
-                    : bandText(state.shown[0]!)}
-              </p>
-            )}
-            {sharp && sharp.stretch.length > 0 && (
-              <p data-testid="stretch">
-                {sharp.stretch.length === 1 ? 'black–white ' : 'ranges '}
-                {sharp.stretch.map(([a, b]) => `${format(a, 3)}–${format(b, 3)}`).join(', ')}{' '}
-                {unitLabel(layer.unit, layer.kind)}
-                {state.picture && ' · as quicklook.png'}
-                {sharp.widened && ' · widened past the noise'}
-              </p>
-            )}
+            {!state.masksOnly && <p>{shownText}</p>}
+            {stretchText && <p>{stretchText}</p>}
+            {/* A float layer can hold NaN anywhere, declared or not. */}
             {(layer.nodata !== null || layer.dtype.startsWith('float')) && (
-              <p>Stripes mark pixels without data.</p>
+              <p className="nodata-key">
+                <span className="hatch" aria-hidden="true" /> no data
+              </p>
             )}
           </Info>
           {images.picture && images.picture.downsample > 1 && (
-            <span className="look-caution">1/{images.picture.downsample} resolution</span>
+            <span className="look-caution">shown at 1/{images.picture.downsample} resolution</span>
           )}
           <span className="look-spacer" />
           <span data-testid="cursor" className="look-cursor">
@@ -307,34 +328,26 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
         current={current?.slot}
         onCurrent={setChosen}
         approx={approx}
+        chips={chips}
+        names={named}
       />
 
       <aside className="look-side" aria-label="Details">
         {current && (
-          <PinPanel selection={current} facts={facts[at] ?? {}} picture={images.picture} />
+          <PinPanel
+            selection={current}
+            name={named[at]!}
+            facts={facts[at] ?? { shares: [] }}
+            unmeasured={unmeasured[at] ?? []}
+            picture={images.picture}
+          />
         )}
-        {approx.size > 0 && (
-          <p className="look-section look-typed">
-            <span className="look-caution">≈ Typed in</span>
-            <Info title="Typed-in spectra">
-              <p>The material’s spectrum was typed into the scene, not measured.</p>
-            </Info>
-          </p>
-        )}
-        {labelLayers.length > 0 && !state.masksOnly && (
-          <section className="look-section" aria-label="Labels">
-            <h2>Labels</h2>
-            <Segmented
-              label="Labels"
-              value={overlay.name}
-              onChange={(name) => setOverlay((o) => ({ ...o, name, band: 0 }))}
-              options={[
-                { value: '', label: 'None' },
-                ...labelLayers.map((l) => ({ value: l.name, label: LABEL_NAMES[l.name]! })),
-              ]}
-            />
-          </section>
-        )}
+        <Labels
+          state={state}
+          images={images}
+          overlay={overlay}
+          onOverlay={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
+        />
         {(notes.length > 0 || product.partial) && (
           <section className="look-section look-caveats">
             <h2>Caveats</h2>
@@ -342,9 +355,15 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
           </section>
         )}
         <section className="look-section">
-          <Button kind="quiet" wide aria-expanded={display} onClick={() => setDisplay((d) => !d)}>
+          <button
+            type="button"
+            className="look-disclosure"
+            aria-expanded={display}
+            onClick={() => setDisplay((d) => !d)}
+          >
             Display
-          </Button>
+            <icons.DownIcon />
+          </button>
           {display && (
             <Display
               slug={slug}
@@ -352,9 +371,6 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
               pictures={pictures}
               product={product}
               state={state}
-              images={images}
-              overlay={overlay}
-              onOverlay={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
               bandText={bandText}
             />
           )}

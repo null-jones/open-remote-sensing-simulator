@@ -14,17 +14,21 @@ export interface Curve {
   count?: number[];
 }
 
+/** Bands further apart than this are not joined. */
+const GAP_NM = 150;
+
 export const DASHES = ['', '7 3', '2 3', '9 3 2 3', '14 4', '4 2', '1 2', '10 2 3 2 3 2'];
 
 /** Contiguous runs of defined values, so a gap in the data is a gap in the line. */
-function runs(values: (number | null)[]): number[][] {
+function runs(values: (number | null)[], apart: (i: number) => boolean): number[][] {
   const out: number[][] = [];
   let run: number[] = [];
   values.forEach((v, i) => {
-    if (v === null) {
-      if (run.length) out.push(run);
+    if (run.length && (v === null || apart(i))) {
+      out.push(run);
       run = [];
-    } else run.push(i);
+    }
+    if (v !== null) run.push(i);
   });
   if (run.length) out.push(run);
   return out;
@@ -83,12 +87,14 @@ export function SpectrumChart(props: {
   const sorted = <T,>(values: T[]) => order.map((i) => values[i]!);
   const sortedX = sorted(x);
 
+  // A line across a wide gap between bands would claim values that nothing measured.
+  const wide = (i: number) => props.xLabel.includes('nm') && sortedX[i]! - sortedX[i - 1]! > GAP_NM;
   const line = (values: (number | null)[]) =>
-    runs(values)
+    runs(values, wide)
       .map((r) => r.map((i, n) => `${n ? 'L' : 'M'}${sx(sortedX[i]!)},${sy(values[i]!)}`).join(''))
       .join('');
   const spread = (values: (number | null)[], std: (number | null)[]) =>
-    runs(values)
+    runs(values, wide)
       .map((r) => {
         const up = r.map((i) => `${sx(sortedX[i]!)},${sy(values[i]! + (std[i] ?? 0))}`);
         const down = r.map((i) => `${sx(sortedX[i]!)},${sy(values[i]! - (std[i] ?? 0))}`);
@@ -131,7 +137,7 @@ export function SpectrumChart(props: {
             </text>
           </g>
         ))}
-        {ticks(x0, x1, Math.max(2, (width - left) / 90)).map((t) => (
+        {ticks(x0, x1, Math.max(2, (width - left) / 60)).map((t) => (
           <g key={t}>
             <line className="grid" x1={sx(t)} x2={sx(t)} y1={top} y2={height - bottom} />
             <text x={sx(t)} y={height - bottom + 14} textAnchor="middle">
@@ -139,6 +145,17 @@ export function SpectrumChart(props: {
             </text>
           </g>
         ))}
+        {x.length <= 60 &&
+          x.map((v, i) => (
+            <line
+              key={i}
+              className="band"
+              x1={sx(v)}
+              x2={sx(v)}
+              y1={height - bottom}
+              y2={height - bottom - 6}
+            />
+          ))}
         <text
           className="axis-label"
           x={(left + width - right) / 2}

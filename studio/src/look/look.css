@@ -164,6 +164,58 @@
     flex: none;
   }
 }
+.look:is(.ui, #ui) .look-pins li {
+  flex-wrap: wrap;
+}
+.look:is(.ui, #ui) .look-chip {
+  font-size: var(--ui-text-s);
+  color: var(--ui-muted);
+}
+.look:is(.ui, #ui) .look-value-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ui-text-s);
+  & li {
+    display: flex;
+    gap: var(--ui-3);
+  }
+}
+.look:is(.ui, #ui) .nodata-key {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-2);
+}
+.look:is(.ui, #ui) .look-name {
+  flex: 0 0 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: var(--ui-text-s);
+}
+.look:is(.ui, #ui) .look-actions {
+  display: flex;
+  flex-wrap: nowrap;
+}
+.look:is(.ui, #ui) .look-disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--ui-control);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-ink);
+  font-weight: 600;
+  & svg {
+    transition: rotate var(--ui-quick);
+  }
+  &[aria-expanded='true'] svg {
+    rotate: 180deg;
+  }
+}
 .look:is(.ui, #ui) .look-bands {
   grid-area: bands;
   display: flex;
@@ -171,7 +223,7 @@
   gap: var(--ui-2);
   padding: 0 calc(var(--ui-control) + var(--ui-1)) 0 var(--ui-1);
   color: var(--ui-muted);
-  & > span:first-child {
+  & > .look-unit {
     width: 22px;
   }
 }
@@ -211,6 +263,9 @@
   margin: 0;
   padding: var(--ui-3) var(--ui-4);
   border-bottom: 1px solid var(--ui-line);
+}
+.look:is(.ui, #ui) .look-typed {
+  margin: 0;
 }
 .look:is(.ui, #ui) .look-side .ui-segmented {
   display: flex;
@@ -307,6 +362,18 @@
     display: flex;
     flex-direction: column;
     height: auto;
+  }
+  /* The name stands on a line of its own above the numbers. */
+  .look:is(.ui, #ui) .look-pin-row {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    column-gap: var(--ui-2);
+  }
+  .look:is(.ui, #ui) .look-pin-row .look-pin {
+    grid-row: span 2;
+  }
+  .look:is(.ui, #ui) .look-bands .look-name {
+    display: none;
   }
   .look:is(.ui, #ui) .look-picture {
     height: 75vw;

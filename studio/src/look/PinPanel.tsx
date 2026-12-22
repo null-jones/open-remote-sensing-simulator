@@ -1,17 +1,21 @@
 /** The pixel looked at: where it is, what it shows and how much of it that is. */
-import { Readings, Value } from '../ui';
+import { Info, Readings, Value } from '../ui';
 import type { Picture } from '../viewer/ImageCanvas';
 import { format } from '../viewer/math';
 import type { Selection } from '../viewer/useSelections';
 import { Loupe } from './Loupe';
+import { materialName } from './names';
 import type { PinFacts } from './pins';
 
 export function PinPanel(props: {
   selection: Selection;
+  name: string;
   facts: PinFacts;
+  /** Materials of the pixel whose spectrum was typed in. */
+  unmeasured: readonly string[];
   picture: Picture | undefined;
 }) {
-  const { selection: s, facts } = props;
+  const { selection: s, facts, unmeasured } = props;
   return (
     <section className="look-section" aria-label="Picked pixel">
       <div className="look-pixel">
@@ -20,17 +24,18 @@ export function PinPanel(props: {
           row={s.row + Math.floor((s.rows - 1) / 2)}
           col={s.col + Math.floor((s.cols - 1) / 2)}
         />
-        <h2>
-          {s.area
-            ? `Area ${s.slot + 1}`
-            : (facts.material?.replaceAll('_', ' ') ?? `Pixel ${s.slot + 1}`)}
-        </h2>
+        <h2>{props.name}</h2>
       </div>
       <Readings
         items={[
-          ...(facts.share === undefined
-            ? []
-            : [['Share', <Value value={facts.share * 100} digits={0} unit="%" />] as const]),
+          ...facts.shares.map(
+            // The heading names the largest.
+            (m, i) =>
+              [
+                i ? materialName(m.material) : 'Share',
+                <Value value={m.share * 100} digits={0} unit="%" />,
+              ] as const,
+          ),
           ...(facts.shadow === undefined
             ? []
             : [['Shadow', <Value value={facts.shadow * 100} digits={0} unit="%" />] as const]),
@@ -39,6 +44,17 @@ export function PinPanel(props: {
             : (['Pixel', `${s.row}, ${s.col}`] as const),
         ]}
       />
+      {unmeasured.length > 0 && (
+        <p className="look-typed">
+          <span className="look-caution">≈ Not measured</span>
+          <Info title="Not measured">
+            <p>
+              {unmeasured.map(materialName).join(' and ')}: the spectrum was typed into the scene,
+              not measured.
+            </p>
+          </Info>
+        </p>
+      )}
     </section>
   );
 }

@@ -30,15 +30,22 @@ export function useStartPins(slug: string, id: string, picked: ReturnType<typeof
   return picks.data;
 }
 
-export interface PinFacts {
-  material?: string;
+export interface Share {
+  material: string;
   /** Of the pixel, 0 to 1. */
-  share?: number;
+  share: number;
+}
+
+export interface PinFacts {
+  /** The pixel's materials with the largest shares, at most two, largest first. */
+  shares: Share[];
+  /** The label at the pixel, where the product does not say how it is mixed. */
+  material?: string;
   shadow?: number;
 }
 
-const largest = (values: (number | null)[]) =>
-  values.reduce<number>((best, v, i) => ((v ?? 0) > (values[best] ?? 0) ? i : best), 0);
+/** Below this, a material is not worth naming. */
+const TRACE = 0.05;
 
 export function usePinFacts(
   slug: string,
@@ -46,12 +53,13 @@ export function usePinFacts(
   layers: readonly { name: string }[],
   labelLayer: string | null | undefined,
   names: Record<string, string>,
+  mixes: readonly string[] | undefined,
   selections: Selection[],
 ): PinFacts[] {
   const has = (name: string) => layers.some((l) => l.name === name);
   const wanted = [
-    labelLayer,
-    has('abundance') ? 'abundance' : undefined,
+    labelLayer === 'abundance' ? undefined : labelLayer,
+    has('abundance') && mixes ? 'abundance' : undefined,
     has('shadow_fraction') ? 'shadow_fraction' : undefined,
   ];
   const results = useQueries({
@@ -74,12 +82,17 @@ export function usePinFacts(
   });
   return selections.map((_, i) => {
     const [label, abundance, shadow] = [0, 1, 2].map((k) => results[i * 3 + k]?.data?.values);
-    const cube = labelLayer === 'abundance';
-    const value = label && (cube ? largest(label) : label[0]);
-    const material = value === null || value === undefined ? undefined : names[String(value)];
+    const shares = (abundance ?? [])
+      .map((share, k) => ({ material: mixes![k] ?? String(k), share: share ?? 0 }))
+      .filter((m) => m.share >= TRACE)
+      .sort((a, b) => b.share - a.share)
+      .slice(0, 2);
+    const value = label?.[0];
     return {
-      material,
-      share: abundance ? (abundance[largest(abundance)] ?? undefined) : undefined,
+      shares,
+      material:
+        shares[0]?.material ??
+        (value === null || value === undefined ? undefined : names[String(value)]),
       shadow: shadow?.[0] ?? undefined,
     };
   });

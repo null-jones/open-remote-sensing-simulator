@@ -1,16 +1,9 @@
-/** Which picture, layer and bands, how stretched, which labels' colours: kept out of the way. */
-import { projectHref, Failure } from '../components/ui';
+/** Which picture, layer and bands, and how stretched: kept out of the way. */
+import { projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
 import { Info, Segmented, Select, Slider } from '../ui';
 import { format, unitLabel } from '../viewer/math';
 import type { DisplayState, Product } from '../viewer/useDisplay';
-import type { ImagesState } from '../viewer/useImages';
-
-export interface Overlay {
-  name: string;
-  band: number;
-  opacity: number;
-}
 
 export function Display(props: {
   slug: string;
@@ -19,14 +12,10 @@ export function Display(props: {
   pictures: readonly { value: string; label: string }[];
   product: Product;
   state: DisplayState;
-  images: ImagesState;
-  overlay: Overlay;
-  onOverlay: (patch: Partial<Overlay>) => void;
   bandText: (band: number) => string;
 }) {
-  const { slug, id, product, state, images, overlay, onOverlay, bandText } = props;
+  const { slug, id, product, state, bandText } = props;
   const { display, set, layer, wavelengths, bandCount, mode, rgb, shown } = state;
-  const { mask, legend } = images;
   if (!layer) return null;
   const bands = Array.from({ length: bandCount }, (_, i) => ({
     value: String(i),
@@ -138,46 +127,6 @@ export function Display(props: {
             Reset contrast
           </button>
         </>
-      )}
-
-      {mask && (
-        <div className="look-legend">
-          {mask.shape.length === 3 && (
-            <Select
-              label="Label band"
-              value={String(overlay.band)}
-              options={Array.from({ length: mask.shape[2]! }, (_, i) => ({
-                value: String(i),
-                label: String(i),
-              }))}
-              onChange={(v) => onOverlay({ band: Number(v) })}
-            />
-          )}
-          {!state.masksOnly && (
-            <Slider
-              label="Opacity"
-              min={0}
-              max={1}
-              step={0.05}
-              value={overlay.opacity}
-              onChange={(v) => onOverlay({ opacity: v })}
-            />
-          )}
-          {legend.error && <Failure error={legend.error} />}
-          {images.overlayError && <Failure error={images.overlayError} />}
-          <ul aria-label="Legend">
-            {legend.data?.classes.map((c) => (
-              <li key={c.value}>
-                <span className="look-swatch" style={{ background: c.color }} />
-                <span className="look-ellipsis" title={c.name ?? undefined}>
-                  {c.value}
-                  {c.name && ` ${c.name}`}
-                </span>
-                <span className="look-muted">{c.pixel_count.toLocaleString()} px</span>
-              </li>
-            ))}
-          </ul>
-        </div>
       )}
     </div>
   );

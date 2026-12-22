@@ -76,7 +76,7 @@ def _deepest(
         if (wanted & wish).any():
             wanted = wanted & wish
     if purity is not None:
-        enough = min(_PURE, float(purity[wanted].max()) - 0.02)
+        enough = min(_PURE, float(np.quantile(purity[wanted], 0.98)))
         wanted = wanted & (purity >= enough)
     inside = np.asarray(ndimage.distance_transform_edt(np.pad(mask, 1)), dtype=np.float64)
     depth = np.minimum(inside[1:-1, 1:-1], _DEPTH_PX)

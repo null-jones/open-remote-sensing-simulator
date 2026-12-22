@@ -12,6 +12,7 @@ import {
   type Size,
   type View,
 } from './math';
+import { placeLabel, type Box } from './labels';
 import type { Shape } from './shapes';
 
 export interface Mark extends Rect {
@@ -201,16 +202,21 @@ export function ImageCanvas(props: Props) {
         g.strokeStyle = color;
         g.stroke(path);
         g.setLineDash([]);
-        return { x: bx + w + out, y: by - out };
+        return { x: bx - out, y: by - out, width: w + 2 * out, height: h + 2 * out };
       };
       g.font = '600 13px system-ui, sans-serif';
-      for (const mark of props.marks) {
-        const corner = outline(mark, mark.color, [], mark.area ? 'square' : mark.shape);
-        const width = g.measureText(mark.label).width + 8;
+      const drawn = props.marks.map((mark) => ({
+        mark,
+        around: outline(mark, mark.color, [], mark.area ? 'square' : mark.shape),
+      }));
+      const taken: Box[] = drawn.map((d) => d.around);
+      for (const { mark, around } of drawn) {
+        const at = placeLabel(around, g.measureText(mark.label).width + 8, 16, taken);
+        taken.push(at);
         g.fillStyle = 'rgb(0 0 0 / 0.75)';
-        g.fillRect(corner.x + 3, corner.y - 8, width, 16);
+        g.fillRect(at.x, at.y, at.width, at.height);
         g.fillStyle = mark.color;
-        g.fillText(mark.label, corner.x + 7, corner.y + 4);
+        g.fillText(mark.label, at.x + 4, at.y + 12);
       }
       if (band) outline(band, '#fff', [5, 3]);
       if (keyboard && cursor) {

@@ -4,6 +4,7 @@ import type { Schema } from '../api/client';
 interface Extra {
   settings?: { scene?: string; sensor?: string; air?: string; typed_materials?: string[] };
   acquisition?: { time_utc?: string | null; solar_zenith_deg?: number | null };
+  labels?: { abundance?: string[] };
 }
 
 export const extraOf = (product: Schema<'ProductDetails'>): Extra =>

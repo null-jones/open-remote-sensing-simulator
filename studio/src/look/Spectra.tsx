@@ -28,6 +28,10 @@ export function Spectra(props: {
   onCurrent: (slot: number) => void;
   /** Slots whose material's spectrum was typed in, not measured. */
   approx: ReadonlySet<number>;
+  /** The class of each pixel under the labels shown, or nothing. */
+  chips: readonly string[];
+  /** What each pin shows, in words. */
+  names: readonly string[];
 }) {
   const { slug, id, state, layer, picked, current, approx } = props;
   const { selections, curves, waiting } = picked;
@@ -83,16 +87,23 @@ export function Spectra(props: {
           </span>
         )}
         <span className="look-spacer" />
-        {selections.length > 0 && !state.masksOnly && (
-          <Button kind="quiet" disabled={!curves.length || waiting} onClick={download}>
-            Export CSV
-          </Button>
-        )}
-        {selections.length > 0 && (
-          <Button kind="quiet" onClick={picked.clear}>
-            Clear
-          </Button>
-        )}
+        <span className="look-actions">
+          {selections.length > 0 && !state.masksOnly && (
+            <Button
+              kind="quiet"
+              aria-label="Export CSV"
+              disabled={!curves.length || waiting}
+              onClick={download}
+            >
+              CSV
+            </Button>
+          )}
+          {selections.length > 0 && (
+            <Button kind="quiet" onClick={picked.clear}>
+              Clear
+            </Button>
+          )}
+        </span>
       </div>
       {picked.refused && (
         <p className="look-caution" role="status">
@@ -105,8 +116,16 @@ export function Spectra(props: {
         </p>
       )}
       <div className="look-curves">
-        {empty ? (
-          <p className="look-muted">No data here in any band.</p>
+        {selections.length === 0 ? (
+          <p className="look-muted">
+            {spectral
+              ? 'Click a pixel to plot its spectrum.'
+              : state.masksOnly
+                ? 'Click a pixel to read its class.'
+                : 'Click a pixel to read its value.'}
+          </p>
+        ) : empty ? (
+          <p className="look-muted">There is no data here in any band.</p>
         ) : spectral && curves.length > 0 ? (
           <SpectrumChart
             x={x}
@@ -118,11 +137,26 @@ export function Spectra(props: {
               if (layer.name === state.layer?.name) state.set({ mode: 'grey', grey: b });
             }}
           />
+        ) : !spectral && !state.masksOnly ? (
+          <ul className="look-value-list" aria-label="Values">
+            {curves.map((c) => (
+              <li key={c.id}>
+                <span>{c.name}</span>
+                <b>{valueText(c.values[0] ?? null, layer.unit, layer.kind)}</b>
+                {c.std && c.values[0] !== null && (
+                  <span className="look-muted">
+                    ± {format(c.std[0], 2)} over {c.count?.[0]} px
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
         ) : null}
       </div>
       {spectral && count <= 8 && selections.length > 0 && (
         <div className="look-bands" aria-hidden="true">
-          <span className="look-muted">{unit}</span>
+          <span className="look-muted look-unit">{unit}</span>
+          <span className="look-name" />
           <span className="look-values">
             {x.map((w) => (
               <span key={w}>{format(w, 4)}</span>
@@ -131,11 +165,12 @@ export function Spectra(props: {
         </div>
       )}
       <ul className="look-pins" aria-label="Picked pixels">
-        {selections.map((s) => {
+        {selections.map((s, i) => {
           const curve = curves.find((c) => c.slot === s.slot);
           const name = selectionName(s);
           return (
             <li key={s.slot} data-current={s.slot === current || undefined}>
+              <span className="ui-sr">{name}</span>
               <button
                 type="button"
                 className="look-pin-row"
@@ -144,20 +179,22 @@ export function Spectra(props: {
                 onClick={() => props.onCurrent(s.slot)}
               >
                 <PinMark slot={s.slot} area={s.area} />
+                <span className="look-name" title={props.names[i]}>
+                  {props.names[i]}
+                </span>
                 <span className="look-values">
                   {curve &&
-                    (spectral && count <= 8 ? (
-                      curve.values.map((v, i) => (
-                        <span key={i}>
-                          {approx.has(s.slot) && <span className="look-caution">≈</span>}
-                          {v === null ? '–' : format(v * scale, 2)}
-                        </span>
-                      ))
-                    ) : !spectral ? (
-                      <span>{valueText(curve.values[0] ?? null, layer.unit, layer.kind)}</span>
-                    ) : null)}
+                    (spectral && count <= 8
+                      ? curve.values.map((v, i) => (
+                          <span key={i}>
+                            {approx.has(s.slot) && <span className="look-caution">≈</span>}
+                            {v === null ? '–' : format(v * scale, 2)}
+                          </span>
+                        ))
+                      : null)}
                 </span>
               </button>
+              {props.chips[i] && <span className="look-chip">{props.chips[i]}</span>}
               <IconButton
                 label={`Remove ${name}`}
                 icon={<icons.CloseIcon />}

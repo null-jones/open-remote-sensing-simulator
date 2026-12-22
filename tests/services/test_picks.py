@@ -125,7 +125,7 @@ def test_the_purest_part_of_a_surface_is_preferred_and_picks_stand_apart() -> No
     labels[40:60, 40:60] = 1
     spectra = np.where(labels[:, :, None] == 1, 0.8, 0.1).astype(np.float64)
     purity = np.full(labels.shape, 0.5)
-    purity[10:20, 70:80] = 1.0  # the ground is unmixed only here
+    purity[10:30, 60:80] = 1.0  # the ground is unmixed only here
     purity[labels == 1] = 1.0
     (row, col, _), (r2, c2, _), *_ = choose_pixels(labels, spectra, purity=purity)
     assert purity[row, col] == 1.0
