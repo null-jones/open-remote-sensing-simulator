@@ -68,7 +68,7 @@ def test_it_builds_once_in_another_process_and_says_so(fresh: None) -> None:
     finish()
     assert not library.material_library_building()
     library.warm_material_library()
-    assert Child.started == [[sys.executable, "-m", "orss.services.material_library"]]
+    assert Child.started == [[sys.executable, "-P", "-m", "orss.services.material_library"]]
 
 
 @pytest.mark.parametrize("why", ["a pack file", "no release", "no cache", "cached", "no files"])
@@ -121,3 +121,29 @@ def test_the_module_runs_by_itself() -> None:
     assert found.returncode != 0
     assert SRC in found.stderr
     assert "RuntimeWarning" not in found.stderr
+
+
+def test_the_process_runs_nothing_from_the_working_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PYTHONPATH is still honoured: that is how the planted ``sitecustomize`` gets in."""
+    marking = "from pathlib import Path\nPath(__file__).with_suffix('.ran').touch()\n"
+    work, path = tmp_path / "work", tmp_path / "path"
+    work.mkdir()
+    path.mkdir()
+    (work / "numpy.py").write_text(marking)
+    (path / "sitecustomize.py").write_text(marking)
+    monkeypatch.chdir(work)
+    monkeypatch.setenv("PYTHONPATH", str(path))
+    monkeypatch.setenv(SRC, str(tmp_path))  # no release files: the build ends after the imports
+    monkeypatch.setenv("ORSS_PACK_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
+    monkeypatch.setattr(library, "_warmed", set())
+    monkeypatch.setattr(library, "_warming", None)
+    monkeypatch.setattr(library, "starter_pack_cached", lambda: False)
+    library.warm_material_library()
+    assert library._warming is not None
+    library._warming.join(120)
+    assert not library.material_library_warming()
+    assert (path / "sitecustomize.ran").exists()
+    assert not (work / "numpy.ran").exists()

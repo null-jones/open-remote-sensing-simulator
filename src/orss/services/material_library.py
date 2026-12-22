@@ -106,8 +106,9 @@ def _warm() -> None:
     except (OrssError, OSError):
         return  # the first view that needs the library says what is wrong
     with building():
+        # -P: a json.py in the folder the server was started from is not run
         process = subprocess.Popen(  # noqa: S603 - this interpreter and this module
-            [sys.executable, "-m", __name__],
+            [sys.executable, "-P", "-m", __name__],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
