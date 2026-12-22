@@ -68,7 +68,8 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   cars, and island trees are scaled to fit; an island with a lamp has shrubs only where they
   clear it.
 * The manifests' surface detail maps are not used: the scene format has no place for them.
-  Buildings are not placed, because the brick buildings carry their windows in such maps.
+  The brick buildings carry their windows in such maps, so of the buildings only the houses of
+  `layout=roadside` are placed.
 
 ## Pictures without the renderer
 
@@ -150,6 +151,16 @@ car parks can use the same code. Each type draws its bay sizes a little above th
 | US one-way aisle, 45, 60, 90 degrees | 3.96, 5.49, 7.32 m | town codes such as Forest Lake MN, **read only as search summaries** |
 | Accessible share | as for `rows` | see `car_park.accessible_bays` |
 | Weights, deviations, occupancy pattern, planting, houses | | chosen |
+
+Around the lot: grass with trees (crowns of 3 to 10 m, 2.5 to 4.5 m in islands), at most 16
+library trees in all because the renderer's default tracer copies every mesh and holds 20
+million triangles; further places take a shrub. Footways stain, crack and grow weeds with
+`condition`, and have joints. Buildings have flat roofs of gravel, light membrane, bitumen or
+metal sheet with a parapet and roof units. Beside `roadside` streets stand houses of the asset
+library (those whose shape passes at `pixel_m`; at 0.1 m the farmhouse and the mobile home),
+scaled to their plots, else only front gardens with drives, never plain boxes. Bitumen and metal
+roofs, shingles, tiles and brick are bound to measured classes; gravel, membrane, render and
+timber are drawn by hand (the pack has none).
 
 Not drawn: family, motorcycle and loading bays, trolley shelters, zebra crossings.
 

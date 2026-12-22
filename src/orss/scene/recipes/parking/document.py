@@ -241,6 +241,23 @@ def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     return layers
 
 
+def _frontage(site: Site) -> list[Document]:
+    """The footway before the houses: along each straight stretch that has drives."""
+    stretches: dict[tuple[float, float], list[Polygon]] = {}
+    for drive in site.drives:
+        t = unit(drive[0], drive[3])
+        stretches.setdefault((round(t[0], 3), round(t[1], 3)), []).append(drive)
+    out = []
+    for drives in stretches.values():
+        start, t = drives[0][0], unit(drives[0][0], drives[0][3])
+        away = unit(drives[0][0], drives[0][1])
+        along = [(p[0] - start[0]) * t[0] + (p[1] - start[1]) * t[1] for d in drives for p in d]
+        a = add(add(start, t, min(along) - 6.0), away, STREET_SIDE_M / 2)
+        b = add(add(start, t, max(along) + 6.0), away, STREET_SIDE_M / 2)
+        out.append(_along(a, b, STREET_SIDE_M).footprint())
+    return out
+
+
 def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """Concrete footways: round buildings, along the street, and the drives."""
     slabs = []
@@ -255,7 +272,7 @@ def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]
             shift = side * (STREET_M + STREET_SIDE_M) / 2
             a, b = add(site.street.a, n, shift), add(site.street.b, n, shift)
             slabs.append(_along(a, b, STREET_SIDE_M).footprint())
-    slabs += [_inscribed(d).footprint() for d in site.drives]
+    slabs += [_inscribed(d).footprint() for d in site.drives] + _frontage(site)
     if not slabs:
         return []
     # not on what is driven on
@@ -476,7 +493,7 @@ def _verge(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
         paved.append(
             _Box(box.x, box.y, box.length_m + 3.0, box.width_m + 3.0, box.angle_deg).footprint()
         )
-    paved += [_inscribed(d).footprint() for d in site.drives]
+    paved += [_inscribed(d).footprint() for d in site.drives] + _frontage(site)
     outside: list[Document] = [
         {"type": "inside_polygon", "polygon_m": [xy(*p) for p in site.outline], "invert": True}
     ]
@@ -842,6 +859,7 @@ _HOUSES = (
     "rural_two_storey_house",
     "rural_stilt_house",
 )
+"""The library's dwellings (its other buildings are halls and towers, or need their maps)."""
 
 
 def _house_slots(entry: Document, asset: Asset, use: Materials, roof: str) -> None:
