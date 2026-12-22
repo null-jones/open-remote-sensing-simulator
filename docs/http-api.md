@@ -41,6 +41,29 @@ in `orss.services.catalog`, so every interface gives the same codes.
 A save answers 409 `document_edited` when the document's file under `documents/` was edited by
 hand; see the routes below and [projects.md](projects.md#hand-edits).
 
+## Server information
+
+`GET /info` gives the version, `materials_problem` (why no material spectra can be used, or null)
+and `renderer`: whether a simulation can start. Ask it before offering to run one.
+
+| `renderer` field | |
+|---|---|
+| `can_simulate` | true, false, or null while the server is still trying the renderer (ask again in a second) |
+| `code` | when false: `renderer_missing` or `renderer_broken` (installed, but its import fails) |
+| `message` | what is wrong and what to do; names no path on the server |
+| `command` | the command that installs or reinstalls the renderer, run in the source checkout |
+
+```json
+{"orss_version": "0.1.0.dev0", "api_version": "1", "materials_problem": null,
+ "renderer": {"can_simulate": false, "code": "renderer_missing",
+  "message": "No renderer is installed, so no simulation can run. In a source checkout, install it with: mise exec -- uv sync --locked --inexact --extra render",
+  "command": "mise exec -- uv sync --locked --inexact --extra render"}}
+```
+
+A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
+server after repairing it (`orss doctor` shows why the import fails). A job submitted all the same
+fails with its own message.
+
 ## Documents
 
 `PUT` saves (201 when it creates), `PATCH` patches; both take `base_revision` and `dry_run`.

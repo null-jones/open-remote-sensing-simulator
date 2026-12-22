@@ -86,6 +86,10 @@ mise run studio-build
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
+That one command is enough: in a checkout, `orss serve` finds material spectra in
+`data/openspeclib/` and, if its repository is checked out beside this one, the asset library, and
+says what it found ([details](docs/running.md#data-orss-serve-finds-by-itself)).
+
 Then open <http://127.0.0.1:8000/>. More in [docs/studio.md](docs/studio.md).
 
 ## Documentation
