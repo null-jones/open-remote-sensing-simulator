@@ -111,6 +111,9 @@ class PackSpectra:
         self._leave_out = OPAQUE_WATER_VAPOUR_NM
         self._seed = seed
         self._visible: dict[str, np.ndarray] | None = None
+        self._estimated: set[str] = set()
+        #: ids of the materials whose colour uses a visible value that was estimated
+        self.estimated_materials: set[str] = set()
 
     def __call__(
         self, material: CompiledMaterial, instance_id: int
@@ -131,6 +134,8 @@ class PackSpectra:
             return str(exc)
         if values is None:
             return f"spectrum {spectrum_id!r} is not measured over the visible (400 to 700 nm)"
+        if spectrum_id in self._estimated:
+            self.estimated_materials.add(material.material_id)
         return VISIBLE_NM, values
 
     def _values(self) -> dict[str, np.ndarray]:
@@ -149,5 +154,10 @@ class PackSpectra:
             self._visible = {
                 record.spectrum_id: np.clip(np.asarray(view.values[row], float), 0.0, 1.0)
                 for row, record in enumerate(view.records)
+            }
+            self._estimated = {
+                record.spectrum_id
+                for record, parts in zip(view.records, view.bridged, strict=True)
+                if parts
             }
         return self._visible

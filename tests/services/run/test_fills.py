@@ -9,14 +9,17 @@ from typing import Any
 import numpy as np
 import pytest
 from tests.materials.viewkit import Spec, make_pack
-from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
+from tests.services.run.conftest import RunWriter, band_list, plate_scene, sensor_document
 
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2
 from orss.io import read_zarr
 from orss.materials import MaterialPack
+from orss.scene.spec import ClassSpectrum, LibrarySpectrum
 from orss.services.run import run_file
-from orss.services.run.fills import fill_note
+from orss.services.run.fills import fill_brief, fill_note
+from orss.services.run.materials import RunSpectra
 
 GRID = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
 
@@ -88,7 +91,8 @@ class _Band:
     def __init__(self, low_nm: float, high_nm: float) -> None:
         self.support = (low_nm, high_nm)
 
-    def support_nm(self, floor_log2: float) -> tuple[float, float]:
+    def support_nm(self, log2_level: float) -> tuple[float, float]:
+        assert log2_level == CORE_SUPPORT_LOG2  # a log2 level, not a response
         return self.support
 
 
@@ -101,6 +105,8 @@ def test_a_low_sensor_is_told_which_water_vapour_bands_hold_filled_values(
         "spectrum_id": "c1:s0000",
         "range_nm": [1787.5, 1972.5],
         "typical_error_p95": 0.007,
+        "typical_error_p95_vapour": 0.044,
+        "level": 0.2,
     }
     bands = [
         _Band(540.0, 560.0),
@@ -112,6 +118,7 @@ def test_a_low_sensor_is_told_which_water_vapour_bands_hold_filled_values(
     assert note is not None
     assert "in bands 2-3 hold estimated values" in note
     assert ("water-vapour bands 2-3 are not opaque and contain filled spectra" in note) == said
+    assert ("there typically wrong by up to 0.044" in note) == said
 
 
 def test_a_fill_that_no_band_reads_is_still_noted() -> None:
@@ -126,3 +133,139 @@ def test_a_fill_that_no_band_reads_is_still_noted() -> None:
     assert "no band reads them" in note
     assert "percentile" not in note
     assert fill_note([], [], 500.0) is None
+    assert fill_brief([], []) is None
+    brief = fill_brief([fill], [_Band(540.0, 560.0)])
+    assert brief is not None
+    assert "no band reads the estimates" in brief
+
+
+def test_the_note_quotes_the_largest_error_and_the_level_it_belongs_to() -> None:
+    fills = [
+        {
+            "class": "surface.lawn",
+            "spectrum_id": f"c1:s{i}",
+            "range_nm": [2402.5, 2500.0],
+            "typical_error_p95": error,
+            "level": level,
+            "quantity": quantity,
+        }
+        for i, (error, level, quantity) in enumerate(
+            [(0.01, 0.11, "reflectance"), (0.05, 0.22, "reflectance"), (None, 0.3, "transmittance")]
+        )
+    ]
+    note = fill_note(fills, [_Band(2400.0, 2450.0)], 8000.0)
+    assert note is not None
+    assert "up to 0.050 in reflectance" in note
+    assert "is about 0.22" in note
+    assert "leaf transmittance is not measured" in note
+
+
+def test_a_gap_on_the_shoulder_of_a_band_is_in_its_bands(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    # band 850/20 reads 830 to 870 nm down to a response of 2^-4; the gap starts at 860 nm
+    scene = {
+        **plate_scene(),
+        "materials": {"grey": {"reflectance": {"type": "class", "class": "soil.dry.loam"}}},
+    }
+    sensor = sensor_document(pixels=8)
+    sensor["bands"] = band_list([(850.0, 20.0)])
+    run = write_run(scene, sensor, outputs=["radiance", "surface_reflectance"])
+    report = run_file(run, tmp_path / "out", materials=pack_missing(860.0, 880.0))
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    (note,) = [n for n in summary["key_warnings"] if "estimate" in n]
+    assert "in bands 1 hold estimated values" in note
+    assert note in " ".join(summary["warnings"])
+    (line,) = [x for x in report.lines() if "estimate" in x]
+    assert line.strip() == (
+        "* 1 spectra were completed by estimate; bands 1 use them (strict_spectra: true refuses)."
+    )
+
+
+def two_soils() -> MaterialPack:
+    """A complete 0.4 soil and a 0.2 one with a short gap at 850 nm."""
+    w = GRID.wavelength_nm
+    short = np.where((w >= 840.0) & (w <= 860.0), np.nan, 0.2)
+    return make_pack(
+        GRID,
+        [
+            Spec(np.full(w.size, 0.4), class_name="soil.dry.loam"),
+            Spec(short, class_name="soil.dry.loam"),
+            Spec(short, class_name="soil.dry.sandy"),
+        ],
+    )
+
+
+def resolver(pack: MaterialPack, *, strict: bool = False) -> RunSpectra:
+    return RunSpectra(GRID.wavelength_nm, pack, [(830.0, 870.0)], lambda: None, strict=strict)
+
+
+@pytest.mark.parametrize("class_id", ["soil.dry.loam", "soil.dry.*"])
+def test_a_class_with_complete_spectra_draws_only_from_them(class_id: str) -> None:
+    pack = two_soils()
+    for seed in range(20):
+        drawn = resolver(pack).draw(class_id, np.random.default_rng(seed))
+        before = resolver(pack, strict=True).draw(class_id, np.random.default_rng(seed))
+        assert drawn.key == before.key == "pack:c1:s0000"
+
+
+def test_a_class_with_no_complete_spectrum_draws_a_completed_one() -> None:
+    spectra = resolver(two_soils())
+    assert spectra.draw("soil.dry.sandy", np.random.default_rng(1)).key == "pack:c1:s0002"
+    assert [f["spectrum_id"] for f in spectra.gap_fills] == ["c1:s0002"]
+
+
+def test_an_explicit_id_may_be_a_completed_spectrum() -> None:
+    spectra = resolver(two_soils())
+    spectra.check(LibrarySpectrum(type="library", spectrum_ids=("c1:s0001",)), "scene", "/m")
+    np.testing.assert_allclose(spectra.spectrum("c1:s0001").values, 0.2, rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("source", "strict", "said"),
+    [
+        (
+            ClassSpectrum.model_validate({"type": "class", "class": "soil.dry.sandy"}),
+            True,
+            "set strict_spectra: false",
+        ),
+        (
+            LibrarySpectrum(type="library", spectrum_ids=("c1:s0002",)),
+            True,
+            "set strict_spectra: false",
+        ),
+    ],
+)
+def test_a_strict_refusal_names_the_missing_range_and_what_would_work(
+    source: ClassSpectrum | LibrarySpectrum, strict: bool, said: str
+) -> None:
+    with pytest.raises(SpecValidationError) as error:
+        resolver(two_soils(), strict=strict).check(source, "scene", "/m")
+    message = error.value.issues[0].message
+    assert "c1:s0002" in message
+    assert "not measured over 830 to 870 nm" in message
+    assert said in message
+    assert "material pack with a spectrum measured there" in message
+
+
+def test_a_refusal_past_the_limit_names_the_range_and_the_limit() -> None:
+    source = ClassSpectrum.model_validate({"type": "class", "class": "soil.dry.loam"})
+    with pytest.raises(SpecValidationError) as error:
+        resolver(pack_missing(825.0, 875.0)).check(source, "scene", "/m")
+    message = error.value.issues[0].message
+    assert "unmeasured from 822.5 to 877.5 nm" in message
+    assert "gap is filled up to 50 nm" in message
+    assert "strict_spectra" not in message
+
+
+def test_a_transmittance_fill_says_its_error_is_not_measured() -> None:
+    w = GRID.wavelength_nm
+    leaf = np.where((w >= 840.0) & (w <= 860.0), np.nan, 0.3)
+    pack = make_pack(GRID, [Spec(leaf, class_name="vegetation.leaf_grass")])
+    spectra = RunSpectra(GRID.wavelength_nm, pack, [(830.0, 870.0)], lambda: pack)
+    spectra._pairs = {"c1:s0000": "c1:s0000"}
+    assert spectra.transmittance(spectra.spectrum("c1:s0000")) is not None
+    by_quantity = {f["quantity"]: f for f in spectra.gap_fills}
+    assert by_quantity["reflectance"]["typical_error_p95"] is not None
+    assert by_quantity["transmittance"]["typical_error_p95"] is None
+    assert by_quantity["transmittance"]["typical_error_note"] == "not measured"

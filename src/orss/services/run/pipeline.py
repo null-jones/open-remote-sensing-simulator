@@ -61,6 +61,7 @@ from orss.services.run.accuracy import (
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
+from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.notes import (
     brief_notes,
     key_notes,
@@ -496,7 +497,11 @@ def _write(
     sampling_noise, noisy = _sampling_noise(plan, made)
     if noisy:
         notes = (*notes, noisy)
+    bands = plan.bundle.sensor.band_table()
+    if filled := fill_note(plan.gap_fills, bands, plan.camera.altitude_m):
+        notes = (*notes, filled)
     brief = brief_notes(
+        filled=fill_brief(plan.gap_fills, bands),
         preview=plan.preview,
         sun=None
         if plan.sun_override is None

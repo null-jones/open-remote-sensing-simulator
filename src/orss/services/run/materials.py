@@ -99,6 +99,7 @@ class RunSpectra:
         #: the leaf transmittance pack, once one was used
         self.leaf_pack: MaterialPack | None = None
         self._view: RunView | None = None
+        self._complete: RunView | None = None
         self._open_leaves = leaves
         self._leaf_view: RunView | None = None
         self._pairs: dict[str, str] | None = None
@@ -123,10 +124,19 @@ class RunSpectra:
                 "range_nm": [part.low_nm, part.high_nm],
                 "width_nm": part.width_nm,
                 "method": part.method,
+                "level": part.level,
                 "typical_error_p95": part.error_p95,
+                "typical_error_p95_vapour": part.error_vapour_p95,
             }
+            if quantity == "transmittance":
+                # the error table was measured on reflectances only
+                self.fills[f"{key}:{part.low_nm:09.3f}"].update(
+                    typical_error_p95=None,
+                    typical_error_p95_vapour=None,
+                    typical_error_note="not measured",
+                )
 
-    def _for_run(self, pack: MaterialPack) -> RunView:
+    def _for_run(self, pack: MaterialPack, *, complete_only: bool = False) -> RunView:
         from orss.materials import OPAQUE_WATER_VAPOUR_NM, GapBridge
 
         low, high = pack.grid.start_nm, pack.grid.stop_nm
@@ -136,7 +146,7 @@ class RunSpectra:
             needed or [(low, high)],
             leave_out_nm=OPAQUE_WATER_VAPOUR_NM,
             fill="linear",
-            bridge=None if self.strict else GapBridge(),
+            bridge=None if self.strict or complete_only else GapBridge(),
         )
 
     def _run_view(self) -> RunView:
@@ -167,17 +177,62 @@ class RunSpectra:
             self._view = self._for_run(self.pack)
         return self._view
 
-    def _classes(self, class_id: str) -> list[str]:
-        available = sorted({r.class_name for r in self._run_view().records})
-        if class_id.endswith(".*"):
-            return [c for c in available if c.startswith(class_id[:-1])]
-        return [class_id] if class_id in available else []
+    def _complete_view(self) -> RunView:
+        """The spectra that need no estimate: what ``strict_spectra`` leaves."""
+        view = self._run_view()
+        if self.strict:
+            return view
+        if self._complete is None:
+            assert self.pack is not None  # noqa: S101 - _run_view checked
+            self._complete = self._for_run(self.pack, complete_only=True)
+        return self._complete
+
+    def _classes(self, class_id: str) -> tuple[RunView, list[str]]:
+        """The classes a class source draws from, and the view it draws from: the complete
+        spectra, or, where the class has none for this run, the completed ones."""
+        for view in (self._complete_view(), self._run_view()):
+            available = sorted({r.class_name for r in view.records})
+            if class_id.endswith(".*"):
+                found = [c for c in available if c.startswith(class_id[:-1])]
+            else:
+                found = [class_id] if class_id in available else []
+            if found:
+                break
+        return view, found
+
+    def _why_not(self, wanted: Callable[[str, str], bool]) -> str:
+        """What the pack's first spectrum for which ``wanted(id, class)`` holds lacks, and what
+        would work; empty if the pack has none."""
+        skipped = next(
+            (x for x in self._run_view().skipped if wanted(x.spectrum_id, x.class_name)), None
+        )
+        if skipped is None:
+            return ""
+        missing = skipped.detail or "it is not measured over " + ", ".join(
+            f"{a:g} to {b:g} nm" for a, b in skipped.ranges_nm
+        )
+        remedy = (
+            "set strict_spectra: false to have short gaps and ends estimated, or "
+            if self.strict
+            else ""
+        )
+        return (
+            f": of {skipped.spectrum_id!r}, {missing}; {remedy}use a sensor without bands "
+            "there, another class, or a material pack with a spectrum measured there"
+        )
 
     def check(self, source: SpectrumSpec, document: str, path: str) -> None:
         """Refuse a class or library source the run cannot draw from."""
         if isinstance(source, ClassSpectrum):
-            if not self._classes(source.class_id):
+            _, found = self._classes(source.class_id)
+            if not found:
                 available = sorted({r.class_name for r in self._run_view().records})
+                wanted = source.class_id
+                why = self._why_not(
+                    lambda _, name: (
+                        name.startswith(wanted[:-1]) if wanted.endswith(".*") else name == wanted
+                    )
+                )
                 raise SpecValidationError(
                     [
                         Issue(
@@ -185,7 +240,7 @@ class RunSpectra:
                             f"{path}/class",
                             IssueCode.UNKNOWN_REFERENCE,
                             f"no spectrum of class {source.class_id!r} in the material pack "
-                            f"covers this run; it has {', '.join(available)}",
+                            f"covers this run{why}. It has {', '.join(available)}",
                             source.class_id,
                         )
                     ]
@@ -194,15 +249,17 @@ class RunSpectra:
             have = {r.spectrum_id for r in self._run_view().records}
             missing = [i for i in source.spectrum_ids if i not in have]
             if missing:
+                first = missing[0]
                 raise SpecValidationError(
                     [
                         Issue(
                             document,
                             f"{path}/spectrum_ids",
                             IssueCode.UNKNOWN_REFERENCE,
-                            f"spectrum {missing[0]!r} is not in the material pack, or is not "
-                            "measured over the wavelengths this run needs",
-                            missing[0],
+                            f"spectrum {first!r} is not in the material pack, or is not "
+                            "measured over the wavelengths this run needs"
+                            + self._why_not(lambda spectrum_id, _: spectrum_id == first),
+                            first,
                         )
                     ]
                 )
@@ -321,9 +378,9 @@ class RunSpectra:
     def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
         from orss.materials.sampling import ClassSampler, SamplingOptions
 
-        members = self._classes(class_id)
+        view, members = self._classes(class_id)
         name = members[int(rng.integers(len(members)))]
-        sampler = ClassSampler(self._run_view(), int(rng.integers(2**63)))
+        sampler = ClassSampler(view, int(rng.integers(2**63)))
         try:
             (drawn,) = sampler.draw(name)
         except MixedScaleError:

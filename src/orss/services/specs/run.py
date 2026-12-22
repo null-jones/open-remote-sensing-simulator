@@ -286,7 +286,8 @@ class RunSpec(SpecModel):
         description="Refuse a library spectrum that is not measured over every wavelength the "
         "run needs. By default a gap of up to 50 nm, or an end of up to 100 nm (green "
         "vegetation) or 75 nm (everything else), is estimated, listed in the provenance "
-        "('gap_fills') and noted; surface_reflectance then holds estimated values in the "
+        "('gap_fills') and noted (a short-wave end: up to 25 nm; never across the guarded "
+        "absorption features); surface_reflectance then holds estimated values in the "
         "affected bands.",
     )
     seed: StrictInt = Field(

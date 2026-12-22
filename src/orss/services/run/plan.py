@@ -127,6 +127,9 @@ def _input_hash(
         acquisition = data.get("acquisition")
         if acquisition and acquisition.get("image_top_azimuth_deg") is None:
             acquisition.pop("image_top_azimuth_deg", None)
+        # Likewise strict_spectra at its default.
+        if data.get("strict_spectra") is False:
+            del data["strict_spectra"]
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())

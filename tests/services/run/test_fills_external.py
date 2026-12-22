@@ -8,6 +8,7 @@ from collections.abc import Sequence
 import numpy as np
 import pytest
 
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2
 from orss.materials import MaterialPack, starter_pack, starter_transmittance_pack
 from orss.services.run.materials import RunSpectra
 from orss.services.specs.presets import load_preset
@@ -48,7 +49,9 @@ def resolver(
     sensor_id: str, pack: MaterialPack, leaves: MaterialPack, *, strict: bool = False
 ) -> RunSpectra:
     sensor = load_preset("sensor", sensor_id)
-    needed: Sequence[tuple[float, float]] = [b.support_nm(2.0**-4) for b in sensor.band_table()]
+    needed: Sequence[tuple[float, float]] = [
+        b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()
+    ]
     return RunSpectra(GRID, pack, needed, lambda: leaves, strict=strict)
 
 
