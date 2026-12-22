@@ -130,6 +130,7 @@ __all__ = [
     "ProjectNotEmptyError",
     "ProjectNotFoundError",
     "QuantityMismatchError",
+    "RenderError",
     "ResponseOutsideGridError",
     "ResponseTruncatedError",
     "ResponseUndersampledError",
@@ -1446,6 +1447,22 @@ class UnphysicalEnvironmentError(AssemblyError):
     surface-atmosphere coupling series does not converge."""
 
     code = "unphysical_environment"
+
+
+class RenderError(OrssError, ValueError):
+    """The renderer was asked for something it does not do (an unsupported material, camera or
+    geometry, an unknown backend) or could not do it; the message names what would be valid."""
+
+    code = "render_error"
+
+    def __init__(self, message: str, *, pointer: str | None = None) -> None:
+        #: the JSON pointer into the scene document of what is wrong, if one thing is
+        self.pointer = pointer
+        super().__init__(message if pointer is None else f"{pointer}: {message}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {} if self.pointer is None else {"pointer": self.pointer}
 
 
 class SurfaceError(OrssError, ValueError):
