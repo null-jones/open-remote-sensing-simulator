@@ -14,14 +14,18 @@ to the stored result on every call. The other limits of a scene are constants of
 
 **Canonical text.** The canonical YAML of a text is a function of the text alone and takes
 half a second to write for 5,000 boxes, so an edit keeps it here too, under a key of its own.
+So is the YAML of each object, material and scatter entry, under its value, so that the
+canonical text of an edited document writes only what the edit changed.
 
 **Isolation.** An entry is the pickled bytes of the result, and every hit unpickles its own
 copy: nothing a caller does to the model (its mappings are plain dicts) can reach another
 caller. The bytes are made here from validated objects and never leave the process, which is
 what makes unpickling them safe.
 
-**Size.** Entries are bounded by the sum of their bytes, dropping those unused longest. An entry
-is about five times the text (6.5 MB for 5,000 boxes, which is what it holds in memory).
+**Size.** Entries are bounded by the sum of their bytes, dropping those unused longest. A
+validated scene is about five times its text (6.5 MB for 5,000 boxes, which is what it holds in
+memory); its canonical text and the text of its entries are each counted with 1 KB besides
+their bytes (another 7 MB for 5,000 boxes).
 ``ORSS_SCENE_CACHE_MB`` sets the bound; ``ORSS_SCENE_CACHE=off`` (or a size of 0) switches the
 cache off.
 
@@ -40,8 +44,10 @@ __all__ = [
     "SCENE_CACHE_SIZE_VARIABLE",
     "SCENE_CACHE_VARIABLE",
     "SceneCache",
+    "keep_entry",
     "remember_canonical",
     "remembered_canonical",
+    "written_entry",
 ]
 
 SCENE_CACHE_VARIABLE = "ORSS_SCENE_CACHE"
@@ -84,6 +90,18 @@ def remember_canonical(text: str | bytes, canonical: str) -> None:
     limit = limit_bytes()
     if limit:
         SCENES.put(_canonical_key(text), canonical.encode("utf-8"), limit)
+
+
+def written_entry(token: bytes) -> str | None:
+    """The YAML of one entry of a document, if :func:`keep_entry` had it."""
+    found = SCENES.get(text_key(token, "entry", ()))
+    return None if found is None else found.decode("utf-8")
+
+
+def keep_entry(token: bytes, written: str) -> None:
+    limit = limit_bytes()
+    if limit:
+        SCENES.put(text_key(token, "entry", ()), written.encode("utf-8"), limit)
 
 
 def text_key(text: str | bytes, text_format: str, limits: tuple[int, ...]) -> Key:

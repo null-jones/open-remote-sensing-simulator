@@ -43,6 +43,7 @@ from orss.services.specs.serialization import (
     check_structure,
     dump_json,
     dump_yaml,
+    dump_yaml_by_entry,
     parse_json,
     parse_yaml,
     to_plain,
@@ -472,6 +473,13 @@ def dump_text(spec: AnySpec, text_format: TextFormat = "yaml") -> str:
     """Write a spec in canonical YAML or JSON (see :mod:`.serialization`)."""
     plain = to_plain(spec)
     if text_format == "yaml":
+        if isinstance(spec, SceneSpec) and scene_cache.limit_bytes():
+            return dump_yaml_by_entry(
+                plain,
+                ("materials", "objects", "scatter"),
+                scene_cache.written_entry,
+                scene_cache.keep_entry,
+            )
         return dump_yaml(plain)
     if text_format == "json":
         return dump_json(plain)
