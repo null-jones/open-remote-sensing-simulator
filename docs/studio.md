@@ -47,13 +47,19 @@ that day, and dragging it or the arrow keys choose the time), **Air** and the se
 20 by 20 of a large image). On a phone each is one row that opens in place.
 
 Choosing a card or a value saves it in the documents at once; **Undo** takes it back, and a
-change made elsewhere meanwhile is never written over. A shipped scene or sensor is copied into
-the project when first chosen. Another sensor flies at its own altitude; the run's spectral grid,
-and raw numbers if the sensor cannot give them, go with the old one.
+change made elsewhere meanwhile is never written over; Ctrl+Z (Cmd+Z) takes back the last
+choice. A shipped scene or sensor is copied into the project when first chosen. Another sensor
+flies at its own altitude, and a satellite looks straight down; the run's spectral grid, and raw
+numbers if the sensor cannot give them, go with the old one. Going back to a sensor restores its
+altitude and grid if nobody has set them since.
+
+A minus typed in latitude or longitude means south or west; the letter beside the field switches
+sides. **Simulate** waits for changes still being saved, and is off while the sun is down. A new,
+empty project offers the three scenes to start from.
 
 A scene card shows a simulated picture (your own scenes: the last one made). A sensor card,
 marked *Preview*, is 48 m of ground seen from above and averaged to that sensor's pixel: no air,
-blur or noise. Beside them, how many pixels a 4.5 m car takes.
+blur or noise. Beside them, how many pixels a 4.5 m car takes at the chosen quality.
 
 **Quick** or **Full**, with the time expected, then **Simulate**. Quick is chosen until the
 project has its first picture; after that the last choice stays.
