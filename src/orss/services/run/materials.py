@@ -148,8 +148,18 @@ class RunSpectra:
         first = min(a for a, _ in self.needed_nm)
         last = max(b for _, b in self.needed_nm)
         record = view.records[row]
-        for start, stop in ((first, low), (high, last)):
-            if stop - start <= _IN_PACK_TOL_NM:
+        if first >= low - _IN_PACK_TOL_NM and last <= high + _IN_PACK_TOL_NM:
+            return
+        # the value is held from where this spectrum (or its estimate) ends, not the pack
+        index = next(i for i, r in enumerate(pack.records) if r.spectrum_id == record.spectrum_id)
+        known = pack.grid.wavelength_nm[np.isfinite(pack.values[index])]
+        bottom = min([float(known[0]), *(p.low_nm for p in view.bridged[row])])
+        top = max([float(known[-1]), *(p.high_nm for p in view.bridged[row])])
+        for start, stop, past in (
+            (first, max(bottom, low), first < low),
+            (min(top, high), last, last > high),
+        ):
+            if not past or stop - start <= _IN_PACK_TOL_NM:
                 continue
             self.fills[f"{key}:{start:09.3f}"] = {
                 "class": record.class_name,

@@ -68,3 +68,12 @@ def _restore_default_registry() -> Iterator[None]:
 def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests neither read nor fill the user's cache of material packs."""
     monkeypatch.setenv("ORSS_PACK_CACHE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_scenes() -> None:
+    """Validated scenes are remembered by their text; a test that changes a limit, or counts
+    validations, must not see an earlier test's."""
+    module = sys.modules.get("orss.services.specs.scene_cache")
+    if module:
+        module.SCENES.clear()
