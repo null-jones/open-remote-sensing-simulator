@@ -3,7 +3,8 @@
 File format ``orss.gas-table`` version 1: a NumPy ``.npz`` (read with ``allow_pickle=False``)
 holding the arrays named after the fields of :class:`GasTable`, one ``cross_section_cm2_<GAS>``
 array per gas, and ``metadata``, a JSON string with ``format``, ``version``,
-``wavelength_medium``, ``provenance``, ``source_terms``, ``absent`` and ``sha256``.
+``wavelength_medium``, ``provenance``, ``source_terms``, ``absent``, ``water_line_wings`` (absent
+in files made before it: "unrecorded") and ``sha256``.
 """
 
 from __future__ import annotations
@@ -25,7 +26,14 @@ from orss._fsutil import atomic_write
 from orss.atmosphere.gas.profiles import GASES
 from orss.errors import InvalidGasTableError
 
-__all__ = ["FORMAT_NAME", "FORMAT_VERSION", "GasTable", "load_gas_table", "save_gas_table"]
+__all__ = [
+    "FORMAT_NAME",
+    "FORMAT_VERSION",
+    "WATER_LINE_WINGS",
+    "GasTable",
+    "load_gas_table",
+    "save_gas_table",
+]
 
 FloatArray = NDArray[np.float64]
 
@@ -35,6 +43,11 @@ FORMAT_VERSION = 1
 #: Cross-sections below this (cm2) are treated as this, so that their logarithm exists; a column
 #: of 1e25 molecules per cm2 then has an optical depth of 1e-15.
 CROSS_SECTION_FLOOR_CM2 = 1e-40
+
+#: What the H2O cross-sections hold of each line: the whole Voigt profile to 25 cm-1
+#: ("cut_25cm"), or that less its value at 25 cm-1 ("cut_25cm_minus_pedestal"), the "local
+#: line" the MT_CKD continuum is defined to be added to.
+WATER_LINE_WINGS = ("unrecorded", "cut_25cm", "cut_25cm_minus_pedestal")
 
 _AXES = ("cell_edges_nm", "point_cell", "wavelength_nm", "weight", "pressure_hpa",
          "temperature_k", "water_mole_fraction")  # fmt: skip
@@ -81,6 +94,9 @@ class GasTable:
         provenance: how the table was made (line list and version, code, line shape, cut-offs).
         source_terms: the terms of use of the sources.
         absent: physics the table does not contain, for example ``"H2O continuum"``.
+        water_line_wings: one of ``WATER_LINE_WINGS``. A water-vapour continuum of the MT_CKD
+            kind may be added only to ``"cut_25cm_minus_pedestal"``; on any other form it
+            would count the pedestal twice.
 
     Raises:
         InvalidGasTableError: any condition above fails.
@@ -98,6 +114,7 @@ class GasTable:
     provenance: str
     source_terms: str
     absent: tuple[str, ...] = field(default=())
+    water_line_wings: str = "unrecorded"
 
     def __post_init__(self) -> None:
         for name in _AXES:
@@ -163,6 +180,10 @@ class GasTable:
         if not all(isinstance(item, str) for item in self.absent):
             raise InvalidGasTableError("absent must be a sequence of strings")
         object.__setattr__(self, "absent", tuple(self.absent))
+        if self.water_line_wings not in WATER_LINE_WINGS:
+            raise InvalidGasTableError(
+                f"water_line_wings must be one of {', '.join(WATER_LINE_WINGS)}"
+            )
 
     @property
     def n_cells(self) -> int:
@@ -204,6 +225,7 @@ class GasTable:
             "provenance": self.provenance,
             "source_terms": self.source_terms,
             "absent": list(self.absent),
+            "water_line_wings": self.water_line_wings,
         }
 
 
@@ -271,4 +293,5 @@ def load_gas_table(path: str | Path) -> GasTable:
         provenance=header.get("provenance", ""),
         source_terms=header.get("source_terms", ""),
         absent=tuple(header.get("absent", ())),
+        water_line_wings=header.get("water_line_wings", "unrecorded"),
     )
