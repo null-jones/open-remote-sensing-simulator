@@ -30,6 +30,7 @@ __all__ = [
     "TABLE_CACHE_SIZE_VARIABLE",
     "TABLE_CACHE_VARIABLE",
     "cached_compute",
+    "has_entry",
     "table_cache_root",
 ]
 
@@ -103,6 +104,20 @@ def _trim(root: Path, limit_bytes: int) -> None:
             path.unlink()
             total -= size
             path.parent.rmdir()  # only if now empty
+
+
+def has_entry(
+    backend: Backend, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
+) -> bool:
+    """Whether :func:`cached_compute` will find these tables stored (the entry is not read,
+    so a damaged one counts and is then computed again)."""
+    root = table_cache_root()
+    if root is None:
+        return False
+    key = cache_key(
+        backend.name, backend.version, backend_class_name(backend), state, geometry, grid
+    )
+    return (root / _fingerprint() / f"{key}.npz").is_file()
 
 
 def cached_compute(

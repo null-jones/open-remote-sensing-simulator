@@ -320,13 +320,7 @@ def _simulate(
 ) -> _Simulated:
     """Atmosphere, render, assembly and instrument."""
     outputs = _outputs(plan)
-    tell(
-        0.0,
-        "computing the atmosphere"
-        if plan.atmosphere.gas_table_sha256 is None
-        else "computing the atmosphere with gas absorption (up to half a minute the first "
-        "time; cached afterwards)",
-    )
+    tell(0.0, _atmosphere_stage(plan))
     tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
     view_angle = _interruptible(
         lambda: view_angle_error(
@@ -415,6 +409,18 @@ def _noise(
             estimates, sun=sun, sky=sky, offset=offset
         )
     return out
+
+
+def _atmosphere_stage(plan: RunPlan) -> str:
+    """What the atmosphere step is about to do, said before the wait."""
+    if plan.atmosphere.tables_are_cached():
+        return "reading the atmosphere from the cache"
+    if plan.atmosphere.gas_table_sha256 is None:
+        return "computing the atmosphere"
+    return (
+        "computing the atmosphere with gas absorption (up to half a minute the first time; "
+        "cached afterwards)"
+    )
 
 
 def _outputs(plan: RunPlan) -> set[str]:

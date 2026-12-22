@@ -40,7 +40,7 @@ from orss.atmosphere.sun import solar_position
 from orss.core import SpectralGrid
 from orss.errors import GasError, SpecValidationError
 from orss.services.specs.acquisition import EffectiveAcquisition
-from orss.services.table_cache import TABLE_CACHE_VARIABLE, cached_compute
+from orss.services.table_cache import TABLE_CACHE_VARIABLE, cached_compute, has_entry
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -162,6 +162,10 @@ class AtmosphereSetup:
         """Absorbers the gas table in use says it does not hold; empty without a table."""
         table = getattr(self.backend, "gas_table", None)
         return () if table is None else tuple(table.absent)
+
+    def tables_are_cached(self) -> bool:
+        """Whether :meth:`compute_tables` on the setup's grid will read them from the cache."""
+        return has_entry(self.backend, self.state, self.geometry, self.grid)
 
     def compute_tables(self, grid: SpectralGrid | None = None) -> AtmosphereTables:
         """``backend.compute(state, geometry, grid)``, on the resolved grid by default (pass a

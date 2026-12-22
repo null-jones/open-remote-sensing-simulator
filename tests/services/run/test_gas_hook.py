@@ -7,6 +7,7 @@ import pytest
 from tests.services.run.conftest import RunWriter, plate_scene
 
 from orss.atmosphere.gas import GasTable, save_gas_table
+from orss.services.run import run_file
 from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
@@ -49,3 +50,21 @@ def test_the_input_hash_and_identity_include_the_gas_table(
     without = plan_run(bundle, run.parent).estimate
     assert with_table.time_s > without.time_s + 1.0
     assert with_table.time_max_s > without.time_max_s
+
+
+def test_the_long_wait_is_announced_only_when_it_happens(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "gas.npz"
+    save_gas_table(transparent_table(1e-27), path)
+    monkeypatch.setenv("ORSS_GAS_TABLE", str(path))
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ORSS_ATMOSPHERE_WORKERS", "1")
+    run = write_run(plate_scene(), atmosphere="midlatitude_summer_clear", samples_per_pixel=2)
+    said: list[list[str]] = []
+    for name in ("first", "second"):
+        stages: list[str] = []
+        run_file(run, tmp_path / name, progress=lambda _, stage, s=stages: s.append(stage))
+        said.append([text for text in stages if "atmosphere" in text])
+    assert "half a minute" in said[0][0]
+    assert said[1] == ["reading the atmosphere from the cache"]
