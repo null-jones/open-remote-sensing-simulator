@@ -19,12 +19,12 @@ Source Software 9(103), 6442 (2024), doi:10.21105/joss.06442 (citation not check
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import version as package_version
 
 import numpy as np
 from numpy.polynomial.legendre import leggauss
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 from PythonicDISORT.pydisort import pydisort
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
@@ -43,6 +43,7 @@ from orss.atmosphere.model import (
     SkyBasis,
     SunViewGeometry,
 )
+from orss.atmosphere.points import POINT_STREAMS, PointSolution, solve_points
 from orss.atmosphere.sky import TabulatedSky
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import SpectralGrid
@@ -328,20 +329,11 @@ class DiscreteOrdinatesBackend:
             )
         return "; ".join(parts)
 
-    def compute(
-        self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
-    ) -> AtmosphereTables:
-        """Tables for ``state`` and ``geometry`` on ``grid``.
-
-        A ``sensor_altitude_m`` of ``None`` or at least :data:`TOP_OF_ATMOSPHERE_M` is a sensor
-        above the atmosphere. Below, path radiance and both upward transmittances are those
-        between the surface and that height.
-
-        Raises:
-            InvalidSolarSpectrumError: the solar spectrum does not cover the bins of ``grid``.
-            OutsideAnalyticValidityError: a zenith angle above 70 degrees (plane-parallel),
-                ``|g|`` above :data:`MAX_ASYMMETRY`, or a wavelength outside 250-2600 nm.
-        """
+    def _case(
+        self, state: AtmosphereState, geometry: SunViewGeometry
+    ) -> tuple[LayeredAtmosphere, float | None]:
+        """The vertical profile and the sensor's height (``None`` above the atmosphere) for
+        inputs checked to be ones this backend can compute."""
         if not isinstance(state, AtmosphereState):
             raise InvalidAtmosphereStateError("state must be an AtmosphereState")
         if not isinstance(geometry, SunViewGeometry):
@@ -360,12 +352,128 @@ class DiscreteOrdinatesBackend:
                 f"aerosol_asymmetry must be in [-{MAX_ASYMMETRY}, {MAX_ASYMMETRY}] for the "
                 f"discrete-ordinates backend, got {state.aerosol_asymmetry!r}"
             )
-        wavelength = grid.wavelength_nm
-        toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
         profile = LayeredAtmosphere(self.aerosol_scale_height_m, state.surface_pressure_hpa)
         altitude = geometry.sensor_altitude_m
         if altitude is not None and altitude >= TOP_OF_ATMOSPHERE_M:
             altitude = None
+        return profile, altitude
+
+    def layer_boundaries_m(self, state: AtmosphereState, geometry: SunViewGeometry) -> FloatArray:
+        """Boundaries of the solver's layers for this case, m above the surface, top first.
+
+        These are the layers of the ``absorption`` argument of :meth:`solve_points`; pass them to
+        :func:`orss.atmosphere.gas.layer_optical_depth`. A sensor inside the atmosphere is one
+        of them.
+
+        Raises:
+            OutsideAnalyticValidityError, InvalidAtmosphereStateError, InvalidGeometryError:
+                as :meth:`compute`.
+        """
+        profile, altitude = self._case(state, geometry)
+        return np.array(profile.levels_m(altitude), dtype=np.float64)
+
+    def solve_points(
+        self,
+        state: AtmosphereState,
+        geometry: SunViewGeometry,
+        wavelength_nm: ArrayLike,
+        absorption: ArrayLike,
+        *,
+        workers: int = 1,
+    ) -> PointSolution:
+        """Solve monochromatic points of an absorbing gas.
+
+        Each point is solved with 8 streams and corrected by the ratio to ``streams`` streams
+        interpolated from a few anchors (:mod:`orss.atmosphere.points`). Against ``streams``
+        at every point the path radiance differs by well under 1 %. Scattering is that of
+        :meth:`compute`; no transmittance is ever averaged here: average the results over a
+        gas table's cells (:func:`orss.atmosphere.gas.cell_mean`) after forming products.
+
+        Args:
+            state: the atmosphere.
+            geometry: sun, view and sensor.
+            wavelength_nm: ``(n,)``, nm, in [250, 2600], any order.
+            absorption: ``(n, n_layers)``, gas absorption optical depth (vertical,
+                dimensionless, >= 0) of each layer between :meth:`layer_boundaries_m`, top
+                first. The transpose of ``GasOpticalDepth.optical_depth``.
+            workers: number of worker processes, 1 to 8; 1 solves in this process. With more,
+                a script must guard its entry point with ``if __name__ == "__main__"``.
+
+        Returns:
+            Results per unit extraterrestrial irradiance, in the order of the input.
+
+        Raises:
+            InvalidAnalyticArgumentError: a bad array or ``workers``.
+            OutsideAnalyticValidityError: as :meth:`compute`, or a wavelength outside the range.
+        """
+        profile, altitude = self._case(state, geometry)
+        try:
+            wavelength = np.asarray(wavelength_nm, dtype=np.float64)
+            gas = np.asarray(absorption, dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            raise InvalidAnalyticArgumentError(
+                f"wavelength_nm and absorption must be arrays of numbers: {exc}"
+            ) from exc
+        layers = len(profile.levels_m(altitude)) - 1
+        if wavelength.ndim != 1 or wavelength.size == 0 or not np.isfinite(wavelength).all():
+            raise InvalidAnalyticArgumentError("wavelength_nm must be a non-empty finite 1-D array")
+        if (
+            gas.shape != (wavelength.size, layers)
+            or not np.isfinite(gas).all()
+            or (gas < 0.0).any()
+        ):
+            raise InvalidAnalyticArgumentError(
+                f"absorption must be ({wavelength.size}, {layers}) finite values >= 0 (points by "
+                f"layers of layer_boundaries_m), got shape {gas.shape}"
+            )
+        if wavelength.min() < 250.0 or wavelength.max() > 2600.0:
+            raise OutsideAnalyticValidityError("wavelength_nm must be in [250, 2600]")
+        if not isinstance(workers, int) or not 1 <= workers <= 8:
+            raise InvalidAnalyticArgumentError(f"workers must be in [1, 8], got {workers!r}")
+
+        fine = _Solver(self, state, geometry, profile, altitude)
+        coarse = _Solver(
+            replace(self, streams=min(POINT_STREAMS, self.streams)),
+            state,
+            geometry,
+            profile,
+            altitude,
+        )
+        tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
+        tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
+        down = np.exp(-(tau_r + tau_a + gas.sum(axis=1)) / geometry.cos_solar_zenith)
+        below = tau_r * fine.below_r + tau_a * fine.below_a + gas @ fine.below_share
+        up = np.exp(-below / geometry.cos_view_zenith)
+        return solve_points(
+            fine,
+            coarse,
+            wavelength,
+            gas,
+            fine.share_r,
+            self.sky_shapes,
+            geometry.solar_azimuth_deg,
+            down,
+            up,
+            workers,
+        )
+
+    def compute(
+        self, state: AtmosphereState, geometry: SunViewGeometry, grid: SpectralGrid
+    ) -> AtmosphereTables:
+        """Tables for ``state`` and ``geometry`` on ``grid``.
+
+        A ``sensor_altitude_m`` of ``None`` or at least :data:`TOP_OF_ATMOSPHERE_M` is a sensor
+        above the atmosphere. Below, path radiance and both upward transmittances are those
+        between the surface and that height.
+
+        Raises:
+            InvalidSolarSpectrumError: the solar spectrum does not cover the bins of ``grid``.
+            OutsideAnalyticValidityError: a zenith angle above 70 degrees (plane-parallel),
+                ``|g|`` above :data:`MAX_ASYMMETRY`, or a wavelength outside 250-2600 nm.
+        """
+        profile, altitude = self._case(state, geometry)
+        wavelength = grid.wavelength_nm
+        toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
 
         tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
         tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
@@ -500,12 +608,14 @@ class _Solver:
 
         return boundaries, omega, moments, forward, tau_r, tau_a, gas
 
-    def solve(self, wavelength_nm: float, absorption: FloatArray | None = None) -> _Node:
+    def solve(
+        self, wavelength_nm: float, absorption: FloatArray | None = None, *, sky: bool = True
+    ) -> _Node:
         """Both solves at one wavelength, or at one monochromatic point of an absorbing gas.
 
         ``absorption`` is the gas absorption optical depth of each layer, from the top down
-        (the layers of ``LayeredAtmosphere.levels_m(sensor altitude)``), or ``None``. It is the
-        seam for a gas model; the tables of this backend do not use it.
+        (the layers of ``LayeredAtmosphere.levels_m(sensor altitude)``), or ``None``. With
+        ``sky=False`` the sky radiance, the costly part, is left out (``sky_bins`` is empty).
         """
         boundaries, omega, moments, forward, tau_r, tau_a, gas = self.layers(
             wavelength_nm, absorption
@@ -551,9 +661,11 @@ class _Solver:
         diffuse = max(float(np.ravel(sun[2](bottom)[0])[0]), 0.0)
         albedo = min(max(float(np.ravel(lit[2](bottom)[0])[0]) / math.pi, 0.0), 1.0)
 
-        mu, from_sun, _, _ = sample_points()
-        sky = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
-        sky_bins = bin_sky(np.maximum(sky.reshape(mu.size, from_sun.size), 0.0))
+        sky_bins = np.empty(0)
+        if sky:
+            mu, from_sun, _, _ = sample_points()
+            radiance = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
+            sky_bins = bin_sky(np.maximum(radiance.reshape(mu.size, from_sun.size), 0.0))
         return _Node(path, diffuse, upward_diffuse, albedo, sky_bins)
 
 
