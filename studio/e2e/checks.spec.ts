@@ -203,8 +203,8 @@ test('an edit history cannot hold says so before it is discarded', async ({
 });
 
 test('a new project has nothing to report', async ({ page, request }) => {
-  await createProject(request, 'bare');
-  await page.goto('/p/bare/documents');
+  await createProject(request, 'unreported');
+  await page.goto('/p/unreported/documents');
   await expect(page.getByRole('main')).toBeVisible();
   await expect(banner(page)).toHaveCount(0);
 });
