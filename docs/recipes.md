@@ -21,6 +21,46 @@ amounts with no published source are marked "chosen".
 pack and draws the rest by hand; materials whose id starts with `illustrative_` are not
 measurements. `measured` uses measured asphalt and concrete too; `illustrative` uses none.
 
+## Real vehicles and plants
+
+With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
+files fetched) the recipes place real models instead of boxes and balls:
+
+```bash
+export ORSS_ASSET_LIBRARY=/path/to/open-remote-sensing-assets/assets   # or --assets DIR
+orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
+```
+
+* A scene names a mesh by a path beside itself, so the files used are copied to
+  `assets/<category>/<id>.<tag>/` next to the document (`documents/scenes/assets/` in a
+  project), once each, checked against the manifest's SHA-256, with each asset's `asset.yaml`
+  and `ATTRIBUTION.md`. The tag is a hash of those two, so an updated asset lies beside the
+  older copy. A file that is there and differs is not overwritten, no link is followed, each
+  file appears whole or not at all, and nothing is copied for a save that is refused.
+  `--assets` or `ORSS_ASSET_LIBRARY` is the only way to name a library; the MCP server reads
+  its own environment, and a document that is only returned (no project) has the simple shapes.
+* A library is refused, with the asset and the field named, if a manifest cannot be read, has
+  no `ATTRIBUTION.md`, or states a licence other than CC0, public domain (CC-PDDC, CC-PDM) or
+  CC BY 3.0 or 4.0.
+* Each slot takes the material of the class in the manifest; slots that allow any car paint get
+  the car's colour. The document's `references` name every asset with author and licence, and a
+  run carries the credits on (see `docs/running.md`).
+* `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail (L1 up to
+  0.15 m, else L0). An asset is used down to 0.75 of its `finest_pixel_m`, which is a judgement
+  and no cliff; the description names those used below it. Finer than that it is left out.
+* Every footprint stays within its bay's width; long vehicles may stick up to 0.7 m into the
+  aisle. Models that cannot are not parked (on the 2.4 m `uk` bay that leaves out the widest
+  vans, whose width includes the mirrors). Kinds
+  are mixed differently for `uk` and `us`; the shares are chosen, and no model is expected to be
+  more than a fifth of the cars when five or more qualify. Where the models that qualify cannot
+  give the stated mix, the description says what the mix is instead. Paint colours follow the Axalta
+  Global Automotive Color Popularity Report 2025 (see `car_park._PAINTS`).
+* Island crowns and lamp heads are set toward the aisle so that they do not reach over parked
+  cars, and island trees are scaled to fit; an island with a lamp has shrubs only where they
+  clear it.
+* The manifests' surface detail maps are not used: the scene format has no place for them.
+  Buildings are not placed, because the brick buildings carry their windows in such maps.
+
 ## Pictures without the renderer
 
 `orss.scene.recipes.preview.render(spec, (west, south, east, north), pixel_m=0.08)` draws a
@@ -49,22 +89,36 @@ the repository.
 
 | Quantity | Photographs | Recipe at condition 0.3 to 0.7 (preview) |
 |---|---|---|
-| Car park asphalt, at 8 cm | 0.085 (small clear patches 0.04 to 0.06) | 0.07 to 0.10 |
-| The same averaged to 0.3 / 1 / 3 m | 0.078 / 0.070 / 0.056 | 0.06 to 0.08 / 0.05 to 0.07 / 0.045 to 0.055 |
+| Car park asphalt, at 8 cm | 0.085 (small clear patches 0.04 to 0.06) | 0.11 to 0.16 |
+| The same averaged to 0.3 / 1 / 3 m | 0.078 / 0.070 / 0.056 | 0.085 to 0.12 / 0.067 to 0.084 / 0.045 to 0.052 |
 | Faint old bay line against asphalt | +0.07 to +0.10 (a fresh one about +1.2) | fainter and thinner with condition |
-| Turf, at 8 cm | 0.10 to 0.16 | about 0.10 |
-| Turf averaged to 1 / 3 m | about 0.07 / 0.05 | 0.06 / 0.044 |
+| Turf, at 8 cm | 0.10 to 0.16 | 0.09 to 0.10 |
+| Turf averaged to 1 / 3 m | about 0.07 / 0.05 | 0.058 to 0.066 / 0.042 to 0.049 |
 | Sharp edge of mown turf to soil (10 to 90 %) | 0.7 to 1.1 m | soft edges of 0.4 to 1 m |
 | Wear fading out on a sports field | 14 to 19 m | not reproduced |
+
+The recipe column is the preview at conditions 0.3, 0.5 and 0.7, mean of three seeds: a whole
+west aisle without cars (arrows, cracks and patches included, so it is more than a clear patch of
+asphalt) and a 20 m square of a lawn without trees. The asphalt is above the photographs' figure,
+most at condition 0.3, where the paint is brightest.
+
+The asphalt, the patches and the paint colours changed when asset libraries were added, with or
+without a library: documents differ from those of the first version of the recipes.
 
 The photographs show car parks mostly as broad, soft changes of tone (paler aisles, darker
 where cars stand) with faint thin lines and hardly any sharp cracks; the recipes follow that.
 
 ## Limits
 
+* Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes do
+  not, and are not extended: with `spectra` `natural` or `measured`, a run with
+  `generic_vnir_swir_10nm` cannot take the grass classes (end at 2420 to 2445 nm) or the leaves
+  (2400 nm) from the pack, and one with Sentinel-2 cannot take dry grassland (no data at 925 to
+  950 nm). Use `spectra="illustrative"` or bind other classes there.
+* Without an asset library cars are boxes and trees are spheres. The building is always a box.
+* The preview below only marks mesh objects.
 * The photograph figures are compared with renders that have no haze or camera blur, both of
   which lower the contrast of a real image, most at the finest scale.
-* Cars are single boxes, trees are spheres, the building is a box.
 * Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
   or fades a path at its ends.
 * `crack_m_per_m2` is the cracked area over the crack width. The crack field's cracks taper, so
