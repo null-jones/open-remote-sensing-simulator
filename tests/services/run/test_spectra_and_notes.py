@@ -15,8 +15,10 @@ from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
 from orss.io import read_zarr
 from orss.materials import MaterialPack
+from orss.scene.spec import ClassSpectrum
 from orss.services.run import open_materials, run_file
 from orss.services.run.api import default_output_dir
+from orss.services.run.materials import RunSpectra
 
 GRID = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
 
@@ -222,3 +224,17 @@ def test_a_sun_replaced_by_the_run_is_warned_with_both_values(
 def test_default_output_directory_is_named_after_the_run() -> None:
     assert default_output_dir("a/yard.run.yaml") == Path("outputs/yard")
     assert default_output_dir("yard.run.json", preview=True) == Path("outputs/yard-preview")
+
+
+@pytest.mark.parametrize(
+    ("grid_nm", "needed_nm"),
+    # the transfer grid reaches past the pack, and its last bin overlaps a band at the end
+    [((981.0, 991.0, 1001.0, 1011.0), (994.0, 1000.0)), ((389.0, 399.0, 409.0), (400.0, 406.0))],
+)
+def test_a_band_at_the_end_of_the_pack_can_use_its_spectra(
+    pack: MaterialPack, grid_nm: tuple[float, ...], needed_nm: tuple[float, float]
+) -> None:
+    spectra = RunSpectra(np.array(grid_nm), pack, [needed_nm], lambda: None)
+    spectra.check(ClassSpectrum(type="class", **{"class": "soil.dry.loam"}), "scene", "/x")
+    value = spectra.draw("soil.dry.loam", np.random.default_rng(1)).values
+    assert value == pytest.approx(np.full(len(grid_nm), 0.4), rel=1e-6, abs=0)

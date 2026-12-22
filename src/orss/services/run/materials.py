@@ -140,7 +140,17 @@ class RunSpectra:
         from orss.materials import OPAQUE_WATER_VAPOUR_NM, GapBridge
 
         low, high = pack.grid.start_nm, pack.grid.stop_nm
-        needed = [(max(a, low), min(b, high)) for a, b in self.needed_nm if a < high and b > low]
+        # Nothing is extrapolated, so a run wavelength beyond the pack has no value of its own
+        # and takes the end value (the fill): a band there must not require one of its bin.
+        grid = self.wavelength_nm
+        middle = (grid[1:] + grid[:-1]) / 2
+        low_inside = max([low, *middle[grid[:-1] < low]])
+        high_inside = min([high, *middle[grid[1:] > high]])
+        needed = [
+            (max(a, low_inside), min(b, high_inside))
+            for a, b in self.needed_nm
+            if min(b, high_inside) - max(a, low_inside) > 0.01
+        ]
         return pack.for_run(
             SpectralGrid(self.wavelength_nm),
             needed or [(low, high)],
