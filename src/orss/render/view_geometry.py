@@ -31,6 +31,7 @@ __all__ = [
     "CONTROL_SPACING_DEG",
     "EARTH_RADIUS_M",
     "PixelGeometry",
+    "control_directions",
     "control_points",
     "frame_span_deg",
     "frame_view_nodes",
@@ -38,6 +39,7 @@ __all__ = [
     "one_view_suffices",
     "pixel_geometry",
     "slant_range_m",
+    "sun_zenith_span_deg",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -197,11 +199,14 @@ def control_points(
 ) -> tuple[FloatArray, FloatArray]:
     """Image coordinates ``u`` and ``v`` of the lines of a frame's control grid: from edge to
     edge, evenly, neighbours at most ``spacing_deg`` of view direction apart at the image centre
-    (less elsewhere: a pixel's angle is largest at the centre)."""
+    (less elsewhere: a pixel's angle is largest at the centre). Where that would take as many
+    lines as there are pixels, the lines are the pixel centres."""
 
     def lines(pixels: int) -> FloatArray:
         angle_rad = camera.gsd_m / camera.altitude_m
         cells = max(1, math.ceil(pixels * angle_rad / math.radians(spacing_deg) - 1e-9))
+        if cells >= pixels > 1:
+            return np.arange(pixels) + 0.5  # one at each pixel centre: nothing to blend
         return np.linspace(0.0, pixels, cells + 1)
 
     return lines(camera.cols), lines(camera.rows)
@@ -229,6 +234,31 @@ def one_view_suffices(span_deg: float, centre_zenith_deg: float) -> bool:
     return span_deg * (1.0 + 3.0 * math.tan(math.radians(centre_zenith_deg))) <= 1.0
 
 
+def control_directions(
+    camera: Camera,
+) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
+    """The control grid of :func:`control_points` and the view from each of its points, seen
+    from the ground at the target's height: ``u``, ``v``, and zenith and azimuth ``(len(v),
+    len(u))``, degrees."""
+    u, v = control_points(camera)
+    grid_v, grid_u = np.meshgrid(v, u, indexing="ij")
+    seen = _meet(camera, grid_u, grid_v, camera.target_m[2])
+    zenith, azimuth = _zenith_azimuth(seen, seen.to_camera)
+    return u, v, zenith, azimuth
+
+
+def sun_zenith_span_deg(camera: Camera, sun_zenith_deg: float, sun_azimuth_deg: float) -> float:
+    """How much the sun's zenith angle differs over the frame, degrees: the largest less the
+    smallest of its values at the control points, each from that point's own vertical."""
+    u, v = control_points(camera)
+    grid_v, grid_u = np.meshgrid(v, u, indexing="ij")
+    seen = _meet(camera, grid_u, grid_v, camera.target_m[2])
+    z, a = math.radians(sun_zenith_deg), math.radians(sun_azimuth_deg)
+    sun = np.array([math.sin(z) * math.sin(a), math.sin(z) * math.cos(a), math.cos(z)])
+    zenith, _ = _zenith_azimuth(seen, np.broadcast_to(sun, seen.up.shape))
+    return float(np.nanmax(zenith) - np.nanmin(zenith))
+
+
 def frame_view_nodes(camera: Camera, solar_azimuth_deg: float) -> tuple[ViewNode, ...]:
     """The nodes of the view lattice that the control points of a frame are interpolated from,
     in lattice order. Only these need tables, and they cover the cells the frame's directions
@@ -237,10 +267,7 @@ def frame_view_nodes(camera: Camera, solar_azimuth_deg: float) -> tuple[ViewNode
     Raises:
         OutsideAnalyticValidityError: a control point is seen at more than 70 degrees.
     """
-    u, v = control_points(camera)
-    grid_v, grid_u = np.meshgrid(v, u, indexing="ij")
-    seen = _meet(camera, grid_u, grid_v, camera.target_m[2])
-    zenith, azimuth = _zenith_azimuth(seen, seen.to_camera)
+    _, _, zenith, azimuth = control_directions(camera)
     nodes: set[ViewNode] = set()
     for z, a in zip(zenith.ravel(), azimuth.ravel(), strict=True):
         nodes.update(node for node, _ in view_stencil(float(z), float(a) - solar_azimuth_deg))

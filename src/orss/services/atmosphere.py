@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
@@ -37,6 +37,7 @@ from orss.atmosphere.model import (
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.spec.models import AtmosphereSpec, NoAtmosphere, StandardProfileAtmosphere
 from orss.atmosphere.sun import solar_position
+from orss.atmosphere.views import ViewNode
 from orss.core import SpectralGrid
 from orss.errors import GasError, SpecValidationError
 from orss.services.specs.acquisition import EffectiveAcquisition
@@ -44,6 +45,7 @@ from orss.services.table_cache import (
     TABLE_CACHE_VARIABLE,
     cache_problem,
     cached_compute,
+    cached_views,
     has_entry,
 )
 from orss.specs.codes import IssueCode, Severity
@@ -180,6 +182,12 @@ class AtmosphereSetup:
         default, ``ORSS_TABLE_CACHE=off`` switches it off)."""
         wanted = self.grid if grid is None else grid
         return cached_compute(self.backend, self.state, self.geometry, wanted)
+
+    def compute_view_tables(self, nodes: Iterable[ViewNode]) -> dict[ViewNode, AtmosphereTables]:
+        """Tables at nodes of the view lattice, on the resolved grid, through the same cache;
+        only the discrete-ordinates backend computes them (ADR-0005)."""
+        assert isinstance(self.backend, DiscreteOrdinatesBackend)  # noqa: S101 - caller checks
+        return cached_views(self.backend, self.state, self.geometry, self.grid, nodes)
 
 
 def _warning(document: str, path: str, code: IssueCode, message: str, value: object) -> Issue:
