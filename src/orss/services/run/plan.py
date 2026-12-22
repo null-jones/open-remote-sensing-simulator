@@ -147,6 +147,10 @@ def _input_hash(
         data = spec.model_dump(mode="json", by_alias=True)
         if spec is bundle.sensor:
             _without_unset_blur(data)
+        # An unset heading is left out, so that runs without one hash as before it existed.
+        acquisition = data.get("acquisition")
+        if acquisition and acquisition.get("image_top_azimuth_deg") is None:
+            acquisition.pop("image_top_azimuth_deg", None)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())

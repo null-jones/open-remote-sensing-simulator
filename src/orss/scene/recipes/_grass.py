@@ -55,8 +55,12 @@ def turf(use: Materials, thin_share: float, dry: float = 0.0, thatch: float = 0.
     if len(used) < 2:  # a blend needs two parts
         used = [("grass_lush", 0.5), ("grass_thin", 0.5)]
     total = sum(share for _, share in used)
+    shares = [round(share / total, 4) for _, share in used]
+    # Rounded shares can add to 1.0001, which a scene refuses: the largest takes what is left.
+    largest = shares.index(max(shares))
+    shares[largest] = round(1.0 - (sum(shares) - shares[largest]), 4)
     blend = [
-        {"material": use(role), "share": round(share / total, 4), "brightness": _MOTTLE}
-        for role, share in used
+        {"material": use(role), "share": share, "brightness": _MOTTLE}
+        for (role, _), share in zip(used, shares, strict=True)
     ]
     return {"scales_m": [9.0, 2.5, 0.7, 0.22, 0.07], "sharpness": 0.55, "blend": blend}

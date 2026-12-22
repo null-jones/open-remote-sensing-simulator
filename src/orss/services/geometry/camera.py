@@ -1,12 +1,13 @@
 """The camera of a run: where it is, what it sees and how big its pixels are on the ground.
 
 The conventions are the ones the renderer is tested against (``validation/l1/geometry.py``,
-``View``) with the camera heading fixed at 0, as the sensor document has no heading:
+``View``). The heading is the run's ``acquisition.image_top_azimuth_deg``:
 
 * The camera is at height ``altitude_m`` above the ground plane, in the direction
   ``(view_zenith_deg, view_azimuth_deg)`` from the target point on the ground.
-* The top of the image points north, as nearly as the line of sight allows, and the image is
-  not mirrored (right = forward x up).
+* The top of the image points towards ``image_top_azimuth_deg`` (clockwise from north, 0 by
+  default), as nearly as the line of sight allows, and the image is not mirrored
+  (right = forward x up).
 * The image plane is at distance ``altitude_m`` along the boresight, with square pixels of
   ``nadir_gsd_m``: the GSD at nadir is altitude x pixel pitch / focal length.
 * Pixel ``(row, column)`` covers ``row <= v <= row + 1``, ``column <= u <= column + 1``.
@@ -63,6 +64,7 @@ class Camera:
     view_zenith_deg: float = 0.0
     view_azimuth_deg: float = 0.0
     target_m: tuple[float, float] = (0.0, 0.0)
+    image_top_azimuth_deg: float = 0.0
 
     @classmethod
     def of(cls, sensor: SensorSpec, acquisition: EffectiveAcquisition) -> "Camera":
@@ -83,6 +85,7 @@ class Camera:
             acquisition.view_zenith_deg,
             acquisition.view_azimuth_deg,
             acquisition.scene_centre_offset_m,
+            acquisition.image_top_azimuth_deg,
         )
 
     @property
@@ -105,8 +108,9 @@ class Camera:
     def axes(self) -> tuple[FloatArray, FloatArray, FloatArray]:
         """Unit vectors (right, up, forward) of the image."""
         forward = -self.to_sensor
-        north = np.array([0.0, 1.0, 0.0])
-        up = north - (north @ forward) * forward
+        heading_rad = math.radians(self.image_top_azimuth_deg)
+        heading = np.array([math.sin(heading_rad), math.cos(heading_rad), 0.0])
+        up = heading - (heading @ forward) * forward
         up = up / np.linalg.norm(up)
         return np.cross(forward, up), up, forward
 
