@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Mapping
 from datetime import UTC, datetime
 from types import MappingProxyType
 
@@ -31,6 +31,10 @@ _SAME_POSITION_DEG = 5e-8
 type MemberData = tuple[MemberKind, int, str, tuple[LatLon | None, ...]]
 
 
+def _close(a: LatLon, b: LatLon) -> bool:
+    return max(abs(a.lat_deg - b.lat_deg), abs(a.lon_deg - b.lon_deg)) <= _SAME_POSITION_DEG
+
+
 def short(value: object) -> str:
     """``value`` for an error message: quoted, escaped and cut."""
     text = repr(value[:81] if isinstance(value, str | bytes) else value)
@@ -50,10 +54,12 @@ class Builder:
         self._nodes: dict[int, OsmNode] = {}
         self._ways: dict[int, OsmWay] = {}
         self._relations: dict[int, OsmRelation] = {}
-        self._skipped: dict[str, set[int]] = {kind: set() for kind in MEMBER_KINDS}
+        self._deleted: dict[MemberKind, set[int]] = {k: set() for k in MEMBER_KINDS.values()}
+        self._stubs: dict[MemberKind, dict[int, Mapping[str, str]]] = {
+            k: {} for k in MEMBER_KINDS.values()
+        }
         self._geometry: dict[int, LatLon] = {}
-        self._deleted = 0
-        self._stubs = 0
+        self._merged = 0
         self._elements = 0
         self._references = 0
         self._tags = 0
@@ -139,31 +145,67 @@ class Builder:
         if self._elements > limits.MAX_ELEMENTS:
             raise self.over("elements", "MAX_ELEMENTS", limits.MAX_ELEMENTS)
 
-    def _claim(self, kind: MemberKind, element_id: int) -> None:
+    # An id may appear more than once: Overpass prints it again for each set that holds it
+    # ("out body; >; out skel qt;"). Copies that agree are merged; what one copy leaves out
+    # (tags, centre, geometry) is taken from the other. A copy with nothing in it at all
+    # agrees with any copy that is not deleted.
+
+    def _differ(self, kind: MemberKind, element_id: int, what: str) -> OsmFormatError:
+        return self.fail(f"{kind} id {element_id} appears twice and the copies disagree: {what}")
+
+    def _not_deleted(self, kind: MemberKind, element_id: int) -> None:
+        if element_id in self._deleted[kind]:
+            raise self._differ(kind, element_id, "one is deleted and the other is not")
+
+    def _tags_of(
+        self, kind: MemberKind, element_id: int, a: Mapping[str, str], b: Mapping[str, str]
+    ) -> Mapping[str, str]:
+        if a and b and a != b:
+            keys = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+            raise self._differ(kind, element_id, f"tag {short(keys[0])} differs")
+        return a or b
+
+    def _center_of(
+        self, kind: MemberKind, element_id: int, a: LatLon | None, b: LatLon | None
+    ) -> LatLon | None:
+        if a is not None and b is not None and not _close(a, b):
+            raise self._differ(kind, element_id, f"centre {tuple(a)} and {tuple(b)}")
+        return a or b
+
+    def deleted(self, kind: MemberKind, element_id: int) -> None:
         held: dict[MemberKind, Container[int]] = {
             "node": self._nodes,
             "way": self._ways,
             "relation": self._relations,
         }
-        if element_id in held[kind] or element_id in self._skipped[kind]:
-            raise self.fail(
-                f"{kind} id {element_id} appears twice (in Overpass, combine the sets first: "
-                "'(._;>;); out body;' prints each element once)"
-            )
-
-    def deleted(self, kind: MemberKind, element_id: int) -> None:
-        self._claim(kind, element_id)
-        self._skipped[kind].add(element_id)
-        self._deleted += 1
+        if element_id in held[kind] or element_id in self._stubs[kind]:
+            raise self._differ(kind, element_id, "one is deleted and the other is not")
+        if element_id in self._deleted[kind]:
+            self._merged += 1
+        self._deleted[kind].add(element_id)
 
     def node(self, element_id: int, position: LatLon | None, tags: dict[str, str]) -> None:
-        self._claim("node", element_id)
-        if position is None:
-            self._skipped["node"].add(element_id)
-            self._stubs += 1
+        self._not_deleted("node", element_id)
+        new: Mapping[str, str] = MappingProxyType(tags) if tags else _NO_TAGS
+        old = self._nodes.get(element_id)
+        stub = self._stubs["node"].get(element_id)
+        if old is not None:
+            self._merged += 1
+            held = LatLon(old.lat_deg, old.lon_deg)
+            if position is not None and not _close(held, position):
+                what = f"position {tuple(held)} and {tuple(position)}"
+                raise self._differ("node", element_id, what)
+            new = self._tags_of("node", element_id, old.tags, new)
+            self._nodes[element_id] = OsmNode(element_id, held.lat_deg, held.lon_deg, new)
             return
-        proxy = MappingProxyType(tags) if tags else _NO_TAGS
-        self._nodes[element_id] = OsmNode(element_id, position.lat_deg, position.lon_deg, proxy)
+        if stub is not None:
+            self._merged += 1
+            new = self._tags_of("node", element_id, stub, new)
+        if position is None:
+            self._stubs["node"][element_id] = new
+            return
+        self._stubs["node"].pop(element_id, None)
+        self._nodes[element_id] = OsmNode(element_id, position.lat_deg, position.lon_deg, new)
 
     def geometry_node(self, element_id: int, position: LatLon) -> None:
         """A node position given inside another element (``out geom``)."""
@@ -171,7 +213,7 @@ class Builder:
         self._same(element_id, known, position)
 
     def _same(self, node_id: int, a: LatLon, b: LatLon) -> None:
-        if max(abs(a.lat_deg - b.lat_deg), abs(a.lon_deg - b.lon_deg)) > _SAME_POSITION_DEG:
+        if not _close(a, b):
             raise OsmFormatError(
                 f"{self.name}: node {node_id} is given two positions, {tuple(a)} and {tuple(b)}"
             )
@@ -184,16 +226,28 @@ class Builder:
         tags: dict[str, str],
         center: LatLon | None,
     ) -> None:
-        self._claim("way", element_id)
+        self._not_deleted("way", element_id)
         for node_id, point in zip(node_ids, geometry, strict=False):
             if point is not None:
                 self.geometry_node(node_id, point)
-        if not node_ids and not tags:
-            self._skipped["way"].add(element_id)
-            self._stubs += 1
+        old = self._ways.get(element_id)
+        empty = not node_ids and not tags
+        if old is not None or element_id in self._stubs["way"]:
+            self._merged += 1
+            if empty:
+                return
+        if empty:
+            self._stubs["way"][element_id] = _NO_TAGS
             return
-        proxy = MappingProxyType(tags) if tags else _NO_TAGS
-        self._ways[element_id] = OsmWay(element_id, tuple(node_ids), proxy, center)
+        self._stubs["way"].pop(element_id, None)
+        refs = tuple(node_ids)
+        proxy: Mapping[str, str] = MappingProxyType(tags) if tags else _NO_TAGS
+        if old is not None:
+            if old.node_ids != refs:
+                raise self._differ("way", element_id, "node references differ")
+            proxy = self._tags_of("way", element_id, old.tags, proxy)
+            center = self._center_of("way", element_id, old.center, center)
+        self._ways[element_id] = OsmWay(element_id, refs, proxy, center)
 
     def relation(
         self,
@@ -202,14 +256,46 @@ class Builder:
         tags: dict[str, str],
         center: LatLon | None,
     ) -> None:
-        self._claim("relation", element_id)
-        if not members and not tags:
-            self._skipped["relation"].add(element_id)
-            self._stubs += 1
+        self._not_deleted("relation", element_id)
+        old = self._relations.get(element_id)
+        empty = not members and not tags
+        if old is not None or element_id in self._stubs["relation"]:
+            self._merged += 1
+            if empty:
+                return
+        if empty:
+            self._stubs["relation"][element_id] = _NO_TAGS
             return
-        proxy = MappingProxyType(tags) if tags else _NO_TAGS
+        self._stubs["relation"].pop(element_id, None)
         built = tuple(OsmMember(*m) for m in members)
+        proxy: Mapping[str, str] = MappingProxyType(tags) if tags else _NO_TAGS
+        if old is not None:
+            built = self._members_of(element_id, old.members, built)
+            proxy = self._tags_of("relation", element_id, old.tags, proxy)
+            center = self._center_of("relation", element_id, old.center, center)
         self._relations[element_id] = OsmRelation(element_id, built, proxy, center)
+
+    def _members_of(
+        self, element_id: int, a: tuple[OsmMember, ...], b: tuple[OsmMember, ...]
+    ) -> tuple[OsmMember, ...]:
+        def names(members: tuple[OsmMember, ...]) -> list[tuple[str, int, str]]:
+            return [(m.kind, m.ref, m.role) for m in members]
+
+        if names(a) != names(b):
+            raise self._differ("relation", element_id, "members differ")
+        merged = []
+        for x, y in zip(a, b, strict=True):
+            points = x.geometry or y.geometry
+            if x.geometry and y.geometry:
+                pairs = list(zip(x.geometry, y.geometry, strict=False))
+                if len(x.geometry) != len(y.geometry) or any(
+                    p is not None and q is not None and not _close(p, q) for p, q in pairs
+                ):
+                    what = f"geometry of member {x.kind} {x.ref} differs"
+                    raise self._differ("relation", element_id, what)
+                points = tuple(p or q for p, q in pairs)
+            merged.append(OsmMember(x.kind, x.ref, x.role, points))
+        return tuple(merged)
 
     # ---------------------------------------------------------------- finish
 
@@ -243,8 +329,9 @@ class Builder:
             node = self._nodes.get(node_id)
             if node is not None:
                 self._same(node_id, LatLon(node.lat_deg, node.lon_deg), point)
-            elif node_id not in self._skipped["node"]:
-                self._nodes[node_id] = OsmNode(node_id, point.lat_deg, point.lon_deg, _NO_TAGS)
+            elif node_id not in self._deleted["node"]:
+                tags = self._stubs["node"].pop(node_id, _NO_TAGS)
+                self._nodes[node_id] = OsmNode(node_id, point.lat_deg, point.lon_deg, tags)
         self._geometry.clear()
 
         missing_nodes: set[int] = set()
@@ -280,8 +367,9 @@ class Builder:
             timestamp=self.timestamp,
             generator=self.generator,
             notice=self.notice,
-            skipped_deleted=self._deleted,
-            skipped_stubs=self._stubs,
+            skipped_deleted=sum(map(len, self._deleted.values())),
+            skipped_stubs=sum(map(len, self._stubs.values())),
+            merged_duplicates=self._merged,
             missing_node_ids=frozenset(missing_nodes),
             incomplete_way_ids=tuple(sorted(incomplete_ways)),
             missing_member_count=missing_members,

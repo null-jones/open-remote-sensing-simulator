@@ -110,6 +110,8 @@ class OsmExtract:
         skipped_deleted: elements marked deleted (``visible="false"`` or ``action="delete"``).
         skipped_stubs: elements with nothing in them: a node without a position, or a way or
             relation with no references and no tags.
+        merged_duplicates: copies of an element already read (same id, agreeing content) that
+            were merged into it.
         missing_node_ids: ids that ways refer to but the extract does not hold.
         incomplete_way_ids: ways with a missing node or with no nodes at all, ascending.
         missing_member_count: relation members that are neither held nor given as complete
@@ -127,6 +129,7 @@ class OsmExtract:
     notice: str | None = None
     skipped_deleted: int = 0
     skipped_stubs: int = 0
+    merged_duplicates: int = 0
     missing_node_ids: frozenset[int] = frozenset()
     incomplete_way_ids: tuple[int, ...] = ()
     missing_member_count: int = 0
@@ -154,7 +157,7 @@ class OsmExtract:
         return GeoBounds(min(lats), min(lons), max(lats), max(lons))
 
     def report(self) -> tuple[str, ...]:
-        """One sentence for each kind of gap; empty for a complete extract."""
+        """One sentence for each thing left out, missing or merged; empty if there is none."""
         lines = []
         if self.incomplete_way_ids:
             lines.append(
@@ -170,4 +173,6 @@ class OsmExtract:
             lines.append(f"{self.skipped_deleted} deleted element(s) were left out")
         if self.skipped_stubs:
             lines.append(f"{self.skipped_stubs} element(s) without any content were left out")
+        if self.merged_duplicates:
+            lines.append(f"{self.merged_duplicates} repeated element(s) were merged")
         return tuple(lines)

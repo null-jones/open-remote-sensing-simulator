@@ -320,6 +320,190 @@ def test_criterion_2_left_out_elements_are_reported() -> None:
     )
 
 
+# ---------------------------------------------------------------- repeated elements
+
+# What "out body; >; out skel qt;" prints: the sets with tags, then their parts again bare.
+_BODY = [
+    {"type": "node", "id": 1, "lat": 1.0, "lon": 2.0, "tags": {"amenity": "bench"}},
+    {"type": "way", "id": 10, "nodes": [1, 2], "tags": {"highway": "path"}},
+    {
+        "type": "relation",
+        "id": 20,
+        "members": [{"type": "way", "ref": 10, "role": "outer"}],
+        "tags": {"type": "multipolygon"},
+    },
+]
+_SKEL = [
+    {"type": "node", "id": 1, "lat": 1.0, "lon": 2.0},
+    {"type": "node", "id": 2, "lat": 3.0, "lon": 4.0},
+    {"type": "way", "id": 10, "nodes": [1, 2]},
+    {"type": "relation", "id": 20, "members": [{"type": "way", "ref": 10, "role": "outer"}]},
+]
+_BODY_XML = (
+    '<node id="1" lat="1.0" lon="2.0"><tag k="amenity" v="bench"/></node>'
+    '<way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="path"/></way>'
+    '<relation id="20"><member type="way" ref="10" role="outer"/>'
+    '<tag k="type" v="multipolygon"/></relation>'
+)
+_SKEL_XML = (
+    '<node id="1" lat="1.0" lon="2.0"/><node id="2" lat="3.0" lon="4.0"/>'
+    '<way id="10"><nd ref="1"/><nd ref="2"/></way>'
+    '<relation id="20"><member type="way" ref="10" role="outer"/></relation>'
+)
+
+
+@pytest.mark.parametrize("skel_first", [False, True])
+def test_repeated_elements_of_the_overpass_idiom_are_merged(skel_first: bool) -> None:
+    xml = [_BODY_XML, _SKEL_XML]
+    items = [_BODY, _SKEL]
+    if skel_first:
+        xml.reverse()
+        items.reverse()
+    a = parse_osm(_xml("".join(xml)))
+    b = parse_osm(_elements(*items[0], *items[1]))
+    assert a == b
+    assert a.merged_duplicates == 3
+    assert sorted(a.nodes) == [1, 2]
+    assert a.nodes[1].tags == {"amenity": "bench"}
+    assert a.ways[10].tags == {"highway": "path"}
+    assert a.ways[10].node_ids == (1, 2)
+    assert a.relations[20].tags == {"type": "multipolygon"}
+    assert a.report() == ("3 repeated element(s) were merged",)
+
+
+def test_repeated_elements_fill_in_what_a_copy_leaves_out() -> None:
+    extract = parse_osm(
+        _elements(
+            {"type": "node", "id": 1},  # nothing at all
+            {"type": "node", "id": 1, "lat": 1, "lon": 2},
+            {"type": "node", "id": 1},
+            {"type": "node", "id": 3, "tags": {"a": "b"}},  # tags only
+            {"type": "node", "id": 3, "lat": 1, "lon": 2},
+            {"type": "way", "id": 5},
+            {"type": "way", "id": 5, "nodes": [1], "center": _P},
+            {"type": "way", "id": 5, "nodes": [1], "tags": {"a": "b"}},
+            {"type": "way", "id": 5},
+            {"type": "way", "id": 6},
+            {"type": "way", "id": 6},
+            {"type": "relation", "id": 7},
+            {"type": "relation", "id": 7},
+            {"type": "relation", "id": 7, "members": [{"type": "way", "ref": 8}]},
+            {
+                "type": "relation",
+                "id": 7,
+                "members": [{"type": "way", "ref": 8, "geometry": [_P, None]}],
+            },
+            {
+                "type": "relation",
+                "id": 7,
+                "members": [{"type": "way", "ref": 8, "geometry": [None, _Q]}],
+            },
+            {"type": "relation", "id": 7},
+            {"type": "node", "id": 9, "visible": False},
+            {"type": "node", "id": 9, "visible": False},
+            {"type": "way", "id": 11, "nodes": [12], "geometry": [_Q]},
+            {"type": "node", "id": 12, "tags": {"c": "d"}},
+        )
+    )
+    assert extract.nodes[3].tags == {"a": "b"}
+    assert extract.nodes[12].tags == {"c": "d"}  # tags from the stub, position from geometry
+    assert extract.ways[5].center == LatLon(1, 2)
+    assert extract.ways[5].tags == {"a": "b"}
+    assert extract.relations[7].members[0].geometry == (LatLon(1, 2), LatLon(3, 4))
+    assert extract.skipped_stubs == 1  # way 6
+    assert extract.skipped_deleted == 1
+    assert extract.merged_duplicates == 13
+
+
+def _n(**fields: object) -> dict:  # type: ignore[type-arg]
+    return {"type": "node", "id": 1, "lat": 1, "lon": 2, **fields}
+
+
+def _w(**fields: object) -> dict:  # type: ignore[type-arg]
+    return {"type": "way", "id": 1, "nodes": [1, 2], **fields}
+
+
+def _r(*members: object, **fields: object) -> dict:  # type: ignore[type-arg]
+    default = [{"type": "way", "ref": 1, "role": "outer"}]
+    return {"type": "relation", "id": 1, "members": list(members) or default, **fields}
+
+
+def _m(**fields: object) -> dict:  # type: ignore[type-arg]
+    return {"type": "way", "ref": 1, "role": "outer", **fields}
+
+
+CONTRADICTIONS = {
+    "node_position": (_n(), _n(lat=1.001), r"node id 1 .*disagree: position"),
+    "node_tags": (_n(tags={"a": "1"}), _n(tags={"a": "2"}), "node id 1 .*tag 'a' differs"),
+    "node_tag_keys": (_n(tags={"a": "1"}), _n(tags={"b": "1"}), "tag 'a' differs"),
+    "node_deleted_after": (_n(), _n(visible=False), "node id 1 .*deleted"),
+    "node_deleted_before": (_n(visible=False), _n(), "node id 1 .*deleted"),
+    "stub_deleted": ({"type": "node", "id": 1}, _n(visible=False), "deleted"),
+    "way_refs": (_w(), _w(nodes=[2, 1]), "way id 1 .*node references differ"),
+    "way_refs_left_out": (_w(tags={"a": "1"}), _w(nodes=[], tags={"a": "1"}), "references"),
+    "way_tags": (_w(tags={"a": "1"}), _w(tags={"a": "2"}), "way id 1 .*tag 'a'"),
+    "way_center": (_w(center=_P), _w(center=_Q), "way id 1 .*centre"),
+    "way_deleted": (_w(), _w(visible=False), "way id 1 .*deleted"),
+    "way_geometry": (
+        _w(geometry=[_P, _Q]),
+        _w(geometry=[_P, _R]),
+        "node 2 is given two positions",
+    ),
+    "member_ref": (_r(), _r(_m(ref=2)), "relation id 1 .*members differ"),
+    "member_role": (_r(), _r(_m(role="inner")), "members differ"),
+    "member_order": (_r(_m(), _m(ref=2)), _r(_m(ref=2), _m()), "members differ"),
+    "member_geometry": (
+        _r(_m(geometry=[_P])),
+        _r(_m(geometry=[_Q])),
+        "geometry of member way 1 differs",
+    ),
+    "member_geometry_length": (
+        _r(_m(geometry=[_P])),
+        _r(_m(geometry=[_P, _Q])),
+        "geometry of member",
+    ),
+    "relation_tags": (_r(tags={"a": "1"}), _r(tags={"a": "2"}), "relation id 1 .*tag 'a'"),
+    "relation_center": (_r(center=_P), _r(center=_Q), "centre"),
+    "relation_deleted": (_r(visible=False), _r(), "relation id 1 .*deleted"),
+}
+
+
+def _as_xml(element: dict) -> str:  # type: ignore[type-arg]
+    def point(p: dict) -> str:  # type: ignore[type-arg]
+        return f'lat="{p["lat"]}" lon="{p["lon"]}"'
+
+    kind = element["type"]
+    attributes = f'id="{element["id"]}"'
+    if "lat" in element:
+        attributes += " " + point(element)
+    if element.get("visible") is False:
+        attributes += ' visible="false"'
+    body = "".join(f'<tag k="{k}" v="{v}"/>' for k, v in element.get("tags", {}).items())
+    if "center" in element:
+        body += f"<center {point(element['center'])}/>"
+    geometry = element.get("geometry", [])
+    for index, ref in enumerate(element.get("nodes", [])):
+        where = point(geometry[index]) if geometry else ""
+        body += f'<nd ref="{ref}" {where}/>'
+    for member in element.get("members", []):
+        points = "".join(f"<nd {point(p)}/>" for p in member.get("geometry", []))
+        body += (
+            f'<member type="{member["type"]}" ref="{member["ref"]}" role="{member["role"]}">'
+            f"{points}</member>"
+        )
+    return f"<{kind} {attributes}>{body}</{kind}>"
+
+
+@pytest.mark.parametrize("fmt", ["xml", "json"])
+@pytest.mark.parametrize("name", sorted(CONTRADICTIONS))
+def test_repeated_elements_that_contradict_are_refused(name: str, fmt: str) -> None:
+    first, second, message = CONTRADICTIONS[name]
+    as_xml = fmt == "xml"
+    data = _xml(_as_xml(first) + _as_xml(second)) if as_xml else _elements(first, second)
+    with pytest.raises(OsmFormatError, match=message):
+        parse_osm(data)
+
+
 # ---------------------------------------------------------------- criterion 3
 
 NODE = '<node id="1" lat="1" lon="2"/>'
@@ -367,8 +551,6 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "gzip": (b"\x1f\x8b\x08rest", "compressed"),
     "empty": (b"", "is empty"),
     "other_text": (b"id,lat,lon", "neither"),
-    "duplicate_id": (_xml(NODE + NODE), "node id 1 appears twice"),
-    "duplicate_deleted": (_xml(NODE + '<node id="1" visible="false"/>'), "appears twice"),
     "duplicate_tag": (
         _xml('<way id="1"><tag k="a" v="1"/><tag k="a" v="2"/></way>'),
         "tag key 'a' appears twice",
@@ -438,10 +620,6 @@ REFUSED: dict[str, tuple[bytes, str]] = {
     "json_duplicate_tag": (
         _raw('{"type": "way", "id": 1, "tags": {"a": "1", "a": "2"}}'),
         "duplicate JSON key 'a'",
-    ),
-    "json_duplicate_id": (
-        _elements({"type": "way", "id": 1, "nodes": [1]}, {"type": "way", "id": 1, "nodes": [2]}),
-        "way id 1 appears twice",
     ),
     "json_nan": (_raw('{"type": "node", "id": 1, "lat": NaN, "lon": 0}'), "NaN is not a finite"),
     "json_infinity": (_raw('{"type": "node", "id": 1, "lat": Infinity, "lon": 0}'), "finite"),

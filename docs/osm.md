@@ -35,8 +35,11 @@ Ids may be negative. Version, changeset and user of an element are not kept.
 - With `out geom`, node positions given inside ways and node members become nodes (without tags,
   unless the node is also listed). Points of a way member whose way is not listed stay on the
   member (`OsmMember.geometry`). Two different positions for one node are refused.
-- Each id may appear once per element type. A query that prints a set twice, such as
-  `out body; >; out skel qt;`, is refused; use `(._;>;); out body;`.
+- An element may be printed more than once, as in the common Overpass query
+  `out body; >; out skel qt;`. Copies that agree are merged and counted: same position (node) or
+  same references or members (way, relation), and tags (and centre, member geometry) equal or
+  absent on one side. Copies that contradict each other are refused, naming the id and what
+  differs.
 - An Overpass reply with a `remark` or `error` (for example a timeout) is refused, because data
   may be missing.
 
