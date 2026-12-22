@@ -21,6 +21,34 @@ amounts with no published source are marked "chosen".
 pack and draws the rest by hand; materials whose id starts with `illustrative_` are not
 measurements. `measured` uses measured asphalt and concrete too; `illustrative` uses none.
 
+## Real vehicles and plants
+
+With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
+files fetched) the recipes place real models instead of boxes and balls:
+
+```bash
+export ORSS_ASSET_LIBRARY=/path/to/open-remote-sensing-assets/assets   # or --assets DIR
+orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
+```
+
+* A scene names a mesh by a path beside itself, so the files used are copied to
+  `assets/<category>/<id>/` next to the document (`documents/scenes/assets/` in a project), once
+  each, checked against the manifest's SHA-256, with each asset's `ATTRIBUTION.md`. A file that
+  is there and differs is not overwritten, and no link is followed. `--assets` or
+  `ORSS_ASSET_LIBRARY` is the only way to name a library; the MCP server reads its own
+  environment, and a document that is only returned (no project) has the simple shapes.
+* Each slot takes the material of the class in the manifest; slots that allow any car paint get
+  the car's colour. The document's `references` name every asset with author and licence. A run's
+  provenance does not yet carry them.
+* `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail (L1 up to
+  0.15 m, else L0) and leaves out assets whose `finest_pixel_m` is coarser than the pixel. At
+  0.08 m only the more detailed vehicles remain, so the mix there is narrow.
+* Vehicles that do not fit a bay (with 0.7 m of overhang into the aisle) are not parked. Kinds
+  are mixed differently for `uk` and `us`; the shares are chosen. Paint colours follow the Axalta
+  Global Automotive Color Popularity Report 2025 (see `car_park._PAINTS`).
+* The manifests' surface detail maps are not used: the scene format has no place for them.
+  Buildings are not placed, because the brick buildings carry their windows in such maps.
+
 ## Pictures without the renderer
 
 `orss.scene.recipes.preview.render(spec, (west, south, east, north), pixel_m=0.08)` draws a
@@ -62,7 +90,8 @@ where cars stand) with faint thin lines and hardly any sharp cracks; the recipes
 
 ## Limits
 
-* Cars are single boxes, trees are spheres, the building is a box.
+* Without an asset library cars are boxes and trees are spheres. The building is always a box.
+* The preview below only marks mesh objects.
 * Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
   or fades a path at its ends.
 * `crack_m_per_m2` is the cracked area over the crack width. The crack field's cracks taper, so
