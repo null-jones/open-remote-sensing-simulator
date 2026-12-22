@@ -14,8 +14,10 @@ from __future__ import annotations
 import math
 import multiprocessing
 import os
+import warnings
 from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol
@@ -136,11 +138,20 @@ def _solve_all(
     if workers == 1 or len(chunks) == 1:
         return np.concatenate([_solve_chunk(chunk) for chunk in chunks])
     context = multiprocessing.get_context("spawn")
-    with (
-        _single_threaded_children(),
-        ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool,
-    ):
-        return np.concatenate(list(pool.map(_solve_chunk, chunks)))
+    try:
+        with (
+            _single_threaded_children(),
+            ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool,
+        ):
+            return np.concatenate(list(pool.map(_solve_chunk, chunks)))
+    except BrokenProcessPool:
+        # For example a script without an ``if __name__ == "__main__"`` guard.
+        warnings.warn(
+            "worker processes could not start; solving in this process",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+        return np.concatenate([_solve_chunk(chunk) for chunk in chunks])
 
 
 def _bracket(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64], FloatArray]:

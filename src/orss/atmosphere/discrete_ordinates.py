@@ -36,6 +36,8 @@ from orss.atmosphere.analytic import (
     aerosol_optical_depth,
     rayleigh_optical_depth,
 )
+from orss.atmosphere.gas.table import GasTable
+from orss.atmosphere.gas_tables import compute_with_gas
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -140,15 +142,29 @@ def standard_pressure_hpa(altitude_m: float) -> float:
 
 
 def default_backend(
-    solar_1au: SolarSpectrum, aerosol_scale_height_m: float = 2000.0
+    solar_1au: SolarSpectrum,
+    aerosol_scale_height_m: float = 2000.0,
+    *,
+    gas_table: GasTable | None = None,
+    water_vapour_cm: float | None = None,
+    ozone_du: float | None = None,
+    workers: int = 1,
 ) -> DiscreteOrdinatesBackend:
     """The atmosphere backend to use unless a preview is asked for: multiple scattering.
 
-    ``aerosol_scale_height_m`` is the atmosphere document's field of the same name.
+    ``aerosol_scale_height_m`` is the atmosphere document's field of the same name; the other
+    arguments are the settings of :class:`DiscreteOrdinatesBackend`.
     :class:`~orss.atmosphere.analytic.AnalyticBackend` is the explicit preview: faster, single
     scattering, and tens of percent low.
     """
-    return DiscreteOrdinatesBackend(solar_1au, aerosol_scale_height_m=aerosol_scale_height_m)
+    return DiscreteOrdinatesBackend(
+        solar_1au,
+        aerosol_scale_height_m=aerosol_scale_height_m,
+        gas_table=gas_table,
+        water_vapour_cm=water_vapour_cm,
+        ozone_du=ozone_du,
+        workers=workers,
+    )
 
 
 @dataclass(frozen=True)
@@ -264,6 +280,13 @@ class DiscreteOrdinatesBackend:
         wavelength_nodes: number of wavelengths solved, in [4, 4000]; a grid with no more
             wavelengths is solved at every one.
         sky_shapes: largest number of tabulated sky shapes, in [1, 12].
+        gas_table: absorption data; ``None`` leaves gas absorption out. With a table, the
+            tables hold the means of products formed at its points
+            (:mod:`orss.atmosphere.gas_tables`), ``two_way_resolved`` and ``line_products``.
+        water_vapour_cm: precipitable water, cm, for the gases; ``None`` takes the standard
+            profile's. Ignored without a table.
+        ozone_du: ozone column, Dobson units, likewise.
+        workers: processes used to solve gas points, in [1, 8]; it does not change the result.
 
     Raises:
         InvalidAnalyticArgumentError: a setting outside its range.
@@ -274,6 +297,10 @@ class DiscreteOrdinatesBackend:
     streams: int = 32
     wavelength_nodes: int = 32
     sky_shapes: int = 8
+    gas_table: GasTable | None = None
+    water_vapour_cm: float | None = None
+    ozone_du: float | None = None
+    workers: int = 1
 
     def __post_init__(self) -> None:
         height = real_scalar(
@@ -290,12 +317,29 @@ class DiscreteOrdinatesBackend:
             ("streams", 8, 64),
             ("wavelength_nodes", 4, 4000),
             ("sky_shapes", 1, 12),
+            ("workers", 1, 8),
         ):
             value = getattr(self, name)
             if not isinstance(value, int) or not lo <= value <= hi:
                 raise InvalidAnalyticArgumentError(
                     f"{name} must be an integer in [{lo}, {hi}], got {value!r}"
                 )
+        if self.gas_table is not None and not isinstance(self.gas_table, GasTable):
+            raise InvalidAnalyticArgumentError("gas_table must be a GasTable or None")
+        for name in ("water_vapour_cm", "ozone_du"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            checked = real_scalar(
+                name,
+                value,
+                lo=0.0,
+                hi=1000.0,
+                lo_inclusive=True,
+                hi_inclusive=True,
+                error=InvalidAnalyticArgumentError,
+            )
+            object.__setattr__(self, name, checked)
         if self.streams % 2:
             raise InvalidAnalyticArgumentError(f"streams must be even, got {self.streams}")
 
@@ -308,10 +352,16 @@ class DiscreteOrdinatesBackend:
     def version(self) -> str:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
-        return (
+        base = (
             f"3+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
+        )
+        if self.gas_table is None:
+            return base
+        return (
+            f"{base}+gas{self.gas_table.content_sha256[:16]}"
+            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}"
         )
 
     def _approximation(self, sensor_altitude_m: float | None) -> str:
@@ -319,7 +369,9 @@ class DiscreteOrdinatesBackend:
         parts = [
             "multiple scattering (discrete ordinates)",
             "polarisation ignored (blue path radiance typically 2 to 4.5 percent low)",
-            "no gas absorption",
+            "no gas absorption"
+            if self.gas_table is None
+            else "gas absorption from a representative-point table",
             _SKY_ERROR_TEXT,
         ]
         if sensor_altitude_m is not None:
@@ -472,6 +524,8 @@ class DiscreteOrdinatesBackend:
                 ``|g|`` above :data:`MAX_ASYMMETRY`, or a wavelength outside 250-2600 nm.
         """
         profile, altitude = self._case(state, geometry)
+        if self.gas_table is not None:
+            return compute_with_gas(self, state, geometry, grid, self._approximation(altitude))
         wavelength = grid.wavelength_nm
         toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
 
