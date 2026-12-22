@@ -59,22 +59,18 @@
   flex: none;
   align-items: center;
   gap: var(--ui-3);
-  min-height: 46px;
+  min-height: var(--ui-top);
   padding: 0 var(--ui-3);
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-panel);
-  /* The rail shows the stage. The heading is for focus and screen readers, and is seen only
-     while the keyboard's focus is on it. */
-  & h1:not(:focus-visible) {
+  /* The rail shows the stage. The heading is where focus arrives and what a screen reader
+     reads there; it is never seen. */
+  & h1 {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  & h1:focus-visible {
-    border-radius: 2px;
     white-space: nowrap;
   }
   & .frame-project {
@@ -101,9 +97,9 @@
   /* The button's own `inset` of a popover is replaced: the menu hangs under its button. */
   & .frame-menu {
     position: fixed;
-    inset: 46px auto auto 82px;
+    inset: var(--ui-top) auto auto calc(var(--ui-rail) + var(--ui-1));
     width: min(320px, calc(100vw - 16px));
-    max-height: calc(100vh - 62px);
+    max-height: calc(100vh - var(--ui-top) - var(--ui-4));
     margin: 0;
     padding: var(--ui-2);
     overflow: auto;
@@ -131,6 +127,9 @@
       margin-top: var(--ui-2);
       padding-top: var(--ui-2);
       border-top: 1px solid var(--ui-line);
+    }
+    & .frame-head {
+      justify-content: space-between;
     }
     & h2 {
       padding: 2px var(--ui-2);
@@ -256,7 +255,7 @@
     border-radius: var(--ui-radius);
     background: var(--ui-accent);
     color: var(--ui-on-accent);
-    font-size: 17px;
+    font-size: var(--ui-text-main);
     &:hover {
       filter: brightness(1.08);
     }
@@ -330,10 +329,25 @@
         height: 20px;
       }
     }
+    /* No room for the word beside the icon: a shape at its corner, a diamond for what needs
+       a look and a ring for what is under way. The word is still read out with the stage.
+       Borders, so that the shape stays in forced colours. */
     & .ui-rail-mark {
       position: absolute;
-      top: 0;
-      right: 2px;
+      top: 4px;
+      left: calc(50% + 12px);
+      box-sizing: border-box;
+      width: 8px;
+      height: 8px;
+      margin: 0;
+      overflow: hidden;
+      border: 4px solid;
+      font-size: 0;
+      transform: rotate(45deg);
+      &[data-calm] {
+        border-width: 2px;
+        border-radius: 50%;
+      }
     }
   }
   .frame-top:is(.ui, #ui) {
@@ -343,8 +357,21 @@
       max-width: 150px;
     }
     & .frame-menu {
-      inset: 46px 8px auto;
+      inset: var(--ui-top) var(--ui-2) auto;
       width: auto;
     }
+  }
+}
+
+/* A page that says a project is not there: its heading stands where a stage's would. */
+.empty h1 {
+  font-size: var(--ui-text-l);
+}
+
+/* Forced colours drop the background and the bar that mark the open project. */
+@media (forced-colors: active) {
+  .frame-top:is(.ui, #ui) .frame-menu a[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

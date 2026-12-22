@@ -1,4 +1,4 @@
-import { createProject, endOfLine, expect, saveExample, shot, test } from './server';
+import { createProject, endOfLine, expect, nextTheme, saveExample, shot, test } from './server';
 
 test('the server stops in the middle of an edit and comes back', async ({
   page,
@@ -65,7 +65,7 @@ test('a large project stays usable, in both themes and on a tablet', async ({
   await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
   console.log(`large cube: spectrum after ${Date.now() - started} ms`);
 
-  await page.getByRole('button', { name: 'Light theme' }).click();
+  await nextTheme(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await shot(page, '16-viewer-light');
 

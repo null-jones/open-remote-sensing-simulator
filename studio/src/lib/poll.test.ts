@@ -1,6 +1,7 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiFailure } from '../api/client';
 import { BUSY_MS, FOLLOW, IDLE_MS, POLL, startPolling } from './poll';
 
 describe('the page’s one poll loop', () => {
@@ -36,6 +37,27 @@ describe('the page’s one poll loop', () => {
     await vi.advanceTimersByTimeAsync(6 * IDLE_MS);
     expect(joined).toHaveBeenCalledTimes(6);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it('keeps asking for what one joined, whoever else reads it, and stops at a final answer', async () => {
+    await watch(['documents', 'p'], {}, POLL);
+    // The last to show it did not join: the query now holds its options.
+    const ask = await watch(['documents', 'p'], {});
+    const gone = vi.fn(async () => {
+      throw new ApiFailure(422, { message: 'no' } as never);
+    });
+    const meta = { ...POLL, final: 422 };
+    off.push(
+      new QueryObserver(client, { queryKey: ['project', 'a b'], queryFn: gone, meta }).subscribe(
+        () => {},
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    ask.mockClear();
+    gone.mockClear();
+    await vi.advanceTimersByTimeAsync(2 * IDLE_MS);
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(gone).not.toHaveBeenCalled();
   });
 
   it('follows a job at work every two seconds, and the rest no faster', async () => {

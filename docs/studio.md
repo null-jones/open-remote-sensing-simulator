@@ -29,14 +29,22 @@ Studio has not been built, run `mise run studio-build` and reload. Port 8000 tak
 The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
 at its foot, **Documents**. Set up shows the 3D view, Simulate the runs, Look the images and
 Documents the editor. The rail shows what the server says about the work: the line between two
-stages fills when the earlier one is done, a running simulation shows its percentage, **failed**
-says the last run failed, and **changed** under Set up says the documents say something else
-than when the newest picture was made (a comment alone does not count). The addresses are
-`/p/<project>/view3d`, `/runs`, `/images` and `/documents`; older links keep working.
+stages fills when the earlier one is done, a running simulation shows its percentage (with
+several, the oldest one that runs), **failed** says the last run failed, and **changed** under
+Set up says the documents say something else than when the newest picture was made (a comment
+alone does not count). Where the Studio cannot tell, for instance when that picture is older than
+the newest hundred jobs, it says neither **changed** nor done. On a phone these words are a
+shape at the icon's corner, a diamond for **changed** and **failed** and a ring for a run under
+way. The addresses are `/p/<project>/view3d`, `/runs`, `/images` and `/documents`; older links
+keep working.
 
-The project's name, top left, opens its menu: earlier runs, other projects, a new project and
-the examples. Without a project the Studio shows the list of projects. The half-filled circle,
-top right, changes between the dark and light theme; until you press it, the system's is used.
+The project's name, top left, opens its menu: earlier runs, a new project and the examples, and
+the other projects, newest first. Without a project the Studio shows the list of projects. The
+half-filled circle, top right, goes round three themes: the system's (the start), light and dark;
+its tooltip says which is on.
+
+**Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
+reached.
 
 ## First run
 
