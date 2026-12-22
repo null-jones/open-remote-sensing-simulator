@@ -68,9 +68,20 @@ MAX_PBF_HEADER_BYTES = 64 * 1024
 MAX_PBF_BLOB_BYTES = 32 * 2**20
 """Largest PBF blob, stored or inflated; the format's own limit."""
 
-MAX_PBF_DATA_BYTES = 2 * 2**30
+MAX_PBF_DATA_BYTES = 512 * 2**20
 """Most inflated bytes of a whole PBF file, which bounds the work a small file can ask for.
-Real files inflate by less than 8, so one at :data:`MAX_FILE_BYTES` fits."""
+A file of real data inflates about 1.4 times, so one at :data:`MAX_FILE_BYTES` fits."""
+
+MAX_PBF_FIELDS = 40_000_000
+"""Most decoding work of one PBF file: a protobuf field counts 1 (2 with a number over five
+bytes), an entry of a primitive group (an element, or a whole group of dense nodes) 4 more, and
+a block 32. Packed numbers are not counted; the element and reference limits bound them. A file
+of real data at :data:`MAX_ELEMENTS` needs about 5 million, and about 32 million if every
+element were written plainly; the costliest crafted files reach the limit in under a minute."""
+
+MAX_TOTAL_TEXT_CHARS = 32 * 2**20
+"""Most characters of the distinct strings of one file together (at most 128 MiB as Python
+holds them). Repeats are held once and count once."""
 
 MAX_PBF_STRINGS = 1_000_000
 """Most entries of one block's string table. Writers put 8 000 elements in a block."""
