@@ -138,7 +138,16 @@ def assert_every_layer_in_place(
     assert dark.sum() >= 4
     assert written["shadow_fraction"][dark].min() > 0.9
     assert written["shadow_fraction"][lit].max() < 0.1
+    # Without a sky, open flat ground has no sampling noise: it is confined to pixels that an
+    # edge crosses, which places the noise layers.
+    mixed = np.stack(list(expected.abundance.values())).max(axis=0) < 0.999
+    for name in ("radiance_noise_560nm", "radiance_noise_840nm"):
+        noisy = np.nan_to_num(written[name]) > 0
+        assert noisy.sum() > 40, name
+        assert mixed[noisy].mean() > 0.7, name
     assert set(written) == {
+        "radiance_noise_560nm",
+        "radiance_noise_840nm",
         "radiance",
         "dn",
         "saturated",
