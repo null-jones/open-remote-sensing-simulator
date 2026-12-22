@@ -130,6 +130,25 @@ class Site:
     """The access roads, from an aisle to the edge of the scene."""
     door: Point
     """Where people walk to: the building's entrance, else the way in."""
+    extent: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    """``(west, south, east, north)`` of the scene; the roads end on it."""
+    street: Aisle | None = None
+    """The road the car park belongs to, from edge to edge of the scene."""
+    drives: tuple[Polygon, ...] = ()
+
+
+def _past_the_door(aisles: Sequence[Aisle], runs: Sequence[Run], door: Point) -> list[Run]:
+    """Runs cut in two where they pass the door, so that each side starts beside it."""
+    out = []
+    for run in runs:
+        aisle = aisles[run.aisle]
+        t = unit(aisle.a, aisle.b)
+        at = (door[0] - aisle.a[0]) * t[0] + (door[1] - aisle.a[1]) * t[1]
+        if run.s0 + 6.0 < at < run.s1 - 6.0:
+            out += [replace(run, s1=at), replace(run, s0=at)]
+        else:
+            out.append(run)
+    return out
 
 
 def _bay_at(aisle: Aisle, run: Run, s: float, width: float, depth: float) -> tuple[Polygon, float]:
@@ -208,6 +227,7 @@ def fill(
     bays: list[Bay] = []
     hatches: list[Polygon] = []
     wanted = accessible
+    runs = _past_the_door(aisles, runs, door)
     for number in sorted(range(len(runs)), key=lambda i: (near_end(runs[i])[0], i)):
         run = runs[number]
         aisle = aisles[run.aisle]
@@ -287,6 +307,7 @@ def moved(site: Site, dx: float, dy: float) -> Site:
     def aisle(q: Aisle) -> Aisle:
         return replace(q, a=p(q.a), b=p(q.b), width_m=round(q.width_m, 3))
 
+    x0, y0, x1, y1 = site.extent
     return Site(
         site.standard,
         poly(site.outline),
@@ -297,6 +318,9 @@ def moved(site: Site, dx: float, dy: float) -> Site:
         tuple(poly(b) for b in site.buildings),
         tuple(aisle(r) for r in site.roads),
         p(site.door),
+        (*p((x0, y0)), *p((x1, y1))),
+        None if site.street is None else aisle(site.street),
+        tuple(poly(d) for d in site.drives),
     )
 
 

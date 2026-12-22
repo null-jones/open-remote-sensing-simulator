@@ -18,7 +18,6 @@ from orss.scene.recipes.parking.geometry import (
     Point,
     Polygon,
     add,
-    bounds,
     left_of,
     rectangle,
     unit,
@@ -44,6 +43,10 @@ class Plan:
     is 0 for two-way traffic, +1 for a one-way way out, -1 for a one-way way in."""
     islands: list[Island] = field(default_factory=list)
     buildings: list[Polygon] = field(default_factory=list)
+    drives: list[Polygon] = field(default_factory=list)
+    """Paved ways from a road to a house; nothing parks on them."""
+    row_ends: tuple[float, float] | None = None
+    """For angled rows: the x where each row's bare wedge begins and ends, to be planted."""
 
 
 class Draws:
@@ -95,24 +98,43 @@ def _chamfer(outline: Polygon, corner: int, cut: float) -> Polygon:
             *outline[at + 1 :])  # fmt: skip
 
 
-def _tree_islands(
-    draws: Draws, name: str, x0: float, x1: float, y0: float, y1: float, along_x: bool = True
+def _row_islands(
+    draws: Draws,
+    name: str,
+    x0: float,
+    x1: float,
+    y0: float,
+    y1: float,
+    *,
+    along_x: bool = True,
+    breaks: tuple[tuple[float, float], ...] = (),
 ) -> list[Island]:
-    """Islands across a row from ``x0`` to ``x1``, ``y0`` to ``y1`` deep, every 8 to 22 bays
-    (with ``along_x`` false the row runs north). Their places from the row's start do not
-    change when the row gets longer."""
+    """The islands of a row from ``x0`` to ``x1``, ``y0`` to ``y1`` deep (with ``along_x``
+    false the row runs north). Islands stand in columns, the same in every row of the lot, and
+    at the row's ends, also where an aisle (``breaks``) cuts it."""
+    site = draws.at("columns")
+    spacing = float(site.uniform(10, 24)) * draws.width
+    offset = float(site.uniform(0.2, 1.0)) * spacing
+    wide = round(float(site.uniform(1.2, 2.4)), 2)
+    names: tuple[Planting, ...] = ("tree", "tree", "shrubs", "grass")
+    column = names[int(site.integers(len(names)))]
+    ends = float(site.uniform(0.6, 1.0))
     rng = draws.at(name)
-    spacing = float(rng.uniform(8, 22)) * draws.width
-    wide = float(rng.uniform(0.9, 2.2))
-    names: tuple[Planting, ...] = ("tree", "shrubs", "grass", "lamp")
-    planting = names[int(rng.integers(len(names)))]
-    out = []
-    x = x0 + spacing * float(rng.uniform(0.3, 1.0))
-    while x + wide < x1 - 4.0:
-        box = rectangle(x, y0, x + wide, y1) if along_x else rectangle(y0, x, y1, x + wide)
-        out.append(Island(box, planting))
-        x += spacing * float(rng.uniform(0.75, 1.25))
-    return out
+
+    def box(a: float) -> Polygon:
+        return rectangle(a, y0, a + wide, y1) if along_x else rectangle(y0, a, y1, a + wide)
+
+    at = [
+        (x, column)
+        for x in np.arange(offset, x1, spacing)
+        if x0 + 2 * wide < x < x1 - 3 * wide
+        and not any(b0 - 2 * wide < x < b1 + wide for b0, b1 in breaks)
+    ]
+    places = [x0, x1 - wide, *(p for b0, b1 in breaks for p in (b0 - wide, b1))]
+    for place in places:
+        if rng.random() < ends and x0 <= place <= x1 - wide:
+            at.append((place, "tree" if rng.random() < 0.6 else "shrubs"))
+    return [Island(box(float(x)), planting) for x, planting in at]
 
 
 def _module_count(draws: Draws, bays: int, most: int) -> int:
@@ -184,7 +206,9 @@ def blocks(draws: Draws, bays: int, k: float) -> Plan:
         runs += _runs(number, x1 - x0, sides=(1,) if single else (1, -1))
         rows = [(y + south + a, y + south + a + d)] + ([] if single else [(y, y + d)])
         for j, (r0, r1) in enumerate(rows):
-            islands += _tree_islands(draws, f"row{i}_{j}", x0, x1, r0, r1)
+            islands += _row_islands(
+                draws, f"row{i}_{j}", x0, x1, r0, r1, breaks=tuple((s, s + a) for s in spines)
+            )
         y = y + south + a + d
         bands.append((base, y, x0 - MARGIN_M, x1 + MARGIN_M))
     top = y + MARGIN_M
@@ -260,7 +284,9 @@ def angled(draws: Draws, bays: int, k: float) -> Plan:
         runs += [Run(number, side, s0, s1, angle) for side in sides]
         for j, side in enumerate(sides):
             r0 = middle + a / 2 if side == north else middle - a / 2 - deep
-            islands += _tree_islands(draws, f"row{i}_{j}", inner, inner + k, r0, r0 + deep)
+            islands += _row_islands(
+                draws, f"row{i}_{j}", inner + 3.0, inner + k - 3.0, r0, r0 + deep
+            )
         y = middle + a / 2 + (0.0 if single else deep)
     top = y + MARGIN_M
     for x in ends_x:
@@ -283,7 +309,9 @@ def angled(draws: Draws, bays: int, k: float) -> Plan:
         y0 = top + FOOTWAY_M if south else -FOOTWAY_M - deep_m
         buildings.append(rectangle(middle_x - half, y0, middle_x + half, y0 + deep_m))
         door = (middle_x, door[1])
-    return Plan(outline, aisles, runs, door, w, d, roads, islands, buildings)
+    return Plan(
+        outline, aisles, runs, door, w, d, roads, islands, buildings, row_ends=(inner, inner + k)
+    )
 
 
 # --------------------------------------------------------------------------- l_shape
@@ -310,7 +338,7 @@ def l_shape(draws: Draws, bays: int, k: float) -> Plan:
         aisles.append(Aisle((MARGIN_M, middle), (width - MARGIN_M, middle), a))
         runs += _runs(len(aisles) - 1, width - 2 * MARGIN_M)
         for j, r0 in enumerate((middle - a / 2 - d, middle + a / 2)):
-            islands += _tree_islands(draws, f"a{i}_{j}", a, width - 1.0, r0, r0 + d)
+            islands += _row_islands(draws, f"a{i}_{j}", MARGIN_M + a, width - MARGIN_M, r0, r0 + d)
     low = MARGIN_M + (rows_a - 1) * module + d + a / 2
     high = height - a / 2 - MARGIN_M
     for i in range(rows_b):
@@ -318,7 +346,9 @@ def l_shape(draws: Draws, bays: int, k: float) -> Plan:
         aisles.append(Aisle((middle, low), (middle, high), a))
         runs += [Run(len(aisles) - 1, side, tall_a - low, high - low - a / 2) for side in (1, -1)]
         for j, r0 in enumerate((middle - a / 2 - d, middle + a / 2)):
-            islands += _tree_islands(draws, f"b{i}_{j}", tall_a, high - a / 2, r0, r0 + d, False)
+            islands += _row_islands(
+                draws, f"b{i}_{j}", tall_a, high - a / 2, r0, r0 + d, along_x=False
+            )
     x_spine = MARGIN_M + a / 2
     aisles.append(Aisle((x_spine, 0.0), (x_spine, height), a))
     aisles.append(Aisle((x_spine, high), (wide_b, high), a))
@@ -340,7 +370,9 @@ def l_shape(draws: Draws, bays: int, k: float) -> Plan:
     x1 = x0 + max(6.0, (width - x0) * draws.uniform(0.7, 1.0))
     y1 = y0 + max(6.0, (height - y0) * draws.uniform(0.6, 1.1))
     buildings = [rectangle(x0, y0, x1, y1)]
-    return Plan(outline, aisles, runs, (x0, y0), draws.width, d, roads, islands, buildings)
+    # the door is in the middle of a wall that faces the rows
+    door = ((x0 + x1) / 2, y0) if draws.chance(0.5) else (x0, (y0 + y1) / 2)
+    return Plan(outline, aisles, runs, door, draws.width, d, roads, islands, buildings)
 
 
 # --------------------------------------------------------------------------- ring
@@ -385,8 +417,11 @@ def ring(draws: Draws, bays: int, k: float) -> Plan:
                     break
                 aisles.append(Aisle((x0, middle), (x1, middle), a))
                 runs += _runs(len(aisles) - 1, x1 - x0)
-        islands += _tree_islands(draws, "mid0", left, right, inset + a / 2, inset + a / 2 + d)
-        islands += _tree_islands(draws, "mid1", left, right, y1 - a / 2 - d, y1 - a / 2)
+        islands += _row_islands(draws, "mid0", left, right, inset + a / 2, inset + a / 2 + d)
+        islands += _row_islands(draws, "mid1", left, right, y1 - a / 2 - d, y1 - a / 2)
+    for cx0 in (MARGIN_M, width - MARGIN_M - d):  # planting in the corners of the outer rows
+        for cy0 in (MARGIN_M, height - MARGIN_M - d):
+            islands.append(Island(rectangle(cx0, cy0, cx0 + d, cy0 + d), "tree"))
     outline: Polygon = rectangle(0.0, 0.0, width, height)
     for corner in range(3, -1, -1):
         if draws.chance(0.3):
@@ -471,7 +506,7 @@ def strip(draws: Draws, bays: int, k: float) -> Plan:
         runs += _runs(i, math.dist(aisle.a, aisle.b), angle, (1, -1) if both else (1,))
     islands: list[Island] = []
     if len(aisles) == 1:
-        islands += _tree_islands(draws, "n", 0.0, k, a / 2, a / 2 + deep)
+        islands += _row_islands(draws, "n", 0.0, k, a / 2, a / 2 + deep)
     first, last = unit(points[0], points[1]), unit(points[-2], points[-1])
     roads = [(points[0], (-first[0], -first[1]), a, -int(one_way))]
     if draws.chance(0.5) or one_way:
@@ -537,16 +572,39 @@ def roadside(draws: Draws, bays: int, k: float) -> Plan:
         (points[0], (-first[0], -first[1]), a, -int(one_way)),
         (points[-1], last, a, int(one_way)),
     ]
-    buildings: list[Polygon] = []
-    low = bounds(lower)[1]
-    for number in range(int(k * 0.9 // 18.0) + 1):
-        rng = draws.at(f"house{number}")
-        if rng.random() < 0.6:
-            depth_m, wide = float(rng.uniform(7, 12)), float(rng.uniform(8, 15))
-            y1 = low - FOOTWAY_M - float(rng.uniform(0.0, 4.0))
-            buildings.append(rectangle(18.0 * number, y1 - depth_m, 18.0 * number + wide, y1))
+    buildings, drives = _houses(draws, points, a / 2 + (deep if both else 0.0))
     door = points[len(points) // 2]
-    return Plan(outline, aisles, runs, door, draws.width, draws.depth, roads, islands, buildings)
+    return Plan(
+        outline, aisles, runs, door, draws.width, draws.depth, roads, islands, buildings, drives
+    )
+
+
+def _houses(
+    draws: Draws, points: list[Point], road_side_m: float
+) -> tuple[list[Polygon], list[Polygon]]:
+    """Houses in a line south of a road, set back behind front gardens, each with its drive."""
+    setback = draws.uniform(5.0, 9.0)
+    houses: list[Polygon] = []
+    drives: list[Polygon] = []
+    for i, (p, q) in enumerate(itertools.pairwise(points)):
+        t = unit(p, q)
+        out = (t[1], -t[0])
+        rng = draws.at(f"houses{i}")
+        s = float(rng.uniform(2.0, 8.0))
+        while True:
+            wide, deep = float(rng.uniform(7.0, 11.0)), float(rng.uniform(8.0, 11.0))
+            if s + wide > math.dist(p, q) - 2.0:
+                break
+            front = add(add(p, t, s), out, road_side_m + setback)
+            corners = (front, add(front, out, deep))
+            houses.append(
+                (corners[0], corners[1], add(corners[1], t, wide), add(corners[0], t, wide))
+            )
+            edge = add(add(p, t, s + 0.3), out, abs(road_side_m))
+            end = add(add(p, t, s + 0.3), out, road_side_m + setback)
+            drives.append((edge, end, add(end, t, 3.0), add(edge, t, 3.0)))
+            s += wide + float(rng.uniform(3.0, 9.0))
+    return houses, drives
 
 
 @dataclass(frozen=True)

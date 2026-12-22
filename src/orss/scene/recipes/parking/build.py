@@ -16,6 +16,7 @@ from orss.scene.recipes.parking.geometry import (
     overlaps,
     segment_box,
     shrunk,
+    unit,
     within,
 )
 from orss.scene.recipes.parking.site import (
@@ -55,20 +56,128 @@ def choose(bays: int, seed: int) -> str:
     return list(fits)[-1]
 
 
-def _leave(plan: Plan, extent: tuple[float, float, float, float]) -> list[Aisle]:
-    """The access roads, straight to the edge of the scene."""
+STREET_M = 6.0
+STREET_SIDE_M = 2.0
+"""The pavement along the street (chosen)."""
+
+
+def _leave(
+    plan: Plan, extent: tuple[float, float, float, float], meet: tuple[Point, Point] | None
+) -> list[Aisle]:
+    """The access roads: to the street if they head for it, else to the edge of the scene.
+    ``meet`` is a point on the street and the direction towards it."""
     x0, y0, x1, y1 = extent
     roads = []
     for start, (dx, dy), width, flow in plan.roads:
         reach = []
-        if abs(dx) > 1e-9:
-            reach.append(((x1 if dx > 0 else x0) - start[0]) / dx)
-        if abs(dy) > 1e-9:
-            reach.append(((y1 if dy > 0 else y0) - start[1]) / dy)
+        if meet is not None and dx * meet[1][0] + dy * meet[1][1] > 0.99:
+            reach = [(meet[0][0] - start[0]) * dx + (meet[0][1] - start[1]) * dy]
+        else:
+            if abs(dx) > 1e-9:
+                reach.append(((x1 if dx > 0 else x0) - start[0]) / dx)
+            if abs(dy) > 1e-9:
+                reach.append(((y1 if dy > 0 else y0) - start[1]) / dy)
         end = add(start, (dx, dy), min(reach))
         a, z = (end, start) if flow < 0 else (start, end)  # a one-way road runs a to b
         roads.append(Aisle(a, z, width, flow != 0))
     return roads
+
+
+def _street(plan: Plan, gap_m: float) -> tuple[Point, Point]:
+    """A point of the street and the direction to it: straight out of the first way in, past
+    everything."""
+    start, way, _, _ = plan.roads[0]
+    points = [*plan.outline, *(p for b in plan.buildings for p in b)]
+    far = max((p[0] - start[0]) * way[0] + (p[1] - start[1]) * way[1] for p in points)
+    return add(start, way, far + STREET_M / 2 + gap_m), way
+
+
+def _clipped(p: Point, t: Point, extent: tuple[float, float, float, float]) -> tuple[Point, Point]:
+    """The line through ``p`` along ``t``, from edge to edge of ``extent``."""
+    low, high = -math.inf, math.inf
+    for axis in (0, 1):
+        if abs(t[axis]) > 1e-9:
+            a = (extent[axis] - p[axis]) / t[axis]
+            b = (extent[axis + 2] - p[axis]) / t[axis]
+            low, high = max(low, min(a, b)), min(high, max(a, b))
+    return add(p, t, low), add(p, t, high)
+
+
+def pieces(p: Point, q: Point, blocked: list[Polygon], step_m: float = 0.5) -> list[tuple]:
+    """What is left of the segment without the ``blocked`` polygons, to about ``step_m``."""
+    length = math.dist(p, q)
+    n = max(1, int(length / step_m))
+    t = ((q[0] - p[0]) / length, (q[1] - p[1]) / length)
+    out: list[tuple[Point, Point]] = []
+    start = None
+    for i in range(n + 1):
+        here = add(p, t, length * i / n)
+        free = not any(contains_point(polygon, here) for polygon in blocked)
+        if free and start is None:
+            start = here
+        if start is not None and (not free or i == n):
+            end = here if free else add(p, t, length * (i - 1) / n)
+            if math.dist(start, end) > step_m:
+                out.append((start, end))
+            start = None
+    return out
+
+
+def _edge_planting(seed: int, outline: Polygon, blocked: list[Polygon]) -> list[Island]:
+    """Hedges, or strips with trees, along some sides of the lot, outside it."""
+    rng = stream(seed, "layout_edges")
+    sides = {}
+    for side in ("north", "east", "south", "west"):
+        if rng.random() < 0.55:
+            hedge = rng.random() < 0.6
+            width = float(rng.uniform(0.7, 1.2) if hedge else rng.uniform(2.0, 3.2))
+            sides[side] = ("hedge" if hedge else "tree", width)
+    out: list[Island] = []
+    for i, p in enumerate(outline):
+        q = outline[(i + 1) % len(outline)]
+        length = math.dist(p, q)
+        if length < 6.0:
+            continue
+        t = unit(p, q)
+        n = (t[1], -t[0])  # outward: the outline runs anticlockwise
+        side = ("east" if n[0] > 0 else "west") if abs(n[0]) > abs(n[1]) else (
+            "north" if n[1] > 0 else "south"
+        )  # fmt: skip
+        if side not in sides:
+            continue
+        planting, width = sides[side]
+        a, b = add(add(p, t, 1.0), n, 0.3 + width / 2), add(add(q, t, -1.0), n, 0.3 + width / 2)
+        for start, end in pieces(a, b, blocked):
+            if math.dist(start, end) > 3.0:
+                out.append(Island(segment_box(start, end, width), planting))  # type: ignore[arg-type]
+    return out
+
+
+def _wedges(plan: Plan, bays: tuple[Bay, ...]) -> list[Island]:
+    """The bare triangles at the ends of angled rows, planted."""
+    if plan.row_ends is None:
+        return []
+    rows: dict[int, list[Bay]] = {}
+    for bay in bays:
+        rows.setdefault(bay.run, []).append(bay)
+    out = []
+    for found in rows.values():
+        for x, sign in ((plan.row_ends[0], 1.0), (plan.row_ends[1], -1.0)):
+            end = min(found, key=lambda b: sign * b.centre[0])
+            near, far = sorted(end.polygon, key=lambda v: sign * v[0])[:2]
+            near, far = (near, far) if near in end.polygon[:2] else (far, near)
+            gap = min(sign * (near[0] - x), sign * (far[0] - x))
+            if max(sign * (near[0] - x), sign * (far[0] - x)) > 1.0 and gap >= 0.2:
+                quad = (
+                    (x, near[1]),
+                    (near[0] - sign * 0.1, near[1]),
+                    (far[0] - sign * 0.1, far[1]),
+                    (x, far[1]),
+                )
+                out.append(
+                    Island(quad if (sign > 0) == (far[1] > near[1]) else quad[::-1], "grass")
+                )
+    return out
 
 
 def _tidy(plan: Plan, ways: list[Polygon]) -> None:
@@ -147,9 +256,10 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
         )
     dims = DIMS[standard]
     rng = stream(seed, "layout_lost")
-    lost = int(rng.integers(0, 2 + min(3, bays // 25)))
+    lost = int(rng.integers(0, 2 + min(1, bays // 50)))
     wanted = accessible_bays(bays)
     target = bays + lost
+    gap = float(stream(seed, "layout_street").uniform(4.0, 10.0))
 
     def at(k: float) -> tuple[Plan, tuple[Bay, ...], tuple[Polygon, ...]]:
         plan = kind.build(Draws(seed, dims), bays, k)
@@ -157,7 +267,14 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
             segment_box(start, add(start, way, 2000.0), width)
             for start, way, width, _ in plan.roads
         ]
-        _tidy(plan, ways)
+        street = []
+        if layout != "roadside":
+            point, way = _street(plan, gap)
+            across = (-way[1], way[0])
+            street = [
+                segment_box(add(point, across, -2000), add(point, across, 2000), STREET_M + 0.1)
+            ]
+        _tidy(plan, [*ways, *street, *plan.drives])
         found = fill(
             plan.outline,
             plan.aisles,
@@ -165,7 +282,7 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
             dims,
             plan.door,
             accessible=wanted,
-            keep_clear=[i.polygon for i in plan.islands] + plan.buildings + ways,
+            keep_clear=[i.polygon for i in plan.islands] + plan.buildings + ways + plan.drives,
             bay_width_m=plan.bay_width_m,
             bay_depth_m=plan.bay_depth_m,
         )
@@ -183,16 +300,31 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
     )
     ends = set(far[: len(found) - bays - len(gone)])
     islands = list(plan.islands)
-    fillers: tuple[Planting, ...] = ("tree", "lamp", "shrubs", "tree")
+    fillers: tuple[Planting, ...] = ("tree", "tree", "shrubs")
     for i in sorted(gone):
         planting = fillers[int(rng.integers(len(fillers)))]
         islands.append(Island(shrunk(found[i].polygon, 0.15), planting))
     islands += [Island(shrunk(found[i].polygon, 0.1), "grass") for i in sorted(ends)]
     kept = tuple(b for i, b in enumerate(found) if i not in gone and i not in ends)
 
-    x0, y0, x1, y1 = bounds([*plan.outline, *(p for b in plan.buildings for p in b)])
-    roads = _leave(plan, (x0 - EDGE_M, y0 - EDGE_M, x1 + EDGE_M, y1 + EDGE_M))
-
+    meet = None
+    points = [*plan.outline, *(p for b in plan.buildings for p in b)]
+    if layout != "roadside":
+        meet = _street(plan, gap)
+        points.append(add(meet[0], meet[1], STREET_M / 2 + STREET_SIDE_M))
+    x0, y0, x1, y1 = bounds(points)
+    extent = (x0 - EDGE_M, y0 - EDGE_M, x1 + EDGE_M, y1 + EDGE_M)
+    street = None
+    if meet is not None:
+        across = (-meet[1][1], meet[1][0])
+        street = Aisle(*_clipped(meet[0], across, extent), STREET_M)
+    roads = _leave(plan, extent, meet)
+    ways = [segment_box(r.a, r.b, r.width_m + 0.4) for r in (*roads, street) if r is not None]
+    blocked = [*ways, *plan.buildings, *plan.drives]
+    islands += _wedges(plan, kept)
+    islands += _edge_planting(seed, plan.outline, blocked)
+    driven = [*ways, *(segment_box(a.a, a.b, a.width_m) for a in plan.aisles)]
+    islands = [i for i in islands if not any(overlaps(i.polygon, w) for w in driven)]
     site = Site(
         standard,
         plan.outline,
@@ -203,6 +335,9 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
         tuple(plan.buildings),
         tuple(roads),
         plan.door,
+        extent,
+        street,
+        tuple(plan.drives),
     )
     if stream(seed, "layout_mirror").random() < 0.5:
         site = _mirrored(site)
@@ -235,4 +370,7 @@ def _mirrored(site: Site) -> Site:
         tuple(poly(b) for b in site.buildings),
         tuple(aisle(r) for r in site.roads),
         p(site.door),
+        (-site.extent[2], site.extent[1], -site.extent[0], site.extent[3]),
+        None if site.street is None else aisle(site.street),
+        tuple(poly(d) for d in site.drives),
     )

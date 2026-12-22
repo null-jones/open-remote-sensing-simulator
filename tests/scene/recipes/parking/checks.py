@@ -58,6 +58,8 @@ def _meets(a: Aisle, b: Aisle) -> list[tuple[float, float]]:
 def drivable(site: Site) -> list[str]:
     """From the scene's edge every aisle can be reached, and left again, the right way round."""
     ways = [*site.aisles, *site.roads]
+    if site.street is not None:
+        ways.append(site.street)
     cuts: list[set[float]] = [{0.0, math.dist(w.a, w.b)} for w in ways]
     joins = []
     for i, a in enumerate(ways):
@@ -83,7 +85,16 @@ def drivable(site: Site) -> list[str]:
         edge(u, v)
         edge(v, u)
     outside = []
-    for i, road in enumerate(ways[len(site.aisles) :], start=len(site.aisles)):
+    if site.street is not None:
+        last = len(ways) - 1
+        outside = [(last, 0.0), (last, math.dist(site.street.a, site.street.b))]
+    for i, road in enumerate(site.roads, start=len(site.aisles)):
+        if site.street is not None:
+            x0, y0, x1, y1 = site.extent
+            for at, p in ((0.0, road.a), (math.dist(road.a, road.b), road.b)):
+                if min(abs(p[0] - x0), abs(p[0] - x1), abs(p[1] - y0), abs(p[1] - y1)) < 0.01:
+                    outside.append((i, at))
+            continue
         # the end further from every aisle is the one outside
         start = min(_off_line(road.a, a)[0] for a in site.aisles)
         end = min(_off_line(road.b, a)[0] for a in site.aisles)
@@ -112,6 +123,21 @@ def drivable(site: Site) -> list[str]:
 
 def check(site: Site, bays: int) -> list[str]:
     problems = drivable(site)
+    x0, y0, x1, y1 = site.extent
+
+    def on_edge(p: Point) -> bool:
+        return min(abs(p[0] - x0), abs(p[0] - x1), abs(p[1] - y0), abs(p[1] - y1)) < 0.01
+
+    if site.street is not None:
+        if not (on_edge(site.street.a) and on_edge(site.street.b)):
+            problems.append("the street does not cross the scene")
+        met = [
+            r for r in site.roads if min(_off_line(p, site.street)[0] for p in (r.a, r.b)) < 0.01
+        ]
+        if not met:
+            problems.append("no road meets the street")
+    elif not all(on_edge(r.a) or on_edge(r.b) for r in site.roads):
+        problems.append("a road stops short of the scene's edge")
     if len(site.bays) != bays:
         problems.append(f"{len(site.bays)} bays, not {bays}")
     taken = Occupied()
