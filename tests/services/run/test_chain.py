@@ -17,7 +17,7 @@ from tests.services.run.conftest import (
     sensor_document,
 )
 from validation.l1.alignment import ShiftFinder
-from validation.l1.cases import Case, orientation_scene
+from validation.l1.cases import LIFT_M, Case, orientation_scene
 from validation.l1.geometry import View
 from validation.l1.orientation import match_orientation
 
@@ -71,8 +71,8 @@ def test_orientation_of_every_written_file(write_run: RunWriter, tmp_path: Path)
     heading = case.view.heading_deg
     view = View(32, 32, 0.5, view_zenith_deg=20, view_azimuth_deg=100, heading_deg=heading)
     expected = case.with_view(view).oracle()
-    sensor = sensor_document(view_zenith_deg=20, view_azimuth_deg=100 - heading)
-    run = write_run(rotated(case, heading), sensor, outputs=["radiance", "abundance"])
+    sensor = sensor_document(view_zenith_deg=20, view_azimuth_deg=100 - heading, detector=DETECTOR)
+    run = write_run(rotated(case, heading), sensor, outputs=EVERYTHING)
     out = tmp_path / "out"
     run_file(run, out)
 
@@ -80,7 +80,6 @@ def test_orientation_of_every_written_file(write_run: RunWriter, tmp_path: Path)
     cube = match_orientation(written["radiance"].astype(float), expected.k_dir_per_sr)
     assert cube.orientation == "correct"
     assert cube.margin > 0.1
-
     picture = np.asarray(Image.open(out / "quicklook.png"), dtype=float)
     # Bands shown: nearest 640 and 550 nm are both 550, and 450; the picture has gamma 2.2.
     shown = np.clip(expected.k_dir_per_sr[:, :, [1, 1, 0]], 0, None) ** (1 / 2.2)
@@ -92,6 +91,66 @@ def test_orientation_of_every_written_file(write_run: RunWriter, tmp_path: Path)
     labels = match_orientation(ours.astype(float), truth)
     assert labels.orientation == "correct"
     assert labels.correlation > 0.98
+    assert_every_layer_in_place(case, expected, written, labels_of(out))
+
+
+def assert_every_layer_in_place(
+    case: Case, expected: Any, written: dict[str, np.ndarray], names: dict[str, Any]
+) -> None:
+    """Each layer on the pixels the oracle says are wholly one material; the scene has no
+    symmetry, so a flipped or turned layer fails. A new layer must be added here."""
+    scene = case.scene
+    for name in ("toa_reflectance", "dn"):
+        found = match_orientation(written[name].astype(float), expected.k_dir_per_sr)
+        assert found.orientation == "correct", name
+    assert not written["saturated"].any()
+    pure = {n: share > 0.999 for n, share in expected.abundance.items()}
+    assert sum(int(p.sum()) for p in pure.values()) > 500
+    for material, pixels in pure.items():
+        assert pixels.sum() >= 3, material
+        objects = {k: o for k, o in scene.objects.items() if o.material == material}
+        classes = {o.semantic_class for o in objects.values()} or {scene.ground.semantic_class}
+        owners = {str(o.instance_id) for o in objects.values()} or {"0"}
+        ids = written["material_id"][pixels]
+        assert {names["material_id"][str(i)] for i in ids} == {material}
+        assert {str(i) for i in written["instance_mask"][pixels]} <= owners
+        assert {names["class_mask"][str(i)] for i in written["class_mask"][pixels]} <= classes
+        table = scene.materials[material].reflectance  # type: ignore[union-attr]
+        albedo = (
+            np.interp([c for c, _ in BANDS], table.wavelength_nm, table.values)
+            if hasattr(table, "values")
+            else np.full(3, table.value)
+        )
+        seen = written["surface_reflectance"][pixels]
+        # a band averages a sloping spectrum; materials differ by far more
+        assert seen == pytest.approx(np.broadcast_to(albedo, seen.shape), abs=0.03)
+        height = written["height"][pixels]
+        if material == "ground":
+            assert np.all(height == 0.0)
+        elif material == "black":
+            assert np.all((height > 0.0) & (height <= 4.0 + 1e-5))
+        else:
+            assert height == pytest.approx(LIFT_M, abs=1e-4)
+    # the post's shadow: ground the sun does not reach is what the oracle shows dark
+    direct = expected.k_dir_per_sr[:, :, 0]
+    dark = pure["ground"] & (direct < 0.01 * direct.max())
+    lit = pure["ground"] & (direct > 0.99 * np.median(direct[pure["ground"]]))
+    assert dark.sum() >= 4
+    assert written["shadow_fraction"][dark].min() > 0.9
+    assert written["shadow_fraction"][lit].max() < 0.1
+    assert set(written) == {
+        "radiance",
+        "dn",
+        "saturated",
+        "toa_reflectance",
+        "surface_reflectance",
+        "instance_mask",
+        "class_mask",
+        "material_id",
+        "abundance",
+        "shadow_fraction",
+        "height",
+    }
 
 
 # --------------------------------------------------------------------------- closed form

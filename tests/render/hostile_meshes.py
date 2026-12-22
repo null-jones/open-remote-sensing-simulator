@@ -53,6 +53,11 @@ HOSTILE = [
     ("bufferViews", 0, "byteStride", 8),  # smaller than the element
     ("bufferViews", 0, "byteStride", 256),
     ("accessors", 0, "bufferView", -1_000_000),
+    # in Python a negative index counts from the end of the list
+    ("accessors", 0, "bufferView", -1),
+    ("bufferViews", 0, "buffer", -1),
+    ("nodes", 0, "children", [-1]),
+    ("nodes", 1, "mesh", -1),
     ("accessors", 0, "bufferView", 99),
 ]
 

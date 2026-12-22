@@ -18,7 +18,7 @@ What each run needs (`orss run examples/<name>.run.yaml`; see [docs/running.md](
 | Run | Needs |
 |---|---|
 | `flat_site_sentinel2`, `vehicles_uav` | nothing |
-| `car_park_demo`, `orchard` | a material pack (`--pack`, `ORSS_MATERIAL_PACK` or `ORSS_OPENSPECLIB_DIR`) |
+| `car_park_demo`, `orchard` | a material pack (`--pack`, `ORSS_MATERIAL_PACK` or `ORSS_OPENSPECLIB_DIR`; [how to make one](../docs/running.md#material-packs)) |
 | `car_park` | a pack with `paint.automotive.*` spectra; the starter pack has none, so it is refused |
 | `field_spectrometer` | a pack holding the two placeholder ids of its scene; no real pack does, so it is refused |
 

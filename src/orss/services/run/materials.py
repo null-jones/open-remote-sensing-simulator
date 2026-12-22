@@ -78,7 +78,7 @@ class RunSpectra:
         wavelength_nm: FloatArray,
         pack: MaterialPack | None,
         needed_nm: Sequence[tuple[float, float]],
-        leaves: Callable[[], MaterialPack | None] = lambda: None,
+        leaves: Callable[[], MaterialPack | None],
     ) -> None:
         self.wavelength_nm = wavelength_nm
         self.pack = pack
@@ -249,8 +249,6 @@ class RunSpectra:
         if pair is None:
             return None
         view = self._leaves()
-        if view is None:
-            return None
         row = next((i for i, r in enumerate(view.records) if r.spectrum_id == pair), None)
         if row is None:
             raise SpecValidationError(
@@ -268,30 +266,34 @@ class RunSpectra:
         excess = np.nan_to_num(values + reflectance.values) - 1.0
         if excess.max(initial=0.0) > 1e-6:
             worst = int(np.argmax(excess))
-            self.issues[f"pack:{pair}"] = (
+            self.issues[f"leaf:{pair}"] = (
                 f"leaf transmittance {pair!r} and its reflectance sum to "
                 f"{1 + excess[worst]:.4f} at {self.wavelength_nm[worst]:g} nm; the "
                 "transmittance was lowered to 1 - reflectance where they exceed 1"
             )
             values = np.where(excess > 0, 1.0 - reflectance.values, values)
         record = view.records[row]
-        self.used[pair] = SpectrumSource(pair, record.license, record.citation)
-        return Curve(f"pack:{pair}", self.wavelength_nm, values)
+        self.used[f"leaf:{pair}"] = SpectrumSource(pair, record.license, record.citation)
+        # its own key: curves with one key are one spectrum to the renderer
+        return Curve(f"leaf:{pair}", self.wavelength_nm, values)
 
-    def _leaves(self) -> RunView | None:
+    def _leaves(self) -> RunView:
         if self._leaf_view is None:
             if self.leaf_pack is None:
                 self.leaf_pack = self._open_leaves()
             if self.leaf_pack is None:
-                warning = _warning(
-                    "scene",
-                    "/materials",
-                    "leaves are opaque: there is no leaf transmittance pack (give one with "
-                    "--leaf-pack or ORSS_LEAF_PACK), so light through the canopy is missing",
+                raise SpecValidationError(
+                    [
+                        Issue(
+                            "scene",
+                            "/materials",
+                            IssueCode.UNKNOWN_REFERENCE,
+                            "the scene has leaf surfaces and there is no leaf transmittance "
+                            "pack, without which they would be opaque: give one with "
+                            "--leaf-pack (or set ORSS_LEAF_PACK), or set ORSS_OPENSPECLIB_DIR",
+                        )
+                    ]
                 )
-                if warning not in self.warnings:
-                    self.warnings.append(warning)
-                return None
             self._leaf_view = self._for_run(self.leaf_pack)
         return self._leaf_view
 

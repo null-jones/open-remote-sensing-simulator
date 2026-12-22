@@ -39,6 +39,8 @@ _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: How much longer than the figure a busy or smaller machine may take.
 _SLOW_FACTOR = 3.0
 _PROCESS_BYTES = 600_000_000
+#: The store's metadata (with provenance), the picture and the summary, whatever the size.
+_METADATA_BYTES = 1_000_000
 _TILE_BYTES = 250_000_000
 
 
@@ -173,5 +175,5 @@ def estimate_run(
         _SLOW_FACTOR * seconds + 10.0,
         memory,
         pixels * scratch,
-        pixels * output,
+        pixels * output + _METADATA_BYTES,
     )

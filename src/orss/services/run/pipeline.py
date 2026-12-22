@@ -10,6 +10,7 @@ render (first pass of the assembly), assembly and instrument in full-width strip
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -42,8 +43,19 @@ from orss.render.assembly import (
     environment_from,
 )
 from orss.render.transfer import TransferBlock
+from orss.services.run.accuracy import (
+    VIEW_ERROR_WARNING,
+    ViewAngleError,
+    view_angle_error,
+    view_angle_text,
+)
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
-from orss.services.run.notes import key_notes, material_sources
+from orss.services.run.notes import (
+    key_notes,
+    material_sources,
+    opaque_vegetation,
+    opaque_vegetation_text,
+)
 from orss.services.run.output import (
     MARKER,
     PRODUCT_NAME,
@@ -57,7 +69,7 @@ from orss.services.run.output import (
     written_files,
 )
 from orss.services.run.plan import RunPlan
-from orss.services.run.renderer import Renderer, RenderRequest, Window
+from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
 from orss.specs.issues import Issue
 
 __all__ = [
@@ -69,6 +81,13 @@ __all__ = [
     "execute_run",
 ]
 
+#: What a layer is, where its name could be taken for something else.
+LAYER_NOTES = {
+    "surface_reflectance": (
+        "surface_reflectance is the albedo of the materials each pixel sees, not the apparent "
+        "reflectance of the image: shadow, shading and slopes are not in it."
+    ),
+}
 _GAMMA = 2.2
 #: Least apparent reflectance shown as white: a dark scene stays dark, and a few bright things
 #: among dark ground keep their colour.
@@ -135,7 +154,7 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     free = shutil.disk_usage(existing).free
     if estimate.disk_bytes > free:
         raise RunOutputError(
-            f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB while it works and "
+            f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
             f"{existing} has {free / 1e9:.1f} GB free; {less}"
         )
 
@@ -251,6 +270,7 @@ class _Simulated:
     spectral: dict[str, NDArray[Any]]
     truth: dict[str, NDArray[Any]]
     renderer: Renderer
+    view_angle: ViewAngleError | None
 
 
 def _execute(
@@ -290,6 +310,15 @@ def _simulate(
     outputs = _outputs(plan)
     tell(0.0, "computing the atmosphere")
     tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
+    view_angle = _interruptible(
+        lambda: view_angle_error(
+            plan.bundle,
+            plan.solar_1au,
+            render_camera(plan.camera),
+            [b.center_nm for b in plan.bundle.sensor.band_table()],
+        ),
+        check_cancelled,
+    )
     clock.lap("atmosphere")
 
     tell(0.1, "building the scene")
@@ -315,7 +344,7 @@ def _simulate(
     environment = _environment(plan, tables, accumulator)
     spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
     clock.lap("assembly")
-    return _Simulated(tables, environment, spectral, truth, renderer)
+    return _Simulated(tables, environment, spectral, truth, renderer, view_angle)
 
 
 def _outputs(plan: RunPlan) -> set[str]:
@@ -335,6 +364,9 @@ def _write(
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
     warnings = _warning_texts(plan, environment)
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
+    off_axis = made.view_angle
+    if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
+        warnings.append(view_angle_text(off_axis))
     materials = material_sources(plan.bundle)
     record = environment.provenance
     clear = plan.bundle.atmosphere.model.type == "none"
@@ -346,6 +378,13 @@ def _write(
         image_surroundings=plan.surroundings is None and not clear,
         preview=plan.preview,
     )
+    if opaque := opaque_vegetation(plan.bundle.expanded_scene):
+        notes = (*notes, opaque_vegetation_text(opaque))
+        warnings.append(opaque_vegetation_text(opaque))
+    if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
+        notes = (*notes, view_angle_text(off_axis).capitalize() + ".")
+    layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
+    notes = (*notes, *layer_notes.values())
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
         "kind": MARKER,
@@ -364,6 +403,8 @@ def _write(
         "warnings": warnings,
         "key_warnings": list(notes),
         "materials": materials,
+        "layer_notes": layer_notes,
+        "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
@@ -703,6 +744,7 @@ def _provenance(
         "labels": labels,
         # where a viewer's legend looks them up (orss.services.products)
         "class_names": {k: v for k, v in labels.items() if isinstance(v, dict)},
+        "layer_notes": {n: t for n, t in LAYER_NOTES.items() if n in _outputs(plan)},
         "renderer": renderer.provenance(),
         "material_pack_sha256": plan.pack_sha256,
         "attributions": list(plan.attributions),

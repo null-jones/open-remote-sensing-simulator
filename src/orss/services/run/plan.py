@@ -86,6 +86,7 @@ class RunPlan:
     #: before anything is rendered
     input_hash: str
     estimate: RunEstimate
+    solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
 
@@ -313,10 +314,11 @@ def plan_run(
     if "dn" in run.outputs:
         detector = detector_parameters_from_spec(sensor)
 
+    solar_1au = solar_1au or synthetic_solar_irradiance()
     atmosphere = resolve_atmosphere(
         bundle.atmosphere,
         acquisition=bundle.acquisition,
-        solar_1au=solar_1au or synthetic_solar_irradiance(),
+        solar_1au=solar_1au,
         grid=grid,
     )
     warnings.extend(atmosphere.warnings)
@@ -359,5 +361,6 @@ def plan_run(
         preview,
         _input_hash(bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256),
         estimate,
+        solar_1au,
         None if sun_warning is None else sun_warning.message,
     )

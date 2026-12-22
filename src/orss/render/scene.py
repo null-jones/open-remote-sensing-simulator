@@ -151,7 +151,7 @@ def build_scene(
         if first != second and not isinstance(material, Mixture):
             raise RenderError("only a Mixture may have two names")
     labels = sorted({n for pair in pairs for n in pair})
-    table = MaterialTable(list(materials))
+    table = MaterialTable(list(materials), [first for first, _ in pairs])
     return RenderScene(
         tuple(meshes),
         tuple(instances),
