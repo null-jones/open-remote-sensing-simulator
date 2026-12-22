@@ -23,6 +23,8 @@ APRON_M = Assumed(
     15.0, "assumed: unmapped ground this near a parking area or a commercial building is paved"
 )
 LARGE_ROOF_M2 = Assumed(1000.0, "assumed: a larger flat roof of a commercial building is light")
+SEAM_SPACING_M = Assumed(1.0, "assumed: the cover width of profiled metal roof sheets")
+SEAM_WIDTH_M = 0.06
 HEIGHT_SPREAD = Assumed(0.15, "assumed: each assumed height is drawn within this share of it")
 
 ROAD_WIDTHS_M: dict[str, Assumed] = {
@@ -88,7 +90,7 @@ DEFAULT_SURFACE: dict[str, str] = {
 ROOF_MIX: dict[str, tuple[tuple[str, float], ...]] = {
     "house": (("clay_tile", 0.7), ("concrete_tile", 0.3)),
     "flat_stock": (("bitumen", 0.8), ("concrete_tile", 0.2)),
-    "large_commercial": (("metal_light", 0.5), ("membrane", 0.5)),
+    "large_commercial": (("metal_light", 1.0),),
 }
 COMMERCIAL = frozenset(["retail", "industrial", "commercial", "warehouse", "supermarket"])
 """Building values taken as commercial use; so is ``yes`` on a roof over LARGE_ROOF_M2."""

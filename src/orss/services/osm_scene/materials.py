@@ -6,7 +6,6 @@ from typing import Any
 WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2600.0)
 
 CLASSES: dict[str, str] = {
-    "asphalt": "pavement.asphalt_aged",
     "concrete": "pavement.concrete",
     "brick_paver": "pavement.brick_paver",
     "lawn": "surface.lawn",
@@ -29,13 +28,16 @@ CLASSES: dict[str, str] = {
 
 # Named spectra where a class holds colours that do not fit: the paver class includes a yellow
 # block, and the painted metal class dark and blue paint.
+# Asphalt: every aged-asphalt spectrum of the pack is brownish (red over blue 1.21 to 1.58, mean
+# 1.43). slum:A002 is the only one both greyer (1.33) and lighter (level 0.17 against 0.13) than
+# the mean.
 SPECTRA: dict[str, tuple[str, ...]] = {
+    "asphalt": ("slum:A002_sw",),
     "concrete_paver": (
         "slum:C008_sw",
         "slum:C002_sw",
     ),
     "metal_light": ("usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF",),
-    "membrane": ("usgs_splib07:splib07a_Plastic_PVC_GDS338_White_ASDFRa_AREF",),
 }
 
 # Drawn by hand, not measured: water, loose stone, crack shade, sealant, oil, moss.

@@ -15,7 +15,7 @@ import numpy as np
 
 from orss.osm.features import Building, Features, Source
 from orss.scene.polygon import PolygonError, make_polygon
-from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES
+from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES, MAX_STROKES
 from orss.services.osm_scene import assumptions, geometry
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
@@ -230,27 +230,83 @@ def is_large_commercial(building: Building, area_m2: float) -> bool:
     )
 
 
-def _roofs(use: Materials, outlines: dict[str, list[list[list[float]]]]) -> None:
-    """A surface for each roof material: nearly even, with a little moss, and grime along the
-    edges of its roofs."""
-    for role, rings in outlines.items():
+METAL_ROOFS = frozenset(["metal", "metal_light"])
+Ring = list[list[float]]
+
+
+def _seams(outline: Ring, holes: list[Ring]) -> list[dict[str, Any]]:
+    """The sheet joints of a metal roof: straight lines across its longest wall."""
+    a, b = max(geometry.edges(outline), key=lambda edge: math.dist(*edge))
+    length = math.dist(a, b)
+    c, s = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+    # u runs along the longest wall, v across it
+    rings = [[(x * c + y * s, y * c - x * s) for x, y in ring] for ring in (outline, *holes)]
+    spacing = assumptions.SEAM_SPACING_M.value
+    low, high = min(u for u, _ in rings[0]), max(u for u, _ in rings[0])
+    strokes: list[dict[str, Any]] = []
+    for k in range(int((high - low) / spacing)):
+        u = low + spacing * (k + 0.5)
+        crossings = sorted(
+            v0 + (v1 - v0) * (u - u0) / (u1 - u0)
+            for ring in rings
+            for (u0, v0), (u1, v1) in geometry.edges(ring)
+            if (u0 <= u) != (u1 <= u)
+        )
+        for v0, v1 in zip(crossings[::2], crossings[1::2], strict=True):
+            if v1 - v0 < 0.5:
+                continue
+            start, end = (
+                [geometry.mm(u * c - v * s), geometry.mm(u * s + v * c)]
+                for v in (v0 + 0.1, v1 - 0.1)
+            )
+            strokes.append(
+                {"type": "segment", "start_m": start, "end_m": end,
+                 "width_m": assumptions.SEAM_WIDTH_M}
+            )  # fmt: skip
+    return strokes
+
+
+def _roofs(use: Materials, outlines: dict[str, list[tuple[Ring, list[Ring]]]]) -> None:
+    """A surface for each roof material: nearly even, with grime along the edges of its roofs.
+    Tiles and bitumen have a little moss and patchy grime, metal long seams and a weak, smooth
+    grime."""
+    for role, roofs in outlines.items():
         base = use(role)
         grime = use("grime")
-        edges = [[*ring, ring[0]] for ring in rings]
+        edges = [[*ring, ring[0]] for ring, _ in roofs]
+        metal = role in METAL_ROOFS
         layers: list[dict[str, Any]] = []
-        if role not in ("metal_light", "membrane"):  # moss does not settle on light sheet
+        if metal:
+            strokes = [stroke for outline, holes in roofs for stroke in _seams(outline, holes)]
+            for start in range(0, len(strokes), MAX_STROKES):
+                layers.append(
+                    {"type": "markings", "name": f"seams_{start // MAX_STROKES + 1}",
+                     "material": grime, "wear": 0.3,
+                     "strokes": strokes[start : start + MAX_STROKES]}
+                )  # fmt: skip
+        else:
             layers.append(
                 {"type": "noise", "name": "moss", "material": use("moss"), "coverage": 0.008,
                  "scales_m": [2.0, 0.5, 0.15], "softness": 0.6}
             )  # fmt: skip
         for start in range(0, len(edges), MAX_LINES):
-            layers.append(
-                {"type": "noise", "name": f"edge_grime_{start // MAX_LINES + 1}",
-                 "material": grime, "coverage": 0.25, "scales_m": [1.5, 0.4, 0.1],
-                 "softness": 0.9,
-                 "masks": [{"type": "near_polyline", "distance_m": 0.4, "fade_m": 0.4,
-                            "polylines_m": edges[start : start + MAX_LINES]}]}
-            )  # fmt: skip
+            width_m = 0.3 if metal else 0.4
+            near = [
+                {"type": "near_polyline", "distance_m": width_m, "fade_m": width_m,
+                 "polylines_m": edges[start : start + MAX_LINES]}
+            ]  # fmt: skip
+            name = f"edge_grime_{start // MAX_LINES + 1}"
+            if metal:
+                layers.append(
+                    {"type": "blend", "name": name, "masks": near, "sharpness": 0.0,
+                     "blend": [{"material": base, "share": 0.8},
+                               {"material": grime, "share": 0.2}]}
+                )  # fmt: skip
+            else:
+                layers.append(
+                    {"type": "noise", "name": name, "material": grime, "coverage": 0.25,
+                     "scales_m": [1.5, 0.4, 0.1], "softness": 0.9, "masks": near}
+                )  # fmt: skip
         use.table[f"roof_{role}"] = {
             "type": "layered",
             "base": {"material": base, "brightness": {"cv": 0.03, "scales_m": [3.0, 0.8, 0.2]}},
@@ -271,7 +327,7 @@ def build_objects(
     ]
     solids = _solids([*features.buildings, *parking], report)
     solids = _set_heights(_without_outlines(solids, report), seed, options, report)
-    roofs: dict[str, list[list[list[float]]]] = {}
+    roofs: dict[str, list[tuple[Ring, list[Ring]]]] = {}
     objects: dict[str, Any] = {}
     sources: dict[str, Source] = {}
     for instance, solid in enumerate(solids, start=1):
@@ -311,7 +367,7 @@ def build_objects(
         }
         if tone:
             entry["dirt"] = {"material": use("grime"), "amount": tone}
-        roofs.setdefault(role, []).append(solid.outline[: MAX_LINE_POINTS - 1])
+        roofs.setdefault(role, []).append((solid.outline[: MAX_LINE_POINTS - 1], solid.holes))
         objects[name] = entry
         sources[name] = source
     _roofs(use, roofs)

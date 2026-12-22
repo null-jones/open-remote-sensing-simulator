@@ -153,7 +153,12 @@ the same scene. Ground, roads and buildings are built; vegetation and car parks 
   their wear.
 - Buildings are flat-roofed solids. Where the map gives no height, level count or material,
   one is assumed (`services/osm_scene/assumptions.py` holds every value with its basis; widths
-  and heights can be changed in `BuilderOptions`) and the report counts it.
+  and heights can be changed in `BuilderOptions`) and the report counts it. Metal roofs have
+  sheet joints 1 m apart (assumed) and a weak grime along their edges; the roof of a large
+  commercial building is light metal.
+- Asphalt is `slum:A002`. Every aged-asphalt spectrum in the pack is brownish (red over blue
+  1.21 to 1.58, mean 1.43); this one is both greyer (1.33) and lighter (mean level 0.17 against
+  0.13) than the mean.
 - `provenance` in the scene names the source, licence and extract time, and for each object and
   ground layer its element ids and assumed properties. It changes neither the image nor the
   input hash, and is credited in the products. 5 000 objects take about 0.7 MB of it.

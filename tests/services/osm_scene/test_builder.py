@@ -323,8 +323,24 @@ def test_unmapped_ground_by_a_car_park_is_paved_and_large_shops_have_light_roofs
     found = shares(built)
     assert found["paved"] > 0.2
     roofs = {v["slots"]["roof"] for v in built.document["objects"].values()}
-    assert roofs & {"roof_metal_light", "roof_membrane"}
+    assert "roof_metal_light" in roofs
     assert roofs & {"roof_clay_tile", "roof_concrete_tile"}
     assert any("assumed paved" in line for line in built.report)
     other = made.build(options=BuilderOptions(unmapped_ground="soil")).document
     assert "aprons" not in str(other["materials"]["ground_surface"]["layers"])
+
+
+def test_a_light_metal_roof_has_seams_across_its_longest_wall_and_no_specks() -> None:
+    made = Map()
+    made.box(0, 0, 60, 30, building="retail")  # 1800 m2, long side east to west
+    built = made.build()
+    valid(built)
+    surface = built.document["materials"]["roof_metal_light"]
+    by_type = {layer["type"]: layer for layer in surface["layers"]}
+    assert set(by_type) == {"markings", "blend"}  # no noise: nothing to speckle or tear
+    strokes = by_type["markings"]["strokes"]
+    assert len(strokes) == pytest.approx(60, abs=1)  # one a metre
+    for stroke in strokes:
+        (x0, y0), (x1, y1) = stroke["start_m"], stroke["end_m"]
+        assert x0 == pytest.approx(x1, abs=0.2)  # north to south
+        assert abs(y1 - y0) == pytest.approx(29.8, abs=0.3)
