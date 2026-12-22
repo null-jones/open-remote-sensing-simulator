@@ -1,7 +1,21 @@
 // WP-2.4d, first landing: Set up with the light, the air, the bands and Simulate.
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { createProject, expect, freePort, saveExample, Server, shot, test } from './server';
+import { createProject, expect, freePort, saveExample, Server, shot, test as base } from './server';
+
+/** Set up's button needs a renderer, which the shared server's test operations replace. */
+const test = base.extend<object, { server: Server }>({
+  server: [
+    async ({}, use) => {
+      const server = new Server(await freePort(), {}, false);
+      await server.start();
+      await use(server);
+      await server.stop();
+      server.dispose();
+    },
+    { scope: 'worker', timeout: 180_000 },
+  ],
+});
 
 const RUN = 'flat_site_sentinel2';
 

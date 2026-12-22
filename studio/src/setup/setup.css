@@ -44,6 +44,8 @@ main > .setup {
   grid-row: 1;
 }
 .setup-side:is(.ui, #ui) {
+  /* What is only for readers is placed inside the panel, not below the window. */
+  position: relative;
   grid-column: 2;
   grid-row: 1 / span 2;
   display: flex;
@@ -205,6 +207,7 @@ main > .setup {
   }
 }
 .setup-strip:is(.ui, #ui) {
+  position: relative;
   grid-column: 1;
   grid-row: 2;
   display: flex;
