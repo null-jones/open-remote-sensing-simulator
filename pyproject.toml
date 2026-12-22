@@ -52,10 +52,14 @@ render = [
     "embreex>=4.4.0.post1",
     "mitsuba==3.9.1",
 ]
+solar = [
+    "h5py>=3.16.0",
+]
 
 [dependency-groups]
 dev = [
     "embreex>=4.4",
+    "h5py>=3.16.0",
     "hatchling>=1.27",
     "httpx>=0.29.0",
     "hypothesis>=6.177.1",
@@ -141,6 +145,8 @@ module = [
   "drjit",
   "scipy",
   "scipy.*",
+  "h5py",
+  "h5py.*",
 ]
 ignore_missing_imports = true
 
