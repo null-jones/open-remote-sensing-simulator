@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
 from orss.render.camera import Camera as RenderCamera
+from orss.render.materials import Curve
 from orss.render.renderer import Renderer as PathRenderer
 from orss.render.renderer import RenderSettings, estimate_render
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
@@ -80,7 +81,17 @@ class RenderRequest:
     wavelength_nm: FloatArray
     samples_per_pixel: int
     seed: int
-    surface_reflectance: bool = False
+    surface_reflectance: bool
+
+
+class RunResolver(SpectrumResolver, Protocol):
+    """What a run gives a renderer. The renderer treats these as optional; a run does not: without
+    ``transmittance`` every leaf would be opaque, and without ``issues`` changes to spectra would
+    go unsaid."""
+
+    issues: dict[str, str]
+
+    def transmittance(self, reflectance: Curve) -> Curve | None: ...
 
 
 class Renderer(Protocol):
@@ -111,7 +122,7 @@ class RenderBackend(Protocol):
     def compile(
         self,
         scene: SceneSpec,
-        resolver: SpectrumResolver,
+        resolver: RunResolver,
         seed: int,
         assets_dir: Path,
         gsd_m: float,
@@ -149,7 +160,7 @@ class PathHistoryBackend:
     def compile(
         self,
         scene: SceneSpec,
-        resolver: SpectrumResolver,
+        resolver: RunResolver,
         seed: int,
         assets_dir: Path,
         gsd_m: float,
@@ -186,8 +197,9 @@ def _camera(camera: Camera) -> RenderCamera:
         camera.altitude_m,
         camera.view_zenith_deg,
         camera.view_azimuth_deg,
-        0.0,
-        (camera.target_m[0], camera.target_m[1], 0.0),
+        heading_deg=0.0,  # no document sets one: the top of the image is north at nadir
+        target_m=(camera.target_m[0], camera.target_m[1], 0.0),
+        projection="perspective",
     )
 
 
@@ -211,6 +223,7 @@ class _PathHistories:
             request.solar_azimuth_deg,
             request.sky_bases,
             _settings(request.samples_per_pixel, request.seed),
+            required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
         )
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
         self._origin = np.array([camera.target_m[0], camera.target_m[1], 0.0])

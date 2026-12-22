@@ -135,7 +135,7 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     free = shutil.disk_usage(existing).free
     if estimate.disk_bytes > free:
         raise RunOutputError(
-            f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB while it works and "
+            f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
             f"{existing} has {free / 1e9:.1f} GB free; {less}"
         )
 
