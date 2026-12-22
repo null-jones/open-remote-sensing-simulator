@@ -94,3 +94,32 @@ def test_an_unknown_patch_format_is_refused(root: Path) -> None:
     assert draft is not None
     with pytest.raises(InvalidPatchError):
         patch_draft(store, root, "scene", "main", draft, [], patch_format="x")  # type: ignore[arg-type]
+
+
+def test_a_draft_keeps_its_comments(root: Path) -> None:
+    """WP-2.0c: fixing a rejected write does not lose what was written in it."""
+    store = DraftStore()
+    text = "# why\n" + BAD.replace("180}", "180}  # south")
+    draft = store.keep(root, "scene", "main", text, None)
+    assert draft is not None
+    patch = [{"op": "replace", "path": "/sun/solar_zenith_deg", "value": 100}]
+    still = patch_draft(store, root, "scene", "main", draft, patch)
+    assert not still.valid
+    patch = [{"op": "replace", "path": "/sun/solar_zenith_deg", "value": 30}]
+    saved = patch_draft(store, root, "scene", "main", draft, patch)
+    assert saved.created, saved.issues
+    assert get_document(root, "scene", "main").text == text.replace(
+        "solar_zenith_deg: 120", "solar_zenith_deg: 30"
+    )
+
+
+def test_a_draft_given_as_a_mapping_saves_canonical(root: Path) -> None:
+    store = DraftStore()
+    data = {"kind": "scene", "schema_version": 0}
+    draft = store.keep(root, "scene", "main", data, None)
+    assert draft is not None
+    assert store.get(root, "scene", "main", draft).text is None
+    bad = patch_draft(
+        store, root, "scene", "main", draft, {"ground": {}}, patch_format="merge_patch"
+    )
+    assert not bad.valid

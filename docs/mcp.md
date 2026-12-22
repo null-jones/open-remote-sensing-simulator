@@ -84,9 +84,13 @@ object, objects out of view and so on); a warning already given for an earlier r
 should stay small, a picture costs tokens so it is asked for, and a model finds a tool by its name
 more reliably than a flag.
 
+**Comments.** `write_document` stores YAML text as written and `patch_document` changes only what
+the patch names, so comments survive; content given as an object holds none
+([projects.md](projects.md#comments-and-layout)).
+
 **Results** are compact JSON, followed by documents as plain YAML. Text read from a project is
-labelled as stored data: documents, descriptions and messages are written by other people and
-agents, and the server tells the model never to follow instructions in them. Lists are paged with
+labelled as stored data: documents (their comments included), descriptions and messages are
+written by other people and agents, and the server tells the model never to follow instructions in them. Lists are paged with
 `next_cursor`. A document that does not validate is a normal result (`valid: false` with each
 issue's document, path and message). Failures set `isError` and carry
 `{"error": {"code", "message", ...}}` with the codes of

@@ -597,6 +597,9 @@ def _render_flow(node: Work, src: _Source) -> str:
     indent = None  # of a new item, when the items are on lines of their own
     if any(e.eol for e in old) or any("\n" in e.lead for e in old[1:]):
         indent = old[-1].lead.rsplit("\n", 1)[-1]
+    # Items that began a line because the one before them ends in a comment: they must go on
+    # beginning one, whatever now comes before them.
+    after_comment = {id(b) for a, b in zip(old, old[1:], strict=False) if a.eol}
     for index, (key, slot) in enumerate(slots):
         entry = slot.entry
         last = index == len(slots) - 1
@@ -607,6 +610,8 @@ def _render_flow(node: Work, src: _Source) -> str:
                 lead = old[0].lead
             elif index and entry is old[0] and not lead.strip():
                 lead = _separator(indent, out[-1])
+            elif id(entry) in after_comment and not out[-1] and "\n" not in lead:
+                lead = "\n" + lead
         else:
             lead = (old[0].lead if old else "") if index == 0 else _separator(indent, out[-1])
             after = eol = ""

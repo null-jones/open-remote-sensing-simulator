@@ -50,6 +50,11 @@ is current" (`PUT` without one only creates). An
 invalid document is a 422, except in a dry run, which answers 200 with `valid: false` and
 `issues`. See [projects.md](projects.md).
 
+`PUT` with YAML text stores it as written, comments and layout included; `PATCH` changes only the
+patched parts of the text; `GET` returns it exactly. `content` given as an object (or JSON text)
+holds no comments. A comments-only `PUT` is a new revision with the same `content_hash`
+([comments and layout](projects.md#comments-and-layout)).
+
 ## Job events
 
 `GET /jobs/{job_id}/events` is a server-sent event stream. Each `status` event carries a
