@@ -133,6 +133,20 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-2.10b Scenes from OpenStreetMap | An area becomes an ordinary, editable scene document: buildings with their height, levels and roof shape, roads with width, surface and markings, car parks and lawns through the existing recipes inside their real outlines, trees and cars from the asset library, on flat ground or a DEM. Everything the map does not say (heights, materials, wear) is drawn from stated defaults and marked as assumed. Judged against aerial photographs of the same place | 2.10a, 1.13g, 1.13h; terrain needs 2.9b | A |
 | WP-2.10c OpenStreetMap for users | "Make a scene of this place" from a bounding box or a name, on the command line, through MCP and on a map in the Studio; data are fetched only when the user asks, within the service's usage policy, and kept for reuse | 2.10b | B |
 
+### Public project (owner's request, 2026-12-22)
+
+The repository becomes public, with a documentation site on GitHub Pages (`elliej.dev/open-remote-sensing-simulator`), downloads for Windows, macOS and Linux, one visual identity, and scenes worth showing. Documentation layout: `README.md` (what it is, download, run), `docs/README.md` (index), `docs/guides/` (using it), `docs/science/` (physics, validation, research), `docs/development/` (plan, packages, status, orchestration, decisions, reviews).
+
+| Package | Outcome | Needs | Review |
+|---|---|---|---|
+| WP-2.13a Documentation | The layout above, moved by a script that can be run again on a newer main and rewrites every link; a new root README with a download section on top; a science README; a development README. No link broken; every claim checked against the code | none | B |
+| WP-2.13b Identity and site | One mark and wordmark (from the Studio's), as SVG and PNG, light and dark, favicon and social picture; a static site built from `docs/` in CI and published on GitHub Pages | a for the final navigation | B, looked at in the browser |
+| WP-2.13c Release plan | Decision record: what a user downloads on Windows, macOS and Linux, how it is built, signed, tested and updated, and how it gets spectra; then small packages | none | A |
+| WP-2.13d Before going public | Audit of history, licences, notices, private data and workflow security | none | audit |
+| WP-2.13e Sensors | Wyvern Dragonette (published spectral responses, MIT), WorldView Legion and Safran Seeing 230 Ident as presets; every figure with its public source, everything assumed marked as assumed | none | A |
+| WP-2.13f Complex scenes | Several large, varied scenes from recipes and the asset library, each run with several sensors, with time and memory recorded | 1.13h, 1.13j, 1.13m, 1.15d and 2.10b for the final look; 1.17 for the largest | B, and pictures seen by the orchestrator |
+| WP-2.13g Showcase | Beautiful, honest renders of those scenes for the README and the site: true colour, infrared, labels, spectra, the same place by several sensors | e, f | orchestrator |
+
 **Deferred until after M2:** editing by dragging in the 3D view, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
 
 ## Phase 0: foundations
