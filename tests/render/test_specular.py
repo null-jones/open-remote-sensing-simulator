@@ -214,6 +214,38 @@ def test_sampled_directions_give_the_albedo(material, angle):
     assert np.all(np.abs(means.mean(0) - want) <= 5 * error + 3e-4), (means.mean(0), want, error)
 
 
+def test_each_material_is_sampled_by_its_own_tables():
+    """The second of two materials whose energy lobes have very different shapes: its samples,
+    weighted by its densities, must still average to its own albedo."""
+    materials = [metal("steel-like", 0.05), metal("aluminium-like", 1.0)]
+    table = MaterialTable(materials)
+    spectra = table.spectra(GRID)
+    wo = np.array([0.6, 0.0, 0.8])
+    count = 50_000
+    means = []
+    for seed in np.random.SeedSequence(158).spawn(8):
+        rng = np.random.default_rng(seed)
+        u, v = rng.random((count, 3)), rng.random((count, 3))
+        r, phi = np.sqrt(u[:, 0]), 2 * math.pi * u[:, 1]
+        cosine = np.stack([r * np.cos(phi), r * np.sin(phi), np.sqrt(1 - u[:, 0])], axis=1)
+        _, symbols, factor, _ = specular.sample(
+            table,
+            np.ones(count, np.int64),
+            np.broadcast_to([0.0, 0.0, 1.0], (count, 3)),
+            np.broadcast_to(wo, (count, 3)),
+            np.full(count, 0.8),
+            u,
+            cosine,
+            v,
+        )
+        means.append(_value(spectra, symbols, factor).mean(0))
+    means = np.array(means)
+    error = means.std(0, ddof=1) / math.sqrt(len(means))
+    alone = table_of(materials[1])
+    want = albedo(*alone, 0.8)
+    assert np.all(np.abs(means.mean(0) - want) <= 5 * error + 3e-4), (means.mean(0), want, error)
+
+
 # --------------------------------------------------------------------------- renders
 
 
