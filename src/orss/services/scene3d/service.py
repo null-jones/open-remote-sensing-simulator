@@ -26,7 +26,7 @@ from orss.scene.spec.models import Mesh, SceneSpec, SunAngles
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_project_run
 from orss.services.geometry.sun import sun_angles
-from orss.services.projects import document_history, get_document
+from orss.services.projects import get_document
 from orss.services.scene3d.meshes import MeshLoader, file_mesh_loader
 from orss.services.scene3d.models import ViewSun
 from orss.services.scene3d.view import (
@@ -51,9 +51,9 @@ def _one(scene: str | None, run: str | None) -> None:
 
 
 def _head(root: str | os.PathLike[str], kind: str, name: str) -> str:
-    """The id of a document's latest revision; the document is not read or checked."""
-    history = document_history(root, kind, name, limit=1)
-    return history.revisions[0].revision_id
+    """The id of a document's latest revision, also when the file was changed or removed by
+    hand."""
+    return get_document(root, kind, name).revision.revision_id
 
 
 @lru_cache(maxsize=64)

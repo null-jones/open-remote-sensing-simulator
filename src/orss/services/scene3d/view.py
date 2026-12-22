@@ -641,7 +641,7 @@ def view_of(
         common: dict[str, object] = {
             "id": object_id,
             "scatter": scatter,
-            "group": getattr(obj, "group", None),
+            "group": obj.group,
             "instance_id": obj.instance_id,
             "semantic_class": obj.semantic_class,
             "material": _material_name(obj),
@@ -808,7 +808,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
     assert colour_of_first is not None  # noqa: S101 - a mesh has faces
     extras: dict[str, object] = {
         "id": placed.name,
-        "group": getattr(obj, "group", None),
+        "group": obj.group,
         "instance_id": obj.instance_id,
         "class": obj.semantic_class,
         "material": _material_name(obj),

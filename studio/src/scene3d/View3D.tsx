@@ -647,11 +647,13 @@ function ObjectList(props: {
 }) {
   const { objects, selected } = props;
   const [opened, setOpened] = useState<Record<string, boolean>>({});
-  const byClass = new Map<string, ViewObject[]>();
+  // By the scene's own group where it names one, else by class.
+  const groups = new Map<string, ViewObject[]>();
   for (const o of objects) {
-    const found = byClass.get(o.semantic_class);
+    const key = o.group ?? o.semantic_class;
+    const found = groups.get(key);
     if (found) found.push(o);
-    else byClass.set(o.semantic_class, [o]);
+    else groups.set(key, [o]);
   }
   const fold = objects.length > GROUP_ABOVE && !props.filtered;
   const item = (o: ViewObject) => (
@@ -675,7 +677,7 @@ function ObjectList(props: {
   );
   const rows: ReactNode[] = [];
   let left = LIST_LIMIT;
-  for (const [name, members] of byClass) {
+  for (const [name, members] of groups) {
     if (!fold || members.length < 3) {
       for (const o of members.slice(0, left)) rows.push(item(o));
       left -= Math.min(left, members.length);

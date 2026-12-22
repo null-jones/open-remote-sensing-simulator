@@ -149,3 +149,53 @@ def test_scatter_next_to_an_unreadable_mesh_is_an_error(project: Path) -> None:
     save(project, "scene", "s", text)
     with pytest.raises(SpecValidationError):
         build_view(project, scene="s")
+
+
+TIMED = """kind: scene
+schema_version: 0
+origin: {latitude_deg: 35.2, longitude_deg: -115.6, height_m: 1500}
+sun: {type: time, time_utc: "2024-06-21T19:00:00Z"}
+ground: {material: a}
+materials: {a: {reflectance: 0.2}}
+"""
+
+
+def test_a_sun_by_time_and_place_is_computed_and_said(project: Path) -> None:
+    save(project, "scene", "timed", TIMED)
+    sun = build_view(project, scene="timed").info.sun
+    assert sun is not None
+    assert sun.source == "computed from the scene's time and origin"
+    # Near solar noon (19:43 UTC) at midsummer: about 35.2 - 23.4 = 12 degrees from the zenith.
+    assert sun.zenith_deg == pytest.approx(15, abs=4)
+    save(project, "scene", "night", TIMED.replace("19:00:00", "08:00:00"))
+    night = build_view(project, scene="night").info
+    assert night.sun is None
+    assert any("below the horizon" in n for n in night.notes)
+    save(project, "run", "t", run_text("timed"))
+    assert "time and place" in build_view(project, run="t").info.sun.source
+
+
+def test_the_revision_follows_the_files_beside_a_gltf(project: Path) -> None:
+    text = (EXAMPLES / "scenes/vehicles.yaml").read_text().replace("shed.obj", "shed.gltf")
+    save(project, "scene", "g", text)
+    folder = project / "documents/scenes/meshes"
+    folder.mkdir(parents=True)
+    (folder / "shed.gltf").write_text("{}")
+    first = view_revision(project, scene="g")
+    (folder / "shed.bin").write_bytes(b"data")
+    assert view_revision(project, scene="g") != first
+
+
+def test_a_run_whose_scene_is_gone_still_has_a_revision(project: Path) -> None:
+    save(project, "run", "r", run_text("vehicles"))
+    before = view_revision(project, run="r")
+    (project / "documents/scenes/vehicles.yaml").unlink()
+    assert view_revision(project, run="r") != before
+
+
+def test_objects_keep_the_group_the_scene_gives_them(project: Path) -> None:
+    text = (EXAMPLES / "scenes/vehicles.yaml").read_text()
+    assert "  car_1:\n" in text
+    save(project, "scene", "v", text.replace("  car_1:\n", "  car_1:\n    group: convoy\n"))
+    info = build_view(project, scene="v").info
+    assert {o.id: o.group for o in info.objects}["car_1"] == "convoy"
