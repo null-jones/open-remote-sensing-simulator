@@ -305,6 +305,10 @@ pixel, because it samples every pixel on its own 8 x 8 grid.
   `coverage x strength`.
 - Soft edges that break into grain: `grain_m` on noise (the band's width comes from
   `softness`), `edge_m` in metres on patches and spots.
+- Continuous cover on noise: `spread` above 0 makes the local cover rise smoothly over that
+  range of the noise value instead of at a threshold (1 gives every degree of cover, 3 mostly
+  partial cover), with the mean still `coverage`. `modulation: {scale_m, contrast}` adds a broad
+  even rise and fall over fine `scales_m`, so no two places look alike.
 - Paths: `fade_m` (both ends fade out), `vary` (width and strength along the track), `wander_m`
   (a curved track).
 

@@ -40,6 +40,7 @@ DIMENSIONLESS = {
     "empty_fraction",  # fraction 0-1
     "contrast",  # fraction 0-1
     "vary",  # fraction 0-1
+    "spread",  # in units of a noise value
     # layered surfaces (WP-1.13c): fractions of area or of length, and ratios
     "amount",
     "area_fraction",

@@ -10,7 +10,7 @@ cited values belong to the recipes (ADR-0002, rule 2).
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, lru_cache
 from typing import Literal
 
 import numpy as np
@@ -99,6 +99,26 @@ def _band(p: FloatArray, u: FloatArray, soft: float = 0.2) -> FloatArray:
     return np.asarray(np.where(p >= 1.0, 1.0, np.where(p <= 0.0, 0.0, out)), dtype=np.float64)
 
 
+@lru_cache(maxsize=64)
+def _threshold_table(width: float) -> tuple[FloatArray, FloatArray]:
+    """``(mean, threshold)`` of ``smoothstep((u - t) / width)`` over uniform ``u``, mean rising."""
+    threshold = np.linspace(1.0, -width, 8193)
+
+    def integral(x: FloatArray) -> FloatArray:
+        inner = np.clip(x, 0.0, 1.0)
+        return np.asarray(inner**3 - inner**4 / 2.0 + np.maximum(x - 1.0, 0.0), np.float64)
+
+    mean = width * (integral((1.0 - threshold) / width) - integral(-threshold / width))
+    return mean, threshold
+
+
+def _graded(u: FloatArray, local: FloatArray, width: float) -> FloatArray:
+    """Cover rising smoothly over ``width`` of the noise value, with mean ``local`` over ``u``."""
+    mean, threshold = _threshold_table(width)
+    out = smoothstep((u - np.interp(local, mean, threshold)) / width)
+    return np.asarray(out, dtype=np.float64)
+
+
 def _grain(points_m: FloatArray, seed: int, size_m: float) -> FloatArray:
     return uniform_noise(points_m, derive_seed(seed, 610), (size_m, size_m / 4.0), (1.0, 0.8))
 
@@ -147,8 +167,11 @@ class NoiseCover:
     cluster: Cluster | None = None
     strength: float = 1.0
     grain_m: float = 0.0
+    spread: float = 0.0
+    modulation: Cluster | None = None
 
     def __post_init__(self) -> None:
+        require(0.0 <= self.spread <= 10.0, "spread", "must be from 0 to 10")
         require_fraction(self.strength, "strength")
         require_non_negative(self.grain_m, "grain_m")
         require_fraction(self.coverage, "coverage")
@@ -165,6 +188,12 @@ class NoiseCover:
             most = (1.0 / self.coverage - 1.0) / _CLUSTER_POWER
             gathered = Cluster(self.cluster.scale_m, min(self.cluster.contrast, most))
             local *= gathered.factor(points, self.seed)
+        if self.modulation is not None and 0.0 < self.coverage < 1.0:
+            # A broad, even rise and fall of the local coverage about its mean.
+            scale = self.modulation.scale_m
+            depth = min(self.modulation.contrast, 1.0 / self.coverage - 1.0)
+            broad = uniform_noise(points, derive_seed(self.seed, 620), (scale, scale / 2.5))
+            local = np.clip(local * (1.0 + depth * (2.0 * broad - 1.0)), 0.0, 1.0)
         if self.amount is not None:
             local *= self.amount.evaluate(points)
         wanted = local > 0.0
@@ -175,10 +204,13 @@ class NoiseCover:
             self.scales_m,
             self.weights,
         )
-        width = np.minimum(self.softness, 2.0 * np.minimum(local, 1.0 - local))
-        hard = (u > 1.0 - local).astype(np.float64)
-        soft = smoothstep((u - (1.0 - local)) / np.maximum(width, 1e-12) + 0.5)
-        out = np.where(width > 1e-9, soft, hard)
+        if self.spread > 0.0:
+            out = _graded(u, local, self.spread)
+        else:
+            width = np.minimum(self.softness, 2.0 * np.minimum(local, 1.0 - local))
+            hard = (u > 1.0 - local).astype(np.float64)
+            soft = smoothstep((u - (1.0 - local)) / np.maximum(width, 1e-12) + 0.5)
+            out = np.where(width > 1e-9, soft, hard)
         out[local <= 0.0] = 0.0
         out[local >= 1.0] = 1.0
         if self.grain_m > 0.0:

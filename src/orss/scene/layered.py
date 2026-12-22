@@ -279,6 +279,8 @@ _LATER_FIELDS: dict[str, object] = {
     "fade_m": 0.0,
     "vary": 0.0,
     "wander_m": 0.0,
+    "spread": 0.0,
+    "modulation": None,
 }
 
 
@@ -492,6 +494,10 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             cluster=_cluster(layer),
             strength=layer.strength,
             grain_m=layer.grain_m,
+            spread=layer.spread,
+            modulation=None
+            if layer.modulation is None
+            else Cluster(layer.modulation.scale_m, layer.modulation.contrast),
         )
     if isinstance(layer, BlendLayer):
         field = Uniform(layer.coverage)

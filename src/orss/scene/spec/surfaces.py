@@ -526,6 +526,19 @@ class NoiseLayer(_LayerCommon, _Painted):
         description="Cover where the blotches are: below 1 the ground shows through, and the "
         "mean fraction covered is coverage times strength.",
     )
+    spread: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=10)] = Field(
+        default=0.0,
+        description="Above 0: continuous cover instead of blotches. The local cover rises "
+        "smoothly from none to full over this range of the underlying noise value (which runs "
+        "from 0 to 1): 1 gives all degrees of cover, 3 mostly partial cover near the mean. "
+        "softness is then not used.",
+    )
+    modulation: Cluster | None = Field(
+        default=None,
+        description="A broad even rise and fall of the cover about its mean (use a scale_m of "
+        "5 to 20 m over fine scales_m), so that no two places look alike. contrast 1 goes from "
+        "none to twice the mean (limited to 1/coverage - 1).",
+    )
     grain_m: Distance = Field(
         default=0.0,
         description="Above 0: the soft edge (see softness) breaks into grains of this size, "

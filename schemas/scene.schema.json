@@ -2349,6 +2349,27 @@
           "title": "Strength",
           "type": "number"
         },
+        "spread": {
+          "default": 0.0,
+          "description": "Above 0: continuous cover instead of blotches. The local cover rises smoothly from none to full over this range of the underlying noise value (which runs from 0 to 1): 1 gives all degrees of cover, 3 mostly partial cover near the mean. softness is then not used.",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Spread",
+          "type": "number"
+        },
+        "modulation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cluster"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A broad even rise and fall of the cover about its mean (use a scale_m of 5 to 20 m over fine scales_m), so that no two places look alike. contrast 1 goes from none to twice the mean (limited to 1/coverage - 1).",
+          "title": "Modulation"
+        },
         "grain_m": {
           "default": 0.0,
           "description": "Above 0: the soft edge (see softness) breaks into grains of this size, metres.",

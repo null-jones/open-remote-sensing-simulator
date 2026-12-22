@@ -267,3 +267,39 @@ def test_cracks_have_the_documented_centre_line_length_and_painted_area(
     expected = length * 0.753 * width
     # 4 %: crossings are counted once (about -1 %), and joints and round ends add a little
     assert abs(mean - expected) < 5 * error + 0.04 * expected
+
+
+@pytest.mark.parametrize(
+    ("coverage", "spread"), [(0.05, 1.0), (0.3, 0.5), (0.3, 3.0), (0.7, 1.5), (0.95, 8.0)]
+)
+def test_continuous_cover_has_the_requested_mean(coverage: float, spread: float) -> None:
+    mean, error = mean_over_seeds(lambda s: NoiseCover(coverage, s, (3.0, 1.0), spread=spread))
+    assert abs(mean - coverage) < 5 * error + 1e-12
+    assert mean == pytest.approx(coverage, abs=0.004)
+
+
+def test_continuous_cover_is_mostly_partial_and_modulation_keeps_the_mean() -> None:
+    points = scattered(1, 100_000)
+    hard = NoiseCover(0.35, 4, (0.5, 0.2)).evaluate(points)
+    graded = NoiseCover(0.35, 4, (0.5, 0.2), spread=2.0).evaluate(points)
+    partial = lambda c: np.mean((c > 0.05) & (c < 0.95))  # noqa: E731
+    assert partial(hard) < 0.35
+    assert partial(graded) > 0.8
+    swelling = Cluster(12.0, 1.0)
+    mean, error = mean_over_seeds(
+        lambda s: NoiseCover(0.3, s, (0.5, 0.2), spread=1.0, modulation=swelling)
+    )
+    assert abs(mean - 0.3) < 5 * error + 1e-12
+    assert mean == pytest.approx(0.3, abs=0.006)
+    even = block_variation(NoiseCover(0.3, 5, (0.5, 0.2), spread=1.0))
+    swollen = block_variation(NoiseCover(0.3, 5, (0.5, 0.2), spread=1.0, modulation=swelling))
+    assert swollen > 2 * even
+
+
+def test_a_spread_of_zero_changes_nothing() -> None:
+    points = scattered(2, 5000, 40.0)
+    assert np.array_equal(
+        NoiseCover(0.3, 8, spread=0.0).evaluate(points), NoiseCover(0.3, 8).evaluate(points)
+    )
+    with pytest.raises(InvalidSurfaceParameterError, match="spread"):
+        NoiseCover(0.3, 8, spread=11.0)
