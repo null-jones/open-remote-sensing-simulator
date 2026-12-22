@@ -11,9 +11,11 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.scene.spec.models import Mesh
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
@@ -29,6 +31,7 @@ __all__ = [
     "RunEstimate",
     "estimate_run",
     "memory_budget_bytes",
+    "mesh_memory_bytes",
     "run_blur",
     "run_camera",
     "traced_camera",
@@ -204,6 +207,30 @@ def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     return hits * per_million / 1e6 / _SURFACE_THREADS
 
 
+#: Memory for each byte of a mesh file (a model is read and held once, whatever its copies):
+#: a grove of 420 library trees (86 MB of files) peaked at 2.8 GB with two threads.
+_BYTES_PER_MESH_BYTE = 20
+#: Below this the mesh files are within the figure for the process.
+_MESH_BYTES_NOTED = 100_000_000
+
+
+def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
+    """Memory the scene's mesh files will take, judged from their sizes before any is read;
+    0 when they are small or cannot be found."""
+    paths = {
+        o.geometry.path
+        for o in bundle.expanded_scene.objects.values()
+        if isinstance(o.geometry, Mesh)
+    }
+    total = 0
+    for path in paths:
+        try:
+            total += (scene_dir / path).stat().st_size * _BYTES_PER_MESH_BYTE
+        except OSError:
+            continue
+    return total if total >= _MESH_BYTES_NOTED else 0
+
+
 def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
     """``estimate`` with the atmosphere's share raised for a gas table over ``span_nm``."""
     extra = max(_GAS_ATMOSPHERE_S, _GAS_ATMOSPHERE_PER_NM_S * span_nm) - _ATMOSPHERE_S
@@ -212,9 +239,15 @@ def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
 
 
 def estimate_run(
-    bundle: RunBundle, *, preview: bool = False, settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    settings: PreviewSettings | None = None,
+    scene_dir: Path | None = None,
 ) -> RunEstimate:
-    """The needs of a loaded run."""
+    """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
+    memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
+    a run gives it, so that such a scene is refused before the meshes are loaded."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
@@ -274,6 +307,8 @@ def estimate_run(
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
+    if scene_dir is not None:
+        memory += mesh_memory_bytes(bundle, scene_dir)
     return RunEstimate(
         camera.rows,
         camera.columns,

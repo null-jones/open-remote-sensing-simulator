@@ -275,6 +275,72 @@ with much glass, or several glass materials, would cost more: not measured.
 view and light both head-on (a pane: with its interior, `R₀ + T₀² ρ / (1 − ρ F̄)`). For a matt surface the layer is the albedo, the same from every
 direction; a smooth surface has no such number, and reflects more at grazing angles.
 
+## Repeated meshes: two levels
+
+The Embree backend has two routes. Everything above them (the `Intersector` protocol: nearest
+hit as distance, instance, face and barycentric `(u, v)`; any hit for shadows) is the same, and
+positions, normals and texture coordinates of a hit come from ORSS's own tables of the mesh and
+the instance's matrix (`Geometry.surface`), in the scene's frame.
+
+**Which route.** It depends on the scene alone (`orss.render.intersect.plan_storage`), never on
+the machine or its load:
+
+1. At most 5 million triangles with every copy written out: all flattened into one mesh, as
+   before (about 1 GB at the limit).
+2. Otherwise a mesh is *shared* if it has two or more placements with an inverse and sharing it
+   saves at least 100 000 triangles. Its other placements, the placements of other meshes, and
+   placements that squash a mesh flat are flattened into one mesh. "With an inverse" means: no
+   axis shorter than 1e-6, and the three axes, each scaled to length 1, spanning a volume of at
+   least 0.1. Rotation and scaling, however uneven, give 1; only shear (from the Python API, a
+   scene document cannot) lowers it, and below the limit the carried ray loses digits (at 0.01
+   a sheared sphere already had missed hits against float64).
+3. What is stored (flattened triangles, plus each shared mesh once, plus one per placement of
+   a shared mesh) is at most 20 million.
+
+If nothing is shared the route is the flattened one. `summary.json` of a run says
+`"intersector": "embree-instanced"` when the second route was used, and the product's
+provenance names the intersector either way.
+
+**Traversal.** A *mesh scene* per shared mesh holds its triangles in float32 in the mesh's own
+frame (moved to the centre of its bounding box if that is more than four half-sizes from the
+mesh's origin, the move going into the placement). The *top scene* holds one instance per
+placement (the mesh scene and a float32 3 by 4 matrix to the scene) and the one flattened mesh in
+the scene's frame. Embree builds a bounding-volume hierarchy over each; the top one is over the
+boxes of the placed meshes. A ray walks the top tree front to back, keeping the nearest hit so
+far; a box farther than that hit is skipped. On entering a placement the ray's origin and
+direction are multiplied by the inverse matrix and **the direction is not normalised**, so the
+parameter `t` means the same distance on both levels and hits from different placements compare
+directly; overlapping boxes need no special case. A hit carries the placement's number
+(`instID`) and the face within its mesh (`primID`); for the flattened mesh a table gives
+instance and face. Embree's own normal of a hit through an instance is in the mesh's frame and
+is not used. Both levels are built in Embree's robust (watertight) mode, and neither culls back
+faces. Alpha masks are handled above, by casting again past a transparent hit.
+
+A rebuild elsewhere needs exactly this: per-mesh trees over triangles, a tree over placed boxes,
+rays transformed without normalising, one running nearest `t`, and identity of placement and
+face at a hit.
+
+**How it is called.** `embreex` does not wrap instances, so `orss.render.embree_c` calls the
+Embree library it bundles through `ctypes`, after checking the version (4.4) and tracing known
+rays through a self-test; where that fails every copy is written out and the run says so. Rays
+go in packets of 16 (`rtcIntersect16`), packed by NumPy. Guaranteed: the same bytes on one
+machine for any number of threads and any order of tiles, and a ray's result does not depend on
+the other rays of its packet. The second needs Embree to trace each lane alone: its 16-wide
+AVX-512 kernels choose a ray's code path by how many of its neighbours are still active, so on
+x86 the device is made with `max_isa=avx2`. Last bits may differ between machines.
+
+**Trap (Embree 4.4 and earlier; seen with 4.4 on macOS arm64).** Without a 16-wide kernel (any
+arm64 build, x86 without AVX-512), `rtcOccluded16` reads and writes back 576 bytes behind its `RTCRay16`:
+give it room for an `RTCRayHit16` (Embree issue 648, fixed in 4.5.0; `tests/render/guard_probe.py` guards it).
+
+**Agreement.** The two routes keep float32 numbers in different frames, so a ray within
+rounding of an edge may meet the triangle on one side on one route and its neighbour on the
+other. Over a million rays per test, every differing ray is checked against a float64
+intersection: it passes within rounding of an edge or of its own start, grazes a surface, or
+two surfaces coincide (`tests/render/test_instancing.py`). For rays that meet the same
+triangle, both routes place the hit equally well against float64 (99.9 % within 0.07 mm, worst
+0.5 mm, at 60 m on the library models); the error is Embree's barycentric coordinates.
+
 ## Checks
 
 `validation/l1` judges the renderer against closed forms; `tests/render` adds a leaf sheet
@@ -283,8 +349,8 @@ ray casting, and (external) Mitsuba's `path` integrator and a second intersector
 
 ## Limits
 
-Frame cameras only (no pushbroom motion); triangle meshes are flattened for Embree (at most
-20 million triangles; Mitsuba instances them); path tracing runs on the CPU in NumPy. The
+Frame cameras only (no pushbroom motion); at most 20 million triangles are stored (see "Repeated
+meshes"; Mitsuba instances meshes too); path tracing runs on the CPU in NumPy. The
 cut-out texture of a mesh is a PNG or JPEG of at most 4096 pixels on a side, four such textures'
 worth per file; the size is read from the header before anything is decoded.
 

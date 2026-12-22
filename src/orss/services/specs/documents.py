@@ -14,8 +14,15 @@ document's cross-field rules. Cross-field rules also run on the raw data when
 fields are invalid, so a bad angle does not hide an unknown material. Warnings
 are computed for valid documents. At most :data:`~orss.specs.issues.MAX_ISSUES`
 issues are returned.
+
+A scene text given to :func:`check_text` is validated once per process: :mod:`.scene_cache`
+keeps what was found, and each call gets its own copy. So it is for what is built on
+:func:`check_text`, such as loading a run and its documents. :func:`load_text`,
+:func:`load_file` and :func:`check_data` validate on every call.
 """
 
+import contextlib
+import pickle
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -29,6 +36,7 @@ from orss.instrument.spec.models import SensorSpec
 from orss.scene.catalog import MaterialCatalog, catalog_problems
 from orss.scene.scatter import scatter_problems
 from orss.scene.spec.models import SceneSpec
+from orss.services.specs import scene_cache, serialization
 from orss.services.specs.files import FileProblem, read_regular_file
 from orss.services.specs.migrations import migrate
 from orss.services.specs.run import RunSpec
@@ -197,6 +205,17 @@ def _finish_sink(
     return CheckResult(spec, tuple(found))
 
 
+@dataclass(frozen=True, slots=True)
+class _ValidScene:
+    """What validating a scene found, apart from what depends on the caller."""
+
+    spec: SceneSpec
+    data: Mapping[str, object]
+    lines: Mapping[str, int]
+    warnings: list[Issue]
+    scatter: list[Issue]
+
+
 def check_data(
     data: object,
     kind: DocumentKind | None = None,
@@ -222,6 +241,32 @@ def check_data(
         structural = check_structure(data, document=kind or "")
         if structural:
             return _finish(None, structural, lines, source)
+    return _check_read(data, kind, lines, source, catalog)
+
+
+def _finish_scene(
+    valid: _ValidScene, sink: IssueSink, catalog: MaterialCatalog | None, source: str
+) -> CheckResult:
+    """The result for a scene that validated: what depends on the caller added."""
+    for issue in valid.warnings:
+        sink.add(issue)
+    for issue in issues_from_problems(catalog_problems(valid.data, catalog), "scene"):
+        sink.add(issue)
+    for issue in valid.scatter:
+        sink.add(issue)
+    return _finish_sink(valid.spec, sink, valid.lines, source)
+
+
+def _check_read(
+    data: object,
+    kind: DocumentKind | None,
+    lines: Mapping[str, int],
+    source: str,
+    catalog: MaterialCatalog | None,
+    keep: list[_ValidScene] | None = None,
+) -> CheckResult:
+    """:func:`check_data` for data whose structure is already checked. A scene whose model
+    could be built is also put into ``keep``."""
     data = migrate(data)
     model, issues = _select_model(data, kind)
     if model is None:
@@ -269,12 +314,16 @@ def check_data(
         return _finish_sink(None, sink, lines, source)
     if oversize:
         return _finish_sink(None, sink, lines, source)
-    for issue in issues_from_problems(spec.spec_warnings(), document):
-        sink.add(issue)
+    warnings = issues_from_problems(spec.spec_warnings(), document)
     if isinstance(spec, SceneSpec) and isinstance(data, Mapping):
-        found = [*catalog_problems(data, catalog), *scatter_problems(spec)]
-        for issue in issues_from_problems(found, document):
-            sink.add(issue)
+        valid = _ValidScene(
+            spec, data, lines, warnings, issues_from_problems(scatter_problems(spec), document)
+        )
+        if keep is not None:
+            keep.append(valid)
+        return _finish_scene(valid, sink, catalog, source)
+    for issue in warnings:
+        sink.add(issue)
     return _finish_sink(spec, sink, lines, source)
 
 
@@ -297,20 +346,46 @@ def check_text(
     source: str = "",
     catalog: MaterialCatalog | None = None,
 ) -> CheckResult:
-    """Read and validate document text; never raises for a bad document."""
+    """Read and validate document text; never raises for a bad document.
+
+    A valid scene is remembered by its text (:mod:`.scene_cache`): the same text is not
+    validated again, and the result is the same, a new copy each time.
+    """
     _check_kind(kind)
+    limit = scene_cache.limit_bytes()
+    if limit == 0 or kind not in (None, "scene"):
+        return _read_and_check(text, text_format, kind, source, catalog)
+    limits = (serialization.MAX_DOCUMENT_BYTES, serialization.MAX_DEPTH, serialization.MAX_NODES)
+    key = scene_cache.text_key(text, text_format, limits)
+    cache = scene_cache.SCENES
+    with cache.working_on(key):
+        found = cache.get(key)
+        if found is None:
+            keep: list[_ValidScene] = []
+            result = _read_and_check(text, text_format, kind, source, catalog, keep)
+            if keep:
+                # Without the memory to keep it, the result is still the caller's.
+                with contextlib.suppress(MemoryError):
+                    cache.put(key, pickle.dumps(keep[0], pickle.HIGHEST_PROTOCOL), limit)
+            return result
+    # Only bytes this process pickled from validated objects are ever unpickled here.
+    valid = pickle.loads(found)  # noqa: S301
+    return _finish_scene(valid, IssueSink(MAX_ISSUES), catalog, source)
+
+
+def _read_and_check(
+    text: str | bytes,
+    text_format: TextFormat,
+    kind: DocumentKind | None,
+    source: str,
+    catalog: MaterialCatalog | None,
+    keep: list[_ValidScene] | None = None,
+) -> CheckResult:
     try:
         parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
         return CheckResult(None, tuple(with_source(exc.issues, source)))
-    return check_data(
-        parsed.data,
-        kind,
-        lines=parsed.lines,
-        source=source,
-        catalog=catalog,
-        _from_text=True,
-    )
+    return _check_read(parsed.data, kind, parsed.lines, source, catalog, keep)
 
 
 def _raise_if_invalid(result: CheckResult) -> AnySpec:
@@ -340,9 +415,7 @@ def load_text(
         parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
         raise SpecLoadError(with_source(exc.issues, source)) from None
-    return _raise_if_invalid(
-        check_data(parsed.data, kind, lines=parsed.lines, source=source, _from_text=True)
-    )
+    return _raise_if_invalid(_check_read(parsed.data, kind, parsed.lines, source, None))
 
 
 def format_for_path(path: Path) -> TextFormat:

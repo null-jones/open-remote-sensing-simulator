@@ -50,6 +50,8 @@ class RunCheck:
     checked for simulating (:func:`with_disk_warning`), of the machine."""
     bundle: RunBundle
     mesh_bounds: Mapping[str, Bounds]
+    scene_dir: Path
+    """Where the scene's mesh paths start."""
 
     def plan_png(self) -> bytes:
         """The top-down plan as PNG bytes."""
@@ -132,7 +134,7 @@ def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunChec
         scatter_ids=tuple(bundle.scene.scatter),
     )
     warnings = (*bundle.warnings, *_sharpness(bundle))
-    return RunCheck(summarise_run(bundle), geometry, warnings, bundle, bounds)
+    return RunCheck(summarise_run(bundle), geometry, warnings, bundle, bounds, base_dir / scene_dir)
 
 
 def _sharpness(bundle: RunBundle) -> list[Issue]:
@@ -167,9 +169,12 @@ def check_run_file(run_path: Path) -> RunCheck:
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
+    from orss.services.run.plan import spectra_issues
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    if spectra := spectra_issues(check.bundle):
+        raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
 
 
@@ -182,7 +187,7 @@ def with_disk_warning(check: RunCheck, output: str | os.PathLike[str]) -> RunChe
     if product_issues(check.bundle):
         return check  # refused anyway
     try:
-        estimate = estimate_run(check.bundle)
+        estimate = estimate_run(check.bundle, scene_dir=check.scene_dir)
     except SpecValidationError:
         return check  # planning refuses it, with the field; see run_qualities
     warning = disk_issue(estimate, output)
@@ -210,6 +215,7 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     from orss.errors import RunResourceError
     from orss.services.run.estimate import estimate_run
     from orss.services.run.pipeline import check_resources
+    from orss.services.run.plan import spectra_issues
     from orss.services.run.product import PREVIEW_POSSIBLE, product_issues
 
     materials = materials_needed_problem(check)
@@ -220,8 +226,11 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
+        if spectra := spectra_issues(check.bundle, preview=preview):
+            return QualityCheck(can_run=False, reason=" ".join(i.message for i in spectra))
         try:
-            check_resources(estimate_run(check.bundle, preview=preview), Path(output))
+            estimate = estimate_run(check.bundle, preview=preview, scene_dir=check.scene_dir)
+            check_resources(estimate, Path(output))
         except RunResourceError as exc:
             return QualityCheck(can_run=False, reason=str(exc))
         except SpecValidationError as exc:  # for one, a blur too wide at this quality

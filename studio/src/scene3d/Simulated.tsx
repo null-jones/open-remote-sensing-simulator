@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Link, projectHref, when } from '../components/ui';
+import { imageUrl } from '../viewer/layers';
+import { quicklookOf } from '../viewer/useDisplay';
 
 /** The last finished picture of a run or a scene, or `null` if there is none. */
 export function useLastPicture(slug: string, kind: 'run' | 'scene', name: string) {
@@ -34,7 +36,20 @@ export function useLastPicture(slug: string, kind: 'run' | 'scene', name: string
           product.layers.find((l) => l === 'reflectance') ??
           product.layers[0];
         if (!layer) continue;
-        const url = `/api/v1/projects/${encodeURIComponent(slug)}/products/${encodeURIComponent(product.product_id)}/layers/${encodeURIComponent(layer)}/image.png?max_dim=512`;
+        // The radiance is drawn with the stretch of the run's quicklook.png, as Images does.
+        const detail = await unwrap(
+          api.GET('/api/v1/projects/{slug}/products/{product_id}', {
+            params: { path: { slug, product_id: product.product_id } },
+          }),
+        );
+        const quicklook = layer === 'radiance' ? quicklookOf(detail) : undefined;
+        const url = imageUrl(slug, product.product_id, layer, 'image.png', {
+          band: quicklook?.bands,
+          lo: quicklook?.radiance_white_w_m2_sr_nm.map(() => 0),
+          hi: quicklook?.radiance_white_w_m2_sr_nm,
+          gamma: quicklook?.gamma,
+          max_dim: 512,
+        });
         return { product, layer, url, finished: job.finished_utc };
       }
       return null;

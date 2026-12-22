@@ -86,6 +86,8 @@ class RunReport(_Model):
     notes: tuple[str, ...] = ()
     warnings: tuple[IssueInfo, ...] = ()
     """Warnings of the documents themselves."""
+    simple_shapes: bool = False
+    """Some vehicle of the scene is a solid and not a model."""
     materials_problem: str | None = None
     """The run takes spectra from a material pack and no usable one is configured, so it
     cannot be simulated: why, in a phrase."""
@@ -141,6 +143,14 @@ def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> L
         message=problem.message,
         count=problem.count,
         objects=_sources(problem.objects, lines),
+    )
+
+
+def _simple_shapes(check: RunCheck) -> bool:
+    """Whether a vehicle of the scene is a solid rather than a model, whatever wrote it."""
+    return any(
+        o.semantic_class == "vehicle" and o.geometry.type != "mesh"
+        for o in check.bundle.expanded_scene.objects.values()
     )
 
 
@@ -204,6 +214,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
         text=render_check(check),
         materials_problem=materials_needed_problem(check),
+        simple_shapes=_simple_shapes(check),
         qualities=run_qualities(check, Path(root) / "outputs"),
         key=hashlib.sha256(key.encode()).hexdigest()[:32],
     )

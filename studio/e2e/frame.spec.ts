@@ -102,6 +102,10 @@ test('old addresses open their stage, and back, forward and reload keep the plac
     await expect(heading(page, name)).toBeVisible();
     await expect(page).toHaveTitle(`${name} · Harbour · ORSS Studio`);
     await expect(rail(page).locator('[aria-current="page"]')).toHaveText(new RegExp(`^${name}`));
+    // The stage's heading is the only one of its level, with a document open too.
+    if (name === 'Documents')
+      await expect(page.getByRole('heading', { level: 2, name: /flat_site/ })).toBeVisible();
+    if (name !== 'Set up') await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   }
   await stage(page, 'Simulate').click();
   await stage(page, 'Look').click();
@@ -374,7 +378,7 @@ test('focus reaches a stage whose code is still loading', async ({ page, request
   await expect(heading(page, 'Simulate')).toBeFocused();
 });
 
-test('the theme button goes round system, light and dark, and the choice stays', async ({
+test('the theme button goes round system and both themes, and the choice stays', async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: 'light' });
@@ -384,31 +388,34 @@ test('the theme button goes round system, light and dark, and the choice stays',
   await expect(button).toHaveAccessibleName('Theme: system');
   await expect(button).toHaveAttribute('title', 'Theme: system');
   await expect(theme).toHaveAttribute('data-theme', 'light');
+  // The first press shows what the system does not.
+  await nextTheme(page);
+  await expect(button).toHaveAttribute('title', 'Theme: dark');
+  await expect(theme).toHaveAttribute('data-theme', 'dark');
+  await page.reload();
+  await expect(theme).toHaveAttribute('data-theme', 'dark');
+  await nextTheme(page);
+  await expect(button).toHaveAccessibleName('Theme: light');
+  await expect(theme).toHaveAttribute('data-theme', 'light');
+  await nextTheme(page);
+  await expect(button).toHaveAccessibleName('Theme: system');
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(theme).toHaveAttribute('data-theme', 'dark');
-  await nextTheme(page);
-  await expect(button).toHaveAttribute('title', 'Theme: light');
-  await expect(theme).toHaveAttribute('data-theme', 'light');
-  await page.reload();
-  await expect(theme).toHaveAttribute('data-theme', 'light');
-  await nextTheme(page);
-  await expect(button).toHaveAccessibleName('Theme: dark');
-  await expect(theme).toHaveAttribute('data-theme', 'dark');
-  await nextTheme(page);
-  await expect(button).toHaveAccessibleName('Theme: system');
-  await page.emulateMedia({ colorScheme: 'light' });
-  await expect(theme).toHaveAttribute('data-theme', 'light');
   await page.reload();
   await expect(button).toHaveAccessibleName('Theme: system');
+  await nextTheme(page);
+  await expect(theme).toHaveAttribute('data-theme', 'light');
 
   // A full storage keeps nothing, and the button still works.
   await page.addInitScript(() => {
+    localStorage.clear();
     Storage.prototype.setItem = () => {
       throw new DOMException('full', 'QuotaExceededError');
     };
   });
   await page.reload();
   await nextTheme(page);
+  await expect(theme).toHaveAttribute('data-theme', 'light');
   await nextTheme(page);
   await expect(theme).toHaveAttribute('data-theme', 'dark');
 });

@@ -169,9 +169,14 @@ test('a level surface in the sun shows the colour of its reflectance, and casts 
   await page.goto('/p/colour/view3d/scene/compass');
   await drawn(page);
   await page.getByRole('button', { name: 'Top', exact: true }).click();
-  // sRGB of linear 0.5 is 188 (IEC 61966-2-1); 3 units for the renderer's rounding.
+  // One stop down, where 0.4 is white at 0, a reflectance of 0.5 is linear 0.625: sRGB 207
+  // (IEC 61966-2-1); 3 units for the renderer's rounding.
+  await page.getByRole('slider', { name: 'Exposure' }).fill('-1');
+  await expect
+    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 207))
+    .toBeLessThan(4);
   for (const channel of await colourAt(page, [8, 8, 0]))
-    expect(Math.abs(channel - 188)).toBeLessThan(4);
+    expect(Math.abs(channel - 207)).toBeLessThan(4);
   // The sun is in the south: the shadow of a box lies to its north, not to its south.
   const north = await colourAt(page, [12, 2.6, 0]);
   const south = await colourAt(page, [12, -2.6, 0]);
@@ -641,21 +646,18 @@ test('exposure brightens and resets, keeping the relation between materials', as
   await page.goto('/p/expose/view3d/scene/compass');
   await drawn(page);
   await page.getByRole('button', { name: 'Top', exact: true }).click();
-  // Linear 0.5 is sRGB 188; twice that is white (255).
-  expect((await colourAt(page, [8, 8, 0]))[0]).toBeLessThan(192);
+  // A surface of reflectance 0.5: at exposure 0, where 0.4 is white, it is past white.
+  const level = async () => (await colourAt(page, [8, 8, 0]))[0];
+  expect(await level()).toBeGreaterThan(252);
   const slider = page.getByRole('slider', { name: 'Exposure' });
-  await slider.fill('1');
-  await expect.poll(async () => (await colourAt(page, [8, 8, 0]))[0]).toBeGreaterThan(252);
-  // One stop down: linear 0.25 is sRGB 137.
+  // Two stops down it is linear 0.5 * 2.5 / 4 = 0.3125, which is sRGB 152; one down, 207.
+  await slider.fill('-2');
+  await expect.poll(async () => Math.abs((await level()) - 152)).toBeLessThan(4);
   await slider.fill('-1');
-  await expect
-    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 137))
-    .toBeLessThan(4);
+  await expect.poll(async () => Math.abs((await level()) - 207)).toBeLessThan(4);
   await page.getByRole('button', { name: 'Reset exposure' }).click();
-  await expect
-    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 188))
-    .toBeLessThan(4);
-  await expect(await about(page)).toContainText('reflectance 1 in full sun is white');
+  await expect.poll(level).toBeGreaterThan(252);
+  await expect(await about(page)).toContainText('reflectance 0.4 in full sun is white');
 });
 
 test('the N of the compass is upright at the tip of its arrow, however the view is turned', async ({

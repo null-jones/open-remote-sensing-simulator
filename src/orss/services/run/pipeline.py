@@ -29,7 +29,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from orss import __version__
+from orss import __version__, rust_core
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import SpectralGrid
 from orss.errors import RenderError, RunResourceError
@@ -599,6 +599,10 @@ def _write(
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
+    # said only when it is not the flattened one, so that other summaries stay as they were
+    intersector = made.renderer.provenance().get("intersector")
+    if intersector == "embree-instanced":
+        summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -1163,6 +1167,7 @@ def _provenance(
         "class_names": {k: v for k, v in labels.items() if isinstance(v, dict)},
         "layer_notes": {n: t for n, t in LAYER_NOTES.items() if n in _outputs(plan)},
         "renderer": renderer.provenance(),
+        "core": rust_core.core_in_use(),
         "material_pack_sha256": plan.pack_sha256,
         "gap_fills": list(plan.gap_fills),
         "attributions": list(plan.attributions),

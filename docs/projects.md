@@ -183,6 +183,13 @@ hold a `text_hash` is `record_version` 2, so an older ORSS says "upgrade" rather
 | `restore_revision` | the text of that revision |
 | `save_document` with a mapping or JSON text | these hold no comments. If they mean what the current revision means, its text stays; otherwise the canonical form, with a `comments_not_kept` warning if comments were replaced |
 
+**Validated once.** A scene text is validated once per process (the API server, the MCP server
+and one command line run are each a process): opening, checking and patching reuse what was
+found, and each caller gets its own copy. Meshes and material packs are read after that, on every
+call, so a changed file is seen. Patching a document that the process has read validates two
+texts, the patched data and the edited text; `ORSS_SCENE_CACHE=off` switches the memory off
+([running](running.md)).
+
 **Never a different meaning.** A text that was not validated exactly as it will be stored
 (normalised or patched) is parsed and validated again first; unless its canonical form is that of
 the validated document, the canonical form is stored instead and the result carries a

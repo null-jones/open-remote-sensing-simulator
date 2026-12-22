@@ -16,7 +16,9 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 
 Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin
 surfaces (planes and meshes) also need the leaf transmittances. Both are built from a folder
-holding the OpenSpecLib v0.3.0 Parquet files (about a minute each):
+holding the OpenSpecLib v0.3.0 Parquet files (a few seconds each; `examine_all=True` also gives
+every other spectrum of the release a reason in the pack's exclusion report, and takes about a
+minute):
 
 ```bash
 mise exec -- uv run python -c '
@@ -27,7 +29,7 @@ starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
 export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
 ```
 
-Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 5
 CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
 under a second. An entry is named by the release files' contents, the code and pack rules and the
 library versions, so a changed one of these builds anew; a damaged entry is built again.
@@ -67,12 +69,25 @@ These environment variables apply to it:
 | `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
+| `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
+| `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes in MB, a whole number, default 128 (an entry takes about five times the size of its text); 0 is off |
+| `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
+| `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
 interrupted (Ctrl-C); 143 terminated (SIGTERM).
 
 ## Time, memory and disk
+
+Repeated 3D models are cheap. A scene of more than 5 million triangles (copies written out)
+stores each repeated mesh once: 300 library trees of up to 600 000 triangles each (150 million
+placed) render within 4 GB, and 5000 (2.5 billion placed) take about 1.2 GB for the scene. What
+counts towards the limit of 20 million is what is stored: each different mesh once, plus one per
+copy; a message that exceeds it says to use fewer different meshes, a coarser level of detail
+(the library's `l0.glb`) or fewer objects. The memory figure counts large mesh files by their
+size; the time figure does not look at meshes, so dense vegetation takes longer than it says.
+`summary.json` says `"intersector": "embree-instanced"` for such a run.
 
 The command first prints what to expect. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
@@ -94,7 +109,12 @@ disk free than the run needs.
 
 The check over HTTP and MCP answers for each quality separately: `qualities.preview` and
 `qualities.full` each hold `can_run` and, if false, the `reason` (product size, material pack,
-memory or disk).
+spectra, memory or disk).
+
+A sensor whose bands a material's library spectra are not measured in is refused by the check too,
+with the class and the missing range: it resolves the scene's spectra with the same calls as the
+run, against the configured pack. It never builds a pack for this (one not built yet is not
+looked into), and leaf transmittances are left to the run.
 
 ## What is written
 
@@ -122,6 +142,13 @@ and renamed. An interrupted or failed run leaves the directory as it was, and th
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
 run into the same place. The same documents,
 seed and pack give identical files.
+
+### The same bytes
+
+Identical files are promised for **the same machine and the same core** (the same seed,
+documents, pack and versions). ORSS can compute with its Python version or with the Rust core
+([rust.md](rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products
 
@@ -198,7 +225,8 @@ A job takes its run by `run_name`, which pins the document revisions (a submit w
 refused), and its packs from the environment variables. The results are the files above in the
 job's output directory. Parameters: `preview` (a quick low-quality run: its product is coarse) and
 `live_preview` (default true: publish pictures while a full run works, see below). The job's cost estimate is that run's own; the
-`/jobs/estimate` route names no run, so it can only give an order of magnitude. Library code may
+`/jobs/estimate` route names no run, so it can only give an order of magnitude
+(`/projects/{slug}/runs/{name}/estimate` names one, and is what the Studio asks). Library code may
 register with `run_files=True` to also accept a `run_path`; never offer that to clients, since it
 reads whatever file they name.
 

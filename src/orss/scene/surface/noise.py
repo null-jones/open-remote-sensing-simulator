@@ -12,14 +12,21 @@ uses its own seed, rotation and offset, so that lattices do not line up. Cellula
 after Worley, "A cellular texture basis function", SIGGRAPH 1996.
 
 "Scale" always means the lattice spacing in metres, about the size of a feature.
+
+:func:`fractal_noise`, :func:`uniform_noise` and :class:`Warp` use the Rust core where it is
+installed (:mod:`orss.rust_core`). Python works out every constant that needs a cosine, a sine
+or a power and passes it in, so the core only adds, multiplies, takes floors and hashes.
 """
 
 from dataclasses import dataclass
 from functools import lru_cache
+from types import ModuleType
 
 import numpy as np
 import numpy.typing as npt
 
+from orss import rust_core
+from orss.scene.spec.surfaces import MAX_SCALE_RATIO
 from orss.scene.surface._common import (
     CHUNK_POINTS,
     FloatArray,
@@ -30,6 +37,7 @@ from orss.scene.surface._common import (
     require_positive,
     require_seed,
 )
+from orss.scene.surface._tables import stored_table
 
 U64 = npt.NDArray[np.uint64]
 
@@ -53,6 +61,9 @@ _CALIBRATION_SEED = 0x0C0FFEE5EED
 _CALIBRATION_POINTS = 1 << 18
 _QUANTILES = 2049
 _LEVELS = 1 << 14
+#: Below this scale a coordinate of 1e8 m lies beyond 2**52 lattice spacings, where the lattice
+#: indices are no longer exact integers; only Python answers there.
+_MIN_CORE_SCALE_M = 1.0e-6
 
 
 def _mix(h: U64) -> U64:
@@ -99,7 +110,7 @@ def _gradient_hash(h: U64, key: np.uint64) -> U64:
     return h
 
 
-def _simplex(x: FloatArray, y: FloatArray, seed: int, components: int) -> list[FloatArray]:
+def _simplex(x: FloatArray, y: FloatArray, key: int, components: int) -> list[FloatArray]:
     """``components`` (1 or 2) independent gradient noises at lattice coordinates, roughly in
     [-1, 1] with mean 0, for the price of one hash."""
     skew = (x + y) * _SKEW
@@ -109,7 +120,7 @@ def _simplex(x: FloatArray, y: FloatArray, seed: int, components: int) -> list[F
     x0 = x - (i - unskew)
     y0 = y - (j - unskew)
     step_x = x0 > y0
-    key = np.uint64(derive_seed(seed, 0))
+    hash_key = np.uint64(key)
     base = i.astype(np.int64).view(np.uint64) * _KX
     base += j.astype(np.int64).view(np.uint64) * _KY
     totals = [np.zeros_like(x) for _ in range(components)]
@@ -130,7 +141,7 @@ def _simplex(x: FloatArray, y: FloatArray, seed: int, components: int) -> list[F
         np.maximum(falloff, 0.0, out=falloff)
         falloff *= falloff
         falloff *= falloff
-        h = _gradient_hash(h, key)
+        h = _gradient_hash(h, hash_key)
         for component, total in enumerate(totals):
             index = ((h >> np.uint64(56 - 8 * component)) & np.uint64(255)).view(np.int64)
             slope = _GRAD_X.take(index) * dx
@@ -161,6 +172,30 @@ def _amplitudes(scales_m: tuple[float, ...], weights: tuple[float, ...] | None) 
     return np.asarray(raw / np.sqrt(np.sum(raw**2)), dtype=np.float64)
 
 
+#: One octave: hash key, cos(angle) / scale, sin(angle) / scale, two offsets, amplitude.
+_Octave = tuple[int, float, float, float, float, float]
+
+
+def _octaves(seed: int, scales_m: tuple[float, ...], amplitudes: FloatArray) -> list[_Octave]:
+    """What depends only on the parameters of a fractal sum, for NumPy and the core alike."""
+    octaves = []
+    for octave, (scale, amplitude) in enumerate(zip(scales_m, amplitudes, strict=True)):
+        octave_seed = derive_seed(seed, 100 + octave)
+        angle = _GOLDEN_ANGLE_RAD * octave + (derive_seed(octave_seed, 1) / 2**64) * 2.0 * np.pi
+        cos, sin = np.cos(angle), np.sin(angle)
+        octaves.append(
+            (
+                derive_seed(octave_seed, 0),
+                float(cos / scale),
+                float(sin / scale),
+                derive_seed(octave_seed, 2) / 2**64 * 289.0,
+                derive_seed(octave_seed, 3) / 2**64 * 289.0,
+                float(amplitude),
+            )
+        )
+    return octaves
+
+
 def _fractal_xy(
     x: FloatArray,
     y: FloatArray,
@@ -170,19 +205,24 @@ def _fractal_xy(
     components: int = 1,
 ) -> list[FloatArray]:
     totals = [np.zeros_like(x) for _ in range(components)]
-    for octave, (scale, amplitude) in enumerate(zip(scales_m, amplitudes, strict=True)):
-        octave_seed = derive_seed(seed, 100 + octave)
-        angle = _GOLDEN_ANGLE_RAD * octave + (derive_seed(octave_seed, 1) / 2**64) * 2.0 * np.pi
-        cos, sin = np.cos(angle), np.sin(angle)
-        u = x * (cos / scale)
-        u -= y * (sin / scale)
-        u += derive_seed(octave_seed, 2) / 2**64 * 289.0
-        v = x * (sin / scale)
-        v += y * (cos / scale)
-        v += derive_seed(octave_seed, 3) / 2**64 * 289.0
-        for total, value in zip(totals, _simplex(u, v, octave_seed, components), strict=True):
+    for key, cos_per_m, sin_per_m, shift_u, shift_v, amplitude in _octaves(
+        seed, scales_m, amplitudes
+    ):
+        u = x * cos_per_m
+        u -= y * sin_per_m
+        u += shift_u
+        v = x * sin_per_m
+        v += y * cos_per_m
+        v += shift_v
+        for total, value in zip(totals, _simplex(u, v, key, components), strict=True):
             total += amplitude * value
     return totals
+
+
+def _core_for(scales_m: tuple[float, ...]) -> ModuleType | None:
+    """The Rust core, if it is in use and its lattice indices are exact at these scales."""
+    core = rust_core.module()
+    return core if core is not None and min(scales_m) >= _MIN_CORE_SCALE_M else None
 
 
 def fractal_noise(
@@ -208,6 +248,12 @@ def fractal_noise(
     _check_scales(scales_m, weights)
     amplitudes = _amplitudes(scales_m, weights)
     out = np.empty(len(points))
+    core = _core_for(scales_m)
+    if core is not None:
+        octaves = _octaves(seed, scales_m, amplitudes)
+        with rust_core.translated_errors(core):
+            core.fractal(np.ascontiguousarray(points), _GRAD_X, _GRAD_Y, octaves, out)
+        return out
     for start in range(0, len(points), CHUNK_POINTS):
         chunk = points[start : start + CHUNK_POINTS]
         out[start : start + CHUNK_POINTS] = _fractal_xy(
@@ -224,6 +270,12 @@ def _quantile_table(ratios: tuple[float, ...], amplitudes: tuple[float, ...]) ->
     the scales), not on the seed or the unit of length, so this is a pure memo of the
     parameters. Sampling error of a quantile level is below 0.001.
     """
+    return stored_table(
+        "quantiles", (ratios, amplitudes), lambda: _measure_quantiles(ratios, amplitudes)
+    )
+
+
+def _measure_quantiles(ratios: tuple[float, ...], amplitudes: tuple[float, ...]) -> FloatArray:
     index = np.arange(_CALIBRATION_POINTS, dtype=np.int64)
     h = lattice_hash(index, np.zeros_like(index), _CALIBRATION_SEED)
     span = 2000.0 * max(ratios)
@@ -231,12 +283,16 @@ def _quantile_table(ratios: tuple[float, ...], amplitudes: tuple[float, ...]) ->
     y = (uniform_from_hash(h, 2) - 0.5) * span
     values = np.empty(_CALIBRATION_POINTS)
     amps = np.array(amplitudes)
-    for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
-        sel = slice(start, start + CHUNK_POINTS)
-        values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
-    table = np.quantile(values, np.linspace(0.0, 1.0, _QUANTILES))
-    table.setflags(write=False)
-    return table
+    core = _core_for(ratios)
+    if core is not None:  # the same values to the bit, several times faster
+        octaves = _octaves(_CALIBRATION_SEED, ratios, amps)
+        with rust_core.translated_errors(core):
+            core.fractal(np.stack([x, y], axis=1), _GRAD_X, _GRAD_Y, octaves, values)
+    else:
+        for start in range(0, _CALIBRATION_POINTS, CHUNK_POINTS):
+            sel = slice(start, start + CHUNK_POINTS)
+            values[sel] = _fractal_xy(x[sel], y[sel], _CALIBRATION_SEED, ratios, amps)[0]
+    return np.asarray(np.quantile(values, np.linspace(0.0, 1.0, _QUANTILES)), dtype=np.float64)
 
 
 def uniform_noise(
@@ -249,12 +305,32 @@ def uniform_noise(
 
     ``u = F(fractal_noise(x))``, so that the fraction of the plane with ``u > 1 - c`` is ``c``
     (to about 0.002, the accuracy of the measured ``F``). Arguments as for
-    :func:`fractal_noise`.
+    :func:`fractal_noise`; the largest scale may be at most :data:`MAX_SCALE_RATIO` times the
+    smallest.
     """
-    values = fractal_noise(points_m, seed, scales_m, weights)
+    points = as_points(points_m)
+    require_seed(seed)
+    _check_scales(scales_m, weights)
+    require(
+        max(scales_m) <= MAX_SCALE_RATIO * min(scales_m),
+        "scales_m",
+        f"the largest may be at most {MAX_SCALE_RATIO:g} times the smallest, got "
+        f"{min(scales_m)!r} to {max(scales_m)!r} m",
+    )
+    core = _core_for(scales_m)
+    values = None if core is not None else fractal_noise(points, seed, scales_m, weights)
     ratios = tuple(round(float(s / max(scales_m)), 6) for s in scales_m)
     amplitudes = tuple(round(float(a), 6) for a in _amplitudes(scales_m, weights))
     low, step, levels = _distribution_table(ratios, amplitudes)
+    if core is not None:
+        out = np.empty(len(points))
+        octaves = _octaves(seed, scales_m, _amplitudes(scales_m, weights))
+        with rust_core.translated_errors(core):
+            core.uniform(
+                np.ascontiguousarray(points), _GRAD_X, _GRAD_Y, octaves, low, step, levels, out
+            )
+        return out
+    assert values is not None  # noqa: S101
     at = np.clip((values - low) / step, 0.0, len(levels) - 1.000001)
     below = at.astype(np.int64)
     lower = levels.take(below)
@@ -301,6 +377,19 @@ class Warp:
         amplitudes = _amplitudes(scales, None)
         out = points.copy()
         stream = derive_seed(seed, 200)
+        core = _core_for(scales)
+        if core is not None:
+            octaves = _octaves(stream, scales, amplitudes)
+            with rust_core.translated_errors(core):
+                core.warp(
+                    np.ascontiguousarray(points),
+                    _GRAD_X,
+                    _GRAD_Y,
+                    octaves,
+                    self.amplitude_m,
+                    out,
+                )
+            return out
         for start in range(0, len(points), CHUNK_POINTS):
             sel = slice(start, start + CHUNK_POINTS)
             x, y = points[sel, 0], points[sel, 1]
