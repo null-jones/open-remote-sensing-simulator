@@ -202,8 +202,8 @@ def build_view(
     loader = loader or file_mesh_loader(Path(root) / "documents" / _SCENE_DIR)
     pack, pack_problem = (None, None) if spectra else configured_pack()
 
-    def measured(scene: SceneSpec, *draws: Any) -> SpectrumLookup | None:
-        return spectra or (None if pack is None else PackSpectra(scene, pack, *draws))
+    def measured(*draws: Any) -> SpectrumLookup | None:
+        return spectra or (None if pack is None else PackSpectra(pack, *draws))
 
     if run is not None:
         check = check_project_run(root, run)
@@ -221,7 +221,7 @@ def build_view(
             sun=sun,
             geometry=check.geometry,
             loader=loader,
-            spectra=measured(bundle.expanded_scene, *run_draws(bundle)),
+            spectra=measured(*run_draws(bundle)),
             pack_problem=pack_problem,
             texture_px=texture_px,
             notes=notes,
@@ -246,7 +246,7 @@ def build_view(
         scatter_ids=tuple(spec.scatter),
         sun=sun,
         loader=loader,
-        spectra=measured(expanded),
+        spectra=measured(),
         pack_problem=pack_problem,
         texture_px=texture_px,
         notes=notes,

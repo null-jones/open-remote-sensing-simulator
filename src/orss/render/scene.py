@@ -62,6 +62,7 @@ __all__ = [
     "SpectrumResolver",
     "build_scene",
     "compile_scene",
+    "draw_spectrum",
 ]
 
 _DRAW_STREAM = 0x5DEC
@@ -188,43 +189,76 @@ class _Spectra:
                 pointer=json_pointer(["materials", material]),
             )
         source = entry.reflectance
-        drawn_per_instance = (
-            isinstance(source, ClassSpectrum) and source.draw == "per_instance"
-        ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
-        if not drawn_per_instance:
+        if not _per_instance(source):
             instance_id = -1
         key = (material, instance_id)
         if key not in self.cache:
-            self.cache[key] = self._make(material, source, instance_id)
+            self.cache[key] = draw_spectrum(
+                material,
+                source,
+                seed=self.seed,
+                resolver=self.resolver,
+                instance_id=instance_id,
+            )
         return self.cache[key]
 
-    def _make(self, material: str, source: object, instance_id: int) -> Curve:
-        if isinstance(source, ConstantSpectrum):
-            return constant_curve(source.value)
-        if isinstance(source, TabulatedSpectrum):
-            digest = hashlib.sha256(
-                np.array([source.wavelength_nm, source.values], np.float64).tobytes()
-            ).hexdigest()
-            return Curve(
-                f"table:{digest[:16]}",
-                np.array(source.wavelength_nm),
-                np.array(source.values),
-            )
-        if self.resolver is None:
-            raise RenderError(
-                f"material {material!r} needs spectra from a material pack: pass a resolver "
-                "(the run service does), or give a constant or tabulated reflectance"
-            )
-        entropy = [self.seed, _DRAW_STREAM, *_words(material), instance_id + 1]
-        rng = np.random.default_rng(np.random.SeedSequence(entropy))
-        if isinstance(source, ClassSpectrum):
-            return self.resolver.draw(source.class_id, rng)
-        if isinstance(source, LibrarySpectrum):
-            chosen = source.spectrum_ids[int(rng.integers(len(source.spectrum_ids)))]
-            return self.resolver.spectrum(chosen)
-        raise RenderError(  # pragma: no cover - a new spectrum type in the scene spec
-            f"material {material!r}: reflectance type {type(source).__name__} is not supported"
+
+def _per_instance(source: object) -> bool:
+    return (isinstance(source, ClassSpectrum) and source.draw == "per_instance") or (
+        isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1
+    )
+
+
+def draw_spectrum(
+    material: str,
+    source: object,
+    *,
+    seed: int = 0,
+    resolver: SpectrumResolver | None = None,
+    instance_id: int = -1,
+) -> Curve:
+    """The spectrum :func:`compile_scene` gives a material on an object, for code that must show
+    or check the same one without compiling the scene.
+
+    Args:
+        material: the material's name (part of the random stream of a drawn spectrum).
+        source: its ``reflectance``: constant, tabulated, ``class`` or ``library``.
+        seed: the run's seed.
+        resolver: gives ``class`` and ``library`` spectra.
+        instance_id: the object's instance id, -1 for the ground. Only used when the
+            spectrum is drawn per object (``draw: per_instance``, or several library ids).
+
+    Returns:
+        Reflectance (fraction) against wavelength (nm); constant sources have no wavelengths.
+
+    Raises:
+        RenderError: a ``class`` or ``library`` spectrum and no resolver.
+    """
+    if isinstance(source, ConstantSpectrum):
+        return constant_curve(source.value)
+    if isinstance(source, TabulatedSpectrum):
+        digest = hashlib.sha256(
+            np.array([source.wavelength_nm, source.values], np.float64).tobytes()
+        ).hexdigest()
+        return Curve(
+            f"table:{digest[:16]}", np.array(source.wavelength_nm), np.array(source.values)
         )
+    if resolver is None:
+        raise RenderError(
+            f"material {material!r} needs spectra from a material pack: pass a resolver "
+            "(the run service does), or give a constant or tabulated reflectance"
+        )
+    drawn_for = instance_id if _per_instance(source) else -1
+    entropy = [seed, _DRAW_STREAM, *_words(material), drawn_for + 1]
+    rng = np.random.default_rng(np.random.SeedSequence(entropy))
+    if isinstance(source, ClassSpectrum):
+        return resolver.draw(source.class_id, rng)
+    if isinstance(source, LibrarySpectrum):
+        chosen = source.spectrum_ids[int(rng.integers(len(source.spectrum_ids)))]
+        return resolver.spectrum(chosen)
+    raise RenderError(  # pragma: no cover - a new spectrum type in the scene spec
+        f"material {material!r}: reflectance type {type(source).__name__} is not supported"
+    )
 
 
 def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
