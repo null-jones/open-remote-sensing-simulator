@@ -29,6 +29,7 @@ from orss.scene.recipes.parking.geometry import (
     contains_point,
     left_of,
     overlaps,
+    rectangle,
     segment_box,
     unit,
 )
@@ -54,8 +55,18 @@ def kerb_solids(site: Site, use: Materials) -> list[Document]:
     material = use("concrete")
     out = []
 
+    # nothing past the scene's edge
+    x0, y0, x1, y1 = site.extent
+    m, far = KERB_M, 2000.0
+    beyond = [
+        rectangle(-far, -far, x0 + m, far),
+        rectangle(x1 - m, -far, far, far),
+        rectangle(-far, -far, far, y0 + m),
+        rectangle(-far, y1 - m, far, far),
+    ]
+
     def kerb(p: Point, q: Point, blocked: list[Polygon]) -> None:
-        for a, b in pieces(p, q, blocked, 0.25):
+        for a, b in pieces(p, q, [*blocked, *beyond], 0.25):
             out.append(box_along(a, b, KERB_M).solid(KERB_HEIGHT_M, material, "kerb"))
 
     for p, q in itertools.pairwise((*site.outline, site.outline[0])):
@@ -139,6 +150,10 @@ def site_planting(
         return True
 
     def shrub(at: Point, width: float, foot: float) -> None:
+        x0, y0, x1, y1 = site.extent
+        half = width / 2
+        if not (x0 + half < at[0] < x1 - half and y0 + half < at[1] < y1 - half):
+            return
         model = shrubs[int(rng.integers(len(shrubs)))]
         size = max(model.length_m, model.width_m)
         grown = float(rng.uniform(0.7, 1.0)) * min(1.0, width / size)

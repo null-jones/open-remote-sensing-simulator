@@ -1,5 +1,6 @@
 """The ground of a site: wear of the asphalt, footways, dirt and the grass around."""
 
+import itertools
 import math
 
 import numpy as np
@@ -33,7 +34,7 @@ from orss.scene.recipes.parking.boxes import (
     near_footprints,
     polygon_area,
 )
-from orss.scene.recipes.parking.build import STREET_SIDE_M
+from orss.scene.recipes.parking.build import STREET_SIDE_M, pieces
 from orss.scene.recipes.parking.geometry import (
     Polygon,
     add,
@@ -283,7 +284,15 @@ def slab_joints(site: Site, slabs: list[Document]) -> tuple[list[Document], list
 
 def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     c = params.condition
-    kerb = [[xy(*p) for p in (*site.outline, site.outline[0])]]
+    mouths = [
+        segment_box(w.a, w.b, w.width_m + 0.4)
+        for w in (*site.roads, *([site.street] if site.street else []))
+    ]
+    kerb = [  # the outline without the road mouths
+        [xy(*a), xy(*b)]
+        for p, q in itertools.pairwise((*site.outline, site.outline[0]))
+        for a, b in pieces(p, q, mouths, 0.25)
+    ]
     layers: list[Document] = []
 
     def near_kerb(distance: float, fade: float) -> list[Document]:

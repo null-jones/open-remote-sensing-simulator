@@ -143,6 +143,9 @@ def place_cars(
         stains.append(xy(*add(bay.centre, (math.cos(theta), math.sin(theta)), sign * end)))
 
     placed = Occupied()
+    raised = Occupied()
+    for island in site.islands:
+        raised.add(island.polygon)
     objects: list[tuple[str, Document]] = []
     surfaces: dict[str, Document] = {}
     for number, index in enumerate(used, start=1):
@@ -188,9 +191,13 @@ def place_cars(
             wide = math.copysign(slack_v + 0.18, offsets[index, 0])
             other, over = _car_shape(base, v, wide, car)
             clear = bay.width_m + 0.3
-            if not placed.hits(over) and not any(
-                math.dist(other, site.bays[j].centre) < clear and j != index and j in used
-                for j in range(index + 1, n)
+            if (
+                not placed.hits(over)
+                and not raised.hits(over)
+                and not any(
+                    math.dist(other, site.bays[j].centre) < clear and j != index and j in used
+                    for j in range(index + 1, n)
+                )
             ):
                 middle, shape = other, over
         placed.add(shape)

@@ -26,6 +26,7 @@ from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
 from orss.scene.recipes.parking.cars import place_cars
 from orss.scene.recipes.parking.ground import dirt_layers, footways, verge_layers, wear_layers
+from orss.scene.recipes.parking.limits import within_triangles
 from orss.scene.recipes.parking.markings import paint_layers
 from orss.scene.recipes.parking.planting import kerb_solids, site_planting
 
@@ -95,6 +96,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             key = f"{name}_{number}"
         objects[key] = entry
 
+    within_triangles(objects, library)
     x0, y0, x1, y1 = site.extent
     layers = within_budget(layers, (x1 - x0) * (y1 - y0))
     pavement: Document = {
