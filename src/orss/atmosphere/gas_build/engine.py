@@ -26,7 +26,12 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.gas_build.cia import CiaBand, o2_cia_cross_section, read_cia
 from orss.atmosphere.gas_build.lines import CIA_FILES, MOLECULES
-from orss.atmosphere.gas_build.ozone import O3_FILE, OzoneData, ozone_cross_section, read_ozone
+from orss.atmosphere.gas_build.ozone import (
+    OzoneData,
+    ozone_cross_section,
+    ozone_path,
+    read_ozone,
+)
 from orss.errors import GasBuildError
 
 __all__ = [
@@ -219,7 +224,7 @@ class SasktranEngine:
 
     @cached_property
     def _ozone(self) -> OzoneData:
-        return read_ozone(self.directory / O3_FILE)
+        return read_ozone(ozone_path(self.directory))
 
     def cross_sections(
         self,

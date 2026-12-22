@@ -21,7 +21,11 @@ from orss._fsutil import atomic_write
 from orss.atmosphere.gas import GasTable, save_gas_table
 from orss.atmosphere.gas_build.engine import WING_CM1, Engine, SasktranEngine
 from orss.atmosphere.gas_build.lines import REDISTRIBUTION_NOTICE, read_manifest
-from orss.atmosphere.gas_build.ozone import O3_FILE, O3_SOURCE_TERMS
+from orss.atmosphere.gas_build.ozone import (
+    O3_SOURCE_TERMS,
+    O3_ZERO_FROM_NM,
+    ozone_path,
+)
 from orss.atmosphere.gas_build.reduce import GASES_BUILT, Grid, chunk_cells, reduce_chunk
 from orss.atmosphere.gas_build.report import accuracy_report
 from orss.atmosphere.gas_build.scenarios import held_out_atmospheres, training_atmospheres
@@ -111,10 +115,19 @@ def build_table(
     wings = make_engine(directory).water_line_wings
     absent: tuple[str, ...] = ABSENT
     terms, ozone_sha256 = SOURCE_TERMS, ""
-    if (directory / O3_FILE).is_file():
+    ozone_file = ozone_path(directory)
+    ozone = ""
+    if ozone_file.is_file():
         gases = (*gases, "O3") if "O3" not in gases else gases
-        with (directory / O3_FILE).open("rb") as handle:
+        with ozone_file.open("rb") as handle:
             ozone_sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
+        ozone = (
+            "; O3 cross-sections of Serdyuchenko, Gorshelev, Weber and Burrows "
+            f"(doi:10.5281/zenodo.5793207, CC BY 4.0, sha256 {ozone_sha256}), vacuum "
+            f"wavelengths, 1 nm means, 193 to 293 K, zero from {O3_ZERO_FROM_NM:g} nm"
+        )
+    elif "O3" in gases:
+        ozone = "; O3 from a given engine"
     if "O3" in gases:
         absent = tuple(item for item in ABSENT if not item.startswith("O3"))
         terms = f"{SOURCE_TERMS} {O3_SOURCE_TERMS}"
@@ -181,7 +194,7 @@ def build_table(
             f"lines cut at {WING_CM1:g} cm-1 (H2O: {wings}), no continuum; O2 CIA as a "
             f"pressure-proportional O2 "
             f"cross-section; {grid.step_cm1:g} cm-1 sampling; points by orss fit_cell; "
-            f"build {work.name}, {datetime.datetime.now(tz=datetime.UTC).date().isoformat()}"
+            f"build {work.name}, {datetime.datetime.now(tz=datetime.UTC).date().isoformat()}{ozone}"
         ),
         source_terms=terms,
         absent=absent,

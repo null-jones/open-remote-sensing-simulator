@@ -151,3 +151,23 @@ def test_water_band_transmittance_against_6s() -> None:
     low, high = table.cell_edges_nm[:-1], table.cell_edges_nm[1:]
     share = np.clip(np.minimum(high, 822.0) - np.maximum(low, 812.0), 0.0, 1.0)
     assert np.sum(values * share) / share.sum() == pytest.approx(0.728, abs=0.02)
+
+
+def test_the_table_holds_the_chappuis_band() -> None:
+    """300 Dobson units, ozone alone: a vertical optical depth of 0.0415 at 603 nm (the hand
+    calculation is in test_ozone.py)."""
+    table = load_gas_table(DATA / "gas_table.npz")
+    if "O3" not in table.cross_section_cm2:
+        pytest.skip("this table was built without the ozone file")
+    base = standard_profile(ozone_du=300.0)
+    fractions = {
+        gas: value if gas == "O3" else value * 0.0 for gas, value in base.mole_fraction.items()
+    }
+    profile = AtmosphereProfile(
+        base.altitude_m, base.pressure_hpa, base.temperature_k, fractions, 0.0
+    )
+    optical = layer_optical_depth(table, profile)
+    values = cell_mean(optical, np.exp(-optical.optical_depth.sum(axis=0)))
+    centre = 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
+    depth = -np.log(values[np.abs(centre - 603.0) < 0.25])
+    assert depth == pytest.approx(0.0415, rel=0.015, abs=0)
