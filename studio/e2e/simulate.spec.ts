@@ -250,14 +250,68 @@ const pixels = (page: Page) => picture(page).evaluate((c) => (c as HTMLCanvasEle
 
 test('a real render: the coarse picture, then tiles, then the finished one', async ({ page }) => {
   test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
-  test.setTimeout(600_000);
+  test.setTimeout(900_000);
   const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
   try {
     const slug = await createExample(page.request, server.url);
-    const made = await page.request.post(`${server.url}/api/v1/projects/${slug}/jobs`, {
-      data: FULL_RUN,
+    // Every draw on a canvas, with how opaque it was: how changes of the picture are shown.
+    await page.addInitScript(() => {
+      const draws: { alpha: number; at: number }[] = [];
+      Object.assign(window, { __draws: draws });
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (...args: unknown[]) {
+        if (this.canvas.isConnected) draws.push({ alpha: this.globalAlpha, at: performance.now() });
+        return (draw as (...a: unknown[]) => void).apply(this, args);
+      };
     });
-    const { job_id } = (await made.json()) as { job_id: string };
+    const start = async () => {
+      const made = await page.request.post(`${server.url}/api/v1/projects/${slug}/jobs`, {
+        data: FULL_RUN,
+      });
+      return ((await made.json()) as { job_id: string }).job_id;
+    };
+    /** The longest run of part-opaque draws, ms, and how many there were. */
+    const fades = () =>
+      page.evaluate(() => {
+        const draws = (window as unknown as { __draws: { alpha: number; at: number }[] }).__draws;
+        let from: number | undefined;
+        let longest = 0;
+        let partly = 0;
+        for (const d of draws) {
+          if (d.alpha < 1) {
+            from ??= d.at;
+            partly += 1;
+          } else if (from !== undefined) {
+            longest = Math.max(longest, d.at - from);
+            from = undefined;
+          }
+        }
+        return { longest, partly };
+      });
+
+    // Stopping a run that has a picture: it stays, marked as not saved.
+    const stopped = await start();
+    await page.goto(`${server.url}/p/${slug}/runs/${stopped}`);
+    await expect(picture(page)).toBeVisible({ timeout: 300_000 });
+    await stop(page).click();
+    await expect(bar(page)).toContainText('Stopped');
+    await expect(stageArea(page).getByText('Not saved')).toBeVisible();
+    await expect(picture(page)).toBeVisible();
+    await shot(page, '78-simulate-stopped');
+
+    // With reduced motion, a new picture is put up at once.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const calm = await start();
+    await page.goto(`${server.url}/p/${slug}/runs/${calm}`);
+    await expect(picture(page)).toBeVisible({ timeout: 300_000 });
+    const version = await picture(page).getAttribute('data-version');
+    await expect(picture(page)).not.toHaveAttribute('data-version', version!, { timeout: 300_000 });
+    expect((await fades()).partly).toBe(0);
+    await stop(page).click();
+    await expect(bar(page)).toContainText('Stopped');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    const job_id = await start();
     const images: string[] = [];
     page.on('request', (r) => r.url().endsWith('/preview.png') && images.push(r.url()));
     await page.goto(`${server.url}/p/${slug}/runs/${job_id}`);
@@ -285,6 +339,8 @@ test('a real render: the coarse picture, then tiles, then the finished one', asy
     expect((await words(page)).length).toBeLessThanOrEqual(30);
     await shot(page, '74-simulate-live-dark');
     await page.getByRole('button', { name: 'Light theme' }).click();
+    // Past the theme's own transitions.
+    await page.waitForTimeout(400);
     await shot(page, '75-simulate-live-light');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(picture(page)).toBeInViewport({ ratio: 1 });
@@ -297,6 +353,10 @@ test('a real render: the coarse picture, then tiles, then the finished one', asy
     await expect(picture(page)).toHaveAttribute('data-version', 'final', { timeout: 400_000 });
     await expect(bar(page)).toContainText('Finished');
     await expect(bar(page).getByRole('link', { name: 'Look' })).toBeVisible();
+    // Changes faded in, each in 200 ms (and a frame or two on a busy machine).
+    const faded = await fades();
+    expect(faded.partly).toBeGreaterThan(0);
+    expect(faded.longest).toBeLessThan(600);
     await shot(page, '77-simulate-finished');
     // A finished picture is fetched once and then left alone.
     const fetched = images.length;

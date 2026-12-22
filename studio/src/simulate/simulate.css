@@ -121,6 +121,29 @@
   }
 }
 
+/* A phone: the facts in two rows under the picture, Stop across the whole width, at the thumb. */
+@media (max-width: 599px) {
+  .simulate:is(.ui, #ui) {
+    & .simulate-bar {
+      gap: var(--ui-2);
+    }
+    & .simulate-facts {
+      flex-basis: 100%;
+      gap: var(--ui-1) var(--ui-4);
+    }
+    & .simulate-progress {
+      flex-basis: 100%;
+      max-width: none;
+    }
+    & .simulate-action {
+      width: 100%;
+      & .ui-button {
+        flex: 1;
+      }
+    }
+  }
+}
+
 .simulate-about {
   display: grid;
   grid-template-columns: auto 1fr;

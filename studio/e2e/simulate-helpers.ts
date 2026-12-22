@@ -20,11 +20,8 @@ export async function createExample(request: APIRequestContext, url: string) {
     ['run', 'car_park_demo'],
   ] as const) {
     const example = await (await request.get(`${url}/api/v1/examples/${kind}/${name}`)).json();
-    // Fewer light paths than the example asks: a third of the time, the same pictures.
-    const content = (example.text as string).replace(
-      /samples_per_pixel: \d+/,
-      'samples_per_pixel: 24',
-    );
+    // A quarter of the light paths the example takes by default: the same pictures, sooner.
+    const content = `${example.text as string}${kind === 'run' ? 'samples_per_pixel: 16\n' : ''}`;
     const saved = await request.put(`${url}/api/v1/projects/${slug}/documents/${kind}/${name}`, {
       data: { content, author: 'test' },
     });
