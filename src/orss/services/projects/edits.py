@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass
 
-from orss.errors import DocumentNotFoundError, OrssError
+from orss.errors import DocumentNotFoundError, HandEditNotDiscardableError, OrssError
 from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
 from orss.services.projects._store import (
@@ -30,8 +30,8 @@ from orss.services.projects._store import (
     utc_now,
     view_state,
 )
+from orss.services.projects.content import prepare
 from orss.services.projects.documents import (
-    _canonical,
     _infos,
     _invalid_result,
     _kind,
@@ -181,25 +181,25 @@ def file_edit_content(root: str | os.PathLike[str], kind: str, name: str) -> Fil
     saved = None if head is None else read_text(layout, head)
     saved_valid = False
     if saved is not None:
-        _, found = _validated(layout, doc_kind, name, saved, "yaml")
-        saved_valid = not any(i.is_error for i in found)
+        _, of_saved = _validated(layout, doc_kind, name, saved, "yaml")
+        saved_valid = not any(i.is_error for i in of_saved)
 
-    canonical = None
+    found = None
     if data is None or len(data) > MAX_DOCUMENT_BYTES:
         code = IssueCode.SYNTAX_ERROR if data is None else IssueCode.TOO_LARGE
         why = "cannot be read" if data is None else f"is over {MAX_DOCUMENT_BYTES} bytes"
         issues = [Issue(doc_kind, "", code, f"{_path(doc_kind, name)} {why}")]
     else:
         spec, issues = _validated(layout, doc_kind, name, data, "yaml")
-        _, canonical = _canonical(spec, doc_kind, name, issues)
-    valid = canonical is not None and not any(i.is_error for i in issues)
+        found = prepare(layout, doc_kind, name, spec, issues, data, "yaml")
+    warnings = () if found is None else found.warnings
     return FileEditContent(
         edit=edit,
         data=data,
         saved=saved,
-        valid=valid,
-        issues=_infos(issues),
-        new_revision=valid and canonical != saved,
+        valid=found is not None,
+        issues=_infos(issues) + warnings,
+        new_revision=found is not None and found.text != saved,
         saved_valid=saved_valid,
     )
 
@@ -229,8 +229,9 @@ def take_in_edits(
     """Validate the file under ``documents/`` and save it as a new revision.
 
     An edit that does not validate is a result (``valid=False``) and the file is left as it
-    is. A valid one is stored in canonical form, so its comments are not kept in the document;
-    the file as written is kept in ``revisions/objects``. Without an edit nothing happens.
+    is. A valid one is stored as written, comments and layout included (with ``\n`` line ends
+    and a final newline; the file is rewritten to match). An edit of comments or layout alone
+    is a new revision too. Without an edit nothing happens.
 
     Raises:
         DocumentNotFoundError: there is neither a document nor a file of that name.
@@ -259,8 +260,8 @@ def take_in_edits(
             layout, doc_kind, name, issues, verb="the file is unchanged", dry_run=False
         )
     spec, issues = _validated(layout, doc_kind, name, data, "yaml")
-    spec, text = _canonical(spec, doc_kind, name, issues)
-    if spec is None or text is None:
+    found = prepare(layout, doc_kind, name, spec, issues, data, "yaml")
+    if found is None:
         return _invalid_result(
             layout, doc_kind, name, issues, verb="the file is unchanged", dry_run=False
         )
@@ -269,7 +270,8 @@ def take_in_edits(
         layout,
         doc_kind,
         name,
-        text,
+        found.text,
+        canonical=found.canonical,
         base=None if head is None else head.revision_id,
         author=author,
         message=message or "Take in a hand edit of the file",
@@ -278,13 +280,14 @@ def take_in_edits(
         taking_in=True,
     )
     assert done.revision is not None  # noqa: S101
+    # The file may differ from the stored text in its line ends alone.
+    refresh_view(layout, doc_kind, name)
     if done.created:
         sentence = f"Took in the edited file as revision {done.revision.number}."
     else:
-        refresh_view(layout, doc_kind, name)
         sentence = (
-            f"No change in content (only layout or comments differ from revision "
-            f"{done.revision.number}); the file was rewritten from that revision."
+            f"No change: the file differs from revision {done.revision.number} only in line "
+            "ends or a byte-order mark; it was rewritten from that revision."
         )
     return SaveResult(
         kind=doc_kind,
@@ -293,7 +296,9 @@ def take_in_edits(
         revision=done.revision,
         previous_revision_id=done.previous.revision_id if done.previous else None,
         message=sentence,
-        warnings=_infos([i for i in issues if not i.is_error]) + _view_warnings(done, doc_kind),
+        warnings=_infos([i for i in issues if not i.is_error])
+        + found.warnings
+        + _view_warnings(done, doc_kind),
     )
 
 
@@ -303,12 +308,15 @@ def discard_document_edit(root: str | os.PathLike[str], kind: str, name: str) ->
     ``revisions/objects`` (the result's message names them).
 
     Raises:
+        HandEditNotDiscardableError: the file is too large or cannot be read, so no copy of it
+            can be kept, or it was never saved as a document. It is left as it is.
         DocumentNotFoundError: the document has no revision (delete the file by hand).
         ProjectIOError: the file could not be rewritten.
     """
     layout = open_layout(root)
     doc_kind = _kind(kind)
     check_document_name(name)
+    _require_keepable(layout, doc_kind, name)
     head = require_head(layout, doc_kind, name)
     read_text(layout, head)
     if view_state(layout, doc_kind, name, head) is None:
@@ -326,6 +334,26 @@ def discard_document_edit(root: str | os.PathLike[str], kind: str, name: str) ->
         name,
         f"Discarded the edit; the file holds revision {head.number} again.{kept}",
     )
+
+
+def _require_keepable(layout: Layout, kind: DocumentKind, name: str) -> None:
+    """Refuse to discard a file of which no copy can be kept, or that was never saved."""
+    path = layout.documents_dir(kind) / f"{name}.yaml"
+    if path.is_symlink() or not path.is_file():
+        return
+    shown = _path(kind, name)
+    data = read_view(layout, kind, name)
+    if data is None or len(data) > MAX_DOCUMENT_BYTES:
+        why = "cannot be read" if data is None else f"is over {MAX_DOCUMENT_BYTES} bytes"
+        raise HandEditNotDiscardableError(
+            f"{shown} {why}, so no copy of it can be kept and it was left as it is. Move it "
+            "out of the project yourself."
+        )
+    if head_revision(layout, kind, name) is None:
+        raise HandEditNotDiscardableError(
+            f"{shown} was never saved as a document, so there is nothing to put back and it "
+            "was left as it is. Take it in, or move the file away yourself."
+        )
 
 
 @public

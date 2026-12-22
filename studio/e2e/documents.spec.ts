@@ -34,18 +34,18 @@ test('completion, problems at their line, save, history and restore', async ({ p
   await page.keyboard.type('s');
   await expect(page.getByText('No problems')).toBeVisible();
   await endOfLine(page, 'solar_zenith_deg');
-  for (let i = 0; i < 4; i += 1) await page.keyboard.press('Backspace');
+  for (let i = 0; i < 2; i += 1) await page.keyboard.press('Backspace');
   await page.keyboard.type('50');
   await page.keyboard.press('ControlOrMeta+s');
   await expect(page.getByText(/Saved as revision 2/)).toBeVisible();
 
   await page.getByRole('button', { name: 'History' }).click();
   await page.getByRole('button', { name: /^r1 / }).click();
-  await expect(page.locator('.diff')).toContainText('+  solar_zenith_deg: 50.0');
+  await expect(page.locator('.diff')).toContainText('+  solar_zenith_deg: 50');
   await shot(page, '07-history');
   await page.getByRole('button', { name: 'Restore r1' }).click();
   await expect(page.getByText(/Saved · revision 3/)).toBeVisible();
-  await expect(page.locator('.cm-content')).toContainText('solar_zenith_deg: 35.0');
+  await expect(page.locator('.cm-content')).toContainText('solar_zenith_deg: 35');
 });
 
 test('a change made elsewhere is followed, or combined with unsaved edits', async ({
@@ -71,11 +71,11 @@ test('a change made elsewhere is followed, or combined with unsaved edits', asyn
   // Nothing unsaved: the editor simply follows.
   await theirs(/solar_azimuth_deg: .*/, 'solar_azimuth_deg: 200', 'Turned the sun west');
   await expect(page.getByText(/Updated to revision 2, saved by claude/)).toBeVisible();
-  await expect(page.locator('.cm-content')).toContainText('solar_azimuth_deg: 200.0');
+  await expect(page.locator('.cm-content')).toContainText('solar_azimuth_deg: 200');
 
   // Unsaved edits: both wrote the zenith, only they wrote the azimuth next to it.
   await endOfLine(page, 'solar_zenith_deg');
-  for (let i = 0; i < 4; i += 1) await page.keyboard.press('Backspace');
+  for (let i = 0; i < 2; i += 1) await page.keyboard.press('Backspace');
   await page.keyboard.type('41');
   await theirs(
     /solar_zenith_deg: .*\n(\s+)solar_azimuth_deg: .*/,

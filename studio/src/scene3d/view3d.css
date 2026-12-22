@@ -13,12 +13,46 @@
   flex-wrap: wrap;
   gap: 2px;
 }
-.view3d-warning {
-  margin: 0;
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--line);
+.view3d-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.view3d-mark.warning {
+  padding-left: 6px;
   border-left: 4px solid var(--caution);
-  background: var(--raised);
+  color: var(--text);
+}
+.view3d-about {
+  position: relative;
+  display: inline-flex;
+}
+.view3d .view3d-about > button {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+  font: italic 700 12px/1 serif;
+}
+.view3d-about-text {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  width: max-content;
+  max-width: min(360px, 80vw);
+  max-height: 60vh;
+  overflow: auto;
+  padding: 2px 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
 }
 .view3d-body {
   flex: 1;
@@ -33,11 +67,12 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  /* A neutral sky: a tint would bias how colour is judged. */
-  background: #3a3a3a;
+  /* A neutral grey sky, lighter towards the horizon so that it stands off the ground: a tint
+     would bias how colour is judged. */
+  background: linear-gradient(#2b2b2b, #969696 60%);
 }
 [data-theme='light'] .view3d-stage {
-  background: #e2e2e2;
+  background: linear-gradient(#b4b4b4, #f2f2f2);
 }
 .view3d-stage canvas {
   display: block;

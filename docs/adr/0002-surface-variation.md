@@ -53,6 +53,14 @@ A layer may be limited by a mask: near an edge, inside a polygon, along a polyli
 - Realism: within-class spread per band and the semivariogram (how fast similarity falls with distance) compared with open airborne imagery of car parks and lawns. Data choice and download need the owner's approval.
 - The effect on training is measured by an ablation with variation on and off (plan, fidelity ablation).
 
+## Cost
+
+A worn surface renders at most 6 times as slowly as the same scene with plain materials
+(128 x 128 pixels, 32 samples, one thread, warm). The limit first set for WP-1.13f was 3.5
+times, a guess made before any measurement. Measured after it: about 4.8 times for both worn
+examples, about half of the extra evaluation being the layers' noise and half the sharing of
+each layer's weight among its spectra and brightness copies. No CI test depends on seconds.
+
 ## Alternatives rejected
 
 - **Photographic textures** as brightness maps only: RGB, limited resolution, visible repeats and baked-in light. Still useful as detail on assets.

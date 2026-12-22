@@ -178,7 +178,8 @@ def build_table(
     def joined(name: str, axis: int = -1) -> NDArray[Any]:
         return np.concatenate([p[name] for p in parts], axis=axis)
 
-    dates = sorted({entry["date"] for entry in manifest["files"].values()})
+    entries = manifest["files"].values()
+    dates = sorted({e[k] for e in entries for k in ("date", "extended") if k in e})
     table = GasTable(
         cell_edges_nm=grid.cell_edges_nm,
         point_cell=joined("point_cell"),

@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { createProject, endOfLine, expect, saveExample, shot, test } from './server';
@@ -42,7 +45,7 @@ test('two tabs never lose each other’s unsaved edits', async ({ page, context,
 
   // B has nothing unsaved and follows the other writer; A's edit is none of its business.
   await theirs(request, 'tabs', (t) => t.replace(/solar_azimuth_deg: .*/, 'solar_azimuth_deg: 99'));
-  await expect(content(b)).toContainText('solar_azimuth_deg: 99.0');
+  await expect(content(b)).toContainText('solar_azimuth_deg: 99');
   await a.getByRole('link', { name: 'Runs', exact: true }).click();
   await a.goBack();
   await expect(content(a)).toContainText('(from A)');
@@ -116,20 +119,25 @@ test('a save that cannot be read back is still a save', async ({ page, request }
   await expect(content(page)).toContainText(`${NAME} kept`);
 });
 
-test('comments are warned about before a save removes them', async ({ page, request }) => {
+test('comments written in the browser are saved in the file', async ({ page, request, server }) => {
   await project(request, 'comments');
   await open(page, 'comments');
+  // The example's own comments survived being saved.
+  await expect(content(page)).toContainText('# clockwise from north');
   await endOfLine(page, NAME);
   await page.keyboard.type(' # surveyed in May');
   await page.getByRole('button', { name: 'Save' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('comments will be removed');
-  await dialog.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page.getByText('Saved as revision 2.')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(content(page)).toContainText('# surveyed in May');
-  await page.getByRole('button', { name: 'Save' }).click();
-  await dialog.getByRole('button', { name: 'Save without comments' }).click();
-  await expect(page.getByText('apart from comments, which are not kept')).toBeVisible();
-  await expect(content(page)).not.toContainText('surveyed');
+  const file = path.join(server.workspace, 'comments', 'documents/scenes/flat.yaml');
+  const stored = readFileSync(file, 'utf8');
+  expect(stored).toContain(`${NAME} # surveyed in May
+`);
+  expect(stored).toContain('# clockwise from north');
+  await shot(page, '22-comment-saved');
+  await page.reload();
+  await expect(content(page)).toContainText('# surveyed in May');
 });
 
 test('both additions at one place can be kept, and are shown first', async ({ page, request }) => {
