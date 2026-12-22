@@ -17,9 +17,10 @@ copy: nothing a caller does to the model (its mappings are plain dicts) can reac
 caller. The bytes are made here from validated objects and never leave the process, which is
 what makes unpickling them safe.
 
-**Size.** Entries are bounded by the sum of their bytes (about five times the text: 6.5 MB for
-5,000 boxes, which is what is held), dropping those unused longest; ``ORSS_SCENE_CACHE_MB`` sets it, and ``ORSS_SCENE_CACHE=off``
-(or a size of 0) switches the cache off.
+**Size.** Entries are bounded by the sum of their bytes, dropping those unused longest. An entry
+is about five times the text (6.5 MB for 5,000 boxes, which is what it holds in memory).
+``ORSS_SCENE_CACHE_MB`` sets the bound; ``ORSS_SCENE_CACHE=off`` (or a size of 0) switches the
+cache off.
 
 This module imports the standard library only.
 """
