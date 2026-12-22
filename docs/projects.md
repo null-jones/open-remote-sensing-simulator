@@ -566,6 +566,12 @@ changed once released) and may carry structured data in `details`.
 | `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
 | `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |
 
+**Rendering**
+
+| Code | Error | Meaning |
+|---|---|---|
+| `render_error` | `RenderError` | The renderer does not do what was asked (material, camera, geometry, backend); the message names what would be valid. |
+
 **Radiance assembly**
 
 | code | class | when |
