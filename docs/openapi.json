@@ -1322,11 +1322,15 @@
           "orss_version": {
             "title": "Orss Version",
             "type": "string"
+          },
+          "renderer": {
+            "$ref": "#/components/schemas/RendererInfo"
           }
         },
         "required": [
           "orss_version",
-          "api_version"
+          "api_version",
+          "renderer"
         ],
         "title": "Info",
         "type": "object"
@@ -3649,6 +3653,64 @@
           "count"
         ],
         "title": "RegionSpectrum",
+        "type": "object"
+      },
+      "RendererInfo": {
+        "description": "Whether a simulation can start on this server.",
+        "properties": {
+          "can_simulate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while the server is still trying the renderer: ask again.",
+            "title": "Can Simulate"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'renderer_missing' or 'renderer_broken', when it cannot.",
+            "title": "Code"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The command that puts it right.",
+            "title": "Command"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is wrong and what to do.",
+            "title": "Message"
+          }
+        },
+        "required": [
+          "can_simulate"
+        ],
+        "title": "RendererInfo",
         "type": "object"
       },
       "RevisionInfo": {

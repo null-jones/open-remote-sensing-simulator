@@ -51,7 +51,7 @@ The car park example needs measured material spectra, about 150 MB that are not 
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
-Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**.
+Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**. The server finds the spectra by itself, and the asset library if its repository is checked out beside this one, and says what it found ([details](docs/running.md#data-orss-serve-finds-by-itself)).
 
 `mise run doctor` reports what is installed, `mise run check` runs the tests, and `mise exec -- uv run orss --help` lists the commands.
 <!-- getting-started:end -->

@@ -164,7 +164,12 @@ def test_doctor_task(mise: dict[str, Any]) -> None:
 def test_setup_installs_tools_and_locked_environment(mise: dict[str, Any]) -> None:
     """WP-0.1 AC1/AC2: `setup` installs mise tools and syncs exactly what uv.lock records."""
     lines = _run_lines(mise["tasks"]["setup"])
-    assert lines == ["mise install", "uv sync --locked", "python scripts/rust.py build"]
+    # --inexact (WP-2.0i): extras somebody added stay
+    assert lines == [
+        "mise install",
+        "uv sync --locked --inexact",
+        "python scripts/rust.py build",
+    ]
 
 
 def test_tasks_use_the_lockfile(mise: dict[str, Any]) -> None:

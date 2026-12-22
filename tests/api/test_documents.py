@@ -7,7 +7,9 @@ import httpx
 import pytest
 from apihelpers import EXAMPLES, Server
 
+from orss.api import routes_catalog
 from orss.services.jobs import OperationRegistry
+from orss.services.renderer_state import RendererState
 from orss.services.run.job import register_run_operation
 
 SCENE = (EXAMPLES / "scenes" / "flat_site.yaml").read_text()
@@ -256,3 +258,23 @@ def test_the_estimate_route_passes_the_run_and_the_parameters(
             "/projects/first/runs/none/estimate", json={"operation": "render.run"}
         )
         assert missing.status_code == 404, missing.text
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        RendererState(True),
+        RendererState(False, "renderer_missing", "install it", "cmd"),
+        RendererState(False, "renderer_broken", "reinstall it", "cmd", reason="/a/path.so"),
+    ],
+)
+def test_info_says_whether_a_simulation_can_start(
+    client: httpx.Client, monkeypatch: pytest.MonkeyPatch, state: RendererState
+) -> None:
+    monkeypatch.setattr(routes_catalog, "renderer_state", lambda: state)
+    assert client.get("/info").json()["renderer"] == {
+        "can_simulate": state.can_simulate,
+        "code": state.code,
+        "message": state.message,
+        "command": state.command,
+    }
