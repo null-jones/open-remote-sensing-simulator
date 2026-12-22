@@ -7,7 +7,7 @@ import json
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
@@ -16,6 +16,9 @@ from rich.text import Text
 
 from orss import __version__
 from orss.services.environment import EnvironmentReport, collect_report
+
+if TYPE_CHECKING:
+    from orss.services.run.estimate import RunEstimate
 
 __all__ = ["app", "build_app", "main", "render_report"]
 
@@ -189,6 +192,14 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
                 "$ORSS_OPENSPECLIB_DIR.",
             ),
         ] = None,
+        leaf_pack: Annotated[
+            Path | None,
+            typer.Option(
+                "--leaf-pack",
+                help="Leaf transmittance pack; default $ORSS_LEAF_PACK, or built from "
+                "$ORSS_OPENSPECLIB_DIR.",
+            ),
+        ] = None,
         quiet: Annotated[bool, typer.Option("--quiet", "-q", help="No progress lines.")] = False,
     ) -> None:
         """Simulate a run: a spectral image (Zarr), a true-colour picture and labels.
@@ -198,6 +209,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         """
         from orss.errors import OrssError, SpecError
         from orss.services.run import run_file
+        from orss.services.run.output import Terminated, stop_on_sigterm
 
         console = Console(stderr=True)
 
@@ -205,24 +217,30 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             if not quiet:
                 _print_plain(console, f"[{100 * fraction:3.0f}%] {stage}")
 
+        def estimated(estimate: "RunEstimate") -> None:
+            _print_plain(console, f"Expect: {estimate.describe()}")
+
         try:
-            report = run_file(
-                run_file_path,
-                output,
-                materials=pack,
-                preview=preview,
-                overwrite=overwrite,
-                progress=progress,
-            )
+            with stop_on_sigterm():
+                report = run_file(
+                    run_file_path,
+                    output,
+                    materials=pack,
+                    leaves=leaf_pack,
+                    preview=preview,
+                    overwrite=overwrite,
+                    progress=progress,
+                    on_estimate=estimated,
+                )
         except SpecError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from None
         except (OrssError, OSError, MemoryError) as exc:
             typer.echo(f"error: {exc or type(exc).__name__}", err=True)
             raise typer.Exit(code=2) from None
-        except KeyboardInterrupt:
+        except KeyboardInterrupt as exc:
             typer.echo("interrupted; no output was written", err=True)
-            raise typer.Exit(code=130) from None
+            raise typer.Exit(code=143 if isinstance(exc, Terminated) else 130) from None
         out = Console()
         for line in report.lines():
             _print_plain(out, line)

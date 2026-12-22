@@ -104,8 +104,8 @@ field in `acquisition.sources` (for example `run:/acquisition/sensor_altitude_m`
 value that the run overrode).
 
 `method="multiple_scattering"` (the default, and what `orss run` uses) is the discrete-ordinates
-backend of [atmosphere.md](atmosphere.md): it supports sensors inside the atmosphere and needs six
-sky shapes, which the renderer integrates. It has no gas absorption. `method="single_scattering"`
+backend of [atmosphere.md](atmosphere.md): it supports sensors inside the atmosphere and needs up to
+eight sky shapes besides the isotropic one, which the renderer integrates. It has no gas absorption. `method="single_scattering"`
 is the analytic preview for sensors above 100 km, with the treatment below:
 
 | Field | Treatment |

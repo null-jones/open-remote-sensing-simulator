@@ -38,6 +38,7 @@ from orss.services.projects import (
     take_in_edits,
 )
 from orss.services.recipes import recipe_document, save_recipe
+from orss.services.run.picture import job_picture
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
@@ -219,6 +220,15 @@ class WatchJob(_Args):
 
 class CancelJob(_Args):
     job_id: str = Field(max_length=64)
+
+
+class StartRun(_Args):
+    project: str = Project
+    run: str = Name
+    preview: bool = Field(
+        default=False,
+        description="Quick low-quality version, at most 320 pixels a side; use it first.",
+    )
 
 
 class GetHistory(_Args):
@@ -659,6 +669,16 @@ def _job(status: JobStatus) -> dict[str, Any]:
     return data
 
 
+def _start_run(context: Context, args: StartRun) -> types.CallToolResult:
+    status = context.runner.submit(
+        "render.run", {"preview": args.preview}, project=args.project, run_name=args.run
+    )
+    data = _job(status)
+    if status.cost_estimate is not None:
+        data["estimate"] = status.cost_estimate.model_dump(mode="json")
+    return results.result(data)
+
+
 def _list_jobs(context: Context, args: ListJobs) -> types.CallToolResult:
     listing = context.runner.list_jobs(
         project=args.project,
@@ -692,9 +712,14 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
         warnings=list(status.warnings),
         outputs_partial=status.outputs_partial or None,
     )
+    images = []
     if status.state == "succeeded":
         data["result"] = context.runner.result(args.job_id).result
-    return results.result(data)
+        if status.operation == "render.run" and status.project and status.output_path:
+            picture = job_picture(context.workspace.path(status.project), status.output_path)
+            if picture is not None and len(picture) <= results.MAX_IMAGE_BYTES:
+                images = [results.png_image(picture)]
+    return results.result(data, images=images)
 
 
 def _cancel_job(context: Context, args: CancelJob) -> types.CallToolResult:
@@ -793,6 +818,8 @@ class ToolSpec:
     destructive: bool = False
     needs_operations: bool = False
     """Offered only when some operation can be started as a job."""
+    operation: str | None = None
+    """Offered only when this operation is registered."""
     waiter: Callable[[Context, Any], Awaitable[None]] | None = None
     """Awaited (holding no thread) before the handler."""
 
@@ -928,6 +955,18 @@ TOOLS: tuple[ToolSpec, ...] = (
         Restore,
         _restore,
         read_only=False,
+    ),
+    ToolSpec(
+        "start_run",
+        "Simulate a saved run into a spectral image, a picture and labels. Returns at once with "
+        "a job_id and an estimate of time and disk; follow it with watch_job (which shows the "
+        "picture when done) and stop it with cancel_job. Check the run first with "
+        "check_documents or view_plan, and try preview=true before a full run.",
+        StartRun,
+        _start_run,
+        read_only=False,
+        needs_operations=True,
+        operation="render.run",
     ),
     ToolSpec(
         "list_jobs",

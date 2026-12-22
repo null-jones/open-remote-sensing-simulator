@@ -7,10 +7,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 from orss.materials.pack import MaterialPack
-from orss.services.run.pipeline import Progress, RunReport, TileOrder, execute_run
+from orss.services.run.estimate import RunEstimate, estimate_run
+from orss.services.run.output import check_output
+from orss.services.run.pipeline import (
+    Progress,
+    RunReport,
+    TileOrder,
+    check_resources,
+    execute_run,
+)
 from orss.services.run.plan import load_run, plan_run
 from orss.services.run.renderer import RenderBackend
-from orss.services.specs.crosscheck import RunBundle
+from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 
 __all__ = ["default_output_dir", "run_file", "run_simulation"]
 
@@ -29,6 +37,7 @@ def run_simulation(
     output_dir: str | os.PathLike[str],
     *,
     pack: MaterialPack | None = None,
+    leaves: MaterialPack | str | os.PathLike[str] | None = None,
     preview: bool = False,
     overwrite: bool = False,
     into_existing: bool = False,
@@ -47,7 +56,7 @@ def run_simulation(
         SpecValidationError: the run asks for something that cannot be done.
         RunOutputError: the output directory cannot be used.
     """
-    plan = plan_run(bundle, base_dir, pack=pack, preview=preview, backend=backend)
+    plan = plan_run(bundle, base_dir, pack=pack, leaves=leaves, preview=preview, backend=backend)
     return execute_run(
         plan,
         output_dir,
@@ -64,22 +73,37 @@ def run_file(
     output_dir: str | os.PathLike[str] | None = None,
     *,
     materials: MaterialPack | str | os.PathLike[str] | None = None,
+    leaves: MaterialPack | str | os.PathLike[str] | None = None,
     preview: bool = False,
     overwrite: bool = False,
     into_existing: bool = False,
     backend: RenderBackend | None = None,
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
+    on_estimate: Callable[[RunEstimate], None] | None = None,
 ) -> RunReport:
-    """Load a run file (and its material pack if the scene needs one) and simulate it."""
+    """Load a run file (and its material pack if the scene needs one) and simulate it.
+
+    What can be refused from the documents and the output directory alone is refused before the
+    pack is loaded, which can take minutes. ``on_estimate`` is told what the run will need.
+    """
+    if output_dir is None:
+        output_dir = default_output_dir(run_path, preview)
+    if not into_existing:
+        check_output(Path(output_dir).resolve(), overwrite)
     if progress:
         progress(0.0, "reading the documents")
+    estimate = estimate_run(load_run_bundle(Path(run_path)), preview=preview)
+    check_resources(estimate, Path(output_dir).resolve())
+    if on_estimate:
+        on_estimate(estimate)
     bundle, pack = load_run(run_path, materials)
     return run_simulation(
         bundle,
         Path(run_path).parent,
-        default_output_dir(run_path, preview) if output_dir is None else output_dir,
+        output_dir,
         pack=pack,
+        leaves=leaves,
         preview=preview,
         overwrite=overwrite,
         into_existing=into_existing,

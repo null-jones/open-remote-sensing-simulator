@@ -7,7 +7,7 @@ licence. Everything that could fail is checked before the renderer is given the 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -18,8 +18,13 @@ from orss.errors import MixedScaleError, SpecValidationError
 from orss.io import SpectrumSource
 from orss.render.materials import Curve
 from orss.scene.layered import used_spectra
-from orss.scene.spec import ClassSpectrum, ConstantSpectrum, LibrarySpectrum, TabulatedSpectrum
-from orss.scene.spec.models import Material
+from orss.scene.spec import (
+    ClassSpectrum,
+    ConstantSpectrum,
+    LibrarySpectrum,
+    Material,
+    TabulatedSpectrum,
+)
 from orss.scene.spec.models import SpectrumSource as SpectrumSpec
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue, json_pointer
@@ -66,6 +71,8 @@ class RunSpectra:
         wavelength_nm: the transfer grid.
         pack: material pack, or ``None`` if nothing needs one (see :func:`needs_pack`).
         needed_nm: wavelength ranges a library spectrum must be measured over.
+        leaves: opens the pack of leaf transmittances (``None`` if there is none); called once,
+            when a leaf spectrum is first put on a thin surface.
     """
 
     def __init__(
@@ -73,23 +80,41 @@ class RunSpectra:
         wavelength_nm: FloatArray,
         pack: MaterialPack | None,
         needed_nm: Sequence[tuple[float, float]],
+        leaves: Callable[[], MaterialPack | None],
     ) -> None:
         self.wavelength_nm = wavelength_nm
         self.pack = pack
         self.needed_nm = needed_nm
         self.used: dict[str, SpectrumSource] = {}
         self.warnings: list[Issue] = []
+        #: what was done to a spectrum that the renderer should report, by curve key
+        self.issues: dict[str, str] = {}
+        #: the leaf transmittance pack, once one was used
+        self.leaf_pack: MaterialPack | None = None
         self._view: RunView | None = None
+        self._open_leaves = leaves
+        self._leaf_view: RunView | None = None
+        self._pairs: dict[str, str] | None = None
 
     @property
     def spectra(self) -> tuple[SpectrumSource, ...]:
         """Pack spectra used so far, sorted by id."""
         return tuple(self.used[i] for i in sorted(self.used))
 
+    def _for_run(self, pack: MaterialPack) -> RunView:
+        from orss.materials import OPAQUE_WATER_VAPOUR_NM
+
+        low, high = pack.grid.start_nm, pack.grid.stop_nm
+        needed = [(max(a, low), min(b, high)) for a, b in self.needed_nm if a < high and b > low]
+        return pack.for_run(
+            SpectralGrid(self.wavelength_nm),
+            needed or [(low, high)],
+            leave_out_nm=OPAQUE_WATER_VAPOUR_NM,
+            fill="linear",
+        )
+
     def _run_view(self) -> RunView:
         if self._view is None:
-            from orss.materials import OPAQUE_WATER_VAPOUR_NM
-
             if self.pack is None:
                 raise SpecValidationError(
                     [
@@ -104,9 +129,6 @@ class RunSpectra:
                     ]
                 )
             low, high = self.pack.grid.start_nm, self.pack.grid.stop_nm
-            needed = [
-                (max(a, low), min(b, high)) for a, b in self.needed_nm if a < high and b > low
-            ]
             if any(a < low or b > high for a, b in self.needed_nm):
                 self.warnings.append(
                     _warning(
@@ -116,12 +138,7 @@ class RunSpectra:
                         "library spectrum holds its end value",
                     )
                 )
-            self._view = self.pack.for_run(
-                SpectralGrid(self.wavelength_nm),
-                needed or [(low, high)],
-                leave_out_nm=OPAQUE_WATER_VAPOUR_NM,
-                fill="linear",
-            )
+            self._view = self._for_run(self.pack)
         return self._view
 
     def _classes(self, class_id: str) -> list[str]:
@@ -207,11 +224,71 @@ class RunSpectra:
         row = next(i for i, r in enumerate(view.records) if r.spectrum_id == spectrum_id)
         record = view.records[row]
         self.used[spectrum_id] = SpectrumSource(spectrum_id, record.license, record.citation)
-        return Curve(
-            f"pack:{spectrum_id}",
-            self.wavelength_nm,
-            np.asarray(view.values[row], dtype=np.float64),
-        )
+        # measurement noise leaves some values slightly negative
+        values = np.clip(np.asarray(view.values[row], dtype=np.float64), 0.0, 1.0)
+        return Curve(f"pack:{spectrum_id}", self.wavelength_nm, values)
+
+    def transmittance(self, reflectance: Curve) -> Curve | None:
+        """The measured transmittance of the same leaf, for a library spectrum that has one.
+        Where the two sum to more than 1 the transmittance is lowered (and reported)."""
+        kind, _, spectrum_id = reflectance.key.partition(":")
+        if kind != "pack":
+            return None
+        if self._pairs is None:
+            from orss.materials.starter import load_starter_definition
+
+            self._pairs = load_starter_definition().leaf_pairs()
+        pair = self._pairs.get(spectrum_id)
+        if pair is None:
+            return None
+        view = self._leaves()
+        row = next((i for i, r in enumerate(view.records) if r.spectrum_id == pair), None)
+        if row is None:
+            raise SpecValidationError(
+                [
+                    Issue(
+                        "scene",
+                        "/materials",
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"the leaf pack has no transmittance {pair!r} covering this run",
+                        pair,
+                    )
+                ]
+            )
+        values = np.clip(np.asarray(view.values[row], dtype=np.float64), 0.0, 1.0)
+        excess = np.nan_to_num(values + reflectance.values) - 1.0
+        if excess.max(initial=0.0) > 1e-6:
+            worst = int(np.argmax(excess))
+            self.issues[f"leaf:{pair}"] = (
+                f"leaf transmittance {pair!r} and its reflectance sum to "
+                f"{1 + excess[worst]:.4f} at {self.wavelength_nm[worst]:g} nm; the "
+                "transmittance was lowered to 1 - reflectance where they exceed 1"
+            )
+            values = np.where(excess > 0, 1.0 - reflectance.values, values)
+        record = view.records[row]
+        self.used[f"leaf:{pair}"] = SpectrumSource(pair, record.license, record.citation)
+        # its own key: curves with one key are one spectrum to the renderer
+        return Curve(f"leaf:{pair}", self.wavelength_nm, values)
+
+    def _leaves(self) -> RunView:
+        if self._leaf_view is None:
+            if self.leaf_pack is None:
+                self.leaf_pack = self._open_leaves()
+            if self.leaf_pack is None:
+                raise SpecValidationError(
+                    [
+                        Issue(
+                            "scene",
+                            "/materials",
+                            IssueCode.UNKNOWN_REFERENCE,
+                            "the scene has leaf surfaces and there is no leaf transmittance "
+                            "pack, without which they would be opaque: give one with "
+                            "--leaf-pack (or set ORSS_LEAF_PACK), or set ORSS_OPENSPECLIB_DIR",
+                        )
+                    ]
+                )
+            self._leaf_view = self._for_run(self.leaf_pack)
+        return self._leaf_view
 
     def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
         from orss.materials.sampling import ClassSampler, SamplingOptions

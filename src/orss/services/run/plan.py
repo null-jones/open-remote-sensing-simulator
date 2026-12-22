@@ -6,7 +6,8 @@ import hashlib
 import json
 import math
 import os
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.solar_irradiance import SolarSpectrum, synthetic_solar_irradiance
 from orss.core import BandSet, SpectralGrid
-from orss.errors import MeshFormatError, RenderError, SpecValidationError
+from orss.errors import RenderError, SpecValidationError
 from orss.instrument import band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2
@@ -23,40 +24,40 @@ from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
 from orss.scene.catalog import MaterialCatalog
-from orss.scene.spec import Mesh
+from orss.scene.spec import SceneSpec
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
+from orss.services.run.accuracy import noise_wavelengths
+from orss.services.run.estimate import (
+    SKY_BASES,
+    PreviewSettings,
+    RunEstimate,
+    estimate_run,
+    memory_beside_renderer,
+    run_camera,
+)
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
-from orss.services.specs.files import read_relative_file
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
 __all__ = [
+    "LEAF_PACK_VARIABLE",
     "MATERIAL_PACK_VARIABLE",
     "PreviewSettings",
     "RunPlan",
     "load_run",
+    "open_leaves",
     "open_materials",
     "plan_run",
 ]
 
 #: Environment variable naming a saved material pack.
+LEAF_PACK_VARIABLE = "ORSS_LEAF_PACK"
 MATERIAL_PACK_VARIABLE = "ORSS_MATERIAL_PACK"
-
-_MAX_MESH_BYTES = 64 * 1024 * 1024
-
-
-@dataclass(frozen=True)
-class PreviewSettings:
-    """What ``preview`` reduces."""
-
-    max_side_px: int = 320
-    samples_per_pixel: int = 8
-    transfer_step_nm: float = 10.0
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,11 @@ class RunPlan:
     warnings: tuple[Issue, ...]
     geometry_problems: tuple[str, ...]
     preview: bool
+    #: ``sha256:`` over the documents, the mesh files, the pack and what preview changes; taken
+    #: before anything is rendered
+    input_hash: str
+    estimate: RunEstimate
+    solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
 
@@ -95,26 +101,37 @@ class RunPlan:
             camera.columns * camera.nadir_gsd_m * stretch,
         )
 
-    def input_hash(self) -> str:
-        """``sha256:`` over the documents, the mesh files, the pack and what preview changes."""
-        bundle = self.bundle
-        digest = hashlib.sha256()
-        for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
-            data = spec.model_dump(mode="json", by_alias=True)
-            digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
-        meshes = sorted(
-            {
-                o.geometry.path
-                for o in bundle.expanded_scene.objects.values()
-                if isinstance(o.geometry, Mesh)
-            }
-        )
-        for path in meshes:
-            relative = f"{self.scene_dir}/{path}" if self.scene_dir else path
-            digest.update(path.encode())
-            digest.update(read_relative_file(self.base_dir, relative, _MAX_MESH_BYTES))
-        digest.update(f"{self.pack_sha256}|{self.preview}|{self.samples_per_pixel}".encode())
-        return f"sha256:{digest.hexdigest()}"
+
+def _input_hash(
+    bundle: RunBundle,
+    files: Mapping[str, str],
+    pack_sha256: Sequence[str],
+    preview: bool,
+    samples_per_pixel: int,
+) -> str:
+    digest = hashlib.sha256()
+    for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
+        data = spec.model_dump(mode="json", by_alias=True)
+        digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
+    digest.update(json.dumps(dict(files), sort_keys=True).encode())
+    digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    return f"sha256:{digest.hexdigest()}"
+
+
+def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
+    """Where in the scene document the renderer's complaint is about: its pointer, turned back
+    from a scattered copy to the scatter entry."""
+    if pointer is None:
+        named = re.search(r"object '([^']+)'", message)
+        if named is None:
+            return "/objects"
+        pointer = f"/objects/{named[1]}"
+    parts = pointer.split("/")
+    if len(parts) > 2 and parts[1] == "objects" and parts[2] not in scene.objects:
+        for name in sorted(scene.scatter or {}, key=len, reverse=True):
+            if parts[2].startswith(name):
+                return f"/scatter/{name}"
+    return pointer
 
 
 def open_materials(
@@ -138,6 +155,25 @@ def open_materials(
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
         return starter_pack()
+    return None
+
+
+def open_leaves(source: MaterialPack | str | os.PathLike[str] | None) -> MaterialPack | None:
+    """The pack of leaf transmittances: ``source`` (a pack or the path of a saved one), else
+    the pack ``ORSS_LEAF_PACK`` names, else built from ``ORSS_OPENSPECLIB_DIR``, else none.
+
+    Raises:
+        MaterialError: the file or folder cannot be read.
+    """
+    if isinstance(source, MaterialPack):
+        return source
+    path = source or os.environ.get(LEAF_PACK_VARIABLE)
+    if path:
+        return MaterialPack.load(path)
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE, starter_transmittance_pack
+
+    if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
+        return starter_transmittance_pack()
     return None
 
 
@@ -166,11 +202,73 @@ def load_run(
     return bundle, pack
 
 
+def _view(
+    bundle: RunBundle, preview: bool, settings: PreviewSettings, warnings: list[Issue]
+) -> tuple[Camera, int, float]:
+    """The camera, samples per pixel and transfer step; a preview's are reduced and warned
+    about."""
+    if Camera.of(bundle.sensor, bundle.acquisition).footprint() is None:
+        document, _, path = bundle.acquisition.sources["view_zenith_deg"].partition(":")
+        raise SpecValidationError(
+            [
+                Issue(
+                    document,
+                    path,
+                    IssueCode.UNSUPPORTED_BY_BACKEND,
+                    "the horizon is in view; reduce the view zenith angle or the field of view",
+                    bundle.acquisition.view_zenith_deg,
+                )
+            ]
+        )
+    camera = run_camera(bundle, preview, settings)
+    samples, step = bundle.run.samples_per_pixel, bundle.run.transfer_step_nm
+    if preview:
+        samples = min(samples, settings.samples_per_pixel)
+        step = max(step, settings.transfer_step_nm)
+        warnings.append(
+            Issue(
+                "run",
+                "",
+                IssueCode.APPROXIMATED,
+                f"preview: {camera.columns} x {camera.rows} pixels of "
+                f"{camera.nadir_gsd_m:.3g} m, {samples} samples per pixel; digital numbers and "
+                "noise are not those of the full run",
+                severity=Severity.WARNING,
+            )
+        )
+    return camera, samples, step
+
+
+def _compile(
+    bundle: RunBundle,
+    scene: SceneSpec,
+    resolver: RunSpectra,
+    backend: RenderBackend,
+    assets_dir: Path,
+    gsd_m: float,
+) -> tuple[NDArray[np.float64] | None, RenderScene]:
+    """The surroundings' albedo and the scene ready for the renderer."""
+    run = bundle.run
+    surroundings = None
+    if run.surroundings is not None:
+        surroundings = resolver.surroundings(run.surroundings.reflectance, run.seed)
+    prepared = resolver.prepare(scene)
+    try:
+        return surroundings, backend.compile(prepared, resolver, run.seed, assets_dir, gsd_m)
+    except RenderError as exc:
+        message = str(exc)
+        where = _object_path(bundle.scene, exc.pointer, message)
+        raise SpecValidationError(
+            [Issue("scene", where, IssueCode.UNSUPPORTED_BY_BACKEND, message)]
+        ) from exc
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
     *,
     pack: MaterialPack | None = None,
+    leaves: MaterialPack | str | os.PathLike[str] | None = None,
     preview: bool = False,
     preview_settings: PreviewSettings | None = None,
     backend: RenderBackend | None = None,
@@ -182,6 +280,7 @@ def plan_run(
         bundle: from :func:`load_run_bundle`.
         base_dir: the run document's directory (mesh paths start there).
         pack: material pack, if the scene needs one (:func:`load_run`).
+        leaves: leaf transmittance pack (:func:`open_leaves`), opened only if needed.
         preview: a quick low-quality version: at most ``max_side_px`` pixels a side over the
             same ground, fewer samples and a coarser transfer grid.
         backend: renderer; default :func:`default_backend`.
@@ -202,43 +301,7 @@ def plan_run(
     if sun_warning is not None:
         warnings.insert(0, sun_warning)
 
-    camera = Camera.of(sensor, bundle.acquisition)
-    if camera.footprint() is None:
-        document, _, path = bundle.acquisition.sources["view_zenith_deg"].partition(":")
-        raise SpecValidationError(
-            [
-                Issue(
-                    document,
-                    path,
-                    IssueCode.UNSUPPORTED_BY_BACKEND,
-                    "the horizon is in view; reduce the view zenith angle or the field of view",
-                    bundle.acquisition.view_zenith_deg,
-                )
-            ]
-        )
-    samples = run.samples_per_pixel
-    transfer_step = run.transfer_step_nm
-    if preview:
-        factor = max(1.0, max(camera.rows, camera.columns) / settings.max_side_px)
-        camera = replace(
-            camera,
-            rows=max(1, round(camera.rows / factor)),
-            columns=max(1, round(camera.columns / factor)),
-            nadir_gsd_m=camera.nadir_gsd_m * factor,
-        )
-        samples = min(samples, settings.samples_per_pixel)
-        transfer_step = max(transfer_step, settings.transfer_step_nm)
-        warnings.append(
-            Issue(
-                "run",
-                "",
-                IssueCode.APPROXIMATED,
-                f"preview: {camera.columns} x {camera.rows} pixels of "
-                f"{camera.nadir_gsd_m:.3g} m, {samples} samples per pixel; digital numbers and "
-                "noise are not those of the full run",
-                severity=Severity.WARNING,
-            )
-        )
+    camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
 
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     band_set = band_set_from_spec(sensor, grid)
@@ -249,34 +312,32 @@ def plan_run(
     if "dn" in run.outputs:
         detector = detector_parameters_from_spec(sensor)
 
+    solar_1au = solar_1au or synthetic_solar_irradiance()
     atmosphere = resolve_atmosphere(
         bundle.atmosphere,
         acquisition=bundle.acquisition,
-        solar_1au=solar_1au or synthetic_solar_irradiance(),
+        solar_1au=solar_1au,
         grid=grid,
     )
     warnings.extend(atmosphere.warnings)
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    resolver = RunSpectra(transfer_nm, pack, needed)
-    surroundings = None
-    if run.surroundings is not None:
-        surroundings = resolver.surroundings(run.surroundings.reflectance, run.seed)
-    prepared = resolver.prepare(scene)
-    try:
-        compiled = backend.compile(prepared, resolver, run.seed, base / scene_dir)
-    except (RenderError, MeshFormatError) as exc:
-        raise SpecValidationError(
-            [Issue("scene", "/objects", IssueCode.UNSUPPORTED_BY_BACKEND, str(exc))]
-        ) from exc
+    resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
+    surroundings, compiled = _compile(
+        bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
+    )
     warnings.extend(resolver.warnings)
 
     geometry = check_run(bundle, base, scene_dir).geometry
-    attributions: Sequence[object] = ()
-    sha = None
-    if pack is not None and resolver.used:
-        sha = pack.content_sha256
-        attributions = pack.metadata.get("attributions", ())
+    packs = [pack if resolver.used else None, resolver.leaf_pack]
+    shas = [p.content_sha256 for p in packs if p is not None]
+    attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
+    estimate = estimate_run(bundle, preview=preview, settings=settings)
+    noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
+    traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size, noise_nm)
+    estimate = replace(
+        estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
+    )
     return RunPlan(
         bundle,
         base,
@@ -292,10 +353,13 @@ def plan_run(
         surroundings,
         detector,
         backend,
-        sha,
+        shas[0] if packs[0] is not None else None,
         tuple(attributions),
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
+        _input_hash(bundle, compiled.files, shas, preview, samples),
+        estimate,
+        solar_1au,
         None if sun_warning is None else sun_warning.message,
     )

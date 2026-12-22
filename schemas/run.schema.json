@@ -701,6 +701,12 @@
       "title": "Seed",
       "type": "integer"
     },
+    "noise_estimate": {
+      "default": true,
+      "description": "Write an upper estimate of each pixel's sampling noise as truth layers ('radiance_noise_560nm' and '..._840nm', or the sensor's nearest wavelengths). Needs at least 4 samples per pixel. The image is the same with or without it.",
+      "title": "Noise estimate",
+      "type": "boolean"
+    },
     "surroundings": {
       "anyOf": [
         {

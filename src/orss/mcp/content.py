@@ -123,9 +123,17 @@ Scatter choices can draw materials: [{material, weight}] and dirt: {material, am
   object the same group (a name, such as boat_1), instance_id and semantic_class. Parts of a
   group may overlap without a warning, and are counted, named and labelled as one.
 
+## Making images
+start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and
+labels. It returns a job_id and an estimate at once; watch_job shows progress and, when done,
+the picture and the warnings. Use preview=true first. Tell the user the warnings: results are
+not yet validated against field measurements.
+
 ## Not available yet
-- Rendering: nothing produces images yet, so no job can be started from here. Say so if the
-  user asks for an image; do not invent results.
+- Images come only from start_run. If it is not in your tools, this server cannot render: say
+  so, and never invent results.
+- Layered surfaces (worn paint, patches, damaged grass) can be written in a scene but cannot
+  be rendered yet: start_run refuses them.
 - Spectral-library search: give materials as constant or tabulated reflectance. Library
   spectrum_ids are accepted but not checked against a library yet.
 - Uploading mesh files: use box, plane, sphere and cylinder geometry.

@@ -6,7 +6,7 @@ it window by window. :func:`default_backend` is the only place that names the im
 
 from __future__ import annotations
 
-import os
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,8 +16,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.render.camera import Camera as RenderCamera
+from orss.render.materials import Curve
+from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
-from orss.render.renderer import RenderSettings
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
 from orss.scene.spec import SceneSpec
@@ -31,6 +33,7 @@ __all__ = [
     "Renderer",
     "Window",
     "default_backend",
+    "render_camera",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -38,6 +41,9 @@ FloatArray = NDArray[np.float64]
 #: Side of a render tile, pixels. A tile's random numbers depend on its position, so changing
 #: this changes the noise of a run.
 TILE_PX = 128
+#: Pixel samples of a tile at most, so that a tile takes about a second whatever the samples
+#: per pixel and a run can be stopped between tiles (128 x 128 pixels at 64 samples).
+_TILE_SAMPLES = 128 * 128 * 64
 #: Sub-pixel grid (per side) of the surface-reflectance truth.
 _TRUTH_SIDE = 8
 
@@ -63,6 +69,8 @@ class RenderTile:
 
     transfer: TransferBlock
     truth: Mapping[str, NDArray[np.generic]]
+    #: independent estimates at the request's noise wavelengths, None where none were asked for
+    noise: NoiseSamples | None
 
 
 @dataclass(frozen=True)
@@ -76,7 +84,19 @@ class RenderRequest:
     wavelength_nm: FloatArray
     samples_per_pixel: int
     seed: int
-    surface_reflectance: bool = False
+    surface_reflectance: bool
+    #: wavelengths to estimate the sampling noise at, nm; empty: none
+    noise_wavelength_nm: tuple[float, ...]
+
+
+class RunResolver(SpectrumResolver, Protocol):
+    """What a run gives a renderer. The renderer treats these as optional; a run does not: without
+    ``transmittance`` every leaf would be opaque, and without ``issues`` changes to spectra would
+    go unsaid."""
+
+    issues: dict[str, str]
+
+    def transmittance(self, reflectance: Curve) -> Curve | None: ...
 
 
 class Renderer(Protocol):
@@ -105,7 +125,12 @@ class RenderBackend(Protocol):
     version: str
 
     def compile(
-        self, scene: SceneSpec, resolver: SpectrumResolver, seed: int, assets_dir: Path
+        self,
+        scene: SceneSpec,
+        resolver: RunResolver,
+        seed: int,
+        assets_dir: Path,
+        gsd_m: float,
     ) -> RenderScene:
         """Read meshes and draw materials; everything that can be refused is refused here."""
         ...
@@ -113,6 +138,23 @@ class RenderBackend(Protocol):
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
         """Ready to trace."""
         ...
+
+    def memory_bytes(
+        self,
+        scene: RenderScene,
+        camera: Camera,
+        samples_per_pixel: int,
+        n_sky_bases: int,
+        n_wavelengths: int,
+        noise_wavelength_nm: tuple[float, ...],
+    ) -> int:
+        """Peak bytes of tracing, without what the caller keeps of finished tiles."""
+        ...
+
+
+def _tile_px(samples_per_pixel: int) -> int:
+    """Side of a tile; it depends on the run alone, never on the machine."""
+    return max(16, min(TILE_PX, math.isqrt(_TILE_SAMPLES // samples_per_pixel)))
 
 
 class PathHistoryBackend:
@@ -122,44 +164,78 @@ class PathHistoryBackend:
     version = "1"
 
     def compile(
-        self, scene: SceneSpec, resolver: SpectrumResolver, seed: int, assets_dir: Path
+        self,
+        scene: SceneSpec,
+        resolver: RunResolver,
+        seed: int,
+        assets_dir: Path,
+        gsd_m: float,
     ) -> RenderScene:
-        return compile_scene(scene, seed=seed, resolver=resolver, assets_dir=assets_dir)
+        return compile_scene(
+            scene, seed=seed, resolver=resolver, assets_dir=assets_dir, gsd_m=gsd_m
+        )
+
+    def memory_bytes(
+        self,
+        scene: RenderScene,
+        camera: Camera,
+        samples_per_pixel: int,
+        n_sky_bases: int,
+        n_wavelengths: int,
+        noise_wavelength_nm: tuple[float, ...],
+    ) -> int:
+        return estimate_render(
+            scene,
+            render_camera(camera),
+            _settings(samples_per_pixel, 0, noise_wavelength_nm),
+            n_sky_bases,
+            n_wavelengths,
+        ).peak_bytes
 
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
         return _PathHistories(scene, request)
 
 
+def render_camera(camera: Camera) -> RenderCamera:
+    return RenderCamera(
+        camera.rows,
+        camera.columns,
+        camera.nadir_gsd_m,
+        camera.altitude_m,
+        camera.view_zenith_deg,
+        camera.view_azimuth_deg,
+        heading_deg=0.0,  # no document sets one: the top of the image is north at nadir
+        target_m=(camera.target_m[0], camera.target_m[1], 0.0),
+        projection="perspective",
+    )
+
+
+def _settings(
+    samples_per_pixel: int, seed: int, noise_wavelength_nm: tuple[float, ...]
+) -> RenderSettings:
+    return RenderSettings(
+        noise_wavelength_nm=noise_wavelength_nm,
+        samples_per_pixel=samples_per_pixel,
+        seed=seed,
+        tile_size=_tile_px(samples_per_pixel),
+    )
+
+
 class _PathHistories:
     def __init__(self, scene: RenderScene, request: RenderRequest) -> None:
-        from orss.render.camera import Camera as RenderCamera
-
         camera = request.camera
         self.request = request
-        self.camera = RenderCamera(
-            camera.rows,
-            camera.columns,
-            camera.nadir_gsd_m,
-            camera.altitude_m,
-            camera.view_zenith_deg,
-            camera.view_azimuth_deg,
-            0.0,
-            (camera.target_m[0], camera.target_m[1], 0.0),
-        )
+        self.camera = render_camera(request.camera)
         self.renderer = PathRenderer(
             scene,
             self.camera,
             request.solar_zenith_deg,
             request.solar_azimuth_deg,
             request.sky_bases,
-            RenderSettings(
-                samples_per_pixel=request.samples_per_pixel,
-                seed=request.seed,
-                tile_size=TILE_PX,
-            ),
+            _settings(request.samples_per_pixel, request.seed, request.noise_wavelength_nm),
+            required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
         )
-        # Embree queries release the GIL and may run from several threads.
-        self.workers = min(os.cpu_count() or 1, 8) if self.renderer.intersector.thread_safe else 1
+        self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
         self._origin = np.array([camera.target_m[0], camera.target_m[1], 0.0])
         self._geometry = scene.geometry(self._origin) if request.surface_reflectance else None
         self._spectra = (
@@ -187,7 +263,7 @@ class _PathHistories:
         }
         if self._spectra is not None:
             truth["surface_reflectance"] = self._surface_reflectance(window)
-        return RenderTile(tile.transfer(self.request.wavelength_nm), truth)
+        return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)
 
     def _surface_reflectance(self, window: Window) -> NDArray[np.float32]:
         """Mean albedo of what a regular sub-pixel grid of camera rays sees first; on a

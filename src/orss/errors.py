@@ -1467,6 +1467,19 @@ class RenderError(OrssError, ValueError):
         return {} if self.pointer is None else {"pointer": self.pointer}
 
 
+class RunOutputError(OrssError):
+    """A run's output cannot be written where asked: it exists, or there is not enough room."""
+
+    code = "run_output"
+
+
+class RunRequestError(OrssError):
+    """A simulation was asked for in a way that cannot work (for example neither a run name
+    nor a run file)."""
+
+    code = "run_request"
+
+
 class SurfaceError(OrssError, ValueError):
     """Base class for errors of the surface fields (:mod:`orss.scene.surface`)."""
 
@@ -1488,19 +1501,6 @@ class InvalidSurfaceParameterError(SurfaceError):
     @property
     def details(self) -> dict[str, object]:
         return {"parameter": self.parameter}
-
-
-class RunOutputError(OrssError):
-    """A run's output cannot be written where asked: it exists, or there is not enough room."""
-
-    code = "run_output"
-
-
-class RunRequestError(OrssError):
-    """A simulation was asked for in a way that cannot work (for example neither a run name
-    nor a run file)."""
-
-    code = "run_request"
 
 
 class InvalidRecipeParameterError(SurfaceError):

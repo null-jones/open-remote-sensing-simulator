@@ -3,9 +3,12 @@ material's spectrum is, and the warning that the run's sun replaced the scene's.
 
 from __future__ import annotations
 
+import re
+
 from orss.atmosphere.sun import solar_position
 from orss.render.setup import sun_angles_deg
 from orss.scene.layered import used_spectra
+from orss.scene.spec import Mesh, Plane, SceneSpec
 from orss.scene.spec.models import (
     ClassSpectrum,
     ConstantSpectrum,
@@ -20,7 +23,19 @@ from orss.services.specs.crosscheck import RunBundle
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
-__all__ = ["ILLUSTRATIVE", "key_notes", "material_sources", "sun_override_warning"]
+__all__ = [
+    "ILLUSTRATIVE",
+    "key_notes",
+    "material_sources",
+    "opaque_vegetation",
+    "opaque_vegetation_text",
+    "sun_override_warning",
+]
+
+#: Words in a class name that say a thin surface may stand for foliage.
+_FOLIAGE = re.compile(r"leaf|leaves|foliage|canop|tree|vegetation|crop|shrub|bush|hedge|plant")
+#: Height below which a flat thing is ground cover, not foliage, metres.
+_ON_THE_GROUND_M = 0.05
 
 #: How the description of a spectrum that is not a measurement starts.
 ILLUSTRATIVE = "illustrative"
@@ -83,6 +98,36 @@ def key_notes(
     if sun_override:
         notes.append(f"{sun_override[0].upper()}{sun_override[1:]}.")
     return tuple(notes)
+
+
+def opaque_vegetation(scene: SceneSpec) -> tuple[str, ...]:
+    """Materials typed into the document (so without a transmittance) that are on planes or
+    meshes whose class reads like foliage. A plane lying on the ground is ground cover and is
+    not listed. Whether a mesh is a single leaf surface or a solid crown is not examined."""
+    found = set()
+    for item in scene.objects.values():
+        geometry = item.geometry
+        if not isinstance(geometry, Plane | Mesh) or not _FOLIAGE.search(item.semantic_class):
+            continue
+        tilted = any(item.transform.rotation_deg[:2])
+        flat = isinstance(geometry, Plane) and not tilted
+        if flat and item.transform.translation_m[2] <= _ON_THE_GROUND_M:
+            continue
+        for name in (item.material, *(item.slots or {}).values()):
+            material = scene.materials.get(name) if name else None
+            if isinstance(material, Material) and isinstance(
+                material.reflectance, ConstantSpectrum | TabulatedSpectrum
+            ):
+                found.add(name)
+    return tuple(sorted(n for n in found if n))
+
+
+def opaque_vegetation_text(names: tuple[str, ...]) -> str:
+    return (
+        f"Check {', '.join(names)}: typed-in spectra on thin surfaces have no transmittance, so "
+        "these surfaces are opaque. If they stand for leaves or an open canopy they are far too "
+        "dark in the near infrared; give them a leaf class spectrum (see docs/running.md)."
+    )
 
 
 def sun_override_warning(bundle: RunBundle) -> Issue | None:
