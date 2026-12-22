@@ -52,7 +52,12 @@ export function Simulate(props: {
         }),
       ),
   });
-  const [quality, choose] = useQuality(slug, props.project);
+  const [wanted, choose] = useQuality(slug, props.project);
+  // What cannot run is off, and the other quality is taken if that one can.
+  const refused = (q: Quality) =>
+    report.data?.qualities[q === 'quick' ? 'preview' : 'full'].can_run === false;
+  const other = wanted === 'quick' ? 'full' : 'quick';
+  const quality = refused(wanted) && !refused(other) ? other : wanted;
   const once = useOnce();
   const start = useMutation({
     mutationFn: (preview: boolean) =>
@@ -71,7 +76,13 @@ export function Simulate(props: {
     onSettled: once.done,
   });
   const problem = report.data?.materials_problem;
-  const off = !report.data || !!report.error || !!problem || props.blocked || start.isPending;
+  const off =
+    !report.data ||
+    !!report.error ||
+    !!problem ||
+    refused(quality) ||
+    props.blocked ||
+    start.isPending;
   const each = { quick: times.data?.preview, full: times.data?.full };
   const label = (name: string, q: Quality) =>
     each[q] ? `${name} · ${span(each[q].typical_s)}` : name;
@@ -92,11 +103,17 @@ export function Simulate(props: {
           value={quality}
           onChange={choose}
           options={[
-            { value: 'quick', label: label('Quick', 'quick') },
-            { value: 'full', label: label('Full', 'full') },
+            { value: 'quick', label: label('Quick', 'quick'), disabled: refused('quick') },
+            { value: 'full', label: label('Full', 'full'), disabled: refused('full') },
           ]}
         />
-        <Info title="Quality">
+        <Info title="Quality" severity={refused('quick') || refused('full') ? 'caution' : 'note'}>
+          {(['quick', 'full'] as const).filter(refused).map((q) => (
+            <p key={q}>
+              {q === 'quick' ? 'Quick' : 'Full'} cannot run:{' '}
+              {report.data!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
+            </p>
+          ))}
           <p>Quick is smaller and noisier. Full is the sensor’s own pixels and samples.</p>
           {chosen && (
             <p>

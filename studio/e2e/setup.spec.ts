@@ -465,6 +465,45 @@ test('the sensor’s pixels are drawn on the ground', async ({ page, request }) 
   expect(ends).toEqual([5, 84]);
 });
 
+test('a quality that cannot run is off, says why, and the other is chosen', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'su-large');
+  // A 0.3 m satellite image of this size is more than one layer can hold at full quality.
+  const sensor = [
+    'kind: sensor',
+    'schema_version: 0',
+    'bands: {type: regular, start_nm: 450, stop_nm: 850, step_nm: 10, fwhm_nm: 12}',
+    'camera: {type: gsd, gsd_m: 0.3, swath_m: 4915.2}',
+    'platform: {altitude_m: 600000}',
+    '',
+  ].join('\n');
+  const put = await request.put('/api/v1/projects/su-large/documents/sensor/big', {
+    data: { content: sensor, author: 'test', dry_run: false, text_format: 'yaml' },
+  });
+  expect(put.ok()).toBe(true);
+  // Full was chosen here last, and the project has no picture yet: Quick either way.
+  const before = await document(request, 'su-large', 'run', RUN);
+  const patched = await request.patch(`/api/v1/projects/su-large/documents/run/${RUN}`, {
+    data: {
+      patch: { sensor: { path: 'sensors/big.yaml', preset: null } },
+      patch_format: 'merge_patch',
+      base_revision: before.revision.revision_id,
+      author: 'test',
+      dry_run: false,
+    },
+  });
+  expect(patched.ok()).toBe(true);
+  await page.goto('/p/su-large');
+  await expect(page.getByRole('radio', { name: /^Full/ })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: /^Quick/ })).toBeChecked();
+  await expect(simulate(page)).toBeEnabled();
+  await page.getByRole('button', { name: /About Quality/ }).click();
+  await expect(page.locator('.ui-popup')).toContainText(/Full cannot run: .*for one layer/);
+  await still(page, '77-too-large');
+});
+
 test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'su-words');
