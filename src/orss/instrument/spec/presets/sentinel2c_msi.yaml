@@ -30,7 +30,7 @@ metadata:
     aperture, so this preset gives radiance but not DN; the other detector values are
     ORSS generic silicon defaults, not MSI values.
   references:
-    - "ESA SentiWiki, S2 Mission: MTF at Nyquist required 0.15 to 0.3 (10 m bands), below 0.45 (20 and 60 m bands), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-22)"
+    - "ESA, Sentinel-2 L1C MSI Data Quality Report, October 2026, OMPC.CS.DQR.01.09-2026, issue 128.0, Table 9 (MTF at Nyquist measured in 2025), https://sentiwiki.copernicus.eu/__attachments/a_67acc35e81cca6b7f0489e5f5cf0afa94f1f0ba1d81b843ba3b3418a33887767/S2-OMPC.CS.DQR.001.09-2026-i128r0-MSI-L1C-DQR-October-2026.pdf (accessed 2026-12-22)"
     - "ESA SentiWiki, S2 Mission: Spectral Resolution, Table 4 (equivalent wavelength and bandwidth per band), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
     - "ESA, Sentinel-2 Spectral Response Functions, COPE-GSEG-EOPG-TN-15-0007, issue 4.0 (2024), linked from https://sentiwiki.copernicus.eu/web/s2-mission"
     - "ESA SentiWiki, S2 Mission: orbit (786 km mean altitude), 290 km swath, 12-bit radiometric resolution, https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
@@ -60,11 +60,28 @@ platform:
 detector:
   bit_depth: 12
 optics:
-  # System MTF at Nyquist, at each band's own pixel size. 0.25 is a representative value
-  # within ESA's requirement of 0.15 to 0.3 (SentiWiki, S2 Mission), not a measurement.
-  # For the 60 m bands the page gives only an upper limit (below 0.45): no value is used.
+  # System MTF at Nyquist at each band's own pixel size, measured in flight in 2025 for
+  # Sentinel-2C: ESA, Sentinel-2 L1C MSI Data Quality Report, October 2026,
+  # OMPC.CS.DQR.01.09-2026, issue 128.0, section 4.3.3, Table 9 (line spread function method;
+  # "ACT" is across_track, "ALT" along_track). The report puts the accuracy of one measurement
+  # at 6 % of the MTF value. B10 is not assessed in flight: the 0.38 below is a representative
+  # stand-in, not a published value for it. ESA's requirement is stated on SentiWiki both as
+  # 0.15 to 0.3 (10 and 20 m bands) and as below 0.45 (20 and 60 m bands); the red-edge bands
+  # measure above 0.3.
   blur:
     type: mtf_at_nyquist
-    across_track: 0.25
-    along_track: 0.25
-    bands: {b01: null, b09: null, b10: null}
+    across_track: 0.38  # B10
+    along_track: 0.38
+    bands:
+      b01: {across_track: 0.26, along_track: 0.38}
+      b02: {across_track: 0.36, along_track: 0.30}
+      b03: {across_track: 0.36, along_track: 0.30}
+      b04: {across_track: 0.29, along_track: 0.22}
+      b05: {across_track: 0.40, along_track: 0.29}
+      b06: {across_track: 0.40, along_track: 0.28}
+      b07: {across_track: 0.39, along_track: 0.27}
+      b08: {across_track: 0.26, along_track: 0.17}
+      b8a: {across_track: 0.37, along_track: 0.26}
+      b09: {across_track: 0.25, along_track: 0.29}
+      b11: {across_track: 0.23, along_track: 0.19}
+      b12: {across_track: 0.25, along_track: 0.18}

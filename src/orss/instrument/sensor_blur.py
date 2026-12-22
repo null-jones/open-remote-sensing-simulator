@@ -5,6 +5,7 @@ See ``docs/design/sensor-blur.md``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -14,22 +15,40 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss.errors import InstrumentShapeError, InvalidInstrumentParameterError
 from orss.instrument.psf import (
+    MAX_KERNEL_HALF_WIDTH_PX,
     BlurModel,
     apply_blur,
     blur_kernels,
     diffraction_cutoff_cyc_px,
+    diffraction_mtf,
     gaussian_sigma_for_mtf_px,
     kernel_mtf_error,
 )
 from orss.instrument.spec.models import BandBlurParts, BandMtf, MtfBlur, PartsBlur, SensorSpec
 
-__all__ = ["MTF_REACH_LIMIT", "SensorBlur", "block_mean", "block_repeat", "blur_from_sensor"]
+__all__ = [
+    "MTF_REACH_LIMIT",
+    "BlurStatementError",
+    "SensorBlur",
+    "block_mean",
+    "block_repeat",
+    "blur_from_sensor",
+]
 
 FloatArray = NDArray[np.float64]
 
 #: Largest difference of MTF a kernel may have from the stated blur before the run warns,
 #: unless the sensor document sets its own (``optics.blur.mtf_tolerance``).
 MTF_REACH_LIMIT = 0.06
+
+
+class BlurStatementError(InvalidInstrumentParameterError):
+    """What a sensor document says about sharpness cannot be simulated on this image."""
+
+    def __init__(self, message: str, pointer: str) -> None:
+        super().__init__(message)
+        #: JSON pointer of the field in the sensor document
+        self.pointer = pointer
 
 
 def block_mean(image: ArrayLike, block: int) -> FloatArray:
@@ -74,6 +93,12 @@ class SensorBlur:
     rounded: tuple[str, ...] = ()
     #: the document's ``mtf_tolerance``
     tolerance: float | None = None
+    #: the document has ``optics.blur``
+    stated: bool = False
+    #: the document's numbers are the MTF at Nyquist of this image (not parts, not a preview)
+    as_written: bool = False
+    #: ids of bands whose stated MTF is above what their pixel and aperture can give
+    beyond_aperture: tuple[str, ...] = ()
 
     def mtf_errors(self) -> tuple[float, ...]:
         """For each band, the largest difference of its system MTF from the stated one, up to
@@ -130,7 +155,7 @@ class SensorBlur:
             low, high = zip(*(min(groups), max(groups)), strict=True)
             groups = {(f"{low[0]} to {low[1]}", f"{high[0]} to {high[1]}"): names}
         return tuple(
-            f"MTF at Nyquist, stated {pair[0]}, in the image {pair[1]}: {_named(names, ids)}"
+            f"MTF at Nyquist, stated blur {pair[0]}, in the image {pair[1]}: {_named(names, ids)}"
             for pair, names in groups.items()
         )
 
@@ -142,11 +167,46 @@ class SensorBlur:
         over = [i for i, error in enumerate(errors) if error > limit]
         if not over:
             return None
-        return (
-            f"the MTF of {_named([ids[i] for i in over], ids)} is up to "
-            f"{max(errors):.3f} off the stated blur (limit {limit:g}): kernels without negative "
-            "weights cannot follow a blur this narrow"
-        )
+        named = _named([ids[i] for i in over], ids)
+        be = "is" if named.startswith(("every", "band ")) else "are"
+        than = "stated" if self.as_written else "the stated blur gives"
+        told = "" if self.tolerance is None else f" (mtf_tolerance {limit:g})"
+        stated, got = self.mtf_at_native_nyquist_stated(), self.mtf_at_native_nyquist()
+        worst = max(over, key=lambda i: errors[i])
+        axis = int(got[worst][1] - stated[worst][1] > got[worst][0] - stated[worst][0])
+        if all(max(np.subtract(got[i], stated[i])) > 0.005 for i in over):
+            text = (
+                f"{named} {be} sharper than {than}: MTF {got[worst][axis]:.2f} at Nyquist "
+                f"instead of {stated[worst][axis]:.2f}{told}"
+            )
+        else:
+            text = f"the MTF of {named} is up to {errors[worst]:.3f} off the stated blur{told}"
+        return text[0].upper() + text[1:]
+
+    def notes(self, ids: Sequence[str]) -> tuple[str, ...]:
+        """What to warn about: a blur that is not stated, not reached or not possible."""
+        found = []
+        if not self.stated:
+            found.append(
+                "no optical blur or motion is stated (optics.blur), so the image is sharper "
+                "than any real camera's"
+            )
+        else:
+            if self.optics_unknown:
+                named = _named(self.optics_unknown, ids)
+                found.append(
+                    f"the optical blur of {named} is not stated (optics.blur), so the image is "
+                    "sharper there than the real sensor's"
+                )
+            if text := self.unreached(ids):
+                found.append(text)
+        if self.beyond_aperture:
+            found.append(
+                f"the MTF at Nyquist stated for {_named(self.beyond_aperture, ids)} is above "
+                "what the pixel and the diffraction of aperture_diameter_mm can give; one of "
+                "the two is wrong"
+            )
+        return tuple(found)
 
     @property
     def half_width(self) -> int:
@@ -217,14 +277,17 @@ def blur_from_sensor(
     """
     stated = sensor.optics.blur
     aperture = sensor.optics.aperture_diameter_mm
-    models, blocks, sizes, unknown, rounded = [], [], [], [], []
+    models, blocks, sizes, unknown, rounded, beyond = [], [], [], [], [], []
+    items = getattr(sensor.bands, "items", ())
+    at = {item.id: i for i, item in enumerate(items)}
     for band in sensor.band_table():
         native = band.native_gsd_m or full_gsd_m
         ratio = native / full_gsd_m
         if ratio < 1 - 1e-6 or abs(ratio - round(ratio)) > 1e-6:
-            raise InvalidInstrumentParameterError(
+            raise BlurStatementError(
                 f"band {band.id}: native_gsd_m ({native!r}) must be a whole multiple of the "
-                f"camera's ground sampling distance at this altitude ({full_gsd_m:.6g} m)"
+                f"camera's ground sampling distance at this altitude ({full_gsd_m:.6g} m)",
+                f"/bands/items/{at[band.id]}/native_gsd_m",
             )
         block = max(1, round(native / image_gsd_m))
         if band.native_gsd_m is not None and abs(block * image_gsd_m - native) > 1e-6 * native:
@@ -237,6 +300,12 @@ def blur_from_sensor(
         optics = False
         if isinstance(entry, BandMtf):
             optics = True
+            if aperture is not None:
+                # pixel times diffraction at the Nyquist of the band's own pixel
+                cutoff = diffraction_cutoff_cyc_px(band.center_nm, aperture, native, altitude_m)
+                most = float(np.sinc(0.5) * diffraction_mtf(0.5, cutoff))
+                if max(entry.across_track, entry.along_track) > most + 1e-9:
+                    beyond.append(band.id)
             model = BlurModel(
                 sigma_across_px=scale * gaussian_sigma_for_mtf_px(entry.across_track),
                 sigma_along_px=scale * gaussian_sigma_for_mtf_px(entry.along_track),
@@ -258,6 +327,17 @@ def blur_from_sensor(
             )
         if not optics:
             unknown.append(band.id)
+        # the narrowest kernel that could hold it, as blur_kernel starts
+        sigma = math.hypot(max(model.sigma_across_px, model.sigma_along_px), model.jitter_px)
+        if 2.0 * sigma + 0.5 * model.smear_px - 0.5 > MAX_KERNEL_HALF_WIDTH_PX:
+            own = stated is not None and band.id in stated.bands
+            raise BlurStatementError(
+                f"band {band.id}: the stated blur is too wide: in image pixels its Gaussian is "
+                f"{sigma:.3g} and its smear {model.smear_px:.3g} (a band with native_gsd_m "
+                f"states widths in its own pixels, {scale:.3g} image pixels each), and a kernel "
+                f"of {MAX_KERNEL_HALF_WIDTH_PX} pixels to each side holds a Gaussian of about 8",
+                f"/optics/blur/bands/{band.id}" if own else "/optics/blur",
+            )
         models.append(model)
         blocks.append(block)
         sizes.append(block * image_gsd_m)
@@ -269,6 +349,9 @@ def blur_from_sensor(
         blur_kernels(models),
         tuple(rounded),
         None if stated is None else stated.mtf_tolerance,
+        stated is not None,
+        isinstance(stated, MtfBlur) and abs(image_gsd_m - full_gsd_m) <= 1e-9 * full_gsd_m,
+        tuple(beyond),
     )
 
 
@@ -276,6 +359,8 @@ def _named(names: Sequence[str], every: Sequence[str]) -> str:
     """Band ids for a message, short."""
     if len(names) == len(every):
         return "every band"
+    if len(names) == 1:
+        return f"band {names[0]}"
     if len(names) > 8:
         return f"{len(names)} bands ({names[0]} to {names[-1]})"
     return f"bands {', '.join(names)}"

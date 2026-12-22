@@ -389,15 +389,17 @@ scene's contrast, rms / largest single pixel, over the pixels the blur changes, 
 | 0.4 | 2.4 / 3.9 | 1.4 / 8.3 | 2.4 / 5.2 | 0.3 / 2.4 |
 | 0.2 | 1.8 / 3.4 | 1.1 / 6.4 | 2.0 / 4.2 | 0.1 / 1.4 |
 
-So a single pixel can be wrong by up to 8 % of the contrast. A slanted-edge measurement cannot see
-this.
+So the error is typically 1 to 2 % of the contrast (rms), and single pixels can be off by more than
+10 % (over 12 scenes of a scientific review: 99th percentile 3 to 5 %, largest 11 %). A slanted-edge
+measurement cannot see this.
 
 **A second limit: no negative taps.** Kernels have taps of at least 0 and sum 1, so a step never
 leaves the range of its two sides, as in incoherent imaging. On whole pixels this cannot follow a
 blur narrower than about a pixel (`K(1/4) <= (1 + K(1/2)) / 2`): the image has less MTF at middle
-frequencies and more at Nyquist than stated. Sentinel-2's 10 m bands have 0.31 at Nyquist for
-0.25 stated (largest difference 0.055), Landsat 8 differs by 0.034, the generic spectrometer by
-0.048, the worst case found (motion of 1.5 to 2 pixels) by 0.07. The plan and the
+frequencies and more at Nyquist than stated. Sentinel-2's 10 m bands have about 0.05 more at
+Nyquist than stated (0.38 for 0.32 in Sentinel-2A's red band; largest difference 0.055), Landsat 8
+0.45 for 0.40, the generic spectrometer differs by 0.048, and the worst case found (smear of 1.75
+pixels) by 0.077. The plan and the
 provenance give the value reached beside the one stated; a warning comes above 0.06, or above the
 document's `mtf_tolerance`.
 

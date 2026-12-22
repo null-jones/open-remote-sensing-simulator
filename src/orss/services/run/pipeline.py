@@ -425,7 +425,7 @@ def _simulate(
             plan, plan.blur, frame, tables, environment, transfer, truth, scratch, outputs, tell
         )
         if samples is not None:
-            samples = _blur_noise(plan, plan.blur, frame, samples, noise_nm, scratch)
+            samples = _blur_noise(plan, plan.blur, frame, samples, noise_nm, scratch, tell)
     noise = None
     if samples is not None:
         noise = _noise(plan, tables, environment, samples, noise_nm, scratch)
@@ -849,7 +849,11 @@ def _assemble_blurred(
     cubes: dict[str, NDArray[Any]] = {
         "radiance": _memmap(scratch / "radiance.npy", np.float32, size)
     }
-    blur_bands(blur, sharp, cubes["radiance"], frame)
+
+    def blurring(done: int, total: int) -> None:
+        tell(0.9 + 0.02 * done / total, "applying the sensor's blur")
+
+    blur_bands(blur, sharp, cubes["radiance"], frame, blurring)
     step = max(1, STRIP_BYTES // (frame.columns * plan.grid.size * 8 * 4))
     if "toa_reflectance" in outputs:
         cubes["toa_reflectance"] = _memmap(scratch / "toa.npy", np.float32, size)
@@ -867,7 +871,7 @@ def _assemble_blurred(
             _require_finite("surface_reflectance", cubes["surface_reflectance"][where], start)
     if plan.detector is not None and photons is not None:
         light = _memmap(scratch / "photons.npy", np.float32, size)
-        blur_bands(blur, photons, light, frame)
+        blur_bands(blur, photons, light, frame, blurring)
         cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan.detector), size)
         cubes["saturated"] = _memmap(scratch / "saturated.npy", np.bool_, size)
         detect_blurred(
@@ -879,6 +883,7 @@ def _assemble_blurred(
             cubes["dn"],
             cubes["saturated"],
             step,
+            blurring,
         )
     return cubes
 
@@ -904,12 +909,17 @@ def _blur_noise(
     samples: _NoiseScratch,
     wavelength_nm: tuple[float, ...],
     scratch: Path,
+    tell: Progress,
 ) -> _NoiseScratch:
     """The renderer's independent estimates as the sensor's pixels see them."""
     shape = (frame.rows, frame.columns, *samples.transfer.shape[2:])
     out = _memmap(scratch / "noise_blurred.npy", np.float32, shape)
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
-    blur_noise(blur, samples.transfer, wavelength_nm, centres, frame, out)
+
+    def blurring(done: int, total: int) -> None:
+        tell(0.92 + 0.02 * done / total, "blurring the noise estimate")
+
+    blur_noise(blur, samples.transfer, wavelength_nm, centres, frame, out, blurring)
     return _NoiseScratch(out, samples.shadow_fraction)
 
 

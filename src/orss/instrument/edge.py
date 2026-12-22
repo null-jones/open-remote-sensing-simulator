@@ -18,6 +18,7 @@ FloatArray = NDArray[np.float64]
 _MIN_LINES = 8
 #: rounds of finding the edge in every line and fitting a straight line through the points
 _FITS = 4
+_MIN_SIDE_PX = 6
 
 
 @dataclass(frozen=True, eq=False)
@@ -29,6 +30,8 @@ class EdgeMtf:
         near_vertical: True if the edge runs down the image (measured across columns).
         distance_px: distances from the edge along its normal, pixels.
         edge_spread: the image's value at those distances, in its own unit.
+        fit_rms_px: rms distance of the lines' edges from the straight line, pixels. Above
+            about 0.1 the edge is curved, noisy or not alone, and the MTF is not to be trusted.
     """
 
     angle_deg: float
@@ -36,6 +39,7 @@ class EdgeMtf:
     distance_px: FloatArray
     edge_spread: FloatArray
     oversample: int
+    fit_rms_px: float
 
     def mtf(self, frequency_cyc_px: ArrayLike) -> FloatArray:
         """MTF along the edge's normal at frequencies in cycles per pixel (Nyquist: 0.5), 1 at 0.
@@ -104,7 +108,7 @@ def measure_edge_mtf(
         abs(np.diff(data, axis=1).sum(axis=1)).sum() >= abs(np.diff(data, axis=0).sum(axis=0)).sum()
     )
     lines = data if near_vertical else data.T
-    offset, slope = _fit_edge(lines)
+    offset, slope, residual = _fit_edge(lines)
     angle = math.atan(slope)
     rows, cols = lines.shape
     y = np.arange(rows) + 0.5
@@ -113,9 +117,10 @@ def measure_edge_mtf(
     distance = (x[None, :] - centre[:, None]) * math.cos(angle)
     fits = float(min(centre.min(), cols - centre.max()) * math.cos(angle))
     width = math.floor(min(width, fits) * bins_per_px) / bins_per_px
-    if width < 3:
+    if fits < _MIN_SIDE_PX or width < 3:
         raise InvalidSignalError(
-            "the edge needs at least 3 pixels of image on both sides of it in every line"
+            f"the edge needs at least {_MIN_SIDE_PX} pixels of image on both sides of it in "
+            "every line (and half_width_px of at least 3)"
         )
     count = round(2 * width * bins_per_px)
     keep = (distance >= -width) & (distance < width)
@@ -123,20 +128,29 @@ def measure_edge_mtf(
     number = np.bincount(at, minlength=count)[:count]
     if number.min() == 0:
         raise InvalidSignalError(
-            f"the edge is at {math.degrees(angle):.2f} degrees from an image axis, too close to "
-            "it (or to a pixel diagonal) to be sampled finely; tilt it 2 to 30 degrees, or use "
-            "a longer edge or a smaller oversample"
+            f"the edge is at {math.degrees(angle):.2f} degrees from an image axis and cannot "
+            "be sampled finely enough there (too close to the axis, or a tangent that is a "
+            "simple fraction, as at 18.4, 26.6 or 45 degrees); use another angle from 2 to 30 "
+            "degrees, a longer edge or a smaller oversample"
         )
     total = np.bincount(at, weights=lines[keep], minlength=count)[:count]
     # the mean distance in a bin differs from its middle: interpolate back onto the middles
     where = np.bincount(at, weights=distance[keep], minlength=count)[:count] / number
     middle = (np.arange(count) + 0.5) / bins_per_px - width
     spread = np.interp(middle, where, total / number)
-    return EdgeMtf(abs(math.degrees(angle)), near_vertical, middle, spread, bins_per_px)
+    return EdgeMtf(
+        abs(math.degrees(angle)),
+        near_vertical,
+        middle,
+        spread,
+        bins_per_px,
+        residual * math.cos(angle),
+    )
 
 
-def _fit_edge(lines: FloatArray) -> tuple[float, float]:
-    """``x = offset + slope * y`` through the edge of each row."""
+def _fit_edge(lines: FloatArray) -> tuple[float, float, float]:
+    """``x = offset + slope * y`` through the edge of each row, and the rms distance along the
+    rows of all the lines' edges from it."""
     rows, cols = lines.shape
     step = np.diff(lines, axis=1)
     total = step.sum()
@@ -168,4 +182,5 @@ def _fit_edge(lines: FloatArray) -> tuple[float, float]:
         keep = miss <= max(3.0 * float(np.median(miss)), 0.5)
         fit = np.linalg.lstsq(design[keep], found[keep], rcond=None)[0]
         offset, slope = float(fit[0]), float(fit[1])
-    return offset, slope
+    residual = float(np.sqrt(np.mean((design @ fit - found) ** 2)))
+    return offset, slope, residual

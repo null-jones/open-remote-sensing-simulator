@@ -317,7 +317,8 @@ def blur_kernel(model: BlurModel, *, tolerance: float = 0.01) -> FloatArray:
     What non-negative taps on whole pixels cannot do: for any such kernel with transform ``K``,
     ``K(1/4) <= (1 + K(1/2)) / 2``, so an MTF that is high at a quarter cycle and low at
     Nyquist (a blur narrower than about a pixel) is only approached. The difference reaches
-    0.07 in the worst case (motion of 1.5 to 2 pixels), 0.05 for a Gaussian of half a pixel;
+    0.077 in the worst case found
+    (smear of 1.75 pixels), 0.05 for a Gaussian of half a pixel;
     :func:`kernel_mtf_error` gives it.
 
     Args:

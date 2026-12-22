@@ -10,6 +10,7 @@ import pytest
 from orss.errors import InstrumentShapeError, InvalidInstrumentParameterError, SpecValidationError
 from orss.instrument import (
     BlurModel,
+    BlurStatementError,
     block_mean,
     block_repeat,
     blur_from_sensor,
@@ -154,47 +155,113 @@ def test_coarse_bands_are_whole_blocks_from_the_top_left_and_do_not_shift() -> N
         blur.apply(images[1:], rows, cols, [0, 1])
 
 
-@pytest.mark.parametrize(
-    "preset", ["sentinel2a_msi", "sentinel2b_msi", "sentinel2c_msi", "landsat8_oli"]
-)
-def test_the_real_sensor_presets_state_what_is_known(preset: str) -> None:
+#: MTF at Nyquist (across, along) the presets must hold, from the documents they cite: ESA DQR
+#: issue 128, Table 9 (2025) for Sentinel-2; the edge slope fit for Landsat 8.
+PUBLISHED = {
+    "sentinel2a_msi": {"b01": (0.28, 0.38), "b05": (0.41, 0.29), "b09": (0.28, 0.37),
+                       "b12": (0.23, 0.18), "b10": (0.38, 0.38)},
+    "sentinel2b_msi": {"b02": (0.39, 0.31), "b8a": (0.34, 0.28), "b11": (0.21, 0.19)},
+    "sentinel2c_msi": {"b04": (0.29, 0.22), "b08": (0.26, 0.17), "b07": (0.39, 0.27)},
+    "landsat8_oli": {"b04": (0.41, 0.40), "b08": (0.41, 0.51), "b09": (0.41, 0.40)},
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("preset", [*PUBLISHED, "generic_vnir_swir_10nm"])
+def test_the_presets_state_the_published_values_and_do_not_warn(preset: str) -> None:
     sensor = load_preset("sensor", preset)
     assert isinstance(sensor, SensorSpec)
-    gsd = sensor.camera.gsd_m  # type: ignore[union-attr]
+    gsd = getattr(sensor.camera, "gsd_m", None) or 1.0
     blur = blur_from_sensor(
         sensor, image_gsd_m=gsd, full_gsd_m=gsd, altitude_m=sensor.platform.altitude_m
     )
-    by_id = dict(zip([b.id for b in sensor.band_table()], blur.blocks, strict=True))
-    if preset == "landsat8_oli":
-        assert set(by_id.values()) == {1}
-        assert len(blur.optics_unknown) == 9
-        assert blur.models[[b.id for b in sensor.band_table()].index("b08")].smear_px == 0.425
-    else:
-        assert [by_id[b] for b in ("b02", "b05", "b01")] == [1, 2, 6]
-        assert sorted(blur.optics_unknown) == ["b01", "b09", "b10"]
+    ids = [b.id for b in sensor.band_table()]
+    assert blur.notes(ids) == ()
+    assert blur.kernels.min() >= 0.0
+    stated = dict(zip(ids, blur.mtf_at_native_nyquist_stated(), strict=True))
+    for band, pair in PUBLISHED.get(preset, {}).items():
+        assert stated[band] == pytest.approx(pair, rel=1e-9, abs=0), band
 
 
-def test_the_reached_mtf_is_stated_and_a_preset_does_not_warn() -> None:
-    """Sentinel-2's 0.25 on 10 m pixels: the image has about 0.31 at Nyquist, 0.055 off the
-    curve: below the default limit of 0.06, above a document's 0.02. No tap is negative."""
+def test_the_reached_mtf_is_stated_and_a_tolerance_of_the_document_warns() -> None:
+    """Sentinel-2A's 10 m bands: the image is about 0.055 off, sharper at Nyquist: below the
+    default limit of 0.06, above a document's 0.02."""
     sensor = load_preset("sensor", "sentinel2a_msi")
     assert isinstance(sensor, SensorSpec)
     ids = [b.id for b in sensor.band_table()]
     at = {"image_gsd_m": 10.0, "full_gsd_m": 10.0, "altitude_m": 786_000.0}
     blur = blur_from_sensor(sensor, **at)  # type: ignore[arg-type]
     assert blur.unreached(ids) is None
-    sharp, coarse = blur.reached(ids)
-    assert "stated 0.25, in the image 0.3" in sharp
-    assert "bands b02, b03, b04, b08" in sharp
-    assert "stated 0.25, in the image 0.25" in coarse
-    assert min(k.min() for k in blur.kernels) >= 0.0
+    assert all(t.startswith("MTF at Nyquist, stated blur ") for t in blur.reached(ids))
     data = sensor.model_dump(mode="json")
     data["optics"]["blur"]["mtf_tolerance"] = 0.02
     strict = blur_from_sensor(SensorSpec.model_validate(data), **at)  # type: ignore[arg-type]
     text = strict.unreached(ids)
     assert text is not None
-    assert "bands b02, b03, b04, b08" in text
-    assert "limit 0.02" in text
+    assert text.startswith("Bands b02, b03, b04, b05")
+    assert "sharper than stated: MTF 0.3" in text or "off the stated blur" in text
+    assert "mtf_tolerance 0.02" in text
+
+
+def test_the_warning_names_the_axis_that_is_furthest_off() -> None:
+    """Along track is stated far below what non-negative taps give; across is not."""
+    stated = {"type": "mtf_at_nyquist", "across_track": 0.6, "along_track": 0.25}
+    blur = resolve(document({**stated, "mtf_tolerance": 0.02}))
+    text = blur.unreached(["a", "b"])
+    assert text is not None
+    assert text.startswith("Every band is sharper than stated: MTF 0.")
+    assert "instead of 0.25" in text
+    of_parts = resolve(document({"type": "parts", "gaussian_px": 0.4, "mtf_tolerance": 0}))
+    preview = resolve(document(stated | {"mtf_tolerance": 0}), image_gsd_m=20.0)
+    for blur in (of_parts, preview):
+        assert "the stated blur" in str(blur.unreached(["a", "b"]))
+
+
+def test_widths_are_those_of_the_bands_own_pixel_and_diffraction_of_the_images() -> None:
+    """A 30 m band on a 10 m grid: widths three times as wide in image pixels; the diffraction
+    cut-off is D IFOV / lambda with the *image* pixel (0.1 m x 10/500000 / 800 nm = 2.5)."""
+    parts = {"type": "parts", "diffraction": True, "gaussian_px": 0.2, "jitter_px": 0.1,
+             "smear_px": 0.5}  # fmt: skip
+    model = resolve(document(parts, native_gsd_m=30.0)).models[1]
+    got = (model.sigma_across_px, model.jitter_px, model.smear_px, model.cutoff_cyc_px)
+    assert got == pytest.approx((0.6, 0.3, 1.5, 2.5), rel=1e-12)
+
+
+def test_a_coarse_bands_recorded_pixel_is_the_one_used_and_blocks_complete_the_margin() -> None:
+    blur = resolve(document({"type": "parts"}, native_gsd_m=60.0), image_gsd_m=25.0)
+    assert blur.native_gsd_m == (25.0, 50.0)  # not the 60 m asked for
+    coarse = resolve(document({"type": "parts"}, native_gsd_m=30.0))
+    # rows are a multiple of 3, columns are not: the last blocks of columns need 2 more
+    assert coarse.margin(9, 7) == 2
+    assert coarse.margin(7, 9) == 2
+    assert coarse.margin(9, 9) == 0
+
+
+def test_a_stated_mtf_beyond_pixel_and_aperture_is_said() -> None:
+    """D = 0.5 mm, 500 nm, 10 m at 500 km: cut-off 0.02 cycles per pixel, nothing left at
+    Nyquist."""
+    data = document({"type": "mtf_at_nyquist", "across_track": 0.6, "along_track": 0.6})
+    data["optics"]["aperture_diameter_mm"] = 0.5
+    blur = resolve(data)
+    assert blur.beyond_aperture == ("a", "b")
+    assert "diffraction" in blur.notes(["a", "b"])[-1]
+
+
+def test_too_wide_a_blur_names_the_band_and_its_field() -> None:
+    parts = {"type": "parts", "gaussian_px": 0.5, "bands": {"b": {"gaussian_px": 3.0}}}
+    with pytest.raises(BlurStatementError, match=r"band b: .*Gaussian is 9 ") as caught:
+        resolve(document(parts, native_gsd_m=30.0))
+    assert caught.value.pointer == "/optics/blur/bands/b"
+    sensor = SensorSpec.model_validate(document(native_gsd_m=20.0))
+    with pytest.raises(BlurStatementError, match="whole multiple") as native:
+        blur_from_sensor(sensor, image_gsd_m=8.0, full_gsd_m=8.0, altitude_m=1000.0)
+    assert native.value.pointer == "/bands/items/1/native_gsd_m"
+
+
+def test_diffraction_in_one_bands_entry_needs_an_aperture_too() -> None:
+    data = document({"type": "parts", "bands": {"b": {"diffraction": True}}})
+    del data["optics"]["aperture_diameter_mm"]
+    with pytest.raises((SpecValidationError, ValueError), match="aperture_diameter_mm"):
+        SensorSpec.model_validate(data)
 
 
 def test_many_values_are_told_as_ranges_and_no_blur_not_at_all() -> None:
@@ -206,3 +273,21 @@ def test_many_values_are_told_as_ranges_and_no_blur_not_at_all() -> None:
     assert " to " in line
     assert "every band" in line
     assert resolve(document()).reached(["a", "b"]) == ()
+    (note,) = resolve(document()).notes(["a", "b"])
+    assert "no optical blur or motion is stated" in note
+
+
+def test_the_error_of_a_coarse_band_is_judged_up_to_its_own_nyquist() -> None:
+    """A 20 m band on a 10 m grid: |K - H| times the block's sinc up to 0.25 cycles per image
+    pixel, computed here from the taps."""
+    stated = {"type": "mtf_at_nyquist", "across_track": 0.5, "along_track": 0.5}
+    blur = resolve(document(stated, native_gsd_m=20.0))
+    kernel, model = blur.kernels[1], blur.models[1]
+    taps = np.arange(kernel.shape[0]) - kernel.shape[0] // 2
+    f = np.linspace(0.0, 0.25, 101)
+    wave = np.cos(2 * np.pi * f[:, None] * taps)
+    had = wave @ kernel @ wave.T
+    wanted = model.blur_mtf(f[None, :], f[:, None])
+    window = np.abs(np.sinc(2 * f))
+    worst = (np.abs(had - wanted) * window[:, None] * window[None, :]).max()
+    assert blur.mtf_errors()[1] == pytest.approx(worst, rel=0.02, abs=1e-4)

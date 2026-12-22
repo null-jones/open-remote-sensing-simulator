@@ -7,7 +7,7 @@ made from the whole traced image and come out frame-sized. See ``docs/design/sen
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -97,14 +97,29 @@ def _groups(bands: int, pixels: int) -> Iterator[slice]:
         yield slice(start, min(bands, start + size))
 
 
-def blur_bands(blur: SensorBlur, traced: NDArray[Any], out: NDArray[Any], frame: Frame) -> None:
+#: Called with the parts done and the parts to do; raises to stop the run.
+Progress = Callable[[int, int], None]
+
+
+def blur_bands(
+    blur: SensorBlur,
+    traced: NDArray[Any],
+    out: NDArray[Any],
+    frame: Frame,
+    progress: Progress | None = None,
+) -> None:
     """``traced`` ``(rows + 2 m, cols + 2 m, bands)`` as the sensor's pixels record it, into
     ``out`` ``(rows, cols, bands)``."""
     for part in _groups(out.shape[2], traced.shape[0] * traced.shape[1]):
         images = np.asarray(traced[:, :, part], np.float64)
-        out[:, :, part] = blur.apply(
-            images, frame.rows, frame.columns, range(part.start, part.stop)
-        )
+        done = np.empty((frame.rows, frame.columns, images.shape[2]))
+        for i, band in enumerate(range(part.start, part.stop)):
+            if progress is not None:
+                progress(band, out.shape[2])
+            done[:, :, i : i + 1] = blur.apply(
+                images[:, :, i : i + 1], frame.rows, frame.columns, [band]
+            )
+        out[:, :, part] = done
 
 
 def detect_blurred(
@@ -116,6 +131,7 @@ def detect_blurred(
     dn: NDArray[Any],
     saturated: NDArray[Any],
     step_rows: int,
+    progress: Progress | None = None,
 ) -> None:
     """Digital numbers of the blurred photon radiance ``(rows, cols, bands)``.
 
@@ -131,6 +147,8 @@ def detect_blurred(
         noise_seed = np.random.SeedSequence(key)
         coarse_rows = -(-rows // block)
         for start in range(0, coarse_rows, step_rows):
+            if progress is not None:
+                progress(start, coarse_rows)
             stop = min(coarse_rows, start + step_rows)
             values = np.asarray(photons[start * block : stop * block : block, ::block], np.float64)
             electrons = values[:, :, bands] * (responsivity[bands] * block**2)
@@ -149,6 +167,7 @@ def blur_noise(
     centre_nm: NDArray[np.float64],
     frame: Frame,
     out: NDArray[Any],
+    progress: Progress | None = None,
 ) -> None:
     """The renderer's independent estimates ``(rows + 2 m, cols + 2 m, groups, channels, K)``
     blurred into ``out`` ``(rows, cols, groups, channels, K)``, each wavelength as the band
@@ -157,6 +176,8 @@ def blur_noise(
     for k, wavelength in enumerate(wavelength_nm):
         band = int(np.argmin(np.abs(centre_nm - wavelength)))
         for group in range(groups):
+            if progress is not None:
+                progress(k * groups + group, len(wavelength_nm) * groups)
             images = np.asarray(traced[:, :, group, :, k], np.float64)
             out[:, :, group, :, k] = blur.apply(
                 images, frame.rows, frame.columns, [band] * channels

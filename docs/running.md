@@ -94,7 +94,8 @@ more disk than is free is refused before anything is loaded or rendered.
 margin beyond the frame, blurs radiance (and so `dn`, `toa_reflectance` and the sampling noise),
 averages coarser bands over their own pixels and leaves the labels and `surface_reflectance` as
 they are; `provenance.extra.blur` records what was applied. The blur is applied to whole pixels, so single
-pixels on sharp edges can be off by up to about 7 % of the local contrast for a Sentinel-2-like blur. A sensor that states no blur gives an
+pixels on sharp edges are typically off by 1 to 2 % of the local contrast and can be off by more than
+10 %. A sensor that states no blur gives an
 image sharper than any camera's, and the run says so.
 
 A material whose reflectance is a number or a table typed into a document is marked

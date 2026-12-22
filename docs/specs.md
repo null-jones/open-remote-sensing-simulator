@@ -503,14 +503,14 @@ where it is coarser than the camera's (Sentinel-2's 20 and 60 m bands on a 10 m 
 blurred, averaged over its own pixels on a grid starting at the frame's top left corner, detected
 once per such pixel, and repeated on the image grid. For a `gsd` camera it must be a whole multiple
 of `gsd_m` (a `framing` camera: of the pixel at the platform's altitude, checked at planning).
-Products record it per band. Labels and surface reflectance stay on the image grid.
+Products record it per band. Labels and surface reflectance stay on the image grid. A pixel `n` image pixels wide collects `n^2` times the light into the same full well, so its digital numbers are larger and it saturates sooner.
 
 **Blur** (`optics.blur`). The pixel's own footprint is always there; this adds the rest, to the
 radiance before noise and quantisation ([design](design/sensor-blur.md), errors in
 [instrument.md](physics/instrument.md) section 7). The weights are never negative, so a blur
 narrower than about a pixel is only approached. The run's plan, summary and provenance give the MTF
 reached beside the stated one; the run and `orss check` warn where they differ by more than
-`mtf_tolerance` (a field of either blur type, default 0.06). Widths are in the band's own pixels. A
+`mtf_tolerance` (a field of either blur type, default 0.06). A warning also says when a stated MTF is above what the pixel and the aperture can give. Widths are in the band's own pixels. A
 `bands` entry replaces the statement for that band id; `null` there means no optical blur.
 
 | `blur.type` | Fields |
@@ -563,12 +563,13 @@ approximations, not the measured spectral response functions; ESA's published ba
 and B12 differ between its own tables. Preset cameras cover a 256-pixel chip, not the full
 swath. The real-sensor presets have no aperture, so a run cannot ask them for `dn`.
 
-**Blur and pixel sizes in the presets.** Sentinel-2: MTF 0.25 at Nyquist for the 10 and 20 m
-bands, a representative value within ESA's requirement of 0.15 to 0.3, not a measurement (the
-10 m images have 0.31); no
-optical blur for the 60 m bands (b01, b09, b10). Landsat 8: motion smear only (0.85 of a pixel,
-0.425 for the panchromatic band); its optical blur is not known to us, so its images are sharper
-than real. The generic spectrometer's diffraction and 0.3 pixel Gaussian are illustrative.
+**Blur and pixel sizes in the presets.** Sentinel-2A, B and C: system MTF at Nyquist per band and
+direction as measured in flight in 2025 (ESA, L1C Data Quality Report, October 2026, issue 128.0,
+Table 9; accuracy of a measurement 6 % of the value); B10 is not measured, its 0.38 is a
+representative stand-in. Landsat 8: derived, not published: 0.41 across and 0.40 along track (pan
+0.41 and 0.51), from an edge slope of 0.030 per metre and the integration smear; the preset file
+says what that rests on. The images are a little sharper at Nyquist than these values (up to about
+0.05). The generic spectrometer's diffraction and 0.3 pixel Gaussian are illustrative.
 
 ---
 

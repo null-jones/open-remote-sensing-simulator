@@ -334,3 +334,13 @@ def test_the_error_against_a_finely_sampled_blur_is_what_the_design_states(sigma
     assert np.sqrt((error**2).mean()) < 0.025
     assert error.max() < 0.05
     assert np.sqrt((error**2).mean()) < 0.6 * np.sqrt((none**2).mean())
+
+
+def test_the_smear_keeps_the_sign_of_its_sinc_and_a_spectrometers_kernels_are_as_close() -> None:
+    """A smear of 1.5 pixels turns the contrast of 0.5 cycles per pixel over: sinc(0.75) < 0
+    at f = 0.5 is positive, at 1.0 (sinc 1.5) negative."""
+    model = BlurModel(smear_px=1.5)
+    assert float(model.blur_mtf(0.0, 1.0)) == pytest.approx(np.sinc(1.5), rel=1e-12)
+    assert float(model.blur_mtf(0.0, 1.0)) < 0
+    one = BlurModel(sigma_across_px=0.6, sigma_along_px=0.6)
+    np.testing.assert_array_equal(blur_kernels([one])[0], blur_kernel(one, tolerance=0.01))

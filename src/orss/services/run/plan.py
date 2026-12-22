@@ -185,29 +185,8 @@ def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list
     def issue(code: IssueCode, message: str) -> Issue:
         return Issue("sensor", "/optics/blur", code, message, severity=Severity.WARNING)
 
-    found = []
-    if sensor.optics.blur is None:
-        found.append(
-            issue(
-                IssueCode.APPROXIMATED,
-                "no optical blur or motion is stated (optics.blur), so the image is sharper "
-                "than any real camera's",
-            )
-        )
-    elif blur.optics_unknown:
-        ids = blur.optics_unknown
-        every = len(ids) == len(blur.models)
-        named = "every band" if every else f"bands {', '.join(ids)}"
-        found.append(
-            issue(
-                IssueCode.APPROXIMATED,
-                f"the optical blur of {named} is not stated (optics.blur), so they are sharper "
-                "than the real sensor's",
-            )
-        )
-    every_id = [band.id for band in sensor.band_table()]
-    if sensor.optics.blur is not None and (text := blur.unreached(every_id)):
-        found.append(issue(IssueCode.APPROXIMATED, text))
+    ids = [band.id for band in sensor.band_table()]
+    found = [issue(IssueCode.APPROXIMATED, text) for text in blur.notes(ids)]
     if blur.rounded:
         found.append(
             issue(

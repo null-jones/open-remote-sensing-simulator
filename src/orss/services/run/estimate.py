@@ -46,6 +46,8 @@ _BUILD_S = 2.5
 # Atmosphere with a gas table: about 6 s up to 600 nm of spectrum, 22 s for 400 to 2500 nm.
 _GAS_ATMOSPHERE_S = 6.0
 _GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
+# pixel x band x kernel tap of the sensor's blur (measured: 39 s for 1024^2, 211 bands, 11 x 11)
+_BLUR_TAPS_PER_S = 6e8
 _SAMPLES_PER_S = 5.0e5
 _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: Layered surfaces: surface hits per camera sample, and how much faster than one core the
@@ -152,7 +154,14 @@ def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
         )
     except InvalidInstrumentParameterError as exc:
         raise SpecValidationError(
-            [Issue("sensor", "/optics/blur", IssueCode.INVALID_VALUE, str(exc))]
+            [
+                Issue(
+                    "sensor",
+                    getattr(exc, "pointer", "/optics/blur"),
+                    IssueCode.INVALID_VALUE,
+                    str(exc),
+                )
+            ]
         ) from exc
 
 
@@ -244,14 +253,18 @@ def estimate_run(
         scratch += noisy * 4 * (4 * (1 + bases) + 1) + 4
         output += noisy * 4
     if not blur.is_identity:
-        # the sharp band images, and the blurred light and noise estimates
-        scratch += 8 * bands + noisy * 4 * 4 * (1 + bases)
+        # the sharp band images (and light, sharp and blurred) and the blurred noise estimates
+        scratch += (12 if "dn" in outputs else 4) * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
     surfaces = _surface_seconds(bundle, pixels * hits)
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
+    if not blur.is_identity:
+        # one image per band (twice with DN) and per noise estimate, one term per kernel tap
+        images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
+        seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     if surfaces:  # the shapes kept, and those being built

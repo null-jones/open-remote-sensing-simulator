@@ -15,7 +15,7 @@ from orss.instrument import (
 )
 from orss.instrument.spec import SensorSpec
 from orss.services.run.renderer import Window
-from orss.services.run.spatial import Frame, blur_bands, detect_blurred
+from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 
 
 def sensor(native: float | None, blur: dict | None = None) -> SensorSpec:  # type: ignore[type-arg]
@@ -94,3 +94,35 @@ def test_digital_numbers_of_bands(native: float | None) -> None:
     assert signal[:, :, 1].mean() == pytest.approx(
         4 * (plain.dn[:, :, 1].astype(float) - detector.bias_dn).mean(), rel=0.015
     )
+
+
+def test_each_noise_estimate_is_blurred_as_the_band_nearest_its_wavelength() -> None:
+    """Band a (500 nm) has no blur, band b (600 nm) a smear: an impulse at 590 nm is spread as
+    band b, one at 510 nm stays."""
+    parts = {"type": "parts", "bands": {"b": {"smear_px": 1.0}}}
+    blur = blur_from_sensor(sensor(None, parts), image_gsd_m=1.0, full_gsd_m=1.0, altitude_m=1000.0)
+    frame = Frame(8, 8, blur.margin(8, 8))
+    size = 8 + 2 * frame.margin
+    traced = np.zeros((size, size, 1, 1, 2))
+    traced[frame.margin + 4, frame.margin + 4] = 1.0
+    out = np.empty((8, 8, 1, 1, 2))
+    blur_noise(blur, traced, (510.0, 590.0), np.array([500.0, 600.0]), frame, out)
+    assert out[4, 4, 0, 0, 0] == 1.0
+    assert out[4, 4, 0, 0, 1] < 0.9
+    assert out[:, :, 0, 0, 1].sum() == pytest.approx(1.0, rel=1e-12)
+
+
+def test_a_coarse_bands_noise_is_not_the_fine_bands_again() -> None:
+    """Bands alike but for the pixel size: the noise of one reading per 2 x 2 block is
+    independent of the fine band's (correlation of 1024 pairs: standard error 0.03)."""
+    grid = SpectralGrid(np.arange(440.0, 661.0, 5.0))
+    spec = sensor(2.0)
+    band_set = band_set_from_spec(spec, grid)
+    detector = detector_parameters_from_spec(spec)
+    photons = band_photon_radiance(np.full((64, 64, grid.size), 0.0002), grid, band_set)
+    blur = blur_from_sensor(spec, image_gsd_m=1.0, full_gsd_m=1.0, altitude_m=1000.0)
+    dn = np.empty((64, 64, 2), np.uint16)
+    detect_blurred(blur, photons, band_set, detector, 5, dn, np.empty((64, 64, 2), bool), 64)
+    coarse = dn[::2, ::2, 1].astype(float).ravel()
+    fine = dn[:32, :32, 0].astype(float).ravel()
+    assert abs(np.corrcoef(coarse, fine)[0, 1]) < 0.16

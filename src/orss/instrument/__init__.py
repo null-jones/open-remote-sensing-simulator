@@ -94,6 +94,7 @@ if TYPE_CHECKING:
         signal_electrons,
     )
     from orss.instrument.sensor_blur import (
+        BlurStatementError,
         SensorBlur,
         block_mean,
         block_repeat,
@@ -149,6 +150,7 @@ _MODULE_OF = {
     "signal_electrons": "orss.instrument.radiance",
     "SnrResult": "orss.instrument.snr",
     "SensorBlur": "orss.instrument.sensor_blur",
+    "BlurStatementError": "orss.instrument.sensor_blur",
     "block_mean": "orss.instrument.sensor_blur",
     "block_repeat": "orss.instrument.sensor_blur",
     "blur_from_sensor": "orss.instrument.sensor_blur",
@@ -180,6 +182,7 @@ __all__ = [
     "PIXEL_MTF_AT_NYQUIST",
     "BandRadiance",
     "BlurModel",
+    "BlurStatementError",
     "Calibration",
     "DetectorParameters",
     "DnResult",

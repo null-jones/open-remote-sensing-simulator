@@ -79,7 +79,7 @@ def test_noise_of_one_percent_of_the_contrast() -> None:
         (np.ones((32, 32)), "no edge"),
         (edge(0.0, SIGMA), "too close"),
         (np.full((32, 32), np.nan), "finite"),
-        (np.pad(np.ones((32, 2)), ((0, 0), (30, 0))), "3 pixels"),
+        (np.pad(np.ones((32, 2)), ((0, 0), (30, 0))), "6 pixels"),
     ],
 )
 def test_what_cannot_be_measured_is_refused(image: np.ndarray, message: str) -> None:
@@ -92,3 +92,20 @@ def test_a_wrong_shape_or_oversampling_is_refused() -> None:
         measure_edge_mtf(np.ones(16))
     with pytest.raises(InvalidSignalError, match="oversample"):
         measure_edge_mtf(edge(5.0, 0.0), oversample=40)
+
+
+def test_the_line_fit_is_refined_and_its_residual_says_when_not_to_trust_it() -> None:
+    """A wide edge at 25 degrees: one fit leaves the line's edges 0.06 px off a straight line,
+    the refits under 0.01. An edge bent by 2 pixels has a residual of about 1 px."""
+    assert measure_edge_mtf(edge(25.0, 2.0, rows=64, cols=96)).fit_rms_px < 0.01
+    bent = np.stack(
+        [np.roll(row, round(3 * ((i - 48) / 48) ** 2)) for i, row in enumerate(edge(5.0, SIGMA))]
+    )
+    assert measure_edge_mtf(bent).fit_rms_px > 0.1
+
+
+def test_an_edge_close_to_the_side_of_the_image_is_refused() -> None:
+    """Five pixels on one side gave an MTF 0.03 too high without a word."""
+    image = edge(5.0, SIGMA, rows=32, cols=64)[:, 27:]
+    with pytest.raises(InvalidSignalError, match="at least 6 pixels"):
+        measure_edge_mtf(image)

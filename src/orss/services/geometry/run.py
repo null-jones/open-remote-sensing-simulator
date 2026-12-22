@@ -127,10 +127,8 @@ def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunChec
 
 
 def _sharpness(bundle: RunBundle) -> list[Issue]:
-    """A stated blur that whole pixels cannot carry (:meth:`SensorBlur.unreached`)."""
+    """What the run would warn about the sensor's blur (:meth:`SensorBlur.notes`)."""
     sensor = bundle.sensor
-    if sensor.optics.blur is None:
-        return []
     camera = Camera.of(sensor, bundle.acquisition)
     try:
         blur = blur_from_sensor(
@@ -141,11 +139,9 @@ def _sharpness(bundle: RunBundle) -> list[Issue]:
         )
     except InvalidInstrumentParameterError:
         return []  # planning the run refuses it, with the field
-    text = blur.unreached([band.id for band in sensor.band_table()])
-    if text is None:
-        return []
     return [
         Issue("sensor", "/optics/blur", IssueCode.APPROXIMATED, text, severity=Severity.WARNING)
+        for text in blur.notes([band.id for band in sensor.band_table()])
     ]
 
 
