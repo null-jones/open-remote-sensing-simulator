@@ -252,32 +252,33 @@ def test_the_record_of_5000_objects_costs_what_is_said() -> None:
     assert 500_000 < size < 800_000
 
 
-def test_detail_is_given_up_in_order_and_then_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("problem", "steps"),
+    [
+        # too costly: the wear first; too large: the element ids first
+        ("estimated 40 s per million points", ["wear is left out", "by up to 0.1", "by up to 0.3"]),
+        ("the document has too many bytes", ["element ids", "by up to 0.1", "by up to 0.3"]),
+    ],
+)
+def test_detail_is_given_up_as_the_problem_asks_and_then_refused(
+    monkeypatch: pytest.MonkeyPatch, problem: str, steps: list[str]
+) -> None:
     from orss.services.osm_scene import builder
 
-    refusals: list[int] = []
+    failures = [len(steps)]
     real = builder.check_data
+    refused = CheckResult(None, (Issue("scene", "/x", IssueCode.TOO_MANY, problem),))
 
     def strict(document: Any, kind: Any) -> Any:
-        ground = document["materials"]["ground_surface"]
-        ids = any("elements" in v for v in document["provenance"]["objects"].values())
-        refusals.append(1)
-        worn = any(layer["type"] == "cracks" for layer in ground["layers"])
-        limit = Issue("scene", "/x", IssueCode.TOO_MANY, "too much")
-        if ids or worn:
-            return CheckResult(None, (limit,))
-        return real(document, kind)
+        failures[0] -= 1
+        return refused if failures[0] >= 0 else real(document, kind)
 
     monkeypatch.setattr(builder, "check_data", strict)
-    built = town().build()
-    assert len(refusals) == 5
-    assert any("element ids are left out" in line for line in built.report)
-    assert any("wear is left out" in line for line in built.report)
+    given_up = [line for line in town().build().report if "to fit the limits" in line]
+    assert len(given_up) == len(steps)
+    assert all(word in line for word, line in zip(steps, given_up, strict=True))
 
-    def always(document: Any, kind: Any) -> Any:
-        return CheckResult(None, (Issue("scene", "/x", IssueCode.TOO_MANY, "too much"),))
-
-    monkeypatch.setattr(builder, "check_data", always)
+    monkeypatch.setattr(builder, "check_data", lambda document, kind: refused)
     with pytest.raises(SceneTooLargeError, match="smaller bbox"):
         town().build()
 

@@ -4,9 +4,10 @@ A pure function of its arguments: no file, network or clock is read, and the sam
 rectangle, seed and options give the same document.
 
 A scene must pass the same checks as any other. When it does not for its size or cost, the
-builder gives up detail in a fixed order and reports each step: the element ids of the
-provenance, then corners of outlines and lines (within 0.1 m, then 0.3 m; corners that two
-shapes share stay), then the roads' wear. If it still does not pass, the request is refused.
+builder gives up detail and reports each step. Too costly to evaluate: the roads' wear first.
+Too large: the element ids of the provenance first. Then, either way, corners of outlines and
+lines (within 0.1 m, then 0.3 m; corners that two shapes share stay). If it still does not
+pass, the request is refused.
 """
 
 import dataclasses
@@ -25,14 +26,33 @@ from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
 
-_STEPS: tuple[tuple[float, bool, bool, str], ...] = (
-    (0.0, True, True, ""),
-    (0.0, False, True, "element ids are left out of the provenance to fit the limits"),
-    (0.1, False, True, "outlines and lines are simplified by up to 0.1 m to fit the limits"),
-    (0.3, False, True, "outlines and lines are simplified by up to 0.3 m to fit the limits"),
-    (0.3, False, False, "the roads' wear is left out to fit the limits"),
-)
-"""(tolerance_m, element ids, wear, what the step gives up)."""
+_TOLERANCES_M = (0.1, 0.3)
+_COST_WORDS = ("seconds per million", "s per million", "tested against", "shapes")
+"""What the checks' messages say when a scene is too costly to evaluate, not too large."""
+
+
+@dataclass(frozen=True)
+class _Detail:
+    """How much detail a scene is built with."""
+
+    tolerance_m: float = 0.0
+    ids: bool = True
+    wear: bool = True
+
+    def less(self, problem: str) -> "tuple[_Detail, str] | None":
+        """The next step down for this problem, with what it gives up; ``None`` at the end."""
+        costly = any(word in problem for word in _COST_WORDS)
+        if costly and self.wear:
+            return dataclasses.replace(self, wear=False), "the roads' wear is left out"
+        if not costly and self.ids:
+            return dataclasses.replace(
+                self, ids=False
+            ), "element ids are left out of the provenance"
+        finer = [t for t in _TOLERANCES_M if t > self.tolerance_m]
+        if finer:
+            text = f"outlines and lines are simplified by up to {finer[0]:g} m"
+            return dataclasses.replace(self, tolerance_m=finer[0]), text
+        return None
 
 
 @dataclass(frozen=True)
@@ -132,21 +152,23 @@ def build_scene(
         SceneTooLargeError: the scene exceeds a limit even with the least detail.
     """
     options = options or BuilderOptions()
+    detail = _Detail()
     given_up: list[str] = []
-    problems: list[str] = []
-    for tolerance_m, ids, wear, what in _STEPS:
-        if what:
-            given_up.append(what)
-        chosen = options if wear else options.model_copy(update={"wear": 0.0})
-        built = _build(features, rect_m, seed, chosen, tolerance_m, ids)
+    while True:
+        chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
+        built = _build(features, rect_m, seed, chosen, detail.tolerance_m, detail.ids)
         issues = check_data(built.document, "scene").issues
         problems = [f"{i.path}: {i.message}" for i in issues if i.severity == "error"]
         if not problems:
             return dataclasses.replace(built, report=(*built.report, *given_up))
-    raise SceneTooLargeError(
-        "the scene of this rectangle is beyond the limits even without detail: use a smaller "
-        f"bbox ({problems[0][:300]})"
-    )
+        step = detail.less(problems[0])
+        if step is None:
+            raise SceneTooLargeError(
+                "the scene of this rectangle is beyond the limits even without detail: use a "
+                f"smaller bbox ({problems[0][:300]})"
+            )
+        detail = step[0]
+        given_up.append(f"{step[1]} to fit the limits")
 
 
 def scene_from_extract(

@@ -369,7 +369,7 @@ def _roads(features: Features, out: Layers, report: BuildReport,
         name = f"{'bridge' if bridge else label}_{role}"
         mottle = {"brightness": {"cv": 0.08, "scales_m": [8.0, 2.0, 0.4]}}
         names = out.lines(name, role, [(w.source, w.line, w.width) for w in ways], label, mottle)
-        if role == "asphalt" and label == "road":
+        if role == "asphalt" and label == "road" and not bridge:
             start = 0
             for layer in names:
                 count = len(out.sources[layer])
@@ -397,18 +397,15 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
             region,
         )  # fmt: skip
         wanted = curve(c, 0.25, 1.0)
-        for kind, material, share, width in (
-            ("cracks_sealed", "sealant", 0.5, 0.03),
-            ("cracks", "crack", 0.5, curve(c, 0.006, 0.019, new=0.006)),
-        ):
-            spacing = min(2 * 0.75 * 0.71 / (wanted * share), 1000.0)
-            out.add(
-                kind,
-                {"type": "cracks", "material": out.use(material), "spacing_m": geometry.mm(spacing),
-                 "width_m": geometry.mm(width), "broken": 0.25, "jagged_m": 0.02,
-                 "rotation_jitter_deg": 90.0},
-                region,
-            )  # fmt: skip
+        # One set of cracks, sealed and open together: a second layer costs as much again.
+        spacing = min(2 * 0.75 * 0.71 / wanted, 1000.0)
+        out.add(
+            "cracks",
+            {"type": "cracks", "material": out.use("sealant"), "spacing_m": geometry.mm(spacing),
+             "width_m": geometry.mm(curve(c, 0.012, 0.025, new=0.008)), "broken": 0.25,
+             "jagged_m": 0.02, "rotation_jitter_deg": 90.0},
+            region,
+        )  # fmt: skip
 
 
 def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
