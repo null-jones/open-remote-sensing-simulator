@@ -1,6 +1,10 @@
 """The new_scene tool."""
 
+from pathlib import Path
 from typing import Any
+
+import pytest
+from tests.scene.recipes.fake_library import make_library
 
 from orss.services.recipes import recipe_document
 
@@ -23,3 +27,30 @@ def test_new_scene_saves_into_a_project(call: Any) -> None:
     assert saved.data["revision"] == 1
     refused = call("new_scene", recipe="lawn", parameters={"colour": 1})
     assert "colour" in str(refused.data) + str(refused.blocks)
+
+
+def test_new_scene_uses_the_servers_library_only_to_save(
+    call: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_library(tmp_path / "lib")
+    monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(library))
+    returned = call("new_scene", recipe="car_park", parameters={"bays": 8}, max_chars=100_000)
+    text = returned.blocks[0]
+    assert "type: mesh" not in text
+    assert "No asset library was used" in text
+    call("create_project", project="demo", name="Demo")
+    assert call("new_scene", recipe="car_park", project="demo").data["saved"]
+    project = next(p for p in tmp_path.rglob("assets") if "documents" in p.parts)
+    assert list(project.rglob("*.glb"))
+
+
+def test_a_broken_library_shows_no_path_and_breaks_only_saving(
+    call: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(tmp_path / "secret_place" / "lib"))
+    assert call("new_scene", recipe="lawn").data["total_chars"] > 0
+    call("create_project", project="demo", name="Demo")
+    refused = call("new_scene", recipe="lawn", project="demo")
+    said = str(refused.data) + str(refused.blocks)
+    assert "asset library" in said
+    assert "secret_place" not in said

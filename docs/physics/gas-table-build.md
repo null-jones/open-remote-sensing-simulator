@@ -70,7 +70,7 @@ In order of effect:
 | Missing | Effect | Source and terms needed |
 |---|---|---|
 | 1. H2O continuum | Windows and water-band wings too clear, more in moist air | AER MT_CKD (github.com/AER-RC/MT_CKD_H2O): "scientific and research purposes only"; user-fetched only |
-| 2. NO2 | Small, 400-500 nm, polluted air | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
+| 2. NO2 | 380-500 nm: about 1 % two-way at 400 nm for a clean column, 10 % polluted ([atmosphere.md](atmosphere.md), "Near ultraviolet") | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
 | N2 CIA, O2-N2 CIA below 723 nm, line mixing | Small | HITRAN CIA files; HAPI2 line-mixing data |
 
 ## Limits of the method
@@ -90,9 +90,9 @@ The table runs from 399.5 to 2529.5 nm. The long end is what the lines allow: th
 0.18 against 0.108 line by line, and 0.24 against 0.084 at 2505 nm. The new table is within
 0.3 % of line by line from 2440 to 2505 nm, and equals the old one in the cells both have.
 
-A band that reaches below 399.5 nm still draws the "beyond the table" warning: the same preset's
-400 nm band has 45 % of its response there. The requested lines end at 25060 cm-1 (399 nm), so
-a lower start needs more of them.
+The lines requested end at 25060 cm-1 (399 nm). Runs take 384.5 to 399.5 nm as clear apart
+from ozone, so the preset's 400 nm band draws no warning ([atmosphere.md](atmosphere.md),
+"Near ultraviolet").
 
 ## Open
 
