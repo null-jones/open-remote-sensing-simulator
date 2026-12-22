@@ -451,11 +451,11 @@ def trace_block(
         link_blocks(key, numbered, pixel_net, others, NOISE_GROUPS)
 
     replicates = settings.shadow_splits
-    # smaller batches where paths are split, so that a batch holds no more of them at once
-    # (to 4 ways; beyond that the memory grows, see tile_bytes)
-    batch = max(1, settings.samples_per_batch // min(replicates, 4))
-    for start in range(0, spp, batch):
-        n_s = min(batch, spp - start)
+    # A batch keeps its size in camera samples when paths are split (tile_bytes allows for the
+    # extra paths): smaller ones merge fewer records before the histories, which cost half
+    # again as much time.
+    for start in range(0, spp, settings.samples_per_batch):
+        n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
         stream = sample_streams(key, of_image[pixel], sample)

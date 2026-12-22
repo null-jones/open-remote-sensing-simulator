@@ -238,8 +238,8 @@ def tile_bytes(
     sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
-    # up to 4 ways a split batch holds no more paths than a whole one (tracer)
-    trace = _TRACE_BYTES_PER_PIXEL * max(1, settings.shadow_splits // 4)
+    # as if every camera hit of a batch were in shadow and so followed ``shadow_splits`` ways
+    trace = _TRACE_BYTES_PER_PIXEL * settings.shadow_splits
     return pixels * (trace + sampler + split + values)
 
 

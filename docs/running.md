@@ -148,21 +148,18 @@ opaque by intent.
 
 The image is computed from random light paths, so every pixel carries noise, which falls as one
 over the square root of `samples_per_pixel`. In the car park example at 64 samples the median noise
-of a pixel is 0.47 % in sunlight and, in full shadow (lit only by sky and surroundings), 5.2 % at
-560 nm and 8.6 % at 840 nm, with a 95th percentile of 12.7 %. It is shared between bands (the noise
-at those two wavelengths correlates at 0.88), so in a spectrum it looks like real variation and
-**averaging bands does not remove it**.
+of a pixel is 0.4 to 0.5 % in sunlight and, in full shadow (lit only by sky and surroundings), 2.3 %
+at 560 nm and 4.4 % at 840 nm. It is shared between bands, so in a spectrum it looks like real
+variation and **averaging bands does not remove it**.
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is **usually too high, but can be too low**; it comes from the scatter of four groups of each
-pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
-the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
-sunlight and 1.6 and 1.5 in partial shadow
-([rendering.md](physics/rendering.md)). Elsewhere it has been below the true error: 0.57 of it
-on a checkerboard aligned with the pixels, and 0.90 in the worn car park's shadow at 8 samples. On worn ground (layered surfaces) it is higher at 560 nm:
-1.9 to 3.5 times the true error in sunlight, more with more samples, so **fewer samples may do
-than the figure suggests**. When the number of samples is not a power of two the
+fraction of that radiance. It is **usually a little high, but can be too low**; it comes from the
+scatter of four groups of each pixel's samples. In its calibration on three scenes at 64 samples
+the median estimate over the median true error was 1.0 to 1.5 in most kinds of pixel and up to 2.0
+in shaded vegetation. It read low (0.34) in the sunlit parts of a building at 840 nm, where the
+noise comes from rare paths, and reads low on a checkerboard aligned with the pixels
+([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
 **One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many

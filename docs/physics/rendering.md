@@ -163,44 +163,28 @@ pixel-position net (the two leading bits of each sample's index in it), so itsel
 pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
-None. It is **meant as an upper estimate** (exceptions below): parts of a stratified set do not show all that stratification
-across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
+None. With a power of two of samples a group is also a quarter of the direction, sky and pick
+nets ([linked groups](#random-numbers-and-nets-specification)). The estimate is **usually a little
+high, and can be low**. One pixel's figure is uncertain by about 40 %; summarise over many.
 
-How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
-clear sky, 128 x 128 pixels of 0.12 m, 64 samples; median estimate over median true error,
-good to about 10 %):
+Calibration: 24 independent renders, 128 x 128 pixels, 64 samples, `shadow_splits: 4`; median
+estimate over median true error, at 560 and 840 nm:
 
-| pixels | 560 nm | 840 nm |
-|---|---|---|
-| sunlit (true error 0.3 to 0.4 %) | 2.2 | 1.5 |
-| part in shadow | 1.6 | 1.5 |
-| full shadow (true error 0.9 and 3.3 %) | 1.5 | 1.4 |
+| pixels | lawn | car park | building |
+|---|---|---|---|
+| sunlit | | 1.15 and 1.13 | 1.24 and **0.34** |
+| part in shadow | | 1.33 and 1.39 | |
+| full shadow | | 1.49 and 1.31 | |
+| vegetation, sunlit | 1.23 and 1.00 | | 1.22 and 1.09 |
+| vegetation, part in shadow | 1.22 and 1.09 | | 1.70 and 1.62 |
+| vegetation, full shadow | 1.97 and 1.49 | | 1.80 and 1.23 |
 
-So it is good to about 1.5 times, except in sunlit pixels at short wavelengths, where the noise
-is smallest and comes from the sky and bounce directions, whose nets the groups do not follow.
-Other sample counts were not calibrated; those that are not powers of two keep the older
-grouping, which read about 4 times too high in pixels cut by a shadow edge.
-
-On layered (worn) ground the estimate is higher still at short wavelengths. The camera hit
-records every diffuse material there (`orss.render.split`), so little of the choosing is left,
-and what is left comes from the pick and the directions of later bounces and from the sky, which
-the groups do not follow. Median estimate over median true error, sunlit, 128 x 128 pixels, at
-560 and 840 nm (5 to 8 independent renders):
-
-| samples | lawn | worn car park |
-|---|---|---|
-| 8 | 2.3 and 1.2 | 1.9 and 1.1 |
-| 16 | 2.6 and 1.2 | 2.1 and 1.3 |
-| 32 | 3.0 and 1.2 | 2.4 and 1.5 |
-| 64 | 3.5 and 1.3 | 2.5 and 1.6 |
-
-In shadow it is 1.0 to 1.8 at 64 samples; at 8 samples the car park's shadow reads 0.90, below
-the truth, and a checkerboard aligned with the pixels reads 0.57 (with or without the averaging).
-
-The estimate is high because the groups follow the pixel-position net only. A better one has been
-tried and is not yet used: making each group an aligned block of *every* net (blocks paired at
-random in each pixel) gave a ratio of 1.59 and 1.23 on the lawn at 64 samples instead of 3.41
-and 1.65, for the same image error and almost no cost. It changes the bytes of every scene.
+The 0.34 is the median of one render's figures: where noise comes from rare paths (a sunlit wall or
+roof at 840 nm, lit now and then off leaves) most pixels' four groups do not see one, and a few see
+a large one. The root mean square of the estimate over the renders is 1.21 times the truth there.
+Other sample counts were not calibrated; those that are not powers of two keep the older grouping,
+which read about 4 times too high in pixels cut by a shadow edge. A checkerboard aligned with the
+pixels reads low.
 
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
