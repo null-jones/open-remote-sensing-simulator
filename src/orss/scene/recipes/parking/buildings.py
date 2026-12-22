@@ -1,6 +1,8 @@
 """Flat-roofed buildings and library houses."""
 
+import functools
 import math
+from collections.abc import Callable
 
 import numpy as np
 
@@ -54,9 +56,11 @@ HOUSES = (
 
 
 def house_slots(
-    entry: Document, asset: Asset, use: Materials, roof: str, paint: tuple[float, float]
-) -> None:
-    """The materials of a house: its roof drawn per house, its walls by their class. A mobile
+    entry: Document, asset: Asset, use: Materials, roof: Callable[[], str],
+    paint: tuple[float, float],
+) -> None:  # fmt: skip
+    """The materials of a house: its roof drawn per house (``roof`` names its material unless
+    the model's is metal), its walls by their class. A mobile
     home draws its roof and wall paint (``paint``, two numbers in [0, 1))."""
     if asset.id == "mobile_home_gable":
         parts = {"roof": ("roof", paint[0]), "siding": ("wall", paint[1]),
@@ -72,7 +76,8 @@ def house_slots(
             continue
         kind = slot.material_class
         if kind.startswith("roof."):
-            role = "roof_metal" if "metal" in kind else roof
+            entry["slots"][slot.name] = use("roof_metal") if "metal" in kind else roof()
+            continue
         elif kind.startswith("wall."):
             role = {"wall.brick": "wall_brick", "wall.timber_cladding": "wall_timber"}.get(
                 kind, "wall_render"
@@ -81,7 +86,7 @@ def house_slots(
             role = "concrete"
         else:
             continue
-        entry["slots"][slot.name] = use.tile_roof(role) if role in _TILED else use(role)
+        entry["slots"][slot.name] = use(role)
 
 
 _LIBRARY_SHARE = 0.45
@@ -95,13 +100,16 @@ _COURSE_M = 0.34
 
 def _gable_house(
     centre_at: Point, heading_deg: float, along_m: float, across_m: float,
-    use: Materials, rng: np.random.Generator, condition: float, name: str,
+    use: Materials, rng: np.random.Generator, name: str,
+    covering: Callable[[str], str], wear: float,
 ) -> tuple[list[Document], dict[str, Document]]:  # fmt: skip
     """A house of simple shapes: walls, two roof planes and a chimney. ``along_m`` is along the
-    front, which faces ``heading_deg``. A tiled roof has a surface of its own, ``name``."""
+    front, which faces ``heading_deg``. ``covering`` names the material of a roof of the role
+    drawn; a tiled roof has a surface of its own, ``name``, weathered by ``wear``."""
     wall = use(_HOUSE_WALLS[int(rng.integers(len(_HOUSE_WALLS)))])
     role = _HOUSE_ROOFS[int(rng.choice(len(_HOUSE_ROOFS), p=(0.3, 0.3, 0.2, 0.08, 0.12)))]
-    tiles = name if role in _TILED else use(role)
+    covered = covering(role)
+    tiles = name if role in _TILED else covered
     eaves = round(float(rng.uniform(2.6, 5.4)), 2)
     pitch = float(rng.uniform(22.0, 45.0))
     ridge_along_front = rng.random() < 0.7
@@ -143,11 +151,11 @@ def _gable_house(
         at = add(centre_at, u, float(rng.uniform(-0.35, 0.35)) * long)
         chimney = Box(at[0], at[1], 0.5, 0.7, turn)
         parts.append(chimney.solid(span / 2 * tan + 0.5, use("wall_brick"), "building", eaves))
-    surfaces = {name: _tiled(use, role, courses, condition)} if role in _TILED else {}
+    surfaces = {name: _tiled(use, covered, courses, wear)} if role in _TILED else {}
     return parts, surfaces
 
 
-def _tiled(use: Materials, role: str, courses: list[Document], condition: float) -> Document:
+def _tiled(use: Materials, tile: str, courses: list[Document], wear: float) -> Document:
     """A weathered tiled roof: soot, lichen and the shadow lines between the courses."""
 
     def growth(name: str, material: str, coverage: float, scales: list[float]) -> Document:
@@ -155,10 +163,10 @@ def _tiled(use: Materials, role: str, courses: list[Document], condition: float)
         layer["strength"] = 0.45
         return layer
 
-    base = {"material": use.tile_roof(role), "brightness": {"cv": 0.08, "scales_m": [1.5, 0.3]}}
+    base = {"material": tile, "brightness": {"cv": 0.08, "scales_m": [1.5, 0.3]}}
     layers = [
-        growth("soot", use("grime"), curve(condition, 0.3, 0.5), [2.0, 0.6, 0.2]),
-        growth("lichen", use("concrete"), curve(condition, 0.08, 0.2), [0.6, 0.25, 0.1]),
+        growth("soot", use("grime"), curve(wear, 0.3, 0.5), [2.0, 0.6, 0.2]),
+        growth("lichen", use("concrete"), curve(wear, 0.08, 0.2), [0.6, 0.25, 0.1]),
         *markings_layers("courses", use("grime"), courses, 0.6),
     ]
     return {"type": "layered", "base": base, "layers": layers}
@@ -177,6 +185,17 @@ def library_houses(
     share = np.array([1.0 if "mobile" in m.id else 3.0 for m in models])
     out = []
     surfaces: dict[str, Document] = {}
+    ages = stream(params.seed, "roofs")
+    last: str | None = None
+
+    def covering(role: str) -> str:
+        """The material of the next roof of this role: a tile unlike the neighbour's."""
+        nonlocal last
+        if role not in _TILED:
+            return use(role)
+        last = use.tile_roof(role, float(ages.random()), avoid=last)
+        return last
+
     for number, plot in enumerate(site.buildings, start=1):
         a, b, _, d = road_side_first(site, plot)
         deep, wide = math.dist(a, b), math.dist(a, d)
@@ -199,15 +218,18 @@ def library_houses(
                 model, params.pixel_m, use, (x, y, 0.0), turn, "building", scale=grown
             )
             house_slots(
-                entry, model, use, roof_role, (float(paints.random()), float(paints.random()))
-            )
+                entry, model, use, functools.cache(functools.partial(covering, roof_role)),
+                (float(paints.random()), float(paints.random())),
+            )  # fmt: skip
             out.append(("house", entry))
             continue
         across = float(rng.uniform(8.0, min(wide, 12.0)))
         along = float(rng.uniform(7.0, min(deep - 0.5, 10.0)))
         middle = add(add(start, side, across / 2), front, -along / 2)
+        # roofs differ in age around the site's own condition
+        wear = float(np.clip(params.condition + ages.uniform(-0.35, 0.35), 0.0, 1.0))
         parts, made = _gable_house(
-            middle, heading, across, along, use, rng, params.condition, f"house_roof_{number}"
+            middle, heading, across, along, use, rng, f"house_roof_{number}", covering, wear
         )
         surfaces.update(made)
         for part in parts:

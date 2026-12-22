@@ -249,14 +249,19 @@ of an asset library choose from: one per object, seeded. Needle spectra are per 
 published; they are applied to the models' needle-shaped triangles without conversion."""
 
 
-WEATHERED_TILES = (
-    "slum:R010_sw",
-    "slum:R012_sw",
-    "slum:R013_sw",
-    "ecostress:manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic",
-)
-"""Weathered red clay tiles of the starter pack (0.10 to 0.17 at 650 nm). The pack's concrete
-tiles are all new, one of them 0.30 there, which shows salmon-pink in the quicklook."""
+TILE_SPECTRA: dict[str, tuple[str, ...]] = {
+    # clay, weathered: 0.10 to 0.17 reflectance at 650 nm
+    "roof_tile": (
+        "slum:R010_sw",
+        "slum:R012_sw",
+        "slum:R013_sw",
+        "ecostress:manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic",
+    ),
+    # concrete: slate grey and autumn red. The pack has them new only; its bright new rustic
+    # red (R008, 0.30 at 650 nm) shows salmon-pink in the quicklook and is left out.
+    "roof_slab": ("slum:R006_sw", "slum:R009_sw"),
+}
+"""The spectra a tiled pitched roof may have, by role."""
 
 
 _USGS = "usgs_splib07:splib07a_"
@@ -340,16 +345,20 @@ class Materials:
         self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": list(FOLIAGE[role])}}
         return name
 
-    def tile_roof(self, role: str) -> str:
-        """The material of a tiled pitched roof: :data:`WEATHERED_TILES`, unless the parameters
-        ask for hand-drawn spectra or name a class for the role."""
+    def tile_roof(self, role: str, draw: float, avoid: str | None = None) -> str:
+        """The material of one tiled pitched roof: one of :data:`TILE_SPECTRA` for the role,
+        chosen by ``draw`` in [0, 1), but not the material ``avoid`` (the neighbour's). With
+        hand-drawn spectra, or a class named for the role, the role's own material."""
         if role in self._classes or self._drawn:
             return self(role)
-        name = "house_tile"
-        self.table[name] = {
-            "reflectance": {"type": "library", "spectrum_ids": list(WEATHERED_TILES)}
+        spectra = TILE_SPECTRA[role]
+        names = [f"house_{role}_{i}" for i in range(len(spectra))]
+        choices = [i for i, name in enumerate(names) if name != avoid]
+        number = choices[min(int(draw * len(choices)), len(choices) - 1)]
+        self.table[names[number]] = {
+            "reflectance": {"type": "library", "spectrum_ids": [spectra[number]]}
         }
-        return name
+        return names[number]
 
     def home_paint(self, part: str, draw: float) -> str | None:
         """The material of one mobile home's ``part`` (``roof`` or ``wall``), ``draw`` in

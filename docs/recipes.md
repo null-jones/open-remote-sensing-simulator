@@ -189,6 +189,21 @@ from well off nadir that shows. Bitumen and metal
 roofs, shingles, tiles and brick are bound to measured classes; gravel, membrane, render and
 timber are drawn by hand (the pack has none).
 
+What a house roof may draw its spectrum from:
+
+| Roof | Spectra |
+|---|---|
+| Clay tile | `slum:R010_sw`, `R012_sw`, `R013_sw` (weathered red) and ECOSTRESS `0484uuupot` (weathered); 0.10 to 0.17 at 650 nm |
+| Concrete tile | `slum:R006_sw` (slate grey) and `R009_sw` (autumn red); the pack has these new only |
+| Asphalt shingle | the class `roof.asphalt_shingle`, drawn once per scene |
+| Metal | the class `metal.painted`, drawn once per scene |
+| Bitumen | the class `roof.bitumen_membrane`, drawn once per scene |
+
+The bright new rustic red concrete tile (`R008_sw`, 0.30 at 650 nm) is not used on houses: in the
+quicklook a sunlit slope of it shows salmon-pink. No tiled roof takes the same spectrum as the
+tiled roof before it, and each box-built one has its own soot, lichen and course lines, more of
+them the older it is drawn.
+
 Not drawn: family, motorcycle and loading bays, trolley shelters, zebra crossings.
 
 **How far layouts differ.** With the bay size drawn per seed, none of the 9 held-out lots of

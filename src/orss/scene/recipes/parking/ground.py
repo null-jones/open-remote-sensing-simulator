@@ -348,20 +348,10 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     ]
     if paved:
         outside.append(near_footprints(paved, invert=True))
-    # dry grass in broad soft areas, not in the blend's small patches; little dead litter here
-    # (planting.py's trees shed theirs below them)
-    dry = curve(c, 0.2, 0.45)
-    turf = _grass.turf(use, curve(c, 0.5, 0.7, new=0.3), dry=dry / 2, thatch=curve(c, 0.01, 0.03))
-    # WP-1.13j's softer turf, here only until its change to _grass reaches main
-    turf["scales_m"], turf["sharpness"] = [8.0, 2.7, 0.9, 0.2], 0.2
-    turf["blend"] = [
-        {**part, "brightness": {"cv": 0.2, "scales_m": [0.6, 0.25, 0.1]}} for part in turf["blend"]
-    ]
+    turf = _grass.turf(
+        use, curve(c, 0.5, 0.7, new=0.3), dry=curve(c, 0.2, 0.45), thatch=curve(c, 0.03, 0.08)
+    )
     layers = [{"type": "blend", "name": "verge", "masks": outside, **turf}]
-    layers.append(
-        {**_grass.noise("verge_dry_areas", use("grass_dry"), dry / 2, [8.0, 2.5, 0.8],
-                        masks=outside), "spread": 1.2}
-    )  # fmt: skip
     soil = curve(c, 0.05, 0.2)
     if soil > 0:
         layers.append(
