@@ -1198,6 +1198,12 @@
             ],
             "title": "Wavelength Nm"
           },
+          "widened": {
+            "default": false,
+            "description": "The percentile limits were closer together than the sampling noise or a few per cent of the value, so they were set further apart.",
+            "title": "Widened",
+            "type": "boolean"
+          },
           "width": {
             "description": "Image width, pixels.",
             "title": "Width",
@@ -1267,6 +1273,18 @@
           "api_version": {
             "title": "Api Version",
             "type": "string"
+          },
+          "materials_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no material spectra can be used, or null.",
+            "title": "Materials Problem"
           },
           "orss_version": {
             "title": "Orss Version",
@@ -2230,6 +2248,21 @@
             "title": "Shape",
             "type": "array"
           },
+          "true_colour_bands": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bands to show as red, green and blue for true colour.",
+            "title": "True Colour Bands"
+          },
           "unit": {
             "title": "Unit",
             "type": "string"
@@ -2612,6 +2645,11 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "needs_run": {
+            "default": false,
+            "title": "Needs Run",
+            "type": "boolean"
           },
           "parameters_schema": {
             "additionalProperties": {
@@ -3643,6 +3681,17 @@
             "title": "Key",
             "type": "string"
           },
+          "materials_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Materials Problem"
+          },
           "notes": {
             "default": [],
             "items": {
@@ -3912,6 +3961,19 @@
               }
             ]
           },
+          "checks": {
+            "description": "Geometry check findings.",
+            "items": {
+              "$ref": "#/components/schemas/ViewCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "coarse": {
+            "description": "Layered surfaces are baked coarsely; ask for full detail.",
+            "title": "Coarse",
+            "type": "boolean"
+          },
           "glb_bytes": {
             "title": "Glb Bytes",
             "type": "integer"
@@ -3961,14 +4023,6 @@
               }
             ],
             "title": "Origin M",
-            "type": "array"
-          },
-          "problems": {
-            "description": "Geometry checks' messages.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Problems",
             "type": "array"
           },
           "revision": {
@@ -4031,10 +4085,11 @@
           "camera",
           "sun",
           "textures",
+          "coarse",
           "triangles",
           "stored_triangles",
           "glb_bytes",
-          "problems",
+          "checks",
           "notes",
           "material_notice"
         ],
@@ -4377,6 +4432,43 @@
           "footprint_m"
         ],
         "title": "ViewCamera",
+        "type": "object"
+      },
+      "ViewCheck": {
+        "additionalProperties": false,
+        "description": "One geometry check finding, short enough for a list.",
+        "properties": {
+          "advice": {
+            "description": "The check's whole message: where, and what would fix it.",
+            "title": "Advice",
+            "type": "string"
+          },
+          "more": {
+            "description": "Findings of the same check that have no line of their own.",
+            "title": "More",
+            "type": "integer"
+          },
+          "objects": {
+            "description": "The objects (or groups) it is about.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "text": {
+            "description": "One short line, such as `a overlaps b`.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "objects",
+          "advice",
+          "more"
+        ],
+        "title": "ViewCheck",
         "type": "object"
       },
       "ViewGround": {
@@ -7259,9 +7351,15 @@
             "name": "p_low",
             "required": false,
             "schema": {
-              "default": 2.0,
-              "title": "P Low",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P Low"
             }
           },
           {
@@ -7269,9 +7367,15 @@
             "name": "p_high",
             "required": false,
             "schema": {
-              "default": 98.0,
-              "title": "P High",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P High"
             }
           },
           {
@@ -7513,9 +7617,15 @@
             "name": "p_low",
             "required": false,
             "schema": {
-              "default": 2.0,
-              "title": "P Low",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P Low"
             }
           },
           {
@@ -7523,9 +7633,15 @@
             "name": "p_high",
             "required": false,
             "schema": {
-              "default": 98.0,
-              "title": "P High",
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "P High"
             }
           },
           {
@@ -7686,6 +7802,11 @@
                 }
               },
               "X-Orss-Wavelengths-Nm": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Orss-Widened": {
                 "schema": {
                   "type": "string"
                 }
@@ -8289,6 +8410,22 @@
               "title": "Texture",
               "type": "integer"
             }
+          },
+          {
+            "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+              "enum": [
+                "first",
+                "full"
+              ],
+              "title": "Detail",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8390,6 +8527,22 @@
               "minimum": 64,
               "title": "Texture",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "`first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which).",
+              "enum": [
+                "first",
+                "full"
+              ],
+              "title": "Detail",
+              "type": "string"
             }
           }
         ],

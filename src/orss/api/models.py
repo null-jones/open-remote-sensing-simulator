@@ -119,6 +119,9 @@ class JobSubmit(EstimateRequest):
 class Info(BaseModel):
     orss_version: str
     api_version: str
+    materials_problem: str | None = Field(
+        default=None, description="Why no material spectra can be used, or null."
+    )
 
 
 class SchemaList(BaseModel):

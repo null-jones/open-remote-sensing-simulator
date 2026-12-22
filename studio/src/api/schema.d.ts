@@ -1347,6 +1347,12 @@ export interface components {
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
             /**
+             * Widened
+             * @description The percentile limits were closer together than the sampling noise or a few per cent of the value, so they were set further apart.
+             * @default false
+             */
+            widened: boolean;
+            /**
              * Width
              * @description Image width, pixels.
              */
@@ -1367,6 +1373,11 @@ export interface components {
         Info: {
             /** Api Version */
             api_version: string;
+            /**
+             * Materials Problem
+             * @description Why no material spectra can be used, or null.
+             */
+            materials_problem?: string | null;
             /** Orss Version */
             orss_version: string;
         };
@@ -1770,6 +1781,11 @@ export interface components {
              * @description (rows, cols) or (rows, cols, bands).
              */
             shape: number[];
+            /**
+             * True Colour Bands
+             * @description Bands to show as red, green and blue for true colour.
+             */
+            true_colour_bands?: number[] | null;
             /** Unit */
             unit: string;
             /**
@@ -1950,6 +1966,11 @@ export interface components {
             has_cost_estimate: boolean;
             /** Name */
             name: string;
+            /**
+             * Needs Run
+             * @default false
+             */
+            needs_run: boolean;
             /** Parameters Schema */
             parameters_schema: {
                 [key: string]: components["schemas"]["JsonValue"];
@@ -2440,6 +2461,8 @@ export interface components {
              * @description Changes when the plan picture may have changed.
              */
             key: string;
+            /** Materials Problem */
+            materials_problem?: string | null;
             /**
              * Notes
              * @default []
@@ -2554,6 +2577,16 @@ export interface components {
                 number
             ];
             camera: components["schemas"]["ViewCamera"] | null;
+            /**
+             * Checks
+             * @description Geometry check findings.
+             */
+            checks: components["schemas"]["ViewCheck"][];
+            /**
+             * Coarse
+             * @description Layered surfaces are baked coarsely; ask for full detail.
+             */
+            coarse: boolean;
             /** Glb Bytes */
             glb_bytes: number;
             ground: components["schemas"]["ViewGround"];
@@ -2575,11 +2608,6 @@ export interface components {
                 number,
                 number
             ];
-            /**
-             * Problems
-             * @description Geometry checks' messages.
-             */
-            problems: string[];
             /**
              * Revision
              * @description Changes when anything that is drawn changes.
@@ -2732,6 +2760,32 @@ export interface components {
             view_azimuth_deg: number;
             /** View Zenith Deg */
             view_zenith_deg: number;
+        };
+        /**
+         * ViewCheck
+         * @description One geometry check finding, short enough for a list.
+         */
+        ViewCheck: {
+            /**
+             * Advice
+             * @description The check's whole message: where, and what would fix it.
+             */
+            advice: string;
+            /**
+             * More
+             * @description Findings of the same check that have no line of their own.
+             */
+            more: number;
+            /**
+             * Objects
+             * @description The objects (or groups) it is about.
+             */
+            objects: string[];
+            /**
+             * Text
+             * @description One short line, such as `a overlaps b`.
+             */
+            text: string;
         };
         /** ViewGround */
         ViewGround: {
@@ -4431,8 +4485,8 @@ export interface operations {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
-                p_low?: number;
-                p_high?: number;
+                p_low?: number | null;
+                p_high?: number | null;
                 lo?: number[] | null;
                 hi?: number[] | null;
                 gamma?: number;
@@ -4486,8 +4540,8 @@ export interface operations {
             query?: {
                 band?: number[] | null;
                 wavelength_nm?: number[] | null;
-                p_low?: number;
-                p_high?: number;
+                p_low?: number | null;
+                p_high?: number | null;
                 lo?: number[] | null;
                 hi?: number[] | null;
                 gamma?: number;
@@ -4515,6 +4569,7 @@ export interface operations {
                     "X-Orss-Downsample"?: string;
                     "X-Orss-Stretch"?: string;
                     "X-Orss-Wavelengths-Nm"?: string;
+                    "X-Orss-Widened"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -4832,6 +4887,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {
@@ -4884,6 +4941,8 @@ export interface operations {
                 run?: string | null;
                 /** @description Longest side of the ground texture. */
                 texture?: number;
+                /** @description `first` answers as soon as it can, with layered surfaces baked coarsely unless the full view is already at hand (`coarse` says which). */
+                detail?: "first" | "full";
             };
             header?: never;
             path: {

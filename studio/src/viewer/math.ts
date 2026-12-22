@@ -109,11 +109,15 @@ export const PRESETS = [
 ] as const;
 
 /** Presets whose every wavelength this band set reaches, as distinct band indices. */
-export function presetsFor(wavelengths: number[]) {
-  return PRESETS.flatMap((preset) => {
+export function presetsFor(wavelengths: number[], trueColour?: readonly number[] | null) {
+  return PRESETS.flatMap((preset): { id: string; label: string; bands: number[] }[] => {
+    // Which bands make true colour is the service's to say, as for quicklook.png.
+    if (preset.id === 'true')
+      return trueColour ? [{ id: preset.id, label: preset.label, bands: [...trueColour] }] : [];
     const bands = preset.nm.map((nm) => nearestBand(wavelengths, nm));
     const close = bands.every((b, i) => Math.abs(wavelengths[b]! - preset.nm[i]!) <= 80);
-    return close && new Set(bands).size === 3 ? [{ ...preset, bands }] : [];
+    const { id, label } = preset;
+    return close && new Set(bands).size === 3 ? [{ id, label, bands }] : [];
   });
 }
 

@@ -140,11 +140,14 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
+fraction of that radiance. It is **usually too high, but can be too low**; it comes from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
 the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
-sunlight and 1.6 and 1.5 in partial shadow, and never below the true error on average
-([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
+sunlight and 1.6 and 1.5 in partial shadow
+([rendering.md](physics/rendering.md)). Elsewhere it has been below the true error: 0.57 of it
+on a checkerboard aligned with the pixels, and 0.90 in the worn car park's shadow at 8 samples. On worn ground (layered surfaces) it is higher at 560 nm:
+1.9 to 3.5 times the true error in sunlight, more with more samples, so **fewer samples may do
+than the figure suggests**. When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
 **One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
