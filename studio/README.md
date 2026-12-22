@@ -59,4 +59,6 @@ changes its own draft. A draft left by a closed tab is offered on its document.
 ## Layout
 
 `src/api` typed client, `src/editor` YAML editor, completion, merge and history, `src/viewer`
-canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the four pages, `e2e` Playwright journeys.
+canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the four pages, `src/ui` the design
+system (rules in `docs/design/README.md`; `pnpm dev` shows every part at `/ui`), `e2e` Playwright
+journeys.
