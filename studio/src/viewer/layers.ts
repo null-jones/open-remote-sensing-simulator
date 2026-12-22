@@ -5,6 +5,8 @@ export interface LayerImage {
   downsample: number;
   wavelengths: number[];
   stretch: [number | null, number | null][];
+  /** The percentile limits were set further apart, so noise is not shown as contrast. */
+  widened: boolean;
   ms: number;
 }
 
@@ -23,6 +25,7 @@ export async function fetchImage(url: string, signal?: AbortSignal): Promise<Lay
     downsample: header(response, 'X-Orss-Downsample', 1),
     wavelengths: header(response, 'X-Orss-Wavelengths-Nm', []),
     stretch: header(response, 'X-Orss-Stretch', []),
+    widened: header(response, 'X-Orss-Widened', false),
     ms: performance.now() - started,
   };
 }

@@ -251,6 +251,8 @@ class OperationInfo(_Model):
     parameters_schema: dict[str, JsonValue]
     result_schema: dict[str, JsonValue]
     has_cost_estimate: bool
+    needs_run: bool = False
+    """A job of it is submitted for one run of a project."""
 
 
 class JobProgress(_Model):
