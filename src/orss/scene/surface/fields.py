@@ -8,6 +8,7 @@ Default sizes and amounts here are the author's choice, for looking plausible fr
 cited values belong to the recipes (ADR-0002, rule 2).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal
@@ -30,7 +31,7 @@ from orss.scene.surface._common import (
     smoothstep,
 )
 from orss.scene.surface._index import GridIndex, segment_boxes, segment_distance, split_segments
-from orss.scene.surface._scatter import Scattered, log_uniform, scatter_near
+from orss.scene.surface._scatter import Scattered, TileCache, Unkept, log_uniform, touching
 from orss.scene.surface.noise import (
     Warp,
     cellular_noise,
@@ -42,6 +43,9 @@ from orss.scene.surface.noise import (
 )
 
 Points = tuple[tuple[float, float], ...]
+_Value = Callable[[FloatArray, IntArray], FloatArray]
+_Shapes = tuple[GridIndex, _Value]
+_Discs = tuple[GridIndex, tuple[_Shapes, ...]]
 
 
 @dataclass(frozen=True)
@@ -116,7 +120,7 @@ class NoiseCover:
 
 
 @dataclass(frozen=True)
-class Patches:
+class Patches(Unkept):
     """Randomly placed patches: repairs, resurfaced areas, replaced slabs.
 
     Patches are a Poisson process and may overlap (a Boolean model), so the mean coverage is
@@ -186,24 +190,58 @@ class Patches:
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         """1 inside a patch, else 0."""
         points = as_points(points_m)
+        out = np.zeros(len(points))
         if self.density == 0.0:
-            return np.zeros(len(points))
-        warps = (Warp(self.ragged_m, 0.5), Warp(self.ragged_m * 0.4, 0.09)) if self.ragged_m else ()
-        margin = sum(warp.reach_m for warp in warps)
-        low, high = self.size_m
+            return out
+        warps = self._warps
+        for at, (index, value) in self._tiles.groups(points):
+            chunk = points[at]
+            near = index.occupied(chunk)
+            found = np.zeros(len(chunk))
+            found[near] = index.reduce(warp_points(chunk[near], self.seed, warps), value)
+            out[at] = found
+        return out
+
+    @property
+    def _warps(self) -> tuple[Warp, ...]:
+        if not self.ragged_m:
+            return ()
+        return (Warp(self.ragged_m, 0.5), Warp(self.ragged_m * 0.4, 0.09))
+
+    @property
+    def _margin_m(self) -> float:
+        return float(sum(warp.reach_m for warp in self._warps))
+
+    @cached_property
+    def _tiles(self) -> "TileCache[_Shapes]":
+        high = self.size_m[1]
         bulge = 1.0 + sum(amp for _, amp in self._HARMONICS)
         reach = high * (0.5 * bulge if self.shape == "irregular" else 0.75)
-        items = scatter_near(points, self.seed, self.density, reach + margin)
-        size = log_uniform(items.uniform(1), low, high)
+        return TileCache(self._shapes, self.seed, self.density, reach + self._margin_m)
+
+    def _shapes(
+        self, items: Scattered, low_m: FloatArray | None, high_m: FloatArray | None
+    ) -> "_Shapes":
+        bulge = 1.0 + sum(amp for _, amp in self._HARMONICS)
+        size = log_uniform(items.uniform(1), *self.size_m)
         centres = items.centres_m
         if self.shape == "rectangle":
             aspect = self.aspect_min + (1.0 - self.aspect_min) * items.uniform(2)
             half = np.stack([size, size * aspect], axis=1) / 2.0
+            radius = np.hypot(half[:, 0], half[:, 1])
+        else:
+            radius = size / 2.0 * bulge
+        grown = radius[:, None] + self._margin_m
+        boxes = np.concatenate([centres - grown, centres + grown], axis=1)
+        keep = touching(boxes, low_m, high_m)
+        items = Scattered(centres[keep], items.hashes[keep])
+        centres, size, boxes = items.centres_m, size[keep], boxes[keep]
+        if self.shape == "rectangle":
+            half = half[keep]
             turn = np.radians(
                 self.angle_deg + self.angle_jitter_deg * (2.0 * items.uniform(3) - 1.0)
             )
             cos, sin = np.cos(turn), np.sin(turn)
-            radius = np.hypot(half[:, 0], half[:, 1])
 
             def value(p: FloatArray, i: IntArray) -> FloatArray:
                 rel = p - centres[i]
@@ -216,7 +254,6 @@ class Patches:
                 return np.asarray(inside.astype(np.float64), dtype=np.float64)
 
         else:
-            radius = size / 2.0 * bulge
             shape = _Harmonics.draw(items, self._HARMONICS, 10)
             base = size / 2.0
 
@@ -229,12 +266,7 @@ class Patches:
                     inside &= depth <= self.seam_m
                 return inside.astype(np.float64)
 
-        grown = radius[:, None] + margin
-        index = GridIndex(np.concatenate([centres - grown, centres + grown], axis=1))
-        out = np.zeros(len(points))
-        near = index.occupied(points)
-        out[near] = index.reduce(warp_points(points[near], self.seed, warps), value)
-        return out
+        return GridIndex(boxes), value
 
 
 @dataclass(frozen=True)
@@ -266,7 +298,7 @@ class _Harmonics:
 
 
 @dataclass(frozen=True)
-class Spots:
+class Spots(Unkept):
     """Stains, drips and tufts: soft, irregular spots, placed by hand or at random.
 
     Each spot has radius ``R (1 + sum_k a_k cos(k t + p_k))`` and a ramp of relative width
@@ -332,31 +364,63 @@ class Spots:
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         """Coverage at the points."""
         points = as_points(points_m)
-        if self.density_per_m2 == 0.0 or (self.centres is not None and len(self.centres) == 0):
-            return np.zeros(len(points))
-        radius = self.diameter_m[1] / 2.0
-        ragged = self.irregularity * radius * 0.25
-        warps = (Warp(ragged, max(radius, 0.05)), Warp(ragged * 0.35, max(radius / 5.0, 0.02)))
-
-        margin = sum(warp.reach_m for warp in warps) if ragged else 0.0
-        reach = radius * self._reach_factor * (4.0 if self.droplets else 1.0)
-
-        if self.centres is not None:
-            items = self._placed(self.centres)
-        else:
-            assert self.density_per_m2 is not None  # noqa: S101 - checked in __post_init__
-            items = scatter_near(points, self.seed, self.density_per_m2, reach + margin)
-        centres = items.centres_m
-        index = GridIndex(
-            np.concatenate([centres - reach - margin, centres + reach + margin], axis=1)
-        )
         out = np.zeros(len(points))
-        near = index.occupied(points)
-        moved = warp_points(points[near], self.seed, warps) if ragged else points[near]
-        out[near] = self._covered(moved, items)
+        if self.density_per_m2 == 0.0 or (self.centres is not None and len(self.centres) == 0):
+            return out
+        groups = (
+            ((slice(None), self._drawn),)
+            if self.centres is not None
+            else self._tiles.groups(points)
+        )
+        warps = self._warps
+        for at, (index, layers) in groups:
+            chunk = points[at]
+            near = index.occupied(chunk)
+            moved = warp_points(chunk[near], self.seed, warps) if warps else chunk[near]
+            found = np.zeros(len(chunk))
+            covered = np.zeros(len(moved))
+            for discs, value in layers:
+                covered = np.maximum(covered, discs.reduce(moved, value))
+            found[near] = covered
+            out[at] = found
         return out
 
-    def _covered(self, points: FloatArray, items: Scattered) -> FloatArray:
+    @property
+    def _warps(self) -> tuple[Warp, ...]:
+        radius = self.diameter_m[1] / 2.0
+        ragged = self.irregularity * radius * 0.25
+        if not ragged:
+            return ()
+        return (Warp(ragged, max(radius, 0.05)), Warp(ragged * 0.35, max(radius / 5.0, 0.02)))
+
+    @property
+    def _margin_m(self) -> float:
+        return float(sum(warp.reach_m for warp in self._warps))
+
+    @property
+    def _reach_m(self) -> float:
+        radius = self.diameter_m[1] / 2.0
+        return radius * self._reach_factor * (4.0 if self.droplets else 1.0)
+
+    @cached_property
+    def _drawn(self) -> "_Discs":
+        assert self.centres is not None  # noqa: S101 - placed spots
+        return self._shapes(self._placed(self.centres), None, None)
+
+    @cached_property
+    def _tiles(self) -> "TileCache[_Discs]":
+        assert self.density_per_m2 is not None  # noqa: S101 - checked in __post_init__
+        return TileCache(
+            self._shapes, self.seed, self.density_per_m2, self._reach_m + self._margin_m
+        )
+
+    def _shapes(
+        self, items: Scattered, low_m: FloatArray | None, high_m: FloatArray | None
+    ) -> "_Discs":
+        grown = self._reach_m + self._margin_m
+        boxes = np.concatenate([items.centres_m - grown, items.centres_m + grown], axis=1)
+        keep = touching(boxes, low_m, high_m)
+        items = Scattered(items.centres_m[keep], items.hashes[keep])
         low, high = self.diameter_m
         radius = log_uniform(items.uniform(1), low, high) / 2.0
         strength = self.strength[0] + (self.strength[1] - self.strength[0]) * items.uniform(2)
@@ -364,7 +428,7 @@ class Spots:
             items, tuple((k, a * self.irregularity) for k, a in self._HARMONICS), 10
         )
         strength = np.where(items.uniform(5) < self.presence, strength, 0.0)
-        out = self._discs(points, items.centres_m, radius, strength, shape)
+        layers = [self._discs(items.centres_m, radius, strength, shape)]
         if self.droplets:
             count = len(radius)
             owner = np.repeat(np.arange(count), self.droplets)
@@ -379,17 +443,16 @@ class Spots:
             )
             small = radius[owner] * (0.04 + 0.22 * uniform_from_hash(h, 3) ** 3)
             drop_strength = strength[owner] * (0.5 + 0.5 * uniform_from_hash(h, 4))
-            out = np.maximum(out, self._discs(points, centres, small, drop_strength, None))
-        return out
+            layers.append(self._discs(centres, small, drop_strength, None))
+        return GridIndex(boxes[keep]), tuple(layers)
 
     def _discs(
         self,
-        points: FloatArray,
         centres: FloatArray,
         radius: FloatArray,
         strength: FloatArray,
         shape: _Harmonics | None,
-    ) -> FloatArray:
+    ) -> _Shapes:
         reach = radius * self._reach_factor
 
         def value(p: FloatArray, i: IntArray) -> FloatArray:
@@ -403,11 +466,11 @@ class Spots:
             return np.asarray(strength[i] * edge * (1.0 - self.core * np.minimum(r, 1.0) ** 2))
 
         boxes = np.concatenate([centres - reach[:, None], centres + reach[:, None]], axis=1)
-        return GridIndex(boxes).reduce(points, value)
+        return GridIndex(boxes), value
 
 
 @dataclass(frozen=True)
-class Cracks:
+class Cracks(Unkept):
     """Linear cracks: wandering lines, mostly along and across one direction, with branches.
 
     Crack centres are a Poisson process. Each crack is a random walk whose heading wanders
@@ -448,14 +511,8 @@ class Cracks:
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         """1 on a crack, else 0."""
         points = as_points(points_m)
-        warps = (
-            Warp(self.jagged_m * 3.0, self.spacing_m / 4.0),
-            Warp(self.jagged_m, 0.18),
-            Warp(self.jagged_m * 0.3, 0.045),
-        )
-
+        warps = self._jagged_warps
         margin = sum(warp.reach_m for warp in warps)
-
         covered = self._on_crack(points, warps, margin)
         if self.broken > 0.0:
             hit = covered > 0.0
@@ -466,13 +523,40 @@ class Cracks:
         return covered
 
     def _on_crack(self, points: FloatArray, warps: tuple[Warp, ...], margin: float) -> FloatArray:
+        out = np.zeros(len(points))
+        for at, (index, value) in self._tiles.groups(points):
+            chunk = points[at]
+            near = index.occupied(chunk)
+            moved = warp_points(chunk[near], self.seed, warps) if self.jagged_m else chunk[near]
+            found = np.zeros(len(chunk))
+            found[near] = index.reduce(moved, value)
+            out[at] = found
+        return out
+
+    @property
+    def _jagged_warps(self) -> tuple[Warp, ...]:
+        return (
+            Warp(self.jagged_m * 3.0, self.spacing_m / 4.0),
+            Warp(self.jagged_m, 0.18),
+            Warp(self.jagged_m * 0.3, 0.045),
+        )
+
+    @cached_property
+    def _tiles(self) -> "TileCache[_Shapes]":
         low, high = 0.6 * self.spacing_m, 4.0 * self.spacing_m
         mean_length = (high - low) / np.log(high / low)
         density = 2.0 / self.spacing_m / (mean_length * (1.0 + 0.35 * self.branching))
+        margin = sum(warp.reach_m for warp in self._jagged_warps)
+        # A crack reaches length / 2 from its item and a branch as much again: at most ``high``.
+        return TileCache(self._shapes, self.seed, float(density), float(high + margin))
+
+    def _shapes(
+        self, items: Scattered, low_m: FloatArray | None, high_m: FloatArray | None
+    ) -> "_Shapes":
+        low, high = 0.6 * self.spacing_m, 4.0 * self.spacing_m
+        margin = sum(warp.reach_m for warp in self._jagged_warps)
         step = min(self.spacing_m / 10.0, 0.4)
         most = int(np.ceil(high / step))
-        # A crack reaches length / 2 from its item and a branch as much again: at most ``high``.
-        items = scatter_near(points, self.seed, float(density), high + margin)
         length = log_uniform(items.uniform(1), low, high)
         turn = np.radians(self.angle_jitter_deg * (2.0 * items.uniform(3) - 1.0))
         heading = np.radians(self.angle_deg) + np.where(items.uniform(2) < 0.5, 0.0, np.pi / 2)
@@ -502,16 +586,15 @@ class Cracks:
             b = np.concatenate([b, b2])
             half = np.concatenate([half, half2])
 
+        boxes = segment_boxes(a, b, half + margin)
+        keep = touching(boxes, low_m, high_m)
+        a, b, half = a[keep], b[keep], half[keep]
+
         def value(p: FloatArray, i: IntArray) -> FloatArray:
             distance, _ = segment_distance(p, a[i], b[i])
             return (distance <= half[i]).astype(np.float64)
 
-        index = GridIndex(segment_boxes(a, b, half + margin))
-        out = np.zeros(len(points))
-        near = index.occupied(points)
-        moved = warp_points(points[near], self.seed, warps) if self.jagged_m else points[near]
-        out[near] = index.reduce(moved, value)
-        return out
+        return GridIndex(boxes[keep]), value
 
     def _walk(
         self,

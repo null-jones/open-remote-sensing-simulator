@@ -30,7 +30,7 @@ per point is much larger for tiny ones.
 import hashlib
 import json
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 import numpy as np
@@ -153,6 +153,15 @@ class _Split:
     scales_m: tuple[float, ...]
 
 
+def _is_seam_of(field: CoverageField, below: CoverageField) -> bool:
+    return (
+        isinstance(field, Patches)
+        and isinstance(below, Patches)
+        and field.seam_m > 0.0
+        and replace(field, seam_m=0.0) == below
+    )
+
+
 @dataclass(frozen=True)
 class CompiledSurface:
     """The materials of one surface and where each is; see the module docstring.
@@ -172,7 +181,13 @@ class CompiledSurface:
         points = np.asarray(points_m, dtype=np.float64)
         out = np.empty((len(self._fields), len(points)))
         for number, field in enumerate(self._fields):
-            out[number] = field.evaluate(points)
+            if number and _is_seam_of(field, self._fields[number - 1]):
+                # A seam lies inside its patches: nowhere else needs looking.
+                inside = out[number - 1] > 0.0
+                out[number] = 0.0
+                out[number, inside] = field.evaluate(points[inside])
+            else:
+                out[number] = field.evaluate(points)
         return out
 
     def weights(self, points_m: npt.ArrayLike) -> FloatArray:
