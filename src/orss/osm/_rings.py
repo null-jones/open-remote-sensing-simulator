@@ -13,7 +13,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -40,9 +40,6 @@ _ON_LINE_M = 1e-6
 _MIN_RING_AREA_M2 = 0.01
 """A smaller ring is a line as far as positions of about 1 cm can tell."""
 
-_EDGE_COST = 40
-"""What one edge costs against the work budget, in segment-pair tests: the time of joining it."""
-
 
 class RingError(Exception):
     """The ways do not make rings; the message says why. Internal: the feature is reported."""
@@ -63,9 +60,19 @@ class Polygon:
 
 @dataclass(slots=True)
 class WorkBudget:
-    """Work still allowed for the areas of one extract, in segment-pair tests."""
+    """Work still allowed for the areas of one extract: segment-pair tests (and box and corner
+    comparisons), and edges to join, which each take far longer."""
 
     pairs: int
+    edges: int = field(default_factory=lambda: limits.MAX_AREA_EDGES)
+
+    def join(self, edges: int) -> None:
+        self.edges -= edges
+        if self.edges < 0:
+            raise OsmLimitError(
+                f"the areas have more than {limits.MAX_AREA_EDGES} edges in all "
+                "(orss.osm.limits.MAX_AREA_EDGES); cut the area into smaller files"
+            )
 
     def spend(self, pairs: int) -> None:
         self.pairs -= pairs
@@ -140,7 +147,7 @@ def _edges(
     found: dict[tuple[bytes, bytes], tuple[int, int, str]] = {}  # times, last path, role
     merged = False
     for number, (keys, role) in enumerate(paths):
-        budget.spend(_EDGE_COST * len(keys))
+        budget.join(len(keys))
         for key in keys:
             if key not in vertex:
                 vertex[key] = first_at.setdefault(position[key], key)

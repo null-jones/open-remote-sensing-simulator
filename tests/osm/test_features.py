@@ -13,6 +13,7 @@ import pytest
 from orss.errors import InvalidGeoValueError, OsmLimitError
 from orss.geo import LocalFrame
 from orss.osm import limits, parse_osm
+from orss.osm._rings import WorkBudget, _nest
 from orss.osm._values import parse_count, parse_lanes, parse_length_m
 from orss.osm.features import Features, Polygon, features_from_extract
 
@@ -875,13 +876,9 @@ def test_m8_building_and_part_on_one_way_is_one_solid() -> None:
     assert len(m.features().buildings) == 1
 
 
-def test_s1_positions_are_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_s1_the_positions_of_features_are_limited() -> None:
     assert limits.MAX_FEATURE_POSITIONS <= 2_000_000
-    m = Map()
-    m.way(square(0, 0, 10), GRASS)
-    monkeypatch.setattr(limits, "MAX_SEGMENT_TESTS", 100)
-    with pytest.raises(OsmLimitError, match="MAX_SEGMENT_TESTS"):
-        m.features()
+
 
 
 def test_hand_computed_tree() -> None:
@@ -1003,9 +1000,7 @@ def test_the_work_of_nesting_is_charged(monkeypatch: pytest.MonkeyPatch) -> None
     m.relation([(w, "") for w in ways], GRASS)
     monkeypatch.setattr(limits, "MAX_SEGMENT_TESTS", 100_000)
     assert m.features().skipped == ()
-    # Joining costs 40 for each of the 300 member nodes; the rest of the budget goes to
-    # crossing tests and then to comparing rings.
-    monkeypatch.setattr(limits, "MAX_SEGMENT_TESTS", 14_000)
+    monkeypatch.setattr(limits, "MAX_SEGMENT_TESTS", 1_000)
     with pytest.raises(OsmLimitError, match="MAX_SEGMENT_TESTS"):
         m.features()
 
@@ -1073,3 +1068,61 @@ def test_grids_of_cells_match_their_areas_and_points(seed: int) -> None:
                     for q in polygons
                 )
                 assert inside == covered(p), p
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_any_set_of_triangles_of_a_lattice_is_outlined_right(seed: int) -> None:
+    """Each triangle is a way of its own: shared sides cancel and what is left meets at
+    vertices in every possible way, where the edges have to be paired by angle."""
+    rng = np.random.default_rng(np.random.SeedSequence([2106, seed]))
+    side, n = 10.0, int(rng.integers(2, 6))
+    cut = rng.random((n, n)) < 0.5  # which diagonal
+    triangles: list[list[XY]] = []
+    for i in range(n):
+        for j in range(n):
+            x, y = i * side, j * side
+            a, b, c, d = (x, y), (x + side, y), (x + side, y + side), (x, y + side)
+            triangles += [[a, b, c], [a, c, d]] if cut[i, j] else [[a, b, d], [b, c, d]]
+    chosen = [t for t in triangles if rng.random() < 0.5] or triangles[:1]
+    m = Map()
+    ways = [m.way([*t, t[0]], {}) for t in chosen]
+    m.relation([(ways[k], "") for k in rng.permutation(len(ways))], GRASS)
+    found = m.features()
+    assert found.skipped == ()
+    polygons = found.areas[0].polygons
+    perimeter = 3 * side * 1.42 * len(chosen)
+    assert area_m2(polygons) == pytest.approx(len(chosen) * side**2 / 2, abs=0.01 * perimeter)
+    for t in triangles:
+        centre = (sum(p[0] for p in t) / 3, sum(p[1] for p in t) / 3)
+        inside = sum(
+            crossings(centre, q.outer) % 2 == 1
+            and not any(crossings(centre, h) % 2 for h in q.holes)
+            for q in polygons
+        )
+        assert inside == (t in chosen), centre
+
+
+def test_comparing_rings_is_charged_to_the_budget() -> None:
+    def ring(x: float, y: float, side: float) -> tuple[list[XY], set[str]]:
+        return square(x, y, side)[:-1], set()
+
+    column = [ring(0, 3 * i, 2) for i in range(60)]  # boxes that all overlap in x
+    budget = WorkBudget(10**9)
+    _nest(column, budget)
+    assert 10**9 - budget.pairs >= 60 * 59 // 2
+    nested = [ring(i, i, 100 - 2 * i) for i in range(20)]  # each inside all before it
+    budget = WorkBudget(10**9)
+    _nest(nested, budget)
+    assert 10**9 - budget.pairs >= 4 * 20 * 19 // 2 + 20 * 19 // 2
+
+
+def test_the_edges_of_all_areas_are_limited(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = Map()
+    way = m.way(square(0, 0, 10), {})
+    for _ in range(5):
+        m.relation([(way, "outer")], GRASS)
+    monkeypatch.setattr(limits, "MAX_AREA_EDGES", 25)  # 5 nodes each time
+    assert len(m.features().areas) == 5
+    monkeypatch.setattr(limits, "MAX_AREA_EDGES", 24)
+    with pytest.raises(OsmLimitError, match="MAX_AREA_EDGES"):
+        m.features()

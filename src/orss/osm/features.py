@@ -878,8 +878,13 @@ class _Builder:
             if shared or not theirs:
                 same.append(way)
         tags = dict(item.tags)
-        for key in dict.fromkeys(k for way in same for k in way.tags if k != "type"):
-            values = list(dict.fromkeys(way.tags[key] for way in same if key in way.tags))
+        said_by_ways: dict[str, dict[str, None]] = {}  # of each key, the values in order
+        for way in same:
+            for key, value in way.tags.items():
+                if key != "type":
+                    said_by_ways.setdefault(key, {})[value] = None
+        for key, values_of in said_by_ways.items():
+            values = list(values_of)
             if key in item.tags:
                 if key in _SHAPING_KEYS and values != [item.tags[key]]:
                     text = f"an outer way says {key}={values[0][:40]!r}; the relation's is used"
