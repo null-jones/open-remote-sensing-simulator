@@ -214,6 +214,7 @@ def test_coupling_and_adjacency_are_formed_at_the_points(tmp_path: Path) -> None
     tables = setup.compute_tables()
     assert tables.line_products is not None
     assert gas.content_sha256 in tables.line_products.gas_absorption
+    assert len(tables.line_products.coupling_direct) == 3  # terms of the series
     rho = 0.6
     got = lambertian(tables, rho)
     backend: Any = setup.backend
@@ -248,6 +249,11 @@ def test_cache_returns_the_same_tables(tmp_path: Path, monkeypatch: pytest.Monke
     read = resolve(spec(aod_550nm=0.1), grid, gas_table=gas).compute_tables()
     assert first == stored == read
     assert read.content_hash() == first.content_hash()
+    # Another table is another entry, never the first one's result.
+    other = table(740.0, 4, range(2, 4))
+    second = resolve(spec(aod_550nm=0.1), grid, gas_table=other).compute_tables()
+    assert second != first
+    assert len(list(tmp_path.rglob("*.npz"))) == 2
 
 
 def test_without_a_table_the_warning_says_which_bands_suffer() -> None:

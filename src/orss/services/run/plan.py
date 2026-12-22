@@ -35,6 +35,7 @@ from orss.services.run.estimate import (
     estimate_run,
     memory_beside_renderer,
     run_camera,
+    with_gas_atmosphere,
 )
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
@@ -339,6 +340,8 @@ def plan_run(
     estimate = replace(
         estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
     )
+    if atmosphere.gas_table_sha256 is not None:
+        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
     return RunPlan(
         bundle,
         base,

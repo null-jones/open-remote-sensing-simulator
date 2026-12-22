@@ -473,6 +473,7 @@ def resolve_atmosphere(
     grid: SpectralGrid,
     method: Literal["multiple_scattering", "single_scattering"] = "multiple_scattering",
     gas_table: GasTable | str | os.PathLike[str] | None = None,
+    use_gas_table: bool = True,
 ) -> AtmosphereSetup:
     """Resolve an atmosphere document for one acquisition.
 
@@ -490,6 +491,8 @@ def resolve_atmosphere(
         grid: the run's spectral grid, nm; validity is checked for it now, before rendering.
         method: which scattering solution.
         gas_table: a loaded gas table or the path of one; ``None`` reads ``ORSS_GAS_TABLE``.
+        use_gas_table: ``False`` leaves the gases out whatever is configured, for estimates
+            where their absorption is negligible.
 
     Returns:
         State, geometry, backend, grid and warnings.
@@ -527,7 +530,7 @@ def resolve_atmosphere(
                 acquisition.sensor_altitude_m,
             )
         height = model.aerosol_scale_height_m
-        table = None if single else _gas_table(gas_table)
+        table = None if single or not use_gas_table else _gas_table(gas_table)
         backend = (
             AnalyticBackend(solar_1au)
             if single
