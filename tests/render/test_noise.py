@@ -66,7 +66,11 @@ def test_sky_samples_are_stratified_in_zenith_and_azimuth():
         azimuth = np.degrees(np.arctan2(direction[:, 0], direction[:, 1])) % 360
         # 64 strata of 5.6 degrees: none of 16 sectors can be empty
         assert len(np.unique((azimuth // 22.5).astype(int))) == 16
-        rows = np.bincount((direction[:, 2] * 8).astype(int), minlength=8)
+        # where each direction's zenith falls in the density's own distribution: 8 in each eighth
+        height = direction[:, 2].astype(np.float64) * sky.n_mu
+        row = np.minimum(height.astype(int), sky.n_mu - 1)
+        below = sky.row_cumulative[row] + (height - row) * sky.row_probability[row]
+        rows = np.bincount((below * 8).astype(int), minlength=8)
         assert np.array_equal(rows, np.full(8, 8))
 
 

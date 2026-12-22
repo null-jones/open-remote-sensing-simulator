@@ -105,8 +105,9 @@ class SkyImportance:
     """Where to look for the sky: a wavelength-independent density built from the bases.
 
     A histogram over bins of equal solid angle (uniform in cos(zenith) and azimuth) of the sum of
-    the basis shapes, each normalised to a mean of 1, plus a uniform floor so that no direction
-    is out of reach. It steers next-event estimation only; the estimate is unbiased whatever it
+    the basis shapes, each normalised to a mean of 1, times the cosine of the zenith angle at the
+    bin's centre (most of what is lit looks up, and a horizontal surface weighs the sky so), plus
+    a uniform floor so that no direction is out of reach. It steers next-event estimation only; the estimate is unbiased whatever it
     holds.
     """
 
@@ -131,6 +132,7 @@ class SkyImportance:
             binned = value.reshape(n_mu, 3, n_azimuth, 3).mean(axis=(1, 3))
             if binned.mean() > 0:
                 total += binned / binned.mean()
+        total *= ((np.arange(n_mu) + 0.5) / n_mu)[:, None]
         probability = (1 - floor) * total.ravel() / total.sum() + floor / total.size
         self.probability = probability / probability.sum()
         # the marginal of the rows and the distribution of azimuth within each row

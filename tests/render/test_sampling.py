@@ -38,3 +38,18 @@ def _uniform(rng):
     z, a = rng.random(200_000), 2 * np.pi * rng.random(200_000)
     s = np.sqrt(1 - z * z)
     return np.stack([s * np.sin(a), s * np.cos(a), z], axis=1)
+
+
+def test_sky_density_is_brightness_times_cosine_over_the_floor():
+    """WP-1.10h. Under a uniform sky each row of bins (equal in cos zenith) is drawn in
+    proportion to the cosine at its centre, over a floor of 0.1 spread evenly; the density
+    integrates to 1 over the hemisphere."""
+    sky = SkyImportance([ISOTROPIC])
+    centres = (np.arange(sky.n_mu) + 0.5) / sky.n_mu
+    expected = 0.9 * centres / centres.sum() + 0.1 / sky.n_mu
+    assert sky.row_probability == pytest.approx(expected, rel=1e-12, abs=0)
+    assert sky.probability.sum() == pytest.approx(1.0, rel=1e-12, abs=0)
+    zenith = np.radians([5.0, 85.0])
+    towards = np.stack([np.sin(zenith), 0 * zenith, np.cos(zenith)], axis=1)
+    high, low = sky.density(towards)
+    assert high > 5 * low  # the zenith is drawn far more often than the horizon
