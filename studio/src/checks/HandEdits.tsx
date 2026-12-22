@@ -35,7 +35,7 @@ export function HandEdits({ slug }: { slug: string }) {
         </div>
       )}
       {/* Always there, so that a change is announced when it appears. */}
-      <p className="sr" role="status">
+      <p className="sr" aria-live="polite">
         {list.length > 0 &&
           `${list.length} file${list.length > 1 ? 's' : ''} changed outside the Studio.`}
       </p>
