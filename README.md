@@ -2,7 +2,7 @@
 
 A physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled spectral imagery: hyperspectral and multispectral radiance cubes with per-pixel truth, for sensor design studies and machine-learning training data.
 
-> **Status: pre-alpha.** The design is settled and development has started. Nothing here simulates an image yet. See [docs/STATUS.md](docs/STATUS.md) for what works today.
+> **Status: pre-alpha.** The design is settled and development has started. `orss run` simulates images from example scenes ([docs/running.md](docs/running.md)); they are not yet validated against measurements, the atmosphere has no gas absorption and surfaces are uniform and Lambertian. See [docs/STATUS.md](docs/STATUS.md) for what works today.
 
 ## What it will do
 

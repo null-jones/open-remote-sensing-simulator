@@ -3,23 +3,51 @@
 `orss run` turns a run document and the documents it references ([specs.md](specs.md)) into a
 spectral image, a picture and labels.
 
+In a checkout of the repository the command is `mise exec -- uv run orss`; it is shortened to
+`orss` below.
+
 ```bash
 orss run examples/vehicles_uav.run.yaml                      # writes outputs/vehicles_uav/
 orss run examples/car_park_demo.run.yaml --pack starter.parquet
-orss run examples/orchard.run.yaml --preview -o /tmp/look    # quick and coarse
+orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
+
+## Material packs
+
+Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin
+surfaces (planes and meshes) also need the leaf transmittances. Both are built from a folder
+holding the OpenSpecLib v0.3.0 Parquet files (about a minute each):
+
+```bash
+mise exec -- uv run python -c '
+from orss.materials.starter import starter_pack, starter_transmittance_pack
+starter_pack("data/openspeclib/v0.3.0").save("starter.parquet")
+starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
+'
+export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
+```
+
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them on every run that needs them.
 
 | Option | Meaning |
 |---|---|
 | `--output`, `-o` | Output directory; default `outputs/<run name>` (`-preview` added for a preview) |
 | `--preview` | At most 320 pixels a side over the same ground, 8 samples per pixel, a 10 nm transfer step. The atmosphere is computed as for a full run |
 | `--pack` | Material pack file; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
-| `--overwrite` | Replace an earlier run in the output directory. A directory holding anything else is never replaced |
+| `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
+| `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
 | `--quiet`, `-q` | No progress lines |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
-interrupted.
+interrupted (Ctrl-C); 143 terminated (SIGTERM).
+
+## Time, memory and disk
+
+The command first prints what to expect. The time is a range, measured on an eight-core machine
+with Embree; treat it as rough. A run that would need more memory than 80 % of the machine's
+(`ORSS_MEMORY_BUDGET_GB` overrides it) or more disk than is free is refused before anything is
+loaded or rendered.
 
 ## What is written
 
@@ -34,15 +62,21 @@ A material whose reflectance is a number or a table typed into a document is mar
 material pack.
 
 The output appears only when the run is complete: it is assembled in a hidden directory beside it
-and renamed. An interrupted or failed run leaves the directory as it was. The same documents,
+and renamed. An interrupted or failed run leaves the directory as it was, and the hidden
+directory is removed: by the run, by a small watcher process if the run is killed, or by the next
+run into the same place. The same documents,
 seed and pack give identical files.
 
 ## As a job
 
 The operation `render.run` runs the same simulation in the background, with progress by tile,
-cancellation between tiles and a cost estimate ([jobs.md](jobs.md)). `orss serve` offers it. Over HTTP, submit `{"operation": "render.run", "run_name": "main"}` to
-`/api/projects/<slug>/jobs` ([http-api.md](http-api.md)). The MCP server has no tool that
-starts a job yet, and does not offer it.
+cancellation and a cost estimate ([jobs.md](jobs.md)).
+
+- `orss serve` offers it: `POST /api/v1/projects/<slug>/jobs` with
+  `{"operation": "render.run", "run_name": "main"}` ([http-api.md](http-api.md)).
+- `orss mcp` offers the tool `start_run`, which returns a job id and the estimate at once;
+  `watch_job` shows progress and, when done, the picture.
+- From Python:
 
 ```python
 from orss.services.jobs import JobRunner
@@ -54,11 +88,11 @@ job = runner.submit("render.run", {"preview": True}, project="yard", run_name="m
 runner.wait(job.job_id, 30.0)
 ```
 
-A job takes its run by `run_name`, which pins the document revisions, and its material pack from
-the environment variables. The results are the files above in the job's output directory.
-Parameters: `preview`. A project job's estimate is only an order of magnitude, because the
-parameters do not name the run. Library code may register with `run_files=True` to also accept a
-`run_path`, which gives an estimate from the resolved run; never offer that to clients, since it
+A job takes its run by `run_name`, which pins the document revisions (a submit without one is
+refused), and its packs from the environment variables. The results are the files above in the
+job's output directory. Parameters: `preview`. The job's cost estimate is that run's own; the
+`/jobs/estimate` route names no run, so it can only give an order of magnitude. Library code may
+register with `run_files=True` to also accept a `run_path`; never offer that to clients, since it
 reads whatever file they name.
 
 ## From Python
@@ -72,7 +106,10 @@ print("\n".join(report.lines()))
 
 ## Limits
 
+- Results are not yet validated against field measurements.
 - No gas absorption in the atmosphere; the solar spectrum is synthetic.
-- Lambertian surfaces in the documents; one surroundings reflectance for the whole image.
+- Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
+  a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.
-- A run needs disk space for its scratch files; it checks before starting.
+- Uniform plates, orientation and label alignment are tested; general scenes are not compared
+  with an independent renderer through the whole chain.
