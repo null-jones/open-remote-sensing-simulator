@@ -97,16 +97,18 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. The estimate compares four groups of samples, so **one pixel's figure is
-itself uncertain by about 40 %**; use medians or root mean squares over many pixels.
-`summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels (the median of
-these four-group estimates reads about 10 % below the true typical noise), and when the typical
-noise in shadow is above 3 % the run says how many samples would bring it down.
+fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
+pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
+the median true error was, at 560 and 840 nm, 1.46 and 1.36 in full shadow, 2.15 and 1.47 in
+sunlight and 3.72 and 4.25 in partial shadow, and never below 0.8
+([rendering.md](physics/rendering.md)); at 256 samples and other counts it was not calibrated.
+**One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
+pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
+the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
+number is conservative, since it is worked out from an estimate that is high.
 
-Estimating it costs some quality: the four groups are smaller sets of samples than one, so the
-image has the same mean but more noise (measured in a town at 64 samples: 3.2 % against 2.0 %; at
-4096: 0.17 % against 0.14 %; [rendering.md](physics/rendering.md)). Set `noise_estimate: false` in
-the run document for the quieter image. Below 4 samples per pixel there is no estimate.
+The image is the same with or without the estimate; `noise_estimate: false` in the run document
+only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
 
 ## As a job
 
