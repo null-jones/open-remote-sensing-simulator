@@ -273,11 +273,11 @@ def test_reciprocity_finds_a_missing_cosine():
 def test_the_sky_is_a_sum_of_suns():
     case = replace(SMALL_PLATES, view=replace(SMALL_PLATES.view, rows=8, columns=8))
     case = replace(case, sky=cases.SKIES)
-    results = check_sky_from_sun(TRACER, case, SEED)
+    results = check_sky_from_sun(TRACER, case, SEED, suns=256)
     assert all(r.passed for r in results), summary(results)
 
     def per_irradiance(case, seed):
         t = TRACER(case, seed)
         return Transfer(t.k_dir_per_sr, t.k_sky / math.pi, t.samples)
 
-    assert not any(r.passed for r in check_sky_from_sun(per_irradiance, case, SEED))
+    assert not any(r.passed for r in check_sky_from_sun(per_irradiance, case, SEED, suns=256))

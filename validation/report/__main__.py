@@ -89,7 +89,11 @@ def _platform() -> dict[str, str]:
 
 
 def _settings(renderer: RenderFunction) -> dict[str, str]:
-    renders = {"independent renders per test": str(RENDERS)}
+    more = [f"{e.id} {e.renders}" for e in ALL if e.check and e.renders != RENDERS]
+    more += [
+        f"{e.id} {e.build().renders}" for e in ALL if not e.check and e.build().renders != RENDERS
+    ]
+    renders = {"independent renders per test": f"{RENDERS} (except {', '.join(more)})"}
     if not isinstance(renderer, PathHistoryRenderer):
         return {"renderer": f"replaced by {type(renderer).__name__}", **renders}
     facts = {
@@ -126,7 +130,8 @@ def build(
     for name in _OUTPUTS:
         (directory / name).unlink(missing_ok=True)
     for entry in ALL:
-        (figures_dir / f"{entry.id}.png").unlink(missing_ok=True)
+        for name in (f"{entry.id}.png", f"{entry.id}_sky.png"):
+            (figures_dir / name).unlink(missing_ok=True)
     commit, dirty = _git()
     date = datetime.now(UTC).isoformat(timespec="seconds")
     started = time.perf_counter()

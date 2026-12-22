@@ -14,6 +14,7 @@ from orss.api import (
     routes_documents,
     routes_jobs,
     routes_products,
+    routes_scene3d,
 )
 from orss.api.context import Context
 from orss.api.errors import ApiError, install_error_handlers
@@ -122,6 +123,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_jobs, "jobs"),
         (routes_products, "products"),
         (routes_checks, "checks"),
+        (routes_scene3d, "view3d"),
     ):
         app.include_router(module.router, prefix=API_PREFIX, tags=[tag])
     _serve_studio(app, settings.studio_dir or default_studio_dir())

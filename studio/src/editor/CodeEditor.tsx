@@ -40,6 +40,8 @@ export interface Problem {
 
 export interface EditorHandle {
   goTo(line: number): void;
+  /** The line the cursor is on, counted from 1. */
+  cursorLine(): number;
 }
 
 const highlight = HighlightStyle.define([
@@ -189,6 +191,10 @@ export function CodeEditor(props: {
       const target = editor.state.doc.line(Math.min(Math.max(line, 1), editor.state.doc.lines));
       editor.dispatch({ selection: { anchor: target.from }, scrollIntoView: true });
       editor.focus();
+    },
+    cursorLine() {
+      const state = view.current!.state;
+      return state.doc.lineAt(state.selection.main.head).number;
     },
   }));
 

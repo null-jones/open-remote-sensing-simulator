@@ -57,7 +57,7 @@ uv add <package>            # runtime dependency
 uv add --dev <package>      # development-only dependency
 ```
 
-Keep runtime dependencies minimal and permissively licensed; ORSS must not import, vendor or link GPL or LGPL code. Mention every new dependency, and why, in your pull request.
+Keep runtime dependencies minimal and permissively licensed; ORSS must not import, vendor or link GPL or LGPL code (SciPy is the one approved exception, see `CLAUDE.md`). Mention every new dependency, and why, in your pull request.
 
 ## Tests
 

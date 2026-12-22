@@ -116,8 +116,14 @@ def view_angle_errors(
     def radiance(acquisition: EffectiveAcquisition) -> float:
         if check:
             check()
+        # In the blue the gases hardly matter to a ratio of two views, and a gas table would
+        # add 2 s to each of the nine solutions.
         resolved = resolve_atmosphere(
-            bundle.atmosphere, acquisition=acquisition, solar_1au=solar_1au, grid=grid
+            bundle.atmosphere,
+            acquisition=acquisition,
+            solar_1au=solar_1au,
+            grid=grid,
+            use_gas_table=not 400.0 <= wavelength_nm <= 500.0,
         )
         return float(dark_radiance(resolved.compute_tables(), DARK_REFLECTANCE)[0])
 
@@ -198,7 +204,8 @@ def noise_layer_description(wavelength_nm: float) -> str:
     return (
         f"UPPER ESTIMATE of the sampling noise: standard error of the radiance at "
         f"{wavelength_nm:g} nm as a fraction of the pixel's radiance; about 1.5 times the true "
-        "noise in full shadow, 1.5 to 2 times in sunlight and 4 times in part shadow. "
+        "noise in shadow and 1.5 to 2.2 times in sunlight (up to 4 times in part shadow "
+        "when the number of samples is not a power of two). "
         "One pixel's value is itself uncertain by about 40 %: use medians over many pixels."
     )
 

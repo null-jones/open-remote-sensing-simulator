@@ -138,6 +138,7 @@ class SkyFit:
             extraterrestrial irradiance.
         diffuse: the diffuse horizontal irradiance at each node, per unit extraterrestrial.
         count: the largest number of shapes to choose.
+        candidates: the nodes the shapes may be chosen from and are judged on; default all.
 
     Attributes:
         chosen: the node index of each shape, ascending.
@@ -145,7 +146,13 @@ class SkyFit:
         targets: ``(n_nodes, m)``: each node's sky in the reduced space of :meth:`coefficients`.
     """
 
-    def __init__(self, skies: FloatArray, diffuse: FloatArray, count: int) -> None:
+    def __init__(
+        self,
+        skies: FloatArray,
+        diffuse: FloatArray,
+        count: int,
+        candidates: list[int] | None = None,
+    ) -> None:
         matrix, horizontal = _operator()
         flat = skies.reshape(skies.shape[0], -1)
         integral = flat @ horizontal
@@ -167,7 +174,8 @@ class SkyFit:
         self.targets: FloatArray = r[:, n_columns:].T.copy()
         self.targets[~usable] = 0.0
 
-        nodes = [int(i) for i in np.flatnonzero(usable)]
+        eligible = range(flat.shape[0]) if candidates is None else candidates
+        nodes = [int(i) for i in eligible if usable[i]]
         chosen: list[int] = []
         while nodes and len(chosen) < count:
 

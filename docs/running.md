@@ -27,7 +27,12 @@ starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
 export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
 ```
 
-Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them on every run that needs them.
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
+under a second. An entry is named by the release files' contents, the code and pack rules and the
+library versions, so a changed one of these builds anew; a damaged entry is built again.
+`ORSS_PACK_CACHE` names another directory or `off` (`ORSS_TABLE_CACHE=off` turns it off too), and
+`ORSS_PACK_CACHE_MB` bounds its size (default 200).
 
 | Option | Meaning |
 |---|---|
@@ -47,6 +52,18 @@ At the end the command lists what most limits the picture, each in a line or two
 important first, says where the rest is, and ends with the cube, how to read a pixel of it and the
 picture's path. Every warning, with the document and field it comes from, is in `summary.json`
 (`warnings`, and the notes in full in `key_warnings`); `--verbose` prints them.
+
+### The atmosphere
+
+Runs use the multiple-scattering backend ([physics/atmosphere.md](physics/atmosphere.md), §7).
+These environment variables apply to it:
+
+| Variable | Meaning |
+|---|---|
+| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
+| `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 
 Exit status: 0 done; 1 the documents ask for something that cannot be done (every problem is
 listed with its document and field, and nothing has been rendered); 2 other failures; 130
@@ -113,9 +130,11 @@ By default a run estimates it for every pixel and writes `radiance_noise_560nm` 
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
 fraction of that radiance. It is an **upper estimate**, from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
-the median true error was, at 560 and 840 nm, 1.46 and 1.36 in full shadow, 2.15 and 1.47 in
-sunlight and 3.72 and 4.25 in partial shadow, and never below 0.8
-([rendering.md](physics/rendering.md)); at 256 samples and other counts it was not calibrated.
+the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
+sunlight and 1.6 and 1.5 in partial shadow, and never below the true error on average
+([rendering.md](physics/rendering.md)). When the number of samples is not a power of two the
+estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
+were not calibrated.
 **One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
 pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
 the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
@@ -164,7 +183,8 @@ print("\n".join(report.lines()))
 ## Limits
 
 - Results are not yet validated against field measurements.
-- No gas absorption in the atmosphere; the solar spectrum is synthetic.
+- Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
+  continuum, NO2 and line mixing; the solar spectrum is synthetic.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.
