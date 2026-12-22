@@ -248,7 +248,7 @@ def execute_run(
             while the atmosphere is computed; raises to stop the run.
         tile_order: reorders the render tiles (the result does not depend on it).
         live: where to send pictures of the run while it works (see
-            :mod:`orss.services.run.live`); None, or a quick (``preview``) run: none are made.
+            :mod:`orss.services.run.live`); None: none are made.
             The products are the same bytes with or without.
 
     Raises:

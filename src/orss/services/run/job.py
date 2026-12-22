@@ -46,8 +46,8 @@ class RenderRunParameters(BaseModel):
     )
     live_preview: bool = Field(
         default=True,
-        description="While a full run works, publish pictures of it. The product is the same "
-        "with or without.",
+        description="While a run works, publish pictures of it. The product is the same with or "
+        "without.",
     )
 
 
@@ -79,8 +79,8 @@ class RenderRunResult(BaseModel):
     key_warnings: tuple[str, ...] = ()
 
 
-#: of the progress bar, where the material library has to be built first
-_LIBRARY_SHARE = 0.5
+#: of the progress bar, where the material library has to be built first; none when it is cached
+_LIBRARY_SHARE = 0.1
 
 
 def _in_project(directory: Path) -> bool:
@@ -110,6 +110,12 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         raise RunRequestError("render.run needs an output directory")
     context.progress.report(0.0, "reading the documents")
     said: list[str] = []
+    reached = 0.0
+
+    def report(fraction: float, stage: str) -> None:
+        nonlocal reached
+        reached = max(reached, fraction)  # the bar never runs backwards
+        context.progress.report(reached, stage)
 
     def library(share: float | None) -> None:
         stage = "Building the material library (only the first time)"
@@ -117,7 +123,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
             stage += f": {share:.0%}"
         if not said or said[-1] != stage:
             said.append(stage)
-            context.progress.report(_LIBRARY_SHARE * (share or 0.0), stage)
+            report(_LIBRARY_SHARE * (share or 0.0), stage)
 
     if context.inputs:
         if run_path is not None:
@@ -145,9 +151,9 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
 
     def progress(fraction: float, stage: str) -> None:
         context.check_output_dir()
-        context.progress.report(built + (1.0 - built) * fraction, stage)
+        report(built + (1.0 - built) * fraction, stage)
 
-    report = run_simulation(
+    made = run_simulation(
         bundle,
         base,
         output,
@@ -161,20 +167,20 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         if parameters.live_preview and hasattr(context.progress, "publish_preview")
         else None,
     )
-    for warning in report.warnings:
+    for warning in made.warnings:
         context.progress.log(warning)
     return RenderRunResult(
-        product=report.product,
-        quicklook=report.quicklook,
+        product=made.product,
+        quicklook=made.quicklook,
         summary=SUMMARY_NAME,
-        layers=report.layers,
-        rows=report.rows,
-        columns=report.columns,
-        bands=report.bands,
-        preview=report.preview,
-        warnings=report.warnings[:_MAX_RESULT_WARNINGS],
-        warning_count=len(report.warnings),
-        key_warnings=report.notes,
+        layers=made.layers,
+        rows=made.rows,
+        columns=made.columns,
+        bands=made.bands,
+        preview=made.preview,
+        warnings=made.warnings[:_MAX_RESULT_WARNINGS],
+        warning_count=len(made.warnings),
+        key_warnings=made.notes,
     )
 
 
@@ -229,7 +235,7 @@ RENDER_RUN_SPEC = OperationSpec(
     description=(
         "Simulate a run: at-sensor spectral cube, true-colour picture and labels. Submit with "
         "run_name; preview gives a quick low-quality version. live_preview (on by default) "
-        "only publishes pictures while a full run works."
+        "only publishes pictures while the run works."
     ),
     needs_run=True,
 )

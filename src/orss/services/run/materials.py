@@ -157,7 +157,7 @@ class RunSpectra:
                         Issue(
                             "scene",
                             "/materials",
-                            IssueCode.UNKNOWN_REFERENCE,
+                            IssueCode.MISSING_DEPENDENCY,
                             "this run takes spectra from a material pack; give one with --pack "
                             "(or set ORSS_MATERIAL_PACK), or set ORSS_OPENSPECLIB_DIR to build "
                             "the starter pack",
@@ -365,7 +365,7 @@ class RunSpectra:
                         Issue(
                             "scene",
                             "/materials",
-                            IssueCode.UNKNOWN_REFERENCE,
+                            IssueCode.MISSING_DEPENDENCY,
                             "the scene has leaf surfaces and there is no leaf transmittance "
                             "pack, without which they would be opaque: give one with "
                             "--leaf-pack (or set ORSS_LEAF_PACK), or set ORSS_OPENSPECLIB_DIR",

@@ -461,12 +461,38 @@ def test_c6_cancelling_during_the_coarse_pass_stops_the_run(
     assert not (tmp_path / "out").exists()
 
 
-def test_a_quick_preview_run_makes_no_pictures(small_path: Path, tmp_path: Path) -> None:
-    bundle, pack = load_run(small_path, None)
+def test_a_quick_run_has_pictures_and_the_same_product(
+    run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A preview run too: a coarse picture before any tile, at most 3 % extra camera samples,
+    and the product files are those of the run without pictures."""
+    monkeypatch.setattr(live, "COARSE_SHARE", 0.1)  # as shipped; it is not what a quick run uses
+    bundle, pack = load_run(run_path, None)
+    plan = plan_run(bundle, run_path.parent, pack=pack, preview=True)
     sink = Sink()
+    execute_run(plan, tmp_path / "with", live=sink)
+    execute_run(plan, tmp_path / "without", live=None)
+    first = sink.pictures[0][1]
+    assert first.stage == "coarse"
+    assert first.tiles_done == 0
+    total = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
+    assert 0 < sink.pictures[-1][1].preview_samples <= live.QUICK_SHARE * total
+    assert sink.pictures[-1][1].preview_samples == first.preview_samples, "no refinement"
+    assert not sink.lines
+    assert files_of(tmp_path / "with") == files_of(tmp_path / "without")
+
+
+def test_a_quick_run_too_small_to_show_gets_no_pictures(
+    small_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(live, "QUICK_SHARE", 0.01)
+    bundle, pack = load_run(small_path, None)
     plan = plan_run(bundle, small_path.parent, pack=pack, preview=True)
+    sink = Sink()
+    # 140 pixels at 4 samples: 1 % of it is a picture under 32 pixels a side
     execute_run(plan, tmp_path / "quick", live=sink)
     assert not sink.pictures
+    assert not sink.lines
 
 
 def test_orss_run_makes_no_live_preview(

@@ -90,8 +90,8 @@ class PreviewStatus(_Model):
     job_id: str
     job_state: JobState
     picture: Literal["none", "live", "final"] = Field(
-        description="none: no picture (not started, ended without success, a quick preview "
-        "run, or the live preview is off); live: a picture of the running job; final: the "
+        description="none: no picture (not started, ended without success, a run too small "
+        "to show one, or the live preview is off); live: a picture of the running job; final: the "
         "finished product's quicklook"
     )
     live: LiveState | None = None

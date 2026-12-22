@@ -70,6 +70,12 @@ SAMPLES = 4
 #: The first pass may cost at most this share of the run's camera samples; a smaller run is
 #: over before a picture would help and gets none.
 COARSE_SHARE = 0.1
+#: A quick run is small: its one coarse pass is shrunk to cost at most this share of its camera
+#: samples, at :data:`QUICK_SAMPLES` a pixel; there is no refinement.
+QUICK_SHARE = 0.03
+QUICK_SAMPLES = 2
+#: A coarse picture with a shorter longest side than this would show nothing.
+_QUICK_SIDE_MIN_PX = 32
 #: Camera samples of all coarse passes, as a share of the run's (more only if the first pass
 #: alone needs more).
 EXTRA_SHARE = 0.01
@@ -289,10 +295,20 @@ class LivePreview:
         nodes = _needed_nodes(plan, self._bands, noise_nm)
         wavelength = plan.transfer_nm[nodes]
 
-        first = _scaled(plan.camera, COARSE_SIDE_PX)
         total = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
-        self._samples = min(SAMPLES, plan.samples_per_pixel)
-        if first.rows * first.columns * self._samples > COARSE_SHARE * total:
+        if plan.preview:
+            self._samples = min(QUICK_SAMPLES, plan.samples_per_pixel)
+            longest = max(plan.camera.rows, plan.camera.columns)
+            shrink = math.sqrt(QUICK_SHARE * plan.samples_per_pixel / self._samples)
+            first = _scaled(plan.camera, max(1, min(COARSE_SIDE_PX, int(longest * shrink))))
+            share = QUICK_SHARE
+            if max(first.rows, first.columns) < _QUICK_SIDE_MIN_PX:
+                return False
+        else:
+            self._samples = min(SAMPLES, plan.samples_per_pixel)
+            first = _scaled(plan.camera, COARSE_SIDE_PX)
+            share = COARSE_SHARE
+        if first.rows * first.columns * self._samples > share * total:
             return False
         coarse = renderer.variant(first, self._samples, self._seed(0), wavelength)
         windows = coarse.windows()
@@ -344,7 +360,8 @@ class LivePreview:
         self._extra = first.rows * first.columns * self._samples
         self._extra_budget = EXTRA_SHARE * total - self._extra
         # with one window at a time the renderer must not be shared with the run's threads
-        self._refinement = self._refine_steps(wavelength) if renderer.workers > 1 else iter(())
+        refine = renderer.workers > 1 and not plan.preview
+        self._refinement = self._refine_steps(wavelength) if refine else iter(())
         self._version = 0
         self._thread = threading.Thread(target=self._loop, name="live-preview", daemon=True)
         self._thread.start()
@@ -548,9 +565,8 @@ class LivePreview:
 def live_preview(
     plan: RunPlan, sink: PreviewSink | None, check_cancelled: Callable[[], None] | None
 ) -> Iterator[LivePreview | None]:
-    """The pictures of a run for the block, or None: no sink, or a quick (``preview``) run,
-    which is over before pictures would help."""
-    if sink is None or plan.preview:
+    """The pictures of a run for the block, or None: no sink."""
+    if sink is None:
         yield None
         return
     live = LivePreview(plan, sink, check_cancelled)

@@ -169,6 +169,11 @@ def test_a_job_that_cannot_run_fails_with_the_reason(
     error = runner.result(job.job_id).error
     assert error is not None
     assert "material pack" in error.message
+    # what is wrong where, for an interface to take a person to the document
+    assert [(f.path, f.code) for f in error.field_errors] == [
+        ("scene:/materials", "missing_dependency")
+    ]
+    assert "material pack" in error.field_errors[0].message
 
 
 def test_clients_cannot_name_a_file_unless_it_was_allowed(
@@ -267,14 +272,47 @@ def test_the_job_says_it_is_building_the_material_library(
     output = workspace.path("yard") / "outputs" / "job-1"
     render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
     building = "Building the material library (only the first time)"
-    assert events.stages[1:4] == [
-        (0.0, building),
-        (0.0, f"{building}: 0%"),
-        (0.2, f"{building}: 40%"),
+    assert [stage for _, stage in events.stages[1:4]] == [
+        building,
+        f"{building}: 0%",
+        f"{building}: 40%",
     ]
+    assert [fraction for fraction, _ in events.stages[1:4]] == pytest.approx([0.0, 0.0, 0.04])
     fractions = [fraction for fraction, _ in events.stages]
     assert fractions == sorted(fractions)
-    assert fractions[4] >= 0.5
+    assert fractions[4] >= 0.1
+    assert fractions[4] < 0.25, "building takes at most a tenth of the bar"
+
+
+def test_a_cached_library_takes_none_of_the_bar(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    # A pack that is there reports no share (see pack_cache.cached_pack).
+    monkeypatch.setattr("orss.services.run.plan.open_materials", lambda *_, **__: None)
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    assert events.stages[1][0] == 0.0
+    fractions = [fraction for fraction, _ in events.stages]
+    assert fractions == sorted(fractions)
+
+
+def test_the_bar_never_runs_backwards_while_another_process_builds(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def waited(_: object, *, progress: Callable[[float | None], None], **__: object) -> None:
+        for share in (0.8, None, 0.1):
+            progress(share)
+
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    monkeypatch.setattr("orss.services.run.plan.open_materials", waited)
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    fractions = [fraction for fraction, _ in events.stages]
+    assert fractions == sorted(fractions)
+    assert fractions[2] == pytest.approx(0.08)
 
 
 def test_what_the_studio_shows_of_the_parameters_names_no_address() -> None:
