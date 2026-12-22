@@ -175,7 +175,8 @@ A job takes its run by `run_name`, which pins the document revisions (a submit w
 refused), and its packs from the environment variables. The results are the files above in the
 job's output directory. Parameters: `preview` (a quick low-quality run: its product is coarse) and
 `live_preview` (default true: publish pictures while a full run works, see below). The job's cost estimate is that run's own; the
-`/jobs/estimate` route names no run, so it can only give an order of magnitude. Library code may
+`/jobs/estimate` route names no run, so it can only give an order of magnitude
+(`/projects/{slug}/runs/{name}/estimate` names one, and is what the Studio asks). Library code may
 register with `run_files=True` to also accept a `run_path`; never offer that to clients, since it
 reads whatever file they name.
 
