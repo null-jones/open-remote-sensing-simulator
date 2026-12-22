@@ -107,10 +107,10 @@ def test_each_standard_has_its_own_mix_and_paints(
         "uk": {**rare, "hatchback": 0.9, "suv": 0.1},
         "us": {**rare, "hatchback": 0.1, "suv": 0.9},
     }
-    monkeypatch.setattr(PARKING, "FLEET_MIX", mixes)
-    monkeypatch.setattr(
-        PARKING, "FLEET_PAINTS", {"uk": (("car_red", 1.0),), "us": (("car_blue", 1.0),)}
-    )
+    # in place: the recipes hold the same tables
+    for standard, paint in (("uk", "car_red"), ("us", "car_blue")):
+        monkeypatch.setitem(PARKING.FLEET_MIX, standard, mixes[standard])
+        monkeypatch.setitem(PARKING.FLEET_PAINTS, standard, ((paint, 1.0),))
     monkeypatch.setattr(PARKING, "MODEL_CAP", 1.0)
     for standard, paint, most, least in (
         ("uk", "red", "hatchback", "suv"),
