@@ -9,7 +9,8 @@ from tests.services.run.conftest import plate_scene
 
 from orss.materials.starter import load_starter_definition
 from orss.scene.spec.models import ClassSpectrum, SceneSpec
-from orss.services.geometry.report import RunCheck, _materials_problem
+from orss.services.geometry.report import RunCheck
+from orss.services.geometry.run import materials_needed_problem
 from orss.services.jobs import OperationRegistry
 from orss.services.run.job import register_run_operation
 from orss.services.run.plan import materials_problem
@@ -57,12 +58,12 @@ def test_the_surroundings_alone_can_ask_for_a_pack() -> None:
     plain = SimpleNamespace(
         bundle=SimpleNamespace(run=SimpleNamespace(surroundings=None), expanded_scene=scene)
     )
-    assert _materials_problem(cast(RunCheck, plain)) is None
+    assert materials_needed_problem(cast(RunCheck, plain)) is None
     around = SimpleNamespace(
         reflectance=ClassSpectrum.model_validate({"type": "class", "class": "vegetation.grass"})
     )
     plain.bundle.run.surroundings = around
-    assert _materials_problem(cast(RunCheck, plain)) == "no material spectra are set up"
+    assert materials_needed_problem(cast(RunCheck, plain)) == "no material spectra are set up"
 
 
 def test_only_the_simulation_needs_a_run() -> None:
