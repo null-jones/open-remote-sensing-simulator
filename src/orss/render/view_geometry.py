@@ -1,11 +1,16 @@
 """Where each pixel looks from: angles, range and pixel size on a spherical Earth, and the view
 directions a frame needs tables for (ADR-0005).
 
-The scene is flat, built on the plane that touches the Earth at the camera's target. Seen from a
+The scene is flat. For the camera's geometry the Earth is the sphere that the scene's plane
+touches at the camera's target. Seen from a
 camera far away the ground falls away from that plane, so these functions meet each ray with the
 sphere of radius :data:`EARTH_RADIUS_M` plus the pixel's height, and measure angles from the
 vertical at the point met. Directions are (east, north, up) as everywhere; azimuths are
-clockwise from north, from the ground *towards* the camera or the sun.
+clockwise from north, from the ground *towards* the camera or the sun. North is the scene's
+grid north (+y), which differs from true north by about ``x tan(latitude) / R`` radians, ``x``
+metres east of the scene's origin. What a pixel sees is taken at the mean height of what it
+sees: where it sees surfaces at different heights the point lies between them, and it varies
+with the sampling.
 
 The sphere's radius is the mean radius ``R1`` of the WGS 84 / GRS 80 ellipsoid (H. Moritz,
 "Geodetic Reference System 1980", Journal of Geodesy 74, 128, 2000); the ellipsoid's radii of
@@ -23,6 +28,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.views import ViewNode, view_stencil
+from orss.errors import OutsideAnalyticValidityError
 
 if TYPE_CHECKING:
     from orss.render.camera import Camera
@@ -38,6 +44,7 @@ __all__ = [
     "one_view_suffices",
     "pixel_geometry",
     "slant_range_m",
+    "sun_zenith_span_deg",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -128,6 +135,26 @@ def _zenith_azimuth(seen: _Seen, towards: FloatArray) -> tuple[FloatArray, Float
     return zenith, np.where(np.isnan(zenith), np.nan, azimuth)
 
 
+def _sun(camera: Camera, seen: _Seen, zenith_deg: float, azimuth_deg: float) -> FloatArray:
+    """The one direction towards the sun, given at the scene's origin, in the coordinates of the
+    scene: the origin's vertical leans from that of the camera's target by the distance between
+    them over the Earth's radius."""
+    z, a = math.radians(zenith_deg), math.radians(azimuth_deg)
+    sun = np.array([math.sin(z) * math.sin(a), math.sin(z) * math.cos(a), math.cos(z)])
+    x, y = camera.target_m[0], camera.target_m[1]
+    away = math.hypot(x, y)
+    if away > 0.0:
+        lean = away / EARTH_RADIUS_M
+        towards = np.array([-x / away, -y / away, 0.0])  # from the target to the origin
+        axis = np.cross(np.array([0.0, 0.0, 1.0]), towards)
+        sun = (
+            sun * math.cos(lean)
+            + np.cross(axis, sun) * math.sin(lean)
+            + axis * float(axis @ sun) * (1.0 - math.cos(lean))
+        )
+    return np.asarray(np.broadcast_to(sun, seen.up.shape), dtype=np.float64)
+
+
 @dataclass(frozen=True)
 class PixelGeometry:
     """Each array ``(rows, columns)``; NaN where the pixel's ray misses the Earth.
@@ -165,16 +192,16 @@ def pixel_geometry(
         rows: which rows (a strip), ``slice(start, stop)``.
         height_m: height above the plane z = 0 of what each pixel sees, metres, ``(rows,
             columns)`` of the strip or one number.
-        sun_zenith_deg, sun_azimuth_deg: the sun over the target, degrees.
+        sun_zenith_deg, sun_azimuth_deg: the sun at the scene's origin, degrees.
     """
     v, u = np.meshgrid(
         np.arange(camera.rows)[rows] + 0.5, np.arange(camera.cols) + 0.5, indexing="ij"
     )
     seen = _meet(camera, u, v, height_m)
     view_zenith, view_azimuth = _zenith_azimuth(seen, seen.to_camera)
-    z, a = math.radians(sun_zenith_deg), math.radians(sun_azimuth_deg)
-    sun = np.array([math.sin(z) * math.sin(a), math.sin(z) * math.cos(a), math.cos(z)])
-    sun_zenith, sun_azimuth = _zenith_azimuth(seen, np.broadcast_to(sun, seen.up.shape))
+    sun_zenith, sun_azimuth = _zenith_azimuth(
+        seen, _sun(camera, seen, sun_zenith_deg, sun_azimuth_deg)
+    )
 
     def apart(du: float, dv: float) -> FloatArray:
         one = _meet(camera, u - du, v - dv, height_m).point_m
@@ -192,19 +219,61 @@ def pixel_geometry(
     )
 
 
+def _apart_deg(camera: Camera, u: FloatArray, v: FloatArray) -> tuple[float, float]:
+    """The largest angle between the view directions, each in its own local frame, of
+    neighbouring points of a grid: along ``u`` and along ``v``, degrees."""
+    grid_v, grid_u = np.meshgrid(v, u, indexing="ij")
+    seen = _meet(camera, grid_u, grid_v, camera.target_m[2])
+    local = np.stack(
+        [np.sum(seen.to_camera * axis, axis=-1) for axis in (seen.east, seen.north, seen.up)], -1
+    )
+    if not np.isfinite(local).all():
+        raise OutsideAnalyticValidityError(
+            "part of the frame misses the Earth; reduce the view zenith angle or the field of view"
+        )
+
+    def most(one: FloatArray, two: FloatArray) -> float:
+        across = np.linalg.norm(np.cross(one, two), axis=-1)
+        angle = np.arctan2(across, np.sum(one * two, axis=-1))
+        return float(np.degrees(angle.max(initial=0.0)))
+
+    return most(local[:, 1:], local[:, :-1]), most(local[1:], local[:-1])
+
+
 def control_points(
     camera: Camera, spacing_deg: float = CONTROL_SPACING_DEG
 ) -> tuple[FloatArray, FloatArray]:
     """Image coordinates ``u`` and ``v`` of the lines of a frame's control grid: from edge to
-    edge, evenly, neighbours at most ``spacing_deg`` of view direction apart at the image centre
-    (less elsewhere: a pixel's angle is largest at the centre)."""
+    edge, evenly, with neighbouring points at most ``spacing_deg`` apart in view direction as
+    seen from the ground, each from its own vertical. From orbit that angle changes several
+    times faster than the angle at the camera. Where it would take as many cells as there are
+    pixels, the lines are the pixel centres, and nothing is blended.
 
-    def lines(pixels: int) -> FloatArray:
-        angle_rad = camera.gsd_m / camera.altitude_m
-        cells = max(1, math.ceil(pixels * angle_rad / math.radians(spacing_deg) - 1e-9))
-        return np.linspace(0.0, pixels, cells + 1)
+    Raises:
+        OutsideAnalyticValidityError: part of the frame misses the Earth.
+    """
+    pixels = (camera.cols, camera.rows)
+    angle_rad = camera.gsd_m / camera.altitude_m
+    cells = [max(1, math.ceil(n * angle_rad / math.radians(spacing_deg) - 1e-9)) for n in pixels]
 
-    return lines(camera.cols), lines(camera.rows)
+    def lines(n: int, count: int) -> FloatArray:
+        if count >= n > 1:
+            return np.asarray(np.arange(n) + 0.5, dtype=np.float64)
+        return np.asarray(np.linspace(0.0, n, count + 1), dtype=np.float64)
+
+    while True:
+        u, v = (lines(n, count) for n, count in zip(pixels, cells, strict=True))
+        apart = _apart_deg(camera, u, v)
+        more = [
+            count < n and most > spacing_deg * (1.0 + 1e-9)
+            for count, n, most in zip(cells, pixels, apart, strict=True)
+        ]
+        if not any(more):
+            return u, v
+        cells = [
+            min(n, math.ceil(count * most / spacing_deg * 1.02)) if grow else count
+            for count, n, most, grow in zip(cells, pixels, apart, more, strict=True)
+        ]
 
 
 def frame_span_deg(camera: Camera) -> tuple[float, float]:
@@ -227,6 +296,18 @@ def one_view_suffices(span_deg: float, centre_zenith_deg: float) -> bool:
     """ADR-0005, decision 1: one set of tables, at the centre's view, for the whole frame if
     ``span * (1 + 3 tan(centre zenith)) <= 1`` (degrees)."""
     return span_deg * (1.0 + 3.0 * math.tan(math.radians(centre_zenith_deg))) <= 1.0
+
+
+def sun_zenith_span_deg(camera: Camera, sun_zenith_deg: float, sun_azimuth_deg: float) -> float:
+    """How much the sun's zenith angle differs over the image, degrees: the largest less the
+    smallest of its values at a grid of 9 x 9 points from edge to edge, each from that point's
+    own vertical."""
+    v, u = np.meshgrid(
+        np.linspace(0.0, camera.rows, 9), np.linspace(0.0, camera.cols, 9), indexing="ij"
+    )
+    seen = _meet(camera, u, v, camera.target_m[2])
+    zenith, _ = _zenith_azimuth(seen, _sun(camera, seen, sun_zenith_deg, sun_azimuth_deg))
+    return float(np.nanmax(zenith) - np.nanmin(zenith))
 
 
 def frame_view_nodes(camera: Camera, solar_azimuth_deg: float) -> tuple[ViewNode, ...]:

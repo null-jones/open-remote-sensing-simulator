@@ -64,7 +64,8 @@ down). Above 80 degrees a `high_zenith` warning is given because plane-parallel 
 degrades (sec θ is 2% from a spherical shell at 80 degrees and 7.6% at 85). Azimuths are degrees
 **clockwise from north**: 0 north, 90 east, 180 south, 270 west. Solar azimuth is the direction
 from the scene to the sun; view azimuth is the direction from the scene to the sensor. The
-sensor's `altitude_m` with `view_zenith_deg` is flat-Earth geometry in v0.
+sensor's `altitude_m` with `view_zenith_deg` places the camera: its distance is that on a
+spherical Earth where a flat one would be more than 0.1 % longer. The ground is a flat plane.
 
 **Numbers** must be finite: NaN and infinity are rejected everywhere. A number is never
 accepted as a string (`"1.5"`), and `true`/`false` are never numbers. Integer fields

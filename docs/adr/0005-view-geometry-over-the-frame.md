@@ -45,7 +45,7 @@ The near edge of the pointed satellite has the opposite sign and about the same 
 
 **Decision.** With `δ` the largest angle, in degrees, between any pixel's view direction and the image centre's, and `θc` the centre's view zenith: one angle if `δ·(1 + 3·tan θc) ≤ 1`, else the view lattice (decision 2). So δ ≤ 1° at nadir, 0.37° at 30°, 0.25° at 45°, 0.16° at 60°.
 
-**Reason.** Calculated: pixels 1° from the centre direction differ by up to 0.54 % at nadir, 1.0 % at 30°, 2.2 % at 45° and 3.6 % at 60° (dark ground, worst of six wavelengths, two atmospheres, all directions; at 30° looking towards the sun 1.2 %). Taken linearly, the rule keeps the error near 0.6 % at sun 45°. At sun 70° (450 nm only) the figures per degree are up to 1.8 times larger, so up to 0.85 %. Narrow frames take **today's code path, byte for byte**. Rejected: a fixed angle (too loose off nadir); deciding from the computed tables (exact, but output would switch code paths with haze and wavelength, and tests could not predict which).
+**Reason.** Calculated: pixels 1° from the centre direction differ by up to 0.54 % at nadir, 1.0 % at 30°, 2.2 % at 45° and 3.6 % at 60° (dark ground, worst of six wavelengths, two atmospheres, all directions; at 30° looking towards the sun 1.2 %). Taken linearly, the rule keeps the error near 0.6 % at sun 45°. At sun 70° (450 nm only) the figures per degree are up to 1.8 times larger, so up to 1.0 % (the review of WP-1.14c measured 0.97 % at 865 nm, view zenith 45 and 60°, hazy). Narrow frames take **today's code path, byte for byte**. Rejected: a fixed angle (too loose off nadir); deciding from the computed tables (exact, but output would switch code paths with haze and wavelength, and tests could not predict which).
 
 Consequence: most drone frames leave the one-angle path (512 pixels of 10 cm at 500 m is already 4° to the corner), so their radiance changes once. That is the point, and it needs a release note.
 
@@ -131,6 +131,7 @@ Where these differ from the text above, these hold.
 - Amended after the review of WP-1.14b: azimuths 7.5 and 172.5° added (16 × 15 = 240 nodes; slopes from parabolas, Catmull-Rom where the spacing is equal). Without them the path radiance was 0.40 % off at view zenith 69°, relative azimuth 170°, sun 70°; with them 0.07 % there and 0.17 % at (69°, 157°). The evaluation of 32 more nodes adds about 1 % to the solving time (estimated from the measured cost per node). Tables of `|g|` above 0.85 are refused. A full lattice is now about 380 MB at 2101 wavelengths. Measured on 144 wavelengths with the gas table: 109 kB a node, so about 330 MB for a full lattice at 2101 wavelengths, and the default 500 MB bound holds one such set.
 
 - Amended in WP-1.14c: control points are at most 1° apart, not 2°. At 2° the blend differs from interpolation by up to 0.47 % (above the 0.05 % expected here), at 1° by up to 0.12 %. Satellite ranges differ from the flat ones by 1.7 % at 30° off nadir (33° at the ground) from 600 km.
+- Amended after the review of WP-1.14c: the 1° is measured between the view directions at the ground, each from its own vertical, not at the camera; from 35 786 km the two differ ninefold.
 
 ## Testing
 
