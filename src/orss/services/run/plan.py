@@ -44,7 +44,6 @@ from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
     SKY_BASES,
-    VIEW_LAYERS,
     PreviewSettings,
     RunEstimate,
     estimate_run,
@@ -525,31 +524,6 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
     return key, *found[key]
 
 
-def refuse_view_layers_on_terrain(ground_type: str, outputs: Sequence[str]) -> None:
-    """The view layers are measured on a flat ground: until they are given the terrain's height
-    (``Camera.on_terrain``), a run on other ground that asks for them is refused, so that no
-    product carries flat-ground angles and ranges for hills.
-
-    Raises:
-        SpecValidationError: naming ``/outputs`` of the run.
-    """
-    asked = [name for name in outputs if name in VIEW_LAYERS]
-    if ground_type == "flat" or not asked:
-        return
-    raise SpecValidationError(
-        [
-            Issue(
-                "run",
-                "/outputs",
-                IssueCode.UNSUPPORTED_BY_BACKEND,
-                f"{', '.join(asked)} cannot be written for a run on {ground_type} ground yet; "
-                "leave the view geometry layers out of outputs",
-                ", ".join(asked),
-            )
-        ]
-    )
-
-
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -588,7 +562,6 @@ def plan_run(
     if sun_warning is not None:
         warnings.insert(0, sun_warning)
 
-    refuse_view_layers_on_terrain(scene.ground.type, run.outputs)
     camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
     require_product(bundle, preview=preview)
     blur = run_blur(bundle, camera)
