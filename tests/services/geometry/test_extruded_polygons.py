@@ -1,6 +1,7 @@
 """Geometry checks and the plan view judge extruded polygons by their outlines (WP-2.10b-3)."""
 
 import io
+import re
 import time
 from typing import Any
 
@@ -113,3 +114,50 @@ def test_a_rectangle_is_drawn_as_the_box_and_a_yard_stays_open() -> None:
     ring = _plan({"r": outline(house(rect(-20, -20, 20, 20), holes=[rect(-10, -10, 10, 10)]))})
     full = _plan({"r": outline(house(rect(-20, -20, 20, 20)))})
     assert np.any(ring != full, axis=-1).sum() > 1000
+
+
+@pytest.mark.parametrize("turn", [0.0, 33.0])
+@pytest.mark.parametrize(
+    ("east", "north", "up"),
+    [
+        (20.0, 0.0, 0.0),  # clear
+        (4.0, 0.0, 0.0),  # overlapping the other box
+        (6.0, 0.0, 0.0),  # sharing a wall with it
+        (20.0, 0.0, 2.0),  # floating
+        (20.0, 0.0, -1.5),  # partly below the ground
+        (20.0, 0.0, -9.0),  # wholly below it
+    ],
+)
+def test_a_rectangle_polygon_gets_the_checks_of_a_box(
+    east: float, north: float, up: float, turn: float
+) -> None:
+    found = []
+    for moved in (
+        (box(6.0, 4.0, 3.0), at(east, north, up + 1.5, turn)),
+        (house(rect(-3, -2, 3, 2), top=3.0), at(east, north, up, turn)),
+    ):
+        other = (box(6.0, 4.0, 3.0), at(0, 0, 1.5, turn), "building")
+        checks = check_geometry(scene({"other": other, "it": (*moved, "building")}))
+        found.append(
+            [
+                (
+                    p.code,
+                    p.objects,
+                    p.count,
+                    p.lines,
+                    re.findall(r"reaches [\d.]+ m below|: move .*?\)|floats [\d.]+ m", p.message),
+                )
+                for p in checks.problems
+            ]
+        )
+    assert found[0] == found[1]
+    # something is found wherever something is wrong: a shared wall is not
+    assert bool(found[0]) is not (east in (6.0, 20.0) and up == 0.0)
+
+
+def test_a_polygon_below_the_ground_is_not_called_centred() -> None:
+    sunk = (house(rect(0, 0, 4, 4)), at(0, 0, -1), "building")
+    found = codes({"h": sunk})["partly_below_ground"]
+    assert "translation_m z = 0 (now -1)" in found
+    assert "base_m above its origin" in found
+    assert "centred" not in found

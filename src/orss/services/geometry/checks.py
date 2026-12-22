@@ -19,7 +19,14 @@ from orss.scene.footprints import contains, shared_area
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec
 from orss.services.geometry.camera import Camera, azimuth_deg
-from orss.services.geometry.instances import CYLINDER, MESH, SPHERE, Instances, instances_of
+from orss.services.geometry.instances import (
+    CYLINDER,
+    MESH,
+    POLYGON,
+    SPHERE,
+    Instances,
+    instances_of,
+)
 from orss.services.geometry.models import (
     GeometryProblem,
     GeometryReport,
@@ -190,18 +197,25 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
         for k in indices[:_EXAMPLES]:
             name = items.names[k]
             z = z_of[name]
-            examples.append(
+            said = (
                 f"{_label(items, k)} at {_at(items.center[k])} reaches {_n(-low[k])} m below; "
                 f"for it to stand on the ground use translation_m z = {_n(z - low[k])} "
-                f"(now {_n(z)}), "
-                f"half its height of {_n(height[k])} m for a centred shape"
+                f"(now {_n(z)})"
             )
+            if items.kind[k] != POLYGON:
+                said += f", half its height of {_n(height[k])} m for a centred shape"
+            examples.append(said)
         found.add(
             code,
             f"{_plural(len(_things(items, indices)))} {words}",
             _things(items, indices),
             examples,
-            "Primitives are centred on their origin: a box stands on the ground at z = height / 2",
+            (
+                "An extruded polygon starts base_m above its origin"
+                if (items.kind[indices] == POLYGON).all()
+                else "Primitives are centred on their origin: a box stands on the ground at "
+                "z = height / 2"
+            ),
             lines=_each(_things(items, indices), short),
         )
 

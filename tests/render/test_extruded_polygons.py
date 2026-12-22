@@ -358,3 +358,56 @@ def test_energy_grey_courtyard_matches_four_boxes() -> None:
     a, b = renders(boxes), renders(ring)
     error = np.sqrt(a.var(0, ddof=1) / len(a) + b.var(0, ddof=1) / len(b))
     assert (np.abs(a.mean(0) - b.mean(0)) <= 5 * error + 1e-6).all()
+
+
+# --------------------------------------------------------------------------- layered roof
+
+
+def test_a_layered_roof_has_the_abundances_of_its_painted_area() -> None:
+    # an 8 x 8 m roof 4 m up with paint from its west edge to x = 3.25 m
+    paint = {
+        "type": "markings",
+        "material": "paint",
+        "strokes": [{"type": "segment", "start_m": [-2, 4], "end_m": [3.25, 4], "width_m": 20}],
+    }
+    scene = compile_scene(
+        SceneSpec.model_validate(
+            {
+                "kind": "scene",
+                "schema_version": 0,
+                "sun": {"type": "angles", "solar_zenith_deg": 30, "solar_azimuth_deg": 90},
+                "ground": {"material": "m"},
+                "materials": {
+                    "m": {"reflectance": RHO},
+                    "paint": {"reflectance": 0.8},
+                    "roof": {"type": "layered", "base": {"material": "m"}, "layers": [paint]},
+                },
+                "objects": {
+                    "h": {
+                        "geometry": _prism(_rect(0, 0, 8, 8), 4.0),
+                        "material": "m",
+                        "slots": {"roof": "roof"},
+                        "semantic_class": "building",
+                        "instance_id": 1,
+                    }
+                },
+            }
+        )
+    )
+    n, gsd = 16, 0.5  # pixel edges at whole and half metres: the paint ends half-way in column 6
+    renderer = Renderer(
+        scene,
+        Camera(n, n, gsd, target_m=(4.0, 4.0, 4.0), projection="orthographic"),
+        30.0,
+        90.0,
+        settings=RenderSettings(samples_per_pixel=64, max_depth=1),
+    )
+    _, _, truth, _ = _render(renderer)
+    share = truth.material_abundance[..., scene.labels.materials.index("paint")]
+    assert (truth.instance_id == 1).all()
+    np.testing.assert_allclose(truth.height_m, 4.0, atol=1e-4, rtol=0)
+    np.testing.assert_allclose(share[:, :6], 1.0, atol=1e-6, rtol=0)
+    np.testing.assert_allclose(share[:, 7:], 0.0, atol=1e-6, rtol=0)
+    # Column 6 is half painted. Its 16 x 64 samples, if independent, would give a standard
+    # error of sqrt(0.25 / 1024) = 0.0156 (stratified samples do better): five of those.
+    assert share[:, 6].mean() == pytest.approx(0.5, abs=0.08)
