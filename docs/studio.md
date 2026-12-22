@@ -40,8 +40,8 @@ keep working.
 
 The project's name, top left, opens its menu: earlier runs, a new project and the examples, and
 the other projects, newest first. Without a project the Studio shows the list of projects. The
-half-filled circle, top right, goes round three themes: the system's (the start), light and dark;
-its tooltip says which is on.
+half-filled circle, top right, goes round three themes: from the system's (the start) to the one
+the system does not show, then the other, then the system's again; its tooltip says which is on.
 
 **Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
 reached.
