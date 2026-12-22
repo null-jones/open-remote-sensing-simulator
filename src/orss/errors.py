@@ -1558,6 +1558,24 @@ class OutsideProjectionError(GeoError):
     code = "outside_projection"
 
 
+class ElevationFileError(GeoError):
+    """An elevation file is broken, or holds something the reader does not take."""
+
+    code = "elevation_file"
+
+
+class ElevationLimitError(GeoError):
+    """Reading an elevation file, or the part of it asked for, would exceed a size limit."""
+
+    code = "elevation_limit"
+
+
+class ElevationHashError(GeoError):
+    """An elevation file is not the one whose SHA-256 was given."""
+
+    code = "elevation_hash"
+
+
 class OsmError(OrssError, ValueError):
     """An OpenStreetMap extract cannot be read (:mod:`orss.osm`). The message names the file,
     the place in it and what is wrong."""

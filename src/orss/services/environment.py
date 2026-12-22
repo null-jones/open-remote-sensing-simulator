@@ -41,6 +41,7 @@ __all__ = [
     "HostInfo",
     "Probes",
     "check_cuda",
+    "check_h5py",
     "check_libradtran",
     "check_mitsuba",
     "check_python",
@@ -369,6 +370,14 @@ def check_cuda(probes: Probes) -> ComponentStatus:
     return ComponentStatus(name, False, True, names, version=gpus[0][1])
 
 
+def check_h5py(probes: Probes) -> ComponentStatus:
+    """Whether NetCDF-4 files (a measured solar spectrum) can be read (optional component)."""
+    name = "h5py (measured sun)"
+    if probes.find_module("h5py"):
+        return ComponentStatus(name, False, True, "the 'solar' extra is installed")
+    return ComponentStatus(name, False, False, "not installed: the 'solar' extra")
+
+
 def collect_report(probes: Probes | None = None, host: HostInfo | None = None) -> EnvironmentReport:
     """Run every check and return the report. Arguments default to the real machine."""
     probes = probes or Probes()
@@ -378,5 +387,6 @@ def collect_report(probes: Probes | None = None, host: HostInfo | None = None) -
         check_mitsuba(probes, host.python_executable),
         check_libradtran(probes),
         check_cuda(probes),
+        check_h5py(probes),
     )
     return EnvironmentReport(orss_version=__version__, host=host, components=components)

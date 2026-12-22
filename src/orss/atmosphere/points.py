@@ -16,8 +16,8 @@ from __future__ import annotations
 import multiprocessing
 import os
 import warnings
-from collections.abc import Iterator, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Executor, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -144,22 +144,30 @@ def _single_threaded_children() -> Iterator[None]:
                 os.environ[name] = value
 
 
-def _solve_all(
-    solver: Solver, wavelength_nm: FloatArray, absorption: FloatArray, workers: int
-) -> FloatArray:
-    chunks = [
-        (solver, wavelength_nm[i : i + _CHUNK], absorption[i : i + _CHUNK])
-        for i in range(0, wavelength_nm.size, _CHUNK)
-    ]
-    if workers == 1 or len(chunks) == 1:
-        return np.concatenate([_solve_chunk(chunk) for chunk in chunks])
+def _anchor(args: tuple[Solver, float, FloatArray, bool]) -> Node:
+    solver, wavelength_nm, absorption, sky = args
+    return solver.solve(wavelength_nm, absorption, sky=sky)
+
+
+@contextmanager
+def _pool(workers: int) -> Iterator[Executor | None]:
+    """Worker processes for the anchors and the points, or ``None`` to solve here."""
+    if workers == 1:
+        yield None
+        return
     context = multiprocessing.get_context("spawn")
+    with (
+        _single_threaded_children(),
+        ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool,
+    ):
+        yield pool
+
+
+def _map[T, R](function: Callable[[T], R], tasks: list[T], pool: Executor | None) -> list[R]:
+    if pool is None or len(tasks) == 1:
+        return [function(task) for task in tasks]
     try:
-        with (
-            _single_threaded_children(),
-            ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool,
-        ):
-            return np.concatenate(list(pool.map(_solve_chunk, chunks)))
+        return list(pool.map(function, tasks))
     except BrokenProcessPool:
         # For example a script without an ``if __name__ == "__main__"`` guard.
         warnings.warn(
@@ -167,7 +175,17 @@ def _solve_all(
             RuntimeWarning,
             stacklevel=2,
         )
-        return np.concatenate([_solve_chunk(chunk) for chunk in chunks])
+        return [function(task) for task in tasks]
+
+
+def _solve_all(
+    solver: Solver, wavelength_nm: FloatArray, absorption: FloatArray, pool: Executor | None
+) -> FloatArray:
+    chunks = [
+        (solver, wavelength_nm[i : i + _CHUNK], absorption[i : i + _CHUNK])
+        for i in range(0, wavelength_nm.size, _CHUNK)
+    ]
+    return np.concatenate(_map(_solve_chunk, chunks, pool))
 
 
 def _bracket(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64], FloatArray]:
@@ -247,21 +265,18 @@ def solve_points(
     references = [key for key in _SKY_REFERENCES if key not in keys]
     keys = references + keys
 
-    anchors = np.empty((len(keys), 2, 4))
-    skies = []
-    for a, (p, q, r) in enumerate(keys):
-        layers = ANCHOR_DEPTHS[q] * shapes[r]
-        wavelength = ANCHOR_WAVELENGTHS_NM[p]
-        for k, solver in enumerate((fine, coarse)):
-            node = solver.solve(wavelength, layers, sky=k == 0)
-            anchors[a, k] = (
-                node.path,
-                node.diffuse_irradiance,
-                node.upward_diffuse,
-                node.spherical_albedo,
-            )
-            if k == 0:
-                skies.append(node.sky_bins)
+    tasks = [
+        (solver, ANCHOR_WAVELENGTHS_NM[p], ANCHOR_DEPTHS[q] * shapes[r], sky)
+        for p, q, r in keys
+        for solver, sky in ((fine, True), (coarse, False))
+    ]
+    with _pool(workers) as pool:
+        nodes = _map(_anchor, tasks, pool)
+        solved = _solve_all(coarse, wavelength_nm, absorption, pool)
+    anchors = np.array(
+        [[n.path, n.diffuse_irradiance, n.upward_diffuse, n.spherical_albedo] for n in nodes]
+    ).reshape(len(keys), 2, 4)
+    skies = [n.sky_bins for n in nodes[::2]]
     ratio = np.where(anchors[:, 1] > _TINY, anchors[:, 0] / np.maximum(anchors[:, 1], _TINY), 1.0)
     candidates = [a for a, key in enumerate(keys) if key in _SKY_REFERENCES]
     fit = SkyFit(np.stack(skies), anchors[:, 0, 1], sky_shapes, candidates)
@@ -280,7 +295,7 @@ def solve_points(
         correction += w[:, np.newaxis] * ratio[index]
         targets += w[:, np.newaxis] * fit.targets[index]
 
-    values = _solve_all(coarse, wavelength_nm, absorption, workers) * correction
+    values = solved * correction
     diffuse = np.maximum(values[:, 1], 0.0)
     return PointSolution(
         wavelength_nm=wavelength_nm.copy(),
