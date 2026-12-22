@@ -978,3 +978,15 @@ The atmosphere is plane-parallel and the aerosol phase function Henyey-Greenstei
 no sharp hot spot: the backscatter direction is smooth. With both zeniths at most 70 degrees the
 upwelling scattering angle is at least 40 degrees, so the forward peak of the aerosol itself
 never enters the path radiance. Surface glint is computed per pixel and is not interpolated.
+
+**Error against `compute`**, at seeded random views and at the backscatter, the most forward and
+the near-mirror directions, none of them used to choose the scheme. Without gas lines (840
+comparisons; three atmospheres, one with g 0.85 and optical depth 1; sun 30, 45, 60, 70 degrees;
+sensor at 3 km and in space; 450 to 1650 nm), relative error in percent, maximum / 95th
+percentile: path radiance 0.14 / 0.05 (0.02 to view zenith 45, 0.05 to 60), `t_d` 0.05 / 0.02,
+`T_up + t_d` 0.03 / 0.01, `T_up` and two-way products exact to rounding.
+
+With the HITRAN table in O2, water and CO2 bands (two cases, 16 views, so a small sample):
+`T_up` 0.04 / 0.004, path radiance 0.13 / 0.12, `t_d` 0.08 / 0.04, two-way direct 0.06 / 0.006,
+two-way sky 0.69 / 0.25, adjacency 0.14 / 0.04, direct coupling 0.39 / 0.03. The two-way sky
+figure is above 0.5 percent; it is inside the 1 percent budget.

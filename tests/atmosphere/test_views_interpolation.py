@@ -172,7 +172,8 @@ def test_nothing_jumps_on_the_way_through_nadir(
 def test_between_nodes_the_tables_are_near_a_direct_solution(
     lattice: dict[ViewNode, AtmosphereTables], zenith_deg: float, relative_deg: float
 ) -> None:
-    """The stated bound is 0.5 % for every view-dependent quantity up to 70 degrees zenith."""
+    """The stated bound without gas lines is 0.5 % for every view-dependent quantity up to 70
+    degrees zenith."""
     between = _at(lattice, zenith_deg, relative_deg)
     direct = BACKEND.compute(STATE, between.geometry, GRID)
     for name in QUANTITIES:
