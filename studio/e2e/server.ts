@@ -42,12 +42,7 @@ export class Server {
         (r) => r.ok,
         () => false,
       );
-      if (up) {
-        // Works round a fault in the server, not in the Studio: two first requests that import
-        // orss.materials at the same moment both answer 500. Remove once the service is fixed.
-        await fetch(`${this.url}/api/v1/schemas/scene`);
-        return;
-      }
+      if (up) return;
       await new Promise((r) => setTimeout(r, 200));
     }
     throw new Error('orss serve did not start');
