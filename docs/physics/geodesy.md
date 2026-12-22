@@ -1,4 +1,4 @@
-# Geodesy: map projection and local frame
+# Geodesy: map projection, local frame and elevation files
 
 Code: `orss.geo`. Design: [ADR-0003](../adr/0003-georeferencing-and-terrain.md).
 
@@ -55,3 +55,61 @@ is not corrected.
 | Meridian arc by numerical integration | northing on the central meridian, pole included |
 | Finite differences of the projection with the meridian radius | scale, convergence |
 | Vincenty's inverse geodesic (1975), written in the test | local-frame distance and bearing |
+
+## Elevation files (`read_elevation`)
+
+A single-band GeoTIFF or BigTIFF, cloud-optimised included, on the local disk.
+
+| Item | Accepted |
+|---|---|
+| Samples | int16, float32, float64 |
+| Compression | none, LZW, deflate; predictor 1, 2, or 3 (floating point) |
+| Layout | strips or tiles, either byte order; absent tiles of sparse files are missing |
+| Coordinates | geographic WGS 84, NAD83, ETRS89; UTM on those datums |
+| Elevation unit | metres; `elevation_unit="m"` must be given if the file names none (feet are not read) |
+| Missing samples | NaN, the `GDAL_NODATA` value or the caller's `nodata`; absent tiles of a sparse file become missing |
+| Vertical datum | as the file names it (GeoKeys 4096, 4097), else as the caller states, else unknown |
+
+USGS 3DEP is metres above NAVD88 and Copernicus GLO-30 metres above EGM2008; neither file
+says so. A sample of exactly -9999 that is not declared as nodata is refused, unless
+`allow_minus_9999` says it is a real height or depth. A Predictor tag on uncompressed data is
+ignored, as libtiff does.
+
+Sample positions follow OGC 19-008r4: the tie point is the sample itself for PixelIsPoint and
+the cell's corner for PixelIsArea (the default), so area samples sit half a cell in. Missing
+samples (NaN, the `GDAL_NODATA` value, absent tiles) are NaN, never zero. A crop returns the
+samples covering a latitude and longitude box with one beyond each side.
+
+**Refused:** ellipsoidal heights, other units, depths (positive down), a scale or offset on the values, rotated grids,
+transparency masks, several bands, and elevations outside -12 000 to 10 000 m (usually an
+undeclared nodata value).
+
+**Safety.** Every directory and offset is checked against the file before parsing; sizes are
+checked before decoding (`ElevationLimits`: file 4 GiB, strip or tile 64 MiB, result 1 GiB,
+all the strips or tiles decoded 4 GiB);
+no strip or tile is inflated past its declared size. The file is read once whole for its
+SHA-256, then only the blocks the crop touches. Not detected: a changed sample in an
+uncompressed file, except through the hash.
+
+**Memory.** For a 102 by 102 crop of a 10 000 by 10 000 float32 file (330 to 400 MB), the
+traced peak was 3 MB with 512-pixel deflate tiles or 16-row strips and 8 MB with uncompressed
+1024-pixel tiles, in 0.4 to 0.6 s including the hash (macOS arm64, 2026-12-21). Reading that
+whole file peaked at 388 MB, little more than the 381 MiB grid itself.
+
+**Decoding.** `tifffile` reads the tags. Deflate uses `zlib`. LZW uses Pillow's libtiff, which
+is given the bytes as an 8-bit image: given the real sample type, Pillow 13.0.0 cannot read
+float64, and returns wrong values without an error for big-endian compressed int16 and
+float32. Byte order and predictors are undone with NumPy.
+
+## Libraries for elevation files
+
+Inspected in the installed macOS arm64 wheels on 2026-12-21; Linux wheels were not inspected.
+
+| Wheel | Licence | Bundled |
+|---|---|---|
+| tifffile 2026.12.12 | BSD-3-Clause | nothing: pure Python (`py3-none-any`), needs only NumPy |
+| Pillow 13.0.0 | MIT-CMU | libtiff, libjpeg-turbo, zlib-ng, liblzma, libwebp, OpenJPEG, libavif, FreeType (FTL), HarfBuzz, Little CMS, libxcb, brotli; its SBOM and `.dylibs` |
+
+Pillow's SBOM also lists FriBiDi (LGPL-2.1+) and libimagequant (GPL-3.0+) as *optional*.
+Neither is in the wheel. libimagequant support is not built. FriBiDi is not linked, but
+Pillow's text layout would load it at run time if the system had one.
