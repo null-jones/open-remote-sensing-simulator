@@ -28,6 +28,7 @@ from orss.scene.spec import SceneSpec
 from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
+from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.estimate import (
     SKY_BASES,
     PreviewSettings,
@@ -332,7 +333,8 @@ def plan_run(
     shas = [p.content_sha256 for p in packs if p is not None]
     attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
     estimate = estimate_run(bundle, preview=preview, settings=settings)
-    traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size)
+    noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
+    traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size, noise_nm)
     estimate = replace(
         estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
     )

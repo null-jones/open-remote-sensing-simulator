@@ -598,6 +598,9 @@ step and the number of points; give the run an explicit `spectral_grid` with a l
 steps (to within 1e-6 of a step) and at most 100 000 wavelengths; `transfer_step_nm` is at least
 the grid step; outputs are not repeated.
 
+`noise_estimate` (default `true`) writes each pixel's sampling noise as truth layers, at the price of
+a somewhat noisier image ([running.md](running.md#sampling-noise)).
+
 ---
 
 ## Ids, paths and text
