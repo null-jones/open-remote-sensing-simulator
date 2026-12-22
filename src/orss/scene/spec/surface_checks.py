@@ -6,6 +6,7 @@ per million evaluated points for each kind of layer, and bounds on how many rand
 surface may have and how many may overlap one point.
 """
 
+import functools
 import math
 from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING
@@ -17,6 +18,7 @@ from orss.scene.spec.surfaces import (
     BlendLayer,
     CracksLayer,
     CrossingStroke,
+    InsideAreasMask,
     LayeredMaterial,
     MarkingsLayer,
     NearObjectsMask,
@@ -29,6 +31,7 @@ from orss.scene.spec.surfaces import (
     SpotsLayer,
     Stroke,
 )
+from orss.scene.surface import InsideAreas
 from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
@@ -39,6 +42,9 @@ MAX_SECONDS_PER_MILLION = 30.0
 """Largest estimated time to evaluate one surface at a million points."""
 MAX_SHAPES = 1_000_000
 """Most random or listed shapes (patches, spots, crack pieces, strokes) over one surface."""
+MAX_EDGE_TESTS = 2000.0
+"""Most outline edges and line pieces one point may be tested against in an ``inside_areas``
+mask: about 20 microseconds per point on one core."""
 MAX_OVERLAP = 100.0
 """Most random shapes expected to overlap the neighbourhood of one point."""
 
@@ -214,7 +220,19 @@ def _layer_seconds(layer: object) -> float:
     else:
         seconds = 0.6
     seconds += 0.02 * _random_shapes(layer)[1]
-    return seconds + 0.1 * len(getattr(layer, "masks", ()))
+    for mask in getattr(layer, "masks", ()):
+        seconds += 0.1
+        if isinstance(mask, InsideAreasMask):
+            seconds += 1.0 + 0.01 * _edge_tests(mask)
+    return seconds
+
+
+@functools.lru_cache(maxsize=64)
+def _edge_tests(mask: InsideAreasMask) -> float:
+    return InsideAreas(
+        tuple((area.outer_m, area.holes_m) for area in mask.areas),
+        tuple((line.points_m, line.width_m) for line in mask.lines),
+    ).tests_per_point
 
 
 def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
@@ -237,6 +255,14 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
 
     shapes = 0.0
     for index, layer in enumerate(surface.layers):
+        for j, mask in enumerate(layer.masks):
+            if isinstance(mask, InsideAreasMask) and (tests := _edge_tests(mask)) > MAX_EDGE_TESTS:
+                yield problem(
+                    ("layers", index, "masks", j),
+                    f"a point would be tested against about {tests:.0f} edges and line pieces "
+                    f"(at most {MAX_EDGE_TESTS:.0f}): simplify ragged outlines, or overlap "
+                    "fewer areas and lines",
+                )
         density, overlap = _random_shapes(layer)
         if overlap > MAX_OVERLAP:
             yield problem(

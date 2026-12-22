@@ -21,6 +21,7 @@ such as numba, which is a new dependency.
 
 from orss.scene.surface._common import CoverageField
 from orss.scene.surface._scatter import CACHE_BYTES
+from orss.scene.surface.areas import InsideAreas
 from orss.scene.surface.fields import (
     BlockCracks,
     Cluster,
@@ -78,6 +79,7 @@ __all__ = [
     "Cracks",
     "Crossing",
     "Footprint",
+    "InsideAreas",
     "InsidePolygon",
     "Inverse",
     "Markings",

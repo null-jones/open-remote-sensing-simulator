@@ -39,8 +39,20 @@ from orss.specs.base import (
 )
 from orss.specs.codes import IssueCode
 
-MAX_LAYERS = 32
-"""Most layers in one surface."""
+MAX_LAYERS = 64
+"""Most layers in one surface (a ground with a layer per material and label class, ADR-0002)."""
+MAX_AREAS = 5000
+"""Most areas in one ``inside_areas`` mask."""
+MAX_WIDTH_LINES = 5000
+"""Most lines in one ``inside_areas`` mask."""
+MAX_HOLES = 1000
+"""Most holes in one area."""
+MAX_MASK_CORNERS = 20_000
+"""Most corners and line points in one ``inside_areas`` mask. A document is read, checked and
+saved as text on every edit: at 20 000 corners that takes about a second (and a patch about four,
+measured on a loaded 8-core Mac), at 200 000 five to eight. Utrecht's inner streets have about
+4000. Larger places should, later, keep outlines in a file beside the scene, checked by hash
+like meshes."""
 MAX_BLEND = 8
 """Most materials in one blend."""
 MAX_STROKES = 1000
@@ -318,8 +330,73 @@ class NearObjectsMask(_Around):
     )
 
 
+Ring = Annotated[tuple[Point2, ...], Field(min_length=3, max_length=MAX_MASK_CORNERS)]
+LineWidth = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.05, le=200)]
+
+
+class AreaShape(SpecModel):
+    """An outline with holes."""
+
+    outer_m: Ring = Field(description="Corners [east, north] in order; the last joins the first.")
+    holes_m: tuple[Ring, ...] = Field(
+        default=(), max_length=MAX_HOLES, description="Outlines of the parts left out."
+    )
+
+
+class WidthLine(SpecModel):
+    """Connected straight lines of one width, with round ends and joins."""
+
+    points_m: Annotated[
+        tuple[Point2, ...], Field(min_length=2, max_length=MAX_MASK_CORNERS)
+    ] = Field(description="Points [east, north] in order.")
+    width_m: LineWidth = Field(description="Full width in metres, 0.05 to 200.")
+
+
+class InsideAreasMask(_Mask):
+    """Inside any of many areas, or within half its width of any of many lines (hard edges).
+
+    An area is decided by the even-odd rule over its outline and holes, with points on edges
+    going to one side, so that each point on an edge shared by two areas lies in exactly one.
+    """
+
+    type: Literal["inside_areas"] = Field(description="Selects this mask.")
+    areas: tuple[AreaShape, ...] = Field(
+        default=(), max_length=MAX_AREAS, description="Outlines, which may overlap."
+    )
+    lines: tuple[WidthLine, ...] = Field(
+        default=(), max_length=MAX_WIDTH_LINES, description="Lines with a width, such as roads."
+    )
+
+    @model_validator(mode="after")
+    def _check_size(self) -> Self:
+        if not self.areas and not self.lines:
+            raise_problems(
+                [_problem("areas", "is required: give 'areas' or 'lines'", IssueCode.REQUIRED)]
+            )
+        corners = sum(
+            len(area.outer_m) + sum(len(hole) for hole in area.holes_m) for area in self.areas
+        ) + sum(len(line.points_m) for line in self.lines)
+        if corners > MAX_MASK_CORNERS:
+            raise_problems(
+                [
+                    _problem(
+                        "areas" if self.areas else "lines",
+                        f"the mask has {corners} corners and line points; at most "
+                        f"{MAX_MASK_CORNERS}: simplify the outlines or cover a smaller place",
+                        IssueCode.TOO_MANY,
+                    )
+                ]
+            )
+        return self
+
+
 Mask = Annotated[
-    InsidePolygonMask | NearEdgeMask | NearPolylineMask | NearFootprintsMask | NearObjectsMask,
+    InsidePolygonMask
+    | InsideAreasMask
+    | NearEdgeMask
+    | NearPolylineMask
+    | NearFootprintsMask
+    | NearObjectsMask,
     Field(discriminator="type"),
 ]
 
