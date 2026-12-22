@@ -962,7 +962,8 @@ def view_of(
 
 
 def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
-    """A short line for each finding; the last of a kind counts those left out."""
+    """A short line for each finding; the last of a kind that names objects counts those left
+    out."""
     found: list[ViewCheck] = []
     for problem in report.problems:
         # a report made without lines: its headline
@@ -974,7 +975,8 @@ def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
                     text=text,
                     objects=objects,
                     advice=problem.message,
-                    more=max(left, 0) if problem.lines else 0,
+                    # a line about the whole scene stands for all of it
+                    more=max(left, 0) if problem.lines and objects else 0,
                 )
             )
     return tuple(found)

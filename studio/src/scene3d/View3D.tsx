@@ -332,11 +332,6 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             {data && <AboutScene info={data} />}
           </About>
         </span>
-        {coarse && !sharp.error && (
-          <span className="view3d-mark" role="status">
-            Sharpening…
-          </span>
-        )}
         {boxes > 0 && (
           <span className="view3d-mark warning">
             {boxes} as boxes
@@ -419,6 +414,12 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
 
       <div className="view3d-body">
         <div className="view3d-stage" ref={holder}>
+          {/* On the picture, not in the toolbar: a mark coming and going there would move it. */}
+          {coarse && !sharp.error && drawn?.endsWith('coarse') && (
+            <p className="view3d-sharpening" role="status">
+              Sharpening…
+            </p>
+          )}
           <canvas
             ref={canvas}
             style={shape}

@@ -263,7 +263,9 @@ test('failing a geometry check marks the object', async ({ page, request }) => {
     page.getByRole('button', { name: /north_box.*fails a geometry check/ }),
   ).toBeVisible();
   const checks = page.getByRole('region', { name: 'Geometry checks' });
-  await expect(checks.getByRole('button', { name: 'north_box is below the ground' })).toBeVisible();
+  await expect(
+    checks.getByRole('button', { name: 'north_box is below the ground', exact: true }),
+  ).toBeVisible();
   // The advice is behind the information mark, not on screen.
   await expect(checks).not.toContainText('translation_m');
   await checks.getByRole('button', { name: 'About: north_box is below the ground' }).click();
@@ -283,7 +285,7 @@ test('a check line selects and frames what it names', async ({ page, request }) 
   await page.goto('/p/pairs/view3d/scene/met');
   await drawn(page);
   const before = await at(page, [12, 0, 1]);
-  await page.getByRole('button', { name: 'east_box overlaps west_box' }).click();
+  await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
   // Both come to the middle of the picture, and nearer.
   const box = (await canvas(page).boundingBox())!;
   const after = await at(page, [11.5, 0, 1]);
@@ -296,7 +298,7 @@ test('a check line selects and frames what it names', async ({ page, request }) 
   expect(after).not.toEqual(before);
   await shot(page, '3d-check-framed-dark');
   await page.getByRole('button', { name: 'Top' }).click();
-  await page.getByRole('button', { name: 'east_box overlaps west_box' }).click();
+  await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
   const top = await at(page, [11.5, 0, 1]);
   expect(Math.hypot(top.x - box.width / 2, top.y - box.height / 2)).toBeLessThan(box.width * 0.1);
 });
@@ -717,7 +719,7 @@ test('another scene is drawn on the same canvas, the old picture staying until i
   // Hold the next model back, to see what is shown meanwhile.
   let release = () => {};
   const held = new Promise<void>((resolve) => (release = resolve));
-  await page.route('**/view3d/model.glb?scene=other', async (route) => {
+  await page.route('**/view3d/model.glb?scene=other*', async (route) => {
     await held;
     await route.continue();
   });
@@ -858,8 +860,7 @@ test('the first view of a run has the whole scene in frame, even for a flat came
     [-12, 0],
   ])
     for (const dx of [-1, 1])
-      for (const dy of [-1, 1])
-        for (const z of [0, 2]) corners.push([x! + dx, y! + dy, z]);
+      for (const dy of [-1, 1]) for (const z of [0, 2]) corners.push([x! + dx, y! + dy, z]);
   const points = [];
   for (const corner of corners) points.push(await at(page, corner));
   for (const p of points) {

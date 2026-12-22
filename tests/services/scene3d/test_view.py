@@ -14,6 +14,7 @@ from view_helpers import Glb, box, scene_of
 from orss.errors import OrssError, RenderError, ViewTooLargeError
 from orss.scene.layered import compile_scene
 from orss.scene.scatter import expand_scatter
+from orss.services.geometry.models import GeometryProblem, GeometryReport, ObjectCounts
 from orss.services.scene3d import view as view_module
 from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
 from orss.services.scene3d.meshes import CutOut, SimpleMesh, file_mesh_loader, primitive
@@ -682,3 +683,25 @@ def test_two_servers_building_the_same_scene_leave_a_valid_cache(
     monkeypatch.setattr(view_module, "_baked", lambda *a: pytest.fail("an entry is damaged"))
     monkeypatch.setattr(view_module, "_joined", lambda *a: pytest.fail("an entry is damaged"))
     assert hashlib.sha256(draw(layered_scene(car=car)).glb).hexdigest() == expected
+
+
+def test_a_finding_about_the_whole_scene_counts_nothing_left_out() -> None:
+    report = GeometryReport(
+        counts=ObjectCounts(total=3),
+        extent=None,
+        problems=(
+            GeometryProblem(
+                code="scene_much_smaller_than_image",
+                message="the objects span only a little. Fly lower",
+                count=3,
+                lines=(("objects fill very little of the image", ()),),
+            ),
+            GeometryProblem(code="old", message="made without lines: a, b. Fix", count=2,
+                            objects=("a", "b")),
+        ),
+    )  # fmt: skip
+    lines = view_module._check_lines(report)
+    assert [(c.text, c.more) for c in lines] == [
+        ("objects fill very little of the image", 0),
+        ("made without lines", 0),
+    ]
