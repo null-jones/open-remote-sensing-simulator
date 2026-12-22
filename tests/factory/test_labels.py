@@ -208,3 +208,13 @@ def test_wp27_p3_truncation_and_crowd_thresholds(tmp_path: Path) -> None:
     found = {v.name: v for v in labels.vehicle_labels(mask, scene, tmp_path, CAMERA)}
     assert (found["touching"].truncated, found["touching"].iscrowd) == (False, False)
     assert (found["over"].truncated, found["over"].iscrowd) == (True, True)
+
+
+def test_a_building_from_an_outline_has_the_silhouette_of_its_roof(tmp_path: Path) -> None:
+    # an L of 4 x 4 m less a 2 x 2 m corner, seen from nadir: 12 m2 with its roof at 1 m
+    ell = [[-2, -2], [2, -2], [2, 0], [0, 0], [0, 2], [-2, 2]]
+    house = {"type": "extruded_polygon", "outer_m": ell, "top_m": 1.0}
+    scene = _scene(("house", "building", 1, house, (0.0, 0.0, 0.0)))
+    found = labels.silhouettes(scene, tmp_path, CAMERA, [1])[1]
+    # 1200 px of 0.1 m at the ground, magnified at the roof by (100 / 99) squared
+    assert found.full_px == pytest.approx(1200 * (100 / 99) ** 2, rel=0.03, abs=0)
