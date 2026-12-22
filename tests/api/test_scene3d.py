@@ -1,7 +1,10 @@
 """WP-2.3b: the 3D view over HTTP, against a real server."""
 
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -85,3 +88,38 @@ def test_a_hostile_scene_is_refused_quickly(client: httpx.Client, project: str) 
     response = client.get(f"/projects/{project}/view3d", params={"scene": "h"})
     assert response.status_code == 404
     assert time.monotonic() - started < 5
+
+
+def test_a_view_waits_for_the_library_without_holding_up_other_requests(
+    client: httpx.Client, vehicles: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3d: while the build runs the view request waits outside the image queue."""
+    from orss.api import routes_scene3d
+    from orss.services.material_library import MaterialLibraryBuilding
+
+    real = routes_scene3d.build_view
+    release = threading.Event()
+    asked: list[int] = []
+
+    def building(*args: Any, **kwargs: Any) -> Any:
+        asked.append(1)
+        if not release.is_set():
+            raise MaterialLibraryBuilding
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(routes_scene3d, "build_view", building)
+    monkeypatch.setattr(routes_scene3d, "material_library_warming", lambda: not release.is_set())
+    monkeypatch.setattr(routes_scene3d, "material_library_building", lambda: not release.is_set())
+    monkeypatch.setattr(routes_scene3d, "_POLL_S", 0.01)
+    url = f"/projects/{vehicles}/view3d"
+    with ThreadPoolExecutor(1) as pool:
+        waiting = pool.submit(client.get, url, params={"scene": "vehicles"}, timeout=60)
+        deadline = time.monotonic() + 30
+        while not asked and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert client.get("/material-library").json() == {"building": True}
+        assert client.get("/info").status_code == 200
+        assert not waiting.done()
+        release.set()
+        assert waiting.result().status_code == 200
+    assert len(asked) == 2  # asked once, waited, asked again
