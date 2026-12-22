@@ -17,8 +17,8 @@ copy: nothing a caller does to the model (its mappings are plain dicts) can reac
 caller. The bytes are made here from validated objects and never leave the process, which is
 what makes unpickling them safe.
 
-**Size.** Entries are bounded by the sum of their bytes (about two and a half times the text),
-dropping those unused longest; ``ORSS_SCENE_CACHE_MB`` sets it, and ``ORSS_SCENE_CACHE=off``
+**Size.** Entries are bounded by the sum of their bytes (about five times the text: 6.5 MB for
+5,000 boxes, which is what is held), dropping those unused longest; ``ORSS_SCENE_CACHE_MB`` sets it, and ``ORSS_SCENE_CACHE=off``
 (or a size of 0) switches the cache off.
 
 This module imports the standard library only.
@@ -37,6 +37,8 @@ SCENE_CACHE_VARIABLE = "ORSS_SCENE_CACHE"
 SCENE_CACHE_SIZE_VARIABLE = "ORSS_SCENE_CACHE_MB"
 DEFAULT_SIZE_MB = 128
 _OFF = ("off", "0", "none")
+_ENTRY_BYTES = 1024
+"""Counted for each entry besides its value: more than the key and the objects' headers take."""
 
 type Key = tuple[bytes, int, str, tuple[int, ...]]
 
@@ -85,13 +87,13 @@ class SceneCache:
         """Keep ``value``, unless it alone is larger than ``limit``."""
         with self._lock:
             old = self._entries.pop(key, None)
-            self._size -= 0 if old is None else len(old)
-            if len(value) <= limit:
+            self._size -= 0 if old is None else len(old) + _ENTRY_BYTES
+            if len(value) + _ENTRY_BYTES <= limit:
                 self._entries[key] = value
-                self._size += len(value)
+                self._size += len(value) + _ENTRY_BYTES
             while self._size > limit:
                 _, dropped = self._entries.popitem(last=False)
-                self._size -= len(dropped)
+                self._size -= len(dropped) + _ENTRY_BYTES
 
     def clear(self) -> None:
         with self._lock:
