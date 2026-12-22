@@ -322,6 +322,13 @@ rays through a self-test; where that fails every copy is written out and the run
 go in packets of 16 (`rtcIntersect16`), packed by NumPy; a ray's result does not depend on the
 other rays of its packet.
 
+**A trap for whoever rebuilds this.** Where Embree 4.4 has no 16-wide kernel (arm64),
+`rtcOccluded16` traces lane by lane and treats its `RTCRay16` as an `RTCRayHit16`: it reads the
+576 bytes of a hit behind the ray and writes them back. A packet for a shadow ray therefore
+needs the room of a ray and a hit (1344 bytes). With less, the write goes into whatever follows
+on the heap and can undo another thread's write made during the trace. A guard-page test
+(`tests/render/guard_probe.py`) holds every array handed to Embree to this.
+
 **Agreement.** The two routes keep float32 numbers in different frames, so a ray within
 rounding of an edge may meet the triangle on one side on one route and its neighbour on the
 other. Over a million rays per test, every differing ray is checked against a float64

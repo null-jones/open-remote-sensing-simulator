@@ -122,9 +122,12 @@ _PRIMITIVE, _GEOMETRY, _INSTANCE_ID = (
     _HIT + _word(_Hit16, name) for name in ("primID", "geomID", "instID")
 )
 #: words between packets: the structure and 64 spare bytes, so that a library with a larger
-#: hit (more levels of instancing) writes into the spare, which the self-test sees
+#: hit (more levels of instancing) writes into the spare, which the self-test sees. Packets for
+#: ``rtcOccluded16`` have the room of a ray *and* a hit too: where Embree has no 16-wide kernel
+#: (arm64), its ray-by-ray fallback reads the hit fields behind the ray and writes them back.
+#: In a packet of rays only, that rewrote 512 bytes of whatever followed the last packet, which
+#: undoes another thread's write to those bytes made in between.
 _SPARE = 16
-_RAY_STRIDE = ctypes.sizeof(_Ray16) // 4 + _SPARE
 _HIT_STRIDE = ctypes.sizeof(_RayHit16) // 4 + _SPARE
 _GUARD = 0x5AFEC0DE
 #: rays packed at once, to bound the memory of the packets (88 bytes a ray)
@@ -360,10 +363,10 @@ class Scene:
         if not np.all(packets[:, -_SPARE:] == _GUARD):
             raise RenderError("Embree wrote past the end of a ray packet")
 
-    def _packets(self, origin: Float32, direction: Float32, stride: int) -> NDArray[np.uint32]:
-        """Rays from 0 to infinity, 16 a row; hit fields, if any, are cleared."""
+    def _packets(self, origin: Float32, direction: Float32) -> NDArray[np.uint32]:
+        """Rays from 0 to infinity, 16 a row, with cleared hit fields."""
         rows = (len(origin) + _WIDTH - 1) // _WIDTH
-        packets = _aligned((rows, stride))
+        packets = _aligned((rows, _HIT_STRIDE))
         packets[:] = 0
         packets[:, -_SPARE:] = _GUARD
         values = packets.view(np.float32)
@@ -378,8 +381,7 @@ class Scene:
         values[:, _TFAR : _TFAR + _WIDTH] = np.inf
         mask = _word(_Ray16, "mask")
         packets[:, mask : mask + _WIDTH] = INVALID  # every geometry
-        if stride == _HIT_STRIDE:
-            packets[:, _HIT:-_SPARE] = INVALID
+        packets[:, _HIT:-_SPARE] = INVALID
         return packets
 
     def intersect(
@@ -395,7 +397,7 @@ class Scene:
         ids = [np.empty(n, np.uint32) for _ in range(3)]
         for start in range(0, n, _CHUNK):
             o, d = origin[start : start + _CHUNK], direction[start : start + _CHUNK]
-            packets = self._packets(o, d, _HIT_STRIDE)
+            packets = self._packets(o, d)
             self._trace(_library.rtcIntersect16, packets, len(o))
             for out, source, fields in (
                 (floats, packets.view(np.float32), (_TFAR, _U, _V)),
@@ -411,7 +413,7 @@ class Scene:
         out = np.empty(len(origin), bool)
         for start in range(0, len(origin), _CHUNK):
             o, d = origin[start : start + _CHUNK], direction[start : start + _CHUNK]
-            packets = self._packets(o, d, _RAY_STRIDE)
+            packets = self._packets(o, d)
             self._trace(_library.rtcOccluded16, packets, len(o))
             tfar = packets.view(np.float32)[:, _TFAR : _TFAR + _WIDTH].reshape(-1)[: len(o)]
             out[start : start + len(o)] = tfar < 0  # Embree sets -inf on a hit

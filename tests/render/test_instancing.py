@@ -381,3 +381,18 @@ def test_large_mesh_files_count_towards_the_memory_before_a_run(tmp_path):
 
     assert mesh_memory_bytes(bundle("tree.glb", "tree.glb"), tmp_path) == 200_000_000
     assert mesh_memory_bytes(bundle("pebble.glb", "absent.glb"), tmp_path) == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="guard pages are made with mprotect")
+def test_embree_touches_nothing_past_the_arrays_it_is_given():
+    """Embree's fallback for ``rtcOccluded16`` reads and rewrites behind the ray packet."""
+    if embree_c.problem() is not None:
+        pytest.skip("no instancing here")
+    done = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("guard_probe.py"))],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (0, "ok\n"), done.stderr[-2000:]
