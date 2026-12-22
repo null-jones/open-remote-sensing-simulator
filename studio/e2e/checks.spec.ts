@@ -36,7 +36,7 @@ const checks = (page: Page) => page.getByRole('complementary', { name: 'Run chec
 
 async function openRun(page: Page, slug: string) {
   await page.goto(`/p/${slug}/documents/run/s2`);
-  await expect(checks(page).getByRole('heading', { name: 'No layout problems' })).toBeVisible();
+  await expect(checks(page).getByRole('heading', { name: 'Checked, no problems' })).toBeVisible();
 }
 
 test('a run shows its summary and plan, and follows the documents', async ({ page, request }) => {
@@ -116,7 +116,7 @@ test('the check in a narrow window, with unsaved edits and no server', async ({
   await shot(page, '35-run-check-server-stopped');
   await server.start();
   await checks(page).getByRole('button', { name: 'Check again' }).click();
-  await expect(checks(page).getByRole('heading', { name: 'No layout problems' })).toBeVisible();
+  await expect(checks(page).getByRole('heading', { name: 'Checked, no problems' })).toBeVisible();
 });
 
 test('a problem that names a group, and objects partly in view', async ({ page, request }) => {
