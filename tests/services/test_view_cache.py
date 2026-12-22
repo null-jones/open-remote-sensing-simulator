@@ -147,3 +147,17 @@ def test_several_processes_share_it(cache: Path) -> None:
         assert process.returncode == 0, errors
     assert len(list(cache.glob("*.npz"))) == 3
     assert not list(cache.glob("*.tmp"))
+
+
+def test_by_default_it_is_in_the_users_cache_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: never beside a scene."""
+    monkeypatch.delenv("ORSS_VIEW_CACHE", raising=False)
+    monkeypatch.delenv("ORSS_TABLE_CACHE")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    root = view_cache.view_cache_root()
+    assert root is not None
+    assert root.is_relative_to(tmp_path)
+    assert root.parts[-2:] == ("orss", "view")

@@ -33,6 +33,13 @@ without one they are placeholder greys, marked "Colours missing". Explanations a
 information buttons (hover, focus or tap; Escape closes). The first use of a release folder
 builds the material library, which the page says while it lasts. A scene with more triangles than
 the view draws quickly has its smallest and farthest objects as boxes, marked "N as boxes".
+Surfaces with layers (worn asphalt, markings) first appear coarse, marked "Sharpening…", and
+are replaced by full detail without moving the camera. A geometry check is one line; choosing it
+outlines and frames what it names, and its information button has the advice. The first view of
+a run is from outside with every object in frame; **From sensor** shows the run's camera.
+On a car park of 3.5 million triangles with worn surfaces the first picture took 9.5 to 11 s
+with nothing kept and 3.5 to 4 s with the view cache filled, on a busy 8-core Apple machine
+(load 26 to 47). About 6 s with nothing kept is expected on a quiet one, but not verified.
 
 It uses [three.js](https://threejs.org) 0.187 (MIT), chosen for its glTF loader with
 instancing, orbit controls and picking; it is loaded only when the tab is opened, about 170 kB

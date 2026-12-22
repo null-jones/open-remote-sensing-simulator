@@ -834,3 +834,42 @@ test('a coarse picture comes first and sharpens without moving the camera', asyn
   expect(Math.hypot(after.x - turned.x, after.y - turned.y)).toBeLessThan(1);
   await shot(page, '3d-sharp-dark');
 });
+
+test('the first view of a run has the whole scene in frame, even for a flat camera', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'flat');
+  await put(
+    request,
+    'flat',
+    'run',
+    'low',
+    run('compass', 'acquisition: {view_zenith_deg: 70, view_azimuth_deg: 180}\n'),
+  );
+  await page.goto('/p/flat/view3d/run/low');
+  await drawn(page);
+  await expect(canvas(page)).toHaveAttribute('data-view', 'orbit');
+  const box = (await canvas(page).boundingBox())!;
+  const corners: Vec[] = [];
+  for (const [x, y] of [
+    [12, 0],
+    [0, 12],
+    [-12, 0],
+  ])
+    for (const dx of [-1, 1])
+      for (const dy of [-1, 1])
+        for (const z of [0, 2]) corners.push([x! + dx, y! + dy, z]);
+  const points = [];
+  for (const corner of corners) points.push(await at(page, corner));
+  for (const p of points) {
+    expect(p.x).toBeGreaterThan(0);
+    expect(p.x).toBeLessThan(box.width);
+    expect(p.y).toBeGreaterThan(0);
+    expect(p.y).toBeLessThan(box.height);
+  }
+  // Not lost in the distance either: the scene takes up much of the picture.
+  const wide = Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x));
+  expect(wide).toBeGreaterThan(box.width * 0.35);
+  await shot(page, '3d-first-view-flat-run-dark');
+});

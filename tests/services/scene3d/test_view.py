@@ -1,6 +1,10 @@
 """WP-2.3b: materials, textures, meshes, limits."""
 
+import hashlib
 import io
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -585,3 +589,96 @@ def test_a_view_made_from_kept_textures_and_meshes_is_the_same(
     assert draw(layered_scene(car=car)).glb == first == without
     assert sorted(p.name for p in tmp_path.iterdir()) == entries
     assert len(entries) > 3
+
+
+def test_a_changed_surface_or_mesh_never_shows_a_kept_one(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: with a cache already filled, every change gives what a fresh build gives."""
+    monkeypatch.setattr(view_module, "_KEPT_POINTS", 1)
+    monkeypatch.setattr(view_module, "_KEPT_FACES", 1)
+
+    def scene(change: str = ""):
+        made = layered_scene(tree=MESH)
+        data = made.model_dump(mode="json", exclude_defaults=False)
+        park = data["materials"]["car_park"]
+        noise, paint = park["layers"]
+        if change == "coverage":
+            noise["coverage"] = 0.55
+        if change == "width":
+            paint["strokes"][0]["width_m"] = 0.9
+        if change == "area":
+            park["area"]["size_m"] = [12, 8]
+        if change == "colour":
+            data["materials"]["pale"]["reflectance"] = 0.45
+        if change == "seed":
+            data["seed"] = 5
+        return type(made).model_validate(data)
+
+    def mesh(height: float):
+        def load(path: str) -> SimpleMesh:
+            vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, height]], float)
+            faces = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])
+            return SimpleMesh(vertices, faces)
+
+        return load
+
+    def glb(change: str = "", height: float = 1.0) -> bytes:
+        bounds = {MESH["geometry"]["path"]: ((0.0, 0.0, 0.0), (1.0, 1.0, height))}
+        return view_of(
+            scene(change), name="s", run=None, revision="r", mesh_bounds=bounds,
+            loader=mesh(height),
+        ).glb  # fmt: skip
+
+    changes = [("", 1.5), *[(c, 1.0) for c in ("coverage", "width", "area", "colour", "seed")]]
+    fresh = [glb(*c) for c in changes]
+    monkeypatch.setenv("ORSS_VIEW_CACHE", str(tmp_path))
+    before = glb()
+    for change, expected in zip(changes, fresh, strict=True):
+        assert expected != before, change  # the change can be seen at all
+        assert glb(*change) == expected, change
+
+
+BUILDER = """
+import hashlib, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import test_view as t
+from orss.services.scene3d import view
+view._KEPT_POINTS = view._KEPT_FACES = 1
+while not Path(sys.argv[2]).exists():
+    time.sleep(0.01)
+scene = t.layered_scene(car={**t.box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"})
+print(hashlib.sha256(t.draw(scene).glb).hexdigest())
+"""
+
+
+def test_two_servers_building_the_same_scene_leave_a_valid_cache(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.3e: both write the same entries at once; what stays is complete and right."""
+    cache, go = tmp_path / "cache", tmp_path / "go"
+    car = {**box(5, 4, 0.5, [3, 2, 1], 1), "material": "car_park"}
+    expected = hashlib.sha256(draw(layered_scene(car=car)).glb).hexdigest()
+    monkeypatch.setenv("ORSS_VIEW_CACHE", str(cache))
+    here = str(Path(__file__).parent)
+    running = [
+        subprocess.Popen(
+            [sys.executable, "-c", BUILDER, here, str(go)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
+    go.touch()
+    for process in running:
+        out, errors = process.communicate(timeout=120)
+        assert process.returncode == 0, errors
+        assert out.strip() == expected
+    assert not list(cache.glob("*.tmp"))
+    monkeypatch.setattr(view_module, "_KEPT_POINTS", 1)
+    monkeypatch.setattr(view_module, "_KEPT_FACES", 1)
+    monkeypatch.setattr(view_module, "_baked", lambda *a: pytest.fail("an entry is damaged"))
+    monkeypatch.setattr(view_module, "_joined", lambda *a: pytest.fail("an entry is damaged"))
+    assert hashlib.sha256(draw(layered_scene(car=car)).glb).hexdigest() == expected
