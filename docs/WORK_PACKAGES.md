@@ -53,6 +53,8 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-1.9 Gas absorption | Gas bands present, two-way terms resolved: 1.9a run-time from representative wavenumbers, tested on synthetic lines; 1.9b table built from HITRAN lines ([research](research/gas-absorption-and-solar.md)); 1.9c measured solar spectrum loader | 1.4j; 1.9b needs a HITRAN account | A |
 | WP-2.1 MCP server | A real model session builds a scene, runs it, looks at it and corrects it | 1.8, 2.0 | B |
 | WP-2.2 and 2.3a HTTP and a minimal Studio | Project list, document editor, run button, image with click-for-spectrum | 1.8, 1.10a | B |
+| WP-2.1d Plan view polish | Problem labels never overlap each other or hide small objects; the ground is in the legend; heights shown for tall and stacked objects; parts can be grouped into one object so intended overlaps do not warn; clearer overlap message | 2.1c | C |
+| WP-2.2b HTTP: checks and hand edits | Run summary, geometry checks and plan over HTTP; take in or discard a hand-edited file; the Studio uses all three | 2.2, 2.3a | B |
 | WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot | 2.0 | A |
 | WP-2.8 First real comparison, 10 assets | A uniform Sentinel-2 site compared with the real product; ten assets seen through the renderer | 1.9, 2.0 | A |
 
