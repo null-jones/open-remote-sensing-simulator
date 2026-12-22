@@ -170,41 +170,6 @@ def build_scene(
     )
 
 
-def _words(text: str) -> list[int]:
-    digest = hashlib.sha256(text.encode("utf-8")).digest()
-    return [int.from_bytes(digest[i : i + 4], "little") for i in range(0, 16, 4)]
-
-
-class _Spectra:
-    def __init__(self, scene: SceneSpec, seed: int, resolver: SpectrumResolver | None) -> None:
-        self.scene, self.seed, self.resolver = scene, seed, resolver
-        self.cache: dict[tuple[str, int], Curve] = {}
-
-    def curve(self, material: str, instance_id: int) -> Curve:
-        entry = self.scene.materials[material]
-        if isinstance(entry, LayeredMaterial):
-            raise RenderError(
-                f"material {material!r} is a layered surface, which this renderer does not "
-                "draw yet; give it one reflectance",
-                pointer=json_pointer(["materials", material]),
-            )
-        source = entry.reflectance
-        drawn_per_instance = (
-            isinstance(source, ClassSpectrum) and source.draw == "per_instance"
-        ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
-        if not drawn_per_instance:
-            instance_id = -1
-        key = (material, instance_id)
-        if key not in self.cache:
-            self.cache[key] = self._make(material, source, instance_id)
-        return self.cache[key]
-
-    def _make(self, material: str, source: object, instance_id: int) -> Curve:
-        return draw_spectrum(
-            material, source, seed=self.seed, resolver=self.resolver, instance_id=instance_id
-        )
-
-
 def _per_instance(source: object) -> bool:
     return (isinstance(source, ClassSpectrum) and source.draw == "per_instance") or (
         isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1
@@ -261,6 +226,41 @@ def draw_spectrum(
     raise RenderError(  # pragma: no cover - a new spectrum type in the scene spec
         f"material {material!r}: reflectance type {type(source).__name__} is not supported"
     )
+
+
+def _words(text: str) -> list[int]:
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return [int.from_bytes(digest[i : i + 4], "little") for i in range(0, 16, 4)]
+
+
+class _Spectra:
+    def __init__(self, scene: SceneSpec, seed: int, resolver: SpectrumResolver | None) -> None:
+        self.scene, self.seed, self.resolver = scene, seed, resolver
+        self.cache: dict[tuple[str, int], Curve] = {}
+
+    def curve(self, material: str, instance_id: int) -> Curve:
+        entry = self.scene.materials[material]
+        if isinstance(entry, LayeredMaterial):
+            raise RenderError(
+                f"material {material!r} is a layered surface, which this renderer does not "
+                "draw yet; give it one reflectance",
+                pointer=json_pointer(["materials", material]),
+            )
+        source = entry.reflectance
+        drawn_per_instance = (
+            isinstance(source, ClassSpectrum) and source.draw == "per_instance"
+        ) or (isinstance(source, LibrarySpectrum) and len(source.spectrum_ids) > 1)
+        if not drawn_per_instance:
+            instance_id = -1
+        key = (material, instance_id)
+        if key not in self.cache:
+            self.cache[key] = self._make(material, source, instance_id)
+        return self.cache[key]
+
+    def _make(self, material: str, source: object, instance_id: int) -> Curve:
+        return draw_spectrum(
+            material, source, seed=self.seed, resolver=self.resolver, instance_id=instance_id
+        )
 
 
 def sphere_level(radius_m: float, gsd_m: float | None = None) -> int:
