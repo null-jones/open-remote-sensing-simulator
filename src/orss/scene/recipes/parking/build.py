@@ -1,5 +1,6 @@
 """From a layout type, a number of bays and a seed to a :class:`~.site.Site`."""
 
+import itertools
 import math
 from collections.abc import Callable
 from dataclasses import replace
@@ -208,6 +209,58 @@ def _on_lot(polygon: Polygon, outline: Polygon) -> bool:
     )
 
 
+_JOIN_M = 0.45
+"""Islands this close edge to edge are one (they are shrunk from neighbouring places)."""
+_OFFSET_M = 0.02
+"""Ends more out of line than this stay apart: one shape over both would cover what is not
+theirs."""
+_SOIL: tuple[Planting, ...] = ("tree", "shrubs", "grass")
+"""Plantings that merge, the one that wins first."""
+
+
+def _signed_area(polygon: Polygon) -> float:
+    pairs = itertools.pairwise((*polygon, polygon[0]))
+    return sum(p[0] * q[1] - q[0] * p[1] for p, q in pairs) / 2
+
+
+def _joined(a: Polygon, b: Polygon) -> Polygon | None:
+    """One four-cornered shape for two that lie side by side along a whole edge, else None."""
+    if len(a) != 4 or len(b) != 4:
+        return None
+    if _signed_area(a) < 0:
+        a = a[::-1]
+    if _signed_area(b) < 0:
+        b = b[::-1]
+    for i, j in itertools.product(range(4), range(4)):
+        p, q = a[i], a[(i + 1) % 4]
+        if math.dist(p, b[(j + 1) % 4]) < _JOIN_M and math.dist(q, b[j]) < _JOIN_M:
+            whole = (a[(i + 2) % 4], a[(i + 3) % 4], b[(j + 2) % 4], b[(j + 3) % 4])
+            gap = _signed_area(whole) - _signed_area(a) - _signed_area(b)
+            level = within(a, whole, _OFFSET_M) and within(b, whole, _OFFSET_M)
+            if level and -0.01 <= gap <= _JOIN_M * math.dist(p, q):
+                return whole
+    return None
+
+
+def _merged(islands: list[Island]) -> list[Island]:
+    """Neighbouring islands as one."""
+    out = list(islands)
+    found = True
+    while found:
+        found = False
+        for i, j in itertools.combinations(range(len(out)), 2):
+            a, b = out[i], out[j]
+            if a.planting not in _SOIL or b.planting not in _SOIL:
+                continue
+            whole = _joined(a.polygon, b.polygon)
+            if whole is not None:
+                out[i] = Island(whole, min(a.planting, b.planting, key=_SOIL.index))
+                del out[j]
+                found = True
+                break
+    return out
+
+
 Found = tuple[Plan, tuple[Bay, ...], tuple[Polygon, ...]]
 
 
@@ -326,7 +379,7 @@ def make_site(layout: str, bays: int, standard: str, seed: int) -> Site:
     islands += _wedges(plan, kept)
     islands += _edge_planting(seed, plan.outline, blocked)
     driven = [*ways, *(segment_box(a.a, a.b, a.width_m) for a in plan.aisles)]
-    islands = [i for i in islands if not any(overlaps(i.polygon, w) for w in driven)]
+    islands = _merged([i for i in islands if not any(overlaps(i.polygon, w) for w in driven)])
     site = Site(
         standard,
         plan.outline,

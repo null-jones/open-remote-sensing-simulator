@@ -592,7 +592,7 @@ def _houses(
         rng = draws.at(f"houses{i}")
         s = float(rng.uniform(2.0, 8.0))
         while True:
-            wide, deep = float(rng.uniform(7.0, 11.0)), float(rng.uniform(8.0, 11.0))
+            wide, deep = float(rng.uniform(13.0, 16.0)), float(rng.uniform(10.0, 13.0))
             if s + wide > math.dist(p, q) - 2.0:
                 break
             front = add(add(p, t, s), out, road_side_m + setback)

@@ -244,7 +244,7 @@ def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
 def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """Concrete footways: round buildings, along the street, and the drives."""
     slabs = []
-    for building in site.buildings:
+    for building in () if site.drives else site.buildings:
         box = _inscribed(building)
         slabs.append(
             _Box(box.x, box.y, box.length_m + 3.0, box.width_m + 3.0, box.angle_deg).footprint()
@@ -266,16 +266,57 @@ def _paving(params: CarParkParams, site: Site, use: Materials) -> list[Document]
     masks = [_near(slabs)]
     if driven:
         masks.append(_near(driven, invert=True))
-    return [
+    c = params.condition
+    layers = [
         _grass.noise(
             "concrete",
             use("concrete"),
             1.0,
             [1.0],
             masks=masks,
-            brightness=curve(params.condition, 0.08, 0.12, new=0.03),
+            brightness=curve(c, 0.08, 0.12, new=0.03),
         )
     ]
+    grime = curve(c, 0.25, 0.6)
+    if grime > 0:  # footways age with the lot
+        layers.append(
+            _grass.noise("footway_grime", use("grime"), grime, [2.0, 0.5, 0.12], softness=1.0,
+                         masks=masks)
+        )  # fmt: skip
+    moss = curve(c, 0.04, 0.15)
+    if moss > 0:
+        layers.append(
+            _grass.noise("footway_weeds", use("weeds"), moss, [0.9, 0.25, 0.08], softness=0.3,
+                         masks=masks)
+        )  # fmt: skip
+    cracked = curve(c, 0.5, 1.0)
+    if cracked > 0:
+        layers.append(
+            {"type": "cracks", "name": "footway_cracks", "material": use("crack"),
+             "spacing_m": mm(max(0.6, 0.9 / cracked)), "width_m": 0.008, "broken": 0.3,
+             "rotation_deg": 0.0, "jagged_m": 0.02, "masks": masks}
+        )  # fmt: skip
+    return layers + _markings("footway_joints", use("crack"), _joints(site, slabs), 0.9)
+
+
+def _joints(site: Site, slabs: list[Document]) -> list[Document]:
+    """Joints across every narrow footway slab, about two metres apart, off the roads."""
+    ways = [*site.roads, *([site.street] if site.street else [])]
+    driven = [segment_box(w.a, w.b, w.width_m) for w in ways]
+    out: list[Document] = []
+    for slab in slabs:
+        (x, y), (length, width) = slab["center_m"], slab["size_m"]
+        turn = math.radians(slab["rotation_deg"])
+        u = (math.cos(turn), math.sin(turn))
+        n = left_of(u)
+        if width > 4.0:  # a building's surround, not a strip
+            continue
+        for s in np.arange(-length / 2 + 1.0, length / 2 - 0.5, 1.8):
+            at = add((x, y), u, float(s))
+            p, q = add(at, n, -width / 2), add(at, n, width / 2)
+            if not any(overlaps(segment_box(p, q, 0.05), d) for d in driven):
+                out.append(_segment(p, q))
+    return out
 
 
 def _wheelchair(bay: Bay) -> list[Document]:
@@ -430,7 +471,7 @@ def _verge(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     ]
     if site.street is not None:
         paved.append(_along(site.street.a, site.street.b, STREET_M + 2 * STREET_SIDE_M).footprint())
-    for building in site.buildings:
+    for building in () if site.drives else site.buildings:
         box = _inscribed(building)
         paved.append(
             _Box(box.x, box.y, box.length_m + 3.0, box.width_m + 3.0, box.angle_deg).footprint()
@@ -628,6 +669,7 @@ def _planting(
     """Islands, hedges, strips with trees and street lamps."""
     rng = stream(params.seed, "planting")
     trees = matching(library, params.pixel_m, "vegetation", "tree")
+    trees += matching(library, params.pixel_m, "vegetation", "conifer")
     # the lightest shrub model (some have fifteen times the triangles of others)
     shrubs = sorted(
         matching(library, params.pixel_m, "vegetation", "shrub"),
@@ -644,6 +686,7 @@ def _planting(
 
     def clear(at: Point, reach: float) -> bool:
         """Whether a crown of this radius stays off the buildings."""
+        reach *= math.sqrt(2)  # the turned mesh's box reaches further than its crown
         square = segment_box((at[0] - reach, at[1]), (at[0] + reach, at[1]), 2 * reach)
         return not any(overlaps(square, building) for building in site.buildings)
 
@@ -653,17 +696,35 @@ def _planting(
     def plant_tree(at: Point, radius: float, foot: float) -> None:
         if trees:
             model = trees[int(rng.integers(len(trees)))]
-            reach = math.hypot(model.length_m, model.width_m) / 2
-            grown = float(rng.uniform(0.8, 1.0)) * min(1.0, radius / reach)
-            if not clear(at, max(model.length_m, model.width_m) / 2 * grown * math.sqrt(2)):
+            crown = max(model.length_m, model.width_m)
+            grown = min(2.0, 2 * radius / crown)
+            if not clear(at, crown / 2 * grown):
                 return
             put("tree", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
                                     float(rng.uniform(0, 360)), "tree", scale=grown))  # fmt: skip
         else:
-            size = mm(min(radius, 2.2) * float(rng.uniform(0.7, 1.0)))
-            if not clear(at, size * math.sqrt(2)):
+            size = mm(min(radius, 3.0))
+            if not clear(at, size):
                 return
             put("tree", _tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
+
+    paved = [
+        site.outline,
+        *site.drives,
+        *(segment_box(w.a, w.b, w.width_m + 1.0) for w in site.roads),
+    ]
+    if site.street is not None:
+        paved.append(segment_box(site.street.a, site.street.b, STREET_M + 2 * STREET_SIDE_M))
+    crowns = Occupied()
+
+    def verge_tree(at: Point, radius: float) -> bool:
+        """A tree in the grass, its crown clear of what is paved, built or planted."""
+        square = segment_box((at[0] - radius, at[1]), (at[0] + radius, at[1]), 2 * radius)
+        if any(overlaps(square, p) for p in paved) or not clear(at, radius) or crowns.hits(square):
+            return False
+        crowns.add(square)
+        tree(at, radius, 0.0)
+        return True
 
     def shrub(at: Point, width: float, foot: float) -> None:
         model = shrubs[int(rng.integers(len(shrubs)))]
@@ -704,9 +765,9 @@ def _planting(
         if island.planting == "tree":
             if box.length_m > 9.0:
                 for s in np.arange(3.0, box.length_m - 2.0, float(rng.uniform(6.0, 10.0))):
-                    tree(add(start, u, float(s)), 2.4, foot)
+                    tree(add(start, u, float(s)), float(rng.uniform(1.25, 2.25)), foot)
             else:
-                tree((box.x, box.y), box.width_m / 2 + 1.0, foot)
+                tree((box.x, box.y), float(rng.uniform(1.25, 2.25)), foot)
         elif island.planting == "shrubs" and shrubs:
             for k in range(int(rng.integers(2, 4))):
                 at = add(start, u, box.length_m * (0.2 + 0.3 * k))
@@ -724,7 +785,14 @@ def _planting(
                      itertools.pairwise((*site.outline, site.outline[0])))  # fmt: skip
         inside = on_lot and contains_point(site.outline, (x, y))
         if not inside:  # off the lot: in the grass
-            planted(box, island, 0.0)
+            if island.planting == "tree":
+                for s in np.arange(2.0, box.length_m, 9.0):
+                    theta = math.radians(box.angle_deg)
+                    u = (math.cos(theta), math.sin(theta))
+                    at = add((box.x, box.y), u, float(s) - box.length_m / 2)
+                    verge_tree(at, float(rng.uniform(1.5, 5.0)))
+            else:
+                planted(box, island, 0.0)
             continue
         put("kerbed", box.solid(kerbed, use("concrete"), "island"))
         if box.length_m > 2 * _KERB_M + 0.2 and box.width_m > 2 * _KERB_M + 0.2:
@@ -741,6 +809,13 @@ def _planting(
             at = add(add(site.street.a, t, float(s)), n, STREET_M / 2 + STREET_SIDE_M - 0.4)
             if not any(contains_point(w, at) for w in (site.outline, *site.buildings)):
                 lamp(at, 0.0)
+    x0, y0, x1, y1 = site.extent
+    left = int((x1 - x0) * (y1 - y0) / 700.0)
+    for _ in range(12 * left):
+        if left <= 0:
+            break
+        at = (float(rng.uniform(x0, x1)), float(rng.uniform(y0, y1)))
+        left -= verge_tree(at, float(rng.uniform(1.5, 5.0)))
     step = max(1.0, len(wanted) / _MAX_TREES)
     chosen = {int(k * step) for k in range(min(len(wanted), _MAX_TREES))}
     for number, (at, radius, foot) in enumerate(wanted):
@@ -751,26 +826,146 @@ def _planting(
     return out
 
 
-def _buildings(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
-    rng = stream(params.seed, "buildings")
+_ROOFS = (
+    ("roof_gravel", 0.3),
+    ("roof_membrane", 0.2),
+    ("roof_bitumen", 0.35),
+    ("roof_metal", 0.15),
+)
+"""The kinds of flat roof and how often each is drawn (chosen)."""
+_UNITS = ((1.0, 0.8, 0.6), (2.2, 1.4, 1.0), (3.4, 2.2, 1.6))
+"""Length, width and height of roof units (chosen)."""
+_HOUSES = (
+    "farmhouse_american",
+    "mobile_home_gable",
+    "rural_bungalow",
+    "rural_two_storey_house",
+    "rural_stilt_house",
+)
+
+
+def _house_slots(entry: Document, asset: Asset, use: Materials, roof: str) -> None:
+    """The materials of a house: its roof drawn per house, its walls by their class."""
+    for slot in asset.slots:
+        kind = slot.material_class
+        if kind.startswith("roof."):
+            role = "roof_metal" if "metal" in kind else roof
+        elif kind.startswith("wall."):
+            role = {"wall.brick": "wall_brick", "wall.timber_cladding": "wall_timber"}.get(
+                kind, "wall_render"
+            )
+        elif kind.startswith("pavement."):
+            role = "concrete"
+        else:
+            continue
+        entry["slots"][slot.name] = use(role)
+
+
+def _houses(
+    params: CarParkParams, site: Site, use: Materials, library: AssetLibrary | None
+) -> list[tuple[str, Document]]:
+    """Library houses on the plots, facing the road; none where the library has none."""
+    models = matching(library, params.pixel_m, "buildings", *_HOUSES)
+    if not models:
+        return []
+    rng = stream(params.seed, "houses")
     out = []
-    for building in site.buildings:
-        box = _inscribed(building)
-        height = round(float(rng.uniform(3.5, 7.0)), 2)
-        out.append(box.solid(height, "roof_surface", "building"))
+    for plot in site.buildings:
+        a, b, c, _ = plot  # front corner, back corner, far back corner
+        deep, wide = math.dist(a, b), math.dist(b, c)
+        model = models[int(rng.integers(len(models)))]
+        roof = ("roof_shingle", "roof_tile", "roof_slab")[int(rng.integers(3))]
+        front = unit(b, a)  # towards the road
+        heading = math.degrees(math.atan2(front[1], front[0]))
+        if model.id == "mobile_home_gable":  # its long side to the road
+            heading += 90.0
+            across, along = model.length_m, model.width_m
+        else:
+            across, along = model.width_m, model.length_m
+        grown = min(1.0, (wide + 1.0) / across, (deep + 2.0) / along)
+        x, y = centre(plot)
+        entry = mesh_object(
+            model, params.pixel_m, use, (x, y, 0.0), heading, "building", scale=grown
+        )
+        _house_slots(entry, model, use, roof)
+        out.append(("house", entry))
+    return out
+
+
+def _roof(params: CarParkParams, use: Materials, box: _Box, kind: str) -> Document:
+    """The surface of one flat roof, with its seams or ribs."""
+    c = params.condition
+    cv, scales = {
+        "roof_gravel": (0.14, [1.2, 0.3, 0.1]),
+        "roof_membrane": (0.04, [4.0, 1.0]),
+        "roof_bitumen": (0.08, [3.0, 0.6]),
+        "roof_metal": (0.05, [6.0, 1.5]),
+    }[kind]
+    layers = [
+        _grass.noise("stains", use("grime"), curve(c, 0.05, 0.2), [3.0, 0.8, 0.2], softness=1.0)
+    ]
+    seam = {
+        "roof_membrane": (2.0, "grime"),
+        "roof_bitumen": (1.0, "sealant"),
+        "roof_metal": (0.6, "galvanised"),
+    }.get(kind)
+    if seam is not None:
         theta = math.radians(box.angle_deg)
         u = (math.cos(theta), math.sin(theta))
+        n = left_of(u)
+        lines = []
+        for s in np.arange(-box.length_m / 2 + seam[0], box.length_m / 2 - 0.2, seam[0]):
+            at = add((box.x, box.y), u, float(s))
+            lines.append(_segment(add(at, n, -box.width_m / 2), add(at, n, box.width_m / 2), 0.07))
+        layers += _markings("seams", use(seam[1]), lines, 1.0)
+    base = {"material": use(kind), "brightness": {"cv": cv, "scales_m": scales}}
+    return {"type": "layered", "base": base, "layers": layers}
+
+
+def _buildings(
+    params: CarParkParams, site: Site, use: Materials
+) -> tuple[list[tuple[str, Document]], dict[str, Document]]:
+    """``(flat-roofed buildings with parapet and units, their roof surfaces)``."""
+    rng = stream(params.seed, "buildings")
+    out: list[tuple[str, Document]] = []
+    surfaces: dict[str, Document] = {}
+    for number, building in enumerate(site.buildings, start=1):
+        box = _inscribed(building)
+        height = round(float(rng.uniform(3.5, 8.0)), 2)
+        kind = _ROOFS[int(rng.choice(len(_ROOFS), p=[s for _, s in _ROOFS]))][0]
+        name = f"roof_surface_{number}"
+        surfaces[name] = _roof(params, use, box, kind)
+        parts = [box.solid(height, name, "building")]
+        theta = math.radians(box.angle_deg)
+        u = (math.cos(theta), math.sin(theta))
+        n = left_of(u)
+        rise = round(float(rng.uniform(0.25, 0.7)), 2)
+        rim = use("concrete" if rng.random() < 0.5 else "roof_metal")
+        for side in (-1.0, 1.0):  # parapet
+            mid = add((box.x, box.y), n, side * (box.width_m - 0.3) / 2)
+            edge = _Box(mid[0], mid[1], box.length_m, 0.3, box.angle_deg)
+            parts.append(edge.solid(rise, rim, "building", height))
+            mid = add((box.x, box.y), u, side * (box.length_m - 0.3) / 2)
+            edge = _Box(mid[0], mid[1], 0.3, box.width_m - 0.6, box.angle_deg)
+            parts.append(edge.solid(rise, rim, "building", height))
         taken = Occupied()
-        for _ in range(int(box.length_m * box.width_m // 120)):
-            at = add((box.x, box.y), u, float(rng.uniform(-0.4, 0.4)) * box.length_m)
-            at = add(at, left_of(u), float(rng.uniform(-0.3, 0.3)) * box.width_m)
-            unit_box = _Box(at[0], at[1], 1.6, 1.2, box.angle_deg)
-            square = segment_box(add(at, u, -0.8), add(at, u, 0.8), 1.2)
+        for _ in range(int(box.length_m * box.width_m // 90)):
+            long, wide, tall = _UNITS[int(rng.integers(len(_UNITS)))]
+            reach_u = max(box.length_m / 2 - 1.0 - long / 2, 0.0)
+            reach_v = max(box.width_m / 2 - 1.0 - wide / 2, 0.0)
+            at = add((box.x, box.y), u, float(rng.uniform(-reach_u, reach_u)))
+            at = add(at, n, float(rng.uniform(-reach_v, reach_v)))
+            square = segment_box(add(at, u, -long / 2), add(at, u, long / 2), wide)
             if taken.hits(square):
                 continue
             taken.add(square)
-            out.append(unit_box.solid(0.8, use("metal"), "building", height))
-    return out
+            unit_box = _Box(at[0], at[1], long, wide, box.angle_deg)
+            metal = use("metal" if rng.random() < 0.6 else "galvanised")
+            parts.append(unit_box.solid(tall, metal, "building", height))
+        for part in parts:
+            part["group"] = f"building_{number}"
+            out.append((f"building_{number}", part))
+    return out, surfaces
 
 
 # --------------------------------------------------------------------------- the document
@@ -792,22 +987,34 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     layers += _dirt(params, site, use)
     layers += _verge(params, site, use)
 
+    # a site with drives has houses (from the library, or none), else flat-roofed buildings
+    if site.drives:
+        roofs: dict[str, Document] = {}
+        built = _houses(params, site, use, library)
+    else:
+        built, roofs = _buildings(params, site, use)
     others = [
         *(("kerb", e) for e in _kerbs(site, use)),
         *_planting(params, site, use, library),
-        *(("building", e) for e in _buildings(params, site, use)),
+        *built,
     ]
     objects: dict[str, Document] = {}
     for number, (name, entry) in enumerate(cars, start=1):
         entry["instance_id"] = number
         objects[name] = entry
     kerbs = len(cars) + 1  # one thing: its pieces meet at corners
+    wholes: dict[str, int] = {}
     for number, (name, entry) in enumerate(others, start=kerbs + 1):
         if name == "kerb":
             entry["instance_id"], entry["group"] = kerbs, "kerbs"
+        elif name.startswith("building_"):
+            entry["instance_id"] = wholes.setdefault(name, number)
         else:
             entry["instance_id"] = number
-        objects[name if name not in ("kerb", "building") else f"{name}_{number}"] = entry
+        key = name
+        if name in ("kerb", "house") or name.startswith("building_"):
+            key = f"{name}_{number}"
+        objects[key] = entry
 
     x0, y0, x1, y1 = site.extent
     pavement: Document = {
@@ -837,20 +1044,10 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
                          [1.5, 0.4, 0.1], softness=0.4),
         ],
     }  # fmt: skip
-    roof: Document = {
-        "type": "layered",
-        "base": {"material": use("roof"), "brightness": {"cv": 0.08, "scales_m": [3.0, 0.4]}},
-        "layers": [
-            _grass.noise("stains", use("grime"), curve(params.condition, 0.04, 0.15),
-                         [3.0, 0.8, 0.2], softness=1.0)
-        ],
-    }  # fmt: skip
     extra = {}
     if any(o.get("material") == "island_surface" for o in objects.values()):
         extra["island_surface"] = surface
-    if site.buildings:
-        extra["roof_surface"] = roof
-    materials = {**use.table, "pavement": pavement, **extra, **car_surfaces}
+    materials = {**use.table, "pavement": pavement, **extra, **roofs, **car_surfaces}
     accessible = sum(bay.kind == "accessible" for bay in site.bays)
     text = description(
         [

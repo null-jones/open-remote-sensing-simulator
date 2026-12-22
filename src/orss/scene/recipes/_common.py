@@ -19,8 +19,9 @@ Document = dict[str, Any]
 Point = tuple[float, float]
 
 WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2500.0, 2600.0)
-"""Where the illustrative spectra are tabulated: far enough for the widest shipped sensor, whose
-last band reads to 2510 nm (full support 2515 nm), with a margin."""
+"""Where the illustrative spectra are tabulated (green vegetation at more points): far
+enough for the widest shipped sensor, whose last band reads to 2510 nm (full support 2515 nm),
+with a margin."""
 
 
 def curve(condition: float, worn: float, neglected: float, new: float = 0.0) -> float:
@@ -125,7 +126,7 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "soil": (0.06, 0.09, 0.13, 0.18, 0.25, 0.36, 0.31, 0.27),
     "litter": (0.45, 0.62, 0.66, 0.68, 0.70, 0.55, 0.45, 0.40),
     "grass_lush": (0.03, 0.040, 0.085, 0.050, 0.48, 0.30, 0.17, 0.09),
-    "grass_thin": (0.04, 0.060, 0.110, 0.095, 0.42, 0.33, 0.20, 0.12),
+    "grass_thin": (0.04, 0.060, 0.110, 0.080, 0.42, 0.33, 0.20, 0.12),
     "grass_dry": (0.06, 0.075, 0.135, 0.160, 0.38, 0.35, 0.21, 0.16),
     "thatch": (0.07, 0.09, 0.16, 0.23, 0.33, 0.38, 0.26, 0.21),
     "rubber": (0.03, 0.035, 0.038, 0.040, 0.042, 0.040, 0.040, 0.040),
@@ -141,6 +142,17 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
     "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
+    # roofs and walls, drawn by hand like the rest; measured classes where the pack has them
+    "roof_shingle": (0.05, 0.06, 0.07, 0.08, 0.11, 0.14, 0.12, 0.10),
+    "roof_tile": (0.05, 0.07, 0.11, 0.20, 0.30, 0.38, 0.30, 0.24),
+    "roof_slab": (0.13, 0.16, 0.20, 0.23, 0.27, 0.33, 0.30, 0.27),
+    "roof_bitumen": (0.035, 0.040, 0.045, 0.050, 0.065, 0.080, 0.075, 0.065),
+    "roof_membrane": (0.30, 0.48, 0.55, 0.57, 0.58, 0.45, 0.30, 0.24),
+    "roof_gravel": (0.12, 0.16, 0.21, 0.24, 0.28, 0.33, 0.28, 0.25),
+    "roof_metal": (0.22, 0.28, 0.31, 0.32, 0.34, 0.38, 0.34, 0.30),
+    "wall_brick": (0.05, 0.07, 0.11, 0.24, 0.34, 0.42, 0.34, 0.28),
+    "wall_render": (0.30, 0.45, 0.55, 0.60, 0.62, 0.55, 0.40, 0.32),
+    "wall_timber": (0.20, 0.35, 0.42, 0.46, 0.50, 0.45, 0.28, 0.22),
     "glass": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
     "car_dirt": (0.08, 0.11, 0.15, 0.20, 0.27, 0.36, 0.31, 0.27),
     "car_white": (0.35, 0.58, 0.63, 0.64, 0.63, 0.40, 0.20, 0.15),
@@ -152,8 +164,36 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "car_green": (0.04, 0.06, 0.15, 0.055, 0.14, 0.11, 0.08, 0.07),
 }
 
-_ILLUSTRATIVE = {role: (*values, values[-1]) for role, values in _DRAWN.items()}
-"""At 2600 nm each spectrum keeps its value at 2500 nm (chosen)."""
+_RED_EDGE_NM = (680.0, 700.0, 750.0)
+_GREEN: dict[str, tuple[float, float, float]] = {
+    # Green vegetation also needs the chlorophyll absorption near 680 nm, the red edge and the
+    # start of the near-infrared plateau: on a straight line from 650 to 850 nm, red (670 nm)
+    # came out brighter than green and the plant looked brown. Drawn by hand after the shapes
+    # of green lawn grass (GDS91) and conifer needles (ES-Needls-1, CA01-PISA-3, ANP92-14A,
+    # DW92-5) in Kokaly et al., USGS Spectral Library Version 7, U.S. Geological Survey Data
+    # Series 1035 (2017), https://doi.org/10.3133/ds1035. Not measurements.
+    "grass_lush": (0.042, 0.080, 0.40),
+    "grass_thin": (0.070, 0.110, 0.35),
+    "needles": (0.030, 0.055, 0.33),
+    "weeds": (0.048, 0.090, 0.40),
+    "leaves": (0.048, 0.090, 0.42),
+}
+GREEN_ROLES = tuple(_GREEN)
+"""The roles that are living, green vegetation."""
+
+
+def _points(role: str) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Wavelengths and values of a hand-drawn spectrum; at 2600 nm it keeps its value at
+    2500 nm (chosen)."""
+    values = (*_DRAWN[role], _DRAWN[role][-1])
+    points = dict(zip(WAVELENGTHS_NM, values, strict=True))
+    if role in _GREEN:
+        points.update(zip(_RED_EDGE_NM, _GREEN[role], strict=True))
+    wavelengths = tuple(sorted(points))
+    return wavelengths, tuple(points[w] for w in wavelengths)
+
+
+_ILLUSTRATIVE = {role: _points(role) for role in _DRAWN}
 
 MEASURED: dict[str, str] = {
     # Ids and classes of the starter pack (catalog/starter_pack.yaml); the asphalt ids are the
@@ -168,10 +208,19 @@ MEASURED: dict[str, str] = {
     "grass_dry": "surface.dry_grassland",
     "thatch": "vegetation.dry_litter",
     "leaves": "vegetation.leaf_broadleaf",
+    "roof_shingle": "roof.asphalt_shingle",
+    "roof_tile": "roof.clay_tile",
+    "roof_slab": "roof.concrete_tile",
+    "roof_bitumen": "roof.bitumen_membrane",
+    "roof_metal": "metal.painted",
+    "wall_brick": "wall.brick",
 }
 """Roles that have measured spectra; all others stay illustrative."""
 
-NATURAL = ("soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves")
+NATURAL = (
+    "soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves",
+    "roof_shingle", "roof_tile", "roof_slab", "roof_bitumen", "roof_metal", "wall_brick",
+)  # fmt: skip
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
 
@@ -209,13 +258,16 @@ class Materials:
         of the way to ``other``, then times ``factor``."""
         key = f"illustrative_{name}"
         if key not in self.table:
-            values = np.asarray(_ILLUSTRATIVE[role])
+            wavelengths = _ILLUSTRATIVE[role][0]
             if other is not None:
-                values = values + share * (np.asarray(_ILLUSTRATIVE[other]) - values)
+                wavelengths = tuple(sorted({*wavelengths, *_ILLUSTRATIVE[other][0]}))
+            values = np.interp(wavelengths, *_ILLUSTRATIVE[role])
+            if other is not None:
+                values = values + share * (np.interp(wavelengths, *_ILLUSTRATIVE[other]) - values)
             self.table[key] = {
                 "reflectance": {
                     "type": "tabulated",
-                    "wavelength_nm": list(WAVELENGTHS_NM),
+                    "wavelength_nm": list(wavelengths),
                     "values": [round(float(v), 4) for v in np.clip(values * factor, 0.0, 1.0)],
                 }
             }
@@ -232,8 +284,8 @@ class Materials:
             self.illustrative.append(name)
             spectrum: Document = {
                 "type": "tabulated",
-                "wavelength_nm": list(WAVELENGTHS_NM),
-                "values": list(_ILLUSTRATIVE[role]),
+                "wavelength_nm": list(_ILLUSTRATIVE[role][0]),
+                "values": list(_ILLUSTRATIVE[role][1]),
             }
         else:
             name = role
@@ -257,5 +309,5 @@ def description(lines: Sequence[str], materials: Materials) -> str:
 
 def illustrative_colour(role: str) -> tuple[float, float, float]:
     """Reflectance of a role at 650, 550 and 450 nm (for previews)."""
-    values = _ILLUSTRATIVE[role]
-    return values[3], values[2], values[1]
+    red, green, blue = np.interp((650.0, 550.0, 450.0), *_ILLUSTRATIVE[role])
+    return float(red), float(green), float(blue)

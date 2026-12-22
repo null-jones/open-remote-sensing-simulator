@@ -170,10 +170,22 @@ runner.wait(job.job_id, 30.0)
 
 A job takes its run by `run_name`, which pins the document revisions (a submit without one is
 refused), and its packs from the environment variables. The results are the files above in the
-job's output directory. Parameters: `preview`. The job's cost estimate is that run's own; the
+job's output directory. Parameters: `preview` (a quick low-quality run: its product is coarse) and
+`live_preview` (default true: publish pictures while a full run works, see below). The job's cost estimate is that run's own; the
 `/jobs/estimate` route names no run, so it can only give an order of magnitude. Library code may
 register with `run_files=True` to also accept a `run_path`; never offer that to clients, since it
 reads whatever file they name.
+
+### Live preview
+
+A full `render.run` job shows the frame while it works ([http-api.md](http-api.md#live-preview)):
+first a coarse picture of the whole frame (at most 256 pixels a side, 4 samples or the run's if fewer), refined while
+the first tiles are traced and replaced tile by tile with finished ones. It is made beside the run:
+the products are the same bytes with it or without, it is not recorded in them, its files live in
+the job's directory and are removed when the job ends, and if it fails it stops with one line in the
+job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more,
+up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
+pass would add a good part to it. `orss run` on the command line makes none.
 
 ## From Python
 

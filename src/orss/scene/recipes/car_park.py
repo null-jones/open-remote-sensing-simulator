@@ -19,6 +19,7 @@ have stood and an engine's end of the bay.
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Literal
 
 import numpy as np
@@ -822,6 +823,8 @@ _MIX = {
 }  # fmt: skip
 """Shares of kinds of vehicle in a European and a North American car park, chosen."""
 _PAINTS["nl"], _MIX["nl"] = _PAINTS["uk"], _MIX["uk"]
+VEHICLE_KINDS: Mapping[str, tuple[str, ...]] = MappingProxyType(_MODELS)
+"""The library's vehicle models the recipe parks, by kind."""
 _OVERHANG_M = 0.7
 """How far a long vehicle may stick out of its bay into the aisle (chosen)."""
 _CLEARANCE_M = 0.02
