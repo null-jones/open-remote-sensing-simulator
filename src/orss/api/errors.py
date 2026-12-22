@@ -60,6 +60,7 @@ _INVALID = (
     "invalid_cursor",
     "mesh_format",
     "invalid_surface_parameter",
+    "view_too_large",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
