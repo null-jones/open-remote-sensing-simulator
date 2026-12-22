@@ -1001,6 +1001,11 @@ export interface components {
              * @default 0
              */
             noise_over_rule_chips: number;
+            /**
+             * Noise Unknown Chips
+             * @default 0
+             */
+            noise_unknown_chips: number;
             /** Output */
             output?: string | null;
             /**
@@ -1014,6 +1019,11 @@ export interface components {
             state: string;
             /** Wanted */
             wanted: number;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
             /** Why */
             why: string;
         };
@@ -2385,6 +2395,11 @@ export interface components {
             needs_confirm_long: boolean;
             /** Next Step */
             next_step: string;
+            /**
+             * Noise
+             * @description By recipe, whether the samples are likely to meet the noise rule.
+             */
+            noise: string[];
             /** Recipes */
             recipes: {
                 [key: string]: number;
@@ -2393,6 +2408,11 @@ export interface components {
             splits: {
                 [key: string]: number;
             };
+            /**
+             * Warnings
+             * @description What is wrong with the server's inputs.
+             */
+            warnings: string[];
         };
         /**
          * ProjectDescription

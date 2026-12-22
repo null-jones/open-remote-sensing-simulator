@@ -76,6 +76,7 @@ def fake_render(
     pack: object,
     check_cancelled: object = None,
     noise: float = 1e-4,
+    leaves: object = None,
 ) -> Rendered:
     if library is not None:
         install_assets(documents.scene, library, work)

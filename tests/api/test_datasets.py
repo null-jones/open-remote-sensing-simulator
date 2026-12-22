@@ -84,6 +84,8 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
     assert save(api, "cars", document()).status_code == 201
     plan = api.get("/projects/p/datasets/cars/plan").json()
     assert "chips" in plan, plan
+    assert any(line.startswith("lawn: 64 samples per pixel, unlikely") for line in plan["noise"])
+    assert [w[:14] for w in plan["warnings"]] == ["the sun is a s", "no gas absorpt"]
     assert (plan["chips"], plan["needs_confirm_long"], plan["next_step"]) == (
         4,
         False,
@@ -100,6 +102,7 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
     assert list(report)[:4] == ["complete", "for_release", "why", "next_step"]
     assert (report["complete"], report["for_release"]) == (True, True), report["why"]
     assert (report["chips"], report["wanted"], report["failed"]) == (4, 4, 0)
+    assert report["warnings"] == plan["warnings"]
     assert report["output"] == f"outputs/{job['job_id']}/dataset"
     assert report["chip_ids"] == ["00000", "00001", "00002", "00003"]
     assert str(Path.home()) not in api.get(url).text

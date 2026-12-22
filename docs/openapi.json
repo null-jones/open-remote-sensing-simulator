@@ -326,6 +326,11 @@
             "title": "Noise Over Rule Chips",
             "type": "integer"
           },
+          "noise_unknown_chips": {
+            "default": 0,
+            "title": "Noise Unknown Chips",
+            "type": "integer"
+          },
           "output": {
             "anyOf": [
               {
@@ -352,6 +357,14 @@
           "wanted": {
             "title": "Wanted",
             "type": "integer"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           },
           "why": {
             "title": "Why",
@@ -3420,6 +3433,14 @@
             "title": "Next Step",
             "type": "string"
           },
+          "noise": {
+            "description": "By recipe, whether the samples are likely to meet the noise rule.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Noise",
+            "type": "array"
+          },
           "recipes": {
             "additionalProperties": {
               "type": "integer"
@@ -3433,6 +3454,14 @@
             },
             "title": "Splits",
             "type": "object"
+          },
+          "warnings": {
+            "description": "What is wrong with the server's inputs.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -3441,6 +3470,8 @@
           "splits",
           "recipes",
           "held_out_assets",
+          "noise",
+          "warnings",
           "estimated_time_s",
           "estimated_disk_bytes",
           "free_disk_bytes",

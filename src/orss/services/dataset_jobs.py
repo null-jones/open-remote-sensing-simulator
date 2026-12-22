@@ -104,6 +104,10 @@ class ProjectDatasetPlan(_Model):
     splits: dict[str, int]
     recipes: dict[str, int]
     held_out_assets: tuple[str, ...]
+    noise: tuple[str, ...] = Field(
+        description="By recipe, whether the samples are likely to meet the noise rule."
+    )
+    warnings: tuple[str, ...] = Field(description="What is wrong with the server's inputs.")
     estimated_time_s: float
     estimated_disk_bytes: int
     free_disk_bytes: int
@@ -130,6 +134,7 @@ class DatasetReport(_Model):
     for_release: bool
     why: str
     next_step: str
+    warnings: tuple[str, ...] = ()
     job_id: str
     state: str
     dataset: str
@@ -143,6 +148,7 @@ class DatasetReport(_Model):
     first_failed_checks: tuple[str, ...] = ()
     near_duplicates: int = 0
     noise_over_rule_chips: int = 0
+    noise_unknown_chips: int = 0
     output: str | None = None
     chip_ids: tuple[str, ...] = ()
     next_cursor: str | None = None
@@ -236,6 +242,7 @@ def admit_build_dataset(
 def plan_project_dataset(root: str, name: str) -> ProjectDatasetPlan:
     """What building the current revision of dataset ``name`` of the project would do."""
     from orss.factory.documents import check_held_out
+    from orss.services.datasets import input_warnings, plan_dataset
     from orss.services.recipes import asset_library
 
     spec = _document(root, name)
@@ -259,6 +266,8 @@ def plan_project_dataset(root: str, name: str) -> ProjectDatasetPlan:
         splits=splits,
         recipes=recipes,
         held_out_assets=spec.held_out_assets,
+        noise=plan_dataset(spec).noise,
+        warnings=input_warnings(),
         estimated_time_s=round(seconds),
         estimated_disk_bytes=disk,
         free_disk_bytes=free,
@@ -302,7 +311,6 @@ def build_project_dataset(
         render=render,
         progress=progress,
         check_cancelled=context.cancel.raise_if_cancelled,
-        owner=f"job {context.job_id}",
     )
     return BuildDatasetResult(
         complete=report.complete,
@@ -385,7 +393,7 @@ def _verdict(
     folder: Path, check: dict[str, Any], failures: int, ids: Sequence[str]
 ) -> tuple[str, str]:
     """Why the set is or is not for release, and the one thing to do next."""
-    from orss.factory.checks import chips_of
+    from orss.factory.assemble import noise_summary
 
     if not check["complete"]:
         return (
@@ -398,10 +406,8 @@ def _verdict(
             "read first_failed_checks and change the dataset document (another seed, say)",
         )
     if check["release"]:
-        why = (
-            f"render noise is above half the sensor's in {chips_of(check['release'])} of "
-            f"{check['chips']} chips"
-        )
+        why = noise_summary(check)
+        why = why[:1].lower() + why[1:]
         needed = _samples_needed(folder, ids)
         advice = f" to about {needed}" if needed else ""
         return why, f"raise samples_per_pixel{advice} and build again"
@@ -465,13 +471,12 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
         for key, share in numbers["class_share"].items():
             classes[key] += share * numbers["chips"]
     total = sum(classes.values()) or 1.0
-    from orss.factory.checks import chips_of
-
     return DatasetReport(
         complete=check["complete"],
         for_release=check["complete"] and not check["fails"] and not check["release"],
         why=why,
         next_step=step,
+        warnings=tuple(_json(folder / "dataset.json").get("warnings", ())),
         chips=len(ids),
         failed=len(failures),
         splits={
@@ -489,8 +494,9 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
         ),
         failed_checks=len(check["fails"]),
         first_failed_checks=tuple(str(f)[:200] for f in check["fails"][:_IDS_PER_CAUSE]),
-        near_duplicates=sum("look alike" in str(f) for f in check["fails"]),
-        noise_over_rule_chips=chips_of(check["release"]),
+        near_duplicates=sum("are the same" in str(f) for f in check["fails"]),
+        noise_over_rule_chips=check["noise"]["chips_above"],
+        noise_unknown_chips=check["noise"]["chips_unknown"],
         output=f"{status.output_path}/{_OUTPUT}",
         chip_ids=tuple(ids[start : start + _PAGE]),
         next_cursor=str(start + _PAGE) if start + _PAGE < len(ids) else None,

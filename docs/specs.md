@@ -301,7 +301,8 @@ its spectrum times the brightness factor is used. A layered surface is opaque. I
   material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
   appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
 - `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
-  those of the object or ground, except where a layer has a `semantic_class` (below).
+  those of the object or ground, except where a layer has a `semantic_class` (below). A tie of classes is
+  settled as [running.md](running.md) says ("Label masks").
 - `surface_reflectance` is the mixture by the fractions, over the same camera samples.
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
@@ -601,6 +602,7 @@ atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and pr
 spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
 transfer_step_nm: 5           # default 5; at least the grid step
 samples_per_pixel: 128        # 1 to 65 536; default 64
+strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
 seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
 ```

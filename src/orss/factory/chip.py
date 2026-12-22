@@ -392,6 +392,13 @@ def export_chip(
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
         "noise": _noise(layers, signal, params, centres),
         "vehicles": len(vehicles),
+        # pixels of a vehicle in mask_instance where mask_class says something else
+        "vehicle_pixels_of_another_class": int(
+            (
+                np.isin(instance, [v["instance_id"] for v in vehicles])
+                & (classes != CLASSES.index("vehicle"))
+            ).sum()
+        ),
         "material_share": {
             name: round(float(np.mean(layers["abundance"][:, :, i])), 6)
             for i, name in enumerate(labels["abundance"])

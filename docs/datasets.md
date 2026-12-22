@@ -98,6 +98,11 @@ and `json` read them.
 | `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, saturated share, the run's input hash, seed, versions, pack hashes and assets, and a SHA-256 of the values in each image |
 | `ATTRIBUTION.md` | the run's credits: keep it with the chip |
 
+`mask_class.png` and `mask_instance.png` agree on ties (a pixel half a car is a car in both,
+[running.md](running.md)). Where another class is strictly more abundant than the vehicle's, a
+vehicle's pixel keeps that class; `chip.json` counts them
+(`vehicle_pixels_of_another_class`).
+
 Each TIFF's `ImageDescription` is JSON with `quantity`, `unit`, `bands` (names),
 `wavelength_nm`, `scale` (1: values are stored as they are) and `nodata` (NaN). Chips have **no
 georeference**: pixels are not tied to a map (the ground pixel is `gsd_m` in `chip.json`).
@@ -140,6 +145,7 @@ they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share
 
 ```sh
 export ORSS_ASSET_LIBRARY=...   ORSS_OPENSPECLIB_DIR=...
+export ORSS_SOLAR_SPECTRUM=...  ORSS_GAS_TABLE=...
 orss dataset plan  dataset.yaml                 # chips by split and recipe, disk
 orss dataset build dataset.yaml --out mini      # one chip at a time
 orss dataset check mini                         # again, later
@@ -149,20 +155,33 @@ orss dataset chip  dataset.yaml --index 7 --out chip7
 The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
 fails a check, 130 or 143 when stopped.
 
+**Sun and gas.** Without `ORSS_SOLAR_SPECTRUM` the sun is a synthetic black body (unless the
+measured spectrum lies under the working directory's `data/solar/`), and without
+`ORSS_GAS_TABLE` there is no gas absorption: no water vapour or oxygen bands. The build still
+runs, and says so in its first lines and at the head of the card.
+
 **Resume.** Each finished chip stays in a cache (`--cache`, `$ORSS_DATASET_CACHE`, or the user's
-cache directory) under a key of the dataset document, the ORSS sources, the asset library, the
-material pack, the sun and the gas table, so running the command again continues where it
-stopped, and `count` may grow. A change of any of those starts anew. Nothing removes old keys:
-delete the folder to free the space.
+cache directory) under a key of the dataset document, the ORSS sources and package versions,
+the asset library (manifests and attributions), the material and leaf packs, the sun and the gas
+table, so running the command again continues where it stopped, and `count` may grow. A change
+of any of those starts anew. Nothing removes old keys: delete the folder to free the space.
+Builds may share a cache: one renders a chip while the others wait and then use it. Only one
+build writes to an output folder; a second is refused. The folder must not be a link, the
+current folder or the cache; if something appears in it during the build, the set is written
+beside it and the command says where.
 The dataset's chip files are copies of the cache's (copy-on-write clones on APFS), so editing or
 cropping them in place does not touch the cache; `--link` makes hard links instead, and then they
-must not be edited. `check` compares every image and mask with the hash written when it was made,
-and `chip.json` with the manifest; a cached chip whose files changed is rendered again. The build says how long the rest will take after two chips,
-and refuses to start when the disk cannot hold the chips (about 5 MB each at 256 x 256).
+must not be edited. A cached chip whose files changed is rendered again. The build says how long
+the rest will take after two chips, and refuses to start when the disk cannot hold the chips
+still to be made, twice over (cache and dataset): about 6 MB each at 256 x 256 and five bands.
+`orss dataset plan` prints the size of one copy and whether the samples are likely to meet the
+noise rule, as an estimate from trial chips.
 
 **Failures.** A chip that fails is written to `failures.jsonl` with its draw, and the build goes
 on; no other seed is tried, which would bias the set. More than a tenth failed stops the build.
-`orss dataset build` renders one chip at a time in a process of its own. If that process dies
+A full disk or too little memory is not a chip's fault: it ends the build.
+`orss dataset build` renders one chip at a time in a process of its own, which is sent the
+command's SIGHUP, SIGINT and SIGTERM. If that process dies
 (a crash in the renderer, too little memory, a kill), the last line says so and gives the command
 that resumes. A chip that always crashes it stops every run. `build_dataset` called from Python
 runs in the caller's process.
@@ -173,7 +192,7 @@ The folder:
 |---|---|
 | `chips/<id>/` | the files of one chip, above, and `attributions.json` |
 | `annotations/<split>.json` | COCO for the split; `file_name` is relative to the folder |
-| `manifest.jsonl` | id, split, recipe, input hash and value hashes of each chip |
+| `manifest.jsonl` | id, split, recipe, input hash, value hashes and file hashes of each chip |
 | `failures.jsonl` | the chips that failed |
 | `check.json` | checks and statistics |
 | `contact_sheet.png` | up to 40 chips with their vehicle boxes |
@@ -181,13 +200,36 @@ The folder:
 | `dataset.yaml`, `dataset.json` | the document, and the cache key |
 
 **Checks.** A chip fails if a file cannot be read, a value is not finite, a band is constant,
-sizes or ids are wrong, or an annotation does not match the instance mask. The set fails if a
-site is in two splits, a held-out model is in train, val or test, or two chips look alike
-(16 x 16 thumbnails of `rgb.png`, also turned by quarter turns, mean difference under 2 of 255
-levels; chosen, so near copies that are shifted pass). The noise rule (the renderer's noise at
-most half the sensor's in the median sunlit pixel, judged in the bands for which the run
-estimates its noise) does not fail a build: it marks the card "not for release". `check.json` also gives, per split, the class and surface shares, image
-percentiles per band, chips without vehicles, and the green part of the grass.
+sizes or ids are wrong, or an annotation's mask, box, area or ids do not follow from
+`mask_instance.png`, or a vehicle there has no annotation. The set fails if a site or a recipe
+seed is in two splits, a held-out model is in train, val or test (seen or hidden), two chips are
+the **same scene** (equal recipe and parameters, seed included) or the **same picture**.
+`orss dataset check` also compares the manifest with the chips, both ways, with the hashes of
+every image and mask and of `chip.json`, `annotations.json`, `attributions.json` and
+`ATTRIBUTION.md`, and the split annotation files with the chips'. A damaged file is reported and
+the rest is checked. These hashes find damage and mistakes. They do not stop a forger who
+rewrites the manifest too.
+
+The picture test (16 x 16 thumbnails of `rgb.png`, also turned by quarter turns, mean difference
+under 2 of 255 levels, chosen) finds only near-identical pictures. Distances measured on real
+chips:
+
+| Change | Distance | Found |
+|---|---|---|
+| 3 % noise | 0.2 | yes |
+| 5 % brighter | 2.6 to 3.3 | no |
+| shifted about 1 m | 4 to 29 | no |
+| mirrored | 8 to 35 | no |
+| turned 10 degrees | 3.5 to 24 | no |
+
+The noise rule (the renderer's noise at most half the sensor's in the median sunlit pixel,
+judged in the bands for which the run estimates its noise) does not fail a build: it marks the
+card "not for release". Chips whose noise is not known are counted apart from chips above the
+aim, and the judged and unjudged bands and the chips above the aim in shadow are listed. The
+renderer's noise is correlated between bands, and its estimate reads about 1.5 times too high at
+16 samples, so the rule is on the strict side. `check.json` also gives, per split, the class and
+surface shares, image percentiles per band, chips without vehicles, and the green part of the
+grass.
 
 ## Through the server (HTTP and MCP)
 
@@ -208,7 +250,6 @@ path, and cannot link chips to the cache.
 
 A build estimated over 24 hours, or needing more than half of the free disk, is refused until
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
-those of the first 2000 scenes, scaled. A second build of the same dataset at the same time
-fails at once and names the job that holds the cache. A cancelled or failed build is submitted
+those of the first 2000 scenes, scaled. Two builds of one dataset
+at the same time share the cache: one renders a chip while the other waits for it. A cancelled or failed build is submitted
 again: finished chips are not rendered again.
-

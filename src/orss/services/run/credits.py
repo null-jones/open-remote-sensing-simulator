@@ -22,7 +22,13 @@ from orss.scene.recipes.assets import load_manifest
 from orss.scene.spec.models import Mesh, SceneSpec
 from orss.services.specs.files import FileProblem, read_relative_file
 
-__all__ = ["ATTRIBUTION_NAME", "AssetCredit", "asset_credits", "attribution_text"]
+__all__ = [
+    "ATTRIBUTION_NAME",
+    "AssetCredit",
+    "asset_credits",
+    "attribution_text",
+    "used_attributions",
+]
 
 ATTRIBUTION_NAME = "ATTRIBUTION.md"
 MAX_CREDIT_BYTES = 256 * 1024
@@ -113,6 +119,13 @@ def asset_credits(scene: SceneSpec, directory: Path) -> tuple[AssetCredit, ...]:
             )
         )
     return tuple(found)
+
+
+def used_attributions(notices: Sequence[Any], spectra: Sequence[SpectrumSource]) -> tuple[Any, ...]:
+    """Of the ``attributions`` of material packs, which list every library a pack has, those
+    that a spectrum in ``spectra`` came from (a spectrum's id starts with its library's)."""
+    libraries = {str(spectrum.id).partition(":")[0] for spectrum in spectra}
+    return tuple(n for n in notices if libraries.intersection(n.get("collections", ())))
 
 
 def attribution_text(

@@ -189,10 +189,13 @@ def _run(
     ground_class: str = "ground",
     instance_value: int = 1,
     labels: Mapping[str, Any] | None = None,
+    other_class: int = 0,
 ) -> Path:
-    """A run output of 40 x 40 pixels."""
+    """A run output of 40 x 40 pixels; ``other_class`` of the car's pixels are classed as
+    ground."""
     instance = np.where(MASK, instance_value, 0).astype(np.int32)
     classes = np.where(MASK, 1, 0).astype(np.int16)
+    classes.ravel()[np.flatnonzero(MASK)[:other_class]] = 0
     saturated = np.zeros((ROWS, COLUMNS, 5), bool)
     saturated[0, :4, 0] = True
     saturated[1, :4, 1] = True
@@ -420,6 +423,7 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
         "gap_fills": [],
     }
     assert facts["view_and_sun_verified"] is True
+    assert facts["vehicle_pixels_of_another_class"] == 0
     shares = facts["material_share"]
     assert list(shares) == MATERIALS
     assert shares["grass_dry"] == pytest.approx(float(_abundance()[:, :, 1].mean()), abs=1e-6)
@@ -440,6 +444,17 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
         "shadow",
         "surface_reflectance",
     ]
+
+
+def test_wp27_p4_a_vehicle_pixel_of_another_class_is_counted_not_repaired(
+    tmp_path: Path,
+) -> None:
+    """The run says ground where its instance mask says car: the chip keeps both and counts."""
+    run = _run(tmp_path / "run", other_class=3)
+    facts = export_chip(run, SCENE, SENSOR, tmp_path, tmp_path / "out", "0")
+    classes = np.asarray(Image.open(tmp_path / "out" / "mask_class.png"))
+    assert facts["vehicle_pixels_of_another_class"] == 3
+    assert np.sum((classes != CLASSES.index("vehicle")) & MASK) == 3
 
 
 def test_wp27_p3_noise_is_recorded_for_sunlit_and_shadow(
