@@ -1091,6 +1091,31 @@
       "title": "Cylinder",
       "type": "object"
     },
+    "DetailMap": {
+      "additionalProperties": false,
+      "description": "A greyscale image over a mesh's texture coordinates, next to the scene document.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path to an 8-bit single-channel PNG of at most 4096 pixels on a side, resolved against the scene document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file, 64 lower-case hex digits; another file is refused.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "DetailMap",
+      "type": "object"
+    },
     "Dirt": {
       "additionalProperties": false,
       "description": "Dirt on an object: this fraction of its surface, evenly mixed.",
@@ -3696,6 +3721,28 @@
           "description": "Instead of 'material': each copy draws one of these by weight (from the scene seed, the scatter seed and the copy's id).",
           "title": "Materials"
         },
+        "detail": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/SlotDetail"
+              },
+              "maxProperties": 256,
+              "minProperties": 1,
+              "propertyNames": {
+                "maxLength": 200,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh with texture coordinates only: a map over the surface of named material slots, for example {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}.",
+          "title": "Detail"
+        },
         "dirt": {
           "anyOf": [
             {
@@ -3857,6 +3904,28 @@
           "default": null,
           "description": "For a mesh only: material id for each named material slot of the file, for example {paint: car_paint, glazing: glass}. Slots not listed use 'material'.",
           "title": "Slots"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/SlotDetail"
+              },
+              "maxProperties": 256,
+              "minProperties": 1,
+              "propertyNames": {
+                "maxLength": 200,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh with texture coordinates only: a map over the surface of named material slots, for example {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}.",
+          "title": "Detail"
         },
         "semantic_class": {
           "description": "Label class written to the class mask, for example 'vehicle' (id rule).",
@@ -4046,6 +4115,65 @@
         "end_m"
       ],
       "title": "SegmentStroke",
+      "type": "object"
+    },
+    "SlotDetail": {
+      "additionalProperties": false,
+      "description": "What a map says about the surface of one material slot. The map is sampled with the\nmesh's texture coordinates, repeating outside 0 to 1; give exactly one of ``mix`` and\n``brightness``.",
+      "oneOf": [
+        {
+          "required": [
+            "mix"
+          ]
+        },
+        {
+          "required": [
+            "brightness"
+          ]
+        }
+      ],
+      "properties": {
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "The greyscale image.",
+          "title": "Map"
+        },
+        "mix": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A second material (with a 'reflectance'): the area fraction of it at a point is v/255 for the map's level v, the rest being the slot's own material. For windows, doors and trim.",
+          "title": "Mix"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 0.3,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Largest relative change b: the slot's reflectance is multiplied at every wavelength by 1 + b (v - 128) / 127, and by no more than keeps it at or below 1.",
+          "title": "Brightness"
+        }
+      },
+      "required": [
+        "map"
+      ],
+      "title": "SlotDetail",
       "type": "object"
     },
     "Sphere": {

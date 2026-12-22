@@ -346,6 +346,45 @@ A slot is the name of an OBJ `usemtl` or of a glTF material used by the mesh (PL
 each mesh whose slots are mapped: a slot the file does not have is an error; a slot left out is a
 warning when `material` covers it and an error otherwise.
 
+### Maps over mesh slots (`detail`)
+
+A mesh slot (or a scatter choice's) may carry one greyscale map over its texture coordinates:
+
+```yaml
+objects:
+  block:
+    geometry: {type: mesh, path: block/l0.glb}
+    slots: {brick: wall_brick, metal: steel}
+    detail:
+      brick: {map: {path: block/maps/brick.png, sha256: <64 hex digits>}, mix: window_glass}
+      metal: {map: {path: block/maps/metal.png, sha256: <64 hex digits>}, brightness: 0.2}
+    semantic_class: residential
+    instance_id: 1
+```
+
+The map is an 8-bit single-channel PNG of at most 4096 pixels on a side, beside the document; its
+SHA-256 must be the one named. It is looked up with the mesh's first texture coordinates (glTF
+`TEXCOORD_0`; image row 0 is v = 1 of an OBJ and v = 0 of a glTF file), bilinear, repeating. The
+renderer reads only what the document names, not a glTF file's `extras`.
+
+Each entry has exactly one of:
+
+| Key | At a point of level `v` |
+|---|---|
+| `mix: <material id>` | area fraction `w = v/255` of that material, the rest the slot's own: windows, doors, trim |
+| `brightness: b` (at most 0.3) | the slot's reflectance times `1 + b (v - 128)/127`, at every wavelength alike, and at most `1/max R` |
+
+- Both materials need a `reflectance`; layered materials and leaf spectra cannot be mapped.
+- A slot has one map, so **a mixed slot loses the brightness pattern** of its source model.
+- **A brightness map changes the slot's mean reflectance by the map's mean factor.** The maps of
+  the asset library average close to 1 over the surfaces that use them.
+- A window is a matt material of the spectrum you give it (name it `illustrative_...` if you
+  drew it): there is no glint and no change with view angle. A glass model is a later package.
+- Labels: `material_abundance` and `surface_reflectance` follow the map; the class and instance
+  masks do not (a window belongs to its building).
+- Object `dirt` covers both materials of a mixed slot alike. Over a brightness map the pattern
+  applies to the dirty surface.
+
 ### Scatter
 
 One entry places many copies of a few objects:

@@ -22,7 +22,7 @@ not fit and is refused.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -113,22 +113,41 @@ def constant_curve(value: float) -> Curve:
 
 @dataclass(frozen=True, eq=False)
 class Texture:
-    """A greyscale map over a surface's (u, v): row 0 is v = 1, column 0 is u = 0; repeats."""
+    """A greyscale map over a surface's (u, v): row 0 is v = 1, column 0 is u = 0; repeats.
 
-    values: FloatArray
+    ``values`` are the texels, ``(height, width)``. With ``table`` they are 8-bit levels and a
+    texel stands for ``table[level]``: one decoded image then serves every use of it, and takes
+    a byte a texel.
+    """
+
+    values: np.ndarray
+    table: NDArray[np.float32] | None = None
+    #: the largest value any texel stands for
+    peak: float = field(init=False)
 
     def __post_init__(self) -> None:
-        values = np.array(self.values, np.float32)
+        if self.table is None:
+            values = np.array(self.values, np.float32)
+        else:
+            values = np.asarray(self.values)
+            table = np.array(self.table, np.float32)
+            if values.dtype != np.uint8 or table.shape != (256,):
+                raise RenderError("a texture with a table needs uint8 texels and 256 entries")
+            if not np.isfinite(table).all() or table.min() < 0:
+                raise RenderError("a texture's values must be finite and not negative")
+            object.__setattr__(self, "table", table)
         if values.ndim != 2 or not values.size or not np.isfinite(values).all():
             raise RenderError("a texture must be a finite (height, width) array")
         if values.min() < 0:
             raise RenderError("a texture's values must not be negative")
         object.__setattr__(self, "values", values)
+        levels = values if self.table is None else self.table[np.unique(values)]
+        object.__setattr__(self, "peak", float(levels.max()))
 
 
 def sample_texture(texture: Texture, uv: np.ndarray) -> NDArray[np.float32]:
     """Bilinear look-up at ``(n, 2)`` texture coordinates, repeating outside [0, 1]."""
-    values = texture.values
+    values, table = texture.values, texture.table
     height, width = values.shape
     x = uv[:, 0].astype(np.float64) * width - 0.5
     y = (1.0 - uv[:, 1].astype(np.float64)) * height - 0.5
@@ -136,8 +155,13 @@ def sample_texture(texture: Texture, uv: np.ndarray) -> NDArray[np.float32]:
     fx, fy = x - x0, y - y0
     c0, r0 = x0.astype(np.int64) % width, y0.astype(np.int64) % height
     c1, r1 = (c0 + 1) % width, (r0 + 1) % height
-    top = values[r0, c0] * (1 - fx) + values[r0, c1] * fx
-    bottom = values[r1, c0] * (1 - fx) + values[r1, c1] * fx
+
+    def at(r: np.ndarray, c: np.ndarray) -> NDArray[np.float32]:
+        out: NDArray[np.float32] = values[r, c] if table is None else table[values[r, c]]
+        return out
+
+    top = at(r0, c0) * (1 - fx) + at(r0, c1) * fx
+    bottom = at(r1, c0) * (1 - fx) + at(r1, c1) * fx
     out: NDArray[np.float32] = (top * (1 - fy) + bottom * fy).astype(np.float32)
     return out
 
@@ -199,6 +223,7 @@ class MaterialTable:
         self.mix_texture = np.full(n, -1, np.int64)
         self.scale_texture = np.full(n, -1, np.int64)
         self.textures: list[Texture] = []
+        self._texture_index: dict[tuple[int, bytes | None], int] = {}
         # gloss: the largest f0 each material was built for, and its substrate weighting
         self.f0_max = np.zeros(n)
         self.gloss_row = np.zeros(n, np.int64)
@@ -237,8 +262,12 @@ class MaterialTable:
         return symbol
 
     def _texture(self, texture: Texture) -> int:
-        self.textures.append(texture)
-        return len(self.textures) - 1
+        # the same texels read the same way are sampled once per batch of hits
+        key = (id(texture.values), None if texture.table is None else texture.table.tobytes())
+        if key not in self._texture_index:
+            self._texture_index[key] = len(self.textures)
+            self.textures.append(texture)
+        return self._texture_index[key]
 
     def _pack(self, i: int, material: Material) -> None:
         if isinstance(material, Lambertian):
@@ -253,7 +282,7 @@ class MaterialTable:
             self.first[i] = self._symbol(i, "first spectrum", material.first)
             self.second[i] = self._symbol(i, "second spectrum", material.second)
             if isinstance(material.weight, Texture):
-                if material.weight.values.max() > 1:
+                if material.weight.peak > 1:
                     raise RenderError("a mixture's weight map must lie in [0, 1]")
                 self.mix_texture[i] = self._texture(material.weight)
             else:
@@ -312,7 +341,7 @@ class MaterialTable:
                         f"for at most {self.f0_max[i]:.6g}; build the scene again with it"
                     )
             if self.scale_texture[i] >= 0:
-                scale = float(self.textures[self.scale_texture[i]].values.max())
+                scale = self.textures[self.scale_texture[i]].peak
                 peak = scale * finite[self.first[i]].max(initial=0)
                 if peak > 1 + 1e-6:
                     raise RenderError(

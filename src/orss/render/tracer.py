@@ -886,9 +886,11 @@ class _TruthSums:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
         first, second = 1 - mix, mix
+        # whether the hit's own spectra make up its reflectance (not on a layered surface)
+        own = np.ones(len(pixel), np.float32)
         if parts:  # a layered surface adds its fractions, not the material that was picked
             plain = np.ones(len(pixel), np.float32)
-            for at, rows, fractions, labels in parts:
+            for at, rows, fractions, labels, under_map in parts:
                 for label, fraction in zip(labels, fractions, strict=True):
                     if label >= 0:  # this much of the hit is the layer's class, not its own
                         for name, sign in ((label, 1), (self.classes_of[slot[at]], -1)):
@@ -897,8 +899,13 @@ class _TruthSums:
                                 weights=fraction,
                                 minlength=self.classes.size,
                             )
-                plain[at] = 0.0
-                for row, fraction in zip(rows, fractions, strict=True):
+                # under a map the hit's own entry stands for the first of the materials,
+                # with the others (dirt) already in its spectra
+                taken = 1 if under_map else 0
+                plain[at] = fractions[0] if under_map else 0.0
+                if not under_map:
+                    own[at] = 0.0
+                for row, fraction in zip(rows[taken:], fractions[taken:], strict=True):
                     self.material += np.bincount(
                         pixel[at] * scene.n_material_names + scene.material_name[row],
                         weights=fraction,
@@ -912,7 +919,9 @@ class _TruthSums:
                 minlength=self.material.size,
             )
         if self.shares is not None:
-            self._add_shares(pixel, surface.material, first * scale, second * scale, parts)
+            layered = [part for part in parts if not part[4]]
+            share = own * scale
+            self._add_shares(pixel, surface.material, (1 - mix) * share, mix * share, layered)
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
         )
@@ -937,7 +946,7 @@ class _TruthSums:
         """
         table = self.scene.materials
         found = [(pixel, table.first[material], first), (pixel, table.second[material], second)]
-        for at, rows, fractions, _ in parts:
+        for at, rows, fractions, _, _ in parts:
             for row, fraction in zip(rows, fractions, strict=True):
                 mix = table.mix[row]
                 found.append((pixel[at], np.full(len(at), table.first[row]), fraction * (1 - mix)))

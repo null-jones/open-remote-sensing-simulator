@@ -710,6 +710,7 @@ def used_spectra(
 
     for key, obj in scene.objects.items():
         used.update((obj.slots or {}).values())
+        used.update(d.mix for d in (obj.detail or {}).values() if d.mix is not None)
         if obj.material is not None:
             used.add(obj.material)
         if obj.dirt is not None:

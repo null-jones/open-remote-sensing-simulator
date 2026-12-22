@@ -457,6 +457,7 @@ def _copy(
         # With 'materials' each copy's own is drawn afterwards (:func:`_drawn`).
         material=choice.materials[0].material if choice.materials else choice.material,
         slots=choice.slots,
+        detail=choice.detail,
         semantic_class=choice.semantic_class,
         instance_id=instance_id,
     )

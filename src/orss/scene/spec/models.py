@@ -478,12 +478,94 @@ SlotName = Name
 """A material slot of a mesh: the name of an OBJ ``usemtl`` or glTF material."""
 
 
+MAX_BRIGHTNESS_LIMIT = 0.3
+"""Largest relative change a brightness map may make (the asset library's limit)."""
+
+
+class DetailMap(SpecModel):
+    """A greyscale image over a mesh's texture coordinates, next to the scene document."""
+
+    path: RelativePath = Field(
+        description="Relative POSIX path to an 8-bit single-channel PNG of at most 4096 pixels "
+        "on a side, resolved against the scene document's directory. Not read during validation."
+    )
+    sha256: str = Field(
+        pattern=r"^[0-9a-f]{64}$",
+        description="SHA-256 of the file, 64 lower-case hex digits; another file is refused.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _check_extension(cls, value: str) -> str:
+        if suffix_extension(value) != ".png":
+            raise custom_error(
+                IssueCode.UNSUPPORTED_FILE_TYPE, f"must end in .png; got {value[:120]!r}"
+            )
+        return value
+
+
+class SlotDetail(SpecModel):
+    """What a map says about the surface of one material slot. The map is sampled with the
+    mesh's texture coordinates, repeating outside 0 to 1; give exactly one of ``mix`` and
+    ``brightness``."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"oneOf": [{"required": ["mix"]}, {"required": ["brightness"]}]}
+    )
+
+    map: DetailMap = Field(description="The greyscale image.")
+    mix: Id | None = Field(
+        default=None,
+        description="A second material (with a 'reflectance'): the area fraction of it at a "
+        "point is v/255 for the map's level v, the rest being the slot's own material. For "
+        "windows, doors and trim.",
+    )
+    brightness: FiniteFloat | None = Field(
+        default=None,
+        gt=0,
+        le=MAX_BRIGHTNESS_LIMIT,
+        description="Largest relative change b: the slot's reflectance is multiplied at every "
+        "wavelength by 1 + b (v - 128) / 127, and by no more than keeps it at or below 1.",
+    )
+
+    @model_validator(mode="after")
+    def _check_kind(self) -> Self:
+        if (self.mix is None) == (self.brightness is None):
+            raise_problems(
+                [
+                    Problem(
+                        ("mix",),
+                        IssueCode.CONFLICTING_FIELDS,
+                        "give exactly one of 'mix: <material id>' (a second material by area) "
+                        "and 'brightness: <largest relative change, at most 0.3>'",
+                    )
+                ]
+            )
+        return self
+
+
+_DETAIL_HELP = (
+    "For a mesh with texture coordinates only: a map over the surface of named material slots, "
+    "for example {brick: {map: {path: maps/brick.png, sha256: ...}, mix: window_glass}}."
+)
+
+
 def _surface_problems(
     geometry: object,
     material: str | None,
     slots: Mapping[str, str] | None,
     drawn: bool = False,
+    detail: Mapping[str, SlotDetail] | None = None,
 ) -> list[Problem]:
+    if detail is not None and not isinstance(geometry, Mesh):
+        return [
+            Problem(
+                ("detail",),
+                IssueCode.CONFLICTING_FIELDS,
+                "detail applies only to geometry of type 'mesh' (it is looked up by the "
+                "mesh's texture coordinates); remove detail",
+            )
+        ]
     if slots is not None and not isinstance(geometry, Mesh):
         return [
             Problem(
@@ -532,6 +614,9 @@ class SceneObject(SpecModel):
         max_length=MAX_SLOTS,
         description=_SLOTS_HELP,
     )
+    detail: dict[SlotName, SlotDetail] | None = Field(
+        default=None, min_length=1, max_length=MAX_SLOTS, description=_DETAIL_HELP
+    )
     semantic_class: Id = Field(
         description="Label class written to the class mask, for example 'vehicle' (id rule)."
     )
@@ -554,7 +639,9 @@ class SceneObject(SpecModel):
 
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
-        raise_problems(_surface_problems(self.geometry, self.material, self.slots))
+        raise_problems(
+            _surface_problems(self.geometry, self.material, self.slots, detail=self.detail)
+        )
         return self
 
 
@@ -578,6 +665,9 @@ class ScatterChoice(SpecModel):
         description="Instead of 'material': each copy draws one of these by weight (from the "
         "scene seed, the scatter seed and the copy's id).",
     )
+    detail: dict[SlotName, SlotDetail] | None = Field(
+        default=None, min_length=1, max_length=MAX_SLOTS, description=_DETAIL_HELP
+    )
     dirt: DirtRange | None = Field(
         default=None, description="Dirt on each copy, an amount drawn from the range."
     )
@@ -595,7 +685,11 @@ class ScatterChoice(SpecModel):
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
         problems = _surface_problems(
-            self.geometry, self.material, self.slots, self.materials is not None
+            self.geometry,
+            self.material,
+            self.slots,
+            self.materials is not None,
+            self.detail,
         )
         if self.material is not None and self.materials is not None:
             problems.append(
@@ -979,6 +1073,37 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                     return
                 if isinstance(slot, str):
                     check_material((*path, "slots", slot), name)
+        detail = obj.get("detail")
+        if isinstance(detail, Mapping):
+            for slot, entry in detail.items():
+                if len(problems) > limit:
+                    return
+                if not isinstance(slot, str) or not isinstance(entry, Mapping):
+                    continue
+                check_plain((*path, "detail", slot, "mix"), entry.get("mix"))
+                # the slot's own material, however it is given
+                named = slots.get(slot) if isinstance(slots, Mapping) else None
+                named = named if named is not None else obj.get("material")
+                candidates = [named] if named is not None else []
+                if isinstance(drawn, list | tuple):
+                    candidates += [
+                        d.get("material")
+                        for d in drawn[:MAX_SCATTER_CHOICES]
+                        if isinstance(d, Mapping)
+                    ]
+                for name in candidates:
+                    held = materials.get(name) if isinstance(materials, Mapping) else None
+                    if isinstance(held, Mapping) and _material_tag(held) != "spectrum":
+                        problems.append(
+                            Problem(
+                                (*path, "detail", slot),
+                                IssueCode.INVALID_VALUE,
+                                f"slot {slot[:80]!r} has the layered material {name[:80]!r}; "
+                                "a map needs a material with a 'reflectance' on its slot",
+                                name,
+                            )
+                        )
+                        break
 
     for key, entry in _items(materials):
         if len(problems) > limit:

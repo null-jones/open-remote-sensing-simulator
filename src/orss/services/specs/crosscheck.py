@@ -27,9 +27,10 @@ When the run omits ``spectral_grid`` it is derived from the sensor
 preset sensor's band is not covered, one more issue at the run's grid states the
 range needed, since a preset cannot be edited. Library spectra are checked when
 material packs are built, or here when a material catalog is given. Mesh files
-are opened only for objects that map material slots.
+are opened only for objects that map material slots or have detail maps.
 """
 
+import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -54,7 +55,7 @@ from orss.scene.mesh_slots import (
     slot_problems,
 )
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import Material, Mesh, SceneSpec, TabulatedSpectrum
+from orss.scene.spec.models import Material, Mesh, SceneSpec, SlotDetail, TabulatedSpectrum
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -432,9 +433,60 @@ def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> l
         for k, entry in scene.scatter.items()
         for i, c in enumerate(entry.choices)
     ]
+    details: list[tuple[tuple[str | int, ...], object, Mapping[str, SlotDetail] | None]] = [
+        (("objects", k), o.geometry, o.detail) for k, o in scene.objects.items()
+    ]
+    details += [
+        (("scatter", k, "choices", i), c.geometry, c.detail)
+        for k, entry in scene.scatter.items()
+        for i, c in enumerate(entry.choices)
+    ]
     wanted = [(where, g.path) for where, g, slots in surfaces if slots and isinstance(g, Mesh)]
+    wanted += [(where, g.path) for where, g, maps in details if maps and isinstance(g, Mesh)]
     meshes, issues = _read_meshes(wanted, read_mesh_slots, base_dir, scene_dir)
+    issues += _map_file_issues(details, base_dir, scene_dir)
     return [*issues, *issues_from_problems(slot_problems(scene, meshes), "scene")]
+
+
+def _map_file_issues(
+    details: Sequence[tuple[tuple[str | int, ...], object, Mapping[str, SlotDetail] | None]],
+    base_dir: Path,
+    scene_dir: str,
+) -> list[Issue]:
+    """Maps that cannot be read, or are not the files the document names by their hash. The
+    pixels are checked when the scene is built."""
+    found: dict[str, str | None] = {}  # path -> SHA-256, None if it cannot be read
+    issues: list[Issue] = []
+    budget = MAX_TOTAL_MESH_BYTES
+    for where, _, detail in details:
+        for slot, entry in (detail or {}).items():
+            if len(issues) > MAX_ISSUES:
+                return issues
+            path = entry.map.path
+            pointer = json_pointer((*where, "detail", slot, "map"))
+            if path not in found:
+                found[path] = None
+                limit = min(MAX_MESH_BYTES, budget)
+                try:
+                    relative = f"{scene_dir}/{path}" if scene_dir else path
+                    data = read_relative_file(base_dir, relative, limit + 1)
+                except FileProblem as problem:
+                    issues.append(Issue("scene", pointer, problem.code, problem.message, path))
+                    continue
+                if len(data) > limit:
+                    message = f"the map is larger than can be read ({MAX_MESH_BYTES} bytes a file)"
+                    issues.append(Issue("scene", pointer, IssueCode.TOO_MANY, message, path))
+                    continue
+                budget -= len(data)
+                found[path] = hashlib.sha256(data).hexdigest()
+            sha256 = found[path]
+            if sha256 is not None and sha256 != entry.map.sha256:
+                message = (
+                    f"the file has SHA-256 {sha256}, not the {entry.map.sha256} named here; "
+                    "use that file, or put this file's hash in the document"
+                )
+                issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))
+    return issues
 
 
 def _read_meshes[T](

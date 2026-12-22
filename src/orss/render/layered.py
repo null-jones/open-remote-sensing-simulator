@@ -9,6 +9,9 @@ abundances of a pixel are the mean of the *fractions* over its camera samples, n
 A surface appears in the material table as a *marker* entry, which geometry and ground refer to;
 the marker is replaced by the picked material before anything looks at it.
 
+A mapped slot (``detail``) with dirt is such a mixture too: its own entry carries the map, with
+the dirt already in its spectra, and the dirt fraction is taken out of the slot's abundances.
+
 Where the fractions are the same all over a surface (dirt on a plain material), the marker is
 instead the mixture itself, its reflectance the fraction-weighted mean: the same expected
 radiance without the noise of picking. Nothing is picked there; the fractions still make the
@@ -43,8 +46,9 @@ abundance truth)."""
 _CHUNK = 1 << 16
 
 #: (positions in the batch, table index of each material, their fractions (materials, n),
-#: class index of each material or -1 for that of the ground or object)
-Part = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray, NDArray[np.int64]]
+#: class index of each material or -1 for that of the ground or object,
+#: whether the hit's own entry stands for the first of the materials (a mapped slot))
+Part = tuple[NDArray[np.int64], NDArray[np.int64], FloatArray, NDArray[np.int64], bool]
 
 
 @dataclass(frozen=True, eq=False)
@@ -57,6 +61,9 @@ class SurfaceEntry:
     mixed: bool = False
     """The marker is itself the mixture of the materials (their fractions are the same all over
     an opaque Lambertian surface): nothing is picked, the fractions are only for the truth."""
+    under_map: bool = False
+    """The marker is the mapped material itself, dirt included in its spectra: of the
+    materials, the first stands for what the marker shows (split by its map)."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -91,13 +98,13 @@ class LayeredSurfaces:
                 ],
                 axis=1,
             )
-            out.append((at, surface.materials, weights, surface.classes))
+            out.append((at, surface.materials, weights, surface.classes, surface.under_map))
         return out
 
     def pick(self, parts: list[Part], material: NDArray[np.int64], u: FloatArray) -> None:
         """Replace each marker in ``material`` by one of its materials, chosen by ``u`` in
         [0, 1) in proportion to the fractions."""
-        for at, rows, weights, _ in parts:
+        for at, rows, weights, _, _ in parts:
             if self.entries[self.entry_of[material[at[0]]]].mixed:
                 continue
             cumulative = np.cumsum(weights, axis=0)

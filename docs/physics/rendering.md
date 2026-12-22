@@ -45,6 +45,16 @@ are seldom drawn (0.015 % at 0.95).
 | Mixture | `((1−w) ρ_a + w ρ_b)/π` | `w` constant or a map; abundance truth is split by `w` |
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
 
+A mesh slot with a map (`detail` in a scene, `orss.render.detail`) is a Mixture or a scaled
+Lambertian looked up in the map with the mesh's texture coordinates. Direct sun and sky light take
+both spectra by weight; later bounces pick one with probability `w`. A pixel is the mean over its
+camera samples, and both uses are linear in the looked-up value, so it converges to the area mean
+of the pattern with no filtered copies of the map; a map finer than the sample spacing adds noise
+of at most `|R_mix - R_slot| 0.5 / sqrt(samples)`. Where the cap `1/max R` binds, the mean of a
+brightness map is a little lower; a note says so when it binds on more than 1 % of a slot's
+texels. Dirt on such a slot goes into the spectra, `(1-d) R + d R_dirt`, exactly for a mixture and
+without the noise of picking.
+
 Alpha-masked mesh cards are holes where the map is below the cut-off. The ground is the endless
 plane `z = 0`.
 
