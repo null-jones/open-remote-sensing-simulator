@@ -546,6 +546,18 @@ def resolve_atmosphere(
             warnings.extend(_no_gas_warnings(model, grid))
         else:
             warnings.extend(_gas_warnings(model, table))
+            low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+            if grid.bin_edges_nm[0] < low or grid.bin_edges_nm[-1] > high:
+                warnings.append(
+                    _warning(
+                        "atmosphere",
+                        "/model/profile",
+                        IssueCode.APPROXIMATED,
+                        f"the gas table ends at {low:g} and {high:g} nm: its end values stand "
+                        "for the tails of the bands beyond",
+                        model.profile,
+                    )
+                )
         optics = AEROSOL_OPTICS[model.aerosol_type]
         warnings.append(
             _warning(

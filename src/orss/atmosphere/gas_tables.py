@@ -11,6 +11,7 @@ surface pressure of the state.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -40,6 +41,9 @@ if TYPE_CHECKING:
 
 FloatArray = NDArray[np.float64]
 
+#: How far a grid's bins may reach beyond the table, nm: the tails of the band responses at
+#: the ends of a sensor's range. The table's end cell is held over the overhang.
+OVERHANG_NM = 25.0
 #: Terms of the series of the surface-atmosphere coupling factor.
 COUPLING_ORDER = 3
 _REFERENCE_REFLECTANCE = 0.5
@@ -53,20 +57,17 @@ def gas_optical_depth(
 ) -> GasOpticalDepth:
     """The gas optical depth of the backend's layers at the points under ``grid``.
 
+    Bins may reach up to :data:`OVERHANG_NM` beyond the table (:func:`covering`).
+
     Cheap compared with solving, so callers may use it to refuse a request early.
 
     Raises:
-        OutsideGasTableError: the table does not cover the bins of ``grid``, or a layer's
+        OutsideGasTableError: the bins of ``grid`` reach further beyond the table, or a layer's
             state (for example the water vapour) is outside the table.
     """
-    table = backend.gas_table
-    assert table is not None  # noqa: S101 - only called with a table
-    edges, bins = table.cell_edges_nm, grid.bin_edges_nm
-    if bins[0] < edges[0] - 1e-9 or bins[-1] > edges[-1] + 1e-9:
-        raise OutsideGasTableError(
-            f"the gas table covers {edges[0]:g} to {edges[-1]:g} nm, the grid's bins run from "
-            f"{bins[0]:g} to {bins[-1]:g} nm"
-        )
+    assert backend.gas_table is not None  # noqa: S101 - only called with a table
+    table = covering(backend.gas_table, grid)
+    bins = grid.bin_edges_nm
     profile = standard_profile(
         surface_pressure_hpa=state.surface_pressure_hpa,
         **{
@@ -87,6 +88,25 @@ def gas_optical_depth(
         weight=optical.weight[mask],
         point_cell=optical.point_cell[mask],
     )
+
+
+def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
+    """``table``, its end cells widened to hold the bins of ``grid``.
+
+    Raises:
+        OutsideGasTableError: a bin reaches more than :data:`OVERHANG_NM` beyond the table.
+    """
+    edges, bins = table.cell_edges_nm, grid.bin_edges_nm
+    if bins[0] >= edges[0] and bins[-1] <= edges[-1]:
+        return table
+    if bins[0] < edges[0] - OVERHANG_NM or bins[-1] > edges[-1] + OVERHANG_NM:
+        raise OutsideGasTableError(
+            f"the gas table covers {edges[0]:g} to {edges[-1]:g} nm, the grid's bins run from "
+            f"{bins[0]:g} to {bins[-1]:g} nm (at most {OVERHANG_NM:g} nm beyond is allowed)"
+        )
+    wider = edges.copy()
+    wider[0], wider[-1] = min(edges[0], bins[0]), max(edges[-1], bins[-1])
+    return replace(table, cell_edges_nm=wider)
 
 
 def describe(table: GasTable, backend: DiscreteOrdinatesBackend) -> str:
@@ -117,9 +137,10 @@ def compute_with_gas(
         OutsideGasTableError: as :func:`gas_optical_depth`.
         InvalidSolarSpectrumError: the solar spectrum does not cover the cells.
     """
-    table = backend.gas_table
-    assert table is not None  # noqa: S101
+    given = backend.gas_table
+    assert given is not None  # noqa: S101
     optical = gas_optical_depth(backend, state, geometry, grid)
+    table = covering(given, grid)
     used = np.unique(optical.point_cell)
     result = backend.solve_points(
         state,
@@ -173,7 +194,7 @@ def compute_with_gas(
         solar_is_synthetic=backend.solar_1au.is_synthetic,
         approximation=approximation,
         line_products=LineProducts(
-            gas_absorption=describe(table, backend),
+            gas_absorption=describe(given, backend),
             reference_reflectance=_REFERENCE_REFLECTANCE,
             adjacent_direct_w_m2_nm=adjacent[0],
             adjacent_sky_w_m2_sr_nm=adjacent[1:],

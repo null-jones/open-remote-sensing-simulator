@@ -403,3 +403,15 @@ def test_the_notes_say_what_the_table_lacks() -> None:
         gas_absent=setup.gas_table_absent,
     )
     assert notes == ("The gas table lacks: NO2; H2O continuum.",)
+
+
+def test_band_tails_beyond_the_table_use_its_end_values() -> None:
+    # Cells 2000-2008 nm, the last one absorbing; the grid's bins run from 1997 to 2015 nm.
+    gas = table(2000.0, 4, range(3, 4))
+    grid = SpectralGrid([1997.0, 2001.0, 2011.0, 2015.0])
+    setup = resolve(spec(aod_550nm=0.0), grid, gas_table=gas)
+    assert any("end values stand" in w.message for w in setup.warnings)
+    ratio = setup.compute_tables().two_way_direct_w_m2_nm / 1.5
+    mass = 1 / MU0 + 1 / MUV
+    band = 0.5 * (math.exp(-STRONG * mass) + math.exp(-WEAK * mass))
+    assert ratio[[0, 3]] == pytest.approx([1.0, band], rel=3e-3, abs=0)
