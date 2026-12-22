@@ -40,9 +40,15 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
-from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
+from orss.scene.recipes._place import (
+    matching,
+    mesh_object,
+    metadata,
+    roof_materials,
+    shapes_note,
+    stretch_note,
+)
 from orss.scene.recipes.assets import Asset, AssetLibrary
-from orss.scene.spec.surfaces import MAX_STROKES
 
 LINE_M = 0.1
 MARGIN_M = 0.3
@@ -1174,13 +1180,12 @@ def _islands(
         y = y_top + 1.0 + chosen.width_m / 2
         entry = mesh_object(
             chosen, params.pixel_m, use, (mm(door), mm(y), 0.0), 0.0, "building")  # fmt: skip
-        for slot in chosen.slots:
-            mapped = use.maps and slot.maps is not None  # a map wins over the layers
-            if slot.material_class.startswith("roof.bitumen_membrane") and not mapped:
-                entry["slots"][slot.name] = "membrane_surface"
-                extra["membrane_surface"] = _membrane(
-                    use, (door, y), (chosen.length_m, chosen.width_m)
-                )
+        for material, (names, drawn) in roof_materials(
+            chosen, params.pixel_m, use, (mm(door), mm(y), 0.0), params.seed
+        ).items():
+            for name in names:
+                entry["slots"][name] = material
+            extra[material] = drawn
         objects.append(("building", entry))
     else:
         building = _box(
@@ -1229,48 +1234,6 @@ def _islands(
         ],
     }
     return objects, {"island_surface": surface, "roof_surface": roof, **extra}
-
-
-ROLL_M = 1.0
-"""Width of a roll of bitumen membrane: a seam every metre (chosen)."""
-ROLL_LENGTH_M = 8.0
-
-
-def _membrane(use: Materials, centre: tuple[float, float], size: tuple[float, float]) -> Document:
-    """A bitumen membrane roof over the footprint: seams where the rolls overlap, patched
-    repairs and dirt where water stands around the drains. The source texture's streaks are
-    not used: they are not what a membrane looks like."""
-    (x, y), (length, width) = centre, size
-    west, south = x - length / 2, y - width / 2
-    strokes = []
-    for row in range(int(width / ROLL_M)):
-        low = south + row * ROLL_M
-        if row:
-            strokes.append(_segment((west, low), (west + length, low), 0.08))
-        at = west + (row * 2.9) % ROLL_LENGTH_M + 1.0
-        while at < west + length:
-            strokes.append(_segment((at, low), (at, low + ROLL_M), 0.08))
-            at += ROLL_LENGTH_M
-    drains = [
-        [[mm(x + i * 0.3 * length), mm(y + j * 0.3 * width)],
-         [mm(x + i * 0.3 * length + 0.4), mm(y + j * 0.3 * width)]]
-        for i in (-1, 1)
-        for j in (-1, 1)
-    ]  # fmt: skip
-    return {
-        "type": "layered",
-        "base": {"material": use("membrane"), "brightness": {"cv": 0.08, "scales_m": [3.0, 0.4]}},
-        "layers": [
-            _grass.noise("patches", use.tone("roof_patch", "membrane", "concrete", 0.12), 0.03,
-                         [2.0, 0.8], softness=0.1),
-            {"type": "markings", "name": "seams",
-             "material": use.tone("roof_seam", "membrane", "concrete", 0.2),
-             "strokes": strokes[:MAX_STROKES], "wear": 0.2},
-            _grass.noise("ponding", use("grime"), 0.7, [1.2, 0.3], softness=0.8,
-                         masks=[{"type": "near_polyline", "polylines_m": drains,
-                                 "distance_m": 1.5, "fade_m": 1.0}]),
-        ],
-    }  # fmt: skip
 
 
 def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None) -> Asset | None:

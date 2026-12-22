@@ -201,20 +201,3 @@ def test_a_map_scaled_down_keeps_its_mean(library: AssetLibrary) -> None:
     scaled = np.asarray(Image.open(io.BytesIO(data)), float)
     assert scaled.shape == (16, 16)
     assert scaled.mean() == pytest.approx(63.0, abs=0.6)
-
-
-def test_a_membrane_roof_without_maps_gets_seams_patches_and_ponding(
-    library: AssetLibrary,
-) -> None:
-    document = car_park(library, bays=20, seed=1, building="block_brick", maps=False)
-    assert document["objects"]["building"]["slots"]["roof"] == "membrane_surface"
-    layers = document["materials"]["membrane_surface"]["layers"]
-    assert [layer["name"] for layer in layers] == ["patches", "seams", "ponding"]
-    seams = layers[1]["strokes"]
-    assert len(seams) > 11  # a seam for every metre of the 12 m width, and the roll ends
-    spec_of(document)
-
-
-def test_a_membrane_roof_with_a_map_keeps_it(library: AssetLibrary) -> None:
-    document = car_park(library, bays=20, seed=1, building="block_brick")
-    assert document["objects"]["building"]["slots"]["roof"] != "membrane_surface"

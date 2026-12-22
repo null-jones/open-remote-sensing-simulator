@@ -2,10 +2,13 @@
 
 import hashlib
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
-from orss.errors import InvalidRecipeParameterError
-from orss.scene.recipes._common import Document, Materials, mm
+import numpy as np
+
+from orss.errors import InvalidRecipeParameterError, RenderError
+from orss.scene.recipes._common import Document, Materials, mm, stream
+from orss.scene.recipes._roofs import roof_areas, roof_surface
 from orss.scene.recipes.assets import Asset, AssetLibrary, MapFile, used_assets
 
 _CLASS_ROLES = {
@@ -48,6 +51,57 @@ def role_of(material_class: str) -> str:
         if material_class == prefix or material_class.startswith(prefix + "."):
             return role
     return "metal"
+
+
+_ROOF_CLASSES: Mapping[str, Literal["membrane", "metal"]] = {
+    "roof.bitumen_membrane": "membrane",
+    "roof.metal_sheet": "metal",
+}
+
+
+def roof_materials(
+    asset: Asset,
+    pixel_m: float,
+    use: Materials,
+    position: tuple[float, float, float],
+    seed: int,
+) -> dict[str, tuple[list[str], Document]]:
+    """Procedural surfaces for an asset's roof slots that have no map, placed for an object at
+    ``position`` with no turn: ``{material id: (slot names, surface)}``. A mesh that cannot be
+    read, or a roof with no area large enough, keeps its plain material."""
+    from orss.render.meshio import load_mesh  # imports NumPy and the renderer's types
+
+    wanted: dict[Literal["membrane", "metal"], list[str]] = {}
+    for slot in asset.slots:
+        kind = _ROOF_CLASSES.get(slot.material_class)
+        if kind and not (use.maps and slot.maps is not None):  # a map wins over the layers
+            wanted.setdefault(kind, []).append(slot.name)
+    if not wanted:
+        return {}
+    path = asset.levels[asset.level_for(pixel_m)].path
+    try:
+        mesh = load_mesh(path.read_bytes(), path.name)
+    except (OSError, RenderError):
+        return {}
+    face_slot = mesh.face_slot
+    if face_slot is None:
+        return {}
+    out = {}
+    for kind, names in wanted.items():
+        index = [i for i, name in enumerate(mesh.slots) if name in names]
+        chosen = np.isin(face_slot, index)
+        areas = roof_areas(mesh.vertices, mesh.faces[chosen], position, sloped=kind == "metal")
+        if not areas:
+            continue
+        others = mesh.vertices[mesh.faces[~chosen]].mean(axis=1) + np.asarray(position)
+        high = others[others[:, 2] > min(a.height_m for a in areas) + 0.4]
+        units = sorted({(round(x / 3) * 3.0, round(y / 3) * 3.0) for x, y, _ in high})
+        picked = stream(seed, "roof.units").permutation(len(units))[:8]
+        out[f"{kind}_roof_surface"] = (
+            names,
+            roof_surface(kind, use, areas, seed, [units[i] for i in picked]),
+        )
+    return out
 
 
 def mesh_object(
