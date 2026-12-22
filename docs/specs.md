@@ -960,7 +960,9 @@ than half understood.
 ### Hashes and new fields
 
 A saved document's `content_hash` is taken over its canonical form, which leaves every field at
-its default out, so a new optional field changes no hash. The **input hash** of a run and the
+its default out, so a new optional field changes no hash. By the same rule a changed default does
+not change the `content_hash` of a document that leaves the field out, although the document then
+means something else and its input hash changes. The **input hash** of a run and the
 **pattern seed** of a surface layer are taken over all fields, defaults included. A field added
 after they were fixed therefore carries a mark in its model:
 
