@@ -197,6 +197,9 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "geo_error",
         "invalid_geo_value",
         "outside_projection",
+        "elevation_file",
+        "elevation_limit",
+        "elevation_hash",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

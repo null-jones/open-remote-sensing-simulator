@@ -525,6 +525,9 @@ changed once released) and may carry structured data in `details`.
 | code | class | when |
 |---|---|---|
 | `atmosphere_error` | `AtmosphereError` | Base class for invalid values given to the atmosphere data model (`orss.atmosphere`). |
+| `elevation_file` | `ElevationFileError` | An elevation file is broken, or holds something the reader does not take. |
+| `elevation_hash` | `ElevationHashError` | An elevation file is not the one whose SHA-256 was given. |
+| `elevation_limit` | `ElevationLimitError` | Reading an elevation file, or the part asked for, would exceed a size limit. |
 | `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
 | `geo_error` | `GeoError` | A georeferencing request cannot be carried out. |
 | `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |
