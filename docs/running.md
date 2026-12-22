@@ -45,9 +45,13 @@ interrupted (Ctrl-C); 143 terminated (SIGTERM).
 ## Time, memory and disk
 
 The command first prints what to expect. The time is a range, measured on an eight-core machine
-with Embree; treat it as rough. A run that would need more memory than 80 % of the machine's
-(`ORSS_MEMORY_BUDGET_GB` overrides it) or more disk than is free is refused before anything is
-loaded or rendered.
+with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
+(1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
+(expected at most 2.7 GB) at 1.3 GB (macOS peak memory footprint; the resident size some tools
+show is higher, as it counts pages of the scratch files, which the system can drop). On that
+machine, loaded with other work, the demo took under 5 minutes and the preview 13 seconds. A run
+that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
+more disk than is free is refused before anything is loaded or rendered.
 
 ## What is written
 
