@@ -42,10 +42,13 @@ async function asBrightAsSimulated(page: Page, server: Server, run: string, with
   await page.goto(`${server.url}/p/example/view3d/run/${run}`);
   const view = page.getByRole('application');
   await expect(view).toHaveAttribute('data-detail', 'full', { timeout: 90_000 });
-  // The last simulated picture beside the view is stretched as the quicklook is.
+  // The last simulated picture, behind Details, is stretched as the quicklook is.
+  const details = page.getByRole('button', { name: 'Details' });
+  await details.click();
   const thumbnail = page.getByRole('img', { name: /^Simulated radiance/ });
   await expect(thumbnail).toHaveAttribute('src', /[?&]hi=/);
-  await page.getByRole('button', { name: 'From sensor' }).click();
+  await details.click();
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Sensor' }).click();
   const median = async (png: Buffer) =>
     page.evaluate(async (base64) => {
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));

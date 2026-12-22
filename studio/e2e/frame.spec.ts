@@ -353,7 +353,8 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await tabTo(page, /^Keys Bkeys-b$/);
   await still(page, '53-keyboard-menu');
   await page.keyboard.press('Enter');
-  await expect(heading(page, 'Documents')).toBeFocused();
+  // A project with nothing in it opens Set up, where the scene cards are.
+  await expect(heading(page, 'Set up')).toBeFocused();
 
   await page.goto(`${url}/p/keys-a/images`);
   await tabTo(page, /^Documents$/);
