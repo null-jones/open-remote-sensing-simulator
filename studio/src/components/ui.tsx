@@ -9,9 +9,12 @@ export function Link(props: {
   className?: string;
   current?: boolean;
   title?: string;
+  /** Looks like the design system's button of this kind (inside `.ui`). */
+  button?: 'main' | 'plain';
 }) {
   return (
     <a
+      data-kind={props.button}
       href={props.to}
       className={props.className}
       title={props.title}

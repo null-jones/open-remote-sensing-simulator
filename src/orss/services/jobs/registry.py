@@ -205,6 +205,7 @@ class OperationRegistry:
                 parameters_schema=op.parameters_model.model_json_schema(),
                 result_schema=op.result_model.model_json_schema(),
                 has_cost_estimate=op.estimator is not None,
+                needs_run=op.spec.needs_run,
             )
             for name, op in sorted(self._operations.items())
         )
