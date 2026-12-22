@@ -432,5 +432,5 @@ def test_none_draws_without_maps(tmp_path, off):
         raw["objects"]["face"]["detail"] = "none"
     else:
         raw["details"] = "none"
-    built, tile = render(tmp_path, SceneSpec.model_validate(raw))
+    built, _ = render(tmp_path, SceneSpec.model_validate(raw))
     assert "second" not in built.labels.materials
