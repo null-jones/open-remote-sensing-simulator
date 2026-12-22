@@ -215,6 +215,7 @@ def estimate_render_run(
         )
     return CostEstimate(
         time_s=estimate.time_s,
+        time_max_s=estimate.time_max_s,
         disk_bytes=estimate.disk_bytes,
         confidence="low",
         basis=f"{estimate.describe()}; rates measured on an eight-core machine",

@@ -1,6 +1,7 @@
 /** WP-2.3c: the first five minutes, on servers with and without material spectra. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { Page } from '@playwright/test';
@@ -16,6 +17,7 @@ const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 
 /** Nothing: not the shell's, nor what a checkout has beside it (which unset would find). */
 const NO_PACK = {
+  ORSS_ASSET_LIBRARY: '',
   ORSS_MATERIAL_PACK: '',
   ORSS_OPENSPECLIB_DIR: '',
   ORSS_LEAF_PACK: '',
@@ -41,6 +43,9 @@ async function asBrightAsSimulated(page: Page, server: Server, run: string, with
   await page.goto(`${server.url}/p/example/view3d/run/${run}`);
   const view = page.getByRole('application');
   await expect(view).toHaveAttribute('data-detail', 'full', { timeout: 90_000 });
+  // The last simulated picture beside the view is stretched as the quicklook is.
+  const thumbnail = page.getByRole('img', { name: /^Simulated radiance/ });
+  await expect(thumbnail).toHaveAttribute('src', /[?&]hi=/);
   await page.getByRole('button', { name: 'From sensor' }).click();
   const median = async (png: Buffer) =>
     page.evaluate(async (base64) => {
@@ -96,6 +101,8 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(page.getByRole('radio', { name: 'Preview' })).toBeChecked();
     await expect(page.getByLabel('Operation')).toHaveCount(0);
     await expect(notice(page)).toBeVisible();
+    // the time is the range the server gives, not its lower end
+    await expect(page.getByText(/^\d[\d.]*( (s|min|h))? to \d[\d.]* (s|min|h)$/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
@@ -107,6 +114,35 @@ base('without material spectra the flat site comes first', async ({ page }) => {
   } finally {
     await server.stop();
     server.dispose();
+  }
+});
+
+base('with an asset library the cars are its models', async ({ page }) => {
+  // two made-up vehicles, from the tests of the recipes: no real library is needed
+  const folder = mkdtempSync(path.join(tmpdir(), 'orss-library-'));
+  const made = spawnSync(
+    path.join(ROOT, '.venv/bin/python'),
+    [
+      '-c',
+      'import sys, pathlib; from tests.scene.recipes.fake_library import make_library; ' +
+        'make_library(pathlib.Path(sys.argv[1]))',
+      path.join(folder, 'assets'),
+    ],
+    { cwd: ROOT },
+  );
+  expect(made.status, made.stderr.toString()).toBe(0);
+  const server = await served({ ...NO_PACK, ORSS_ASSET_LIBRARY: path.join(folder, 'assets') });
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    await expect(notice(page)).toContainText('This scene needs material spectra.');
+    await expect(page.getByText('Checked, no problems')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('note', { name: 'Vehicle models' })).toHaveCount(0);
+    await shot(page, '31-car-park-with-models');
+  } finally {
+    await server.stop();
+    server.dispose();
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 

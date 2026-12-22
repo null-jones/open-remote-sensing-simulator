@@ -895,6 +895,8 @@ export interface components {
             confidence: "low" | "medium" | "high";
             /** Disk Bytes */
             disk_bytes?: number | null;
+            /** Time Max S */
+            time_max_s?: number | null;
             /** Time S */
             time_s?: number | null;
         };

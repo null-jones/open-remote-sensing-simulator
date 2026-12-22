@@ -209,6 +209,18 @@
             ],
             "title": "Disk Bytes"
           },
+          "time_max_s": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Max S"
+          },
           "time_s": {
             "anyOf": [
               {

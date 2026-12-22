@@ -37,8 +37,9 @@ site comes first, and a run that needs spectra cannot be started and offers the 
 
 The car park is written by the [car park recipe](recipes.md) as the example is made. With the
 asset library (found beside the checkout, or named by `ORSS_ASSET_LIBRARY`: its `assets`
-folder) its cars and plants are real models; without it there are fewer, simple box cars and no trees, and
-the run document says so.
+folder) its cars and plants are real models, whose meshes are copied into the project (about
+83 MB each time the example is made). Without it, or where it has no vehicles or cannot be
+read, there are fewer, simple box cars and no trees, and the scene document says so.
 
 On **Runs**, choose the run and the quality, **Preview** or **Full**.
 

@@ -9,6 +9,7 @@ import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from numpy.typing import NDArray
 from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
-from orss.errors import RenderError, SpecValidationError, StarterPackDataError
+from orss.errors import OrssError, RenderError, SpecValidationError, StarterPackDataError
 from orss.instrument import (
     SensorBlur,
     band_radiance,
@@ -68,6 +69,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "spectra_issues",
 ]
 
 #: Environment variable naming a saved material pack.
@@ -355,10 +357,9 @@ def _view(
             ]
         )
     camera = run_camera(bundle, preview, settings)
-    samples, step = bundle.run.samples_per_pixel, bundle.run.transfer_step_nm
+    samples, step = bundle.run.samples_per_pixel, _transfer_step(bundle, preview, settings)
     if preview:
         samples = min(samples, settings.samples_per_pixel)
-        step = max(step, settings.transfer_step_nm)
         warnings.append(
             Issue(
                 "run",
@@ -371,6 +372,84 @@ def _view(
             )
         )
     return camera, samples, step
+
+
+def _transfer_step(bundle: RunBundle, preview: bool, settings: PreviewSettings) -> float:
+    step = bundle.run.transfer_step_nm
+    return max(step, settings.transfer_step_nm) if preview else step
+
+
+def _transfer_grid(grid: SpectralGrid, step_nm: float) -> NDArray[np.float64]:
+    steps = math.ceil((grid.stop_nm - grid.start_nm) / step_nm - 1e-9)
+    return np.round(grid.start_nm + step_nm * np.arange(max(steps, 1) + 1), 9)
+
+
+def _run_spectra(
+    bundle: RunBundle,
+    transfer_nm: NDArray[np.float64],
+    pack: MaterialPack | None,
+    leaves: MaterialPack | str | os.PathLike[str] | None,
+) -> RunSpectra:
+    needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in bundle.sensor.band_table()]
+    return RunSpectra(
+        transfer_nm,
+        pack,
+        needed,
+        lambda: open_leaves(leaves),
+        strict=bundle.run.strict_spectra,
+    )
+
+
+def spectra_issues(
+    bundle: RunBundle, *, preview: bool = False, preview_settings: PreviewSettings | None = None
+) -> tuple[Issue, ...]:
+    """Why :func:`plan_run` would refuse this run for its spectra; empty if it would not.
+
+    The same calls the run makes, without the renderer: the surroundings, then every material of
+    the scene, against the configured pack. Says nothing where there is no pack to hand (a run
+    without one is refused for that, see :func:`materials_problem`, and a starter pack that is
+    not built yet is not built here). Spectra of leaf transmittance are not looked at.
+    """
+    surroundings = bundle.run.surroundings
+    source = None if surroundings is None else surroundings.reflectance
+    if not needs_pack(bundle.expanded_scene, source):
+        return ()
+    try:
+        pack = _pack_to_hand()
+    except (OrssError, OSError):
+        return ()  # materials_problem, or the run, says what is wrong with it
+    if pack is None:
+        return ()
+    step = _transfer_step(bundle, preview, preview_settings or PreviewSettings())
+    grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
+    resolver = _run_spectra(bundle, _transfer_grid(grid, step), pack, None)
+    try:
+        if source is not None:
+            resolver.surroundings(source, bundle.run.seed)
+        resolver.prepare(bundle.expanded_scene)
+    except SpecValidationError as exc:
+        return tuple(exc.issues)
+    return ()
+
+
+def _pack_to_hand() -> MaterialPack | None:
+    """The configured pack if it can be read without building one, kept for the next check."""
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import starter_pack_cached
+
+    saved = os.environ.get(MATERIAL_PACK_VARIABLE)
+    if saved:
+        status = Path(saved).stat()
+        return _kept_pack((saved, status.st_mtime_ns, status.st_size))
+    folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
+    if folder and starter_pack_cached():
+        return _kept_pack((folder, 0, 0))
+    return None
+
+
+@lru_cache(maxsize=1)
+def _kept_pack(key: tuple[str, int, int]) -> MaterialPack | None:
+    return open_materials(None)
 
 
 def _compile(
@@ -488,8 +567,7 @@ def plan_run(
 
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     band_set = band_set_from_spec(sensor, grid)
-    steps = math.ceil((grid.stop_nm - grid.start_nm) / transfer_step - 1e-9)
-    transfer_nm = np.round(grid.start_nm + transfer_step * np.arange(max(steps, 1) + 1), 9)
+    transfer_nm = _transfer_grid(grid, transfer_step)
 
     detector = None
     if "dn" in run.outputs:
@@ -511,10 +589,7 @@ def plan_run(
     warnings.extend(atmosphere.warnings)
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
-    needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
-    resolver = RunSpectra(
-        transfer_nm, pack, needed, lambda: open_leaves(leaves), strict=run.strict_spectra
-    )
+    resolver = _run_spectra(bundle, transfer_nm, pack, leaves)
     surroundings, compiled = _compile(
         bundle, scene, resolver, backend, base / scene_dir, camera.nadir_gsd_m
     )

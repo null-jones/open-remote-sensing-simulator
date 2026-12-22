@@ -1,6 +1,7 @@
 """The car park example: with real models where the server has a library, without where not."""
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -8,13 +9,15 @@ import yaml
 from tests.scene.recipes.fake_library import make_library
 
 from orss.errors import InvalidJobRequestError, RevisionConflictError, SpecValidationError
+from orss.scene.recipes._place import shapes_note
 from orss.services.car_park_example import SENSOR, save_car_park_example
 from orss.services.catalog import get_example
-from orss.services.geometry import check_run_file
+from orss.services.geometry import check_project_run, check_run_file
 from orss.services.geometry.report import run_report
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.projects import create_project, get_document
 from orss.services.run.job import register_run_operation
+from orss.services.run.notes import sun_override_warning
 from orss.services.run.plan import open_materials, plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
@@ -126,3 +129,62 @@ def test_every_sensor_the_studio_offers_can_look_at_the_example(
         except SpecValidationError as error:
             failed.append(f"{name}: {error}")
     assert not failed, "\n".join(failed)
+
+
+def test_the_examples_sun_is_up_and_is_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _ = _made(tmp_path, monkeypatch, None)
+    bundle = check_project_run(root, "car_park").bundle
+    sun = bundle.scene.sun
+    # London at 10:30 UTC on 21 June: within a few degrees of 30 from the vertical
+    assert sun.type == "angles"
+    assert 25.0 < sun.solar_zenith_deg < 40.0
+    assert sun_override_warning(bundle) is None
+
+
+@pytest.mark.parametrize("plants", [False, True])
+def test_the_note_on_shapes_names_trees_only_where_there_are_some(plants: bool) -> None:
+    note = shapes_note(None, plants=plants)
+    assert ("there are no trees" in note) is not plants
+    assert ("trees are simple shapes" in note) is plants
+
+
+def test_a_damaged_library_gives_the_simple_car_park_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_library(tmp_path / "library")
+    for mesh in library.rglob("*.glb"):
+        mesh.write_bytes(b"damaged")
+    root, written = _made(tmp_path, monkeypatch, str(library))
+    assert not written.vehicle_models
+    assert sum(name.startswith("car_") for name in _objects(root)) == round(0.35 * 60)
+    for kind, name in (("sensor", SENSOR), ("scene", "car_park"), ("run", "car_park")):
+        assert get_document(root, kind, name).text
+
+
+def test_a_library_without_vehicles_gives_as_few_simple_cars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = make_library(tmp_path / "library")
+    shutil.rmtree(library / "vehicles")
+    root, written = _made(tmp_path, monkeypatch, str(library))
+    assert not written.vehicle_models
+    assert sum(name.startswith("car_") for name in _objects(root)) == round(0.35 * 60)
+    assert run_report(root, "car_park").simple_shapes
+
+
+def test_no_example_scene_has_a_table_that_stops_short_of_the_reflective_range(
+    repo_root: Path,
+) -> None:
+    """A table that stops short would be held at its end value by every run that reads past it."""
+    short = []
+    for file in sorted((repo_root / "examples" / "scenes").glob("*.yaml")):
+        materials = yaml.safe_load(file.read_text()).get("materials", {})
+        for name, material in materials.items():
+            source = material.get("reflectance")
+            if isinstance(source, dict) and source.get("type") == "tabulated":
+                wavelength = source["wavelength_nm"]
+                if wavelength[0] > 400 or wavelength[-1] < 2500:
+                    short.append(f"{file.name}: {name}")
+    assert not short

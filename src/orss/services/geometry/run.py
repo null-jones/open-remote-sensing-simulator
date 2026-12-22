@@ -167,9 +167,12 @@ def check_run_file(run_path: Path) -> RunCheck:
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
+    from orss.services.run.plan import spectra_issues
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    if spectra := spectra_issues(check.bundle):
+        raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
 
 
@@ -210,6 +213,7 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     from orss.errors import RunResourceError
     from orss.services.run.estimate import estimate_run
     from orss.services.run.pipeline import check_resources
+    from orss.services.run.plan import spectra_issues
     from orss.services.run.product import PREVIEW_POSSIBLE, product_issues
 
     materials = materials_needed_problem(check)
@@ -220,6 +224,8 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
+        if spectra := spectra_issues(check.bundle, preview=preview):
+            return QualityCheck(can_run=False, reason=" ".join(i.message for i in spectra))
         try:
             check_resources(estimate_run(check.bundle, preview=preview), Path(output))
         except RunResourceError as exc:
