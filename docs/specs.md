@@ -557,13 +557,28 @@ atmosphere this stays a warning).
 
 `services.specs.acquisition.effective_acquisition(run.acquisition, scene, sensor)` returns the
 values a run uses and the source of each; `load_run_bundle` records it as `bundle.acquisition`.
-Renderers and product metadata read these, not the documents.
+Renderers, the atmosphere and product metadata read these, not the documents. When the run's time,
+place or angles give another sun than the scene states, `orss run` warns with both.
 
 Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
 `class_mask`, `instance_mask`, `instance_id`, `abundance` (material fractions per pixel),
 `shadow_fraction`, `height`; each at most once. `instance_id` and `instance_mask` name the same
 layer. `dn` needs the sensor's
 `optics.aperture_diameter_mm`.
+
+### Surroundings
+
+What lies outside the image lights the scene and scatters into the view. A run may say what it is:
+
+```yaml
+surroundings:
+  name: farmland                      # optional, recorded in the product
+  reflectance: 0.15                   # a number, or any spectrum source a material takes
+```
+
+`reflectance` is a constant, a table, a library spectrum or a class (drawn once from the run
+seed). It is taken as flat, open and Lambertian. Without the block, the image's own mean is used
+and the run warns that this is poor for small images ([assembly.md](physics/assembly.md)).
 
 **Spectral sampling** follows [ADR-0001](adr/0001-render-decomposition.md). The renderer
 computes scene transfer (K_dir for the sun, K_sky for the sky) on a *transfer grid* with step

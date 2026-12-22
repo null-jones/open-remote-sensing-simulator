@@ -83,7 +83,9 @@ _AEROSOL_TERMS = ((0.448, 0.270), (0.552, 2.83))
 _ENOUGH_SHARE = 0.9
 
 # Backends known to hold no gas absorption. For any other the provenance says it is not stated.
-_GAS_FREE_BACKENDS = frozenset({"analytic-single-scattering", "no-atmosphere"})
+_GAS_FREE_BACKENDS = frozenset(
+    {"analytic-single-scattering", "discrete-ordinates", "no-atmosphere"}
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -491,6 +493,10 @@ def _extent_warnings(
     return (Issue("run", "", IssueCode.APPROXIMATED, message, severity=Severity.WARNING),)
 
 
+#: values summed at a time by the environment accumulator (about 8 bytes each, several copies)
+_CHUNK_VALUES = 2**22
+
+
 class _ExactSum:
     """Order-independent sum over pixels of non-negative ``(pixels, m)`` arrays."""
 
@@ -503,6 +509,10 @@ class _ExactSum:
         high = np.floor(scaled)
         self.high = self.high + high.astype(np.int64).sum(axis=0)
         self.low = self.low + np.rint((scaled - high) * _LOW_SCALE).astype(np.int64).sum(axis=0)
+
+    def merge(self, other: _ExactSum) -> None:
+        self.high = self.high + other.high
+        self.low = self.low + other.low
 
     def mean(self, count: NDArray[np.int64]) -> FloatArray:
         total = np.float64(self.high) + np.float64(self.low) / _LOW_SCALE
@@ -562,17 +572,28 @@ class EnvironmentAccumulator:
                 "all blocks of an image must share one transfer grid and number of sky bases"
             )
         n = block.wavelength_nm.size
-        # (pixels, 1 + bases, n)
-        stacked = np.stack([block.k_dir, *block.k_sky], axis=2).reshape(rows * cols, -1, n)
-        valid = ~np.isnan(stacked).any(axis=1)
-        values = np.where(valid[:, np.newaxis, :], stacked, 0.0)
-        if (values >= MAX_TRANSFER_VALUE).any():
-            raise InvalidTransferError(
-                f"a transfer value of {float(values.max())!r} is beyond the {MAX_TRANSFER_VALUE:g} "
-                "that the image mean can sum, even for sun glint"
-            )
-        self._sum.add(values.reshape(rows * cols, -1))
-        self._count = self._count + valid.sum(axis=0)
+        channels = 1 + block.k_sky.shape[0]
+        # A few rows at a time, so that the temporaries stay small whatever the block's size.
+        # The sum is exact, so the pieces do not change the result.
+        step = max(1, _CHUNK_VALUES // (cols * channels * n))
+        total = _ExactSum()
+        count: NDArray[np.int64] | np.int64 = np.int64(0)
+        for top in range(0, rows, step):
+            part = slice(top, min(rows, top + step))
+            # (pixels, 1 + bases, n)
+            stacked = np.stack([block.k_dir[part], *block.k_sky[:, part]], axis=2)
+            stacked = stacked.reshape(-1, channels, n)
+            valid = ~np.isnan(stacked).any(axis=1)
+            values = np.where(valid[:, np.newaxis, :], stacked, 0.0)
+            if (values >= MAX_TRANSFER_VALUE).any():
+                raise InvalidTransferError(
+                    f"a transfer value of {float(values.max())!r} is beyond the "
+                    f"{MAX_TRANSFER_VALUE:g} that the image mean can sum, even for sun glint"
+                )
+            total.add(values.reshape(len(values), -1))
+            count = count + valid.sum(axis=0)
+        self._sum.merge(total)
+        self._count = self._count + count
         region[...] = True
         self._grid = block.wavelength_nm
         self._bases = block.k_sky.shape[0]

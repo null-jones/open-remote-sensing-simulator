@@ -44,7 +44,10 @@ over the image serves any tables of the same sun and view geometry. The caller c
 - a named background reflectance spectrum (`ReflectanceBackground`), taken as flat, open and
   Lambertian.
 
-**The image's own mean is poor for small images.** Most of the scattered neighbour light comes
+**A run names its surroundings in `run:/surroundings` (a flat, open Lambertian background);
+without it `orss run` uses the image's own mean and says so.
+
+The image's own mean is poor for small images.** Most of the scattered neighbour light comes
 from far away. With the 6S environment functions (Vermote et al. 1997, IEEE TGRS 35(3), 675;
 sensor above the atmosphere, `r` in km)
 
@@ -94,7 +97,16 @@ shared). The analytic tables' `approximation` text depends on the chunk's wavele
 
 ## Resolving an atmosphere document
 
-`orss.services.atmosphere.resolve_atmosphere`, analytic backend:
+`orss.services.atmosphere.resolve_atmosphere(atmosphere, acquisition=..., solar_1au=..., grid=...,
+method=...)` takes the sun, view angle, sensor altitude and site from the run's
+`EffectiveAcquisition` and from nowhere else; an issue about one of them points at the document and
+field in `acquisition.sources` (for example `run:/acquisition/sensor_altitude_m`, not the sensor's
+value that the run overrode).
+
+`method="multiple_scattering"` (the default, and what `orss run` uses) is the discrete-ordinates
+backend of [atmosphere.md](atmosphere.md): it supports sensors inside the atmosphere and needs six
+sky shapes, which the renderer integrates. It has no gas absorption. `method="single_scattering"`
+is the analytic preview for sensors above 100 km, with the treatment below:
 
 | Field | Treatment |
 |---|---|
@@ -104,7 +116,7 @@ shared). The analytic tables' `approximation` text depends on the chunk's wavele
 | `aerosol_type` | representative optics (below); `approximated` |
 | `profile` | gases and temperature unused; `not_honoured` |
 | `water_vapour_cm`, `ozone_du` | `not_honoured` |
-| sensor below 100 km | refused |
+| sensor below 100 km | refused (multiple scattering accepts it) |
 | synthetic solar spectrum | `approximated` |
 
 ### Refusals for thickness, angle and wavelength

@@ -233,6 +233,66 @@
       "title": "AtmosphereRef",
       "type": "object"
     },
+    "ClassSpectrum": {
+      "additionalProperties": false,
+      "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
+      "properties": {
+        "type": {
+          "const": "class",
+          "description": "Selects a material class.",
+          "title": "Type",
+          "type": "string"
+        },
+        "class": {
+          "description": "A material class such as 'roof.clay_tile', or a pool such as 'paint.automotive.*' (every class below it). Checked against the taxonomy or material pack when one is supplied.",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+          "title": "Material class",
+          "type": "string"
+        },
+        "draw": {
+          "default": "per_instance",
+          "description": "'per_instance': each object instance using this material gets its own spectrum drawn from the class (the ground is instance 0). 'per_scene': one spectrum for every use of the material in the scene. Draws are made from the run's seed.",
+          "enum": [
+            "per_instance",
+            "per_scene"
+          ],
+          "title": "Draw",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "class"
+      ],
+      "title": "ClassSpectrum",
+      "type": "object"
+    },
+    "ConstantSpectrum": {
+      "additionalProperties": false,
+      "description": "The same value at every wavelength (for reflectance, a grey surface).",
+      "properties": {
+        "type": {
+          "const": "constant",
+          "description": "Selects a spectrally flat value.",
+          "title": "Type",
+          "type": "string"
+        },
+        "value": {
+          "description": "The value at every wavelength, a fraction from 0 to 1. A Lambertian reflectance is an albedo, so it lies in [0, 1].",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "value"
+      ],
+      "title": "ConstantSpectrum",
+      "type": "object"
+    },
     "GeodeticOrigin": {
       "additionalProperties": false,
       "description": "WGS 84 position of the scene frame's origin (the point x = y = z = 0).",
@@ -265,6 +325,37 @@
         "longitude_deg"
       ],
       "title": "GeodeticOrigin",
+      "type": "object"
+    },
+    "LibrarySpectrum": {
+      "additionalProperties": false,
+      "description": "Spectra taken from a spectral library by id (resolved by a later stage).\n\nSeveral ids give a set of spectra for within-class variability; one id is a\nlist of one.",
+      "properties": {
+        "type": {
+          "const": "library",
+          "description": "Selects spectral-library spectra.",
+          "title": "Type",
+          "type": "string"
+        },
+        "spectrum_ids": {
+          "description": "Spectral-library ids 'collection:local_id', at least one, each once. Opaque here; whether they exist is checked when material packs are built.",
+          "items": {
+            "maxLength": 256,
+            "minLength": 3,
+            "pattern": "^[a-z][a-z0-9_]{0,63}:[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Spectrum IDs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "spectrum_ids"
+      ],
+      "title": "LibrarySpectrum",
       "type": "object"
     },
     "Metadata": {
@@ -423,6 +514,102 @@
       },
       "title": "SensorRef",
       "type": "object"
+    },
+    "Surroundings": {
+      "additionalProperties": false,
+      "description": "The ground around the imaged area, which lights the image and scatters light into it.",
+      "properties": {
+        "reflectance": {
+          "description": "Albedo spectrum of the surroundings, taken as flat, open and Lambertian; the forms of a scene material. A plain number means a constant.",
+          "discriminator": {
+            "mapping": {
+              "class": "#/$defs/ClassSpectrum",
+              "constant": "#/$defs/ConstantSpectrum",
+              "library": "#/$defs/LibrarySpectrum",
+              "tabulated": "#/$defs/TabulatedSpectrum"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/LibrarySpectrum"
+            },
+            {
+              "$ref": "#/$defs/ConstantSpectrum"
+            },
+            {
+              "$ref": "#/$defs/TabulatedSpectrum"
+            },
+            {
+              "$ref": "#/$defs/ClassSpectrum"
+            }
+          ],
+          "title": "Reflectance"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What they are, for provenance (for example 'dry grass').",
+          "title": "Name"
+        }
+      },
+      "required": [
+        "reflectance"
+      ],
+      "title": "Surroundings",
+      "type": "object"
+    },
+    "TabulatedSpectrum": {
+      "additionalProperties": false,
+      "description": "A spectrum given inline as a table; linearly interpolated, never extrapolated.",
+      "properties": {
+        "type": {
+          "const": "tabulated",
+          "description": "Selects an inline table.",
+          "title": "Type",
+          "type": "string"
+        },
+        "wavelength_nm": {
+          "description": "Wavelengths in nm, strictly increasing.",
+          "items": {
+            "exclusiveMinimum": 0,
+            "maximum": 100000,
+            "type": "number"
+          },
+          "maxItems": 10000,
+          "minItems": 2,
+          "title": "Wavelength (nm)",
+          "type": "array"
+        },
+        "values": {
+          "description": "The value at each wavelength, a fraction from 0 to 1 (slightly negative noisy measurements are rejected in v0); same length as wavelength_nm.",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "maxItems": 10000,
+          "minItems": 2,
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "wavelength_nm",
+        "values"
+      ],
+      "title": "TabulatedSpectrum",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -513,6 +700,19 @@
       "minimum": 0,
       "title": "Seed",
       "type": "integer"
+    },
+    "surroundings": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Surroundings"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Surroundings for the adjacency and coupling terms; if omitted, the image's own mean is used (with a warning when the image is small).",
+      "title": "Surroundings"
     },
     "outputs": {
       "default": [

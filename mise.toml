@@ -74,7 +74,7 @@ uv run --locked pytest -m external --no-cov --numprocesses=3 --dist=loadfile \
 '''
 
 [tasks.test-render]
-description = "Install the render extra and run the Mitsuba LLVM smoke test (needs LLVM)"
+description = "Install the render extra and run the external render tests (Mitsuba; the LLVM smoke test needs LLVM)"
 env = { ORSS_REQUIRE_RENDER = "1" }
 run = "uv run --locked --extra render pytest -m external --no-cov tests/render"
 
