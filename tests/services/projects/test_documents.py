@@ -22,7 +22,7 @@ from orss.services.projects import (
     save_document,
     verify_project,
 )
-from orss.services.specs.documents import check_text
+from orss.services.specs.documents import check_text, dump_text
 
 from .conftest import FakeClock
 
@@ -45,7 +45,10 @@ def test_save_creates_an_immutable_revision_with_hash_author_message_time(
     assert (rev.author, rev.message) == ("alice", "initial")
     stored = get_document(root, "scene", "flat")
     expected = hashlib.sha256(stored.text.encode("utf-8")).hexdigest()
-    assert rev.content_hash == expected
+    assert rev.text_hash == expected
+    checked = check_text(stored.text, kind="scene")
+    assert checked.spec is not None
+    assert rev.content_hash == hashlib.sha256(dump_text(checked.spec).encode()).hexdigest()
     assert rev.size_bytes == len(stored.text.encode("utf-8"))
     assert rev.timestamp_utc.tzinfo is not None
     assert rev.timestamp_utc.utcoffset().total_seconds() == 0  # type: ignore[union-attr]

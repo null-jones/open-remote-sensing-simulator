@@ -66,9 +66,5 @@ test('a project is created and a scene written by keyboard alone', async ({ page
   await page.keyboard.press('Shift+Tab');
   await expect(page.locator('.cm-content')).not.toBeFocused();
   await page.keyboard.press('ControlOrMeta+s');
-  // The example has comments, which saving removes: the warning is answered by keyboard too.
-  await expect(page.getByRole('button', { name: 'Keep editing' })).toBeFocused();
-  await tabTo('Save without comments');
-  await page.keyboard.press('Enter');
   await expect(page.getByText(/Saved · revision 1/)).toBeVisible();
 });
