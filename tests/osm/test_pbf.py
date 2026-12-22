@@ -519,7 +519,7 @@ def test_empty_entries_cost_work_and_are_stopped(monkeypatch: pytest.MonkeyPatch
     """B1: a group of empty dense node messages."""
     monkeypatch.setattr(limits, "MAX_PBF_FIELDS", 10_000)
     with pytest.raises(OsmLimitError, match="MAX_PBF_FIELDS"):
-        parse_osm(pbf(data_block([], b"\x12\x00" * 1000)))
+        parse_osm(pbf(data_block([], b"\x12\x00" * 5000)))
 
 
 # ---------------------------------------------------------------- hostile and broken
