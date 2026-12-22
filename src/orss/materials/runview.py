@@ -739,9 +739,7 @@ def make_run_view(
                     )
                     if estimated is None:
                         continue
-                    one, one_held = _on_run_grid(
-                        pack.grid, values[None, :], grid, hold_beyond_pack
-                    )
+                    one, one_held = _on_run_grid(pack.grid, values[None, :], grid, hold_beyond_pack)
                     block[local], held[local] = one[0], one_held[0]
                     completed[row] = (values, estimated)
         usable_nodes = np.isfinite(block)
