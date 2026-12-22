@@ -32,6 +32,7 @@ REGIONS_NM: tuple[tuple[str, float, float], ...] = (
     ("window 2100-2250", 2100, 2250),
     ("CH4 2300", 2270, 2390),
     ("2400-2500", 2400, 2500),
+    ("2500-2530", 2500, 2530),
 )
 
 #: A band is a window when its reference transmittance is at least this.

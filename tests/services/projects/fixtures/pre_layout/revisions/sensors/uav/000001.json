@@ -1,0 +1,14 @@
+{
+ "author": "old",
+ "content_hash": "47afb2e62ef89d711461c6433f7fc4af3c78ef7f60c95f056b33958e28ffc292",
+ "kind": "sensor",
+ "message": "",
+ "name": "uav",
+ "number": 1,
+ "parent_id": null,
+ "record_version": 1,
+ "restored_from": null,
+ "revision_id": "520b841c5dae340f315b47778b7127526993b16b28cb7efd6195e3aed970c6ac",
+ "size_bytes": 837,
+ "timestamp_utc": "2026-01-02T03:04:08.000000Z"
+}
