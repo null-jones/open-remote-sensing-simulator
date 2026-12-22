@@ -618,6 +618,7 @@ changed once released) and may carry structured data in `details`.
 | `outside_analytic_validity` | `OutsideAnalyticValidityError` | The analytic single-scattering backend was asked for a case outside its stated validity: a zenith angle, slant optical depth or wavelength beyond the documented limits. |
 | `pickle_refused` | `PickleRefusedError` | Pickling or unpickling an atmosphere object was refused: a pickle that restores state directly (instead of going through the constructor, which validates), or an instance of a subclass (which the constructor-based reduction would silently turn into the base class). |
 | `sky_basis_registry` | `SkyBasisRegistryError` | A sky basis registration is invalid: an empty name, a factory that is not callable, or a name that is already registered with a different factory. |
+| `gas_build_failed` | `GasBuildError` | The gas absorption table could not be built: missing key, failed or unusable download, missing build dependency, or damaged build files. |
 | `solar_position_error` | `SolarPositionError` | Base class for invalid values given to the solar position functions (`orss.atmosphere.sun`); part of the atmosphere family. |
 | `solar_spectrum_file_not_found` | `SolarSpectrumFileNotFoundError` | A solar irradiance text file does not exist or is not a regular file. |
 | `solar_spectrum_file` | `SolarSpectrumFileError` | A solar irradiance text file is too large, has a malformed line, or has too few rows. |

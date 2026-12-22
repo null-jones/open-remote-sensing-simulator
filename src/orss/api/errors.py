@@ -156,6 +156,7 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "invalid_gas_table",
         "outside_gas_table",
         "gas_fit_failed",
+        "gas_build_failed",
         "solar_position_error",
         "invalid_time",
         "naive_datetime",
