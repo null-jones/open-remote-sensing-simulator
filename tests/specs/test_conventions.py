@@ -63,6 +63,26 @@ DIMENSIONLESS = {
     "softness",
     "strength",
     "wear",
+    # the dataset document (WP-2.7): shares and ratios, counts, the two recipes' samples, the
+    # splits' scenes per block, and a range's ends, whose unit the field holding it names
+    "aod_550nm_median",
+    "aod_550nm_sigma_ln",
+    "continental_share",
+    "urban_share",
+    "maritime_share",
+    "empty_share",
+    "uk_share",
+    "offset_share",
+    "f_number",
+    "min",
+    "max",
+    "car_park",
+    "lawn",
+    "train",
+    "val",
+    "test",
+    "test_assets",
+    "year",
 }
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)

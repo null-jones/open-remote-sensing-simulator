@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from orss import rust_core
 from orss.core import SpectralGrid
 from orss.factory.documents import SceneDocuments
 from orss.instrument import band_set_from_spec, detector_parameters_from_spec, signal_electrons
@@ -148,6 +149,7 @@ def fake_render(
             "abundance": MATERIALS,
         },
         "versions": {"orss": "fake"},
+        "core": rust_core.core_in_use(),
         "assets": [
             {
                 "title": "A car",

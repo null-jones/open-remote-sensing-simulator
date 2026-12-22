@@ -51,10 +51,7 @@ def small(count: int = 20, **fields: Any) -> DatasetSpec:
 def noise_chip(recipe: str, **regions: tuple[int, dict[str, Any]]) -> dict[str, Any]:
     """A chip's record as far as the noise rule reads it."""
     none = next(iter(regions.values()))[1]
-    noise = {
-        name: {"pixels": 0, "bands": none}
-        for name in ("sunlit_ground", "shadowed_ground", "vehicles", "other_objects")
-    }
+    noise = {name: {"pixels": 0, "bands": none} for name in REGIONS}
     for name, (pixels, bands) in regions.items():
         noise[name] = {"pixels": pixels, "bands": bands}
     return {"recipe": recipe, "noise": noise}
@@ -163,7 +160,7 @@ def test_wp27_p4_the_card_credits_and_states_limits(
         "Held-out vehicle models (test_assets only): hatchback_supermini.",
     ):
         assert words in text
-    assert "Not for release" not in text
+    assert "**Not for release:** the renderer" not in text  # its inputs are the only limit
     assert "A notice nobody owes." not in text
     assert "* A made-up spectrum. Licence: CC0-1.0. Spectra: used:1, used:2." in text
     assert text.count("A made-up spectrum.") == 1
@@ -719,27 +716,25 @@ def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
     [
         (
             {"type": "parts", "diffraction": True, "gaussian_px": 0.45},
-            "Diffraction and a Gaussian of 0.45 pixels (standard deviation): the blur of these "
-            "images, labels not included. It is our assumption for a small aerial camera, not a "
-            "measurement of one. No motion blur.",
+            "Diffraction and a Gaussian of 0.45 pixels (standard deviation): the blur of "
+            "image.tif and radiance.tif; the labels and surface_reflectance.tif are not blurred. "
+            "It is our assumption for a small aerial camera, not a measurement of one. Blur also "
+            "correlates the renderer's noise between neighbouring pixels (about 0.4): averaged "
+            "over 4 x 4 pixels it is 1.7 times what independent pixels would give, while the "
+            "sensor's noise is independent. No motion blur.",
         ),
         (
             {"type": "parts", "gaussian_px": 0.3, "smear_px": 1.0},
             "A Gaussian of 0.3 pixels (standard deviation) and smear of 1 pixels from motion "
-            "along track: the blur of these images, labels not included.",
+            "along track: the blur of image.tif and radiance.tif; the labels and "
+            "surface_reflectance.tif are not blurred.",
         ),
         (
             {"type": "mtf_at_nyquist", "across_track": 0.3, "along_track": 0.25},
             "A system MTF at Nyquist of 0.3 across track and 0.25 along track: the blur of "
-            "these images, labels not included.",
+            "image.tif and radiance.tif; the labels and surface_reflectance.tif are not blurred.",
         ),
-        # null in a document means the default, as everywhere
-        (
-            None,
-            "Diffraction and a Gaussian of 0.45 pixels (standard deviation): the blur of these "
-            "images, labels not included. It is our assumption for a small aerial camera, not a "
-            "measurement of one. No motion blur.",
-        ),
+        (None, "No optical blur or motion blur: images are sharper than a real camera's."),
         (
             {"type": "parts"},
             "No optical blur or motion blur: images are sharper than a real camera's.",
