@@ -1,0 +1,44 @@
+# Web Studio
+
+The Studio is the browser interface of ORSS: projects, documents, runs and the image viewer.
+`orss serve` serves it with the API, on your own machine.
+
+## Start it
+
+With [mise](https://mise.jdx.dev) and git installed, copy:
+
+```bash
+git clone https://github.com/null-jones/open-remote-sensing-simulator.git
+cd open-remote-sensing-simulator
+mise trust
+mise run setup
+mise run studio-setup
+mise run studio-build
+mise exec -- uv run orss serve --workspace ~/orss-workspace
+```
+
+Then open <http://127.0.0.1:8000/>. Ctrl+C stops the server. The workspace folder is created
+if it is not there; it holds your projects.
+
+Already have the checkout? `git pull`, then the last three commands. If the browser says the
+Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add
+`--port 8010`.
+
+## Before rendering
+
+Open a run document. Beside its text is what the saved revision will see: any layout problems
+(each object named links to its line in the scene), a plan seen from above (`+`, `-` and `0`
+zoom it when it has the focus), the image and pixel size, and the same as plain text. The check
+runs again when any document of the project changes. Unsaved edits are not checked.
+
+## Files changed by hand
+
+Documents are also files under `documents/` in the project. If another program changes one, the
+change has no effect until you decide, and the Studio shows a banner. **Review** shows the
+difference, and:
+
+- **Take it in** saves the file as a new revision. Not offered if the file does not validate.
+- **Discard** puts the saved revision back. A valid edit is first saved as a revision, so it
+  stays in the history. An edit that cannot be a revision (invalid, or only layout and
+  comments) is kept only as a file under `revisions/objects/`, and the dialog says so before you
+  choose. A file that was never saved as a document cannot be discarded from the Studio.
