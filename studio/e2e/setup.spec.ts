@@ -439,6 +439,26 @@ test('the sun is moved along its arc by keys or by dragging, saved once', async 
   await still(page, '75-dial');
 });
 
+test('the sensor’s pixels are drawn on the ground', async ({ page, request }) => {
+  await flat(request, 'su-grid');
+  await page.goto('/p/su-grid');
+  const canvas = page.locator('canvas[data-detail="full"]');
+  await expect(canvas).toBeAttached();
+  // 10 m pixels over 2 km are too many lines: the 20 by 20 at the middle, so 21 lines each way.
+  const ends = await canvas.evaluate((element) => {
+    type Drawn = {
+      orssStage: {
+        footprint: {
+          children: { geometry: { getAttribute(name: string): { count: number } } }[];
+        };
+      };
+    };
+    const lines = (element as unknown as Drawn).orssStage.footprint.children;
+    return lines.map((line) => line.geometry.getAttribute('position').count);
+  });
+  expect(ends).toEqual([5, 84]);
+});
+
 test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'su-words');

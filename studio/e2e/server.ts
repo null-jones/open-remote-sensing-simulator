@@ -50,6 +50,8 @@ export class Server {
         'serve',
         ...['--workspace', this.workspace, '--port', String(this.port)],
         ...(this.testOperations ? ['--test-operations'] : []),
+        // Another build than studio/dist, so that one can look while others run against that.
+        ...(process.env['ORSS_E2E_STUDIO'] ? ['--studio', process.env['ORSS_E2E_STUDIO']] : []),
       ],
       { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_SPECTRA, ...this.env } },
     );

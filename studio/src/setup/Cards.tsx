@@ -6,7 +6,8 @@ import { api, unwrap, type Kind } from '../api/client';
 import { Link, projectHref } from '../components/ui';
 import { copyExample } from '../lib/example';
 import { useLastPicture } from '../scene3d/Simulated';
-import { PATCH_M, type TopView } from '../scene3d/View3D';
+import { PATCH_M } from '../scene3d/patch';
+import type { TopView } from '../scene3d/View3D';
 import { icons, Info, toasts } from '../ui';
 import {
   chosen,

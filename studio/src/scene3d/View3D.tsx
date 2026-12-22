@@ -16,6 +16,7 @@ import {
   type Info,
   type ViewObject,
 } from './geometry';
+import { PATCH_M } from './patch';
 import { Simulated } from './Simulated';
 import { Stage, type Mode, type Overlay, type View } from './stage';
 import './view3d.css';
@@ -37,9 +38,6 @@ function useSources(slug: string) {
     refetchInterval: 4_000,
   });
 }
-
-/** The metres of ground a sensor's card shows. */
-export const PATCH_M = 48;
 
 /** The scene seen from straight above, and what stands in it. */
 export type TopView = { picture: HTMLCanvasElement; classes: string[] };
