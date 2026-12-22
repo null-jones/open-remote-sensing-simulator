@@ -41,7 +41,9 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   its own environment, and a document that is only returned (no project) has the simple shapes.
 * A library is refused, with the asset and the field named, if a manifest cannot be read, has
   no `ATTRIBUTION.md`, or states a licence other than CC0, public domain (CC-PDDC, CC-PDM) or
-  CC BY 3.0 or 4.0.
+  CC BY 3.0 or 4.0. A model without an
+  author is accepted only if it is the asset repository's own (`kind: generated`, no
+  `source_url`).
 * Each slot takes the material of the class in the manifest; slots that allow any car paint get
   the car's colour. The document's `references` name every asset with author and licence, and a
   run carries the credits on (see `docs/running.md`).

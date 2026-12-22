@@ -328,3 +328,26 @@ def test_cli_uses_the_named_library_and_copies(root: Path, tmp_path: Path) -> No
     failed = CliRunner().invoke(build_app(), [*args[:-1], str(blocked)])
     assert failed.exit_code == 2
     assert "choose another --out" not in failed.output
+
+
+@pytest.mark.parametrize(
+    ("provenance", "accepted"),
+    [
+        ({"author": "", "source_url": "https://x.test/m"}, False),
+        ({"author": "", "source_url": "https://x.test/m", "kind": "generated"}, False),
+        ({"kind": "third_party"}, False),
+        ({}, False),
+        ({"author": "  ", "kind": "third_party"}, False),
+        ({"kind": "generated"}, True),
+    ],
+)
+def test_only_our_own_models_may_have_no_author(
+    root: Path, provenance: dict[str, str], accepted: bool
+) -> None:
+    edit(root, "saloon_compact", {"provenance": {"licence": "CC-BY-4.0", **provenance}})
+    if accepted:
+        reference = AssetLibrary.open([root]).assets["saloon_compact"].reference()
+        assert "made for Open Remote Sensing Assets" in reference
+    else:
+        with pytest.raises(AssetLibraryError, match=r"saloon_compact.*provenance\.author"):
+            AssetLibrary.open([root])
