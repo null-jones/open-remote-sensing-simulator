@@ -71,9 +71,12 @@ async def _view(
                 view = await context.heavy.run(request, build)
                 break
             except MaterialLibraryBuilding:
-                # Waited for outside the queue, so other requests are not held up.
-                while material_library_warming() and not await request.is_disconnected():
+                # Waited for outside the queue, so other requests are not held up. Another
+                # request may be the one building, or the background task.
+                while not await request.is_disconnected():
                     await asyncio.sleep(_POLL_S)
+                    if not (material_library_warming() or material_library_building()):
+                        break
         context.views.put(key, view)
     return view
 
