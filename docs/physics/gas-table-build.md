@@ -10,12 +10,14 @@ collision files or the table.** `data/` is ignored by git.
 
 ## Steps
 
-1. **Download**, once: H2O, CO2, N2O, CO, CH4, O2 lines, 3965 to 25060 cm-1, one request per
-   molecule, and the CIA files `O2-air_2024.cia` and `O2-O2_2024.cia`. `manifest.json` records
+1. **Download**, once: H2O, CO2, N2O, CO, CH4, O2 lines, 3928 to 25060 cm-1, one request per
+   molecule (a folder downloaded for a narrower range is extended by the missing part only, and
+   a molecule with no lines in it, HTTP 404, does not stop the run), and the CIA files `O2-air_2024.cia` and `O2-O2_2024.cia`. `manifest.json` records
    date, ranges, row counts and SHA-256. A failed request stops the run and is not retried.
 2. **Line by line** (SASKTRAN2 Voigt; ozone from its own file, below), 0.01 cm-1, on 13 pressures (0.3 to 1100 hPa), 6
    temperatures (170 to 340 K) and, for H2O, 3 vapour mole fractions (0, 0.03, 0.08).
-3. **Reduce** each 1 nm cell (399.5 to 2500.5 nm) to representative points with `fit_cell`,
+3. **Reduce** each 1 nm cell (399.5 to 2529.5 nm; `--max-wavelength-nm` changes the end and with it
+   the requested range, which reaches one 25 cm-1 wing beyond it) to representative points with `fit_cell`,
    trained on 12 atmospheres (surface pressure, water, temperature, CO2, CH4, N2O, CO and, when
    built, O3 varied separately) and paths through the whole column, below 1.5 km, below and above 8 km and
    two-way combinations.
