@@ -10,6 +10,7 @@ from orss.scene.recipes._common import (
     Materials,
     Point,
     curve,
+    mm,
     stream,
 )
 from orss.scene.recipes._parking import (
@@ -69,37 +70,96 @@ def house_slots(entry: Document, asset: Asset, use: Materials, roof: str) -> Non
         entry["slots"][slot.name] = use(role)
 
 
+_LIBRARY_SHARE = 0.45
+"""How many houses are library models where the library has them: it has few dwellings."""
+_HOUSE_ROOFS = ("roof_shingle", "roof_tile", "roof_slab", "roof_metal", "roof_bitumen")
+_HOUSE_WALLS = ("wall_brick", "wall_render", "wall_timber")
+
+
+def _gable_house(
+    centre_at: Point, heading_deg: float, along_m: float, across_m: float,
+    use: Materials, rng: np.random.Generator,
+) -> list[Document]:  # fmt: skip
+    """A house of simple shapes: walls, two roof planes and a chimney. ``along_m`` is along the
+    front, which faces ``heading_deg``."""
+    wall = use(_HOUSE_WALLS[int(rng.integers(len(_HOUSE_WALLS)))])
+    tiles = use(_HOUSE_ROOFS[int(rng.choice(len(_HOUSE_ROOFS), p=(0.3, 0.3, 0.2, 0.08, 0.12)))])
+    eaves = round(float(rng.uniform(2.6, 5.4)), 2)
+    pitch = float(rng.uniform(22.0, 45.0))
+    ridge_along_front = rng.random() < 0.7
+    long, span = (along_m, across_m) if ridge_along_front else (across_m, along_m)
+    turn = heading_deg + (90.0 if ridge_along_front else 0.0)  # the ridge's direction
+    theta = math.radians(turn)
+    u = (math.cos(theta), math.sin(theta))
+    n = left_of(u)
+    walls = Box(centre_at[0], centre_at[1], long, span, turn).solid(eaves, wall, "building")
+    parts = [walls]
+    tan, cos = math.tan(math.radians(pitch)), math.cos(math.radians(pitch))
+    reach = span / 2 + 0.35  # over the eaves
+    for side in (1.0, -1.0):
+        middle = add(centre_at, n, side * reach / 2)
+        height = eaves + (span / 2 - reach / 2) * tan
+        parts.append(
+            {
+                "geometry": {
+                    "type": "box",
+                    "size_m": [mm(long + 0.5), mm(reach / cos), 0.08],
+                },
+                "transform": {
+                    "translation_m": [mm(middle[0]), mm(middle[1]), mm(height + 0.05)],
+                    "rotation_deg": [round(-side * pitch, 2), 0.0, round(turn % 360.0, 3)],
+                },
+                "material": tiles,
+                "semantic_class": "building",
+            }
+        )
+    if rng.random() < 0.7:
+        at = add(centre_at, u, float(rng.uniform(-0.35, 0.35)) * long)
+        chimney = Box(at[0], at[1], 0.5, 0.7, turn)
+        parts.append(chimney.solid(span / 2 * tan + 0.5, use("wall_brick"), "building", eaves))
+    return parts
+
+
 def library_houses(
     params: CarParkParams, site: Site, use: Materials, library: AssetLibrary | None
 ) -> list[tuple[str, Document]]:
-    """Library houses on the plots, facing the road; none where the library has none."""
+    """A house on each plot, facing the road: a library model, or one of simple shapes, each
+    near the side of the plot that its drive runs up."""
     models = matching(library, params.pixel_m, "buildings", *HOUSES)
-    if not models:
-        return []
     rng = stream(params.seed, "houses")
+    # mostly houses: a street of mobile homes is rare
+    share = np.array([1.0 if "mobile" in m.id else 3.0 for m in models])
     out = []
-    for plot in site.buildings:
+    for number, plot in enumerate(site.buildings, start=1):
         a, b, _, d = road_side_first(site, plot)
         deep, wide = math.dist(a, b), math.dist(a, d)
-        # mostly houses: a street of mobile homes is rare
-        share = np.array([1.0 if "mobile" in m.id else 3.0 for m in models])
-        model = models[int(rng.choice(len(models), p=share / share.sum()))]
-        roof = ("roof_shingle", "roof_tile", "roof_slab")[int(rng.integers(3))]
         front = unit(b, a)  # towards the road
+        side = unit(a, d)
         heading = math.degrees(math.atan2(front[1], front[0]))
-        if model.id == "mobile_home_gable":  # its long side with the door to the road
-            heading -= 90.0
-            across, along = model.length_m, model.width_m
-        else:
-            across, along = model.width_m, model.length_m
-        grown = min(1.0, (wide + 1.0) / across, (deep + 2.0) / along)
-        # near the front of the plot, where the drive ends
-        x, y = add(((a[0] + d[0]) / 2, (a[1] + d[1]) / 2), front, -(grown * along / 2 + 0.5))
-        entry = mesh_object(
-            model, params.pixel_m, use, (x, y, 0.0), heading, "building", scale=grown
-        )
-        house_slots(entry, model, use, roof)
-        out.append(("house", entry))
+        start = add(a, front, -0.5)  # the front wall, half a metre behind the plot's edge
+        if models and rng.random() < _LIBRARY_SHARE:
+            model = models[int(rng.choice(len(models), p=share / share.sum()))]
+            roof_role = ("roof_shingle", "roof_tile", "roof_slab")[int(rng.integers(3))]
+            turn = heading
+            if model.id == "mobile_home_gable":  # its long side with the door to the road
+                turn -= 90.0
+                across, along = model.length_m, model.width_m
+            else:
+                across, along = model.width_m, model.length_m
+            grown = min(1.0, (wide + 1.0) / across, (deep + 2.0) / along)
+            x, y = add(add(start, side, grown * across / 2), front, -grown * along / 2)
+            entry = mesh_object(
+                model, params.pixel_m, use, (x, y, 0.0), turn, "building", scale=grown
+            )
+            house_slots(entry, model, use, roof_role)
+            out.append(("house", entry))
+            continue
+        across = float(rng.uniform(8.0, min(wide, 12.0)))
+        along = float(rng.uniform(7.0, min(deep - 0.5, 10.0)))
+        middle = add(add(start, side, across / 2), front, -along / 2)
+        for part in _gable_house(middle, heading, across, along, use, rng):
+            part["group"] = f"building_h{number}"
+            out.append((f"building_h{number}", part))
     return out
 
 

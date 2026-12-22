@@ -131,14 +131,20 @@ def test_wp113k_roadside_houses_come_from_the_library(tmp_path: Path) -> None:
     document = car_park(AssetLibrary.open([root]), layout="roadside", bays=20, seed=2)
     spec_of(document)
     site = make_site("roadside", 20, "uk", 2)
-    houses = [o for n, o in document["objects"].items() if n.startswith("house")]
-    assert len(houses) == len(site.buildings) > 0
+    built = {
+        o["instance_id"]: o
+        for n, o in document["objects"].items()
+        if n.startswith(("house", "building_h"))
+    }
+    assert len(built) == len(site.buildings) > 0
+    houses = list(built.values())
     for house in houses:
         at = (house["transform"]["translation_m"][0], house["transform"]["translation_m"][1])
         assert any(contains_point(plot, at) for plot in site.buildings)
         assert not contains_point(site.outline, at)
     bare = car_park(layout="roadside", bays=20, seed=2)["objects"]
-    assert not any(o["semantic_class"] == "building" for o in bare.values())
+    boxes = {o["instance_id"] for o in bare.values() if o["semantic_class"] == "building"}
+    assert len(boxes) == len(site.buildings)  # houses of simple shapes
 
 
 def test_wp113k_flat_roofs_drain_and_their_stains_lie_at_the_drains_and_units() -> None:

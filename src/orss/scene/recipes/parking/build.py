@@ -272,11 +272,11 @@ def _wedges(plan: Plan, bays: tuple[Bay, ...]) -> list[Island]:
     return out
 
 
-def _tidy(plan: Plan, ways: list[Polygon]) -> None:
+def _tidy(plan: Plan, ways: list[Polygon], paved: list[Polygon]) -> None:
     """Drop what a type drew where it may not be: an island off the lot, in an aisle or a road,
     or on another; a building on the lot or a road."""
     taken = Occupied()
-    for polygon in (*lanes(plan.aisles), *ways):
+    for polygon in (*lanes(plan.aisles), *ways, *paved):
         taken.add(polygon)
     islands = []
     for island in plan.islands:
@@ -429,7 +429,7 @@ def make_site(
             ]
         rays = [_ray(*road) for road in plan.roads]
         turns = _turning_places(plan.aisles, rays, plan.outline, plan.bay_depth_m)
-        _tidy(plan, [*ways, *street, *plan.drives, *turns])
+        _tidy(plan, [*ways, *street], [*plan.drives, *turns])  # a drive ends at its house
         found = fill(
             plan.outline,
             plan.aisles,

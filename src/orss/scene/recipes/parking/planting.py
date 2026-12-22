@@ -19,7 +19,7 @@ from orss.scene.recipes._parking import (
 )
 from orss.scene.recipes._place import matching, mesh_object
 from orss.scene.recipes.assets import AssetLibrary
-from orss.scene.recipes.parking.boxes import Box, box_along, inscribed
+from orss.scene.recipes.parking.boxes import Box, box_along, inscribed, polygon_of
 from orss.scene.recipes.parking.build import STREET_SIDE_M, pieces
 from orss.scene.recipes.parking.geometry import (
     Occupied,
@@ -32,6 +32,7 @@ from orss.scene.recipes.parking.geometry import (
     segment_box,
     unit,
 )
+from orss.scene.recipes.parking.ground import slab_footprints
 from orss.scene.recipes.parking.site import Island, Site
 
 KERB_M = 0.15
@@ -117,6 +118,7 @@ def site_planting(
             put("tree", parametric_tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
 
     paved = [
+        *(polygon_of(f) for f in slab_footprints(site, params.seed)),
         site.outline,
         *site.drives,
         *(segment_box(w.a, w.b, w.width_m + 1.0) for w in site.roads),

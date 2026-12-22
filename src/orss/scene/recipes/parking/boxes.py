@@ -51,6 +51,18 @@ class Box:
         }
 
 
+def polygon_of(footprint: Document) -> Polygon:
+    """The corners of a footprint, as :meth:`Box.footprint` writes them."""
+    (x, y), (length, width) = footprint["center_m"], footprint["size_m"]
+    theta = math.radians(footprint["rotation_deg"])
+    u = (math.cos(theta) * length / 2, math.sin(theta) * length / 2)
+    n = (-math.sin(theta) * width / 2, math.cos(theta) * width / 2)
+    return tuple(
+        (x + i * u[0] + j * n[0], y + i * u[1] + j * n[1])
+        for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    )
+
+
 def box_along(a: Point, b: Point, width: float) -> Box:
     return Box(
         (a[0] + b[0]) / 2,

@@ -158,14 +158,37 @@ def frontage(site: Site) -> list[Document]:
     return out
 
 
-def slab_footprints(site: Site) -> list[Document]:
-    """The concrete footways: round buildings, along the street, and the drives."""
-    slabs = []
-    for building in () if site.drives else site.buildings:
-        box = inscribed(building)
-        slabs.append(
-            Box(box.x, box.y, box.length_m + 3.0, box.width_m + 3.0, box.angle_deg).footprint()
+def yard_footprints(site: Site, seed: int) -> list[Document]:
+    """The paving round a flat-roofed building, or the terrace and patio of each house."""
+    rng = stream(seed, "yards")
+    out = []
+    if not site.drives:
+        for building in site.buildings:
+            box = inscribed(building)
+            around = 2 * float(rng.uniform(1.5, 4.0))
+            out.append(
+                Box(box.x, box.y, box.length_m + around, box.width_m + around, box.angle_deg)
+                .footprint()
+            )  # fmt: skip
+        return out
+    for plot in site.buildings:
+        a, b, _, d = road_side_first(site, plot)
+        back = unit(a, b)
+        front = box_along(add(a, back, 0.3), add(d, back, 0.3), 2.2)
+        out.append(front.footprint())
+        along = unit(a, d)
+        start = add(add(b, back, -1.8), along, float(rng.uniform(1.0, 4.0)))
+        out.append(
+            box_along(start, add(start, along, float(rng.uniform(3.0, 6.0))), 3.0).footprint()
         )
+    return out
+
+
+def slab_footprints(site: Site, seed: int) -> list[Document]:
+    """The concrete: yards, footpaths to the doors, the footways along the street and the
+    drives."""
+    slabs = yard_footprints(site, seed)
+    slabs += [inscribed(q).footprint() for q in site.paths]
     if site.street is not None:
         n = left_of(unit(site.street.a, site.street.b))
         for side in (-1.0, 1.0):
@@ -177,7 +200,7 @@ def slab_footprints(site: Site) -> list[Document]:
 
 def footways(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """The footways: concrete slabs with their joints, a few of them darker."""
-    slabs = slab_footprints(site)
+    slabs = slab_footprints(site, params.seed)
     if not slabs:
         return []
     # not on what is driven on
@@ -185,7 +208,8 @@ def footways(params: CarParkParams, site: Site, use: Materials) -> list[Document
         box_along(w.a, w.b, w.width_m).footprint()
         for w in (*site.roads, *([site.street] if site.street else []))
     ]
-    masks = [near_footprints(slabs)]
+    on_lot = {"type": "inside_polygon", "polygon_m": [xy(*p) for p in site.outline]}
+    masks = [near_footprints(slabs), {**on_lot, "invert": True}]
     if driven:
         masks.append(near_footprints(driven, invert=True))
     c = params.condition
@@ -274,7 +298,7 @@ def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
         )  # fmt: skip
     field = pick(params.dirt, c, 0.02, 0.08)
     if field > 0:
-        slabs = slab_footprints(site)
+        slabs = slab_footprints(site, params.seed)
         off = [near_footprints(slabs, invert=True)] if slabs else None
         layers.append(
             _grass.noise("dirt", use("grime"), field, [2.5, 0.6, 0.2, 0.07], softness=1.0,
@@ -309,12 +333,7 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
                 site.street.a, site.street.b, site.street.width_m + 2 * STREET_SIDE_M
             ).footprint()
         )
-    for building in () if site.drives else site.buildings:
-        box = inscribed(building)
-        paved.append(
-            Box(box.x, box.y, box.length_m + 3.0, box.width_m + 3.0, box.angle_deg).footprint()
-        )
-    paved += [inscribed(d).footprint() for d in site.drives] + frontage(site)
+    paved += slab_footprints(site, params.seed)
     outside: list[Document] = [
         {"type": "inside_polygon", "polygon_m": [xy(*p) for p in site.outline], "invert": True}
     ]

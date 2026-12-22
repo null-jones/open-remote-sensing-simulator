@@ -664,7 +664,7 @@ def _houses(
                 (corners[0], corners[1], add(corners[1], t, wide), add(corners[0], t, wide))
             )
             edge = add(add(p, t, s + 0.3), out, abs(road_side_m))
-            end = add(add(p, t, s + 0.3), out, road_side_m + setback)
+            end = add(add(p, t, s + 0.3), out, road_side_m + setback + 1.5)  # to the wall
             drives.append((edge, end, add(end, t, 3.0), add(edge, t, 3.0)))
             s += wide + float(rng.uniform(3.0, 9.0))
     return houses, drives
