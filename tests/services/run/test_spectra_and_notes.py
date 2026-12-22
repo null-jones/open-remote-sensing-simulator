@@ -314,3 +314,17 @@ def test_bands_wholly_beyond_the_pack_are_refused_by_name(strict: bool) -> None:
     )
     with pytest.raises(SpecValidationError, match=r"material pack \(400 to 1000 nm\)"):
         spectra.check(_LOAM, "scene", "/x")
+
+
+def test_an_estimated_end_reaches_what_the_run_grid_reads() -> None:
+    """A spectrum that ends at 985 nm, a band to 984 nm, and a transfer grid whose 990 nm
+    point serves it: the estimate must reach that point too."""
+    grid = SpectralGrid(np.arange(400.0, 1001.0, 5.0))
+    short = np.where(grid.wavelength_nm <= 980.0, 0.3, np.nan)
+    pack = make_pack(grid, [Spec(short, class_name="soil.dry.loam")])
+    spectra = RunSpectra(np.arange(410.0, 991.0, 20.0), pack, [(970.0, 983.0)], lambda: None)
+    spectra.check(_LOAM, "scene", "/x")
+    value = spectra.draw("soil.dry.loam", np.random.default_rng(1)).values
+    assert value[-1] == pytest.approx(0.3, abs=0.01)
+    (filled,) = spectra.gap_fills
+    assert filled["range_nm"][1] >= 990.0

@@ -553,6 +553,25 @@ def _check_ranges(
                 )
 
 
+def _on_run_grid(
+    pack_grid: SpectralGrid,
+    source: NDArray[np.float64],
+    grid: SpectralGrid,
+    hold_beyond_pack: bool,
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Rows of pack values on the run grid, and the mask of the values held from a pack end."""
+    block, _rule = resample_to_grid(pack_grid, source, grid)
+    held = np.zeros(block.shape, dtype=bool)
+    if hold_beyond_pack:
+        for beyond, end in (
+            (grid.wavelength_nm < pack_grid.start_nm, 0),
+            (grid.wavelength_nm > pack_grid.stop_nm, -1),
+        ):
+            block[:, beyond] = source[:, [end]]
+            held[:, beyond] = np.isfinite(source[:, [end]])
+    return block, held
+
+
 def make_run_view(
     pack: MaterialPack,
     grid: SpectralGrid,
@@ -636,11 +655,11 @@ def make_run_view(
     usable = pack_ok_by_range.all(axis=0)
     completed: dict[int, tuple[NDArray[np.float64], tuple[BridgedRange, ...]]] = {}
     refused: dict[int, list[str]] = {}
+    outside = np.zeros(pack.grid.size, dtype=bool)
+    for low, high in left_out:
+        outside |= (pack.grid.wavelength_nm > low) & (pack.grid.wavelength_nm < high)
     if bridge is not None:
         need = np.logical_or.reduce(pack_masks)
-        outside = np.zeros(pack.grid.size, dtype=bool)
-        for low, high in left_out:
-            outside |= (pack.grid.wavelength_nm > low) & (pack.grid.wavelength_nm < high)
         for short in np.flatnonzero(~usable & keep).tolist():
             values = pack.values[short].astype(np.float64)
             class_name = pack.records[short].class_name
@@ -677,6 +696,12 @@ def make_run_view(
             "".join(refused.get(failed_row, [])[:1]),
         )
 
+    read = np.zeros(pack.grid.size, dtype=bool)
+    for on_run in run_masks:
+        nodes = np.flatnonzero(on_run)
+        span = (float(grid.bin_edges_nm[nodes[0]]), float(grid.bin_edges_nm[nodes[-1] + 1]))
+        read |= node_mask(pack.grid, [span])
+
     # 2. The run grid: resample the candidates in blocks, keep those finite where needed.
     out = np.empty((len(candidates), grid.size), dtype=np.float32)
     kept_rows: list[int] = []
@@ -694,15 +719,31 @@ def make_run_view(
                 block[local] = completed[row][0]
         held = np.zeros((len(rows), grid.size), dtype=bool)
         if not same_grid:
-            source = block
-            block, _rule = resample_to_grid(pack.grid, source, grid)
-            if hold_beyond_pack:
-                for beyond, end in (
-                    (grid.wavelength_nm < pack.grid.start_nm, 0),
-                    (grid.wavelength_nm > pack.grid.stop_nm, -1),
-                ):
-                    block[:, beyond] = source[:, [end]]
-                    held[:, beyond] = np.isfinite(source[:, [end]])
+            block, held = _on_run_grid(pack.grid, block, grid, hold_beyond_pack)
+            if bridge is not None:
+                # A run bin reads pack wavelengths a little past the needed range, which the
+                # first estimate (of the needed ones) leaves empty: estimate those too.
+                short = ~np.logical_and.reduce(
+                    [np.isfinite(block[:, mask]).all(axis=1) for mask in run_masks]
+                )
+                for local in np.flatnonzero(short).tolist():
+                    row = int(rows[local])
+                    values = pack.values[row].astype(np.float64)
+                    estimated = bridge_row(
+                        values,
+                        pack.grid,
+                        read,
+                        outside,
+                        pack.records[row].class_name,
+                        bridge,
+                    )
+                    if estimated is None:
+                        continue
+                    one, one_held = _on_run_grid(
+                        pack.grid, values[None, :], grid, hold_beyond_pack
+                    )
+                    block[local], held[local] = one[0], one_held[0]
+                    completed[row] = (values, estimated)
         usable_nodes = np.isfinite(block)
         finite = usable_nodes & ~held  # what is measured (or estimated), not merely held
         run_ok_by_range = np.stack([usable_nodes[:, mask].all(axis=1) for mask in run_masks])
