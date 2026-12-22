@@ -2752,6 +2752,163 @@
         "title": "SaveResult",
         "type": "object"
       },
+      "SceneViewInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "bounds_max_m": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds Max M",
+            "type": "array"
+          },
+          "bounds_min_m": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds Min M",
+            "type": "array"
+          },
+          "camera": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewCamera"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "glb_bytes": {
+            "title": "Glb Bytes",
+            "type": "integer"
+          },
+          "ground": {
+            "$ref": "#/components/schemas/ViewGround"
+          },
+          "notes": {
+            "description": "What is approximated or missing.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "objects": {
+            "items": {
+              "$ref": "#/components/schemas/ViewObject"
+            },
+            "title": "Objects",
+            "type": "array"
+          },
+          "origin_m": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Origin M",
+            "type": "array"
+          },
+          "problems": {
+            "description": "Geometry checks' messages.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "revision": {
+            "description": "Changes when anything that is drawn changes.",
+            "title": "Revision",
+            "type": "string"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run"
+          },
+          "scene": {
+            "title": "Scene",
+            "type": "string"
+          },
+          "sun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewSun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "textures": {
+            "items": {
+              "$ref": "#/components/schemas/ViewTexture"
+            },
+            "title": "Textures",
+            "type": "array"
+          },
+          "triangles": {
+            "description": "Triangles drawn, every copy counted.",
+            "title": "Triangles",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scene",
+          "run",
+          "revision",
+          "origin_m",
+          "bounds_min_m",
+          "bounds_max_m",
+          "objects",
+          "ground",
+          "camera",
+          "sun",
+          "textures",
+          "triangles",
+          "glb_bytes",
+          "problems",
+          "notes"
+        ],
+        "title": "SceneViewInfo",
+        "type": "object"
+      },
       "SchemaList": {
         "properties": {
           "kinds": {
@@ -2883,6 +3040,440 @@
           "values"
         ],
         "title": "Spectrum",
+        "type": "object"
+      },
+      "ViewCamera": {
+        "additionalProperties": false,
+        "properties": {
+          "altitude_m": {
+            "title": "Altitude M",
+            "type": "number"
+          },
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "footprint_m": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ground points of the image corners: top left, top right, bottom right, bottom left; null if the horizon is in view.",
+            "title": "Footprint M"
+          },
+          "forward": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Forward",
+            "type": "array"
+          },
+          "nadir_gsd_m": {
+            "title": "Nadir Gsd M",
+            "type": "number"
+          },
+          "position_m": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Position M",
+            "type": "array"
+          },
+          "right": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Right",
+            "type": "array"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "up": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Up",
+            "type": "array"
+          },
+          "view_azimuth_deg": {
+            "title": "View Azimuth Deg",
+            "type": "number"
+          },
+          "view_zenith_deg": {
+            "title": "View Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "position_m",
+          "right",
+          "up",
+          "forward",
+          "rows",
+          "columns",
+          "nadir_gsd_m",
+          "altitude_m",
+          "view_zenith_deg",
+          "view_azimuth_deg",
+          "footprint_m"
+        ],
+        "title": "ViewCamera",
+        "type": "object"
+      },
+      "ViewGround": {
+        "additionalProperties": false,
+        "properties": {
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Colour"
+          },
+          "extent_m": {
+            "description": "[west, south, east, north] of the ground drawn (it has no end in the simulation).",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Extent M",
+            "type": "array"
+          },
+          "material": {
+            "title": "Material",
+            "type": "string"
+          },
+          "no_colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Colour"
+          },
+          "semantic_class": {
+            "title": "Semantic Class",
+            "type": "string"
+          }
+        },
+        "required": [
+          "material",
+          "semantic_class",
+          "colour",
+          "no_colour",
+          "extent_m"
+        ],
+        "title": "ViewGround",
+        "type": "object"
+      },
+      "ViewObject": {
+        "additionalProperties": false,
+        "properties": {
+          "base_m": {
+            "description": "Height of its lowest point above the ground plane.",
+            "title": "Base M",
+            "type": "number"
+          },
+          "center_m": {
+            "description": "Centre of its bounding box.",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Center M",
+            "type": "array"
+          },
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Natural colour as #rrggbb (sRGB), if it has one.",
+            "title": "Colour"
+          },
+          "drawn": {
+            "title": "Drawn",
+            "type": "boolean"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "heading_deg": {
+            "description": "Rotation about the vertical, counter-clockwise.",
+            "title": "Heading Deg",
+            "type": "number"
+          },
+          "height_m": {
+            "description": "Vertical extent as placed.",
+            "title": "Height M",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "integer"
+          },
+          "material": {
+            "description": "Material id, or 'slot: id, ...' for a mesh with slots.",
+            "title": "Material",
+            "type": "string"
+          },
+          "no_colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there is no colour.",
+            "title": "No Colour"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is drawn differently, or not at all.",
+            "title": "Note"
+          },
+          "problems": {
+            "description": "Geometry checks that name it.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "scatter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scatter entry that placed it, if one did.",
+            "title": "Scatter"
+          },
+          "semantic_class": {
+            "title": "Semantic Class",
+            "type": "string"
+          },
+          "shape": {
+            "title": "Shape",
+            "type": "string"
+          },
+          "size_m": {
+            "description": "Its own size after scaling, along its own x, y, z.",
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Size M",
+            "type": "array"
+          },
+          "textured": {
+            "description": "Its surface is layered and baked to a texture.",
+            "title": "Textured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "scatter",
+          "group",
+          "instance_id",
+          "semantic_class",
+          "material",
+          "shape",
+          "size_m",
+          "height_m",
+          "base_m",
+          "center_m",
+          "heading_deg",
+          "colour",
+          "no_colour",
+          "textured",
+          "note",
+          "drawn",
+          "problems"
+        ],
+        "title": "ViewObject",
+        "type": "object"
+      },
+      "ViewSun": {
+        "additionalProperties": false,
+        "properties": {
+          "azimuth_deg": {
+            "description": "Clockwise from north.",
+            "title": "Azimuth Deg",
+            "type": "number"
+          },
+          "source": {
+            "description": "Which document's sun this is, in words.",
+            "title": "Source",
+            "type": "string"
+          },
+          "zenith_deg": {
+            "title": "Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "zenith_deg",
+          "azimuth_deg",
+          "source"
+        ],
+        "title": "ViewSun",
+        "type": "object"
+      },
+      "ViewTexture": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "target": {
+            "description": "'ground', 'ground (surroundings)' or an object id.",
+            "title": "Target",
+            "type": "string"
+          },
+          "texel_cm": {
+            "description": "Ground size of one texel.",
+            "title": "Texel Cm",
+            "type": "number"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target",
+          "width",
+          "height",
+          "texel_cm"
+        ],
+        "title": "ViewTexture",
         "type": "object"
       }
     }
@@ -5794,6 +6385,211 @@
         "summary": "Region",
         "tags": [
           "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/view3d": {
+      "get": {
+        "description": "What the 3D view of a saved scene (``scene``) or run (``run``) contains.",
+        "operationId": "getSceneView",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scene",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scene"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run"
+            }
+          },
+          {
+            "description": "Longest side of the ground texture.",
+            "in": "query",
+            "name": "texture",
+            "required": false,
+            "schema": {
+              "default": 1024,
+              "description": "Longest side of the ground texture.",
+              "maximum": 2048,
+              "minimum": 64,
+              "title": "Texture",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneViewInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Info",
+        "tags": [
+          "view3d"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/view3d/model.glb": {
+      "get": {
+        "description": "The view as a binary glTF, positions relative to the description's ``origin_m``.",
+        "operationId": "getSceneModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scene",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scene"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run"
+            }
+          },
+          {
+            "description": "Longest side of the ground texture.",
+            "in": "query",
+            "name": "texture",
+            "required": false,
+            "schema": {
+              "default": 1024,
+              "description": "Longest side of the ground texture.",
+              "maximum": 2048,
+              "minimum": 64,
+              "title": "Texture",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "model/gltf-binary": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Model",
+        "tags": [
+          "view3d"
         ]
       }
     },

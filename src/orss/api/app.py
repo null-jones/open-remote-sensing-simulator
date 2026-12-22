@@ -8,7 +8,13 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 import orss
-from orss.api import routes_catalog, routes_documents, routes_jobs, routes_products
+from orss.api import (
+    routes_catalog,
+    routes_documents,
+    routes_jobs,
+    routes_products,
+    routes_scene3d,
+)
 from orss.api.context import Context
 from orss.api.errors import ApiError, install_error_handlers
 from orss.api.security import MAX_BODY_BYTES, SecurityMiddleware
@@ -107,6 +113,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_documents, "projects"),
         (routes_jobs, "jobs"),
         (routes_products, "products"),
+        (routes_scene3d, "view3d"),
     ):
         app.include_router(module.router, prefix=API_PREFIX, tags=[tag])
     _serve_studio(app, settings.studio_dir or default_studio_dir())
