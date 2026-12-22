@@ -13,6 +13,7 @@ from orss.errors import (
     SceneEmptyError,
     SceneTooLargeError,
 )
+from orss.materials.starter import load_starter_definition
 from orss.materials.taxonomy import load_taxonomy
 from orss.osm import parse_osm
 from orss.scene.layered import compile_scene
@@ -25,6 +26,7 @@ from orss.services.osm_scene import (
     ground,
     scene_from_extract,
 )
+from orss.services.osm_scene.geometry import offset_line
 from orss.services.osm_scene.materials import CLASSES, DRAWN, SPECTRA, WAVELENGTHS_NM
 from orss.services.specs.documents import check_data
 from orss.specs.codes import IssueCode
@@ -371,11 +373,11 @@ def test_bridges_and_layers_order_the_roads() -> None:
     made = Map()
     made.way([(-80, 0), (80, 0)], highway="residential", surface="concrete", bridge="yes")
     made.way([(0, -80), (0, 80)], highway="residential")
-    made.way([(-80, 40), (80, 40)], highway="residential", surface="concrete", layer="1")
-    made.way([(30, -80), (30, 80)], highway="residential")
+    made.way([(-80, 40), (80, 40)], highway="residential", layer="1")
+    made.way([(30, -80), (30, 80)], highway="residential", surface="concrete")
     scene = built(made)
     assert top(scene, 0, 0) == "bridge_concrete"
-    assert top(scene, 30, 40) == "road_concrete"  # layer 1 over layer 0
+    assert top(scene, 30, 40).startswith("road_asphalt")  # layer 1 over layer 0
 
 
 def test_tunnels_and_culverts_are_not_drawn_and_are_grouped() -> None:
@@ -606,7 +608,8 @@ def test_a_layer_names_each_of_its_elements() -> None:
 
 def test_every_material_class_is_in_the_taxonomy_and_water_is_dark() -> None:
     assert set(CLASSES.values()) <= set(load_taxonomy().classes)
-    assert set(SPECTRA) >= {"concrete_paver", "metal_light"}
+    named = {i for ids in SPECTRA.values() for i in ids}
+    assert named <= set(load_starter_definition().ids())
     for role in ("water", "crack", "sealant", "oil"):
         assert max(DRAWN[role]) < 0.15, role
     assert len(WAVELENGTHS_NM) == len(DRAWN["water"])
@@ -642,3 +645,9 @@ def test_building_outlines_are_simplified_when_the_scene_is_too_large() -> None:
     ((first,), (second,)) = (list(exact.values()), list(coarse.values()))
     assert len(first["geometry"]["outer_m"]) == 43
     assert len(second["geometry"]["outer_m"]) == 4
+
+
+def test_an_offset_line_is_mitred_at_a_corner() -> None:
+    # 2 m to the left of a right angle turning left: the corner of the two offset lines
+    found = offset_line([(0, 0), (10, 0), (10, 10)], 2.0)
+    assert found == [[0, 2], [8, 2], [8, 10]]
