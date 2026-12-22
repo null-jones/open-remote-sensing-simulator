@@ -14,10 +14,11 @@ const CAN_RENDER_FLAT =
 /** The car park also needs the OpenSpecLib release: CI has neither. */
 const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 
+/** Nothing: not the shell's, nor what a checkout has beside it (which unset would find). */
 const NO_PACK = {
-  ORSS_MATERIAL_PACK: undefined,
-  ORSS_OPENSPECLIB_DIR: undefined,
-  ORSS_LEAF_PACK: undefined,
+  ORSS_MATERIAL_PACK: '',
+  ORSS_OPENSPECLIB_DIR: '',
+  ORSS_LEAF_PACK: '',
 };
 
 async function served(env: Record<string, string | undefined>) {

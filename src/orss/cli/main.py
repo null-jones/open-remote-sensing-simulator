@@ -16,7 +16,8 @@ from rich.text import Text
 
 from orss import __version__
 from orss.cli.progress import ProgressLine
-from orss.services.environment import EnvironmentReport, collect_report
+from orss.services.environment import EnvironmentReport
+from orss.services.find_data import doctor_report, use_found_data
 
 if TYPE_CHECKING:
     from orss.services.run.estimate import RunEstimate
@@ -80,7 +81,7 @@ def _print_version(value: bool) -> None:
         raise typer.Exit
 
 
-def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
+def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
     """Build the ``orss`` Typer application.
 
     ``collect`` produces the environment report for ``orss doctor``; tests pass
@@ -390,6 +391,8 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             token=token,
         )
         register_run_operation()
+        # Only here: what a source checkout has beside it, unless the environment says.
+        use_found_data(lambda line: typer.echo(line, err=True))
         try:
             application = create_app(settings)
         except OrssError as exc:

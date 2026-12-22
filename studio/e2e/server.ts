@@ -13,12 +13,14 @@ const SHOTS =
   process.env['ORSS_SHOTS'] ?? path.resolve(import.meta.dirname, '../test-results/shots');
 const PYTHON = path.join(ROOT, '.venv/bin/python');
 
-/** A journey must not depend on the spectra set up in the developer's shell: a server has them
- * only when the test gives them to it. */
-const NO_SPECTRA = {
-  ORSS_MATERIAL_PACK: undefined,
-  ORSS_OPENSPECLIB_DIR: undefined,
-  ORSS_LEAF_PACK: undefined,
+/** A journey must not depend on the data set up in the developer's shell, nor on what `orss
+ * serve` finds beside a checkout (a variable set to nothing turns that off): a server has
+ * spectra and models only when the test gives them to it. */
+const NO_DATA = {
+  ORSS_MATERIAL_PACK: '',
+  ORSS_OPENSPECLIB_DIR: '',
+  ORSS_LEAF_PACK: '',
+  ORSS_ASSET_LIBRARY: '',
 };
 
 export const freePort = () =>
@@ -51,7 +53,7 @@ export class Server {
         ...['--workspace', this.workspace, '--port', String(this.port)],
         ...(this.testOperations ? ['--test-operations'] : []),
       ],
-      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_SPECTRA, ...this.env } },
+      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_DATA, ...this.env } },
     );
     for (let i = 0; i < 600; i += 1) {
       const up = await fetch(`${this.url}/api/v1/info`).then(

@@ -12,6 +12,23 @@ orss run examples/car_park_demo.run.yaml --pack starter.parquet
 orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
 
+## Data `orss serve` finds by itself
+
+In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line saying
+what it uses, and `orss doctor` lists the same. Nothing else looks: command-line runs, Python code
+and the tests read only what the environment names.
+
+| Kind | Looked for | Choose yourself |
+|---|---|---|
+| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
+| Models | `../open-remote-sensing-assets/assets` beside the checkout | `ORSS_ASSET_LIBRARY` |
+
+A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
+models are outside this repository, so they are used only if that folder's `pyproject.toml`
+names the `orss-assets` package, the library loads, and the folder, its `assets` and its
+`pyproject.toml` belong to you (or root) and nobody else can write to them. An installed ORSS,
+which is not a checkout, looks nowhere.
+
 ## Material packs
 
 Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin

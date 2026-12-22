@@ -30,13 +30,14 @@ Studio has not been built, run `mise run studio-build` and reload. Port 8000 tak
 2. **Simulate**, at the top of the run document: a preview of the saved run.
 3. **Open image** when it ends, then click a pixel for its spectrum.
 
-The car park takes spectra from a material pack: start the server with `ORSS_MATERIAL_PACK` (a
-saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
+The car park takes spectra from a material pack. A checkout's server
+[finds them by itself](running.md#data-orss-serve-finds-by-itself); otherwise set
+`ORSS_MATERIAL_PACK` (a saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
 
-The car park is written by the [car park recipe](recipes.md) as the example is made. With
-`ORSS_ASSET_LIBRARY` set where the server runs (the `assets` folder of the asset library) its
-cars and plants are real models; without it there are fewer, simple box cars and no trees, and
+The car park is written by the [car park recipe](recipes.md) as the example is made. With the
+asset library (found beside the checkout, or named by `ORSS_ASSET_LIBRARY`: its `assets`
+folder) its cars and plants are real models; without it there are fewer, simple box cars and no trees, and
 the run document says so.
 
 On **Runs**, choose the run and the quality, **Preview** or **Full**.

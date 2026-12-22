@@ -225,8 +225,11 @@ def test_default_app_doctor_uses_the_default_collector(monkeypatch: pytest.Monke
         "libRadtran (uvspec)",
         "CUDA device",
         "h5py (measured sun)",
+        # what `orss serve` would find; here the variables turn that off
+        "Material spectra",
+        "Asset library",
     ]
-    assert [c["available"] for c in data["components"]] == [True, False, False, False, False]
+    assert [c["available"] for c in data["components"]] == [True] + [False] * 6
 
 
 # --------------------------------------------------------------------------- entry points
