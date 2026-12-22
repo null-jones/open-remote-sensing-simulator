@@ -23,7 +23,8 @@
 
 * :class:`ViewNode`, a point of the fixed lattice of view directions, and the constant
   :data:`ALL_VIEW_NODES`; :meth:`DiscreteOrdinatesBackend.compute_views` returns the tables
-  of several nodes from one set of solves.
+  of several nodes from one set of solves, and :func:`~orss.atmosphere.views.interpolate_tables`
+  those of a view between them, from the nodes :func:`~orss.atmosphere.views.view_stencil` names.
 
 **Sun** (:mod:`orss.atmosphere.sun`, :mod:`orss.atmosphere.solar_irradiance`)
 
@@ -85,7 +86,12 @@ if TYPE_CHECKING:
         direction_vector,
         solar_position,
     )
-    from orss.atmosphere.views import ALL_VIEW_NODES, ViewNode
+    from orss.atmosphere.views import (
+        ALL_VIEW_NODES,
+        ViewNode,
+        interpolate_tables,
+        view_stencil,
+    )
 
 __all__ = [
     "ALL_VIEW_NODES",
@@ -111,18 +117,22 @@ __all__ = [
     "cache_key",
     "default_backend",
     "direction_vector",
+    "interpolate_tables",
     "load_solar_irradiance_text",
     "register_sky_basis",
     "sky_basis_from_spec",
     "solar_irradiance_from_arrays",
     "solar_position",
     "synthetic_solar_irradiance",
+    "view_stencil",
 ]
 
 # Where each exported name lives; resolved on first access (PEP 562).
 _EXPORTS: dict[str, str] = {
     "ALL_VIEW_NODES": "orss.atmosphere.views",
     "ViewNode": "orss.atmosphere.views",
+    "interpolate_tables": "orss.atmosphere.views",
+    "view_stencil": "orss.atmosphere.views",
     "AnalyticBackend": "orss.atmosphere.analytic",
     "DiscreteOrdinatesBackend": "orss.atmosphere.discrete_ordinates",
     "TabulatedSky": "orss.atmosphere.sky",

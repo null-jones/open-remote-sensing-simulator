@@ -947,7 +947,7 @@ tests.
 The solves at a wavelength (or gas point) do not depend on the direction of view: PythonicDISORT
 returns a function of `mu`, optical depth and `phi`. `compute_views` evaluates it at the lattice
 of `orss.atmosphere.views` (view zenith 0, 5, ..., 75 degrees; relative azimuth
-`view - sun` 0, 30, ..., 180 degrees, the rest following by symmetry about the principal plane)
+`view - sun` 0, 15, ..., 180 degrees, the rest following by symmetry about the principal plane)
 and returns ordinary tables for the nodes asked for. Irradiances, the sky and the spherical
 albedo are shared; path radiance, the upward transmittances and, with gases, the two-way,
 adjacency and coupling products differ from node to node.
@@ -957,3 +957,24 @@ evaluation differs from a single one only in rounding), so a node has its own ca
 stands in for a single view. The whole lattice is evaluated whichever nodes are asked for, so a
 node's bytes do not depend on the request. Nodes above 70 degrees lie outside the range of the
 plane-parallel solution and serve interpolation only. `compute` itself is unchanged.
+
+### Between the nodes
+
+`view_stencil` and `interpolate_tables` use cubic convolution (Catmull-Rom; Keys 1981, IEEE
+Trans. ASSP 29, 1153) in view zenith and relative azimuth, four nodes each way, so values pass
+through the nodes and the first derivative has no jump. Through nadir the stencil continues at
+the azimuth 180 degrees away, and at relative azimuth 0 and 180 it is mirrored. At zenith 0 one
+node is used, so nothing depends on the azimuth there. The blended variables are:
+
+* `T_up`: `-mu ln T_up`, the vertical depth, which does not change with view without gas lines;
+* path radiance, `t_d`, adjacency and diffuse coupling: the logarithm;
+* two-way products and direct coupling: the logarithm of their ratio to `T_up`.
+
+Where a stencil holds a zero the values are blended and kept at zero or more.
+`T_up` and `T_up + t_d` stay at most 1; two-way products stay at most their un-attenuated values.
+The weights include negative ones, so these bounds are imposed and not automatic.
+
+The atmosphere is plane-parallel and the aerosol phase function Henyey-Greenstein, so there is
+no sharp hot spot: the backscatter direction is smooth. With both zeniths at most 70 degrees the
+upwelling scattering angle is at least 40 degrees, so the forward peak of the aerosol itself
+never enters the path radiance. Surface glint is computed per pixel and is not interpolated.

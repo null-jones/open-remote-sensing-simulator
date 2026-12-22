@@ -70,15 +70,15 @@ def assert_same(one: AtmosphereTables, other: AtmosphereTables, rel: float) -> N
 
 
 def test_lattice_is_global_and_mirrors_the_principal_plane() -> None:
-    assert len(ALL_VIEW_NODES) == 16 * 7
+    assert len(ALL_VIEW_NODES) == 16 * 13
     assert {n.view_zenith_deg for n in ALL_VIEW_NODES} == {5.0 * i for i in range(16)}
-    assert {n.relative_azimuth_deg for n in ALL_VIEW_NODES} == {30.0 * i for i in range(7)}
-    seen = ViewNode(4, 6).geometry(geometry())
+    assert {n.relative_azimuth_deg for n in ALL_VIEW_NODES} == {15.0 * i for i in range(13)}
+    seen = ViewNode(4, 12).geometry(geometry())
     assert (seen.view_zenith_deg, seen.view_azimuth_deg) == (20.0, 310.0)
     assert (seen.solar_zenith_deg, seen.earth_sun_distance_au) == (30.0, 1.01)
 
 
-@pytest.mark.parametrize("bad", [(16, 0), (0, 7), (-1, 0), (1.0, 0)])
+@pytest.mark.parametrize("bad", [(16, 0), (0, 13), (-1, 0), (1.0, 0)])
 def test_a_node_outside_the_lattice_is_refused(bad: tuple[int, int]) -> None:
     with pytest.raises(InvalidGeometryError, match="index"):
         ViewNode(*bad)
@@ -132,7 +132,7 @@ def replace_state(**changes: float) -> AtmosphereState:
 
 #: Nodes within the single view's limit of 70 degrees: nadir, the sun's own zenith on both
 #: sides (the solver's awkward case), a mid angle and the limit.
-CHECKED = tuple(ViewNode(*n) for n in [(0, 0), (6, 0), (6, 6), (9, 2), (14, 5)])
+CHECKED = tuple(ViewNode(*n) for n in [(0, 0), (6, 0), (6, 12), (9, 4), (14, 10)])
 
 
 @pytest.mark.parametrize("altitude", [None, 3000.0, 0.0])
@@ -149,16 +149,16 @@ def test_a_node_is_what_compute_gives_for_its_view(altitude: float | None) -> No
 
 def test_the_other_side_of_the_principal_plane_is_the_same() -> None:
     base = geometry(3000.0)
-    node = ViewNode(8, 2)  # 40 degrees, 60 from the sun's azimuth
+    node = ViewNode(8, 4)  # 40 degrees, 60 from the sun's azimuth
     tables = BACKEND.compute_views(STATE, base, GRID, [node])[node]
     mirrored = replace(node.geometry(base), view_azimuth_deg=(130.0 - 60.0) % 360.0)
     assert_same(BACKEND.compute(STATE, mirrored, GRID), tables, 1e-12)
 
 
 def test_a_node_does_not_depend_on_the_others_asked_for() -> None:
-    alone = BACKEND.compute_views(STATE, geometry(3000.0), GRID, [ViewNode(9, 2)])
+    alone = BACKEND.compute_views(STATE, geometry(3000.0), GRID, [ViewNode(9, 4)])
     together = BACKEND.compute_views(STATE, geometry(3000.0), GRID, ALL_VIEW_NODES)
-    assert alone[ViewNode(9, 2)].content_hash() == together[ViewNode(9, 2)].content_hash()
+    assert alone[ViewNode(9, 4)].content_hash() == together[ViewNode(9, 4)].content_hash()
 
 
 def synthetic_lines() -> ModuleType:
@@ -212,7 +212,7 @@ def test_with_gases_a_node_is_what_compute_gives_below_the_table_near_400_nm() -
     backend = gas_backend(first_nm=399.5)
     grid = SpectralGrid([390.0, 395.0, 400.0, 403.0])
     base = geometry(3000.0)
-    node = ViewNode(9, 2)
+    node = ViewNode(9, 4)
     tables = backend.compute_views(STATE, base, grid, [node])[node]
     direct = backend.compute(STATE, node.geometry(base), grid)
     assert direct.line_products is not None
@@ -243,7 +243,7 @@ def test_worker_processes_give_the_same_node_tables() -> None:
 
 
 def test_a_node_has_its_own_cache_key() -> None:
-    node = ViewNode(2, 3)
+    node = ViewNode(2, 6)  # 10 degrees, 90 from the sun
     seen = node.geometry(geometry())
     args = ("name", "1", "module.Class", STATE, seen, GRID)
     one_view = cache_key(*args)
@@ -260,8 +260,8 @@ def test_a_node_has_its_own_cache_key() -> None:
 
 def test_table_cache_stores_a_node_apart_from_the_single_view(tmp_path: Path) -> None:
     cache = TableCache(tmp_path)
-    node = ViewNode(9, 2)
-    entry = (VIEW_LATTICE_VERSION, 9, 2)
+    node = ViewNode(9, 4)
+    entry = (VIEW_LATTICE_VERSION, 9, 4)
     base = geometry(3000.0)
     tables = BACKEND.compute_views(STATE, base, GRID, [node])[node]
     cache.put(tables, BACKEND, entry)

@@ -137,7 +137,7 @@ def test_a_cache_folder_that_cannot_be_made_is_reported(
 
 
 VIEWS = DiscreteOrdinatesBackend(synthetic_solar_irradiance())
-NODES = (ViewNode(0, 0), ViewNode(4, 3), ViewNode(9, 6))
+NODES = (ViewNode(0, 0), ViewNode(4, 6), ViewNode(9, 12))
 
 
 def test_view_nodes_are_stored_singly_and_only_missing_ones_computed(
