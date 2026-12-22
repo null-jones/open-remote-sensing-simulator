@@ -53,6 +53,7 @@ describe('the state of the work', () => {
     expect(stateOfWork([running, job('1', 'failed')], [], []).running).toBe(running);
     expect(stateOfWork([running, job('1', 'failed')], [], []).failed).toBe(false);
     expect(stateOfWork([job('2', 'failed'), job('1', 'succeeded')], [], []).failed).toBe(true);
+    expect(stateOfWork([job('2', 'succeeded'), job('1', 'failed')], [], []).failed).toBe(false);
     expect(stateOfWork([job('2', 'queued')], [], []).running?.job_id).toBe('2');
   });
 
