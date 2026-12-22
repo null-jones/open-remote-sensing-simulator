@@ -19,6 +19,8 @@ const air = (page: Page, name: string) => page.getByRole('radio', { name });
 const choose = (page: Page, name: string) =>
   page.locator('.ui-segmented label', { hasText: name }).click();
 const toast = (page: Page) => page.locator('.ui-toast');
+/** A scene's or a sensor's card, by the name of its file or preset. */
+const card = (page: Page, file: string) => page.locator(`.setup-card[title="${file}"]`);
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate', exact: true });
 
 /** The page at rest: the picture drawn, nothing loading or moving. */
@@ -204,9 +206,9 @@ test('every band of the sensor stands on the strip', async ({ page, request }) =
   await expect(page.getByRole('img', { name: '13 bands from 442.7 to 2202.4 nm' })).toBeVisible();
   await expect(page.locator('.setup-bands rect')).toHaveCount(13);
   const strip = page.locator('.setup-strip');
-  await expect(strip).toContainText('Flat calibration site');
-  await expect(strip).toContainText('Sentinel-2A MSI10 m');
-  await expect(strip.getByTitle('sentinel2a_msi')).toBeVisible();
+  await expect(card(page, 'flat_site')).toHaveAttribute('aria-pressed', 'true');
+  await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
+  await expect(strip).toContainText('1 px = 10 m');
 });
 
 test('the air, the sun and Simulate by keyboard alone', async ({ page, request }) => {
@@ -260,7 +262,7 @@ for (const [width, height] of [
     expect(await overflow()).toEqual([0, 0]);
     if (width < 800) {
       // One row each, opening in place.
-      for (const name of ['Light', 'Air']) {
+      for (const name of ['Scene', 'Sensor', 'Light', 'Air']) {
         const row = page.locator('.setup-fold > button', { hasText: name });
         await expect(row).toBeInViewport({ ratio: 1 });
         await expect(row).toHaveAttribute('aria-expanded', 'false');
@@ -275,6 +277,64 @@ for (const [width, height] of [
     expect((await overflow())[0]).toBe(0);
   });
 }
+
+test('each sensor card shows the ground at its own pixel size', async ({ page, request }) => {
+  await flat(request, 'cards');
+  await page.goto('/p/cards');
+  // 48 m of ground: 5 pixels of 10 m, 2 of 30 m, 48 of 1 m and all 420 the picture has at 8 cm.
+  for (const [file, columns] of [
+    ['uav_multispectral', 420],
+    ['airborne_spectrometer', 48],
+    ['sentinel2a_msi', 5],
+    ['landsat8_oli', 2],
+  ] as const)
+    await expect(card(page, file).locator('canvas')).toHaveAttribute('width', `${columns}`);
+  await expect(page.locator('.setup-strip')).toContainText('Preview');
+  await still(page, '73-cards');
+});
+
+test('choosing a sensor copies it in, writes the run, and Undo takes it back', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'sensor');
+  await page.goto('/p/sensor');
+  const drone = card(page, 'uav_multispectral');
+  await expect(drone).toBeEnabled();
+  await drone.click();
+  await expect(drone).toHaveAttribute('aria-pressed', 'true');
+  await expect(toast(page)).toContainText('Saved');
+  const run = async () => (await document(request, 'sensor', 'run', RUN)).data;
+  expect((await run()).sensor).toMatchObject({ path: 'sensors/uav_multispectral.yaml' });
+  expect((await document(request, 'sensor', 'sensor', 'uav_multispectral')).data.kind).toBe(
+    'sensor',
+  );
+  await expect(page.locator('.setup-strip')).toContainText('1 px = 8 cm');
+  await toast(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
+  expect((await run()).sensor).toMatchObject({ preset: 'sentinel2a_msi' });
+});
+
+test('choosing a scene by keyboard copies it in and shows it', async ({ page, request }) => {
+  await flat(request, 'scenes');
+  await page.goto('/p/scenes');
+  const more = page.getByRole('button', { name: 'Other scenes' });
+  await more.focus();
+  await page.keyboard.press('Enter');
+  const orchard = card(page, 'orchard');
+  await expect(orchard).toBeEnabled();
+  await expect(orchard.locator('img')).toHaveJSProperty('complete', true);
+  await still(page, '74-scenes-open');
+  await orchard.focus();
+  await page.keyboard.press('Enter');
+  await expect(orchard).toHaveAttribute('aria-pressed', 'true');
+  await expect(toast(page)).toContainText('Saved');
+  const run = await document(request, 'scenes', 'run', RUN);
+  expect(run.data.scene).toMatchObject({ path: 'scenes/orchard.yaml' });
+  // The picture and the check follow.
+  await expect(page.locator('canvas[data-detail="full"]')).toBeAttached();
+  await expect(page.locator('.setup-why')).toHaveCount(0);
+});
 
 test('Set up shows at most 45 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

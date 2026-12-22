@@ -27,7 +27,7 @@ Studio has not been built, run `mise run studio-build` and reload. Port 8000 tak
 ## The stages
 
 The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
-at its foot, **Documents**. Set up shows the 3D view, Simulate the runs, Look the images and
+at its foot, **Documents**. Set up shows the scene and its controls ([below](#set-up)), Simulate the runs, Look the images and
 Documents the editor. The rail shows what the server says about the work: the line between two
 stages fills when the earlier one is done, a running simulation shows its percentage, **failed**
 says the last run failed, and **changed** under Set up says the documents say something else
@@ -38,11 +38,29 @@ The project's name, top left, opens its menu: earlier runs, other projects, a ne
 the examples. Without a project the Studio shows the list of projects. The half-filled circle,
 top right, changes between the dark and light theme; until you press it, the system's is used.
 
+## Set up
+
+The picture is the 3D view of the run shown. Beside it: **Light** (time, date and place, or the
+sun's two angles, whichever the documents use), **Air** and the sensor's **Bands**. Below it:
+**Scene** and **Sensor** cards. On a phone each is one row that opens in place.
+
+Choosing a card or a value saves it in the documents at once; **Undo** takes it back, and a
+change made elsewhere meanwhile is never written over. A shipped scene or sensor is copied into
+the project when first chosen. Another sensor flies at its own altitude; the run's spectral grid,
+and raw numbers if the sensor cannot give them, go with the old one.
+
+A scene card shows a simulated picture (your own scenes: the last one made). A sensor card,
+marked *Preview*, is 48 m of ground seen from above and averaged to that sensor's pixel: no air,
+blur or noise. Beside them, how many pixels a 4.5 m car takes.
+
+**Quick** or **Full**, with the time expected, then **Simulate**. Quick is chosen until the
+project has its first picture; after that the last choice stays.
+
 ## First run
 
 1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It
    opens in Set up.
-2. **Simulate**, top right: a preview of the saved run.
+2. **Simulate**: a quick picture.
 3. **Open image** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack: start the server with `ORSS_MATERIAL_PACK` (a

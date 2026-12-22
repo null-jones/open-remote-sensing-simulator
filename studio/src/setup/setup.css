@@ -90,44 +90,6 @@
       flex: 1;
     }
   }
-  & .setup-fold {
-    border-bottom: 1px solid var(--ui-line);
-    & > button {
-      display: flex;
-      align-items: center;
-      gap: var(--ui-3);
-      width: 100%;
-      min-height: 44px;
-      padding: 0 var(--ui-4);
-      border: 0;
-      background: none;
-      color: inherit;
-      font: inherit;
-      cursor: pointer;
-      & > span {
-        display: inline-flex;
-        flex: 1;
-        justify-content: flex-end;
-        gap: var(--ui-3);
-        color: var(--ui-muted);
-        white-space: nowrap;
-      }
-    }
-    & > button[aria-expanded='true'] > svg {
-      transform: rotate(180deg);
-    }
-    /* The row above says the name. */
-    & .ui-panel {
-      border: 0;
-      & h2 {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-      }
-    }
-  }
 }
 .setup-strip:is(.ui, #ui) {
   grid-column: 1;
@@ -153,7 +115,6 @@
       white-space: nowrap;
     }
     & .setup-preview {
-      margin-left: auto;
       font-size: var(--ui-small);
     }
   }
@@ -241,6 +202,66 @@
     }
   }
 }
+/* One row of a narrow window, wherever it stands. */
+.ui .setup-fold {
+  border-bottom: 1px solid var(--ui-line);
+  & > button {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-3);
+    width: 100%;
+    min-height: 44px;
+    padding: 0 var(--ui-4);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    & > span {
+      display: inline-flex;
+      flex: 1;
+      justify-content: flex-end;
+      gap: var(--ui-3);
+      color: var(--ui-muted);
+      white-space: nowrap;
+    }
+  }
+  & > button[aria-expanded='true'] > svg {
+    transform: rotate(180deg);
+  }
+  /* The row above says the name. */
+  & .ui-panel {
+    border: 0;
+    & h2 {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+}
+
+@media (max-width: 1180px) {
+  .setup-strip:is(.ui, #ui) {
+    gap: var(--ui-4);
+    & .setup-card {
+      width: 102px;
+      & > span {
+        padding-inline: var(--ui-2);
+        white-space: normal;
+      }
+      & > img,
+      & > canvas {
+        height: 62px;
+      }
+    }
+    & .setup-cards {
+      gap: var(--ui-2);
+    }
+  }
+}
+
 /* A narrow window: one column, the picture taking what the rows and the button leave. */
 @media (max-width: 800px) {
   .setup {
