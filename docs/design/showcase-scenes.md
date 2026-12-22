@@ -20,8 +20,8 @@ per copy; limit 20 million). Object limit on main: 5,000 (large-scenes work rais
 
 | # | Scene | Ground size | Objects | Triangles placed / stored | On main today |
 |---|---|---|---|---|---|
-| 1 | Container terminal with quay | 360 x 240 m | about 2,800 | 100 M / under 1 M | **yes**, ship missing |
-| 2 | Airfield apron and hangars | 420 x 300 m | about 250 | 5 M / 1 M | no: no aircraft |
+| 1 | Container terminal with quay | 424 x 262 m | about 2,600 | 100 M / under 1 M | **yes**, ship to come |
+| 2 | Airfield apron and hangars | 420 x 300 m | about 250 | 5 M / 1 M | no: aircraft not imported |
 | 3 | Town quarter from map-like streets on hills | 500 x 500 m | about 3,000 | 300 M / 5 M | no |
 | 4 | Industrial site | 320 x 240 m | about 900 | 20 M / 2 M | partly |
 | 5 | Farmland, village, forest edge | 800 x 600 m | about 5,000 (more with 1.17) | 1,000 M / 3 M | no |
@@ -39,8 +39,9 @@ a warehouse, a staff car park.
 - Have: `iso_container_20ft`, `iso_container_40ft`, `harbour_crane_mobile`,
   `portal_crane_yard`, `forklift_counterbalance`, trucks, vans, cars, `street_lamp_two_arm`,
   `fence_chainlink_*`, `road_barrier_concrete`, `office_cabin_portable`, warehouses, boats.
-- Missing: a container ship, terminal tractors with chassis, a reach stacker, quay gantry
-  cranes. Without a ship the quay holds only small craft.
+- To come: a feeder container ship (being imported, WP-A8d). A 180 x 30 m berth in front of
+  the cranes is left empty for it, so it is added without moving anything else.
+- Missing: terminal tractors with trailers, a reach stacker, quay gantry cranes.
 - Needs: nothing for the first version; 1.13h (warehouse doors and windows), 1.15d (gloss).
 
 ### 2. Airfield apron
@@ -49,8 +50,10 @@ Concrete apron with joints, stains and taxi lines; hangars; parked light aircraf
 airliners at stands; catering trucks, service vehicles, ground equipment; fence and lamps.
 
 - Have: `hangar_open_industrial`, `truck_airport_catering`, service trucks, vans, fences.
-- Missing: every aircraft, tugs, stairs, fuel bowsers, ground power units.
-- Needs: aircraft models (owner's approval), 1.13h, 1.15d.
+- To come: a light aircraft and an A320-class airliner (being imported, WP-A8d). A wide-body
+  is downloaded but on hold until its authorship is cleared.
+- Missing: tugs, stairs, fuel bowsers, ground power units.
+- Needs: WP-A8d, 1.13h, 1.15d.
 
 ### 3. Town quarter
 
@@ -117,25 +120,14 @@ So hero pictures are drone frames up to about 1280 x 960, or a grid of them; a w
 8 cm in one frame is not practical. Each scene's figures are replaced by measured ones when it
 is run.
 
-## Models that would help (none downloaded; the owner approves)
+## Models
 
-Sizes are the GLB archive Sketchfab lists. All are offered as CC BY 4.0. Listing is not
-clearance: origin and textures must be checked before approval.
-
-| For | Model | Size | Check first |
-|---|---|---|---|
-| 1 | [Container Ship](https://sketchfab.com/3d-models/none-aaa41cca946b4a08bc08cf692b7757be), RM02, 189 k faces | 36 MB | no length stated; lettering on hull and boxes |
-| 2 | [Cessna 172SP](https://sketchfab.com/3d-models/none-c9cadc2f026946da8cf9715a683739e9), NLM, 187 k | 29 MB | registration lettering; promotional uploader |
-| 2 | [Boeing 777-300ER](https://sketchfab.com/3d-models/none-322e7961d2024bba834887878d2d49a2), hakai315, 2.2 M | 68 MB | page credits another person as the modeller: likely a re-upload, do not use until cleared |
-| 2 | [Cessna 421](https://sketchfab.com/3d-models/none-3d933b6fd5b447dfbc65d05228bbe902), helijah, 35 k | 4 MB | this author also models for a GPL flight simulator: origin must be cleared |
-| 5 | [MTZ-80 tractor](https://sketchfab.com/3d-models/none-6c1da5c5d3aa424cb5ac35d4833af047), Vebis_V_stolb_GT, 11 k | 2 MB | low detail for drone pixels; brand marks |
-
-No usable reach stacker, terminal tractor or quay gantry crane turned up in a short search.
-Aircraft are the largest gap: without a cleared source, scene 2 waits, or gets generic
-airliners built from published dimensions in the asset repository.
+Ships and aircraft were already approved and downloaded in the asset repository (its second
+shortlist) and are being imported (WP-A8d). Still wanted, and put to the owner separately: a
+terminal tractor or trailer, a reach stacker and a farm tractor.
 
 ## Order
 
-1. Scene 1 now (`container_terminal` recipe).
+1. Scene 1 now (`container_terminal` recipe), the ship after WP-A8d.
 2. Scene 6 when 1.13h and 1.13j are on main, then 4.
-3. Scenes 3 and 5 after 2.10b and 1.13m; scene 2 when aircraft exist.
+3. Scenes 3 and 5 after 2.10b and 1.13m; scene 2 after WP-A8d.
