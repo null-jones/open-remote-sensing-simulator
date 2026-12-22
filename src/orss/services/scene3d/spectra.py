@@ -65,15 +65,16 @@ def configured_pack() -> tuple[object | None, str | None]:
 
 def run_draws(
     bundle: RunBundle,
-) -> tuple[int, np.ndarray, list[tuple[float, float]]]:
-    """The seed, transfer grid (nm) and needed ranges (nm) a run draws its spectra with, as
+) -> tuple[int, np.ndarray, list[tuple[float, float]], bool]:
+    """The seed, transfer grid (nm), needed ranges (nm) and ``strict_spectra`` a run draws its
+    spectra with, as
     :func:`orss.services.run.plan.plan_run` sets them."""
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     step = bundle.run.transfer_step_nm
     steps = math.ceil((grid.stop_nm - grid.start_nm) / step - 1e-9)
     transfer = np.round(grid.start_nm + step * np.arange(max(steps, 1) + 1), 9)
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in bundle.sensor.band_table()]
-    return bundle.run.seed, transfer, needed
+    return bundle.run.seed, transfer, needed, bundle.run.strict_spectra
 
 
 class PackSpectra:
@@ -84,6 +85,7 @@ class PackSpectra:
         seed: the run's seed (0 for a scene without a run).
         transfer_nm: the run's transfer grid, nm; decides which spectra cover the run.
         needed_nm: the run's ranges a spectrum must be measured over, nm.
+        strict: the run's ``strict_spectra``.
     """
 
     def __init__(
@@ -92,6 +94,7 @@ class PackSpectra:
         seed: int = 0,
         transfer_nm: np.ndarray | None = None,
         needed_nm: Sequence[tuple[float, float]] | None = None,
+        strict: bool = False,
     ) -> None:
         from orss.materials import OPAQUE_WATER_VAPOUR_NM
         from orss.materials.pack import MaterialPack
@@ -103,10 +106,14 @@ class PackSpectra:
             pack,
             [(400.0, 700.0)] if needed_nm is None else needed_nm,
             lambda: None,
+            strict=strict,
         )
         self._leave_out = OPAQUE_WATER_VAPOUR_NM
         self._seed = seed
         self._visible: dict[str, np.ndarray] | None = None
+        self._estimated: set[str] = set()
+        #: ids of the materials whose colour uses a visible value that was estimated
+        self.estimated_materials: set[str] = set()
 
     def __call__(
         self, material: CompiledMaterial, instance_id: int
@@ -127,20 +134,30 @@ class PackSpectra:
             return str(exc)
         if values is None:
             return f"spectrum {spectrum_id!r} is not measured over the visible (400 to 700 nm)"
+        if spectrum_id in self._estimated:
+            self.estimated_materials.add(material.material_id)
         return VISIBLE_NM, values
 
     def _values(self) -> dict[str, np.ndarray]:
         """Every spectrum of the pack that covers the visible, on :data:`VISIBLE_NM`."""
         if self._visible is None:
+            from orss.materials import GapBridge
+
             low, high = self._pack.grid.start_nm, self._pack.grid.stop_nm
             view = self._pack.for_run(
                 SpectralGrid(VISIBLE_NM),
                 [(max(400.0, low), min(700.0, high))],
                 leave_out_nm=self._leave_out,
                 fill="linear",
+                bridge=None if self._resolver.strict else GapBridge(),
             )
             self._visible = {
                 record.spectrum_id: np.clip(np.asarray(view.values[row], float), 0.0, 1.0)
                 for row, record in enumerate(view.records)
+            }
+            self._estimated = {
+                record.spectrum_id
+                for record, parts in zip(view.records, view.bridged, strict=True)
+                if parts
             }
         return self._visible
