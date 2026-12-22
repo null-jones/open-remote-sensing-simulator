@@ -23,6 +23,7 @@ _NOT_FOUND = (
     "document_not_found",
     "revision_not_found",
     "unknown_job",
+    "preview_not_available",
     "product_not_found",
     "unknown_schema",
     "unknown_preset",

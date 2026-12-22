@@ -203,6 +203,7 @@ def brief_notes(
     image_surroundings: bool,
     view_angle: str | None,
     surface_reflectance: bool,
+    filled: str | None = None,
 ) -> tuple[str, ...]:
     """The notes a terminal shows: one short sentence or two each, the most important first.
 
@@ -230,6 +231,8 @@ def brief_notes(
     illustrative = sorted(n for n, t in materials.items() if t.startswith(ILLUSTRATIVE))
     if illustrative:
         notes.append(f"Typed-in spectra, not measurements: {_some(illustrative)}.")
+    if filled:
+        notes.append(filled)
     if no_gas_absorption:
         notes.append("No gas absorption: no water vapour, oxygen or ozone features.")
     if synthetic_sun:

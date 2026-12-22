@@ -13,12 +13,15 @@ import numpy as np
 import pytest
 
 from orss.io import read_zarr
+from orss.render.assembly import EnvironmentAccumulator
 from orss.render.materials import MaterialTable, Specular, constant_curve
 from orss.render.optical_constants import SODA_LIME_GLASS
 from orss.render.scene import compile_scene
+from orss.services.run import live, run_file
 from orss.services.run import renderer as run_renderer
-from orss.services.run import run_file
 from orss.services.run.notes import glint_notes
+from orss.services.run.pipeline import execute_run
+from orss.services.run.plan import load_run, plan_run
 
 from .conftest import RunWriter, plate_scene, sensor_document
 
@@ -78,6 +81,40 @@ def test_a_run_without_glass_says_nothing_about_glint(write_run: RunWriter, tmp_
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert "glint" not in summary
     assert not any("glint" in note for note in summary["key_warnings"])
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.pictures = 0
+        self.lines: list[str] = []
+
+    def publish_preview(self, image: bytes, state: str) -> None:
+        self.pictures += 1
+
+    def log(self, message: str) -> None:
+        self.lines.append(message)
+
+
+def test_the_live_picture_keeps_glints_out_of_the_surroundings_too(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    limits: list[float | None] = []
+
+    class Spy(EnvironmentAccumulator):
+        def __init__(self, shape: tuple[int, int], *, diffuse_limit: float | None = None) -> None:
+            limits.append(diffuse_limit)
+            super().__init__(shape, diffuse_limit=diffuse_limit)
+
+    monkeypatch.setattr(live, "EnvironmentAccumulator", Spy)
+    path = write_run(
+        _mirrored_scene(), sensor_document(pixels=140), samples_per_pixel=64, name="live"
+    )
+    bundle, pack = load_run(path, None)
+    sink = _Sink()
+    execute_run(plan_run(bundle, path.parent, pack=pack), tmp_path / "out", live=sink)
+    assert sink.pictures, sink.lines
+    assert limits == [pytest.approx(1 / math.pi, rel=1e-5)]
 
 
 def test_the_note_counts_saturated_pixels() -> None:

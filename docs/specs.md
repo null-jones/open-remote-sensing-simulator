@@ -270,6 +270,15 @@ Strokes are `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing` and `
 hold; `invert` flips one): `inside_polygon`, `near_edge`, `near_polyline`, `near_footprints`,
 and `near_objects` (`semantic_classes`, for stains under parked vehicles; not meshes).
 
+`inside_areas` covers many outlines and lines at once, for mapped places: `areas`, each with
+`outer_m` and optional `holes_m`, and `lines`, each with `points_m` and `width_m`; it is 1 inside
+any area or within half a width of any line, with hard edges and round line ends. A point is in
+an area when it is inside the outline and inside no hole. Where two areas of an `inside_areas`
+mask share a side (the same two corners, to the last digit), each point of it is in exactly one.
+One mask holds at most 20 000 corners and line points.
+Give a layer `coverage: 1` and a `semantic_class` to label what it covers; `orss check --plan`
+draws the ground's labelled layers in class colours. A surface has at most 64 layers.
+
 **Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
 `name` (or, unnamed, its content other than brightness), never its position, so inserting a
 layer changes no other. Naming a layer (or setting `seed`) keeps its seed while you tune it:
@@ -592,6 +601,7 @@ atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and pr
 spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
 transfer_step_nm: 5           # default 5; at least the grid step
 samples_per_pixel: 128        # 1 to 65 536; default 64
+strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
 seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
 ```

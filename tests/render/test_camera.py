@@ -55,3 +55,20 @@ def test_top_is_north_and_right_is_east_at_nadir():
 def test_refusals(bad: dict):
     with pytest.raises(RenderError):
         Camera(**{"rows": 2, "cols": 2, "gsd_m": 1.0, **bad})
+
+
+def test_projection_inverts_the_rays() -> None:
+    camera = Camera(64, 80, 0.2, 120.0, 17.0, 231.0, heading_deg=75.0, target_m=(3.0, -2.0, 1.0))
+    u, v = np.array([1.5, 40.0, 79.0]), np.array([0.5, 33.0, 63.0])
+    origins, directions = camera.rays(u, v)
+    points = origins + directions * ((2.0 - origins[:, 2]) / directions[:, 2])[:, None]
+    found, depth = camera.project(points)
+    assert found == pytest.approx(np.stack([u, v], axis=1), abs=1e-6)
+    assert np.all(depth > 0)
+    behind, _ = camera.project(camera.position_m - camera.axes[2])
+    assert np.isnan(behind).all()
+
+
+def test_an_orthographic_camera_does_not_project() -> None:
+    with pytest.raises(RenderError, match="perspective"):
+        Camera(4, 4, 1.0, projection="orthographic").project([0.0, 0.0, 0.0])
