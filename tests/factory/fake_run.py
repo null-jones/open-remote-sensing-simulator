@@ -12,7 +12,7 @@ from orss.core import SpectralGrid
 from orss.factory.documents import SceneDocuments
 from orss.instrument import band_set_from_spec, detector_parameters_from_spec, signal_electrons
 from orss.instrument.spec.models import SensorSpec
-from orss.io import BandTable, Layer, Product, Provenance, write_zarr
+from orss.io import BandTable, Layer, Product, Provenance, SpectrumSource, write_zarr
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.scene.spec.models import SceneSpec
 from orss.services.datasets import Rendered
@@ -155,7 +155,10 @@ def fake_render(
                 "source_url": "https://example.org/car",
             }
         ],
-        "attributions": [{"notice": "A fake collection's notice."}],
+        "attributions": [
+            {"collections": ["used"], "notice": "A fake collection's notice."},
+            {"collections": ["unused"], "notice": "A notice nobody owes."},
+        ],
     }
     product = Product(
         tuple(Layer(n, d, k, u, t) for n, d, k, u, t in layers),
@@ -163,6 +166,7 @@ def fake_render(
             renderer_name="fake",
             renderer_version="1",
             input_documents_hash=input_hash,
+            spectra=(SpectrumSource("used:1", "CC0-1.0", "A made-up spectrum."),),
             seed=documents.run["seed"],
             extra=extra,
         ),

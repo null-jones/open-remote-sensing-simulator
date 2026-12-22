@@ -22,7 +22,7 @@ from orss.cli import main as cli_main
 from orss.cli.main import build_app
 from orss.errors import OrssError
 from orss.factory.assemble import CARD_NAME
-from orss.factory.checks import read_png, set_report
+from orss.factory.checks import noise_problems, read_png, set_report
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services import datasets
@@ -139,9 +139,15 @@ def test_wp27_p4_the_card_credits_and_states_limits(
     ):
         assert words in text
     assert "Not for release" not in text
+    assert "A notice nobody owes." not in text
+    assert "used:1, CC0-1.0: A made-up spectrum." in text
+    assert "Sun spectrum: " in text
+    assert "Renderer: " in text
+    assert "Material pack: none." in text
+    assert "1 chips" not in text
     assert (out / "chips" / "00000" / "ATTRIBUTION.md").is_file()
     with Image.open(out / "contact_sheet.png") as sheet:
-        assert sheet.size == (5 * 32, 4 * 32)
+        assert sheet.size == (5 * 256, 4 * 256)  # 32 px chips, enlarged
     numbers = json.loads((out / "check.json").read_text())
     train = numbers["splits"]["train"]
     assert train["chips"] == 14
@@ -309,7 +315,10 @@ def test_wp27_p4_noise_above_half_the_sensor_s_keeps_a_set_from_release(tmp_path
     )
     assert report.ok  # the set is made; only its release is held back
     assert len(report.release) == 2 * 5
-    assert "Not for release" in (tmp_path / "out" / CARD_NAME).read_text()
+    text = (tmp_path / "out" / CARD_NAME).read_text()
+    assert "Not for release:** the renderer's noise is above half the sensor's in 2 of 2" in text
+    checked = cli("check", str(tmp_path / "out"))
+    assert "2 chips over the noise rule" in checked.output
 
 
 def _copy(out: Path, tmp_path: Path) -> dict[str, Path]:
@@ -601,3 +610,22 @@ def test_wp27_p4_two_real_chips_are_built_and_pass(
     assert report.fails == ()
     facts = json.loads((tmp_path / "out" / "chips" / "00000" / "chip.json").read_text())
     assert facts["view_and_sun_verified"]
+
+
+@pytest.mark.parametrize(
+    ("render", "says"),
+    [
+        ([0.001, None], []),  # a band without an estimate is not judged
+        ([0.02, None], ["475 nm: render 0.0200, sensor 0.0100"]),
+        ([None, None], ["the noise is not known in any band"]),
+    ],
+)
+def test_wp27_p4_only_bands_with_an_estimate_are_judged(
+    render: list[float | None], says: list[str]
+) -> None:
+    bands = {
+        name: {"render": value, "sensor": 0.01}
+        for name, value in zip(("475", "560"), render, strict=True)
+    }
+    assert noise_problems({"noise": {"sunlit": {"pixels": 5, "bands": bands}}}) == says
+    assert noise_problems({"noise": {"sunlit": {"pixels": 0, "bands": bands}}}) == []

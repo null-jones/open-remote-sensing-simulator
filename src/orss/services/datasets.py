@@ -179,6 +179,21 @@ def _code_fingerprint() -> str:
     return digest.hexdigest()
 
 
+def _sources(pack: MaterialPack | None) -> dict[str, str]:
+    """The inputs of every chip that are not in the chips, for the dataset card."""
+    from orss.services.solar import open_solar
+
+    gas = os.environ.get("ORSS_GAS_TABLE")
+    if gas:
+        with Path(gas).open("rb") as table:
+            gas = f"{Path(gas).name}, SHA-256 {hashlib.file_digest(table, 'sha256').hexdigest()}"
+    return {
+        "Sun spectrum": open_solar().spectrum.label,
+        "Gas absorption table": gas or "none (no gas absorption beyond the atmosphere model's)",
+        "Material pack": f"SHA-256 {pack.content_sha256}" if pack is not None else "none",
+    }
+
+
 def _build_key(spec: DatasetSpec, library: AssetLibrary | None, pack: MaterialPack | None) -> str:
     """Of everything a chip depends on besides its number. Not of ``count`` or ``metadata``:
     adding scenes keeps the chips already made."""
@@ -401,8 +416,8 @@ def build_dataset(
             continue
         chips[chip.name] = chip
         seconds.append(clock() - began)
-        if len(seconds) == 2:
-            left = spec.count - index - 1
+        left = spec.count - index - 1
+        if len(seconds) == 2 and left:
             total = math.fsum(seconds) / 2 * left
             tell(
                 index + 1,
@@ -412,7 +427,15 @@ def build_dataset(
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
     try:
-        report = assemble(spec, chips, staging, failures=failures, wanted=spec.count, link=link)
+        report = assemble(
+            spec,
+            chips,
+            staging,
+            failures=failures,
+            wanted=spec.count,
+            link=link,
+            sources=_sources(pack),
+        )
         (staging / "dataset.yaml").write_text(
             dump_yaml(spec.model_dump(mode="json", exclude_defaults=False)), encoding="utf-8"
         )

@@ -639,6 +639,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             raise typer.Exit(code=_supervise([sys.executable, "-c", _CHILD, *again], again))
 
         def work() -> bool:
+            from orss.factory.checks import chips_of
             from orss.services.datasets import build_dataset, load_dataset
             from orss.services.recipes import asset_library
             from orss.services.run import open_materials
@@ -666,7 +667,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             if report.release:
                 typer.echo(
                     f"not for release: the renderer's noise is above half the sensor's in "
-                    f"{len(report.release)} chip bands (check.json)",
+                    f"{chips_of(report.release)} of {report.chips} chips (check.json)",
                     err=True,
                 )
             if not report.complete:
@@ -685,6 +686,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         """Check a built dataset again. Exits 1 if it is incomplete or fails a check."""
 
         def work() -> bool:
+            from orss.factory.checks import chips_of
             from orss.services.datasets import check_dataset
 
             report = check_dataset(folder)
@@ -693,7 +695,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             else:
                 typer.echo(
                     f"{report['chips']} chips, {len(report['fails'])} failed checks, "
-                    f"{len(report['release'])} chip bands over the noise rule, "
+                    f"{chips_of(report['release'])} chips over the noise rule, "
                     f"{'complete' if report['complete'] else 'not complete'}"
                 )
                 for text in report["fails"][:20]:

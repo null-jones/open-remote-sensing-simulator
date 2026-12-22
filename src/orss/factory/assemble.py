@@ -12,7 +12,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from orss.factory.checks import read_json, read_png, set_report
+from orss.factory.checks import chips_of, read_json, read_png, set_report
 from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
 from orss.factory.spec import SPLITS, DatasetSpec
@@ -22,6 +22,7 @@ __all__ = ["CARD_NAME", "LIMITS", "assemble", "card", "contact_sheet"]
 CARD_NAME = "README.md"
 _SHEET_COLUMNS = 5
 _SHEET_MOST = 40
+_SHEET_PX = 256
 
 LIMITS = (
     "No optical blur or motion blur: images are sharper than a real camera's.",
@@ -68,6 +69,7 @@ def assemble(
     failures: Sequence[Mapping[str, Any]] = (),
     wanted: int,
     link: bool = False,
+    sources: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write the dataset of the chips ``{id: folder}`` into the existing empty folder ``out``:
     the chips (copies; with ``link``, hard links to the given files),
@@ -121,7 +123,7 @@ def assemble(
     _write_json(out / "check.json", report)
     if linked:
         contact_sheet(linked).save(out / "contact_sheet.png")
-    (out / CARD_NAME).write_text(card(spec, linked, report), encoding="utf-8")
+    (out / CARD_NAME).write_text(card(spec, linked, report, sources or {}), encoding="utf-8")
     return report
 
 
@@ -135,7 +137,10 @@ def contact_sheet(chips: Mapping[str, Path]) -> Image.Image:
         rgb = read_png(folder / "rgb.png")
         instance = read_png(folder / "mask_instance.png")
         vehicles = read_json(folder / "annotations.json")["annotations"]
-        picture = draw_overlay(rgb, vehicles, instance, scale=1)
+        # small chips are enlarged, so that the boxes and numbers do not cover the cars
+        picture = draw_overlay(
+            rgb, vehicles, instance, scale=max(1, round(_SHEET_PX / rgb.shape[1]))
+        )
         ImageDraw.Draw(picture).text((3, picture.height - 12), key, fill=(255, 255, 255))
         pictures.append(picture)
     columns = min(_SHEET_COLUMNS, len(pictures))
@@ -148,6 +153,7 @@ def contact_sheet(chips: Mapping[str, Path]) -> Image.Image:
 
 def _credits(chips: Mapping[str, Path]) -> tuple[list[str], list[str], list[str]]:
     assets: set[str] = set()
+    used: set[str] = set()
     spectra: set[str] = set()
     notices: set[str] = set()
     for folder in chips.values():
@@ -157,9 +163,12 @@ def _credits(chips: Mapping[str, Path]) -> tuple[list[str], list[str], list[str]
                 f"{a.get('title')} by {a.get('author')}, {a.get('licence')}, {a.get('source_url')}"
             )
         for s in found["spectra"]:
+            used.add(str(s.get("id")).partition(":")[0])
             spectra.add(f"{s.get('id')}, {s.get('license')}: {s.get('citation')}")
-        for c in found["collections"]:
-            if notice := c.get("notice"):
+    for folder in chips.values():
+        for c in read_json(folder / "attributions.json")["collections"]:
+            # a run lists every library of its pack; only those a spectrum came from are due
+            if (notice := c.get("notice")) and used.intersection(c.get("collections", [])):
                 notices.add(str(notice))
     return sorted(assets), sorted(spectra), sorted(notices)
 
@@ -172,19 +181,25 @@ def _hand_drawn(chips: Mapping[str, Path]) -> list[str]:
     return sorted(names)
 
 
-def card(spec: DatasetSpec, chips: Mapping[str, Path], report: Mapping[str, Any]) -> str:
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def card(
+    spec: DatasetSpec,
+    chips: Mapping[str, Path],
+    report: Mapping[str, Any],
+    sources: Mapping[str, str],
+) -> str:
     """The dataset card (Markdown)."""
     assets, spectra, notices = _credits(chips)
-    versions = sorted(
-        {
-            json.dumps(read_json(f / "chip.json")["run"]["versions"], sort_keys=True)
-            for f in chips.values()
-        }
-    )
+    runs = [read_json(f / "chip.json")["run"] for f in chips.values()]
+    versions = sorted({json.dumps(run["versions"], sort_keys=True) for run in runs})
+    renderers = sorted({str(run["renderer"]) for run in runs})
     lines = [
         "# Synthetic car park and lawn chips",
         "",
-        f"{len(chips)} chips made by ORSS from the dataset document in `dataset.yaml` "
+        f"{_plural(len(chips), 'chip')} made by ORSS from the dataset document in `dataset.yaml` "
         f"(seed {spec.seed}). See `check.json` for the checks and the numbers.",
         "",
         "**This set is not complete.**" if not report["complete"] else "The set is complete.",
@@ -194,11 +209,12 @@ def card(spec: DatasetSpec, chips: Mapping[str, Path], report: Mapping[str, Any]
     if report["release"]:
         lines.append(
             f"**Not for release:** the renderer's noise is above half the sensor's in "
-            f"{len(report['release'])} chip bands."
+            f"{chips_of(report['release'])} of {_plural(len(chips), 'chip')} (check.json)."
         )
     lines += ["", "## Splits", ""]
     lines += [
-        f"* {split}: {numbers['chips']} chips, {numbers['vehicles']} vehicle annotations"
+        f"* {split}: {_plural(numbers['chips'], 'chip')}, "
+        f"{_plural(numbers['vehicles'], 'vehicle annotation')}"
         for split, numbers in report["splits"].items()
     ]
     lines += [
@@ -232,6 +248,10 @@ def card(spec: DatasetSpec, chips: Mapping[str, Path], report: Mapping[str, Any]
         "Hand-drawn spectra: " + (", ".join(_hand_drawn(chips)) or "none") + ".",
         "",
         "Software: " + ("; ".join(versions) or "unknown") + ".",
+        "",
+        "Renderer: " + ("; ".join(renderers) or "unknown") + ".",
+        "",
+        *[f"{name}: {value}." for name, value in sources.items()],
         "",
     ]
     return "\n".join(lines)

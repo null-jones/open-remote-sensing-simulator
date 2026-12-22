@@ -185,6 +185,6 @@ sizes or ids are wrong, or an annotation does not match the instance mask. The s
 site is in two splits, a held-out model is in train, val or test, or two chips look alike
 (16 x 16 thumbnails of `rgb.png`, also turned by quarter turns, mean difference under 2 of 255
 levels; chosen, so near copies that are shifted pass). The noise rule (the renderer's noise at
-most half the sensor's in the median sunlit pixel) does not fail a build: it marks the card
-"not for release". `check.json` also gives, per split, the class and surface shares, image
+most half the sensor's in the median sunlit pixel, judged in the bands for which the run
+estimates its noise) does not fail a build: it marks the card "not for release". `check.json` also gives, per split, the class and surface shares, image
 percentiles per band, chips without vehicles, and the green part of the grass.

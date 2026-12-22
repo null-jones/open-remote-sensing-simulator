@@ -26,6 +26,7 @@ __all__ = [
     "NOISE_RATIO",
     "changed_files",
     "chip_problems",
+    "chips_of",
     "noise_problems",
     "read_json",
     "read_png",
@@ -126,19 +127,24 @@ def chip_problems(folder: Path) -> list[str]:
 
 
 def noise_problems(chip: Mapping[str, Any]) -> list[str]:
-    """The bands whose renderer noise is above :data:`NOISE_RATIO` of the sensor's, or is not
-    known, in the median sunlit pixel."""
+    """The bands whose renderer noise is above :data:`NOISE_RATIO` of the sensor's in the
+    median sunlit pixel. The run estimates its noise in some bands only; the others are not
+    judged, and a chip with no estimate at all is a problem."""
     sunlit = chip["noise"]["sunlit"]
     if not sunlit["pixels"]:
         return []
-    out = []
-    for band, values in sunlit["bands"].items():
-        render, sensor = values["render"], values["sensor"]
-        if render is None or sensor is None:
-            out.append(f"{band} nm: the noise is not known")
-        elif render > NOISE_RATIO * sensor:
-            out.append(f"{band} nm: render {render:.4f}, sensor {sensor:.4f}")
-    return out
+    known = {
+        band: values
+        for band, values in sunlit["bands"].items()
+        if values["render"] is not None and values["sensor"] is not None
+    }
+    if not known:
+        return ["the noise is not known in any band"]
+    return [
+        f"{band} nm: render {values['render']:.4f}, sensor {values['sensor']:.4f}"
+        for band, values in known.items()
+        if values["render"] > NOISE_RATIO * values["sensor"]
+    ]
 
 
 def thumbnail(folder: Path) -> NDArray[np.float64]:
@@ -158,6 +164,11 @@ def _alike(thumbnails: Mapping[str, NDArray[np.float64]]) -> list[tuple[str, str
             if min(np.abs(t - thumbnails[b]).mean() for t in turns) < _ALIKE_LEVELS:
                 out.append((a, b))
     return out
+
+
+def chips_of(lines: Sequence[str]) -> int:
+    """How many chips the lines of ``release`` or ``fails`` (``id: what``) speak of."""
+    return len({line.partition(":")[0] for line in lines})
 
 
 def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:
