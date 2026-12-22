@@ -1092,7 +1092,7 @@ materials:
   surface_car_004:
     type: layered
     base:
-      material: illustrative_car_white
+      material: illustrative_car_black
     layers:
     - type: markings
       name: glazing
@@ -1262,7 +1262,7 @@ materials:
   surface_car_014:
     type: layered
     base:
-      material: illustrative_car_black
+      material: illustrative_car_grey
     layers:
     - type: markings
       name: glazing

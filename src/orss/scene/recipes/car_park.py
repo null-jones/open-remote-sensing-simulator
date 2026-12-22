@@ -760,11 +760,11 @@ _CARS = (
     _CarType("van", (4.7, 1.9, 1.95), 0.1),
 )
 _PAINTS = (
-    ("car_white", 0.30),
-    ("car_black", 0.21),
-    ("car_grey", 0.20),
+    ("car_white", 0.20),
+    ("car_black", 0.24),
+    ("car_grey", 0.26),
     ("car_silver", 0.14),
-    ("car_blue", 0.08),
+    ("car_blue", 0.09),
     ("car_red", 0.05),
     ("car_green", 0.02),
 )
