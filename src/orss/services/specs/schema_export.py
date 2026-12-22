@@ -1,7 +1,7 @@
 """JSON Schema for every spec document, for form generators, editors and LLMs.
 
-One file per document kind, ``<kind>.schema.json`` (the four spec documents and
-``material_pack_build_request``), in JSON Schema draft 2020-12
+One file per document kind, ``<kind>.schema.json`` (the four spec documents, the dataset
+document and ``material_pack_build_request``), in JSON Schema draft 2020-12
 as produced by pydantic in validation mode: titles (with units), descriptions,
 enums (``enum``/``const``), bounds, defaults and the ``type`` discriminator of
 every union are present, plus the cross-field rules JSON Schema can express
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from orss.errors import SchemaExportError
+from orss.factory.spec import DatasetSpec
 from orss.materials.request import BUILD_REQUEST_KIND, build_request_json_schema
 from orss.services.specs.documents import SPEC_MODELS
 from orss.specs.base import field_title
@@ -60,17 +61,18 @@ def _add_titles(schema: dict[str, Any]) -> None:
             prop.setdefault("title", field_title(name))
 
 
-SCHEMA_KINDS = (*SPEC_MODELS, BUILD_REQUEST_KIND)
-"""Every schema written: the spec document kinds, then the material-pack build request (a JSON
-document, not a spec: it has no ``kind`` property and its ``schema_version`` is the string
-``"1.0.0"``)."""
+_MODELS = {**SPEC_MODELS, "dataset": DatasetSpec}
+SCHEMA_KINDS = (*_MODELS, BUILD_REQUEST_KIND)
+"""Every schema written: the spec document kinds and the dataset document, then the
+material-pack build request (a JSON document, not a spec: it has no ``kind`` property and its
+``schema_version`` is the string ``"1.0.0"``)."""
 
 
 def json_schema(kind: str) -> dict[str, Any]:
     """The JSON Schema of one document kind (or of the material-pack build request)."""
     if kind == BUILD_REQUEST_KIND:
         return build_request_json_schema()
-    model = SPEC_MODELS[kind]
+    model = _MODELS[kind]
     schema = model.model_json_schema(mode="validation")
     _add_titles(schema)
     return {

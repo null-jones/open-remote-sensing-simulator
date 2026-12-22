@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from orss.cli.main import build_app
 from orss.errors import OrssError
+from orss.factory.assemble import CARD_NAME
 from orss.factory.checks import read_png, set_report
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.assets import AssetLibrary
@@ -124,7 +125,7 @@ def test_wp27_p4_the_card_credits_and_states_limits(
     built: tuple[Path, Path, datasets.BuildReport, list[str]],
 ) -> None:
     out, *_ = built
-    text = (out / "README.md").read_text()
+    text = (out / CARD_NAME).read_text()
     for words in (
         "The set is complete.",
         "A car by Someone, CC0-1.0, https://example.org/car",
@@ -228,7 +229,7 @@ def test_wp27_p4_a_failed_chip_is_recorded_and_the_rest_are_made(tmp_path: Path)
     failure = json.loads(line)
     assert (failure["scene"], failure["dataset_seed"]) == (1, 1234)
     assert failure["error"] == "OrssError: the scene would not render"
-    assert "**This set is not complete.**" in (tmp_path / "out" / "README.md").read_text()
+    assert "**This set is not complete.**" in (tmp_path / "out" / CARD_NAME).read_text()
     assert not list((tmp_path / "cache").rglob(".work-*"))
 
 
@@ -306,7 +307,7 @@ def test_wp27_p4_noise_above_half_the_sensor_s_keeps_a_set_from_release(tmp_path
     )
     assert report.ok  # the set is made; only its release is held back
     assert len(report.release) == 2 * 5
-    assert "Not for release" in (tmp_path / "out" / "README.md").read_text()
+    assert "Not for release" in (tmp_path / "out" / CARD_NAME).read_text()
 
 
 def _copy(out: Path, tmp_path: Path) -> dict[str, Path]:

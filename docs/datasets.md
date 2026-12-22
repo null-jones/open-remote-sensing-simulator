@@ -1,10 +1,9 @@
 # Datasets: the dataset document, its draws and its chips
 
 A dataset is `count` scenes numbered from 0, one chip each. The document says what varies and
-by how much; every value of scene *i* follows from the document's `seed` and *i*. Building a
-whole dataset is not written yet (docs/design/mini-dataset.md); so far scenes can be drawn,
-turned into ordinary scene, sensor, atmosphere and run documents, and a finished run can be
-exported as a chip.
+by how much; every value of scene *i* follows from the document's `seed` and *i*. `orss dataset
+build` renders the scenes and writes the chips as one dataset. The document's JSON Schema is
+`schemas/dataset.schema.json`.
 
 ```yaml
 kind: dataset
@@ -136,3 +135,51 @@ both for the median sunlit and shadowed pixel. The renderer's figure is its own 
 
 **Thin lines** (bay lines, cracks, about 0.1 m wide) rarely have the largest share of a pixel, so
 they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share.
+
+## Building a dataset
+
+```sh
+export ORSS_ASSET_LIBRARY=...   ORSS_OPENSPECLIB_DIR=...
+orss dataset plan  dataset.yaml                 # chips by split and recipe, disk
+orss dataset build dataset.yaml --out mini      # one chip at a time
+orss dataset check mini                         # again, later
+orss dataset chip  dataset.yaml --index 7 --out chip7
+```
+
+The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
+fails a check, 130 or 143 when stopped.
+
+**Resume.** Each finished chip stays in a cache (`--cache`, `$ORSS_DATASET_CACHE`, or the user's
+cache directory) under a key of the dataset document, the ORSS sources, the asset library, the
+material pack, the sun and the gas table, so running the command again continues where it
+stopped, and `count` may grow. A change of any of those starts anew. Nothing removes old keys:
+delete the folder to free the space. The build says how long the rest will take after two chips,
+and refuses to start when the disk cannot hold the chips (about 5 MB each at 256 x 256).
+
+**Failures.** A chip that fails is written to `failures.jsonl` with its draw, and the build goes
+on; no other seed is tried, which would bias the set. More than a tenth failed stops the build.
+Chips are rendered one at a time in the build's own process, so a crash of the renderer itself
+stops the build; run it again to continue (a chip that always crashes the process stops it
+every time).
+
+The folder:
+
+| File | Content |
+|---|---|
+| `chips/<id>/` | the files of one chip, above, and `attributions.json` |
+| `annotations/<split>.json` | COCO for the split; `file_name` is relative to the folder |
+| `manifest.jsonl` | id, split, recipe, input hash and value hashes of each chip |
+| `failures.jsonl` | the chips that failed |
+| `check.json` | checks and statistics |
+| `contact_sheet.png` | up to 40 chips with their vehicle boxes |
+| `README.md` | the dataset card: splits, labels, limits, credits |
+| `dataset.yaml`, `dataset.json` | the document, and the cache key |
+
+**Checks.** A chip fails if a file cannot be read, a value is not finite, a band is constant,
+sizes or ids are wrong, or an annotation does not match the instance mask. The set fails if a
+site is in two splits, a held-out model is in train, val or test, or two chips look alike
+(16 x 16 thumbnails of `rgb.png`, also turned by quarter turns, mean difference under 2 of 255
+levels; chosen, so near copies that are shifted pass). The noise rule (the renderer's noise at
+most half the sensor's in the median sunlit pixel) does not fail a build: it marks the card
+"not for release". `check.json` also gives, per split, the class and surface shares, image
+percentiles per band, chips without vehicles, and the green part of the grass.

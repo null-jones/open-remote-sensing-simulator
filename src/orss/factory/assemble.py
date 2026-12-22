@@ -15,8 +15,9 @@ from orss.factory.chip import draw_overlay
 from orss.factory.labels import CLASSES, SURFACES
 from orss.factory.spec import SPLITS, DatasetSpec
 
-__all__ = ["LIMITS", "assemble", "card", "contact_sheet"]
+__all__ = ["CARD_NAME", "LIMITS", "assemble", "card", "contact_sheet"]
 
+CARD_NAME = "README.md"
 _SHEET_COLUMNS = 5
 _SHEET_MOST = 40
 
@@ -106,7 +107,7 @@ def assemble(
     _write_json(out / "check.json", report)
     if linked:
         contact_sheet(linked).save(out / "contact_sheet.png")
-    (out / "README.md").write_text(card(spec, linked, report), encoding="utf-8")
+    (out / CARD_NAME).write_text(card(spec, linked, report), encoding="utf-8")
     return report
 
 
