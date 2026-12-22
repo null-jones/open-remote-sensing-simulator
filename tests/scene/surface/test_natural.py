@@ -251,3 +251,19 @@ def test_the_document_reaches_the_fields() -> None:
     assert (paths.fade_m, paths.vary, paths.wander_m) == (2.0, 0.5, 0.3)  # type: ignore[attr-defined]
     weights = compiled.weights(scattered(1, 5000, 30.0))
     assert weights.sum(axis=0) == pytest.approx(np.ones(5000), abs=1e-12)
+
+
+@pytest.mark.parametrize("branching", [0.0, 1.0])
+def test_cracks_have_the_documented_centre_line_length_and_painted_area(
+    branching: float,
+) -> None:
+    spacing, width = 4.0, 0.02
+    length = 2 / spacing * (1 + 0.325 * branching) / (1 + 0.35 * branching)
+    means = []
+    for seed in SEEDS[:16]:
+        cracks = Cracks(seed, spacing, width, broken=0.0, jagged_m=0.0, branching=branching)
+        means.append(cracks.evaluate(scattered(seed, 200_000, 100.0)).mean())
+    mean, error = np.mean(means), np.std(means, ddof=1) / np.sqrt(len(means))
+    expected = length * 0.753 * width
+    # 4 %: crossings are counted once (about -1 %), and joints and round ends add a little
+    assert abs(mean - expected) < 5 * error + 0.04 * expected

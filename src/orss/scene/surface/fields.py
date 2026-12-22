@@ -611,8 +611,18 @@ class Cracks(Unkept):
     Crack centres are a Poisson process. Each crack is a random walk whose heading wanders
     about its own direction: ``angle_deg`` or ``angle_deg + 90`` (with ``angle_jitter_deg``),
     or any direction for a fraction ``random_fraction``. Lengths are log-uniform from
-    ``0.6 spacing_m`` to ``4 spacing_m``, and the density gives a total length of about
-    ``2 / spacing_m`` metres per square metre, that of a square grid of that spacing.
+    ``0.6 spacing_m`` to ``4 spacing_m``.
+
+    **Length.** The density gives a *centre-line* length, gaps included and before the small
+    wandering of ``jagged_m``, of ``(2 / spacing_m) (1 + 0.325 b) / (1 + 0.35 b)`` metres per
+    square metre (``b = branching``): within 1 % of a square grid of that spacing.
+
+    **Painted area** is less than that length times ``width_m``: a crack's width is
+    ``width_m (0.5 + 1.1 v**2)`` with ``v`` uniform (mean ``0.867 width_m``) and tapers to
+    0.35 of it at the ends (mean factor 0.868), so the mean painted width is
+    ``0.753 width_m``; ``broken`` then removes that share of it. Expected coverage, for narrow
+    cracks: ``length x 0.753 width_m x (1 - broken)``. A line across the ground meets jagged
+    cracks more often than smooth ones of the same length (up to about 1.5 times).
 
     Attributes:
         width_m: typical width; each crack has 0.5 to 1.6 times it and tapers to its ends.
