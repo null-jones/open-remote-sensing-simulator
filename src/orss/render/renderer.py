@@ -32,7 +32,7 @@ from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
 from orss.render.scene import RenderScene, SceneLabels
-from orss.render.terrain import TerrainGround
+from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
 
@@ -132,10 +132,13 @@ _TRACE_BYTES_PER_PIXEL = 3_000
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
-#: one flattened triangle in the intersector and the scene arrays, bytes. A terrain triangle,
-#: held once however many workers, costs less: 145 while its intersector is built (of which
-#: Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
-_TRIANGLE_BYTES = 200
+#: one triangle of an ordinary mesh flattened into the intersector and the scene arrays, bytes:
+#: 526 measured as the peak of building ``Geometry`` and Embree for a mesh of 1 002 528 triangles
+#: (macOS arm64, 2026-12-22), rounded up
+_TRIANGLE_BYTES = 550
+#: a terrain triangle, held once however many workers: 145 while its intersector is built (of
+#: which Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
+_TERRAIN_TRIANGLE_BYTES = 200
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -157,7 +160,7 @@ def _check_camera(camera: Camera, terrain: TerrainSurface) -> None:
         )
 
 
-def _check_frame(camera: Camera, ground: TerrainGround) -> None:
+def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
     """Refuse a frame whose rim sees past the edge of the terrain, saying how far past.
 
     A quick look: what slips between its rays is found while tracing and reported in
@@ -245,9 +248,8 @@ def estimate_render(
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
     triangles = sum(len(scene.meshes[i.mesh].faces) for i in scene.instances)
-    if terrain is not None:
-        triangles += terrain.triangle_count
-    peak = _PROCESS_BYTES + triangles * _TRIANGLE_BYTES + in_flight * each
+    ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
+    peak = _PROCESS_BYTES + triangles * _TRIANGLE_BYTES + ground + in_flight * each
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
@@ -468,7 +470,7 @@ class Renderer:
         ground = None
         if terrain is not None:
             _check_camera(camera, terrain)
-            ground = TerrainGround(terrain, origin, self.settings.backend)
+            ground = TerrainMesh(terrain, origin, self.settings.backend)
             _check_frame(camera, ground)
             top = max(top, ground.top_m) if scene.instances else ground.top_m
         self._trace_scene = TraceScene(

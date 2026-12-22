@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from orss.geo import TerrainSurface
 from orss.render.intersect import triangle_intersector
 
-__all__ = ["TerrainGround"]
+__all__ = ["TerrainMesh"]
 
 Float32 = NDArray[np.float32]
 FloatArray = NDArray[np.float64]
@@ -26,7 +26,7 @@ FloatArray = NDArray[np.float64]
 _LOW_M = 1e-3
 
 
-class TerrainGround:
+class TerrainMesh:
     """A terrain surface ready for ray queries in the render frame (relative to ``origin_m``).
 
     The intersector holds the posts in single precision: at 20 km from the origin a

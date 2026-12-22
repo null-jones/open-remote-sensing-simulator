@@ -35,7 +35,7 @@ from orss.render.intersect import Intersector
 from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
 from orss.render.sampling import ScrambledNet, SkyImportance
-from orss.render.terrain import TerrainGround
+from orss.render.terrain import TerrainMesh
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
 
@@ -68,7 +68,7 @@ class TraceScene:
     n_material_names: int
     n_classes: int
     top_m: float  # highest point of any object or of the terrain
-    terrain: TerrainGround | None = None  # instead of the plane
+    terrain: TerrainMesh | None = None  # instead of the plane
     layered: LayeredSurfaces | None = None
 
 
@@ -986,7 +986,7 @@ class _TruthSums:
             self.over_ground += np.bincount(pixel[over], minlength=n)
         self.seen.append(pixel * len(self.ids) + slot)
 
-    def _ground(self, terrain: TerrainGround, surface: _Surface) -> FloatArray:
+    def _ground(self, terrain: TerrainMesh, surface: _Surface) -> FloatArray:
         """z of the terrain under each hit: the hit itself on the terrain, else looked up (NaN
         for an object beyond the mesh)."""
         ground = surface.point[:, 2].copy()
