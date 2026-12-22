@@ -167,9 +167,7 @@ def test_cancel_between_steps_leaves_the_directory_empty(
 ) -> None:
     output = tmp_path / "job-out"
     with pytest.raises(JobCancelledError):
-        render_run(
-            RenderRunParameters(run_path=str(run_path)), _context(output, _Progress(stage))
-        )
+        render_run(RenderRunParameters(run_path=str(run_path)), _context(output, _Progress(stage)))
     assert list(output.iterdir()) == []
 
 
