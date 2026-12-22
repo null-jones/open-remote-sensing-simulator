@@ -129,5 +129,8 @@ def test_features_of_a_real_extract_equal_an_independent_count_of_its_text() -> 
     parking = {(k, i) for k, i in parking if k == "relation" or i in closed}
     found = {(a.source.kind, a.source.id) for a in features.areas if a.category == "parking"}
     assert found == parking - left_out
+    barriers = {i for i, t in ways.items() if t.get("barrier") in ("hedge", "wall", "fence")}
+    assert {b.source.id for b in features.barriers} == barriers - {i for _, i in left_out}
+
     assert buildings
     assert highways

@@ -941,3 +941,19 @@ Only works that I consulted, or whose existence a DOI resolver confirmed, are li
 Not accessed: Hansen and Travis (1974) and Liou's textbook. The single-scattering results
 therefore rest on the derivations above, Grainger's notes and the numerical confirmation in the
 tests.
+
+## Many views from one solve (ADR-0005)
+
+The solves at a wavelength (or gas point) do not depend on the direction of view: PythonicDISORT
+returns a function of `mu`, optical depth and `phi`. `compute_views` evaluates it at the lattice
+of `orss.atmosphere.views` (view zenith 0, 5, ..., 75 degrees; relative azimuth
+`view - sun` 0, 30, ..., 180 degrees, the rest following by symmetry about the principal plane)
+and returns ordinary tables for the nodes asked for. Irradiances, the sky and the spherical
+albedo are shared; path radiance, the upward transmittances and, with gases, the two-way,
+adjacency and coupling products differ from node to node.
+
+A node's tables equal those `compute` gives for that view to better than 1e-10 (vectorised
+evaluation differs from a single one only in rounding), so a node has its own cache key and never
+stands in for a single view. The whole lattice is evaluated whichever nodes are asked for, so a
+node's bytes do not depend on the request. Nodes above 70 degrees lie outside the range of the
+plane-parallel solution and serve interpolation only. `compute` itself is unchanged.
