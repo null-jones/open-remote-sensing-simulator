@@ -4,6 +4,7 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from orss.errors import SpecValidationError
 from orss.instrument.spec.models import SensorSpec
@@ -45,6 +46,51 @@ class RunCheck:
         items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
         return draw_plan(items, camera, sun_angles(self.bundle.acquisition), self.geometry)
 
+    def brief(self) -> dict[str, object]:
+        """The few facts of the summary that say whether the picture is the intended one,
+        rounded, for a compact reply."""
+        s, counts = self.summary, self.geometry.counts
+        camera = s.camera
+        out: dict[str, object] = {
+            "gsd_nadir_m": s.pixel.nadir_gsd_m,
+            "image_px": [s.image.columns, s.image.rows],
+        }
+        centre = s.pixel.at_centre
+        if camera.view_zenith_deg and centre is not None:
+            out["pixel_at_centre_m"] = [centre.horizontal_m, centre.vertical_m]
+        footprint = s.footprint
+        out["footprint_m"] = (
+            "unbounded: the horizon is in view"
+            if footprint is None
+            else {
+                "east": [round(v, 1) for v in footprint.east_range_m],
+                "north": [round(v, 1) for v in footprint.north_range_m],
+            }
+        )
+        view: dict[str, object] = {
+            "position_m": [round(v, 1) for v in camera.position_m],
+            "view_zenith_deg": camera.view_zenith_deg,
+            "image_top_azimuth_deg": s.image.top_points_to_azimuth_deg,
+        }
+        if camera.view_zenith_deg:
+            view["view_azimuth_deg"] = camera.view_azimuth_deg
+        out["camera"] = view
+        out["objects"] = {
+            "total": counts.total,
+            "in_view": counts.in_view,
+            "partly": counts.partly_in_view,
+            "out": counts.out_of_view,
+        }
+        sun = s.sun
+        if sun is not None:
+            out["shadows"] = {
+                "towards_azimuth_deg": sun.shadow_azimuth_deg,
+                "length_m_per_m_height": sun.shadow_length_m_per_m_height,
+            }
+        if self.geometry.notes:
+            out["notes"] = list(self.geometry.notes)
+        return out
+
     def to_dict(self) -> dict[str, object]:
         """JSON-serialisable record: ``summary``, ``geometry`` and ``warnings``."""
         return {
@@ -79,41 +125,58 @@ def check_run_file(run_path: Path) -> RunCheck:
     return check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
 
 
-def check_project_run(root: str | os.PathLike[str], run_name: str) -> RunCheck:
+def check_project_run(
+    root: str | os.PathLike[str],
+    run_name: str,
+    overrides: Mapping[tuple[str, str], str] | None = None,
+) -> RunCheck:
     """Check a saved run of a project, at the revisions
     :func:`~orss.services.projects.snapshot_run` pins.
+
+    ``overrides`` (``{(kind, name): text}``) checks the run as it would be with those
+    documents' text replaced; nothing is saved.
 
     Raises:
         DocumentNotFoundError, SpecValidationError, RevisionConflictError: as
             :func:`~orss.services.projects.snapshot_run`.
     """
     from orss.atmosphere.spec.models import AtmosphereSpec
-    from orss.services.projects import get_document, snapshot_run
+    from orss.services.projects import candidate_run, get_document, snapshot_run
     from orss.services.specs.documents import check_text
     from orss.services.specs.presets import load_preset
     from orss.services.specs.run import RunSpec
 
-    snapshot = snapshot_run(root, run_name)
-    run_text = get_document(root, "run", run_name, snapshot.run.revision_id).text
+    if overrides is None:
+        snapshot = snapshot_run(root, run_name)
+        run_text = get_document(root, "run", run_name, snapshot.run.revision_id).text
+        texts: dict[str, str] = {}
+        for pin in (snapshot.scene, snapshot.sensor, snapshot.atmosphere):
+            if pin.revision is not None:
+                name = pin.reference.rpartition("/")[2].removesuffix(".yaml")
+                texts[pin.kind] = get_document(root, pin.kind, name, pin.revision.revision_id).text
+    else:
+        run_text, texts, _ = candidate_run(root, run_name, overrides)
     run_result = check_text(run_text, kind="run")
-    specs: list[object] = [run_result.spec]
+    run = run_result.spec
+    if not isinstance(run, RunSpec):  # pragma: no cover - validated above
+        raise SpecValidationError(run_result.errors)
+    specs: list[object] = []
     issues: list[Issue] = list(run_result.issues)
-    for pin in (snapshot.scene, snapshot.sensor, snapshot.atmosphere):
-        if pin.revision is None:
-            specs.append(load_preset(pin.kind, pin.reference))
+    kinds: tuple[Literal["scene", "sensor", "atmosphere"], ...] = ("scene", "sensor", "atmosphere")
+    for kind in kinds:
+        reference = getattr(run, kind)
+        if kind not in texts:
+            specs.append(load_preset(kind, reference.preset))
             continue
-        name = pin.reference.rpartition("/")[2].removesuffix(".yaml")
-        text = get_document(root, pin.kind, name, pin.revision.revision_id).text
-        result = check_text(text, kind=pin.kind, source=pin.reference)
+        result = check_text(texts[kind], kind=kind, source=reference.path)
         specs.append(result.spec)
         issues += result.issues
-    run, scene, sensor, atmosphere = specs
+    scene, sensor, atmosphere = specs
     if not (
-        isinstance(run, RunSpec)
-        and isinstance(scene, SceneSpec)
+        isinstance(scene, SceneSpec)
         and isinstance(sensor, SensorSpec)
         and isinstance(atmosphere, AtmosphereSpec)
-    ):  # pragma: no cover - snapshot_run has validated all four
+    ):  # pragma: no cover - the set has been validated
         raise SpecValidationError(issues)
     base_dir = Path(root) / "documents"
     bounds, unreadable = read_mesh_extents(scene, base_dir, "scenes")

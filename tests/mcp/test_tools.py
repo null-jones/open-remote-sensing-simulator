@@ -149,7 +149,9 @@ def test_dry_run_and_text_return(project: Call) -> None:
     assert reply.data["valid"]
     assert not reply.data["saved"]
     assert "solar_zenith_deg: 30.0" in reply.blocks[0]
-    assert "runs_checked" not in reply.data
+    # A dry run also says what the runs that use the document would think of it.
+    assert reply.data["runs_checked"] == ["main"]
+    assert "runs_would_break" not in reply.data
 
 
 def test_a_long_document_is_paged(project: Call) -> None:
@@ -225,7 +227,8 @@ def test_schemas_and_presets(call: Call) -> None:
     assert "kind: sensor" in call("describe_preset", preset="landsat8_oli", full=True).blocks[0]
     unknown = call("describe_preset", preset="bad")
     assert unknown.is_error
-    assert "sentinel2a_msi" in unknown.data["error"]["issues"][0]["message"]
+    assert unknown.data["error"]["code"] == "unknown_preset"
+    assert "sentinel2a_msi" in unknown.data["error"]["message"]
 
 
 def test_service_errors_keep_their_shared_form(project: Call) -> None:

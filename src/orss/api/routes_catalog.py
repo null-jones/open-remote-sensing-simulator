@@ -1,0 +1,60 @@
+"""Server information, JSON Schemas, presets and example documents."""
+
+from typing import Any
+
+from fastapi import APIRouter
+
+import orss
+from orss.api.models import Info, SchemaList
+from orss.services.catalog import (
+    Example,
+    ExampleSummary,
+    PresetInfo,
+    PresetText,
+    get_example,
+    get_preset,
+    get_schema,
+    list_all_presets,
+    list_examples,
+    schema_kinds,
+)
+
+__all__ = ["API_VERSION", "router"]
+
+API_VERSION = "1"
+router = APIRouter()
+
+
+@router.get("/info", operation_id="getInfo")
+def info() -> Info:
+    return Info(orss_version=orss.__version__, api_version=API_VERSION)
+
+
+@router.get("/schemas", operation_id="listSchemas")
+def schemas() -> SchemaList:
+    return SchemaList(kinds=schema_kinds())
+
+
+@router.get("/schemas/{kind}", operation_id="getSchema")
+def schema(kind: str) -> dict[str, Any]:
+    return get_schema(kind)
+
+
+@router.get("/presets", operation_id="listPresets")
+def presets() -> tuple[PresetInfo, ...]:
+    return list_all_presets()
+
+
+@router.get("/presets/{kind}/{preset_id}", operation_id="getPreset")
+def preset(kind: str, preset_id: str) -> PresetText:
+    return get_preset(kind, preset_id)
+
+
+@router.get("/examples", operation_id="listExamples")
+def examples() -> tuple[ExampleSummary, ...]:
+    return list_examples()
+
+
+@router.get("/examples/{kind}/{name}", operation_id="getExample")
+def example(kind: str, name: str) -> Example:
+    return get_example(kind, name)

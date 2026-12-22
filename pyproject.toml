@@ -22,6 +22,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
+    "fastapi>=0.168.4",
     "mcp>=2.4",
     "numpy>=2.0",
     "pillow>=11",
@@ -31,6 +32,7 @@ dependencies = [
     "rich>=15.0.0",
     "scipy>=1.14",
     "typer>=0.29.5",
+    "uvicorn>=0.58.0",
     "zarr>=3",
 ]
 
@@ -48,6 +50,7 @@ render = [
 [dependency-groups]
 dev = [
     "hatchling>=1.27",
+    "httpx>=0.29.0",
     "hypothesis>=6.177.1",
     "mypy>=2.5.0",
     "pvlib>=0.16.2",
@@ -67,11 +70,12 @@ path = "src/orss/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orss"]
+force-include = { "examples" = "orss/examples" }
 
 [tool.hatch.build.targets.sdist]
 # Source only: the test suite needs repository files (mise.toml, CI workflow, docs) that an
 # sdist does not carry, so tests run from a git checkout, not from an extracted sdist.
-include = ["src/orss", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/orss", "examples", "README.md", "LICENSE", "pyproject.toml"]
 
 # ---------------------------------------------------------------- ruff
 

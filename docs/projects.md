@@ -408,6 +408,7 @@ and `FieldError`. `orss.errors` holds the exceptions. The cursor, flag and text 
 | `document_history(root, kind, name, *, limit, cursor)` | `HistoryResult`, newest first |
 | `diff_documents(root, kind, name, from_revision, to_revision=None, *, filled=False)` | `DiffResult` |
 | `snapshot_run(root, run_name)` | `RunSnapshot` |
+| `candidate_run(root, run_name, overrides)` | a run's texts and warnings with some documents' text replaced; nothing saved |
 | `restore_revision(root, kind, name, revision, *, base_revision, author, message, clock)` | `SaveResult` |
 | `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message, clock)` | `PatchResult` |
 | `verify_project(root, *, repair_views=False)` | `VerifyResult` |
@@ -463,6 +464,9 @@ changed once released) and may carry structured data in `details`.
 
 | code | class | when |
 |---|---|---|
+| `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
+| `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
+| `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `mesh_format` | `MeshFormatError` | A mesh file could not be read for its material names or its extent. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `spec_error` | `SpecError` | A spec document is invalid. |

@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         Workspace,
         apply_json_patch,
         apply_merge_patch,
+        candidate_run,
         check_document_name,
         check_slug,
         create_project,
@@ -115,6 +116,7 @@ _PROJECT_NAMES = (
     "runs_using",
     "save_document",
     "snapshot_run",
+    "candidate_run",
     "take_in_edits",
     "verify_project",
 )
@@ -173,6 +175,7 @@ __all__ = [
     "Workspace",
     "apply_json_patch",
     "apply_merge_patch",
+    "candidate_run",
     "check_document_name",
     "check_slug",
     "create_project",

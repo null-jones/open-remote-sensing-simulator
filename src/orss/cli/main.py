@@ -4,6 +4,7 @@ Commands only parse arguments, call a service function and format its result.
 """
 
 import json
+import secrets
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
@@ -206,6 +207,71 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         except SchemaExportError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
+
+    @app.command()
+    def serve(
+        workspace: Annotated[
+            Path, typer.Option("--workspace", help="Directory that holds the projects.")
+        ],
+        host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
+        port: Annotated[int, typer.Option(min=0, max=65535)] = 8000,
+        allow_host: Annotated[
+            list[str] | None, typer.Option(help="Another Host name to accept (repeatable).")
+        ] = None,
+        allow_origin: Annotated[
+            list[str] | None,
+            typer.Option(help="Another web origin to accept, e.g. a development server."),
+        ] = None,
+        studio: Annotated[
+            Path | None, typer.Option(help="Directory of the built Web Studio.")
+        ] = None,
+        test_operations: Annotated[
+            bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
+        ] = False,
+    ) -> None:
+        """Serve the HTTP API and the Web Studio for one workspace."""
+        # Imported here so that other commands do not load the web framework.
+        from orss.api import server
+        from orss.api.app import ServerSettings, create_app
+        from orss.api.security import LOOPBACK_HOSTS
+        from orss.errors import OrssError
+
+        token = None
+        if host not in LOOPBACK_HOSTS:
+            token = secrets.token_urlsafe(32)
+            names = [n for n in (allow_host or ()) if n] or [host]
+            typer.echo(
+                f"Listening on {host}, so every request needs a token. Open\n"
+                f"  http://{names[0]}:{port}/?token={token}\n"
+                "or send 'Authorization: Bearer <token>'. The connection is not encrypted.",
+                err=True,
+            )
+        settings = ServerSettings(
+            workspace=workspace,
+            allowed_hosts=(host, *(allow_host or ())),
+            allowed_origins=tuple(allow_origin or ()),
+            studio_dir=studio,
+            test_operations=test_operations,
+            token=token,
+        )
+        try:
+            application = create_app(settings)
+        except OrssError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
+        server.serve(application, host=host, port=port)
+
+    @app.command()
+    def openapi(
+        out: Annotated[Path | None, typer.Option(help="File to write; default stdout.")] = None,
+    ) -> None:
+        """Print the OpenAPI document of the HTTP API."""
+        from orss.api.openapi import render_openapi
+
+        if out is None:
+            typer.echo(render_openapi(), nl=False)
+        else:
+            out.write_text(render_openapi(), encoding="utf-8")
 
     @app.command()
     def mcp(
