@@ -10,6 +10,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -18,7 +19,12 @@ from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
-from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
+from orss.instrument import (
+    SensorBlur,
+    band_radiance,
+    band_set_from_spec,
+    detector_parameters_from_spec,
+)
 from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
@@ -37,7 +43,9 @@ from orss.services.run.estimate import (
     RunEstimate,
     estimate_run,
     memory_beside_renderer,
+    run_blur,
     run_camera,
+    traced_camera,
     with_gas_atmosphere,
 )
 from orss.services.run.materials import RunSpectra, needs_pack
@@ -96,6 +104,23 @@ class RunPlan:
     solar_1au: SolarSpectrum
     #: the run's sun replaced the scene's (the warning's text), or None
     sun_override: str | None = None
+    #: the sensor's blur and coarser bands; None: the image is what the renderer gives
+    blur: SensorBlur | None = None
+    #: what is not known about the sensor's blur; part of ``warnings``, and kept out of the
+    #: product so that a run without blur writes the same bytes as before there was one
+    blur_warnings: tuple[Issue, ...] = ()
+
+    @property
+    def margin_px(self) -> int:
+        """Pixels rendered beyond every side of the frame."""
+        if self.blur is None:
+            return 0
+        return self.blur.margin(self.camera.rows, self.camera.columns)
+
+    @property
+    def traced_camera(self) -> Camera:
+        """What is rendered: the frame and its margin."""
+        return traced_camera(self.camera, self.margin_px)
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -120,6 +145,8 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = spec.model_dump(mode="json", by_alias=True)
+        if spec is bundle.sensor:
+            _without_unset_blur(data)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -128,6 +155,53 @@ def _input_hash(
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
+
+
+def _without_unset_blur(sensor: dict[str, Any]) -> None:
+    """Leave the blur fields out of the hash where they are not given: a document from before
+    they existed keeps its hash."""
+    if sensor["optics"].get("blur") is None:
+        del sensor["optics"]["blur"]
+    for band in sensor["bands"].get("items", ()):
+        if band.get("native_gsd_m") is None:
+            del band["native_gsd_m"]
+
+
+def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list[Issue]:
+    """What the image's sharpness does not know about the sensor."""
+
+    def issue(code: IssueCode, message: str) -> Issue:
+        return Issue("sensor", "/optics/blur", code, message, severity=Severity.WARNING)
+
+    found = []
+    if sensor.optics.blur is None:
+        found.append(
+            issue(
+                IssueCode.APPROXIMATED,
+                "no optical blur or motion is stated (optics.blur), so the image is sharper "
+                "than any real camera's",
+            )
+        )
+    elif blur.optics_unknown:
+        ids = blur.optics_unknown
+        every = len(ids) == len(blur.models)
+        named = "every band" if every else f"bands {', '.join(ids)}"
+        found.append(
+            issue(
+                IssueCode.APPROXIMATED,
+                f"the optical blur of {named} is not stated (optics.blur), so they are sharper "
+                "than the real sensor's",
+            )
+        )
+    if blur.rounded:
+        found.append(
+            issue(
+                IssueCode.APPROXIMATED,
+                f"bands {', '.join(blur.rounded)} have pixels that are not a whole number of "
+                f"the image's {camera.nadir_gsd_m:.3g} m ones; the nearest number is used",
+            )
+        )
+    return found
 
 
 def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
@@ -361,6 +435,10 @@ def plan_run(
         warnings.insert(0, sun_warning)
 
     camera, samples, transfer_step = _view(bundle, preview, settings, warnings)
+    blur = run_blur(bundle, camera)
+    blur_warnings = _blur_warnings(sensor, blur, camera)
+    warnings.extend(blur_warnings)
+    traced_image = traced_camera(camera, blur.margin(camera.rows, camera.columns))
 
     grid = SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm()))
     band_set = band_set_from_spec(sensor, grid)
@@ -400,9 +478,12 @@ def plan_run(
     attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
-    traced = backend.memory_bytes(compiled, camera, samples, SKY_BASES, transfer_nm.size, noise_nm)
+    traced = backend.memory_bytes(
+        compiled, traced_image, samples, SKY_BASES, transfer_nm.size, noise_nm
+    )
     estimate = replace(
-        estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
+        estimate,
+        memory_bytes=traced + memory_beside_renderer(traced_image.rows * traced_image.columns),
     )
     if atmosphere.gas_table_sha256 is not None:
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
@@ -433,4 +514,6 @@ def plan_run(
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,
+        None if blur.is_identity else blur,
+        tuple(blur_warnings),
     )

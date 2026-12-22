@@ -19,11 +19,13 @@ metadata:
     Landsat 9 OLI-2 has the same band designations (USGS) but its own measured responses,
     so this preset only approximates OLI-2.
     All bands are simulated at the camera's 30 m GSD; the panchromatic band b08 is natively
-    15 m. The camera covers a 7680 m (256 pixel) chip for training-data generation; the
+    15 m. Only the motion smear is known to us: the optical blur is not, so images are sharper
+    than the real sensor's. The camera covers a 7680 m (256 pixel) chip for training-data generation; the
     real swath is 185 km. Orbit altitude 705 km, 12-bit quantisation. There is no aperture,
     so this preset gives radiance but not DN; the other detector values are ORSS generic
     silicon defaults, not OLI values.
   references:
+    - "USGS, Spatial performance of the Landsat 8 instruments: the OLI multispectral detectors integrate for about 85 % of the sample time, https://www.usgs.gov/landsat-missions/spatial-performance-landsat-8-instruments (accessed 2026-12-22)"
     - "Barsi, J.A.; Lee, K.; Kvaran, G.; Markham, B.L.; Pedelty, J.A. The Spectral Response of the Landsat-8 Operational Land Imager. Remote Sensing 2014, 6(10), 10232-10251, Table 4. https://doi.org/10.3390/rs61010232"
     - "USGS, What are the band designations for the Landsat satellites? https://www.usgs.gov/faqs/what-are-band-designations-landsat-satellites (accessed 2026-12-20)"
     - "USGS, Landsat 8 (705 km altitude, 185 km swath, OLI 12-bit), https://www.usgs.gov/landsat-missions/landsat-8 (accessed 2026-12-20)"
@@ -48,3 +50,11 @@ platform:
   altitude_m: 705000
 detector:
   bit_depth: 12
+optics:
+  # Along-track smear from the integration time: 85 % of the sample time (USGS), so 0.85 of
+  # a pixel. The panchromatic band's sample is 15 m, half this image's pixel: 0.425.
+  blur:
+    type: parts
+    smear_px: 0.85
+    bands:
+      b08: {smear_px: 0.425}

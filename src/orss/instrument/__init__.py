@@ -86,6 +86,12 @@ if TYPE_CHECKING:
         photon_band_weights,
         signal_electrons,
     )
+    from orss.instrument.sensor_blur import (
+        SensorBlur,
+        block_mean,
+        block_repeat,
+        blur_from_sensor,
+    )
     from orss.instrument.snr import (
         SnrResult,
         analytic_snr,
@@ -130,6 +136,10 @@ _MODULE_OF = {
     "photon_band_weights": "orss.instrument.radiance",
     "signal_electrons": "orss.instrument.radiance",
     "SnrResult": "orss.instrument.snr",
+    "SensorBlur": "orss.instrument.sensor_blur",
+    "block_mean": "orss.instrument.sensor_blur",
+    "block_repeat": "orss.instrument.sensor_blur",
+    "blur_from_sensor": "orss.instrument.sensor_blur",
     "MAX_KERNEL_HALF_WIDTH_PX": "orss.instrument.psf",
     "PIXEL_MTF_AT_NYQUIST": "orss.instrument.psf",
     "BlurModel": "orss.instrument.psf",
@@ -161,6 +171,7 @@ __all__ = [
     "DnResult",
     "FixedPatternMap",
     "SeedLike",
+    "SensorBlur",
     "SnrResult",
     "add_offset_pattern",
     "add_read_noise",
@@ -171,6 +182,9 @@ __all__ = [
     "band_radiance",
     "band_responsivity_electrons",
     "band_set_from_spec",
+    "block_mean",
+    "block_repeat",
+    "blur_from_sensor",
     "blur_kernel",
     "blur_kernels",
     "collect_charge",

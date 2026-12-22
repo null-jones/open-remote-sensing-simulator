@@ -22,13 +22,15 @@ metadata:
     same FWHM instead biases band averages over vegetation against a flat-topped band by
     about -5 to -7% for B12 and +7% for B02 (ORSS WP-1.2 scientific review); order 8 stays
     within 0.3%.
-    All bands are simulated at the camera's 10 m GSD; native GSDs are 10 m (b02, b03,
+    The image has the camera's 10 m GSD; the 20 and 60 m bands are averaged over their own
+    pixels and repeated on it. Native GSDs are 10 m (b02, b03,
     b04, b08), 20 m (b05, b06, b07, b8a, b11, b12) and 60 m (b01, b09, b10).
     The camera covers a 2560 m (256 pixel) chip for training-data generation; the real
     swath is 290 km. Orbit: 786 km mean altitude. 12-bit quantisation. There is no
     aperture, so this preset gives radiance but not DN; the other detector values are
     ORSS generic silicon defaults, not MSI values.
   references:
+    - "ESA SentiWiki, S2 Mission: MTF at Nyquist required 0.15 to 0.3 (10 m bands), below 0.45 (20 and 60 m bands), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-22)"
     - "ESA SentiWiki, S2 Mission: Spectral Resolution, Table 4 (equivalent wavelength and bandwidth per band), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
     - "ESA, Sentinel-2 Spectral Response Functions, COPE-GSEG-EOPG-TN-15-0007, issue 4.0 (2024), linked from https://sentiwiki.copernicus.eu/web/s2-mission"
     - "ESA SentiWiki, S2 Mission: orbit (786 km mean altitude), 290 km swath, 12-bit radiometric resolution, https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
@@ -36,19 +38,19 @@ bands:
   type: list
   shape: {type: super_gaussian, order: 8}
   items:
-    - {id: b01, name: Coastal aerosol, center_nm: 444.2, fwhm_nm: 20}
+    - {id: b01, name: Coastal aerosol, center_nm: 444.2, fwhm_nm: 20, native_gsd_m: 60}
     - {id: b02, name: Blue, center_nm: 489.1, fwhm_nm: 65}
     - {id: b03, name: Green, center_nm: 560.6, fwhm_nm: 35}
     - {id: b04, name: Red, center_nm: 666.5, fwhm_nm: 31}
-    - {id: b05, name: Vegetation red edge 1, center_nm: 707.1, fwhm_nm: 16}
-    - {id: b06, name: Vegetation red edge 2, center_nm: 741.1, fwhm_nm: 16}
-    - {id: b07, name: Vegetation red edge 3, center_nm: 784.7, fwhm_nm: 20}
+    - {id: b05, name: Vegetation red edge 1, center_nm: 707.1, fwhm_nm: 16, native_gsd_m: 20}
+    - {id: b06, name: Vegetation red edge 2, center_nm: 741.1, fwhm_nm: 16, native_gsd_m: 20}
+    - {id: b07, name: Vegetation red edge 3, center_nm: 784.7, fwhm_nm: 20, native_gsd_m: 20}
     - {id: b08, name: NIR, center_nm: 834.6, fwhm_nm: 114}
-    - {id: b8a, name: Narrow NIR, center_nm: 865.6, fwhm_nm: 20}
-    - {id: b09, name: Water vapour, center_nm: 947.2, fwhm_nm: 20}
-    - {id: b10, name: SWIR cirrus, center_nm: 1372.2, fwhm_nm: 33}
-    - {id: b11, name: SWIR 1, center_nm: 1612.0, fwhm_nm: 90}
-    - {id: b12, name: SWIR 2, center_nm: 2191.3, fwhm_nm: 181}
+    - {id: b8a, name: Narrow NIR, center_nm: 865.6, fwhm_nm: 20, native_gsd_m: 20}
+    - {id: b09, name: Water vapour, center_nm: 947.2, fwhm_nm: 20, native_gsd_m: 60}
+    - {id: b10, name: SWIR cirrus, center_nm: 1372.2, fwhm_nm: 33, native_gsd_m: 60}
+    - {id: b11, name: SWIR 1, center_nm: 1612.0, fwhm_nm: 90, native_gsd_m: 20}
+    - {id: b12, name: SWIR 2, center_nm: 2191.3, fwhm_nm: 181, native_gsd_m: 20}
 camera:
   type: gsd
   gsd_m: 10
@@ -57,3 +59,12 @@ platform:
   altitude_m: 786000
 detector:
   bit_depth: 12
+optics:
+  # System MTF at Nyquist, at each band's own pixel size. 0.25 is a representative value
+  # within ESA's requirement of 0.15 to 0.3 (SentiWiki, S2 Mission), not a measurement.
+  # For the 60 m bands the page gives only an upper limit (below 0.45): no value is used.
+  blur:
+    type: mtf_at_nyquist
+    across_track: 0.25
+    along_track: 0.25
+    bands: {b01: null, b09: null, b10: null}

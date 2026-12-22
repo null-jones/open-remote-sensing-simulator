@@ -2,6 +2,44 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/sensor.schema.json",
   "$defs": {
+    "BandBlurParts": {
+      "additionalProperties": false,
+      "description": "The parts of one band's blur; widths in the band's native pixels.",
+      "properties": {
+        "diffraction": {
+          "default": false,
+          "description": "Include the diffraction of the circular aperture at the band's centre wavelength (needs aperture_diameter_mm).",
+          "title": "Diffraction",
+          "type": "boolean"
+        },
+        "gaussian_px": {
+          "default": 0.0,
+          "description": "Standard deviation of a Gaussian blur (aberrations), pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Gaussian px",
+          "type": "number"
+        },
+        "jitter_px": {
+          "default": 0.0,
+          "description": "Standard deviation of line-of-sight jitter, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Jitter px",
+          "type": "number"
+        },
+        "smear_px": {
+          "default": 0.0,
+          "description": "Motion along track during the exposure, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Smear px",
+          "type": "number"
+        }
+      },
+      "title": "BandBlurParts",
+      "type": "object"
+    },
     "BandList": {
       "additionalProperties": false,
       "description": "Bands listed one by one. Order is free; bands may overlap and differ in width.",
@@ -50,6 +88,32 @@
         "items"
       ],
       "title": "BandList",
+      "type": "object"
+    },
+    "BandMtf": {
+      "additionalProperties": false,
+      "description": "The system MTF at Nyquist of one band.",
+      "properties": {
+        "across_track": {
+          "description": "Across track (along a row), 0 to 0.6366.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Across track",
+          "type": "number"
+        },
+        "along_track": {
+          "description": "Along track (down a column), 0 to 0.6366.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Along track",
+          "type": "number"
+        }
+      },
+      "required": [
+        "across_track",
+        "along_track"
+      ],
+      "title": "BandMtf",
       "type": "object"
     },
     "Detector": {
@@ -342,6 +406,21 @@
           "default": null,
           "description": "Response shape of this band; defaults to the list's shape.",
           "title": "Shape"
+        },
+        "native_gsd_m": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0.001,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ground sampling distance at which the sensor records this band, if coarser than the camera's: a whole multiple of it. The band is blurred, averaged over blocks of that size aligned to the image's top left corner, and repeated on the image grid.",
+          "title": "Native GSD (m)"
         }
       },
       "required": [
@@ -402,9 +481,63 @@
       "title": "Metadata",
       "type": "object"
     },
+    "MtfBlur": {
+      "additionalProperties": false,
+      "description": "Blur stated as an agency publishes it: the system MTF at the band's native Nyquist\nfrequency, pixel footprint included. What the square pixel does not explain is taken to be\nGaussian.",
+      "properties": {
+        "type": {
+          "const": "mtf_at_nyquist",
+          "description": "Selects a stated system MTF.",
+          "title": "Type",
+          "type": "string"
+        },
+        "across_track": {
+          "description": "System MTF at Nyquist across track, at most 0.6366 (the pixel alone).",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Across track",
+          "type": "number"
+        },
+        "along_track": {
+          "description": "System MTF at Nyquist along track.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Along track",
+          "type": "number"
+        },
+        "bands": {
+          "description": "Values of single bands, by band id; null: no optical blur is known.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BandMtf"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Bands",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "across_track",
+        "along_track"
+      ],
+      "title": "MtfBlur",
+      "type": "object"
+    },
     "Optics": {
       "additionalProperties": false,
-      "description": "Fore-optics radiometry.",
+      "description": "Fore-optics radiometry and spatial response.",
       "properties": {
         "aperture_diameter_mm": {
           "anyOf": [
@@ -428,9 +561,104 @@
           "maximum": 1,
           "title": "Transmission",
           "type": "number"
+        },
+        "blur": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "mtf_at_nyquist": "#/$defs/MtfBlur",
+                  "parts": "#/$defs/PartsBlur"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/MtfBlur"
+                },
+                {
+                  "$ref": "#/$defs/PartsBlur"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Spatial blur of optics and motion. Without it the image has the pixel's footprint only, so it is sharper than any real camera's.",
+          "title": "Blur"
         }
       },
       "title": "Optics",
+      "type": "object"
+    },
+    "PartsBlur": {
+      "additionalProperties": false,
+      "description": "Blur given by its physical parts, the pixel footprint excluded (the image has it).",
+      "properties": {
+        "diffraction": {
+          "default": false,
+          "description": "Include the diffraction of the circular aperture at the band's centre wavelength (needs aperture_diameter_mm).",
+          "title": "Diffraction",
+          "type": "boolean"
+        },
+        "gaussian_px": {
+          "default": 0.0,
+          "description": "Standard deviation of a Gaussian blur (aberrations), pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Gaussian px",
+          "type": "number"
+        },
+        "jitter_px": {
+          "default": 0.0,
+          "description": "Standard deviation of line-of-sight jitter, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Jitter px",
+          "type": "number"
+        },
+        "smear_px": {
+          "default": 0.0,
+          "description": "Motion along track during the exposure, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Smear px",
+          "type": "number"
+        },
+        "type": {
+          "const": "parts",
+          "description": "Selects blur by its parts.",
+          "title": "Type",
+          "type": "string"
+        },
+        "bands": {
+          "description": "Parts of single bands, by band id, replacing the others; null: no blur.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BandBlurParts"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Bands",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "PartsBlur",
       "type": "object"
     },
     "Platform": {
@@ -661,7 +889,8 @@
       "$ref": "#/$defs/Optics",
       "default": {
         "aperture_diameter_mm": null,
-        "transmission": 0.9
+        "transmission": 0.9,
+        "blur": null
       },
       "description": "Optics radiometry.",
       "title": "Optics"

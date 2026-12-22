@@ -12,12 +12,16 @@ import math
 import os
 from dataclasses import dataclass, replace
 
+from orss.errors import InvalidInstrumentParameterError, SpecValidationError
+from orss.instrument import SensorBlur, blur_from_sensor
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
 from orss.services.specs.crosscheck import RunBundle
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
@@ -25,7 +29,9 @@ __all__ = [
     "RunEstimate",
     "estimate_run",
     "memory_budget_bytes",
+    "run_blur",
     "run_camera",
+    "traced_camera",
 ]
 
 #: Environment variable that limits the memory a run may plan to use, in GB (10^9 bytes).
@@ -131,6 +137,32 @@ def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | Non
     )
 
 
+def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
+    """The sensor's blur on the image of ``camera`` (the run's, or its preview's).
+
+    Raises:
+        SpecValidationError: a blur too wide for a kernel, or a native pixel size that is not a
+            multiple of the camera's at this altitude.
+    """
+    full = Camera.of(bundle.sensor, bundle.acquisition)
+    try:
+        return blur_from_sensor(
+            bundle.sensor,
+            image_gsd_m=camera.nadir_gsd_m,
+            full_gsd_m=full.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+        )
+    except InvalidInstrumentParameterError as exc:
+        raise SpecValidationError(
+            [Issue("sensor", "/optics/blur", IssueCode.INVALID_VALUE, str(exc))]
+        ) from exc
+
+
+def traced_camera(camera: Camera, margin_px: int) -> Camera:
+    """``camera`` with ``margin_px`` more pixels on every side: the same pixels in the middle."""
+    return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
+
+
 def memory_budget_bytes() -> int:
     """``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine's memory."""
     given = os.environ.get(MEMORY_BUDGET_VARIABLE)
@@ -174,7 +206,9 @@ def estimate_run(
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
-    pixels = camera.rows * camera.columns
+    frame_pixels = camera.rows * camera.columns
+    traced = traced_camera(camera, run_blur(bundle, camera).margin(camera.rows, camera.columns))
+    pixels = traced.rows * traced.columns
     samples, step = run.samples_per_pixel, run.transfer_step_nm
     if preview:
         samples = min(samples, settings.samples_per_pixel)
@@ -230,6 +264,6 @@ def estimate_run(
         _SLOW_FACTOR * seconds + 10.0,
         memory,
         pixels * scratch,
-        pixels * output + _METADATA_BYTES,
+        frame_pixels * output + _METADATA_BYTES,
         surfaces,
     )
