@@ -383,3 +383,8 @@ Every package in this phase is verified by using the running app or, for the MCP
 | 7 | Thermal infrared | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
 | 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
+
+## Backlog
+
+- The server says whether a renderer is installed (the Studio now learns it from a refused run).
+- On Simulate, Start run is off while the server is down (for the Simulate developer).
