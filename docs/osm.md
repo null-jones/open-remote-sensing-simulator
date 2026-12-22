@@ -166,7 +166,11 @@ lists what was assumed and what was left out.)
 - Where the map says nothing (`unmapped_ground="auto"`): a gap up to 15 m between paving and a
   building, or enclosed by paving, takes the paving beside it; ground within 15 m of a
   commercial building is a yard; within 12 m of another building, garden; the rest rough grass
-  with bare soil. All of it is named as assumed.
+  with bare soil. Its edges are smoothed outlines. All of it is named as assumed.
+- A kerb 0.12 m wide lies round water areas and where mapped grass meets mapped paving; water
+  areas have a darker rim.
+- Hedges are solid clipped volumes, 0.8 m wide and 1.2 m high where the map gives neither; they
+  stop at buildings, water and cars.
 - Mapped trees, tree rows, hedges and street lamps stand at their places (lamps mapped on a
   road's centre line are counted and left out). Assumed: trees in woods and gardens and, with
   `assume_planting`, a strip between rows of bays that touch back to back. No car or stem
@@ -174,11 +178,12 @@ lists what was assumed and what was left out.)
   not built yet, and are counted. For ground pixels of 0.1 m and more the lighter model level
   is used; the assumed trees are thinned, and the report says by how much, where the renderer
   (20 million triangles) could not hold them.
-- Buildings are flat-roofed solids. Where the map gives no height, level count or material,
+- Buildings are solids. A house with no mapped roof shape gets a gable with tiles of one colour
+  per row (`pitched_roofs`); other roofs are flat. Where the map gives no height, level count or material,
   one is assumed (`services/osm_scene/assumptions.py` holds every value with its basis; widths
   and heights can be changed in `BuilderOptions`) and the report counts it. Metal roofs have
-  sheet joints 1 m apart (assumed) and a weak grime along their edges; the roof of a large
-  commercial building is light metal, 65 % paint and 35 % dust (granite, as a stand-in).
+  sheet joints 1 m apart (assumed) and a weak grime along their edges; the roof of an
+  industrial or shop building, or of one in commercial or industrial land, is light metal, 65 % paint and 35 % dust (granite, as a stand-in).
   Rooflights and roof plant are not mapped, and none are drawn.
 - Asphalt is worn: the bitumen surface `slum:A008`, the most neutral aged-asphalt spectrum of
   the pack, with 40 % of its area exposed stone (a neutral granite). Both are measured; the
@@ -194,7 +199,8 @@ lists what was assumed and what was left out.)
   run's key warnings.
 - A scene beyond the limits gives up detail and says so, else it is refused: use a smaller
   bbox. Too costly to evaluate: outlines and lines simplified (shared corners kept), then the
-  roads' wear. Too large: the assumed trees, the element ids, then the outlines. About 3 500
+  land use under the assumed ground, the roads' patches, kerbs by grass and the rest of the
+  wear. Too large: the assumed trees, the pitched roofs, the element ids, then the outlines. About 3 500
   plain houses fit one scene (without their gardens' trees). Any other failed check is an
   error naming the element.
 
