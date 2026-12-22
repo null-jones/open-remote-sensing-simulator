@@ -61,7 +61,7 @@ reference: today's assembly at 64 samples; four independent first passes each; l
 | 128 px x 16 (197 k) | 1.5e-4 | 2.8e-4 |
 
 `A/L` reached 0.41 (in water-vapour bands), `g` 1.02 (dark) and 1.11 (bright). The bound holds
-with a margin of 3 to 10. At the 4 M budget, 1/sqrt(N) scaling gives about 6e-5 (not
+with a margin of 2 to 10. At the 4 M budget, 1/sqrt(N) scaling gives about 6e-5 (not
 measured). The pixel noise of a run is around 1e-2.
 
 **The common offset is reported, exactly.** The full-size tiles still feed an
