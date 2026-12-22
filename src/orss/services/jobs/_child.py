@@ -9,6 +9,7 @@ validates the result and writes ``outcome.json``. A process that dies before wri
 """
 
 import contextlib
+import errno
 import os
 import traceback
 from pathlib import Path
@@ -33,6 +34,17 @@ _TRACEBACK_CHARS = 4000
 _MAX_ISSUES = 20
 
 
+def _disk_full(exc: BaseException | None) -> bool:
+    """Whether the failure, or what caused it, is a disk (or quota) with no room left."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def _failure(exc: BaseException) -> JobErrorInfo:
     if isinstance(exc, JobError):
         return _error_info(exc)
@@ -45,11 +57,10 @@ def _failure(exc: BaseException) -> JobErrorInfo:
     elif isinstance(exc, SpecError):
         issues = tuple(
             FieldIssue(path=f"{i.document}:{i.path or '/'}", message=i.message, code=str(i.code))
-            for i in exc.issues[:_MAX_ISSUES]
-            if i.is_error
+            for i in [i for i in exc.issues if i.is_error][:_MAX_ISSUES]
         )
     return JobErrorInfo(
-        code="operation_failed",
+        code="disk_full" if _disk_full(exc) else "operation_failed",
         message=f"{type(exc).__name__}: {exc}",
         field_errors=issues,
         exception_type=type(exc).__name__,
