@@ -469,3 +469,18 @@ def test_built_from_optical_constants_and_refusals():
         MaterialTable([Specular("x", WL, nodes, 0.001)])
     with pytest.raises(RenderError, match="have the key"):
         MaterialTable([Specular("x", WL, nodes, 0.1), Specular("x", WL, nodes / 2, 0.1)])
+
+
+def test_the_surface_reflectance_label_is_the_normal_incidence_reflectance():
+    """Criterion of WP-1.15b: the label of a glossy surface, through a render."""
+    material = pane(0.1, 0.5, WL)
+    scene = parts_scene([(*plane(200.0, 0.01), [0])], [material])
+    renderer = Renderer(
+        scene,
+        small_camera(4, 4),
+        30.0,
+        180.0,
+        settings=settings(surface_reflectance=True),
+    )
+    label = next(iter(renderer.tiles())).surface_reflectance(WL)
+    assert label == pytest.approx(np.broadcast_to(material.normal_incidence(), label.shape), 1e-5)

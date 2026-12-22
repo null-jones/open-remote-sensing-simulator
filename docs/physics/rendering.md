@@ -190,6 +190,13 @@ in the mirror direction (16 seeds):
 The sun is still a point, and a diffuse surface lit by the sun through a smooth one (a caustic) is
 very noisy at small `alpha`. No scene document can make these materials yet.
 
+**Cost.** The worn car park (192 × 256 pixels, 16 samples, one glazing material, 2 % of the
+image) with its windscreens as Fresnel glass at `alpha` 0.02 takes the same CPU time as with matt
+glazing (10.7 to 12.0 s either way, on a loaded machine, so differences under about 10 % would
+not show). It records 7 % more path histories (2.59 against 2.42 million), 13 % more distinct
+(pixel, history) pairs, and its largest tile's history table is 92 MB against 86 MB. A scene
+with much glass, or several glass materials, would cost more: not measured.
+
 **The `surface_reflectance` truth** of such a surface is its reflectance at normal incidence (a
 pane: with its interior). For a matt surface the layer is the albedo, the same from every
 direction; a smooth surface has no such number, and reflects more at grazing angles.
