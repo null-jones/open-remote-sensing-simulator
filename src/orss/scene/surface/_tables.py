@@ -1,8 +1,9 @@
 """The calibration tables of layered surfaces, kept between processes.
 
 They take seconds to measure and depend only on their parameters, so each is stored under a
-name made of the parameters and of the code and libraries that compute it, in the user's cache
-directory (:mod:`orss._array_cache`). What is read back equals what was computed to the bit.
+name made of the parameters and of the code, the core (Rust or Python) and the libraries that
+compute it, in the user's cache directory (:mod:`orss._array_cache`). What is read back equals
+what was computed to the bit.
 
 ``ORSS_SURFACE_CACHE`` names the directory, or ``off``; ``ORSS_TABLE_CACHE=off`` switches it
 off too unless ``ORSS_SURFACE_CACHE`` says otherwise. ``ORSS_SURFACE_CACHE_MB`` bounds its
@@ -22,6 +23,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from orss import rust_core
 from orss._array_cache import cache_root, cached_in, limit_bytes
 
 SURFACE_CACHE_VARIABLE = "ORSS_SURFACE_CACHE"
@@ -50,7 +52,10 @@ def stored_table(
 ) -> NDArray[np.float64]:
     """``build()``, through the cache; read-only. ``kind`` and ``parameters`` (nested tuples
     of Python floats) name the table among those of the same code."""
-    key = hashlib.sha256(f"{_fingerprint()}\0{kind}\0{parameters!r}".encode()).hexdigest()
+    core = rust_core.core_in_use()  # the last bits may differ between the cores
+    key = hashlib.sha256(
+        f"{_fingerprint()}\0{core['name']} {core['version']}\0{kind}\0{parameters!r}".encode()
+    ).hexdigest()
     table = cached_in(
         cache_root(SURFACE_CACHE_VARIABLE, "surface-tables"),
         key,

@@ -137,6 +137,15 @@ def test_other_parameters_or_code_make_another_entry(
     assert len(_entries(cache)) == 3
 
 
+def test_each_core_has_its_own_entries(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("python", "rust"):
+        core = {"name": name, "version": "1"}
+        monkeypatch.setattr(_tables.rust_core, "core_in_use", lambda core=core: core)
+        weights._offsets(_SHARES, 2.0)
+        _forget()
+    assert len(_entries(cache)) == 2
+
+
 def test_the_size_is_bounded(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORSS_SURFACE_CACHE_MB", "0")
     weights._offsets(_SHARES, 2.0)
