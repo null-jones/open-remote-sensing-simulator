@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from orss.errors import SpecValidationError
+from orss.errors import InvalidInstrumentParameterError, SpecValidationError
+from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec
@@ -24,6 +25,7 @@ from orss.services.specs.crosscheck import (
     load_run_bundle,
     read_mesh_extents,
 )
+from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
 __all__ = ["RunCheck", "check_project_run", "check_run", "check_run_file"]
@@ -120,7 +122,30 @@ def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunChec
         mesh_bounds=bounds,
         scatter_ids=tuple(bundle.scene.scatter),
     )
-    return RunCheck(summarise_run(bundle), geometry, bundle.warnings, bundle, bounds)
+    warnings = (*bundle.warnings, *_sharpness(bundle))
+    return RunCheck(summarise_run(bundle), geometry, warnings, bundle, bounds)
+
+
+def _sharpness(bundle: RunBundle) -> list[Issue]:
+    """What the run would warn about a stated blur (:meth:`SensorBlur.notes`). A sensor that
+    states none is a correct document: only the run says that its image is sharper."""
+    sensor = bundle.sensor
+    if sensor.optics.blur is None:
+        return []
+    camera = Camera.of(sensor, bundle.acquisition)
+    try:
+        blur = blur_from_sensor(
+            sensor,
+            image_gsd_m=camera.nadir_gsd_m,
+            full_gsd_m=camera.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+        )
+    except InvalidInstrumentParameterError:
+        return []  # planning the run refuses it, with the field
+    return [
+        Issue("sensor", "/optics/blur", IssueCode.APPROXIMATED, text, severity=Severity.WARNING)
+        for text in blur.notes([band.id for band in sensor.band_table()])
+    ]
 
 
 def check_run_file(run_path: Path) -> RunCheck:

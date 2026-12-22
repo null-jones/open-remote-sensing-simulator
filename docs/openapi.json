@@ -2426,6 +2426,12 @@
             "description": "of the picture, at most 1024 pixels a side",
             "title": "Width",
             "type": "integer"
+          },
+          "without_blur": {
+            "default": false,
+            "description": "true: the sensor has a blur that the live picture does not show; the finished picture does, and is less sharp",
+            "title": "Without Blur",
+            "type": "boolean"
           }
         },
         "required": [

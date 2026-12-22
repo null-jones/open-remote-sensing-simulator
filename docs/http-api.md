@@ -116,7 +116,10 @@ The live state says:
 - `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
   noise; `seconds_left`: rough, null until a tenth of the
   tiles are finished and while finishing; `white`: the stretch in use;
-  `version`, `updated_utc`.
+  `version`, `updated_utc`;
+- `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so
+  it is less sharp. With blur the renderer also traces a margin, which the pictures leave out; the
+  first tile of each row and column is narrower than `tile_px` by it.
 
 Finished tiles use the quicklook's bands and gamma. Two things are only known at the end and are
 estimated until then: the white level (the 99th percentile) and the light from the surroundings,

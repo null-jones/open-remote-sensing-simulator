@@ -92,6 +92,14 @@ more disk than is free is refused before anything is loaded or rendered.
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
+**Blur.** A sensor with `optics.blur` or a band with `native_gsd_m` ([specs.md](specs.md)) renders a
+margin beyond the frame, blurs radiance (and so `dn`, `toa_reflectance` and the sampling noise),
+averages coarser bands over their own pixels and leaves the labels and `surface_reflectance` as
+they are; `provenance.extra.blur` records what was applied. The blur is applied to whole pixels, so single
+pixels on sharp edges are typically off by 1 to 2 % of the local contrast and can be off by more than
+10 %. A sensor that states no blur gives an
+image sharper than any camera's, and the run says so.
+
 A material whose reflectance is a number or a table typed into a document is marked
 **illustrative**: nothing says it was measured. `library` and `class` spectra come from the
 material pack.
@@ -190,7 +198,8 @@ the products are the same bytes with it or without, it is not recorded in them, 
 the job's directory and are removed when the job ends, and if it fails it stops with one line in the
 job's log. The extra camera samples are at most 1 % of the run's (the first pass alone may be more,
 up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
-pass would add a good part to it. `orss run` on the command line makes none.
+pass would add a good part to it. `orss run` on the command line makes none. The pictures are
+without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
 
 ## From Python
 
@@ -216,3 +225,4 @@ print("\n".join(report.lines()))
   ([specs.md](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared
   with an independent renderer through the whole chain.
+- The live picture is without the sensor's blur; the state says so (`without_blur`), Studio does not show it yet, and with a blur its tile grid is off by the traced margin, a few pixels.

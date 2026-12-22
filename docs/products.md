@@ -152,7 +152,9 @@ assert provenance.spectra[0].license == "CC0-1.0"
   define its content), stored and returned unchanged; `null` if none was given.
 * Each array's `orss_layer` attribute holds `kind`, `unit`, `nodata` (`"NaN"` for float
   layers, an integer, or null), `description`, `source_dtype` and `bands`
-  (`{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}` or null).
+  (`{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}` or null, plus
+  `"native_gsd_m": [...]` when a band's own pixel is coarser than the grid: the layer then holds
+  whole blocks of one value).
 * Dimension names are `row`, `col`, `band`.
 * **Dtype.** Float layers are stored as float32 unless `keep_dtype=True`; integer and bool
   layers always keep their dtype. A finite value beyond the float32 range is an error,
@@ -247,8 +249,8 @@ writes a bundle directory `directory/name` containing:
 
 The header has `samples` (columns), `lines` (rows), `bands`, `header offset = 0`,
 `file type = ENVI Standard`, `data type`, `interleave`, `byte order`,
-`wavelength units = Nanometers`, `wavelength`, `fwhm` and `band names` (when the layer has
-them), `data ignore value` (integer layers with a nodata value), a `description` naming the
+`wavelength units = Nanometers`, `wavelength`, `fwhm`, `band names` (when the layer has
+them), `orss band native gsd m` (when stated), `data ignore value` (integer layers with a nodata value), a `description` naming the
 provenance file, and `orss ...` keys: format version, layer name, kind, unit, description,
 nodata, the provenance file name with its SHA-256 (`orss provenance sha256`) and the SHA-256
 of the data file (`orss data sha256`). The reader checks both.

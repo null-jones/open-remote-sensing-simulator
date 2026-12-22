@@ -106,6 +106,7 @@ ENVI_DATA_TYPES: Mapping[int, np.dtype[Any]] = {
 """Supported ENVI ``data type`` codes and their NumPy dtypes."""
 
 _CODE_BY_NAME = {dtype.name: code for code, dtype in ENVI_DATA_TYPES.items()}
+_NATIVE_GSD_FIELD = "orss band native gsd m"
 ENVI_FORMAT_VERSION = 1
 WRITE_BLOCK_BYTES = 16 * 2**20
 """The writer reads, converts and writes blocks of at most this many bytes (in the layer's
@@ -181,6 +182,9 @@ def _header_text(
             fields.append(("fwhm", _format_list([repr(v) for v in layer.bands.fwhm_nm])))
         if layer.bands.names is not None:
             fields.append(("band names", _format_list(list(layer.bands.names))))
+        if layer.bands.native_gsd_m is not None:
+            native = [repr(v) for v in layer.bands.native_gsd_m]
+            fields.append((_NATIVE_GSD_FIELD, _format_list(native)))
     if isinstance(layer.nodata, int):
         fields.append(("data ignore value", str(layer.nodata)))
     fields += [
@@ -640,7 +644,8 @@ def _band_table(header: EnviHeader) -> BandTable | None:
         names = (names_value,) if isinstance(names_value, str) else names_value
     assert centres is not None  # noqa: S101 - "wavelength" is present
     try:
-        return BandTable(centres, fwhm, names)
+        native = _float_list(fields, _NATIVE_GSD_FIELD, header.bands, 1.0)
+        return BandTable(centres, fwhm, names, native)
     except InvalidProductError as exc:
         raise CorruptProductError(f"ENVI band metadata: {exc}") from exc
 

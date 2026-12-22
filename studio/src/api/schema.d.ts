@@ -1881,6 +1881,12 @@ export interface components {
              * @description of the picture, at most 1024 pixels a side
              */
             width: number;
+            /**
+             * Without Blur
+             * @description true: the sensor has a blur that the live picture does not show; the finished picture does, and is less sharp
+             * @default false
+             */
+            without_blur: boolean;
         };
         /** LocatedProblem */
         LocatedProblem: {
