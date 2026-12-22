@@ -12,11 +12,12 @@ from PIL import Image
 from typer.testing import CliRunner
 
 from orss.cli.main import app
+from orss.scene.spec.models import SceneSpec
 from orss.services import create_project, save_document
 from orss.services.geometry import check_project_run, check_run_file, render_check
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import instances_of
-from orss.services.geometry.plan import draw_plan
+from orss.services.geometry.plan import draw_plan, ground_shapes
 from orss.services.specs.acquisition import effective_acquisition
 
 EXAMPLES = Path(__file__).parents[3] / "examples"
@@ -166,3 +167,57 @@ def test_orss_check_shows_warnings_and_still_succeeds(tmp_path: Path) -> None:
     done = CliRunner().invoke(app, ["check", str(tmp_path / "e" / "vehicles_uav.run.yaml")])
     assert done.exit_code == 0
     assert "[partly_below_ground]" in done.output
+
+
+def test_the_plan_fills_the_areas_and_lines_of_the_ground_in_class_colours() -> None:
+    def ring(x: float, y: float, side: float) -> list[list[float]]:
+        return [[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+
+    def layer(cls: str, **mask: object) -> dict[str, object]:
+        masks = [{"type": "inside_areas", **mask}]
+        return {
+            "type": "noise",
+            "material": "m",
+            "coverage": 1,
+            "semantic_class": cls,
+            "masks": masks,
+        }
+
+    document = {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 40, "solar_azimuth_deg": 150},
+        "ground": {"material": "land", "semantic_class": "soil"},
+        "materials": {
+            "m": {"reflectance": 0.2},
+            "land": {
+                "type": "layered",
+                "base": {"material": "m"},
+                "layers": [
+                    layer("grass", areas=[{"outer_m": ring(-30, -30, 60),
+                                           "holes_m": [ring(-10, -10, 20)]}]),
+                    layer("road", lines=[{"points_m": [[-40, 20], [40, 20]], "width_m": 6}]),
+                ],
+            },
+        },
+    }  # fmt: skip
+    built, camera = SceneSpec.model_validate(document), sensor()
+    acquisition = effective_acquisition(None, built, camera)
+    png = draw_plan(
+        instances_of(built, {}),
+        Camera.of(camera, acquisition),
+        None,
+        check({}),
+        "soil",
+        ground_shapes(built),
+    )
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+
+    def at_m(x: float, y: float) -> object:
+        return image.getpixel((int(400 + x * 800 / 112), int(400 - y * 800 / 112)))
+
+    grass, road, soil = at_m(-20, -20), at_m(25, 20), at_m(45, -45)
+    assert len({grass, road, soil}) == 3
+    assert at_m(5, -5) == soil  # the hole
+    assert at_m(-40, 22) == road  # inside the width, at the line's round end
+    assert at_m(0, 27) == grass

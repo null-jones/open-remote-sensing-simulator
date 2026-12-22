@@ -346,9 +346,9 @@ class AreaShape(SpecModel):
 class WidthLine(SpecModel):
     """Connected straight lines of one width, with round ends and joins."""
 
-    points_m: Annotated[
-        tuple[Point2, ...], Field(min_length=2, max_length=MAX_MASK_CORNERS)
-    ] = Field(description="Points [east, north] in order.")
+    points_m: Annotated[tuple[Point2, ...], Field(min_length=2, max_length=MAX_MASK_CORNERS)] = (
+        Field(description="Points [east, north] in order.")
+    )
     width_m: LineWidth = Field(description="Full width in metres, 0.05 to 200.")
 
 

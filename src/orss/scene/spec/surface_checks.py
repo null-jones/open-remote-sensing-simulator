@@ -223,7 +223,7 @@ def _layer_seconds(layer: object) -> float:
     for mask in getattr(layer, "masks", ()):
         seconds += 0.1
         if isinstance(mask, InsideAreasMask):
-            seconds += 1.0 + 0.01 * _edge_tests(mask)
+            seconds += 0.01 * _edge_tests(mask)
     return seconds
 
 

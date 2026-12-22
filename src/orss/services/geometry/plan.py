@@ -14,11 +14,13 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from orss.scene.spec.models import SceneSpec
+from orss.scene.spec.surfaces import AreaShape, InsideAreasMask, LayeredMaterial, WidthLine
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
 from orss.services.geometry.models import GeometryReport
 
-__all__ = ["draw_plan"]
+__all__ = ["GroundShapes", "draw_plan", "ground_shapes"]
 
 FloatArray = NDArray[np.float64]
 
@@ -28,6 +30,14 @@ _MARGIN = 20
 _WATER = (190, 219, 240)
 _LAND = (222, 212, 184)
 _WATER_WORDS = frozenset({"water", "sea", "ocean", "river", "lake", "pond", "harbour", "canal"})
+#: Pale ground colours, so that the objects stand out: by the words of a class, else in turn.
+_GROUND_WORDS = (
+    (frozenset({"vegetation", "grass", "lawn", "wood", "forest", "tree", "park"}), (188, 214, 160)),
+    (frozenset({"road", "paved", "asphalt", "parking", "path", "pavement"}), (186, 186, 190)),
+    (frozenset({"building", "roof"}), (214, 170, 160)),
+    (frozenset({"sand", "beach"}), (240, 226, 160)),
+)
+_GROUND_OTHERS = ((204, 190, 226), (238, 200, 168), (176, 214, 204))
 _INK = (30, 30, 30)
 _RED = (204, 0, 0)
 _BLUE = (0, 70, 170)
@@ -133,6 +143,75 @@ def _arrow(
 def _ground_colour(ground_class: str) -> tuple[int, int, int]:
     words = set(re.split(r"[_.\-]", ground_class))
     return _WATER if words & _WATER_WORDS else _LAND
+
+
+@dataclass(frozen=True)
+class GroundShapes:
+    """Where one labelled layer of the ground lies: the outlines of its ``inside_areas`` mask."""
+
+    semantic_class: str
+    areas: tuple[AreaShape, ...]
+    lines: tuple[WidthLine, ...]
+
+
+def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
+    """The labelled layers of the scene's ground that say where they lie, lowest first."""
+    material = scene.materials[scene.ground.material]
+    if not isinstance(material, LayeredMaterial):
+        return ()
+    return tuple(
+        GroundShapes(layer.semantic_class, mask.areas, mask.lines)
+        for layer in material.layers
+        if layer.semantic_class is not None
+        for mask in layer.masks
+        if isinstance(mask, InsideAreasMask) and not mask.invert
+    )
+
+
+def _class_colours(classes: Sequence[str]) -> dict[str, tuple[int, int, int]]:
+    found: dict[str, tuple[int, int, int]] = {}
+    others = 0
+    for name in classes:
+        words = set(re.split(r"[_.\-]", name))
+        colour = _WATER if words & _WATER_WORDS else None
+        colour = colour or next((c for known, c in _GROUND_WORDS if words & known), None)
+        if colour is None:
+            colour = _GROUND_OTHERS[others % len(_GROUND_OTHERS)]
+            others += 1
+        found[name] = colour
+    return found
+
+
+def _fill(shapes: GroundShapes, to: "_Map") -> Image.Image:
+    """A mask of the map, 255 where the layer lies."""
+    mask = Image.new("L", (_MAP, _MAP), 0)
+    draw = ImageDraw.Draw(mask)
+    for area in shapes.areas:
+        outer = [to(*p) for p in area.outer_m]
+        if not area.holes_m:
+            draw.polygon(outer, fill=255)
+            continue
+        # A hole leaves out part of its own area only, not of another: draw it apart.
+        left = max(math.floor(min(x for x, _ in outer)), 0)
+        top = max(math.floor(min(y for _, y in outer)), 0)
+        right = min(math.ceil(max(x for x, _ in outer)) + 1, _MAP)
+        bottom = min(math.ceil(max(y for _, y in outer)) + 1, _MAP)
+        if right <= left or bottom <= top:
+            continue
+        apart = Image.new("L", (right - left, bottom - top), 0)
+        inner = ImageDraw.Draw(apart)
+        inner.polygon([(x - left, y - top) for x, y in outer], fill=255)
+        for hole in area.holes_m:
+            inner.polygon([(x - left, y - top) for x, y in (to(*p) for p in hole)], fill=0)
+        mask.paste(255, (left, top), apart)
+    for line in shapes.lines:
+        points = [to(*p) for p in line.points_m]
+        width = max(round(line.width_m * to.scale), 1)
+        draw.line(points, fill=255, width=width, joint="curve")
+        for x, y in (points[0], points[-1]):
+            radius = width / 2
+            draw.ellipse([x - radius, y - radius, x + radius, y + radius], fill=255)
+    return mask
 
 
 def _overlaps(a: Box, b: Box) -> bool:
@@ -264,12 +343,14 @@ def draw_plan(
     sun: tuple[float, float] | None,
     report: GeometryReport,
     ground_class: str = "ground",
+    ground_layers: Sequence[GroundShapes] = (),
 ) -> bytes:
-    """A PNG (1140 x 800) of the footprint, the ground, the objects by class (a group as one),
+    """A PNG (1140 x 800) of the footprint, the ground and the areas of its labelled layers
+    (:func:`ground_shapes`), the objects by class (a group as one),
     the heights of tall and stacked ones, the sun and shadows, the camera, a scale bar and
     north. Objects with a problem are outlined red and numbered; the numbers are listed beside
     the map."""
-    return _png(_compose(items, camera, sun, report, ground_class)[0])
+    return _png(_compose(items, camera, sun, report, ground_class, ground_layers)[0])
 
 
 def _compose(
@@ -278,6 +359,7 @@ def _compose(
     sun: tuple[float, float] | None,
     report: GeometryReport,
     ground_class: str,
+    ground_layers: Sequence[GroundShapes] = (),
 ) -> tuple[Image.Image, PlanLayout]:
     footprint = camera.footprint()
     image_points = np.array(footprint if footprint is not None else [camera.target_m])
@@ -301,6 +383,11 @@ def _compose(
     if footprint is not None:
         outline = [to(*p) for p in footprint]
         draw.polygon(outline, fill=ground)
+
+    laid = _class_colours(list(dict.fromkeys(g.semantic_class for g in ground_layers)))
+    for shapes in ground_layers:
+        canvas.paste(laid[shapes.semantic_class], (0, 0), _fill(shapes, to))
+    draw = ImageDraw.Draw(canvas)
 
     corners = items.corners()
     class_of = dict(zip(items.things, items.classes, strict=True))
@@ -489,6 +576,7 @@ def _compose(
         lines.append(("boxed: top above ground (xN alike)", None, _INK))
     lines.append(("", None, _INK))
     lines.append((f"ground: {ground_class}", ground, _INK))
+    lines += [(f"  {name}", swatch, _INK) for name, swatch in list(laid.items())[:8]]
     lines.append((f"Objects: {len(set(items.things))}", None, _INK))
     for c in classes[:12]:
         count = sum(1 for value in class_of.values() if value == c)

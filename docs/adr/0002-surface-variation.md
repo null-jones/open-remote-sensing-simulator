@@ -67,7 +67,7 @@ each layer's weight among its spectra and brightness copies. No CI test depends 
 - **Random noise per band:** unphysical; it invents spectra no material has.
 - **More geometry everywhere:** right for near-ground views, far too heavy at airborne scale.
 
-## Amendment 1 (proposed): one mask for many areas and lines (WP-2.10b-2)
+## Amendment 1: one mask for many areas and lines (WP-2.10b-2)
 
 **Why.** A mask holds one polygon of at most 100 corners without holes, and masks multiply. A
 mapped scene has outlines of 250 corners with holes, and 105 road stretches of differing widths.
@@ -76,6 +76,11 @@ mapped scene has outlines of 250 corners with holes, and 105 road stretches of d
 together at least one. It is 1 where the point is in any area (even-odd within one area, so holes
 are holes) or within half a width of any line, else 0; `invert` as for other masks. Hard edges:
 the pixel's samples anti-alias them. It multiplies with the other masks as before.
+
+A point on a side that two areas share is in exactly one of them: each edge is taken from its
+lower end, so both compute the same numbers (half-open rule). Lines have round ends and joins.
+Ragged natural borders will need more than a hard edge: a later optional field of the mask can
+add it without breaking documents.
 
 **Evaluation and index.** A uniform grid over the areas' boxes gives the candidates at a hit; each
 area keeps its edges in horizontal slabs (about 8 edges each) and a ray is cast through one slab
@@ -88,22 +93,39 @@ work as now. Wear layers take one mask holding all paved areas and roads. Worn c
 layers already, so MAX_LAYERS goes from 32 to 64 (the cost check still bounds the time).
 
 **Views.** The 3D view bakes its ground texture from these weights (2048 texels over 1 km are
-0.5 m, so markings blur). The plan view paints the ground one colour today: it will fill the areas and lines in their class colours,
-drawn from the document, not by evaluating the field.
+0.5 m, so markings blur). The plan view fills the areas and lines in their class colours,
+drawn from the document, not by evaluating the field, for the ground's layers that have a
+`semantic_class`.
 
-**Limits** (per mask; refused naming the field): 10 000 areas, 10 000 corners per ring, 200 000
-corners in all, 10 000 lines, 200 000 line points, width 0.05 to 200 m. The cost check charges a
-fixed amount plus the most area boxes over one point, and refuses over 64.
-**Measured** (prototype outside the library; one core; 1 M points; Apple laptop with load
-average 100 to 300 on 8 cores, so times are high and to be repeated on a quiet machine):
+**Limits** (per mask; refused naming the field): 20 000 corners and line points in all, 5 000
+areas, 5 000 lines, 1 000 holes in an area, width 0.05 to 200 m. The corner limit comes from the
+document, which is read, checked and saved as text on every edit (processor time, 8-core Mac at
+a load average of about 260, so high):
+
+| Corners | Check | Save | Read | Resave | Patch |
+|---|---|---|---|---|---|
+| 3 000 | 0.08 s | 0.4 s | 0.07 s | 0.1 s | 0.5 s |
+| 20 000 | 0.5 s | 1.3 s | 0.7 s | 0.8 s | 4.1 s |
+| 60 000 | 1.5 s | 3.0 s | 2.2 s | 2.7 s | refused (document limits) |
+| 200 000 (limits lifted) | 5.6 s | 7.6 s | 6.0 s | 7.6 s | refused |
+
+The Studio editor's own display time was not measured. Larger places should, later, keep their
+outlines in a file beside the scene, checked by hash like meshes, which several layers can name.
+
+The cost check adds 0.01 s per million points for each edge or line piece that a point may be
+tested against where the mask is busiest, and refuses over 2 000 (this replaces the count of
+overlapping boxes first proposed, which did not see ragged outlines).
+
+**Measured** on the finished code (processor time, one core, 1 M points, load average about 100):
+
 | Case | Time per point |
 |---|---|
-| Utrecht: 6 area classes, 95 areas, 2 900 corners, over 840 x 600 m | 1.1 us together |
-| the same, one `InsidePolygon` per area, no index or holes | 11 us |
-| Utrecht: 105 stretches, 673 segments, as two `near_polyline` | 0.06 us together |
-| For scale: the `car_park` pavement, 27 layers | 16 us |
-| 2 000 areas of 250 corners with a hole; 20 000 of 8 | 2.2 us (30 MiB); 0.8 us (built in 5 s) |
-| 200 overlapping areas of 500 corners | 20 us |
-| one ragged area of 100 000 corners | 170 us: hence 10 000 per ring |
+| Utrecht: 95 areas, 2 858 corners, over 600 m square | 1.1 us |
+| the same, one `InsidePolygon` per area, no index or holes | 10 us |
+| Utrecht: 105 road stretches; the same with widths of 1 to 20 m | 0.03 us; 0.07 us |
+| one ring of 10 000 corners, smooth; ragged by 2 % of its radius | 0.4 us; 1.9 us |
+| 2 000 areas of 8 corners; 80 of 250 corners with holes of 250; 5 000 of 4 | 0.8, 0.1, 0.4 us |
+| all the Utrecht layers together (7: six area classes and roads), as weights | 1.3 us |
 
-It agreed with `InsidePolygon`, holes removed, at 20 000 points in each class. Not measured: lines with widths of their own, the 10 000-corner ring, and rendering with it.
+Rendering the Utrecht ground, 256 x 256 pixels, 16 samples, took 3.3 s against 1.4 s for a plain
+ground (processor time, best of three, load about 100): 2.4 times, within the factor of 6.

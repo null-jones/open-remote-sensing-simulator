@@ -270,6 +270,13 @@ Strokes are `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing` and `
 hold; `invert` flips one): `inside_polygon`, `near_edge`, `near_polyline`, `near_footprints`,
 and `near_objects` (`semantic_classes`, for stains under parked vehicles; not meshes).
 
+`inside_areas` covers many outlines and lines at once, for mapped places: `areas`, each with
+`outer_m` and optional `holes_m`, and `lines`, each with `points_m` and `width_m`; it is 1 inside
+any area or within half a width of any line, with hard edges, round line ends, and each point of
+a side two areas share in exactly one. One mask holds at most 20 000 corners and line points.
+Give a layer `coverage: 1` and a `semantic_class` to label what it covers; `orss check --plan`
+draws the ground's labelled layers in class colours. A surface has at most 64 layers.
+
 **Randomness.** A layer's pattern comes from the scene `seed`, the surface's id and the layer's
 `name` (or, unnamed, its content other than brightness), never its position, so inserting a
 layer changes no other. Naming a layer (or setting `seed`) keeps its seed while you tune it:

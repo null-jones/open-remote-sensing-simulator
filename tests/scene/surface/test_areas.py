@@ -226,9 +226,7 @@ def errors(mask: dict[str, Any]) -> list[tuple[str, str]]:
         ),
     ],
 )
-def test_the_mask_says_what_is_wrong_and_where(
-    mask: dict[str, Any], path: str, words: str
-) -> None:
+def test_the_mask_says_what_is_wrong_and_where(mask: dict[str, Any], path: str, words: str) -> None:
     found = errors({"type": "inside_areas", **mask})
     assert any(f"/masks/0/{path}" in where and words in what for where, what in found), found
 
