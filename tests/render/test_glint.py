@@ -123,8 +123,8 @@ def test_a_smooth_surface_needs_a_sun_of_some_size():
 # --------------------------------------------------------------------------- flux of a glint
 
 SUN_ZENITH = 40.0
-#: a larger sun than the real one, so that a few samples in each pixel find a mirror's glint
-TEST_RADIUS_DEG = 2.0
+# A radius of 2 degrees, larger than the sun's, so that a few samples in each pixel find a
+# mirror's glint.
 CAP = 0.35  # rad of normals about the glint's
 SPHERE_M = 1.0
 
@@ -180,10 +180,14 @@ def _expected_flux(alpha: float) -> np.ndarray:
     return value * SPHERE_M**2 / 4 * g * float(np.sum(2 * math.pi * np.sin(theta) * d * measure))
 
 
-@pytest.mark.parametrize("alpha", [0.0, 0.01, 0.02])
-def test_the_flux_of_a_glint_does_not_depend_on_the_roughness(alpha):
-    """Summed over the picture of a curved mirror, which is over all the mirrored directions.
-    1 % is the node bound of this metal and the flat facets of the sphere."""
+@pytest.mark.parametrize(
+    ("alpha", "radius_deg"),
+    [(0.0, 2.0), (0.01, 2.0), (0.02, 2.0), (0.02, 0.0), (0.1, 0.0), (0.1, 2.0)],
+)
+def test_the_flux_of_a_glint_does_not_depend_on_the_roughness(alpha, radius_deg):
+    """Summed over the picture of a curved mirror, which is over all the mirrored directions,
+    for a disc and for a point sun (radius 0). 1 % is the node bound of this metal and the flat
+    facets of the sphere."""
     mesh, matrix = _cap()
     scene = parts_scene([(mesh, matrix, [0])], [metal("steel-like", alpha, WL)])
     gsd, size = 0.006, 120
@@ -195,7 +199,7 @@ def test_the_flux_of_a_glint_does_not_depend_on_the_roughness(alpha):
             SUN_ZENITH,
             180.0,
             settings=settings(samples_per_pixel=16, seed=seed),
-            sun_angular_radius_deg=TEST_RADIUS_DEG,
+            sun_angular_radius_deg=radius_deg,
         )
 
     k_dir, _ = renders(make, 8, 170)

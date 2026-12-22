@@ -258,7 +258,7 @@ a glint's flux is unaffected. Other surfaces keep the point sun (the difference 
 
 The flux of a glint does not depend on the roughness: over a curved mirror it is
 `F r² / 4` (times the integral of `D G`, 1 to within 0.1 % here) for `alpha` 0, 0.01 and 0.02
-alike (`tests/render/test_glint.py`).
+alike, and a point sun gives the same flux for rough mirrors (`tests/render/test_glint.py`).
 
 **Smooth surfaces are all or nothing.** Each sample either sees the disc or does not. A flat
 mirror-smooth facade, roof or window glints only where the view direction, which turns by 0.53°
