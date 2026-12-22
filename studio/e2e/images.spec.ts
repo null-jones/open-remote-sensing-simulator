@@ -29,6 +29,9 @@ test('bands, contrast, spectra, area, labels and CSV', async ({ page, request })
   await page.getByRole('radio', { name: 'Colour infrared' }).check();
   await expect(page.getByTestId('stretch')).not.toHaveText(before!);
   await page.getByRole('slider', { name: /White/ }).fill('90');
+  // A preset that the line above the picture has no room for is here.
+  await page.getByRole('combobox', { name: 'Preset' }).selectOption('swir');
+  await expect(shown).toContainText(/^R 2\d{3}/);
   await page.getByRole('radio', { name: 'Single band' }).check();
   await expect(shown).toHaveText(/^\d+(\.\d+)? nm$/);
   await page.getByRole('radio', { name: 'True colour' }).check();

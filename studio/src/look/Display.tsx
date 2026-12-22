@@ -63,6 +63,23 @@ export function Display(props: {
               ]}
             />
           )}
+          {/* The line above the picture holds three presets; all of them are here. */}
+          {state.presets.length > 3 && (
+            <Select
+              label="Preset"
+              value={
+                state.presets.find((p) => mode === 'rgb' && p.bands.join() === rgb.join())?.id ?? ''
+              }
+              options={[
+                { value: '', label: 'Own bands' },
+                ...state.presets.map((p) => ({ value: p.id, label: p.label })),
+              ]}
+              onChange={(v) => {
+                const p = state.presets.find((q) => q.id === v);
+                if (p) set({ mode: 'rgb', rgb: p.bands });
+              }}
+            />
+          )}
           {shown.map((b, i) => {
             const channel = shown.length === 3 ? ['Red', 'Green', 'Blue'][i]! : 'Band';
             return (
