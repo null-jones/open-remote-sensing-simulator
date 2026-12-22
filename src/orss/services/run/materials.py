@@ -250,7 +250,8 @@ class RunSpectra:
                             f"{path}/class",
                             IssueCode.UNKNOWN_REFERENCE,
                             f"no spectrum of class {source.class_id!r} in the material pack "
-                            f"covers this run{why}. It has {', '.join(available)}",
+                            f"covers this run{why}. It has "
+                            f"{', '.join(available) or 'no class that does'}",
                             source.class_id,
                         )
                     ]

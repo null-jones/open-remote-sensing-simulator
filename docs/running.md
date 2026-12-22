@@ -94,7 +94,12 @@ disk free than the run needs.
 
 The check over HTTP and MCP answers for each quality separately: `qualities.preview` and
 `qualities.full` each hold `can_run` and, if false, the `reason` (product size, material pack,
-memory or disk).
+spectra, memory or disk).
+
+A sensor whose bands a material's library spectra are not measured in is refused by the check too,
+with the class and the missing range: it resolves the scene's spectra with the same calls as the
+run, against the configured pack. It never builds a pack for this (one not built yet is not
+looked into), and leaf transmittances are left to the run.
 
 ## What is written
 
