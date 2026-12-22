@@ -65,6 +65,33 @@ source, neither tied to a grid:
 * **Tabulated.** `solar_irradiance_from_arrays` and `load_solar_irradiance_text` keep the samples
   the user supplies. No measured spectrum is bundled.
 
+**The measured sun (`solar_file.py`).** A run reads the TSIS-1 Hybrid Solar Reference Spectrum,
+version 2 (Coddington et al. 2021, doi:10.1029/2020GL091709; data doi:10.25980/ta3f-7h90; 0.1 nm
+samples of `Vacuum Wavelength` and `SSI` at 1 AU, 202 to 2730 nm), if the user has it: see
+`ORSS_SOLAR_SPECTRUM` in `docs/running.md`. It is not bundled (no licence statement was found).
+Its wavelengths are vacuum ones, as ORSS's and the gas table's are. Checked against independent
+figures: the Ca II, H-alpha and Ca-triplet cores lie within 0.04 nm of the published air
+wavelengths converted to vacuum; box means over the Landsat 7 ETM+ band limits are within 4 % of
+the USGS band irradiances (ChKur spectrum: +2.3, +0.6, +0.3, -1.1, -1.5, -3.5 % for bands 1-5
+and 7); it integrates to 1325.8 W m⁻² over 202-2730 nm (97.4 % of a total solar irradiance of
+1361) and 1202.3 W m⁻² over 400-2400 nm (no published figure for that interval was found).
+
+**Sun times gas: what remains.** A band radiance is the average of sun × transmittance over the
+band. The gas table holds one solar value per 1 nm cell (the cell's mean) and resolves
+transmittance inside it. Line by line (standard atmosphere, 1/cos 40° + 1), comparing this with
+sun × transmittance averaged inside each cell, the neglected correlation is at most 0.27 % for a
+1 nm band, 0.14 % for 5 nm and 0.04 % for 10 nm (all at the O2 A band; under 0.02 % at the
+Fraunhofer lines). Multiplying whole-band averages instead would be 0.5 to 0.7 % off at O2 A.
+The larger limit is the **1 nm cells themselves**: a band is rebuilt from values constant over
+1 nm, so at the centre of a line the error for Gaussian bands of 1 / 5 / 10 nm width is about
+33 / 0.5 / 0.2 % at Ca H and K, 8 / 0.1 / 0.01 % at H-alpha, 12 / 0.15 / 0.02 % at the Ca triplet
+and 37 / 1.0 / 0.2 % at O2 A. (An emulation of the cells with exact band integrals, not the
+run's response matrix.) **Bands near 1 nm wide at strong lines are not to be trusted:** they can be 8 to 37 % off.
+Bands of 5 nm and wider are within about 1 %.
+The bundled library states no wavelength medium for material spectra (see `spectral.md`). The
+h5py wheel (BSD-3-Clause) bundles HDF5 (BSD-style, `hdf5.txt` in the wheel) and zlib; its licence
+files and the libraries' links showed no GPL or LGPL part (macOS arm64 wheel checked).
+
 Irradiance scales as `1/d²` with `d` the Earth-Sun distance in AU. A `SolarSpectrum` is **always
 the spectrum at 1 AU** (the constructors take no distance); only the atmosphere backends divide
 it by `d²`, once.
