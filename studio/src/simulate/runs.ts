@@ -59,6 +59,21 @@ export function apart(all: readonly Settings[]): string[][] {
   return all.map((s) => [...(s.quick ? ['Quick'] : []), ...differs.flatMap((key) => s[key] ?? [])]);
 }
 
+/** When a run was started, on the reader's own clock: the time, with the date when it was not
+ * today and the year when it was not this one. */
+export function clockText(utc: string, now = new Date()): string {
+  const at = new Date(utc);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const time = `${two(at.getHours())}:${two(at.getMinutes())}`;
+  if (at.toDateString() === now.toDateString()) return time;
+  const year = at.getFullYear() === now.getFullYear() ? '' : ` ${at.getFullYear()}`;
+  return `${at.getDate()} ${MONTHS[at.getMonth()]}${year} ${time}`;
+}
+
+/** The whole of it, for hover. */
+export const fullDate = (utc: string) =>
+  new Date(utc).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'medium' });
+
 /** What stands in a thumbnail's place when there is no picture to show. */
 export const stateWord = (job: Job) =>
   ({

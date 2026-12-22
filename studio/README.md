@@ -31,7 +31,7 @@ for only when the job has changed and only while the page is visible; the job it
 about by the page's one poll loop (`lib/poll.ts`). A quick run has the rough first pass and its
 finished tiles, unless it is too small to show one.
 
-Earlier runs are a strip above the facts: a small picture, how long ago, and the settings by
+Earlier runs are a strip above the facts: a small picture, the time it was started (with the date if not today), and the settings by
 which the listed runs differ ("Quick" always). Choosing one shows it, with scene, sensor, time and
 air from its own record. A run that has ended can be removed there, after a question: its record
 goes, its files stay. A failure for something a document names that is not there opens that

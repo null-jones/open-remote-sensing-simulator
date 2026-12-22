@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Schema } from '../api/client';
-import { apart, settingsLine, settingsOf, stateWord, sunText } from './runs';
+import { apart, clockText, settingsLine, settingsOf, stateWord, sunText } from './runs';
 
 type Job = Schema<'JobStatus'>;
 
@@ -71,5 +71,18 @@ describe('stateWord', () => {
     expect(stateWord(job('a', 'b'))).toBeUndefined();
     expect(stateWord(job('a', 'b', 'cancelled'))).toBe('Stopped');
     expect(stateWord(job('a', 'b', 'failed'))).toBe('Failed');
+  });
+});
+
+describe('clockText', () => {
+  // Built from local parts, so that the test means the same in every time zone.
+  const at = (y: number, mo: number, d: number, h: number, mi: number) =>
+    new Date(y, mo, d, h, mi).toISOString();
+  const now = new Date(2026, 5, 21, 18, 0);
+
+  it('is the time alone today, and has the date and the year when they are others', () => {
+    expect(clockText(at(2026, 5, 21, 9, 5), now)).toBe('09:05');
+    expect(clockText(at(2026, 5, 20, 23, 59), now)).toBe('20 Jun 23:59');
+    expect(clockText(at(2025, 5, 21, 9, 5), now)).toBe('21 Jun 2025 09:05');
   });
 });

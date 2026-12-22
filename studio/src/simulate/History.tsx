@@ -3,14 +3,14 @@ import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
-import { Failure, Link, projectHref, when } from '../components/ui';
+import { Failure, Link, projectHref } from '../components/ui';
 import { stageHref } from '../frame/stages';
 import { jobOf, jobTitle } from '../lib/jobs';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
 import { Button, Dialog, IconButton } from '../ui';
 import { CloseIcon } from '../ui/icons';
-import { apart, settingsOf, stateWord } from './runs';
+import { apart, clockText, fullDate, settingsOf, stateWord } from './runs';
 import { productQuery } from './queries';
 
 type Job = Schema<'JobStatus'>;
@@ -81,7 +81,13 @@ export function History(props: {
                     />
                   )}
                 </span>
-                <span className="simulate-when">{when(job.submitted_utc)}</span>
+                <time
+                  className="simulate-when"
+                  dateTime={job.submitted_utc}
+                  title={fullDate(job.submitted_utc)}
+                >
+                  {clockText(job.submitted_utc)}
+                </time>
                 {notes[i]!.length > 0 && (
                   <span className="simulate-notes" title={notes[i]!.join(' · ')}>
                     {notes[i]!.join(' · ')}
@@ -126,7 +132,7 @@ export function History(props: {
           }
         >
           <p>
-            {jobTitle(asking)}, {when(asking.submitted_utc)}. This cannot be undone.
+            {jobTitle(asking)}, {clockText(asking.submitted_utc)}. This cannot be undone.
             {madeBy(asking, products) ? ' Its files stay, and its picture stays in Look.' : ''}
           </p>
         </Dialog>

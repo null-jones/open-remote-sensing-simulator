@@ -285,6 +285,11 @@ test('earlier runs: choose one, and remove one only after asking', async ({ page
   await expect(items).toHaveCount(2);
   await expect(items.first()).toHaveAttribute('aria-current', 'page');
   await expect(items.first()).toContainText('Failed');
+  // The clock time, not an age, with the whole date under the pointer.
+  const when = items.first().locator('time');
+  await expect(when).toHaveText(/^\d\d:\d\d$/);
+  await expect(when).toHaveAttribute('title', /\d{4}/);
+  await expect(runs(page)).not.toContainText(/ago|just now/);
   // Nothing technical on screen.
   await expect(runs(page)).not.toContainText(/test\.|[0-9a-f]{8}/);
   await items.nth(1).click();
