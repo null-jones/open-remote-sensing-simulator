@@ -1,8 +1,9 @@
 """Server information, JSON Schemas, presets and example documents."""
 
-from typing import Any
+from datetime import date
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 import orss
 from orss.api.models import Info, SchemaList
@@ -19,6 +20,7 @@ from orss.services.catalog import (
     schema_kinds,
 )
 from orss.services.run.plan import materials_problem
+from orss.services.sunpath import SunPath, sun_path
 
 __all__ = ["API_VERSION", "router"]
 
@@ -63,3 +65,12 @@ def examples() -> tuple[ExampleSummary, ...]:
 @router.get("/examples/{kind}/{name}", operation_id="getExample")
 def example(kind: str, name: str) -> Example:
     return get_example(kind, name)
+
+
+@router.get("/sun-path", operation_id="getSunPath")
+def path(
+    day: Annotated[date, Query(alias="date", ge=date(1900, 1, 1), le=date(2200, 1, 1))],
+    latitude_deg: Annotated[float, Query(ge=-90, le=90)],
+    longitude_deg: Annotated[float, Query(ge=-180, le=360)],
+) -> SunPath:
+    return sun_path(day, latitude_deg, longitude_deg)

@@ -4339,6 +4339,103 @@
         "title": "Spectrum",
         "type": "object"
       },
+      "SunPath": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "latitude_deg": {
+            "title": "Latitude Deg",
+            "type": "number"
+          },
+          "longitude_deg": {
+            "title": "Longitude Deg",
+            "type": "number"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/SunPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "polar": {
+            "anyOf": [
+              {
+                "enum": [
+                  "day",
+                  "night"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polar"
+          },
+          "sunrise_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunrise Utc"
+          },
+          "sunset_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunset Utc"
+          }
+        },
+        "required": [
+          "date",
+          "latitude_deg",
+          "longitude_deg",
+          "points",
+          "sunrise_utc",
+          "sunset_utc",
+          "polar"
+        ],
+        "title": "SunPath",
+        "type": "object"
+      },
+      "SunPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "azimuth_deg": {
+            "title": "Azimuth Deg",
+            "type": "number"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          },
+          "zenith_deg": {
+            "title": "Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "time_utc",
+          "zenith_deg",
+          "azimuth_deg"
+        ],
+        "title": "SunPoint",
+        "type": "object"
+      },
       "SunSummary": {
         "additionalProperties": false,
         "properties": {
@@ -8912,6 +9009,81 @@
           }
         },
         "summary": "Schema",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/sun-path": {
+      "get": {
+        "operationId": "getSunPath",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "latitude_deg",
+            "required": true,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "title": "Latitude Deg",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "longitude_deg",
+            "required": true,
+            "schema": {
+              "maximum": 360,
+              "minimum": -180,
+              "title": "Longitude Deg",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SunPath"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Path",
         "tags": [
           "catalog"
         ]

@@ -72,10 +72,11 @@ def _nadir_gsd_m(text: str, source: str) -> float:
     from orss.services.specs.documents import load_text
 
     spec = load_text(text.encode("utf-8"), kind="sensor", source=source)
-    camera = cast(SensorSpec, spec).camera
+    sensor = cast(SensorSpec, spec)
+    camera = sensor.camera
     if isinstance(camera, FramingCamera):
         return (
-            spec.platform.altitude_m
+            sensor.platform.altitude_m
             * camera.pixel_pitch_um
             * 1e-6
             / (camera.focal_length_mm * 1e-3)

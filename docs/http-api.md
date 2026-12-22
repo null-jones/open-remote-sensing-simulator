@@ -38,6 +38,9 @@ stored data, 401, 403, 413 and 415 for the security checks, 500 ours, 503 `busy`
 A 500 message never says more than to read the server log. Schema, preset and example lookups are
 in `orss.services.catalog`, so every interface gives the same codes.
 
+`GET /sun-path?date=&latitude_deg=&longitude_deg=` gives the sun through a UTC day: zenith and
+azimuth every ten minutes, `sunrise_utc`, `sunset_utc` and `polar` (`day`, `night` or null).
+
 A save answers 409 `document_edited` when the document's file under `documents/` was edited by
 hand; see the routes below and [projects.md](projects.md#hand-edits).
 

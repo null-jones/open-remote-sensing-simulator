@@ -307,3 +307,12 @@ def test_every_band_of_a_spectrometer_is_given(client: httpx.Client, project: st
 def test_estimate_of_a_broken_or_absent_run_says_why(client: httpx.Client, project: str) -> None:
     assert client.get(f"{RUN}/estimate").status_code == 404
     assert client.get(f"{RUN}/bands").status_code == 404
+
+
+def test_the_sun_path_of_a_day(client: httpx.Client) -> None:
+    query = "date=2024-12-21&latitude_deg=80&longitude_deg=0"
+    night = client.get(f"sun-path?{query}").json()
+    assert night["polar"] == "night"
+    assert len(night["points"]) == 145
+    bad = client.get("sun-path?date=2024-12-21&latitude_deg=91&longitude_deg=0")
+    assert bad.status_code == 422

@@ -169,3 +169,10 @@ def test_estimate_run_gives_preview_and_full_seconds(project: Call) -> None:
     times = project("estimate_run", project="demo", run="main").data
     assert 0 < times["preview"]["low_s"] <= times["full"]["low_s"] < times["full"]["high_s"]
     assert project("estimate_run", project="demo", run="nope").is_error
+
+
+def test_sun_path_gives_hourly_angles_and_the_day_edges(project: Call) -> None:
+    path = project("sun_path", date="2024-06-21", latitude_deg=51.5, longitude_deg=0.0).data
+    assert len(path["points"]) == 25
+    assert path["sunrise_utc"] < "05:00" < "19:00" < path["sunset_utc"]
+    assert project("sun_path", date="2024-06-21", latitude_deg=99, longitude_deg=0).is_error

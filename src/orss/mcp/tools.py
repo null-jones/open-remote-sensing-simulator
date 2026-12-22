@@ -4,6 +4,7 @@ A handler parses nothing and decides nothing: it turns arguments into a service 
 shapes what comes back. A new operation (rendering) adds one entry to :data:`TOOLS`.
 """
 
+import datetime
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -48,6 +49,7 @@ from orss.services.run.picture import job_picture
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
+from orss.services.sunpath import STEP_MINUTES, sun_path
 
 __all__ = ["TOOLS", "Context", "ToolSpec"]
 
@@ -197,6 +199,15 @@ class ViewPlan(_Args):
 class EstimateRun(_Args):
     project: str = Project
     run: str = Name
+
+
+_FIRST, _LAST = datetime.date(1900, 1, 1), datetime.date(2200, 1, 1)
+
+
+class SunPathArgs(_Args):
+    date: datetime.date = Field(description="YYYY-MM-DD, a UTC day.", ge=_FIRST, le=_LAST)
+    latitude_deg: float = Field(ge=-90, le=90, description="North is positive.")
+    longitude_deg: float = Field(ge=-180, le=360, description="East is positive.")
 
 
 class GetSchema(_Args):
@@ -627,6 +638,14 @@ def _estimate_run(context: Context, args: EstimateRun) -> types.CallToolResult:
     return results.result({"run": args.run, **times.model_dump(mode="json")})
 
 
+def _sun_path(context: Context, args: SunPathArgs) -> types.CallToolResult:
+    path = sun_path(args.date, args.latitude_deg, args.longitude_deg)
+    # One row an hour is enough to choose a time from; the HTTP API has every ten minutes.
+    data = path.model_dump(mode="json")
+    data["points"] = data["points"][:: 60 // STEP_MINUTES]
+    return results.result(data)
+
+
 def _get_schema(context: Context, args: GetSchema) -> types.CallToolResult:
     if args.detail == "json_schema":
         return results.result(get_schema(args.kind))
@@ -904,6 +923,13 @@ TOOLS: tuple[ToolSpec, ...] = (
         NewScene,
         _new_scene,
         read_only=False,
+    ),
+    ToolSpec(
+        "sun_path",
+        "Where the sun is through a day at a place (hourly zenith and azimuth), with sunrise and "
+        "sunset in UTC. Use it to choose an acquisition time.",
+        SunPathArgs,
+        _sun_path,
     ),
     ToolSpec(
         "get_schema",

@@ -57,6 +57,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 | `new_scene` | A car park or lawn scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
 | `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
 | `describe_preset` | The shipped sensors and atmospheres |
+| `sun_path` | The sun through a day at a place: hourly angles, sunrise, sunset |
 | `get_document` | A document as YAML, paged by character `offset` when long |
 | `write_document` | Create or replace a document; saved only if valid; `dry_run` validates only; a rejected one gets a `draft_id` |
 | `patch_document` | JSON Patch (list) or merge patch (object), on a saved document or a draft; `dry_run` |
