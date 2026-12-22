@@ -382,3 +382,12 @@ def test_a_pond_has_a_kerb_and_a_darker_rim_and_grass_by_a_road_a_kerb() -> None
     assert not any(abs(y - 20) < 0.05 for y in ys)  # and not where nothing is mapped
     (rim,) = masks["water_rim"]["lines"]
     assert all(-30 < x < -10 and -30 < y < -10 for x, y in rim["points_m"])
+
+
+def test_a_playground_of_unknown_surface_is_not_all_sand() -> None:
+    made = Map()
+    made.box(-20, -20, 20, 20, leisure="playground")
+    materials = built(made).document["materials"]["ground_surface"]["layers"]
+    (layer,) = [x for x in materials if x["name"] == "leisure"]
+    shares = {part["material"]: part["share"] for part in layer["blend"]}
+    assert 0 < shares["sand"] < 0.25

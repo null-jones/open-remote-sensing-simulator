@@ -163,6 +163,7 @@ lists what was assumed and what was left out.)
 - The ground is flat and painted in layers: land use, what is assumed around buildings, parks
   and gardens, green and paved areas, pitches and playgrounds, water (dark green-brown, drawn),
   pavements, paths and roads with their wear (cracks only for ground pixels up to 0.1 m).
+  A playground with no mapped surface is tiles, grass and a little sand.
 - Where the map says nothing (`unmapped_ground="auto"`): a gap up to 15 m between paving and a
   building, or enclosed by paving, takes the paving beside it; ground within 15 m of a
   commercial building is a yard; within 12 m of another building, garden; the rest rough grass

@@ -64,6 +64,8 @@ _MIXES: dict[str, tuple[tuple[str, float], ...]] = {
     "rough": (("pasture", 0.4), ("lawn", 0.3), ("soil", 0.3)),
     "earth": (("soil", 0.55), ("loam", 0.3), ("dry_grass", 0.15)),
     "floor": (("litter", 0.6), ("leaves", 0.4)),
+    # mostly tiles and grass with some sand: all dry sand would be the brightest thing in view
+    "playground": (("concrete_paver", 0.5), ("lawn", 0.35), ("sand", 0.15)),
 }
 _RANKS = {"land_use": 0, "park": 1, "sand": 2, "wetland": 3, "grass": 4, "wood": 5, "paved": 6,
           "parking": 7, "leisure": 8, "hedge": 9}  # fmt: skip
@@ -385,7 +387,7 @@ def _classify(
         return None
     report.tally("leisure areas: surface", role is None, element)
     if role is None:
-        default = {"playground": "=sand", "track": "=gravel"}.get(area.value, "grass")
+        default = {"playground": "playground", "track": "=gravel"}.get(area.value, "grass")
         return rank, "leisure", default, {"surface"}
     return rank, "leisure", f"={role}", set()
 
