@@ -77,10 +77,14 @@ test('a change of layer reads the same places again', async ({ page }) => {
 test('no data is never a number, on screen or in the file', async ({ page }) => {
   const { at } = await open(page);
   await page.mouse.click(...(await at(7.5, 15.5)));
-  await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
+  await expect(page.getByText('There is no data here in any band')).toBeVisible();
   for (const line of (await csv(page)).slice(1)) expect(line[1]).toBe('');
+  // Beside a pixel that has data, the chart reads the missing one as a dash.
+  await page.keyboard.down('Shift');
+  await page.mouse.click(...(await at(30.5, 30.5)));
+  await page.keyboard.up('Shift');
   await page.locator('.chart rect').hover({ position: { x: 200, y: 20 } });
-  await expect(page.locator('.tooltip')).toContainText('—');
+  await expect(page.locator('.tooltip')).toContainText('row 7, col 15 —');
   await expect(page.locator('.nodata-key')).toContainText('no data');
   for (const theme of ['Dark', 'Light']) {
     await page.getByLabel('Theme').selectOption(theme.toLowerCase());

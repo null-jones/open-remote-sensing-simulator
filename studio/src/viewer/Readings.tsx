@@ -115,6 +115,12 @@ export function Readings(props: {
               ? 'Click a pixel to read its class.'
               : 'Click a pixel to read its value, or drag a rectangle for an area mean.'}
         </p>
+      ) : spectral &&
+        curves.length > 0 &&
+        curves.every((c) => c.values.every((v) => v === null)) ? (
+        <p className="muted placeholder">
+          There is no data here in any band, so there is nothing to plot. The CSV fields are empty.
+        </p>
       ) : spectral ? (
         <SpectrumChart
           x={x}

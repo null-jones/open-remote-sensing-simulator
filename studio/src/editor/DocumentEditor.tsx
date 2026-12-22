@@ -294,7 +294,7 @@ export function DocumentEditor(props: {
     <div className="banner warn recovery" role="alert" key={o.owner}>
       <span>
         <b>A closed tab left unsaved edits</b> to this document
-        {o.draft.base ? ` of revision ${o.draft.base.number}` : ''},{' '}
+        {o.draft.base ? `, made from revision ${o.draft.base.number}` : ''},{' '}
         {when(new Date(o.draft.at).toISOString())}.
         {dirty && ' Save or discard what you have here to open them.'}
       </span>

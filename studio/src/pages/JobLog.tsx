@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLayoutEffect, useRef } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { describe } from '../components/ui';
@@ -51,6 +52,12 @@ export function JobLog({ job, ended, tail }: { job: string; ended: boolean; tail
   // If the whole log cannot be read, the last lines of the status are better than nothing.
   const fallback = !log.data && log.error !== null && tail.length > 0;
   const lines = log.data?.lines ?? (fallback ? tail : []);
+  // The newest lines are shown, unless the reader has scrolled up to read older ones.
+  const box = useRef<HTMLPreElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [log.data]);
   return (
     <>
       <h3>
@@ -61,7 +68,16 @@ export function JobLog({ job, ended, tail }: { job: string; ended: boolean; tail
             : 'Log'}
       </h3>
       {log.error && <p className="bad">The log could not be read. {describe(log.error)}</p>}
-      <pre className="log" tabIndex={0} aria-label="Log">
+      <pre
+        ref={box}
+        className="log"
+        tabIndex={0}
+        aria-label="Log"
+        onScroll={(e) => {
+          const { scrollTop, clientHeight, scrollHeight } = e.currentTarget;
+          follow.current = scrollHeight - scrollTop - clientHeight < 8;
+        }}
+      >
         {lines.join('\n') ||
           (log.data
             ? log.data.complete
