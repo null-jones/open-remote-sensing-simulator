@@ -171,7 +171,9 @@ lists what was assumed and what was left out.)
   road's centre line are counted and left out). Assumed: trees in woods and gardens and, with
   `assume_planting`, a strip between rows of bays that touch back to back. No car or stem
   stands on another, in water or in a building. Walls, fences and other standing things are
-  not built yet, and are counted.
+  not built yet, and are counted. For ground pixels of 0.1 m and more the lighter model level
+  is used; the assumed trees are thinned, and the report says by how much, where the renderer
+  (20 million triangles) could not hold them.
 - Buildings are flat-roofed solids. Where the map gives no height, level count or material,
   one is assumed (`services/osm_scene/assumptions.py` holds every value with its basis; widths
   and heights can be changed in `BuilderOptions`) and the report counts it. Metal roofs have

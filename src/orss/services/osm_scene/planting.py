@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import yaml
 
 from orss.osm.features import Features, Source
 from orss.scene.recipes._common import Materials as RecipeMaterials
@@ -29,6 +30,9 @@ WOOD_SPACING_M = 6.0
 GARDEN_SPACING_M = 14.0
 ROW_SPACING_M = 7.0
 _MOST_PLACES = 20_000
+MOST_TRIANGLES = 18_000_000
+"""Of the plants, lamps and cars together: the renderer holds 20 million triangles."""
+_LIGHT_PIXEL_M = 0.1
 _TRUNK_M = 0.35
 _CELL_M = 10.0
 _REACH_M = 8.0
@@ -48,6 +52,17 @@ def footprint(entry: Mapping[str, Any], assets: Mapping[str, Asset]) -> list[Poi
     c, s = math.cos(turn), math.sin(turn)
     a, b = length * scale / 2, width * scale / 2
     return [(x + c * u - s * v, y + s * u + c * v) for u, v in ((-a, -b), (a, -b), (a, b), (-a, b))]
+
+
+def triangles(library: AssetLibrary | None) -> dict[str, int]:
+    """The triangles of each mesh path, as the manifests give them."""
+    out: dict[str, int] = {}
+    if library is not None:
+        for asset in library.assets.values():
+            levels = yaml.safe_load(asset.manifest)["levels"]
+            for level in asset.levels:
+                out[asset.mesh_path(level)] = int(levels[level].get("triangle_count", 0))
+    return out
 
 
 def meshes(library: AssetLibrary | None) -> dict[str, Asset]:
@@ -113,6 +128,7 @@ class _Models:
         self, library: AssetLibrary | None, pixel_m: float, recipe: RecipeMaterials
     ) -> None:
         self.pixel_m, self.recipe = pixel_m, recipe
+        self.counts = triangles(library)
         self.broadleaf = matching(library, pixel_m, "vegetation", "tree")
         self.conifer = matching(library, pixel_m, "vegetation", "conifer")
         shrubs = matching(library, pixel_m, "vegetation", "shrub")
@@ -124,12 +140,20 @@ class _Models:
         lamps = matching(library, pixel_m, "infrastructure", "street_lamp")
         self.lamp = lamps[0] if lamps else None
 
+    def weight(self, asset: Asset) -> int:
+        light = self.pixel_m >= _LIGHT_PIXEL_M and "L0" in asset.levels
+        level = "L0" if light else asset.level_for(self.pixel_m)
+        return self.counts.get(asset.mesh_path(level), 0)
+
     def mesh(
         self, asset: Asset, at: Point, turn_deg: float, label: str, scale: float
     ) -> dict[str, Any]:
-        return mesh_object(
+        entry = mesh_object(
             asset, self.pixel_m, self.recipe, (at[0], at[1], 0.0), turn_deg, label, scale=scale
         )
+        if self.pixel_m >= _LIGHT_PIXEL_M and "L0" in asset.levels:  # the lighter level
+            entry["geometry"]["path"] = asset.mesh_path("L0")
+        return entry
 
     def tree(
         self,
@@ -139,9 +163,12 @@ class _Models:
         height_m: float | None,
         crown_m: float | None,
         small: bool = False,
+        light: bool = False,
     ) -> tuple[dict[str, Any], set[str]]:
         drawn, turn = float(rng.uniform(0.75, 1.15)), float(rng.uniform(0, 360))
         found = (self.conifer if needles else self.broadleaf) or self.broadleaf
+        if light and found:  # there are many of these: the model with the fewest triangles
+            found = [min(found, key=self.weight)]
         assumed = {"species"}
         if height_m is None and crown_m is None:
             assumed.add("size")
@@ -253,7 +280,7 @@ def _wood_trees(
                 ):
                     continue
                 needles = leaf == "needleleaved" or (leaf == "mixed" and rng.random() < 0.5)
-                entry, assumed = models.tree(at, rng, needles, None, None)
+                entry, assumed = models.tree(at, rng, needles, None, None, light=True)
                 taken.stem(at, _TRUNK_M)
                 name = f"wood_{element_key(source)}_{number}_{i}_{j}".replace("-", "m")
                 found.append((name, entry, source, assumed | {"position"}))
@@ -302,7 +329,7 @@ def _garden_trees(
             else:
                 continue
             seen.add((i, j))
-            entry, assumed = models.tree(at, rng, False, None, None, small=True)
+            entry, assumed = models.tree(at, rng, False, None, None, small=True, light=True)
             taken.stem(at, _TRUNK_M)
             name = f"garden_tree_{i}_{j}".replace("-", "m")
             found.append((name, entry, places[here[0]][1], assumed | {"position"}))
@@ -438,9 +465,17 @@ def plant(
     scattered += _wood_trees(features, rect_m, seed, taken, models)
     scattered += _garden_trees(gardens, features, rect_m, seed, taken, models)
     room = max(MAX_OBJECTS - built - len(cars) - len(out.objects), 0)
+    used = sum(models.counts.get(e["geometry"].get("path"), 0) for e in cars.values())
+    used += sum(models.counts.get(e["geometry"].get("path"), 0) for e in out.objects.values())
+    heaviest = max(
+        (models.counts.get(e["geometry"].get("path"), 0) for _, e, _, _ in scattered), default=0
+    )
+    if heaviest:
+        room = min(room, max(MOST_TRIANGLES - used, 0) // heaviest)
     if len(scattered) > room:
         report.note(
-            f"{len(scattered) - room} assumed tree(s) left out: a scene holds {MAX_OBJECTS} objects"
+            f"{len(scattered) - room} of {len(scattered)} assumed tree(s) left out, evenly: a "
+            "scene and the renderer hold only so many"
         )
         scattered = [scattered[i * len(scattered) // room] for i in range(room)]
     for name, entry, source_, assumed in scattered:
