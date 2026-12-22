@@ -47,7 +47,6 @@ from orss.instrument.spec.models import (
     ResolvedBand,
     SensorSpec,
 )
-from orss.render.detail import png_shape
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.mesh_slots import (
     MeshFormatError,
@@ -431,6 +430,8 @@ class RunBundle:
 
 def _map_pixels(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
     """The pixels of the distinct maps the scene's objects name (files already checked)."""
+    from orss.render.detail import png_shape  # imports NumPy: only a scene with maps pays
+
     paths = {
         chosen.sha256: chosen.path
         for item in scene.objects.values()
@@ -518,6 +519,8 @@ def _map_file_issues(
                     continue
                 budget -= len(data)
                 found[path] = hashlib.sha256(data).hexdigest()
+                from orss.render.detail import png_shape  # imports NumPy, as above
+
                 try:
                     png_shape(data)
                 except RenderError as exc:
