@@ -285,7 +285,10 @@ horizontal position).
 
 **Rendering and truth.** `orss run` draws layered surfaces and dirt: at every hit, camera ray
 and each later bounce, one material is picked with probability equal to its area fraction, and
-its spectrum times the brightness factor is used. A layered surface is opaque. In the product:
+its spectrum times the brightness factor is used. The sun and sky light a camera ray gets
+straight from its first hit is not left to the pick: it is recorded for every diffuse material
+there, by its fraction, so it carries none of that noise. A layered surface is opaque. In the
+product:
 
 - `abundance` `(rows, cols, materials)` is the mean *fraction* (not the picks) over each pixel's
   camera samples; its names are in the provenance labels. Brightness copies share their
