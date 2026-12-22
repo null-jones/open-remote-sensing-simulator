@@ -104,6 +104,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
     from orss.services.run.plan import load_run, open_materials
     from orss.services.run.product import require_product
     from orss.services.run.project import load_project_bundle
+    from orss.services.specs.crosscheck import load_run_bundle
 
     run_path = getattr(parameters, "run_path", None)
     output = context.output_dir
@@ -126,7 +127,9 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         bundle, base = load_project_bundle(output.parent.parent, context.inputs)
         # before the pack, which can take a minute to load
         require_product(bundle, preview=parameters.preview)
-        check_resources(estimate_run(bundle, preview=parameters.preview), output)
+        scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
+        estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
+        check_resources(estimate, output)
         surroundings = bundle.run.surroundings
         source = None if surroundings is None else surroundings.reflectance
         pack = None
@@ -139,8 +142,12 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
             raise RunRequestError("submit with run_name, which pins the run's documents")
         if _in_project(output):
             raise RunRequestError("a project's job takes its run by run_name, not by a file path")
-        bundle, pack = load_run(run_path)
         base = Path(run_path).parent
+        documents = load_run_bundle(Path(run_path))
+        scene_dir = base / documents.run.scene.path.rpartition("/")[0]
+        estimate = estimate_run(documents, preview=parameters.preview, scene_dir=scene_dir)
+        check_resources(estimate, output)
+        bundle, pack = load_run(run_path)
 
     built = _LIBRARY_SHARE if said else 0.0  # the bar does not go back after a build
 
@@ -204,10 +211,11 @@ def estimate_render_run(
     try:
         if run_path is None:
             assert root is not None  # noqa: S101 - checked above
-            bundle = load_project_bundle(root, inputs)[0]
+            bundle, base = load_project_bundle(root, inputs)
         else:
-            bundle = load_run_bundle(Path(run_path))
-        estimate = estimate_run(bundle, preview=parameters.preview)
+            bundle, base = load_run_bundle(Path(run_path)), Path(run_path).parent
+        scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
+        estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
     except (OrssError, OSError):
         # The job itself reports what is wrong; an estimator that raised would stop the submit.
         return CostEstimate(

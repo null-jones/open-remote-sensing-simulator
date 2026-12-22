@@ -80,6 +80,15 @@ interrupted (Ctrl-C); 143 terminated (SIGTERM).
 
 ## Time, memory and disk
 
+Repeated 3D models are cheap. A scene of more than 5 million triangles (copies written out)
+stores each repeated mesh once: 300 library trees of up to 600 000 triangles each (150 million
+placed) render within 4 GB, and 5000 (2.5 billion placed) take about 1.2 GB for the scene. What
+counts towards the limit of 20 million is what is stored: each different mesh once, plus one per
+copy; a message that exceeds it says to use fewer different meshes, a coarser level of detail
+(the library's `l0.glb`) or fewer objects. The memory figure counts large mesh files by their
+size; the time figure does not look at meshes, so dense vegetation takes longer than it says.
+`summary.json` says `"intersector": "embree-instanced"` for such a run.
+
 The command first prints what to expect. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
 (1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
