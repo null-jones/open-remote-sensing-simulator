@@ -347,8 +347,10 @@ class Tile:
         something of the share of that spectrum at the hit: the area fraction of a layer, the
         weight of a mixture, times the factor of a scale map. The samples are those of the
         radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
-        part; for a leaf, its reflectance), with no shadow, shading or slope in it. NaN where
-        no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
+        part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
+        this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
+        NaN where no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in
+        :meth:`transfer`.
         """
         if self.surface_shares is None:
             raise RenderError("render with settings.surface_reflectance to have it")

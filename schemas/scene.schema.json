@@ -71,6 +71,70 @@
       "title": "ArcStroke",
       "type": "object"
     },
+    "AreaShape": {
+      "additionalProperties": false,
+      "description": "An outline with holes.",
+      "properties": {
+        "outer_m": {
+          "description": "Corners [east, north] in order, either way round; the last joins the first (repeating the first at the end is allowed).",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20000,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "holes_m": {
+          "default": [],
+          "description": "Outlines of the parts left out: a point is in the area when it is inside outer_m and inside none of these. A hole reaching outside adds nothing.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 20000,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "title": "Holes (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "outer_m"
+      ],
+      "title": "AreaShape",
+      "type": "object"
+    },
     "ArrowStroke": {
       "additionalProperties": false,
       "description": "A filled arrow.",
@@ -384,6 +448,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -395,6 +460,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -820,6 +888,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -831,6 +900,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -1465,6 +1537,61 @@
       "title": "GeodeticOrigin",
       "type": "object"
     },
+    "InsideAreasMask": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "areas"
+          ]
+        },
+        {
+          "required": [
+            "lines"
+          ]
+        }
+      ],
+      "description": "Inside any of many areas, or within half its width of any of many lines (hard edges).\n\nAn area is decided by the even-odd rule over its outline and holes, with points on edges\ngoing to one side, so that each point on an edge shared by two areas lies in exactly one.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "inside_areas",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "areas": {
+          "default": [],
+          "description": "Outlines, which may overlap.",
+          "items": {
+            "$ref": "#/$defs/AreaShape"
+          },
+          "maxItems": 5000,
+          "title": "Areas",
+          "type": "array"
+        },
+        "lines": {
+          "default": [],
+          "description": "Lines with a width, such as roads.",
+          "items": {
+            "$ref": "#/$defs/WidthLine"
+          },
+          "maxItems": 5000,
+          "title": "Lines",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "InsideAreasMask",
+      "type": "object"
+    },
     "InsidePolygonMask": {
       "additionalProperties": false,
       "description": "Inside a polygon.",
@@ -1583,7 +1710,7 @@
               }
             ]
           },
-          "maxItems": 32,
+          "maxItems": 64,
           "title": "Layers",
           "type": "array"
         },
@@ -1750,6 +1877,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -1761,6 +1889,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2381,6 +2512,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -2392,6 +2524,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2634,6 +2769,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -2645,6 +2781,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -2942,6 +3081,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -2953,6 +3093,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -4261,6 +4404,7 @@
           "items": {
             "discriminator": {
               "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
                 "inside_polygon": "#/$defs/InsidePolygonMask",
                 "near_edge": "#/$defs/NearEdgeMask",
                 "near_footprints": "#/$defs/NearFootprintsMask",
@@ -4272,6 +4416,9 @@
             "oneOf": [
               {
                 "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
               },
               {
                 "$ref": "#/$defs/NearEdgeMask"
@@ -4737,6 +4884,49 @@
         "material"
       ],
       "title": "WeightedMaterial",
+      "type": "object"
+    },
+    "WidthLine": {
+      "additionalProperties": false,
+      "description": "Connected straight lines of one width, with round ends and joins.",
+      "properties": {
+        "points_m": {
+          "description": "Points [east, north] in order.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20000,
+          "minItems": 2,
+          "title": "Points (m)",
+          "type": "array"
+        },
+        "width_m": {
+          "description": "Full width in metres, 0.05 to 200.",
+          "maximum": 200,
+          "minimum": 0.05,
+          "title": "Width (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "points_m",
+        "width_m"
+      ],
+      "title": "WidthLine",
       "type": "object"
     }
   },
