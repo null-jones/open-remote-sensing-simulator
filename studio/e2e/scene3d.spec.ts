@@ -874,3 +874,81 @@ test('the first view of a run has the whole scene in frame, even for a flat came
   expect(wide).toBeGreaterThan(box.width * 0.35);
   await shot(page, '3d-first-view-flat-run-dark');
 });
+
+// WP-2.10b-3: buildings as extruded polygons. An L with a layered roof (blue paint over its
+// south arm, red elsewhere), and a yard with a green roof round an open court, among cars.
+const TOWN = `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 140}
+ground: {material: grey}
+materials:
+  grey: {reflectance: 0.2}
+  brick: {reflectance: 0.3}
+  red: {${colour('red')}}
+  blue: {${colour('blue')}}
+  green: {${colour('green')}}
+  tiles:
+    type: layered
+    base: {material: red}
+    layers:
+    - type: markings
+      material: blue
+      strokes: [{type: segment, start_m: [-20, -6], end_m: [0, -6], width_m: 8}]
+objects:
+  ell:
+    geometry:
+      type: extruded_polygon
+      outline_m: [[-20, -10], [0, -10], [0, -2], [-12, -2], [-12, 10], [-20, 10]]
+      top_m: 6
+    material: brick
+    slots: {roof: tiles}
+    semantic_class: building
+    instance_id: 1
+  yard:
+    geometry:
+      type: extruded_polygon
+      outline_m: [[3, -12], [22, -12], [22, 9], [3, 9]]
+      holes_m: [[[8, -7], [17, -7], [17, 4], [8, 4]]]
+      top_m: 8
+    material: brick
+    slots: {roof: green}
+    semantic_class: building
+    instance_id: 2
+scatter:
+  cars:
+    choices:
+    - {geometry: {type: box, size_m: [4.2, 1.8, 1.5]}, material: brick, semantic_class: vehicle}
+    region: {type: rectangle, size_m: [50, 34]}
+    count: 14
+    seed: 3
+`;
+
+test('buildings from outlines are solid, with courts, wall and roof colours, and are picked by name', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'town');
+  await put(request, 'town', 'scene', 'town', TOWN);
+  await page.goto('/p/town/view3d/scene/town');
+  await drawn(page);
+  await shot(page, '3d-town-dark');
+  await page.getByRole('button', { name: 'Top' }).click();
+  // The roofs: the L's layered one (blue south arm, red north arm) and the yard's green.
+  expect(dominant(await colourAt(page, [-6, -6, 6]))).toBe('blue');
+  expect(dominant(await colourAt(page, [-16, 4, 6]))).toBe('red');
+  expect(dominant(await colourAt(page, [5, -1, 8]))).toBe('green');
+  // The court is open: its floor is the grey ground, not the roof.
+  expect(dominant(await colourAt(page, [12.5, -1, 0]))).toBe('');
+  const selected = page.getByRole('region', { name: 'Selected' });
+  await page.mouse.click(...(await at(page, [5, -1, 8])).page);
+  await expect(selected.getByRole('heading')).toHaveText('yard');
+  await expect(selected).toContainText('19.00 × 21.00 × 8.00 m');
+  await expect(selected).toContainText('extruded_polygon');
+  await page.mouse.click(...(await at(page, [12.5, -1, 0])).page);
+  await expect(selected.getByRole('heading')).not.toHaveText('yard');
+  await page.getByRole('button', { name: /^ell / }).click();
+  await expect(selected.getByRole('heading')).toHaveText('ell');
+  await expect(selected).toContainText('roof: tiles');
+  await expect(selected).toContainText('cm per texel');
+  await shot(page, '3d-town-top-picked-dark');
+});
