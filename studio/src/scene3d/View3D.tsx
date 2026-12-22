@@ -38,7 +38,19 @@ function useSources(slug: string) {
   });
 }
 
-export function View3D(props: { slug: string; kind?: string; name?: string }) {
+/** The metres of ground a sensor's card shows. */
+export const PATCH_M = 48;
+
+/** The scene seen from straight above, and what stands in it. */
+export type TopView = { picture: HTMLCanvasElement; classes: string[] };
+
+export function View3D(props: {
+  slug: string;
+  kind?: string;
+  name?: string;
+  /** Called with each picture from above, once the scene is drawn. */
+  onTopView?: (view: TopView) => void;
+}) {
   const { slug, kind, name } = props;
   const documents = useSources(slug);
   const found = (documents.data?.documents ?? []).filter(
@@ -81,11 +93,22 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
       slug={slug}
       source={source}
       choices={found.map((d) => `${d.kind}/${d.name}`)}
+      onTopView={props.onTopView}
     />
   );
 }
 
-function Scene3D({ slug, source, choices }: { slug: string; source: Source; choices: string[] }) {
+function Scene3D({
+  slug,
+  source,
+  choices,
+  onTopView,
+}: {
+  slug: string;
+  source: Source;
+  choices: string[];
+  onTopView?: (view: TopView) => void;
+}) {
   const query = { [source.kind]: source.name } as { scene?: string; run?: string };
   const ask = async (detail: 'first' | 'full') =>
     (await unwrap(
@@ -221,6 +244,13 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
   useEffect(() => stage.current?.setSelected(selected), [selected, drawn]);
   useEffect(() => stage.current?.setView(view, true), [view, drawn, shape]);
+  // After the effects above, so that it is of what is now on screen.
+  useEffect(() => {
+    if (!drawn || !onTopView || !info.data) return;
+    const picture = stage.current?.topView(PATCH_M, 420, 252);
+    if (picture) onTopView({ picture, classes: info.data.objects.map((o) => o.semantic_class) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawn]);
   const select = (chosen: string | undefined) => {
     setFramed(undefined);
     setSelected(chosen);

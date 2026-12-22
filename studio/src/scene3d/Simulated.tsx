@@ -4,9 +4,10 @@ import { useQuery } from '@tanstack/react-query';
 import { api, unwrap } from '../api/client';
 import { Link, projectHref, when } from '../components/ui';
 
-export function Simulated({ slug, run }: { slug: string; run: string }) {
-  const found = useQuery({
-    queryKey: ['simulated', slug, run],
+/** The last finished picture of a run or a scene, or `null` if there is none. */
+export function useLastPicture(slug: string, kind: 'run' | 'scene', name: string) {
+  return useQuery({
+    queryKey: ['simulated', slug, kind, name],
     refetchInterval: 8_000,
     queryFn: async () => {
       const jobs = await unwrap(
@@ -22,7 +23,7 @@ export function Simulated({ slug, run }: { slug: string; run: string }) {
       // Jobs are listed newest first.
       for (const job of jobs.jobs) {
         if (job.state !== 'succeeded') continue;
-        if (!job.inputs.some((i) => i.kind === 'run' && i.name === run)) continue;
+        if (!job.inputs.some((i) => i.kind === kind && i.name === name)) continue;
         const product = products.products.find(
           (p) => p.product_id.startsWith(`${job.job_id}~`) && !p.problem && !p.partial,
         );
@@ -31,11 +32,17 @@ export function Simulated({ slug, run }: { slug: string; run: string }) {
           product.layers.find((l) => l === 'radiance') ??
           product.layers.find((l) => l === 'reflectance') ??
           product.layers[0];
-        if (layer) return { product, layer, finished: job.finished_utc };
+        if (!layer) continue;
+        const url = `/api/v1/projects/${encodeURIComponent(slug)}/products/${encodeURIComponent(product.product_id)}/layers/${encodeURIComponent(layer)}/image.png?max_dim=512`;
+        return { product, layer, url, finished: job.finished_utc };
       }
       return null;
     },
   });
+}
+
+export function Simulated({ slug, run }: { slug: string; run: string }) {
+  const found = useLastPicture(slug, 'run', run);
   const last = found.data;
   return (
     <section aria-label="Last simulated picture">
@@ -49,7 +56,7 @@ export function Simulated({ slug, run }: { slug: string; run: string }) {
           <img
             className="view3d-simulated"
             alt={`Simulated ${last.layer} of run ${run}`}
-            src={`/api/v1/projects/${encodeURIComponent(slug)}/products/${encodeURIComponent(last.product.product_id)}/layers/${encodeURIComponent(last.layer)}/image.png?max_dim=512`}
+            src={last.url}
           />
           <p className="small muted">
             {last.finished && <>Made {when(last.finished)}. </>}The document may have changed since.{' '}

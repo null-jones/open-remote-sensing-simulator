@@ -695,6 +695,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "nadir_gsd_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Gsd M"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2925,6 +2936,17 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "nadir_gsd_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Gsd M"
           },
           "text": {
             "title": "Text",

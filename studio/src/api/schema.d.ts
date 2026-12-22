@@ -1145,6 +1145,8 @@ export interface components {
         Example: {
             /** Kind */
             kind: string;
+            /** Nadir Gsd M */
+            nadir_gsd_m?: number | null;
             /** Name */
             name: string;
             /** Path */
@@ -2121,6 +2123,8 @@ export interface components {
              * @enum {string}
              */
             kind: "sensor" | "atmosphere";
+            /** Nadir Gsd M */
+            nadir_gsd_m?: number | null;
             /** Text */
             text: string;
         };

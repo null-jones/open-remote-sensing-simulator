@@ -65,25 +65,28 @@ async function createProject(example: Example, taken: string[]): Promise<string>
   }
 }
 
+/** Puts a shipped example document into the project, under its own name. */
+export async function copyExample(slug: string, kind: Kind, name: string): Promise<void> {
+  const shipped = await unwrap(
+    api.GET('/api/v1/examples/{kind}/{name}', { params: { path: { kind, name } } }),
+  );
+  await unwrap(
+    api.PUT('/api/v1/projects/{slug}/documents/{kind}/{name}', {
+      params: { path: { slug, kind, name } },
+      body: {
+        content: shipped.text,
+        author: 'studio',
+        message: 'From the shipped example',
+        dry_run: false,
+        text_format: 'yaml',
+      },
+    }),
+  );
+}
+
 /** A project filled with the shipped example documents. */
 export async function createExample(example: Example, taken: string[]): Promise<string> {
   const slug = await createProject(example, taken);
-  for (const [kind, name] of example.documents) {
-    const shipped = await unwrap(
-      api.GET('/api/v1/examples/{kind}/{name}', { params: { path: { kind, name } } }),
-    );
-    await unwrap(
-      api.PUT('/api/v1/projects/{slug}/documents/{kind}/{name}', {
-        params: { path: { slug, kind, name } },
-        body: {
-          content: shipped.text,
-          author: 'studio',
-          message: 'From the shipped example',
-          dry_run: false,
-          text_format: 'yaml',
-        },
-      }),
-    );
-  }
+  for (const [kind, name] of example.documents) await copyExample(slug, kind, name);
   return slug;
 }

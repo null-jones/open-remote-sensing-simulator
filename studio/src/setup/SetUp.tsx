@@ -1,20 +1,22 @@
 /** Set up: the scene as the main picture, and beside it what the run shown says about the light,
  * the air and the sensor. A change is written to the documents at once. */
 import { useQuery } from '@tanstack/react-query';
-import { lazy } from 'react';
+import { lazy, useState } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { useRunReport } from '../checks/report';
 import { Failure, Link, projectHref } from '../components/ui';
 import { useDraftList } from '../editor/drafts';
 import { defaultSource } from '../lib/sources';
-import { formatNumber, Info, Toasts } from '../ui';
+import type { TopView } from '../scene3d/View3D';
+import { Toasts } from '../ui';
 import { Air, airName, type AirRef } from './Air';
 import { Bands } from './Bands';
+import { Cards } from './Cards';
 import { useSave, useStored } from './documents';
 import { Fold } from './Fold';
 import { Light, lightInShort, SunHeight } from './Light';
-import { fileStem, sceneTitle, useSensorTitle } from './names';
+import { fileStem } from './names';
 import { Simulate } from './Simulate';
 import { sunOf } from './sun';
 import './setup.css';
@@ -26,7 +28,9 @@ type RunData = {
   scene: { path: string };
   sensor: { preset?: string | null; path?: string | null };
   atmosphere: AirRef;
-  acquisition?: Parameters<typeof sunOf>[0]['acquisition'];
+  acquisition?: Parameters<typeof sunOf>[0]['acquisition'] & {
+    sensor_altitude_m?: number | null;
+  };
 };
 
 /** The run Set up is about: the one in the address, or the one it opens with. */
@@ -52,13 +56,21 @@ function useShownRun(slug: string, kind?: string, name?: string) {
 export function SetUp(props: { slug: string; project: string; kind?: string; name?: string }) {
   const { slug, kind, name } = props;
   const { run, shown, stamp } = useShownRun(slug, kind, name);
+  const [view, setView] = useState<TopView>();
   return (
     <div className="setup">
       <div className="setup-view">
-        <View3D slug={slug} kind={kind} name={name} />
+        <View3D slug={slug} kind={kind} name={name} onTopView={setView} />
       </div>
       {run ? (
-        <Controls key={run} slug={slug} project={props.project} run={run} stamp={stamp} />
+        <Controls
+          key={run}
+          slug={slug}
+          project={props.project}
+          run={run}
+          stamp={stamp}
+          view={view}
+        />
       ) : (
         shown && (
           <aside className="ui setup-side" aria-label="Run">
@@ -75,7 +87,13 @@ export function SetUp(props: { slug: string; project: string; kind?: string; nam
   );
 }
 
-function Controls(props: { slug: string; project: string; run: string; stamp: string }) {
+function Controls(props: {
+  slug: string;
+  project: string;
+  run: string;
+  stamp: string;
+  view?: TopView;
+}) {
   const { slug, run, stamp } = props;
   const stored = useStored(slug, 'run', run);
   const data = stored.data?.data as RunData | undefined;
@@ -94,11 +112,6 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
     .filter((d) => drafts.includes(d))
     .map((d) => d.split('/') as [string, string]);
   const disabled = unsaved.length > 0;
-
-  const sensor = useSensorTitle(slug, data?.sensor);
-  const sceneData = scene.data?.data as { metadata?: { name?: string | null } } | undefined;
-  const sceneFull = sceneData?.metadata?.name;
-  const gsd = report.data?.summary.pixel.nadir_gsd_m;
 
   return (
     <>
@@ -145,36 +158,17 @@ function Controls(props: { slug: string; project: string; run: string; stamp: st
         </Fold>
         <Simulate slug={slug} project={props.project} run={run} stamp={stamp} blocked={disabled} />
       </aside>
-      <div className="ui setup-strip">
-        <dl>
-          <div>
-            <dt>Scene</dt>
-            <dd title={sceneName}>{sceneFull ? sceneTitle(sceneFull) : sceneName}</dd>
-          </div>
-          <div>
-            <dt>Sensor</dt>
-            <dd title={sensor?.file}>
-              {sensor?.title}
-              {gsd !== undefined && (
-                <span className="ui-unit">
-                  {gsd < 1
-                    ? `${formatNumber(gsd * 100, 0)} cm`
-                    : `${formatNumber(gsd, gsd < 10 ? 1 : 0)} m`}
-                </span>
-              )}
-            </dd>
-          </div>
-        </dl>
-        <Info title="Scene and sensor">
-          <p>
-            What the run names: {sceneName} and {sensor?.file}.
-          </p>
-          <p>The figure is the ground size of one pixel.</p>
-          <p>
-            <Link to={projectHref(slug, 'documents', 'run', run)}>Change them in the run</Link>
-          </p>
-        </Info>
-      </div>
+      {data && (
+        <Cards
+          slug={slug}
+          run={run}
+          data={data}
+          gsdM={report.data?.summary.pixel.nadir_gsd_m}
+          view={props.view}
+          disabled={disabled}
+          save={save}
+        />
+      )}
     </>
   );
 }

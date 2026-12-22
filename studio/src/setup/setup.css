@@ -133,31 +133,112 @@
   grid-column: 1;
   grid-row: 2;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--ui-2);
-  padding: var(--ui-3) var(--ui-4);
+  gap: var(--ui-5);
+  min-width: 0;
+  overflow-x: auto;
+  padding: var(--ui-3) var(--ui-4) var(--ui-4);
   border-top: 1px solid var(--ui-line);
   background: var(--ui-panel);
-  & dl,
-  & dl > div {
+  & header {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
+    gap: var(--ui-3);
+    margin-bottom: var(--ui-2);
+    & h2 {
+      margin: 0;
+      font-size: inherit;
+    }
+    & > span {
+      color: var(--ui-muted);
+      white-space: nowrap;
+    }
+    & .setup-preview {
+      margin-left: auto;
+      font-size: var(--ui-small);
+    }
   }
-  & dl {
-    gap: var(--ui-1) var(--ui-5);
+  & .setup-cards {
+    display: flex;
+    gap: var(--ui-3);
   }
-  & dl > div {
-    gap: var(--ui-2);
+  & .setup-card {
+    position: relative;
+    display: block;
+    flex: none;
+    width: 140px;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 6px;
+    background: var(--ui-raised);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    box-shadow: inset 0 0 0 1px var(--ui-line);
+    cursor: pointer;
+    & > img,
+    & > canvas {
+      display: block;
+      width: 100%;
+      height: 84px;
+      object-fit: cover;
+      image-rendering: pixelated;
+    }
+    & > span {
+      display: block;
+      padding: var(--ui-1) var(--ui-3) var(--ui-2);
+      line-height: 1.3;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      & i {
+        display: block;
+        font-style: normal;
+        font-weight: 400;
+        color: var(--ui-muted);
+      }
+    }
+    & > b {
+      position: absolute;
+      top: var(--ui-2);
+      right: var(--ui-2);
+      display: grid;
+      place-items: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--ui-accent);
+      color: var(--ui-on-accent);
+    }
+    &[aria-pressed='true']::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border: 2px solid var(--ui-accent);
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    &:disabled {
+      cursor: default;
+    }
   }
-  & dt {
-    color: var(--ui-muted);
-  }
-  & dd {
-    display: inline-flex;
-    gap: var(--ui-2);
-    font-weight: 600;
+  & .setup-more {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    border: 1px dashed var(--ui-line);
+    border-radius: 6px;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    &[aria-expanded] > svg {
+      transform: rotate(-90deg);
+    }
+    &[aria-expanded='true'] > svg {
+      transform: rotate(90deg);
+    }
   }
 }
 /* A narrow window: one column, the picture taking what the rows and the button leave. */
@@ -179,8 +260,16 @@
   }
   .setup-strip:is(.ui, #ui) {
     order: 1;
-    & dl {
-      flex-direction: column;
+    display: block;
+    padding: 0;
+    & header h2 {
+      display: none;
+    }
+    & section {
+      padding: var(--ui-3) var(--ui-4);
+    }
+    & .setup-cards {
+      overflow-x: auto;
     }
   }
   .setup-side:is(.ui, #ui) {
