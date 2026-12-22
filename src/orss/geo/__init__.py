@@ -1,0 +1,45 @@
+"""Places on Earth: the transverse Mercator projection, a local frame on an origin, and UTM.
+
+A scene with a place uses :class:`LocalFrame`: transverse Mercator coordinates centred on the
+origin with scale factor 1, x east and y north, in metres (ADR-0003, decision 1). Elevation
+data and OpenStreetMap extracts are brought into that frame from geographic or UTM
+coordinates. Geographic coordinates are taken as WGS 84; NAD83 and ETRS89 differ from it by
+amounts this package ignores.
+
+All functions broadcast their array arguments and work in float64. Angles are degrees,
+lengths metres. The equations and references are in ``docs/physics/geodesy.md``.
+"""
+
+from orss.geo.frames import (
+    LOCAL_FRAME_MAX_LATITUDE_DEG,
+    UTM_MAX_LATITUDE_DEG,
+    UTM_MIN_LATITUDE_DEG,
+    LocalFrame,
+    from_utm,
+    to_utm,
+    utm_projection,
+    utm_zone,
+)
+from orss.geo.projection import (
+    GRS80,
+    MAX_EASTING_OFFSET_M,
+    WGS84,
+    Ellipsoid,
+    TransverseMercator,
+)
+
+__all__ = [
+    "GRS80",
+    "LOCAL_FRAME_MAX_LATITUDE_DEG",
+    "MAX_EASTING_OFFSET_M",
+    "UTM_MAX_LATITUDE_DEG",
+    "UTM_MIN_LATITUDE_DEG",
+    "WGS84",
+    "Ellipsoid",
+    "LocalFrame",
+    "TransverseMercator",
+    "from_utm",
+    "to_utm",
+    "utm_projection",
+    "utm_zone",
+]
