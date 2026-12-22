@@ -8,7 +8,7 @@ import path from 'node:path';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 import { createExample, FULL_RUN, served } from './simulate-helpers';
-import { createProject, expect, freePort, Server, shot, test } from './server';
+import { createProject, expect, freePort, nextTheme, Server, shot, test } from './server';
 
 const bar = (page: Page) => page.locator('.simulate-bar');
 const stageArea = (page: Page) => page.locator('.simulate-stage');
@@ -239,6 +239,129 @@ test('a hidden page asks for nothing about the picture', async ({ page, request 
   await cancel(request, job_id);
 });
 
+const runs = (page: Page) => page.getByRole('navigation', { name: 'Earlier runs' });
+
+/** Text on the page under 4.5 to 1 against what is behind it. */
+const faint = (page: Page) =>
+  page.evaluate(() => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+    const light = (c: number[]) =>
+      c.slice(0, 3).reduce((sum, v, i) => {
+        const x = v / 255;
+        const lin = x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        return sum + lin * [0.2126, 0.7152, 0.0722][i]!;
+      }, 0);
+    const behind = (el: Element | null): number[] => {
+      for (; el; el = el.parentElement) {
+        const c = rgb(getComputedStyle(el).backgroundColor);
+        if ((c[3] ?? 1) > 0.5 && c.length) return c;
+      }
+      return [255, 255, 255];
+    };
+    const found: string[] = [];
+    for (const el of document.querySelectorAll('.simulate *')) {
+      const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim());
+      if (!text || !el.checkVisibility() || el.closest('.ui-sr, [aria-disabled]')) continue;
+      const [a, b] = [light(rgb(getComputedStyle(el).color)), light(behind(el))];
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      if (ratio < 4.5) found.push(`${el.textContent} ${ratio.toFixed(2)}`);
+    }
+    return found;
+  });
+
+test('earlier runs: choose one, and remove one only after asking', async ({ page, request }) => {
+  await createProject(request, 'history');
+  const old = (await count(request, 'history', 60, 0)).job_id;
+  await expect.poll(() => state(request, old)).toBe('succeeded');
+  const failed = (
+    await submit(request, 'history', {
+      operation: 'test.fail',
+      parameters: { message: 'no table' },
+    })
+  ).job_id;
+  await expect.poll(() => state(request, failed)).toBe('failed');
+  await page.goto('/p/history/runs');
+  const items = runs(page).getByRole('link');
+  await expect(items).toHaveCount(2);
+  await expect(items.first()).toHaveAttribute('aria-current', 'page');
+  await expect(items.first()).toContainText('Failed');
+  // Nothing technical on screen.
+  await expect(runs(page)).not.toContainText(/test\.|[0-9a-f]{8}/);
+  await items.nth(1).click();
+  await expect(page).toHaveURL(new RegExp(`/p/history/runs/${old}$`));
+  await expect(bar(page)).toContainText('Finished');
+  await expect(items.nth(1)).toHaveAttribute('aria-current', 'page');
+  await shot(page, '79-simulate-history');
+
+  const remove = runs(page).getByRole('button', { name: 'Remove this run' });
+  await expect(remove).toHaveCount(1);
+  await remove.click();
+  const asking = page.getByRole('dialog', { name: 'Remove this run?' });
+  await expect(asking).toContainText('This cannot be undone.');
+  await expect(asking.getByRole('button', { name: 'Keep it' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(asking).toHaveCount(0);
+  await expect(remove).toBeFocused();
+  await expect(items).toHaveCount(2);
+
+  await remove.click();
+  await asking.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(items).toHaveCount(1);
+  await expect(page).toHaveURL(/\/p\/history\/runs$/);
+  await expect(items.first()).toBeFocused();
+  await expect(bar(page)).toContainText('Failed');
+  expect((await request.get(`/api/v1/jobs/${old}`)).status()).toBe(404);
+});
+
+test('a run that is at work cannot be removed', async ({ page, request }) => {
+  await createProject(request, 'atwork');
+  const { job_id } = await count(request, 'atwork');
+  await page.goto('/p/atwork/runs');
+  await expect(runs(page).getByRole('link')).toContainText('Simulating');
+  await expect(runs(page).getByRole('button', { name: 'Remove this run' })).toHaveCount(0);
+  await cancel(request, job_id);
+  await expect(runs(page).getByRole('button', { name: 'Remove this run' })).toBeVisible();
+});
+
+test('keyboard order, contrast and a phone without scrolling', async ({ page, request }) => {
+  await createProject(request, 'keys');
+  const first = (await count(request, 'keys', 60, 0)).job_id;
+  await expect.poll(() => state(request, first)).toBe('succeeded');
+  const { job_id } = await count(request, 'keys');
+  await page.goto('/p/keys/runs');
+  await expect(bar(page)).toContainText('Simulating');
+  const items = runs(page).getByRole('link');
+  await expect(items).toHaveCount(2);
+  // The runs, then the facts' marks, then what is behind the mark and the one step.
+  await items.first().focus();
+  const order = [
+    items.nth(1),
+    bar(page).getByRole('button', { name: 'About This run' }),
+    stop(page),
+  ];
+  for (const next of order) {
+    await page.keyboard.press('Tab');
+    await expect(next).toBeFocused();
+  }
+  const ring = await stop(page).evaluate((b) => getComputedStyle(b).outlineStyle);
+  expect(ring).not.toBe('none');
+  for (let theme = 0; theme < 3; theme += 1) {
+    expect(await faint(page)).toEqual([]);
+    await nextTheme(page);
+    await page.waitForTimeout(400);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(stageArea(page)).toBeInViewport({ ratio: 1 });
+  await expect(stop(page)).toBeInViewport({ ratio: 1 });
+  await expect(items.first()).toBeInViewport({ ratio: 1 });
+  const scrolls = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight,
+  );
+  expect(scrolls).toBeLessThanOrEqual(0);
+  await shot(page, '80-simulate-phone-history');
+  await cancel(request, job_id);
+});
+
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const RELEASE = process.env['ORSS_OPENSPECLIB_DIR'] ?? path.join(ROOT, 'data/openspeclib/v0.3.0');
 const CAN_RENDER =
@@ -338,7 +461,7 @@ test('a real render: the coarse picture, then tiles, then the finished one', asy
     await expect.poll(() => pixels(page)).not.toBe(early);
     expect((await words(page)).length).toBeLessThanOrEqual(30);
     await shot(page, '74-simulate-live-dark');
-    await page.getByRole('button', { name: 'Light theme' }).click();
+    await nextTheme(page);
     // Past the theme's own transitions.
     await page.waitForTimeout(400);
     await shot(page, '75-simulate-live-light');
@@ -348,7 +471,7 @@ test('a real render: the coarse picture, then tiles, then the finished one', asy
     await expect(bar(page).getByText('Light paths')).toBeInViewport({ ratio: 1 });
     await shot(page, '76-simulate-live-phone');
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('button', { name: 'Dark theme' }).click();
+    await nextTheme(page);
 
     await expect(picture(page)).toHaveAttribute('data-version', 'final', { timeout: 400_000 });
     await expect(bar(page)).toContainText('Finished');
@@ -364,6 +487,72 @@ test('a real render: the coarse picture, then tiles, then the finished one', asy
     expect(images.length).toBe(fetched);
     await bar(page).getByRole('link', { name: 'Look' }).click();
     await expect(page).toHaveURL(/\/images\//);
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+test('a quick run shows its picture while it works, and is marked in the strip', async ({
+  page,
+}) => {
+  test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
+  test.setTimeout(900_000);
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
+  try {
+    const slug = await createExample(page.request, server.url);
+    const made = await page.request.post(`${server.url}/api/v1/projects/${slug}/jobs`, {
+      data: { ...FULL_RUN, parameters: { preview: true } },
+    });
+    const { job_id } = (await made.json()) as { job_id: string };
+    await page.goto(`${server.url}/p/${slug}/runs`);
+    await expect(picture(page)).toHaveAttribute('aria-label', 'Picture so far', {
+      timeout: 300_000,
+    });
+    await shot(page, '81-simulate-quick-live');
+    await expect(picture(page)).toHaveAttribute('data-version', 'final', { timeout: 400_000 });
+    const item = runs(page).getByRole('link');
+    await expect(item).toContainText('Quick');
+    await expect(item.getByRole('img', { includeHidden: true })).toHaveJSProperty('complete', true);
+    // The line under a finished picture: what it was made with, from the run's own record.
+    await expect(bar(page)).toContainText(/car_park_demo · uav_multispectral/);
+    expect((await words(page)).length).toBeLessThanOrEqual(30);
+    await shot(page, '82-simulate-quick-finished');
+    await page.request.delete(`${server.url}/api/v1/jobs/${job_id}`);
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
+
+test('a failure for something that is not there opens the file that names it', async ({ page }) => {
+  test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
+  test.setTimeout(900_000);
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
+  try {
+    const slug = await createExample(page.request, server.url);
+    const url = `${server.url}/api/v1/projects/${slug}/documents/scene/car_park_demo`;
+    const scene = (await (await page.request.get(url)).json()) as {
+      text: string;
+      revision: { revision_id: string };
+    };
+    const content = scene.text.replace(/class: [\w.]+/, 'class: soil.not_there');
+    expect(content).not.toBe(scene.text);
+    const saved = await page.request.put(url, {
+      data: { content, author: 'test', base_revision: scene.revision.revision_id },
+    });
+    expect(saved.ok()).toBe(true);
+    const made = await page.request.post(`${server.url}/api/v1/projects/${slug}/jobs`, {
+      data: FULL_RUN,
+    });
+    expect(made.status()).toBe(202);
+    await page.goto(`${server.url}/p/${slug}/runs`);
+    const alert = stageArea(page).getByRole('alert');
+    await expect(alert).toContainText('No spectrum of class', { timeout: 300_000 });
+    await expect(alert).toContainText('Mend it in the scene file.');
+    await shot(page, '83-simulate-mend');
+    await bar(page).getByRole('link', { name: 'Open scene' }).click();
+    await expect(page).toHaveURL(/\/documents\/scene\/car_park_demo$/);
   } finally {
     await server.stop();
     server.dispose();

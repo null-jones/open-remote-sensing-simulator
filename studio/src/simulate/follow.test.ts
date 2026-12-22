@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import type { Schema } from '../api/client';
 import { Follower, type Picture } from './follow';
@@ -29,14 +29,12 @@ function server(answers: Status[]) {
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
-function follow(source: Parameters<typeof server>[0], retry = 5) {
+function follow(source: Parameters<typeof server>[0]) {
   const made = server(source);
   const told: Picture<number>[] = [];
-  const follower = new Follower<number>(made.source, {}, (p) => told.push(p), retry);
+  const follower = new Follower<number>(made.source, {}, (p) => told.push(p));
   return { ...made, told, follower };
 }
-
-afterEach(() => void vi.useRealTimers());
 
 describe('Follower', () => {
   it('fetches the picture only when the version changes', async () => {
@@ -82,13 +80,14 @@ describe('Follower', () => {
     expect(run.asked).toEqual({ status: 2, image: 1 });
   });
 
-  it('asks again after a failure, and not after it was stopped', async () => {
-    vi.useFakeTimers();
+  it('asks again at the next beat after a failure, not otherwise, and not once stopped', async () => {
     let fail = true;
+    let asked = 0;
     const told: Picture<number>[] = [];
     const follower = new Follower<number>(
       {
         status: async () => {
+          asked += 1;
           if (fail) throw new Error('down');
           return status('live', 1);
         },
@@ -96,20 +95,26 @@ describe('Follower', () => {
       },
       {},
       (p) => told.push(p),
-      1000,
     );
     follower.poke();
-    await vi.advanceTimersByTimeAsync(10);
+    await settle();
     expect(told).toEqual([]);
     fail = false;
-    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(asked).toBe(1); // nothing of its own asks again
+    follower.beat();
+    await settle();
     expect(told).toHaveLength(1);
+    follower.beat(); // nothing had failed: a beat asks nothing
+    await settle();
+    expect(asked).toBe(2);
     fail = true;
     follower.poke();
-    await vi.advanceTimersByTimeAsync(10);
+    await settle();
     follower.stop();
     fail = false;
-    await vi.advanceTimersByTimeAsync(5000);
+    follower.beat();
+    await settle();
     expect(told).toHaveLength(1);
   });
 });

@@ -115,6 +115,33 @@ describe('what a failure says', () => {
     expect(shorten('word '.repeat(100), 20)).toBe('word word word word…');
   });
 
+  const inputs = [{ kind: 'scene', name: 'yard' }] as Job['inputs'];
+  const issue = (path: string, code: string, message = 'there is no file x.obj') =>
+    error({
+      message: 'SpecValidationError: 1 problem found:\n  - ...',
+      field_errors: [{ path, code, message }],
+    });
+
+  it('opens the document where something it names is missing', () => {
+    for (const code of ['reference_not_found', 'unknown_reference']) {
+      const found = failureText(issue('scene:/materials', code), inputs);
+      expect(found.what).toBe('There is no file x.obj.');
+      expect(found.mend).toEqual(inputs[0]);
+      expect(found.todo).toBe('Mend it in the scene file.');
+    }
+  });
+
+  it('sends anything else to Set up, and a missing thing with no such document too', () => {
+    expect(failureText(issue('scene:/x', 'out_of_range'), inputs).mend).toBeUndefined();
+    expect(failureText(issue('run:/x', 'reference_not_found'), inputs).mend).toBeUndefined();
+    expect(failureText(issue('run:/x', 'out_of_range'), inputs).todo).toContain('Set up');
+    const lacking = failureText(issue('scene:/materials', 'missing_dependency'), inputs);
+    expect([lacking.mend, lacking.todo]).toEqual([undefined, 'Then try again from Set up.']);
+    // Field errors without a code are of the job's parameters, not of a document.
+    const parameters = error({ message: 'bad.', field_errors: [{ path: 'steps', message: 'no' }] });
+    expect(failureText(parameters, inputs).what).toBe('Bad.');
+  });
+
   it('says what to do', () => {
     expect(failureText(error({ exception_type: 'RunResourceError' })).todo).toBe(
       'Choose a smaller picture in Set up.',

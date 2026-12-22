@@ -24,19 +24,17 @@ export class Follower<T> {
   private busy = false;
   private again = false;
   private stopped = false;
-  private retry: ReturnType<typeof setTimeout> | undefined;
+  private failed = false;
 
   constructor(
     private source: Source<T>,
     private shown: Picture<T>,
     private tell: (picture: Picture<T>) => void,
-    private retryMs = 2000,
   ) {}
 
   /** Something may have changed. */
   poke = () => {
     if (this.stopped) return;
-    clearTimeout(this.retry);
     if (this.busy) {
       this.again = true;
       return;
@@ -44,13 +42,18 @@ export class Follower<T> {
     void this.look();
   };
 
+  /** The page's poll loop has asked about the job again: try once more what did not work. */
+  beat = () => {
+    if (this.failed) this.poke();
+  };
+
   stop() {
     this.stopped = true;
-    clearTimeout(this.retry);
   }
 
   private async look() {
     this.busy = true;
+    this.failed = false;
     try {
       do {
         this.again = false;
@@ -72,8 +75,8 @@ export class Follower<T> {
         this.tell(next);
       } while (this.again);
     } catch {
-      // Unreachable, or the picture went between the two questions: ask again in a moment.
-      if (!this.stopped) this.retry = setTimeout(this.poke, this.retryMs);
+      // Unreachable, or the picture went between the two questions: asked again at the next beat.
+      this.failed = true;
     } finally {
       this.busy = false;
     }

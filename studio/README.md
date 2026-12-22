@@ -27,9 +27,17 @@ tiles, fading in (not with reduced motion). Under it are the time left, the ligh
 done and the noise, each only when the service states it, and one **Stop**. A stopped run keeps
 nothing on the server; the last picture stays on screen, marked "Not saved", until the page is
 reloaded. The log, ids and files of the run are behind its information mark. The picture is asked
-for only when the job has changed and only while the page is visible. A quick run has no live
-picture. `e2e/simulate.spec.ts` follows a real render, which needs Mitsuba and the OpenSpecLib
-release.
+for only when the job has changed and only while the page is visible; the job itself is asked
+about by the page's one poll loop (`lib/poll.ts`). A quick run has the rough first pass and its
+finished tiles, unless it is too small to show one.
+
+Earlier runs are a strip above the facts: a small picture, how long ago, and the settings by
+which the listed runs differ ("Quick" always). Choosing one shows it, with scene, sensor, time and
+air from its own record. A run that has ended can be removed there, after a question: its record
+goes, its files stay. A failure for something a document names that is not there opens that
+document; other failures lead to Set up.
+
+`e2e/simulate.spec.ts` follows real renders, which needs Mitsuba and the OpenSpecLib release.
 
 ## 3D view
 

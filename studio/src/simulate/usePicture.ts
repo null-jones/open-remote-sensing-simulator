@@ -28,9 +28,11 @@ export const useVisible = () =>
 
 /**
  * The picture of `job`. `change` is anything that differs when the job has moved on (its change
- * counter and state): only then is the server asked, and only while the page can be seen.
+ * counter and state): only then is the server asked, and only while the page can be seen. `beat` is
+ * when the job was last asked about (the page's one poll loop): a question that failed is asked
+ * again then.
  */
-export function usePicture(slug: string, job: string | undefined, change: string) {
+export function usePicture(slug: string, job: string | undefined, change: string, beat: number) {
   const visible = useVisible();
   const [picture, setPicture] = useState<Picture<ImageBitmap>>({});
   const [shownJob, setShownJob] = useState(job);
@@ -67,5 +69,8 @@ export function usePicture(slug: string, job: string | undefined, change: string
   useEffect(() => {
     if (visible) follower.current?.poke();
   }, [slug, job, change, visible]);
+  useEffect(() => {
+    if (visible) follower.current?.beat();
+  }, [beat, visible]);
   return picture;
 }

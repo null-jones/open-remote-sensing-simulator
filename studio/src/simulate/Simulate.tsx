@@ -5,10 +5,11 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { api, ApiFailure, unwrap, type Schema } from '../api/client';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
 import { stageHref } from '../frame/stages';
-import { jobOf, jobsQuery } from '../lib/jobs';
+import { jobsQuery } from '../lib/jobs';
+import { POLL } from '../lib/poll';
+import { ACTIVE } from '../lib/states';
 import { JobLog } from '../pages/JobLog';
 import { Button, formatNumber, Info, Progress, Value } from '../ui';
-import { ACTIVE } from '../frame/work';
 import { Canvas } from './Canvas';
 import type { Picture } from './follow';
 import {
@@ -18,18 +19,28 @@ import {
   PHASE_WORDS,
   phaseOf,
   queueText,
+  type Failed,
   type Phase,
 } from './state';
+import { History, madeBy } from './History';
+import { settingsLine, settingsOf } from './runs';
+import { productQuery } from './queries';
 import { usePicture } from './usePicture';
 import './simulate.css';
 
 type Job = Schema<'JobStatus'>;
 
 export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
-  const jobs = useQuery({
-    ...jobsQuery(slug),
-    refetchInterval: (query) =>
-      query.state.data?.jobs.some((j) => ACTIVE.has(j.state)) ? 2_000 : 5_000,
+  const jobs = useQuery(jobsQuery(slug));
+  const products = useQuery({
+    queryKey: ['products', slug],
+    meta: POLL,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/products', {
+          params: { path: { slug }, query: { limit: 1000 } },
+        }),
+      ),
   });
   const list = jobs.data?.jobs;
   const [held, setHeld] = useState<string>();
@@ -49,6 +60,9 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
     },
   });
   const job = listed ?? single.data ?? undefined;
+  const history = list && list.length > 0 && (
+    <History slug={slug} jobs={list} chosen={id} products={products.data?.products} />
+  );
 
   if (!list)
     return (
@@ -82,19 +96,38 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
             </Link>
           </div>
         </div>
+        {history}
       </Page>
     );
   }
-  return <Run key={job.job_id} slug={slug} job={job} />;
+  return (
+    <Page>
+      <Run
+        key={job.job_id}
+        slug={slug}
+        job={job}
+        products={products.data?.products}
+        beat={jobs.dataUpdatedAt + jobs.errorUpdatedAt}
+        history={history}
+      />
+    </Page>
+  );
 }
 
 function Page({ children }: { children: ReactNode }) {
   return <div className="ui simulate">{children}</div>;
 }
 
-function Run({ slug, job }: { slug: string; job: Job }) {
+function Run(props: {
+  slug: string;
+  job: Job;
+  products?: readonly Schema<'ProductSummary'>[];
+  beat: number;
+  history: ReactNode;
+}) {
+  const { slug, job, products } = props;
   const client = useQueryClient();
-  const picture = usePicture(slug, job.job_id, `${job.change_counter}/${job.state}`);
+  const picture = usePicture(slug, job.job_id, `${job.change_counter}/${job.state}`, props.beat);
   const stop = useMutation({
     mutationFn: () =>
       unwrap(
@@ -104,18 +137,10 @@ function Run({ slug, job }: { slug: string; job: Job }) {
   });
   const phase = phaseOf(job, stop.isPending || (stop.isSuccess && !stop.error));
   const active = ACTIVE.has(job.state);
-  const products = useQuery({
-    queryKey: ['products', slug],
-    enabled: !active,
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/products', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-  });
-  const made = products.data?.products.find((p) => jobOf([job], p.path) && !p.problem);
-  const failed = phase === 'failed' ? failureText(job.error) : undefined;
+  const made = madeBy(job, products);
+  const details = useQuery({ ...productQuery(slug, made?.product_id ?? ''), enabled: !!made });
+  const line = made ? settingsLine(settingsOf(job, details.data)) : [];
+  const failed = phase === 'failed' ? failureText(job.error, job.inputs) : undefined;
 
   // The button that was used goes away: focus moves to what took its place.
   const action = useRef<HTMLDivElement>(null);
@@ -127,10 +152,11 @@ function Run({ slug, job }: { slug: string; job: Job }) {
   }, [next]);
 
   return (
-    <Page>
+    <>
       <Stage job={job} phase={phase} picture={picture} failed={failed} />
+      {props.history}
       <div className="simulate-bar" data-phase={phase}>
-        <Facts job={job} phase={phase} picture={picture} />
+        <Facts job={job} phase={phase} picture={picture} line={line} />
         {stop.error && <Failure title="Not stopped." error={stop.error} />}
         <div
           ref={action}
@@ -161,11 +187,20 @@ function Run({ slug, job }: { slug: string; job: Job }) {
               Look
             </Link>
           )}
-          {next === 'setup' && (
-            <Link to={stageHref(slug, 'setup')} className="ui-button" button="main">
-              Set up
-            </Link>
-          )}
+          {next === 'setup' &&
+            (failed?.mend ? (
+              <Link
+                to={projectHref(slug, 'documents', failed.mend.kind, failed.mend.name)}
+                className="ui-button"
+                button="main"
+              >
+                Open {failed.mend.kind}
+              </Link>
+            ) : (
+              <Link to={stageHref(slug, 'setup')} className="ui-button" button="main">
+                Set up
+              </Link>
+            ))}
         </div>
       </div>
       {/* Changes of state only: a figure that moves every second is not read out. */}
@@ -173,16 +208,11 @@ function Run({ slug, job }: { slug: string; job: Job }) {
         {PHASE_WORDS[phase]}
         {failed ? `. ${failed.what} ${failed.todo}` : ''}
       </p>
-    </Page>
+    </>
   );
 }
 
-function Stage(props: {
-  job: Job;
-  phase: Phase;
-  picture: Picture<ImageBitmap>;
-  failed?: { what: string; todo: string };
-}) {
+function Stage(props: { job: Job; phase: Phase; picture: Picture<ImageBitmap>; failed?: Failed }) {
   const { job, phase, picture, failed } = props;
   const { image } = picture;
   const final = picture.key === 'final';
@@ -230,7 +260,14 @@ function Stage(props: {
 const sentence = (text: string | null | undefined) =>
   text ? text[0]!.toUpperCase() + text.slice(1) : '';
 
-function Facts({ job, phase, picture }: { job: Job; phase: Phase; picture: Picture<ImageBitmap> }) {
+function Facts(props: {
+  job: Job;
+  phase: Phase;
+  picture: Picture<ImageBitmap>;
+  /** What a finished picture was made with. */
+  line: string[];
+}) {
+  const { job, phase, picture, line } = props;
   const working = phase === 'running' || phase === 'starting' || phase === 'stopping';
   const live = working ? picture.status?.live : undefined;
   const facts = factsOf(live);
@@ -253,6 +290,7 @@ function Facts({ job, phase, picture }: { job: Job; phase: Phase; picture: Pictu
           </span>
         )}
       </div>
+      {line.length > 0 && <p className="simulate-settings">{line.join(' · ')}</p>}
       {facts.paths && (
         <div className="simulate-fact">
           <span className="ui-label">Light paths</span>{' '}

@@ -92,19 +92,44 @@ export function shorten(message: string, limit = 200): string {
   return text;
 }
 
+export interface Failed {
+  what: string;
+  todo: string;
+  /** The document to open, when what is missing can only be mended there. */
+  mend?: Job['inputs'][number];
+}
+
+/** Codes of the server for something named that is not there: a file, a table, a spectrum. */
+const MISSING = new Set(['reference_not_found', 'unknown_reference']);
+
+const sentenceOf = (message: string) => {
+  const said = shorten(message);
+  const text = said.charAt(0).toUpperCase() + said.slice(1);
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+};
+
 /** What went wrong and what to do about it, a sentence each, in the server's words where it has
  * them. */
-export function failureText(error: Job['error']): { what: string; todo: string } {
+export function failureText(error: Job['error'], inputs: Job['inputs'] = []): Failed {
   if (!error) return { what: 'The run failed.', todo: 'Try again from Set up.' };
   if (error.code === 'worker_crashed' || error.code === 'worker_start_failed')
     return { what: 'The simulation process stopped unexpectedly.', todo: 'Try again from Set up.' };
+  // A document that could not be used: its first problem, and where it is (`scene:/materials`).
+  const issue = error.field_errors?.find((f) => f.code);
+  if (issue) {
+    const what = sentenceOf(issue.message);
+    const kind = issue.path.split(':')[0];
+    const pin = MISSING.has(issue.code!) ? inputs.find((i) => i.kind === kind) : undefined;
+    if (pin) return { what, todo: `Mend it in the ${pin.kind} file.`, mend: pin };
+    // Something the server itself lacks: its own message says what, and no page mends it.
+    if (issue.code === 'missing_dependency') return { what, todo: 'Then try again from Set up.' };
+    return { what, todo: 'Change it in Set up and try again.' };
+  }
   // The exception's class name is for the log, not for the screen.
-  const said = shorten(error.message.replace(/^\w*(Error|Exception): /, ''));
-  const what = said.charAt(0).toUpperCase() + said.slice(1);
-  const ended = /[.!?…]$/.test(what) ? what : `${what}.`;
+  const what = sentenceOf(error.message.replace(/^\w*(Error|Exception): /, ''));
   const todo =
     error.exception_type === 'RunResourceError'
       ? 'Choose a smaller picture in Set up.'
       : 'Change it in Set up and try again.';
-  return { what: ended, todo };
+  return { what, todo };
 }
