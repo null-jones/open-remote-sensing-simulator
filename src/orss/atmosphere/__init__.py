@@ -13,6 +13,7 @@
   backend and the default (:func:`default_backend`), with its tabulated sky shapes
   :class:`~orss.atmosphere.sky.TabulatedSky`; and
   :class:`~orss.atmosphere.analytic.AnalyticBackend`, the single-scattering **preview**.
+  With a gas table the tables also carry :class:`LineProducts`.
   :meth:`DiscreteOrdinatesBackend.solve_points` returns a :class:`PointSolution` for the
   monochromatic points of an absorbing gas (:mod:`orss.atmosphere.points`).
 * :class:`SkyBasis`, :class:`IsotropicSky` and the registry :func:`register_sky_basis` /
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
         AtmosphereTables,
         Backend,
         IsotropicSky,
+        LineProducts,
         NoAtmosphereBackend,
         SkyBasis,
         SunViewGeometry,
@@ -87,6 +89,7 @@ __all__ = [
     "Backend",
     "DiscreteOrdinatesBackend",
     "IsotropicSky",
+    "LineProducts",
     "NoAtmosphereBackend",
     "PointSolution",
     "SkyBasis",
@@ -121,6 +124,7 @@ _EXPORTS: dict[str, str] = {
     "AtmosphereTables": "orss.atmosphere.model",
     "Backend": "orss.atmosphere.model",
     "IsotropicSky": "orss.atmosphere.model",
+    "LineProducts": "orss.atmosphere.model",
     "NoAtmosphereBackend": "orss.atmosphere.model",
     "SkyBasis": "orss.atmosphere.model",
     "SunViewGeometry": "orss.atmosphere.model",

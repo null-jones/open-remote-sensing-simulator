@@ -32,6 +32,7 @@ from orss.render.geometry import Geometry
 from orss.render.gloss import TABLE_SIZE
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Intersector
+from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import GLOSS, LEAF, NO_SYMBOL, MaterialTable, sample_texture
 from orss.render.sampling import ScrambledNet, SkyImportance
 
@@ -65,6 +66,7 @@ class TraceScene:
     n_material_names: int
     n_classes: int
     top_m: float  # highest point of any object
+    layered: LayeredSurfaces | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,23 @@ def _append(
     return symbols, length + used, key + np.where(used, keys[np.maximum(symbol, 0)], 0)
 
 
+def noise_groups(
+    net: ScrambledNet, pixel: np.ndarray, sample: np.ndarray, groups: int, samples_per_pixel: int
+) -> NDArray[np.int64]:
+    """The group, 0 to ``groups - 1``, of sample number ``sample`` of ``pixel``.
+
+    ``net`` places the samples in the pixel. When the sample count is a power of two (``groups``
+    is one too, and no larger) a group is the samples whose index in the net shares its leading
+    bits: an aligned block of a Sobol (0, 2)-sequence, so itself a net over the pixel, under the
+    scramble too. That shows in the scatter of the groups much of what stratification gains.
+    For other counts the blocks would be neither equal nor nets: the group is ``sample % groups``.
+    """
+    if groups == 1 or samples_per_pixel & (samples_per_pixel - 1):
+        return np.asarray(sample % groups, np.int64)
+    index = net.order[pixel, sample].astype(np.int64)
+    return np.asarray(index // (net.size // groups), np.int64)
+
+
 class _Recorder:
     """Takes the records of virtual pixels ``pixel * groups + group``.
 
@@ -205,6 +224,7 @@ class _Recorder:
         if self.spectra is None:
             return None
         n_virtual, channels, n_wl = self.sums.shape
+        # equal for a power of two; otherwise the group is the sample number modulo the groups
         of_group = np.arange(samples_per_pixel) % self.groups
         scale = samples_per_pixel / np.bincount(of_group, minlength=self.groups)
         sums = self.sums.reshape(n_virtual // self.groups, self.groups, channels, n_wl)
@@ -312,8 +332,8 @@ def trace_block(
     ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
-    :data:`NOISE_GROUPS` samples per pixel the records of sample ``s`` are also summed by
-    ``s % NOISE_GROUPS``, without any change to what is traced. With
+    :data:`NOISE_GROUPS` samples per pixel the records are also summed in that many groups of
+    each pixel's samples (:func:`noise_groups`), without any change to what is traced. With
     ``settings.noise_sub_nets`` each group is instead drawn as its own net, which makes the
     groups independent estimates and the image noisier.
     """
@@ -330,6 +350,12 @@ def trace_block(
     pixel_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
     direction_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
     sky_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+    # only made when needed, so that other scenes use the same numbers as before
+    pick_net = (
+        ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+        if scene.layered is not None and scene.layered.picks
+        else None
+    )
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
@@ -337,7 +363,9 @@ def trace_block(
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
-        virtual = pixel * groups + sample % groups
+        # sub-nets are dealt by sample number: the group decides which net is drawn from
+        group = sample % groups if nets > 1 else noise_groups(pixel_net, pixel, sample, groups, spp)
+        virtual = pixel * groups + group
         # which net, and which of its points
         net_pixel = virtual if nets > 1 else pixel
         point = sample // nets
@@ -350,6 +378,7 @@ def trace_block(
         # the first scattering direction of each path still alive, in the same order
         first_direction: Float32 | None = direction_net.points(net_pixel, point)
         first_sky: Float32 | None = sky_net.points(net_pixel, point)
+        first_pick = None if pick_net is None else pick_net.points(net_pixel, point)[:, 0]
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break
@@ -377,8 +406,26 @@ def trace_block(
             if bounce == 0 and first_direction is not None and first_sky is not None:
                 stratified, first_direction = first_direction[index], None
                 stratified_sky, first_sky = first_sky[index], None
+            parts: list[Part] = []
+            if scene.layered is not None:
+                xy = surface.point[:, :2] + scene.geometry.origin_m[:2]
+                parts = scene.layered.fractions(surface.material, xy)
+                if scene.layered.picks:
+                    pick = child.random(len(index), dtype=np.float32)
+                    if bounce == 0 and first_pick is not None:
+                        pick, first_pick = first_pick[index], None
+                    scene.layered.pick(parts, surface.material, pick.astype(np.float64))
             paths = _scatter(
-                tracer, paths, surface, recorder, truth, bounce, child, stratified, stratified_sky
+                tracer,
+                paths,
+                surface,
+                recorder,
+                truth,
+                bounce,
+                child,
+                stratified,
+                stratified_sky,
+                parts,
             )
         histories.compact()
 
@@ -429,6 +476,7 @@ def _scatter(
     rng: np.random.Generator,
     stratified: Float32 | None,
     stratified_sky: Float32 | None,
+    parts: list[Part],
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
@@ -469,7 +517,7 @@ def _scatter(
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
-        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix)
+        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts)
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
 
@@ -816,11 +864,36 @@ class _TruthSums:
         self.missed[pixel] = True
 
     def first_hit(
-        self, pixel: np.ndarray, surface: _Surface, lit: np.ndarray, mix: np.ndarray
+        self,
+        pixel: np.ndarray,
+        surface: _Surface,
+        lit: np.ndarray,
+        mix: np.ndarray,
+        parts: list[Part],
     ) -> None:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
-        for names, share in ((scene.material_name, 1 - mix), (scene.second_name, mix)):
+        first, second = 1 - mix, mix
+        if parts:  # a layered surface adds its fractions, not the material that was picked
+            plain = np.ones(len(pixel), np.float32)
+            for at, rows, fractions, labels in parts:
+                for label, fraction in zip(labels, fractions, strict=True):
+                    if label >= 0:  # this much of the hit is the layer's class, not its own
+                        for name, sign in ((label, 1), (self.classes_of[slot[at]], -1)):
+                            self.classes += sign * np.bincount(
+                                pixel[at] * scene.n_classes + name,
+                                weights=fraction,
+                                minlength=self.classes.size,
+                            )
+                plain[at] = 0.0
+                for row, fraction in zip(rows, fractions, strict=True):
+                    self.material += np.bincount(
+                        pixel[at] * scene.n_material_names + scene.material_name[row],
+                        weights=fraction,
+                        minlength=self.material.size,
+                    )
+            first, second = first * plain, second * plain
+        for names, share in ((scene.material_name, first), (scene.second_name, second)):
             self.material += np.bincount(
                 pixel * scene.n_material_names + names[surface.material],
                 weights=share,
@@ -847,7 +920,8 @@ class _TruthSums:
             histories,
             self.missed,
             self.material.reshape(self.n_pix, -1) / self.spp,
-            self.classes.reshape(self.n_pix, -1) / self.spp,
+            # (moving fractions between classes can leave -1e-17 where none is left)
+            np.maximum(self.classes, 0).reshape(self.n_pix, -1) / self.spp,
             instance,
             self.shadow / seen,
             np.where(self.count > 0, self.height / seen, np.nan),

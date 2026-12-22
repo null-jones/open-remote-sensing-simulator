@@ -1,0 +1,61 @@
+kind: scene
+schema_version: 0
+metadata:
+  name: Renamed site
+  description: 'Flat grass field with three Lambertian grey panels (5%, 30% and 60% reflectance)
+
+    for radiometric checks.'
+sun:
+  type: angles
+  solar_zenith_deg: 35.0
+  solar_azimuth_deg: 150.0
+  earth_sun_distance_au: 0.9833
+ground:
+  material: grass
+objects:
+  panel_bright:
+    geometry:
+      type: plane
+      size_m: [20.0, 20.0]
+    transform:
+      translation_m: [40.0, 0.0, 0.01]
+    material: grey_60
+    semantic_class: panel
+    instance_id: 3
+  panel_dark:
+    geometry:
+      type: plane
+      size_m: [20.0, 20.0]
+    transform:
+      translation_m: [-40.0, 0.0, 0.01]
+    material: grey_05
+    semantic_class: panel
+    instance_id: 1
+  panel_mid:
+    geometry:
+      type: plane
+      size_m: [20.0, 20.0]
+    transform:
+      translation_m: [0.0, 0.0, 0.01]
+    material: grey_30
+    semantic_class: panel
+    instance_id: 2
+materials:
+  grass:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350.0, 450.0, 550.0, 650.0, 700.0, 750.0, 900.0, 1300.0, 1450.0, 1650.0, 1950.0,
+        2200.0, 2600.0]
+      values: [0.03, 0.04, 0.1, 0.05, 0.15, 0.4, 0.45, 0.38, 0.2, 0.3, 0.1, 0.18, 0.12]
+  grey_05:
+    reflectance:
+      type: constant
+      value: 0.05
+  grey_30:
+    reflectance:
+      type: constant
+      value: 0.3
+  grey_60:
+    reflectance:
+      type: constant
+      value: 0.6

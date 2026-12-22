@@ -233,8 +233,8 @@ def relative_standard_error(
     ``L_g``: ``std(L_g) / sqrt(g) / mean(L_g)``, ``(rows, cols, K)``; NaN where ``L`` is 0 or
     missing.
 
-    It overstates the error because the scatter of parts of a sample set cannot see what
-    stratification across the parts gains (factors in ``docs/physics/rendering.md``); with
+    It overstates the error because the scatter of parts of a sample set cannot see all that
+    stratification gains (factors in ``docs/physics/rendering.md``); with
     ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four groups one
     pixel's value is itself uncertain by some 40 per cent: summarise over many pixels.
     """
@@ -360,6 +360,7 @@ class Renderer:
             len(scene.labels.materials),
             len(scene.labels.classes),
             float(geometry.bounds()[1][2]),
+            scene.layered,
         )
 
     @property

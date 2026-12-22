@@ -39,6 +39,12 @@ class Entry:
     tests: str
     build: Callable[[], Case]
     check: str | None = None
+    #: show the direct-sun quantity as a line of its own, then the sky
+    direct_sun_line: bool = False
+    #: why this test cannot see an error of 1%, where it cannot
+    limit: str = ""
+    #: renders of each side of a check (a scene case states its own)
+    renders: int = 16
 
 
 def _plates(size: int = 24) -> Case:
@@ -46,9 +52,16 @@ def _plates(size: int = 24) -> Case:
     return case.with_view(replace(case.view, rows=size, columns=size))
 
 
-def _perspective(projection: str) -> Case:
+def reciprocity_plates(projection: str) -> Case:
+    """The two plates for a reciprocity check.
+
+    With perspective the check allows for the asymmetry, about object size over altitude, so
+    the camera is put at 5 km (0.2% allowed; 15% at the 50 m of the scene case).
+    """
     case = _plates()
-    return case.with_view(replace(case.view, projection=projection))  # type: ignore[arg-type]
+    altitude_m = 5000.0 if projection == "perspective" else case.view.altitude_m
+    view = replace(case.view, projection=projection, altitude_m=altitude_m)  # type: ignore[arg-type]
+    return case.with_view(view)
 
 
 def _sum_of_suns() -> Case:
@@ -63,36 +76,43 @@ CASES = (
         "horizontal_plate_0",
         "Flat grey ground, sun straight overhead: brightness from sun and sky",
         lambda: cases.horizontal_plate(0.0),
+        direct_sun_line=True,
     ),
     Entry(
         "horizontal_plate_30",
         "Flat grey ground, sun 30 degrees from overhead",
         lambda: cases.horizontal_plate(30.0),
+        direct_sun_line=True,
     ),
     Entry(
         "horizontal_plate_60",
         "Flat grey ground, sun 60 degrees from overhead",
         lambda: cases.horizontal_plate(60.0),
+        direct_sun_line=True,
     ),
     Entry(
         "horizontal_plate_80",
         "Flat grey ground, low sun (80 degrees from overhead)",
         lambda: cases.horizontal_plate(80.0),
+        direct_sun_line=True,
     ),
     Entry(
         "tilted_plate_south_east_sun",
         "A tilted plate, sun in the south-east: the angle of the surface to sun and sky",
         lambda: cases.tilted_plate(),
+        direct_sun_line=True,
     ),
     Entry(
         "tilted_plate_west_sun",
         "The same tilted plate, sun in the west-south-west",
         lambda: cases.tilted_plate(solar_azimuth_deg=250.0),
+        direct_sun_line=True,
     ),
     Entry(
         "tilted_plate_steep",
         "A steep plate (70 degrees) under a lower sun",
         lambda: cases.tilted_plate(tilt_deg=70.0, solar_azimuth_deg=250.0, solar_zenith_deg=60.0),
+        direct_sun_line=True,
     ),
     Entry(
         "white_furnace",
@@ -143,7 +163,7 @@ CASES = (
     Entry(
         "sloped_receiver_sunlit",
         "The same plate and wall with the sun on the other side",
-        lambda: cases.sloped_receiver(solar_azimuth_deg=90.0),
+        lambda: replace(cases.sloped_receiver(solar_azimuth_deg=90.0), renders=32),
     ),
     Entry(
         "level_receiver",
@@ -159,6 +179,8 @@ CASES = (
         "orientation_scene",
         "The image is the right way round: an L, a post with its shadow, three panels",
         cases.orientation_scene,
+        limit="the expected direct-sun image is itself known only to 1.7% of its peak, because "
+        "its flat panels are 1 mm thick in height",
     ),
     Entry(
         "oblique_box_faces",
@@ -185,26 +207,29 @@ CHECKS = (
         "surfaces in this scene)",
         cases.sloped_receiver,
         "linearity",
+        renders=64,
     ),
     Entry(
         "reciprocity_orthographic",
         "Consistency: swapping sun and camera leaves the total light unchanged (parallel rays)",
-        lambda: _perspective("orthographic"),
+        lambda: reciprocity_plates("orthographic"),
         "reciprocity",
     ),
     Entry(
         "reciprocity_perspective",
-        "Consistency: the same with a perspective camera (a loose test: perspective itself "
-        "breaks the symmetry a little, and that is allowed for)",
-        lambda: _perspective("perspective"),
+        "Consistency: the same with a perspective camera, 5 km up (perspective itself breaks "
+        "the symmetry a little, and that is allowed for)",
+        lambda: reciprocity_plates("perspective"),
         "reciprocity",
     ),
     Entry(
         "sky_from_sun",
-        "Consistency: the sky result equals the sum of 200 sun results spread over the sky "
+        "Consistency: the sky result equals the sum of 1024 sun results spread over the sky "
         "(a coarse test)",
         _sum_of_suns,
         "sky_from_sun",
+        limit="the sun is sampled over the whole sky and shadows make the result jump with "
+        "its direction; 4 times as many suns would only about halve the figure",
     ),
 )
 

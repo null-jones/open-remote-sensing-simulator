@@ -402,6 +402,8 @@ class LivePreview:
             tiles = [future.result() for future in pending]
         finally:
             pool.shutdown(cancel_futures=True)
+        if self._check:
+            self._check()
 
         if plan.surroundings is None:
             accumulator = EnvironmentAccumulator((first.rows, first.columns))

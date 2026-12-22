@@ -49,6 +49,11 @@ is current" (`PUT` without one only creates). An
 invalid document is a 422, except in a dry run, which answers 200 with `valid: false` and
 `issues`. See [projects.md](projects.md).
 
+`PUT` with YAML text stores it as written, comments and layout included; `PATCH` changes only the
+patched parts of the text; `GET` returns it exactly. `content` given as an object (or JSON text)
+holds no comments. A comments-only `PUT` is a new revision with the same `content_hash`
+([comments and layout](projects.md#comments-and-layout)).
+
 ## Run checks and hand edits
 
 | Route (after `/projects/{slug}`) | Gives |
@@ -152,6 +157,59 @@ requests you no longer need.
 Measured on a 1000 x 1000 x 200 float32 cube (`pytest -m slow tests/api -s`, on a loaded
 8-core Mac): list 0.04 s, metadata 0.01 s, pixel 0.04 s, 100 x 100 region 0.08 s, whole-image
 region 1.9 s, full-resolution true colour 1.7 s.
+
+## 3D view of a scene
+
+`GET /projects/{slug}/view3d` describes and `GET /projects/{slug}/view3d/model.glb` draws the
+latest saved `?scene=<name>` or `?run=<name>` (one of the two); `texture` (64 to 2048, default
+1024) is the longest side of the ground texture. It is for checking a scene by eye, not a
+simulated image.
+
+- The GLB is glTF 2.0, y up (`x` east, `y` up, `-z` north), in metres about
+  `asset.extras.orss.origin_m` (so that 32-bit floats keep millimetres far from the scene's
+  origin). Repeated objects use `EXT_mesh_gpu_instancing`. Node extras name `id`, `group`,
+  `instance_id`, `class` and `material` (instanced nodes: a list, `instances`).
+- The geometry is what the renderer traces: its primitives, its reader of mesh files and its
+  path rules, the scatter expansion and the camera of the geometry checks.
+- Colour is the reflectance spectrum under a 6504 K Planckian illuminant through the CIE 1931
+  observer (the multi-lobe fit of Wyman, Sloan and Shirley, *JCGT* 2(2), 2013, within about 1 %
+  of the peak of the tabulated functions), white-balanced so that reflectance 1 is white, in
+  linear sRGB (IEC 61966-2-1). A spectrum must cover 400 to 700 nm, or the
+  surface gets a magenta and black pattern and a reason.
+- `class` and `library` spectra come from the server's material pack (`ORSS_MATERIAL_PACK`, or
+  `ORSS_OPENSPECLIB_DIR` as in [running.md](running.md)), drawn with the renderer's seeding from
+  the run's seed (0 for a scene without a run), so an object has the colour of the spectrum the
+  run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
+  they are placeholder greys and `material_notice` says how to configure one. (The renderer
+  does not draw layered surfaces yet; theirs are drawn by the same rule.)
+- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate low-priority process when
+  `orss serve` starts, if it is not cached. A view that needs it waits, outside the image queue,
+  and `GET /material-library` answers `{"building": true}` meanwhile.
+- A test (`tests/services/scene3d/test_against_renderer.py`) casts the renderer's camera rays
+  into the GLB and compares each object's base colour with the renderer's
+  `surface_reflectance`: at most 0.008 in linear sRGB.
+- Layered surfaces are baked from the weights of their layers; `textures` says the
+  centimetres a texel covers.
+- A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
+  is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
+- The description and the GLB share an `ETag`, the view's `revision`; it changes when a document
+  or a mesh file or the configured material pack does. Both answer `If-None-Match` with 304.
+- Limits: 15 million triangles drawn (every copy), 6 million held (a repeated model counted
+  once), 96 MB of GLB, 2048 px of texture. Beyond the first three the smallest and farthest
+  objects are drawn as boxes (`simplified`, with a note); only what boxes cannot bring within
+  the limits is refused with 422 `view_too_large`. Views are built in the same queue as images
+  and kept in a cache of at most 128 MB.
+- The limits follow measurements in Chrome on an Apple M2, 1440 x 900, on a busy machine
+  (median time of a frame; JavaScript heap):
+
+  | Drawn | Held | GLB | Frame | Heap |
+  | --- | --- | --- | --- | --- |
+  | 2 M | 2 M | 13 MB | 9 ms | 63 MB |
+  | 4 M | 4 M | 26 MB | 11 ms | 111 MB |
+  | 8 M | 8 M | 50 MB | 17 ms | 210 MB |
+  | 10 M | 1 M | 7 MB | 19 ms | 41 MB |
+  | 20 M | 1 M | 7 MB | 34 ms | 43 MB |
+  | 40 M | 1 M | 7 MB | 65 ms | 46 MB |
 
 ## Studio
 

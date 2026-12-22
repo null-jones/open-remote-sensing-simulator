@@ -1,5 +1,6 @@
 """Tool behaviour through a real MCP client session (in process)."""
 
+import os
 from collections.abc import Callable
 from typing import Any, get_args
 
@@ -10,6 +11,7 @@ from orss.services.jobs import JobRunner
 from orss.services.projects import Workspace
 from orss.services.specs.documents import check_text
 from orss.services.specs.preset_catalog import list_presets
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
 
 from .conftest import Reply
 
@@ -148,7 +150,7 @@ def test_dry_run_and_text_return(project: Call) -> None:
     )
     assert reply.data["valid"]
     assert not reply.data["saved"]
-    assert "solar_zenith_deg: 30.0" in reply.blocks[0]
+    assert "solar_zenith_deg: 30         # 0 = overhead" in reply.blocks[0]
     # A dry run also says what the runs that use the document would think of it.
     assert reply.data["runs_checked"] == ["main"]
     assert "runs_would_break" not in reply.data
@@ -182,7 +184,7 @@ def test_history_and_diff(project: Call) -> None:
     assert history.data["revisions"][0]["message"] == "higher sun"
     assert history.data["revisions"][0]["author"].startswith("mcp")
     diff = project("get_history", project="demo", kind="scene", name="main", compare_from=1)
-    assert "+  solar_zenith_deg: 30.0" in diff.blocks[0]
+    assert "+  solar_zenith_deg: 30         # 0 = overhead" in diff.blocks[0]
 
 
 def test_a_loose_document_is_checked_by_a_dry_run(call: Call) -> None:
@@ -448,7 +450,7 @@ def test_a_hand_edit_is_reported_protected_and_resolved(
     project: Call, workspace: Workspace, action: str
 ) -> None:
     view = workspace.path("demo") / "documents" / "scenes" / "main.yaml"
-    edited = view.read_text("utf-8").replace("solar_zenith_deg: 50.0", "solar_zenith_deg: 20.0")
+    edited = view.read_text("utf-8").replace("solar_zenith_deg: 50 ", "solar_zenith_deg: 20 ")
     view.write_text(edited, "utf-8")
     for reply in (
         project("open_project", project="demo"),
@@ -467,7 +469,7 @@ def test_a_hand_edit_is_reported_protected_and_resolved(
     assert view.read_text("utf-8") == edited
     done = project("resolve_file_edit", project="demo", kind="scene", name="main", action=action)
     assert done.data["saved"] is (action == "take_in")
-    expected = "20.0" if action == "take_in" else "50.0"
+    expected = "20 " if action == "take_in" else "50 "
     assert f"solar_zenith_deg: {expected}" in view.read_text("utf-8")
     assert "problems" not in project("open_project", project="demo").data
 
@@ -595,3 +597,26 @@ def test_references_that_cannot_work_are_named(project: Call) -> None:
     )
     assert not wrong.data["valid"]
     assert "paint.automotive.red" in wrong.data["issues"][0]["message"]
+
+
+@pytest.mark.parametrize("why", ["too-large", "unreadable"])
+def test_a_file_that_cannot_be_kept_is_not_discarded(
+    project: Call, workspace: Workspace, why: str
+) -> None:
+    view = workspace.path("demo") / "documents" / "scenes" / "main.yaml"
+    content = view.read_bytes() + b"# mine\n"
+    if why == "too-large":
+        content += b"#" * MAX_DOCUMENT_BYTES
+    view.write_bytes(content)
+    if why == "unreadable":
+        view.chmod(0)
+    try:
+        if why == "unreadable" and os.access(view, os.R_OK):
+            pytest.skip("this user can read a file without permission to")
+        refused = project(
+            "resolve_file_edit", project="demo", kind="scene", name="main", action="discard"
+        )
+        assert refused.data["error"]["code"] == "hand_edit_not_discardable"
+    finally:
+        view.chmod(0o644)
+    assert view.read_bytes() == content

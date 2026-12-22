@@ -21,6 +21,7 @@ _IMPORTED_IN_FUNCTIONS = (
     "orss.materials",
     "orss.materials.taxonomy",
     "orss.services.geometry",
+    "orss.services.scene3d",
     "orss.services.specs.schema_export",
 )
 

@@ -47,7 +47,7 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-1.13b Evidence and spectra | Which measured spectra each kind of wear can use, what is missing, and cited typical amounts and sizes (bay dimensions, line widths, crack spacing, worn grass) | none | A |
 | WP-1.13c Layered surfaces | Scene schema for layers and per-object variation; the renderer picks one layer per hit; abundance and class labels follow; energy conserved; pixel equals its abundance-weighted mixture | 1.13a, 1.5b, 1.10a | A |
 | WP-1.13d Car park and lawn recipes | `car_park(...)` and `lawn(...)` write ordinary scene documents from a few numbers, with one overall age setting; the demo image is rendered new, worn and neglected, and judged against photographs | 1.13b, 1.13c | A |
-| WP-1.13f Natural-looking fields | Cover that varies continuously and on several scales, gathered wear, soft edges, paths that vary and fade; brightness variation at 8 cm, 30 cm and 1 m compared with aerial photographs; at most 3.5 times the plain render time | 1.13c | A |
+| WP-1.13f Natural-looking fields | Cover that varies continuously and on several scales, gathered wear, soft edges, paths that vary and fade; brightness variation at 8 cm, 30 cm and 1 m compared with aerial photographs; at most 6 times the plain render time (first set at 3.5, before measuring; about 4.8 measured, ADR-0002) | 1.13c | A |
 | WP-1.13g Real models in recipes | With an asset library configured, recipes place real vehicles and plants with a stated mix and paint shares; their files are copied beside the scene, checked against the manifest, with authors credited | 1.13d | B |
 | WP-1.13h Detail maps | A scene can use an asset's map of materials over a surface (windows, doors and trim in a facade); the renderer picks the material by surface position; labels and abundances follow | 1.13c, 1.13g | A |
 | WP-1.13e Realism measured | Within-class spread and semivariogram against open airborne imagery (data needs the owner's approval) | 1.13d | A |
@@ -336,3 +336,4 @@ Every package in this phase is verified by using the running app or, for the MCP
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
 | 7 | Thermal infrared | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
+| 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |

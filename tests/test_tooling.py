@@ -626,6 +626,9 @@ def test_ci_cancels_superseded_runs_only_on_pull_requests(workflow: dict[Any, An
     """WP-0.1 AC7: pushes to main always finish; only superseded PR runs are cancelled."""
     cancel = workflow["concurrency"]["cancel-in-progress"]
     assert str(cancel).replace(" ", "") == "${{github.event_name=='pull_request'}}"
+    # A shared group on main would also drop runs that are still waiting: one group per commit.
+    group = str(workflow["concurrency"]["group"]).replace(" ", "")
+    assert group.endswith("${{github.event_name=='pull_request'&&github.ref||github.sha}}")
 
 
 def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any, Any]]) -> None:

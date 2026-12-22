@@ -1,0 +1,835 @@
+// The 3D view of a scene or run: a quick preview to check by eye that the scene is what was meant.
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+
+import { api, ApiFailure, failure, send, unwrap } from '../api/client';
+import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
+import { navigate } from '../lib/router';
+import { About } from './About';
+import {
+  formatLength,
+  legend,
+  metres,
+  niceLength,
+  place,
+  type Info,
+  type ViewObject,
+} from './geometry';
+import { Simulated } from './Simulated';
+import { Stage, type Mode, type Overlay, type View } from './stage';
+import './view3d.css';
+
+type Source = { kind: 'scene' | 'run'; name: string };
+
+const LIST_LIMIT = 200;
+const SCALE_PX = 120;
+
+function useSources(slug: string) {
+  return useQuery({
+    queryKey: ['documents', slug],
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/documents', {
+          params: { path: { slug }, query: { limit: 1000 } },
+        }),
+      ),
+    refetchInterval: 4_000,
+  });
+}
+
+export function View3D(props: { slug: string; kind?: string; name?: string }) {
+  const { slug, kind, name } = props;
+  const documents = useSources(slug);
+  const found = (documents.data?.documents ?? []).filter(
+    (d) => d.kind === 'scene' || d.kind === 'run',
+  );
+  const source: Source | undefined =
+    (kind === 'scene' || kind === 'run') && name
+      ? { kind, name }
+      : (found.find((d) => d.kind === 'run') ?? found[0]) &&
+        ({
+          kind: (found.find((d) => d.kind === 'run') ?? found[0])!.kind,
+          name: (found.find((d) => d.kind === 'run') ?? found[0])!.name,
+        } as Source);
+
+  if (documents.isPending)
+    return (
+      <div className="page">
+        <Loading what="the project" />
+      </div>
+    );
+  if (documents.error && !documents.data)
+    return (
+      <div className="page">
+        <Failure error={documents.error} retry={() => void documents.refetch()} />
+      </div>
+    );
+  if (!source)
+    return (
+      <div className="page">
+        <Empty title="Nothing to show yet">
+          <p>
+            The 3D view draws a saved <b>scene</b>, or a <b>run</b> with its sensor’s camera.
+          </p>
+          <p>
+            <Link to={projectHref(slug, 'documents')}>Go to the documents</Link>
+          </p>
+        </Empty>
+      </div>
+    );
+  return (
+    <Scene3D
+      key={slug}
+      slug={slug}
+      source={source}
+      choices={found.map((d) => `${d.kind}/${d.name}`)}
+    />
+  );
+}
+
+function Scene3D({ slug, source, choices }: { slug: string; source: Source; choices: string[] }) {
+  const query = { [source.kind]: source.name } as { scene?: string; run?: string };
+  const info = useQuery({
+    queryKey: ['view3d', slug, source.kind, source.name],
+    queryFn: async () =>
+      (await unwrap(
+        api.GET('/api/v1/projects/{slug}/view3d', { params: { path: { slug }, query } }),
+      )) as Info,
+    // Saving the document (here or elsewhere) changes the revision, and the picture follows.
+    refetchInterval: (q) => (q.state.error ? 5_000 : 2_500),
+    retry: false,
+  });
+  const revision = info.data?.revision;
+  const model = useQuery({
+    queryKey: ['view3d-model', slug, source.kind, source.name, revision],
+    enabled: !!revision,
+    staleTime: Infinity,
+    gcTime: 30_000,
+    placeholderData: keepPreviousData,
+    retry: false,
+    queryFn: async () => {
+      const params = new URLSearchParams(query as Record<string, string>);
+      const response = await send(
+        `/api/v1/projects/${encodeURIComponent(slug)}/view3d/model.glb?${params}`,
+      );
+      if (!response.ok) throw await failure(response);
+      return { data: await response.arrayBuffer(), revision: revision! };
+    },
+  });
+
+  const [mode, setMode] = useState<Mode>('natural');
+  const [exposure, setExposure] = useState(0);
+  const [view, setView] = useState<View>('orbit');
+  const [selected, setSelected] = useState<string | undefined>(
+    () => new URLSearchParams(window.location.search).get('select') ?? undefined,
+  );
+  const [overlay, setOverlay] = useState<Overlay>();
+  const [noWebGL, setNoWebGL] = useState<string>();
+  const [drawn, setDrawn] = useState<string>();
+  const [broken, setBroken] = useState<unknown>();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const holder = useRef<HTMLDivElement>(null);
+  const stage = useRef<Stage>(null);
+  // The source the picture on screen is of; another one starts with a fresh view.
+  const shownFor = useRef<string>(undefined);
+  const [shownLabel, setShownLabel] = useState<string>();
+  const id = `${source.kind}/${source.name}`;
+  const [asked, setAsked] = useState(id);
+  if (asked !== id) {
+    setAsked(id);
+    setSelected(new URLSearchParams(window.location.search).get('select') ?? undefined);
+    setView('orbit');
+    setBroken(undefined);
+    setDrawn(undefined);
+  }
+  const [room, setRoom] = useState<{ width: number; height: number }>();
+
+  useEffect(() => {
+    const element = canvas.current!;
+    try {
+      const made = new Stage(element, { pick: (id) => setSelected(id), overlay: setOverlay });
+      stage.current = made;
+      // For tests, which check where points of the scene land on the screen.
+      (element as HTMLCanvasElement & { orssStage?: Stage }).orssStage = made;
+    } catch (error) {
+      setNoWebGL(describe(error));
+    }
+    return () => {
+      stage.current?.dispose();
+      stage.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const element = holder.current!;
+    const observer = new ResizeObserver(() =>
+      setRoom({ width: element.clientWidth, height: element.clientHeight }),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // In the sensor view the canvas has the shape of the image, so that its corners are the
+  // image's corners.
+  const camera = info.data?.camera;
+  const shape = useMemo(() => {
+    if (!room || view !== 'sensor' || !camera) return { width: '100%', height: '100%' };
+    const scale = Math.min(room.width / camera.columns, room.height / camera.rows);
+    return { width: `${camera.columns * scale}px`, height: `${camera.rows * scale}px` };
+  }, [room, view, camera]);
+  useEffect(() => stage.current?.resize(), [shape, room]);
+
+  useEffect(() => {
+    const data = model.data;
+    const described = info.data;
+    if (!stage.current || !data || !described || data.revision !== described.revision) return;
+    stage.current
+      .load(data.data.slice(0), described, shownFor.current === id)
+      .then(() => {
+        shownFor.current = id;
+        setShownLabel(`${source.kind} ${source.name}`);
+        setBroken(undefined);
+        setDrawn(data.revision);
+      })
+      .catch((error: unknown) => setBroken(error));
+    // The description of one revision does not change, so the revision is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model.data, revision]);
+
+  useEffect(() => stage.current?.setMode(mode), [mode, drawn]);
+  useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
+  useEffect(() => stage.current?.setSelected(selected), [selected, drawn]);
+  useEffect(() => stage.current?.setView(view, true), [view, drawn, shape]);
+
+  const keys = (event: KeyboardEvent) => {
+    const s = stage.current;
+    if (!s || event.metaKey || event.ctrlKey || event.altKey) return;
+    const turn = 0.1;
+    const arrows: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0],
+      ArrowRight: [1, 0],
+      ArrowUp: [0, 1],
+      ArrowDown: [0, -1],
+    };
+    const arrow = arrows[event.key];
+    if (arrow) {
+      if (event.shiftKey || view === 'top') s.pan(arrow[0] * 0.1, arrow[1] * 0.1);
+      else s.orbit(arrow[0] * turn, -arrow[1] * turn);
+    } else if (event.key === '+' || event.key === '=') s.zoom(0.8);
+    else if (event.key === '-') s.zoom(1.25);
+    else if (event.key === 'r') reset();
+    else if (event.key === 't') setView('top');
+    else if (event.key === 's' && camera) setView('sensor');
+    else if (event.key === 'Escape') setSelected(undefined);
+    else if (event.key === '[' || event.key === ']') {
+      const list = info.data?.objects ?? [];
+      if (!list.length) return;
+      const now = list.findIndex((o) => o.id === selected);
+      const step = event.key === ']' ? 1 : -1;
+      const next = now < 0 ? (step > 0 ? 0 : list.length - 1) : now + step;
+      setSelected(list[(next + list.length) % list.length]!.id);
+    } else return;
+    event.preventDefault();
+  };
+  const reset = () => {
+    setView('orbit');
+    stage.current?.setView('orbit');
+  };
+
+  // Only the server knows why a first answer takes long.
+  const library = useQuery({
+    queryKey: ['material-library'],
+    enabled: !info.data && !info.error,
+    refetchInterval: 1_000,
+    queryFn: () => unwrap(api.GET('/api/v1/material-library')),
+  });
+
+  const data = info.data;
+  const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
+  const error = broken ?? info.error ?? model.error;
+  const loading = !noWebGL && !error && (!data || drawn !== data.revision);
+  const [kindLabel, label] = [source.kind, source.name];
+  const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
+  const step = !data
+    ? library.data?.building
+      ? 'Building the material library (only the first time)'
+      : `Preparing ${kindLabel} ${label}`
+    : !model.data || model.data.revision !== data.revision
+      ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
+      : 'Drawing';
+
+  return (
+    <div className="view3d">
+      <div className="toolbar">
+        <h1>
+          <span className="muted">3D /</span>
+        </h1>
+        <label className="view3d-source">
+          <span className="sr">Scene or run shown</span>
+          <select
+            value={`${kindLabel}/${label}`}
+            onChange={(e) => navigate(projectHref(slug, 'view3d', ...e.target.value.split('/')))}
+          >
+            {!choices.includes(`${kindLabel}/${label}`) && (
+              <option value={`${kindLabel}/${label}`}>
+                {kindLabel} {label}
+              </option>
+            )}
+            {choices.map((c) => (
+              <option key={c} value={c}>
+                {c.replace('/', ': ')}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Link to={projectHref(slug, 'documents', source.kind, source.name)}>Open document</Link>
+        <span className="view3d-mark">
+          Preview
+          <About label="About this preview">
+            <p>
+              A quick preview, not a simulated image: simple lighting (sun and soft sky light), no
+              atmosphere and no sensor.
+            </p>
+            {data && <AboutScene info={data} />}
+          </About>
+        </span>
+        {boxes > 0 && (
+          <span className="view3d-mark warning">
+            {boxes} as boxes
+            <About label="About the boxes">
+              <p>
+                This scene has more triangles than the view draws quickly, so the smallest and
+                farthest objects are boxes of their size. The simulation uses their full shapes.
+              </p>
+            </About>
+          </span>
+        )}
+        {data?.material_notice && (
+          <span className="view3d-mark warning">
+            Colours missing
+            <About label="About the missing colours">
+              <p>{data.material_notice}</p>
+            </About>
+          </span>
+        )}
+        <span className="spacer" />
+        <div role="group" aria-label="Colour by" className="segmented">
+          {(
+            [
+              ['natural', 'Natural colour'],
+              ['class', 'By class'],
+              ['material', 'By material'],
+            ] as const
+          ).map(([value, text]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              onClick={() => setMode(value)}
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+        <div role="group" aria-label="View" className="segmented">
+          <button type="button" onClick={reset} title="Reset the view (R)">
+            Reset
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'top'}
+            onClick={() => setView('top')}
+            title="From above, north up (T)"
+          >
+            Top
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'sensor'}
+            disabled={!camera}
+            onClick={() => setView('sensor')}
+            title={
+              camera ? 'What the camera sees (S)' : 'Choose a run: a scene alone has no camera'
+            }
+          >
+            From sensor
+          </button>
+        </div>
+        <label className="view3d-exposure">
+          Exposure
+          <input
+            type="range"
+            min={-2}
+            max={3}
+            step={0.25}
+            value={exposure}
+            aria-valuetext={`${exposure} stops`}
+            onChange={(e) => setExposure(Number(e.target.value))}
+          />
+          <output>{exposure > 0 ? `+${exposure}` : exposure} EV</output>
+        </label>
+        <button type="button" disabled={exposure === 0} onClick={() => setExposure(0)}>
+          Reset exposure
+        </button>
+      </div>
+
+      <div className="view3d-body">
+        <div className="view3d-stage" ref={holder}>
+          <canvas
+            ref={canvas}
+            style={shape}
+            tabIndex={0}
+            role="application"
+            aria-label={`3D view of ${kindLabel} ${label}. Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. The list beside it says what is there.`}
+            onKeyDown={keys}
+          />
+          {overlay && data && !error && !noWebGL && <Compass overlay={overlay} view={view} />}
+          {loading && (
+            <p className="view3d-progress" role="status">
+              {step}…{old && ` Showing ${old}.`}
+            </p>
+          )}
+          {noWebGL && (
+            <div className="view3d-over">
+              <div className="notice error" role="alert">
+                <strong>This browser cannot draw 3D (WebGL is not available).</strong>
+                <p>
+                  Turn on hardware acceleration, or use a current browser. The list beside this
+                  panel still says what is in the scene, where and how large.
+                </p>
+                <p className="muted small">{noWebGL}</p>
+              </div>
+            </div>
+          )}
+          {!!error && (
+            <div className="view3d-over">
+              <Problem
+                error={error}
+                slug={slug}
+                source={source}
+                retry={() => void info.refetch()}
+              />
+            </div>
+          )}
+        </div>
+        <Side
+          slug={slug}
+          source={source}
+          info={data}
+          mode={mode}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      </div>
+    </div>
+  );
+}
+
+function Problem(props: { error: unknown; slug: string; source: Source; retry: () => void }) {
+  const info = props.error instanceof ApiFailure ? props.error.info : undefined;
+  const title =
+    info?.code === 'view_too_large'
+      ? 'This scene is too large to draw here'
+      : info?.code === 'spec_validation'
+        ? 'The documents have errors, so there is nothing to draw'
+        : 'The view could not be made';
+  return (
+    <div className="notice error" role="alert">
+      <strong>{title}</strong>
+      <p className="view3d-why">{describe(props.error)}</p>
+      <p className="row">
+        <Link to={projectHref(props.slug, 'documents', props.source.kind, props.source.name)}>
+          Open the document
+        </Link>
+        <button type="button" onClick={props.retry}>
+          Try again
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function Compass({ overlay, view }: { overlay: Overlay; view: View }) {
+  const turn = (overlay.north * Math.PI) / 180;
+  const length = niceLength(overlay.metresPerPixel * SCALE_PX);
+  return (
+    <>
+      <div className="view3d-north" aria-hidden="true">
+        {/* The arrow points north and the N, always upright, stands at its tip. */}
+        <svg viewBox="-20 -20 40 40">
+          <path d="M0 -7 L6 12 L0 8 L-6 12 Z" transform={`rotate(${overlay.north})`} />
+          <text x={13 * Math.sin(turn)} y={-13 * Math.cos(turn)}>
+            N
+          </text>
+        </svg>
+      </div>
+      <div
+        className="view3d-scale"
+        aria-label="Scale"
+        title={view === 'top' ? undefined : 'True at the middle of the picture'}
+      >
+        <span style={{ width: `${length / overlay.metresPerPixel}px` }} />
+        {formatLength(length)}
+      </div>
+    </>
+  );
+}
+
+function Details(props: { slug: string; source: Source; info: Info; selected: string }) {
+  const { slug, info, selected } = props;
+  const scene = info.scene;
+  const open = (object: string) =>
+    `${projectHref(slug, 'documents', 'scene', scene)}?object=${encodeURIComponent(object)}`;
+  if (selected === 'ground')
+    return (
+      <section aria-label="Selected" className="view3d-selected">
+        <h2>Ground</h2>
+        <dl>
+          <dt>Class</dt>
+          <dd>{info.ground.semantic_class}</dd>
+          <dt>Material</dt>
+          <dd>{info.ground.material}</dd>
+          <dt>Colour</dt>
+          <dd>
+            <Swatch colour={info.ground.colour} reason={info.ground.no_colour} />
+          </dd>
+        </dl>
+        <Link to={open('ground')}>Show in document</Link>
+      </section>
+    );
+  const o = info.objects.find((x) => x.id === selected);
+  if (!o)
+    return (
+      <p className="notice">
+        There is no object <code>{selected}</code> in this scene.
+      </p>
+    );
+  return (
+    <section aria-label="Selected" className="view3d-selected">
+      <h2>{o.id}</h2>
+      <dl>
+        <dt>Class</dt>
+        <dd>{o.semantic_class}</dd>
+        <dt>Material</dt>
+        <dd>
+          {o.material.split(', ').map((m) => (
+            <div key={m}>{m}</div>
+          ))}
+        </dd>
+        {o.group && (
+          <>
+            <dt>Group</dt>
+            <dd>{o.group}</dd>
+          </>
+        )}
+        <dt>Instance</dt>
+        <dd>{o.instance_id}</dd>
+        <dt>Shape</dt>
+        <dd>{o.shape}</dd>
+        <dt>Size (own x, y, z)</dt>
+        <dd>{o.size_m ? `${o.size_m.map(metres).join(' × ')} m` : 'unknown'}</dd>
+        <dt>Height</dt>
+        <dd>
+          {o.height_m === null
+            ? 'unknown'
+            : `${metres(o.height_m)} m, base at ${metres(o.base_m)} m`}
+        </dd>
+        <dt>{o.drawn ? 'Centre' : 'Place'}</dt>
+        <dd>
+          {place(o.center_m[0], o.center_m[1])}
+          {o.drawn && `, ${metres(o.center_m[2])} m up`}
+        </dd>
+        <dt>Heading</dt>
+        <dd>{o.heading_deg.toFixed(1)}° counter-clockwise</dd>
+        {o.drawn && (
+          <>
+            <dt>Colour</dt>
+            <dd>
+              {o.textured ? (
+                `layered surface, baked at ${info.textures
+                  .filter((t) => t.target === o.id)
+                  .map(texel)
+                  .join()}`
+              ) : (
+                <Swatch colour={o.colour} reason={o.no_colour} />
+              )}
+            </dd>
+          </>
+        )}
+      </dl>
+      {o.note && <p className="caution">{o.note}</p>}
+      {o.problems.map((p) => (
+        <p key={p} className="bad">
+          ! {p}
+        </p>
+      ))}
+      <Link to={open(o.scatter ?? o.id)}>
+        Show in document{o.scatter ? ` (scatter ${o.scatter})` : ''}
+      </Link>
+    </section>
+  );
+}
+
+function texel(t: Info['textures'][number]) {
+  return `${t.texel_cm.toPrecision(2)} cm per texel (${t.width} × ${t.height})`;
+}
+
+/** What the preview button tells about this scene, beyond what it is. */
+function AboutScene({ info }: { info: Info }) {
+  const { sun, ground } = info;
+  return (
+    <>
+      <p>
+        {sun
+          ? `Sun from ${sun.source}: zenith ${sun.zenith_deg.toFixed(1)}°, azimuth ${sun.azimuth_deg.toFixed(1)}° from north.`
+          : 'There is no sun here, so nothing casts a shadow.'}
+      </p>
+      <p>
+        Colours are those of each reflectance in daylight. At exposure 0 a level surface of
+        reflectance 1 in full sun is white, and one of 0.1 (asphalt) dark grey. One stop up doubles
+        the light and clips what is brightest.
+      </p>
+      <p>
+        The ground is drawn {formatLength(ground.extent_m[2] - ground.extent_m[0])} by{' '}
+        {formatLength(ground.extent_m[3] - ground.extent_m[1])}; in the simulation it has no end.
+      </p>
+      <Textures textures={info.textures} />
+      {info.notes.map((n) => (
+        <p key={n}>{n}</p>
+      ))}
+    </>
+  );
+}
+
+/** The ground's textures one by one; those of objects, however many, in one line. */
+function Textures({ textures }: { textures: Info['textures'] }) {
+  const own = textures.filter((t) => !t.target.startsWith('ground'));
+  const sizes = own.map((t) => t.texel_cm);
+  const range = [...new Set([Math.min(...sizes), Math.max(...sizes)].map((v) => v.toPrecision(2)))];
+  return (
+    <>
+      {textures
+        .filter((t) => t.target.startsWith('ground'))
+        .map((t) => (
+          <p key={t.target}>
+            {t.target}: layered surface baked at {texel(t)}.
+          </p>
+        ))}
+      {own.length > 0 && (
+        <p>
+          {own.length === 1 ? '1 object' : `${own.length} objects`}: layered surfaces baked at{' '}
+          {range.join(' to ')} cm per texel.
+        </p>
+      )}
+    </>
+  );
+}
+
+function Swatch({ colour, reason }: { colour: string | null; reason: string | null }) {
+  if (colour)
+    return (
+      <>
+        <span className="view3d-swatch" style={{ background: colour }} aria-hidden="true" />{' '}
+        <code>{colour}</code>
+        {reason && <span className="muted"> ({reason})</span>}
+      </>
+    );
+  return (
+    <>
+      <span className="view3d-swatch none" aria-hidden="true" /> No colour: {reason}
+    </>
+  );
+}
+
+function Side(props: {
+  slug: string;
+  source: Source;
+  info: Info | undefined;
+  mode: Mode;
+  selected: string | undefined;
+  onSelect: (id: string | undefined) => void;
+}) {
+  const { info, mode, selected } = props;
+  const [filter, setFilter] = useState('');
+  const objects = info?.objects ?? [];
+  const wanted = filter.toLowerCase();
+  const matches = objects.filter((o) =>
+    `${o.id} ${o.semantic_class} ${o.material}`.toLowerCase().includes(wanted),
+  );
+  const colours =
+    info && mode !== 'natural'
+      ? legend(
+          mode === 'class'
+            ? [...objects.map((o) => o.semantic_class), info.ground.semantic_class]
+            : [...objects.map((o) => o.material), info.ground.material],
+        )
+      : undefined;
+  const flagged = objects.filter((o) => o.problems.length).length;
+  return (
+    <aside className="view3d-side" aria-label="What is in the scene">
+      {colours && (
+        <section aria-label="Legend">
+          <h2>{mode === 'class' ? 'Classes' : 'Materials'}</h2>
+          <ul className="view3d-legend">
+            {[...colours].map(([name, colour]) => (
+              <li key={name}>
+                <span className="view3d-swatch" style={{ background: colour }} aria-hidden="true" />{' '}
+                {name}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {info && selected && (
+        <Details slug={props.slug} source={props.source} info={info} selected={selected} />
+      )}
+      {info && (
+        <>
+          <h2>
+            {objects.length} object{objects.length === 1 ? '' : 's'}
+            {flagged > 0 && <span className="bad"> · {flagged} flagged</span>}
+          </h2>
+          {objects.length > 10 && (
+            <input
+              type="search"
+              aria-label="Filter objects"
+              placeholder="Filter by id, class or material…"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          )}
+          <ObjectList
+            ground={`${info.ground.semantic_class}`}
+            objects={matches}
+            selected={selected}
+            filtered={wanted !== ''}
+            onSelect={props.onSelect}
+          />
+          {info.problems.length > 0 && (
+            <section aria-label="Geometry checks">
+              <h2>Geometry checks</h2>
+              {info.problems.map((p) => (
+                <p key={p} className="caution small">
+                  ! {p}
+                </p>
+              ))}
+            </section>
+          )}
+          {props.source.kind === 'run' && <Simulated slug={props.slug} run={props.source.name} />}
+        </>
+      )}
+    </aside>
+  );
+}
+
+/** Past this many objects, those of one class are folded together. */
+const GROUP_ABOVE = 10;
+
+function ObjectList(props: {
+  ground: string;
+  objects: ViewObject[];
+  selected: string | undefined;
+  filtered: boolean;
+  onSelect: (id: string) => void;
+}) {
+  const { objects, selected } = props;
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  // By the scene's own group where it names one, else by class.
+  const groups = new Map<string, ViewObject[]>();
+  for (const o of objects) {
+    const key = o.group ?? o.semantic_class;
+    const found = groups.get(key);
+    if (found) found.push(o);
+    else groups.set(key, [o]);
+  }
+  const fold = objects.length > GROUP_ABOVE && !props.filtered;
+  const item = (o: ViewObject) => (
+    <li key={o.id}>
+      <ObjectButton
+        current={selected === o.id}
+        onClick={() => props.onSelect(o.id)}
+        name={o.id}
+        detail={describeObject(o)}
+        flag={
+          o.problems.length > 0
+            ? 'fails a geometry check'
+            : !o.drawn
+              ? 'not drawn'
+              : o.placeholder
+                ? 'box stands in'
+                : o.simplified
+                  ? 'shown as a box'
+                  : ''
+        }
+      />
+    </li>
+  );
+  const rows: ReactNode[] = [];
+  let left = LIST_LIMIT;
+  for (const [name, members] of groups) {
+    if (!fold || members.length < 3) {
+      for (const o of members.slice(0, left)) rows.push(item(o));
+      left -= Math.min(left, members.length);
+      continue;
+    }
+    // The one selected keeps its group open.
+    const chosen = members.find((o) => o.id === selected);
+    const open = opened[name] ?? !!chosen;
+    const bad = members.filter((o) => o.problems.length || !o.drawn).length;
+    const shown = members.slice(0, LIST_LIMIT);
+    if (chosen && !shown.includes(chosen)) shown.push(chosen);
+    rows.push(
+      <li key={`group ${name}`}>
+        <button
+          type="button"
+          className="view3d-group"
+          aria-expanded={open}
+          onClick={() => setOpened({ ...opened, [name]: !open })}
+        >
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span> {name}, {members.length}
+          {bad > 0 && <span className="bad"> ! {bad} flagged or not drawn</span>}
+        </button>
+        {open && <ul className="view3d-list">{shown.map(item)}</ul>}
+      </li>,
+    );
+  }
+  return (
+    <>
+      <ul className="view3d-list">
+        <li>
+          <ObjectButton
+            current={selected === 'ground'}
+            onClick={() => props.onSelect('ground')}
+            name="ground"
+            detail={props.ground}
+          />
+        </li>
+        {rows}
+      </ul>
+      {left === 0 && (
+        <p className="muted small">The first {LIST_LIMIT} are listed; filter to find the others.</p>
+      )}
+    </>
+  );
+}
+
+const describeObject = (o: ViewObject) =>
+  `${o.semantic_class}, ${o.height_m === null ? 'height unknown' : `${metres(o.height_m)} m high`}`;
+
+function ObjectButton(props: {
+  name: string;
+  detail: string;
+  current: boolean;
+  flag?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" aria-current={props.current} onClick={props.onClick}>
+      <span>
+        {props.name}
+        {props.flag && <span className="bad"> ! {props.flag}</span>}
+      </span>
+      <small className="muted">{props.detail}</small>
+    </button>
+  );
+}

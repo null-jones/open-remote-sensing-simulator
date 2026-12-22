@@ -9,6 +9,7 @@ from orss.scene.surface._common import CHUNK_POINTS, FloatArray, IntArray
 
 _Y_BIAS = 1 << 31
 _MAX_ENTRIES = 4_000_000
+_MAX_DENSE_CELLS = 1 << 18
 
 
 def _cell_key(ix: IntArray, iy: IntArray) -> IntArray:
@@ -30,6 +31,7 @@ class GridIndex:
         boxes = np.asarray(boxes_m, dtype=np.float64).reshape(-1, 4)
         self.size = len(boxes)
         self.cell_m = 1.0
+        self._dense: tuple[IntArray, IntArray, IntArray, IntArray] | None = None
         if self.size == 0:
             self.keys = np.empty(0, dtype=np.int64)
             self.starts = self.counts = self.items = self.keys
@@ -54,6 +56,31 @@ class GridIndex:
         self.keys, self.starts, self.counts = np.unique(
             keys[order], return_index=True, return_counts=True
         )
+        first, shape = low.min(axis=0), high.max(axis=0) - low.min(axis=0) + 1
+        if int(shape[0]) * int(shape[1]) <= _MAX_DENSE_CELLS:
+            # A table over the occupied rectangle: a lookup instead of a binary search.
+            flat = (ix - first[0]) * shape[1] + (iy - first[1])
+            counts = np.bincount(flat, minlength=int(shape[0] * shape[1]))
+            starts = np.cumsum(counts) - counts
+            self._dense = (first, shape, starts, counts)
+
+    def _lookup(self, points: FloatArray) -> tuple[IntArray, IntArray]:
+        """``(start in items, count)`` of the cell of each point; the index is not empty."""
+        cells = np.floor(points / self.cell_m).astype(np.int64)
+        if self._dense is None:
+            keys = _cell_key(cells[:, 0], cells[:, 1])
+            slot = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
+            counts = np.where(self.keys[slot] == keys, self.counts[slot], 0)
+            return self.starts[slot], counts
+        first, shape, starts, counts = self._dense
+        x = cells[:, 0] - first[0]
+        y = cells[:, 1] - first[1]
+        # As unsigned numbers, negative ones are above every bound.
+        inside = (x.view(np.uint64) < np.uint64(shape[0])) & (
+            y.view(np.uint64) < np.uint64(shape[1])
+        )
+        flat = np.where(inside, x * shape[1] + y, 0)
+        return starts[flat], np.where(inside, counts[flat], 0)
 
     def pairs(self, points: FloatArray) -> tuple[IntArray, IntArray]:
         """``(point_index, item_index)`` of every item whose cells contain the point,
@@ -61,12 +88,9 @@ class GridIndex:
         empty = np.empty(0, dtype=np.int64)
         if self.size == 0 or len(points) == 0:
             return empty, empty
-        cells = np.floor(points / self.cell_m).astype(np.int64)
-        keys = _cell_key(cells[:, 0], cells[:, 1])
-        slot = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
-        counts = np.where(self.keys[slot] == keys, self.counts[slot], 0)
+        starts, counts = self._lookup(points)
         owner, rank = _expand(counts)
-        return owner, self.items[self.starts[slot[owner]] + rank]
+        return owner, self.items[starts[owner] + rank]
 
     def occupied(self, points: FloatArray) -> npt.NDArray[np.bool_]:
         """Whether any item's cells contain each point."""
@@ -75,10 +99,7 @@ class GridIndex:
             return out
         for start in range(0, len(points), CHUNK_POINTS):
             chunk = points[start : start + CHUNK_POINTS]
-            cells = np.floor(chunk / self.cell_m).astype(np.int64)
-            keys = _cell_key(cells[:, 0], cells[:, 1])
-            slot = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
-            out[start : start + CHUNK_POINTS] = self.keys[slot] == keys
+            out[start : start + CHUNK_POINTS] = self._lookup(chunk)[1] > 0
         return out
 
     def reduce(

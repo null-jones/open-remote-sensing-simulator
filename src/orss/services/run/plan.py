@@ -14,12 +14,12 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.atmosphere.solar_irradiance import SolarSpectrum, synthetic_solar_irradiance
+from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
-from orss.instrument import band_set_from_spec, detector_parameters_from_spec
+from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
-from orss.instrument.spec.models import CORE_SUPPORT_LOG2
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
@@ -36,10 +36,12 @@ from orss.services.run.estimate import (
     estimate_run,
     memory_beside_renderer,
     run_camera,
+    with_gas_atmosphere,
 )
 from orss.services.run.materials import RunSpectra, needs_pack
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.renderer import RenderBackend, default_backend
+from orss.services.solar import open_solar
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
@@ -108,6 +110,8 @@ def _input_hash(
     pack_sha256: Sequence[str],
     preview: bool,
     samples_per_pixel: int,
+    gas_sha256: str | None,
+    solar: SolarSpectrum,
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
@@ -115,6 +119,10 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    if gas_sha256 is not None:
+        digest.update(f"|gas:{gas_sha256}".encode())
+    if not solar.is_synthetic:
+        digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
 
 
@@ -141,7 +149,8 @@ def open_materials(
 
     ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
     names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
-    (about a minute), or there is none.
+    (under a minute; the built pack is
+    cached, see :mod:`orss.services.pack_cache`), or there is none.
 
     Raises:
         MaterialError: the file or folder cannot be read.
@@ -151,10 +160,11 @@ def open_materials(
     path = source or os.environ.get(MATERIAL_PACK_VARIABLE)
     if path:
         return MaterialPack.load(path)
-    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE, starter_pack
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import cached_starter_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return starter_pack()
+        return cached_starter_pack()
     return None
 
 
@@ -170,10 +180,11 @@ def open_leaves(source: MaterialPack | str | os.PathLike[str] | None) -> Materia
     path = source or os.environ.get(LEAF_PACK_VARIABLE)
     if path:
         return MaterialPack.load(path)
-    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE, starter_transmittance_pack
+    from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
+    from orss.services.pack_cache import cached_starter_transmittance_pack
 
     if os.environ.get(OPENSPECLIB_DIR_VARIABLE):
-        return starter_transmittance_pack()
+        return cached_starter_transmittance_pack()
     return None
 
 
@@ -263,6 +274,48 @@ def _compile(
         ) from exc
 
 
+#: A band with more than this share of its response beyond the gas table is named.
+_BEYOND_SHARE = 0.01
+_BEYOND_NAMED = 8
+
+
+def _beyond_gas_table(
+    atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
+) -> list[Issue]:
+    """Which bands rest on gas absorption extrapolated beyond the table, and how much."""
+    table = getattr(atmosphere.backend, "gas_table", None)
+    if table is None:
+        return []
+    low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+    edges = grid.bin_edges_nm
+    inside = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
+    outside = 1.0 - inside / np.diff(edges)
+    if not outside.any():
+        return []
+    share = band_radiance(outside, grid, band_set).mean_radiance_w_m2_sr_nm
+    named = [
+        f"{band.center_nm:g} nm ({100 * s:.0f} %)"
+        for band, s in zip(sensor.band_table(), share, strict=True)
+        if s > _BEYOND_SHARE
+    ]
+    if not named:
+        return []
+    more = f" and {len(named) - _BEYOND_NAMED} more" if len(named) > _BEYOND_NAMED else ""
+    message = (
+        f"gas absorption beyond the table ({low:g} to {high:g} nm) is that of its end cell, an "
+        "extrapolation; share of the response there: " + ", ".join(named[:_BEYOND_NAMED]) + more
+    )
+    return [
+        Issue(
+            "atmosphere",
+            "/model/profile",
+            IssueCode.APPROXIMATED,
+            message,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -284,7 +337,7 @@ def plan_run(
         preview: a quick low-quality version: at most ``max_side_px`` pixels a side over the
             same ground, fewer samples and a coarser transfer grid.
         backend: renderer; default :func:`default_backend`.
-        solar_1au: solar irradiance; default the synthetic spectrum, which is warned about.
+        solar_1au: solar irradiance; default :func:`~orss.services.solar.open_solar`.
 
     Raises:
         SpecValidationError: anything the run asks for that cannot be done, naming the
@@ -312,7 +365,13 @@ def plan_run(
     if "dn" in run.outputs:
         detector = detector_parameters_from_spec(sensor)
 
-    solar_1au = solar_1au or synthetic_solar_irradiance()
+    if solar_1au is None:
+        sun = open_solar()
+        solar_1au = sun.spectrum
+        if sun.note:
+            warnings.append(
+                Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
+            )
     atmosphere = resolve_atmosphere(
         bundle.atmosphere,
         acquisition=bundle.acquisition,
@@ -320,6 +379,7 @@ def plan_run(
         grid=grid,
     )
     warnings.extend(atmosphere.warnings)
+    warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
     resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))
@@ -338,6 +398,8 @@ def plan_run(
     estimate = replace(
         estimate, memory_bytes=traced + memory_beside_renderer(camera.rows * camera.columns)
     )
+    if atmosphere.gas_table_sha256 is not None:
+        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
     return RunPlan(
         bundle,
         base,
@@ -358,7 +420,9 @@ def plan_run(
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
-        _input_hash(bundle, compiled.files, shas, preview, samples),
+        _input_hash(
+            bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256, solar_1au
+        ),
         estimate,
         solar_1au,
         None if sun_warning is None else sun_warning.message,

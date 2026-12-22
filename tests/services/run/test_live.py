@@ -120,6 +120,60 @@ def test_c1_the_product_is_the_same_bytes_with_the_preview_on_and_off(
     assert orders[0] == orders[1]
 
 
+def layered_scene() -> dict[str, Any]:
+    """Worn surfaces: two materials and a painted line on the ground, a blend on a panel."""
+    scene = varied_scene()
+    scene["materials"]["stain"] = {"reflectance": 0.55}
+    scene["materials"]["worn_ground"] = {
+        "type": "layered",
+        "base": {"material": "grey", "brightness": {"cv": 0.1}},
+        "layers": [
+            {"type": "noise", "material": "stain", "coverage": 0.3, "scales_m": [8, 2]},
+            {
+                "type": "markings",
+                "material": "bright",
+                "strokes": [
+                    {"type": "segment", "start_m": [-60, 25], "end_m": [60, 25], "width_m": 4}
+                ],
+            },
+        ],
+    }
+    scene["materials"]["worn_panel"] = {
+        "type": "layered",
+        "base": {"material": "mid"},
+        "layers": [{"type": "noise", "material": "dark", "coverage": 0.4, "scales_m": [10, 3]}],
+    }
+    scene["ground"]["material"] = "worn_ground"
+    scene["objects"]["mid"]["material"] = "worn_panel"
+    return scene
+
+
+def test_c3_a_scene_with_worn_surfaces(write_run: RunWriter, tmp_path: Path) -> None:
+    """Layered surfaces are mixed by the renderer's own shading, which the coarse pass and the
+    finished tiles use: the same bounds as for plain ones, and the product unchanged."""
+    path = write_run(
+        layered_scene(),
+        sensor_document(pixels=300),
+        samples_per_pixel=8,
+        outputs=["radiance", "surface_reflectance", "abundance"],
+    )
+    sink = Sink()
+    _execute(path, tmp_path / "off", None)
+    _execute(path, tmp_path / "on", sink)
+    assert not sink.lines
+    assert files_of(tmp_path / "on") == files_of(tmp_path / "off")
+    difference = _served_difference(tmp_path / "on", sink.pictures[-1][0])
+    assert difference.mean() < 1.0
+    assert np.percentile(difference, 99) <= 4
+    assert difference.max() <= 4
+    # The coarse picture has the wear too. It has 256 pixels for 300, so pixel by pixel the
+    # texture's edges differ (mean 8 levels); over blocks of 10 x 10 pixels, 1.8 levels.
+    first, last = (_array(sink.pictures[i][0]).reshape(30, 10, 30, 10, 3) for i in (0, -1))
+    assert sink.pictures[0][1].stage == "coarse"
+    assert np.abs(first.mean((1, 3)) - last.mean((1, 3))).mean() < 3.0
+    assert np.abs(first.mean((0, 1, 2, 3)) - last.mean((0, 1, 2, 3))).max() < 1.0
+
+
 def test_c1_a_job_writes_the_same_products_whatever_live_preview_says(
     small_path: Path, tmp_path: Path
 ) -> None:
@@ -329,16 +383,25 @@ def test_c7_a_failing_preview_changes_nothing_and_says_so_once(
 
 
 def test_c6_cancelling_during_the_coarse_pass_stops_the_run(
-    small_path: Path, tmp_path: Path
+    small_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def check() -> None:
-        import threading
+    started: list[bool] = []
+    prepare = live.LivePreview._prepare
 
-        if any(t.name.startswith("ThreadPoolExecutor") for t in threading.enumerate()):
+    def starting(self: live.LivePreview, *args: Any) -> None:
+        started.append(True)
+        prepare(self, *args)
+
+    def check() -> None:
+        if started:
             raise JobCancelledError("stop")
 
+    monkeypatch.setattr(live.LivePreview, "_prepare", starting)
+    sink = Sink()
     with pytest.raises(JobCancelledError):
-        _execute(small_path, tmp_path / "out", Sink(), check_cancelled=check)
+        _execute(small_path, tmp_path / "out", sink, check_cancelled=check)
+    assert started
+    assert not sink.lines, "a cancelled job is not a fault of the preview"
     assert not (tmp_path / "out").exists()
 
 

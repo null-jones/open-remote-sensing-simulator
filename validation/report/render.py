@@ -33,7 +33,10 @@ HOW_TO_READ = (
     "Largest |z|: the worst disagreement anywhere in the test, counted in units of its noise; "
     "every value must stay below 5.",
     "Resolution: an image average off by more than this, in per cent, would have failed the "
-    "test; much smaller errors would pass unnoticed.",
+    "test; much smaller errors would pass unnoticed. It includes how well the expected value "
+    "itself is known.",
+    "A flat or tilted plate has two lines, direct sunlight (rho cos(theta) / pi) and sky, each "
+    "with its own |z| and resolution.",
     "K_dir: brightness the camera sees for direct sunlight of 1 W/m²/nm (unit 1/sr). K_sky: "
     "brightness for a sky of radiance 1. These are the renderer's outputs before atmosphere and "
     "sensor.",
@@ -44,30 +47,35 @@ def number(value: float) -> str:
     return f"{value:.5g}"
 
 
-def cells(row: Row) -> list[str]:
-    """The table cells of a row, the same text in markdown and HTML."""
-    h = row.headline
+def cells(row: Row) -> list[list[str]]:
+    """The table cells of a row, one list for each line, the same text in markdown and HTML."""
     dash = "—"
-    if h is None:
-        shown = [dash] * 5
-    else:
-        shown = [
-            f"{h.quantity}, {h.wavelength_nm:g} nm [{h.unit}]",
-            number(h.expected),
-            number(h.simulated),
-            dash if h.difference_pct is None else f"{h.difference_pct:+.3f}",
-            dash if h.uncertainty_pct is None else f"{h.uncertainty_pct:.3f}",
-        ]
+    if not row.lines:
+        return [[row.id, row.tests, *[dash] * 7, RESULT[row.status]]]
+    out = []
+    for line in row.lines:
+        h = line.headline
+        quantity = f"{h.quantity}, {h.wavelength_nm:g} nm [{h.unit}]"
         if h.expected_label != "expected":
-            shown[0] += f" (expected: {h.expected_label}; simulated: {h.simulated_label})"
-    return [
-        row.id,
-        row.tests,
-        *shown,
-        dash if row.max_abs_z is None else f"{row.max_abs_z:.2f}",
-        dash if row.resolution_pct is None else f"{row.resolution_pct:.2f}",
-        RESULT[row.status],
-    ]
+            quantity += f" (expected: {h.expected_label}; simulated: {h.simulated_label})"
+        fine = dash if line.resolution_pct is None else f"{line.resolution_pct:.2f}"
+        if row.limit and line.resolution_pct is not None and line.resolution_pct > 1:
+            fine += f" (coarser than 1%: {row.limit})"
+        out.append(
+            [
+                row.id,
+                row.tests,
+                quantity,
+                number(h.expected),
+                number(h.simulated),
+                dash if h.difference_pct is None else f"{h.difference_pct:+.3f}",
+                dash if h.uncertainty_pct is None else f"{h.uncertainty_pct:.3f}",
+                f"{line.max_abs_z:.2f}",
+                fine,
+                RESULT[row.status],
+            ]
+        )
+    return out
 
 
 def ordered(rows: list[Row]) -> list[Row]:
@@ -130,9 +138,11 @@ def _blocks(report: Report) -> Iterator[tuple[str, Any]]:
         for row in ordered(level.rows):
             yield "h3", f"{row.id}: {RESULT[row.status]}"
             yield "text", row.tests
-            if row.figure:
-                yield "figure", (row.figure, f"{row.id}: expected, simulated and difference")
-            else:
+            for line in row.lines:
+                if line.figure:
+                    caption = f"{row.id}: {line.headline.quantity}"
+                    yield "figure", (line.figure, caption)
+            if not row.lines:
                 yield "text", "No figure: the test did not get far enough to draw one."
     yield "h2", "What this does not test"
     yield "list", [_note(n) for n in BLIND_SPOTS]
@@ -181,10 +191,11 @@ def markdown(report: Report) -> str:
             lines = ["| " + " | ".join(_table_cell(c) for c in COLUMNS) + " |"]
             lines.append("|" + " --- |" * len(COLUMNS))
             for row in content:
-                values = [_table_cell(c) for c in cells(row)]
-                if row.status != "pass":
-                    values[-1] = f"**{values[-1]}**"
-                lines.append("| " + " | ".join(values) + " |")
+                for shown in cells(row):
+                    values = [_table_cell(c) for c in shown]
+                    if row.status != "pass":
+                        values[-1] = f"**{values[-1]}**"
+                    lines.append("| " + " | ".join(values) + " |")
             out.append("\n".join(lines))
     return "\n\n".join(out) + "\n"
 
@@ -249,8 +260,9 @@ def html_page(report: Report, directory: Path) -> str:
             out.append(f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>')
             for row in content:
                 css = "" if row.status == "pass" else ' class="bad"'
-                values = "".join(f"<td>{html.escape(c)}</td>" for c in cells(row))
-                out.append(f"<tr{css}>{values}</tr>")
+                for shown in cells(row):
+                    values = "".join(f"<td>{html.escape(c)}</td>" for c in shown)
+                    out.append(f"<tr{css}>{values}</tr>")
             out.append("</tbody></table></div>")
     out.append("</body></html>")
     return "\n".join(out) + "\n"
