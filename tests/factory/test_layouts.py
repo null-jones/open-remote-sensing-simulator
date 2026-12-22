@@ -113,3 +113,16 @@ def test_wp113k_drawn_layouts_keep_the_splits_apart(standard: str) -> None:
             ours = drawn(bays)
             for other in training:
                 assert bay_overlap(ours, other) <= 0.5, (split, bays)
+
+
+def _drawn(bays: int, standard: str) -> list[np.ndarray]:
+    return [np.array(b.polygon) for b in make_site("any", bays, standard, bays).bays]
+
+
+def test_wp113k_a_few_drawn_layouts_keep_apart() -> None:
+    """The default run's small form of the test below: three lots against six others."""
+    training = [_drawn(n, "uk") for n in (20, 28, 36, 44, 56, 72)]
+    for bays in (24, 40, 64):
+        ours = _drawn(bays, "uk")
+        for other in training:
+            assert bay_overlap(ours, other) <= 0.5, bays
