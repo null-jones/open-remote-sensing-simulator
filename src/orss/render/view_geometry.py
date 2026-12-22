@@ -58,7 +58,8 @@ def slant_range_m(altitude_m: float, view_zenith_deg: float) -> float:
 
     ``d = sqrt((R cos z)^2 + h^2 + 2 R h) - R cos z``, with ``R`` :data:`EARTH_RADIUS_M`. Where
     the flat ``h / cos z`` is within 0.1 % of it, the flat value is returned, unchanged from a
-    plane Earth (aircraft).
+    plane Earth: aircraft, except at steep views (10 km beyond about 49 degrees, 3 km beyond
+    about 65).
 
     Args:
         altitude_m: height of the camera above the ground, > 0.

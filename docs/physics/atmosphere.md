@@ -998,7 +998,8 @@ the height of what the pixel sees, and gives the angles from the vertical there,
 the pixel's size on the ground. The one sun of the image is seen from each point's own vertical.
 The camera's distance is `sqrt((R cos z)^2 + h^2 + 2Rh) - R cos z` where the flat `h / cos z`
 differs by more than 0.1 %: a satellite 30 degrees off nadir at 600 km is 1.7 % nearer than on
-a flat Earth; aircraft keep their bytes. Refraction and the scene's own curvature are not
+a flat Earth. Aircraft keep their bytes except at steep views (10 km beyond about 49 degrees,
+3 km beyond about 65). Refraction and the scene's own curvature are not
 modelled (the ground is the target's tangent plane).
 
 Tables are to be formed at control points of the image at most 1 degree apart and blended
