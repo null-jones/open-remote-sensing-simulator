@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
@@ -29,6 +30,7 @@ from orss.services.atmosphere import AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.run.accuracy import noise_wavelengths
+from orss.services.run.credits import AssetCredit, asset_credits
 from orss.services.run.estimate import (
     SKY_BASES,
     PreviewSettings,
@@ -83,6 +85,8 @@ class RunPlan:
     backend: RenderBackend
     pack_sha256: str | None
     attributions: tuple[object, ...]
+    #: who made the 3D models
+    credits: tuple[AssetCredit, ...]
     warnings: tuple[Issue, ...]
     geometry_problems: tuple[str, ...]
     preview: bool
@@ -119,6 +123,10 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = spec.model_dump(mode="json", by_alias=True)
+        # An unset heading is left out, so that runs without one hash as before it existed.
+        acquisition = data.get("acquisition")
+        if acquisition and acquisition.get("image_top_azimuth_deg") is None:
+            acquisition.pop("image_top_azimuth_deg", None)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -289,7 +297,7 @@ def _beyond_gas_table(
     table = getattr(atmosphere.backend, "gas_table", None)
     if table is None:
         return []
-    low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+    low, high = stated_range_nm(table)
     edges = grid.bin_edges_nm
     inside = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
     outside = 1.0 - inside / np.diff(edges)
@@ -305,8 +313,10 @@ def _beyond_gas_table(
         return []
     more = f" and {len(named) - _BEYOND_NAMED} more" if len(named) > _BEYOND_NAMED else ""
     message = (
-        f"gas absorption beyond the table ({low:g} to {high:g} nm) is that of its end cell, an "
-        "extrapolation; share of the response there: " + ", ".join(named[:_BEYOND_NAMED]) + more
+        f"gas absorption beyond the table (stated range {low:g} to {high:g} nm) is an "
+        "extrapolation of its end cell; share of the response there: "
+        + ", ".join(named[:_BEYOND_NAMED])
+        + more
     )
     return [
         Issue(
@@ -427,6 +437,7 @@ def plan_run(
         backend,
         shas[0] if packs[0] is not None else None,
         tuple(attributions),
+        asset_credits(scene, base / scene_dir),
         tuple(dict.fromkeys(warnings)),
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,

@@ -139,6 +139,21 @@
           "description": "Direction from the scene to the sensor, clockwise from north.",
           "title": "View azimuth (degrees)"
         },
+        "image_top_azimuth_deg": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 360,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Compass direction that the top of the image points to, degrees clockwise from north, as the sun and view azimuths (not as rotation_deg of an object, which counts counter-clockwise from east): 0 north up (the default), 90 east up.",
+          "title": "Image top azimuth (degrees)"
+        },
         "sensor_altitude_m": {
           "anyOf": [
             {

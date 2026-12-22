@@ -844,9 +844,39 @@ wavelength.
 **Beyond the ends of the table.** Band tails may reach up to 25 nm past it. Cells of 1 nm are
 added there with the gas cross-sections of the end cell only; solar irradiance and scattering
 are the added cell's own. The absorption there is an extrapolation: the run names every band
-with more than 1 % of its response there, with the share. The line lists on disk begin at
-3965 cm-1 (2522 nm), so with their 25 cm-1 wings the table could be rebuilt only to about
-2506 nm; 2530 nm needs lines down to about 3928 cm-1.
+with more than 1 % of its response there, with the share. The table ends at 2529.5 nm
+([gas-table-build.md](gas-table-build.md), "Range"). The one exception is just below 399.5 nm.
+
+**Near ultraviolet, 384.5 to 399.5 nm.** Below a table that starts at or below 399.5 nm, added
+cells down to 384.5 nm hold ozone only (the end cell's cross-section), no warning is raised
+for them, and the run's provenance says so. Two-way, down and up, sun at 70 degrees (air mass
+3.92), on a 10 nm Gaussian band, what this gets wrong is at most about:
+
+| Absorber | Effect | Basis |
+|---|---|---|
+| O2-O2 collision band, left out | 0.009 % | Calculated from `O2-O2_2024.cia`, US Standard 1976, sea level |
+| Ozone, the 399.5 nm value held | 0.02 % | Serdyuchenko cross-sections: 6e-24 to 1.1e-23 cm2 here; whole depth at 500 DU is 1.7e-4 |
+| Water, left out | about 0.04 %, an estimate | See below |
+| Line absorption by other gases | none | No lines of CO2, CH4, N2O, CO here |
+
+Water is the weakest of these. No line list held here goes below 399 nm. From the lines that
+are held, the mean optical depth of 4 cm of water over 10 nm bins from 400 to 440 nm is about
+1e-4 (0.04 % two-way), and near-ultraviolet water bands are weaker still towards the blue: the
+largest detected near 363 nm is 2.7e-27 cm2 at 0.5 nm resolution (Lampel et al. 2017, Atmos.
+Chem. Phys. 17, 1271), 0.14 % if it filled a whole 10 nm band. Measurements at 393 to 397 nm
+are reported to agree with HITRAN2020 (Dupre et al. 2005, as cited in Atmos. Meas. Tech. 15,
+4463, 2022). The laboratory upper limit, 5e-26 cm2 from 340 to 420 nm (Wilson et al. 2016,
+JQSRT 170, 194), would allow 2.6 %, so it does not by itself prove the 0.1 %. These papers
+were read on the web as abstracts and summaries.
+
+Below 384.5 nm the warning stays. The O2-O2 band at 380 nm would change a 10 nm band by 0.30 %
+two-way and no file holding it reaches a run.
+
+**NO2 is not modelled**, here or anywhere in the table, and near 400 nm it absorbs far more
+than the above: with about 6e-19 cm2, a clean column (4e15 cm-2) changes the two-way value by
+about 0.9 % and a polluted one (5e16 cm-2) by about 11 % at the same air mass (0.55 % and 7 %
+with the sun at 40 degrees). The cross-section and columns are typical values from memory,
+not checked against a source.
 
 `points_in_intervals(table, band_supports)` selects the cells a sensor uses.
 
@@ -911,3 +941,19 @@ Only works that I consulted, or whose existence a DOI resolver confirmed, are li
 Not accessed: Hansen and Travis (1974) and Liou's textbook. The single-scattering results
 therefore rest on the derivations above, Grainger's notes and the numerical confirmation in the
 tests.
+
+## Many views from one solve (ADR-0005)
+
+The solves at a wavelength (or gas point) do not depend on the direction of view: PythonicDISORT
+returns a function of `mu`, optical depth and `phi`. `compute_views` evaluates it at the lattice
+of `orss.atmosphere.views` (view zenith 0, 5, ..., 75 degrees; relative azimuth
+`view - sun` 0, 30, ..., 180 degrees, the rest following by symmetry about the principal plane)
+and returns ordinary tables for the nodes asked for. Irradiances, the sky and the spherical
+albedo are shared; path radiance, the upward transmittances and, with gases, the two-way,
+adjacency and coupling products differ from node to node.
+
+A node's tables equal those `compute` gives for that view to better than 1e-10 (vectorised
+evaluation differs from a single one only in rounding), so a node has its own cache key and never
+stands in for a single view. The whole lattice is evaluated whichever nodes are asked for, so a
+node's bytes do not depend on the request. Nodes above 70 degrees lie outside the range of the
+plane-parallel solution and serve interpolation only. `compute` itself is unchanged.

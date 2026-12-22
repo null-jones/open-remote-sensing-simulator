@@ -65,6 +65,7 @@ _INVALID = (
     "run_request",
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
+    "asset_library_error",
     "osm_error",
     "osm_format",
     "osm_limit",
@@ -208,6 +209,8 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "elevation_file",
         "elevation_limit",
         "elevation_hash",
+        "terrain",
+        "outside_terrain",
     }
 )
 """Codes that answer 500: no request to this API can cause them except through a fault of ours.

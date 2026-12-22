@@ -652,6 +652,7 @@ changed once released) and may carry structured data in `details`.
 | `non_utc_timezone` | `NonUtcTimezoneError` | A datetime has a UTC offset other than zero; ORSS rejects it rather than converting. |
 | `outside_analytic_validity` | `OutsideAnalyticValidityError` | The analytic single-scattering backend was asked for a case outside its stated validity: a zenith angle, slant optical depth or wavelength beyond the documented limits. |
 | `outside_projection` | `OutsideProjectionError` | A point is too far from a projection's central meridian for its series to hold. |
+| `outside_terrain` | `OutsideTerrainError` | A point is not on the terrain mesh; heights are never extrapolated. |
 | `pickle_refused` | `PickleRefusedError` | Pickling or unpickling an atmosphere object was refused: a pickle that restores state directly (instead of going through the constructor, which validates), or an instance of a subclass (which the constructor-based reduction would silently turn into the base class). |
 | `sky_basis_registry` | `SkyBasisRegistryError` | A sky basis registration is invalid: an empty name, a factory that is not callable, or a name that is already registered with a different factory. |
 | `gas_build_failed` | `GasBuildError` | The gas absorption table could not be built: missing key, failed or unusable download, missing build dependency, or damaged build files. |
@@ -661,6 +662,7 @@ changed once released) and may carry structured data in `details`.
 | `table_consistency` | `TableConsistencyError` | Two `AtmosphereTables` fields contradict each other: direct irradiance above the top-of-atmosphere value, or a two-way product above its un-attenuated counterpart. |
 | `table_shape` | `TableShapeError` | An `AtmosphereTables` array does not have the required shape, or the number of coefficient rows differs from the number of sky bases. |
 | `table_value` | `TableValueError` | An `AtmosphereTables` array holds non-finite, negative or out-of-range values. |
+| `terrain` | `TerrainError` | A terrain surface cannot be built from an elevation grid as asked. |
 | `unsupported_array_type` | `UnsupportedArrayTypeError` | A table array is a masked array (its hidden values would be used silently) or a complex array (its imaginary part would be dropped); only plain real arrays are accepted. |
 | `unsupported_sky_basis` | `UnsupportedSkyBasisError` | A sky basis cannot be rebuilt exactly from its name and spec through the registry of `orss.atmosphere.register_sky_basis`: its name is not registered, or the registered factory returns something different. Register the basis before building tables with it. |
 | `year_out_of_range` | `YearOutOfRangeError` | A year lies outside the validity of the solar position algorithm. |
@@ -695,6 +697,7 @@ changed once released) and may carry structured data in `details`.
 | Code | Class | Meaning |
 |---|---|---|
 | `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
+| `asset_library_error` | `AssetLibraryError` | The asset library of a scene recipe cannot be used, or copying its files beside the document would overwrite a different file or follow a link; the message names the file. |
 | `invalid_recipe_parameter` | `InvalidRecipeParameterError` | A parameter of a scene recipe (`car_park`, `lawn`) is unknown or out of range; the message names it and says what is valid. |
 | `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid; the message names it and says what is valid. |
 

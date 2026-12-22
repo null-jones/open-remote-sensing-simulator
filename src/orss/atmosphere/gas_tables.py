@@ -41,6 +41,7 @@ from orss.errors import OutsideGasTableError
 
 if TYPE_CHECKING:
     from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend
+    from orss.atmosphere.views import ViewNode
 
 FloatArray = NDArray[np.float64]
 
@@ -49,6 +50,11 @@ FloatArray = NDArray[np.float64]
 OVERHANG_NM = 25.0
 #: Width of those cells, nm.
 BEYOND_CELL_NM = 1.0
+#: Below the first cell of a table starting at or below 399.5 nm, down to this wavelength, added
+#: cells are clear apart from ozone: what that leaves out changes the two-way transmittance of a
+#: 10 nm band by an estimated 0.1 % at most (``docs/physics/atmosphere.md``, "Near ultraviolet").
+CLEAR_FROM_NM = 384.5
+_NEAR_UV_END_NM = 399.5
 #: Terms of the series of the surface-atmosphere coupling factor.
 COUPLING_ORDER = 3
 _REFERENCE_REFLECTANCE = 0.5
@@ -95,6 +101,13 @@ def gas_optical_depth(
     )
 
 
+def stated_range_nm(table: GasTable) -> tuple[float, float]:
+    """The range, nm, over which the gas absorption of a run is not an extrapolation: the
+    table's, lowered to :data:`CLEAR_FROM_NM` where it starts at or below 399.5 nm."""
+    low, high = float(table.cell_edges_nm[0]), float(table.cell_edges_nm[-1])
+    return (min(low, CLEAR_FROM_NM) if low <= _NEAR_UV_END_NM else low), high
+
+
 def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
     """``table``, with cells added beyond its ends to hold the bins of ``grid``.
 
@@ -102,7 +115,8 @@ def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
     has the gas cross-sections and weights of the table's end cell at its own wavelength, so
     that only the gases are extrapolated: scattering and the solar irradiance are those of the
     added cell. The absorption there is an extrapolation and the run says which bands rely on
-    it (:func:`orss.services.run.plan.plan_run`).
+    it (:func:`orss.services.run.plan.plan_run`). The exception: cells below the table and
+    inside :func:`stated_range_nm` hold ozone only, the end cell's cross-section.
 
     Raises:
         OutsideGasTableError: a bin reaches more than :data:`OVERHANG_NM` beyond the table.
@@ -137,17 +151,23 @@ def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
     )
     centre = 0.5 * (new_edges[:-1] + new_edges[1:])
     added = (cell < below) | (cell >= below + table.n_cells)
+    clear = (cell < below) & (new_edges[cell] >= stated_range_nm(table)[0] - 1e-9)
+    cross_section = {}
+    for gas, value in table.cross_section_cm2.items():
+        cross_section[gas] = value[..., index]
+        if gas != "O3":
+            cross_section[gas] = np.where(clear, 0.0, cross_section[gas])
     return replace(
         table,
         cell_edges_nm=new_edges,
         point_cell=cell,
         wavelength_nm=np.where(added, centre[cell], table.wavelength_nm[index]),
         weight=table.weight[index],
-        cross_section_cm2={k: v[..., index] for k, v in table.cross_section_cm2.items()},
+        cross_section_cm2=cross_section,
     )
 
 
-def describe(table: GasTable, backend: DiscreteOrdinatesBackend) -> str:
+def describe(table: GasTable, backend: DiscreteOrdinatesBackend, grid: SpectralGrid) -> str:
     """The provenance line for the gas data."""
     columns = ", ".join(
         f"{label} {'of the standard profile' if value is None else f'{value:g} {unit}'}"
@@ -157,8 +177,16 @@ def describe(table: GasTable, backend: DiscreteOrdinatesBackend) -> str:
         )
     )
     absent = f"; absent from the table: {', '.join(table.absent)}" if table.absent else ""
+    low, start = stated_range_nm(table)[0], float(table.cell_edges_nm[0])
+    near_uv = ""
+    if low < start and grid.bin_edges_nm[0] < start:
+        near_uv = (
+            f"; {low:g} to {start:g} nm taken as clear apart from ozone (two-way effect on a "
+            "10 nm band estimated under 0.1 % up to 70 degrees zenith; NO2 is not included)"
+        )
     return (
-        f"gas table sha256 {table.content_sha256}; US Standard 1976 temperatures; {columns}{absent}"
+        f"gas table sha256 {table.content_sha256}; US Standard 1976 temperatures; "
+        f"{columns}{absent}{near_uv}"
     )
 
 
@@ -175,32 +203,52 @@ def compute_with_gas(
         OutsideGasTableError: as :func:`gas_optical_depth`.
         InvalidSolarSpectrumError: the solar spectrum does not cover the cells.
     """
+    return _gas_tables(backend, state, geometry, grid, approximation, None)[0]
+
+
+def compute_views_with_gas(
+    backend: DiscreteOrdinatesBackend,
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    grid: SpectralGrid,
+    approximation: str,
+    nodes: tuple[ViewNode, ...],
+) -> list[AtmosphereTables]:
+    """:func:`compute_with_gas` for each of ``nodes`` of the view lattice, from one set of
+    solves; ``geometry``'s view angles are not used."""
+    return _gas_tables(backend, state, geometry, grid, approximation, nodes)
+
+
+def _gas_tables(
+    backend: DiscreteOrdinatesBackend,
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    grid: SpectralGrid,
+    approximation: str,
+    nodes: tuple[ViewNode, ...] | None,
+) -> list[AtmosphereTables]:
     given = backend.gas_table
     assert given is not None  # noqa: S101
     optical = gas_optical_depth(backend, state, geometry, grid)
     table = covering(given, grid)
     used = np.unique(optical.point_cell)
     centres = 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
-    result = backend.solve_points(
+    result = backend._solve_points(
         state,
         geometry,
         centres[optical.point_cell],
         optical.optical_depth.T,
-        workers=backend.workers,
+        backend.workers,
+        nodes,
     )
     solar_cell = cell_solar_irradiance(table, backend.solar_1au) / geometry.earth_sun_distance_au**2
     solar = solar_cell[optical.point_cell]
     sky = solar * result.sky_coeff
     sources = np.vstack([solar * result.transmittance_down, sky])
-    products = assembly_products(
-        optical,
-        transmittance_up=result.transmittance_up,
-        transmittance_up_diffuse=result.transmittance_up_diffuse,
-        irradiance=sources,
-        spherical_albedo=result.spherical_albedo,
-        order=COUPLING_ORDER,
-        reference_reflectance=_REFERENCE_REFLECTANCE,
-    )
+    views = [geometry] if nodes is None else [node.geometry(geometry) for node in nodes]
+    ups = np.atleast_2d(result.transmittance_up)
+    up_diffuses = np.atleast_2d(result.transmittance_up_diffuse)
+    paths = np.atleast_2d(result.path_radiance)
 
     def binned(cells: FloatArray) -> FloatArray:
         full = np.zeros((*cells.shape[:-1], table.n_cells))
@@ -210,34 +258,49 @@ def compute_with_gas(
     def mean(points: FloatArray) -> FloatArray:
         return binned(cell_mean(optical, points))
 
-    two_way, adjacent = binned(products.direct), binned(products.diffuse)
-    t_up = mean(result.transmittance_up)
-    return AtmosphereTables(
-        grid=grid,
-        solar_irradiance_toa_w_m2_nm=binned(solar_cell[used]),
-        direct_irradiance_normal_w_m2_nm=mean(sources[0]),
-        sky_bases=result.sky_bases,
-        sky_radiance_coeff_w_m2_sr_nm=mean(sky),
-        transmittance_up=t_up,
-        transmittance_up_diffuse=np.minimum(mean(result.transmittance_up_diffuse), 1.0 - t_up),
-        path_radiance_w_m2_sr_nm=mean(solar * result.path_radiance),
-        spherical_albedo=mean(result.spherical_albedo),
-        two_way_direct_w_m2_nm=two_way[0],
-        two_way_sky_w_m2_sr_nm=two_way[1:],
-        two_way_resolved=True,
-        state=state,
-        geometry=geometry,
-        backend_name=backend.name,
-        backend_version=backend.version,
-        solar_label=backend.solar_1au.label,
-        solar_is_synthetic=backend.solar_1au.is_synthetic,
-        approximation=approximation,
-        line_products=LineProducts(
-            gas_absorption=describe(given, backend),
+    out = []
+    for view, up, up_diffuse, path in zip(views, ups, up_diffuses, paths, strict=True):
+        products = assembly_products(
+            optical,
+            transmittance_up=up,
+            transmittance_up_diffuse=up_diffuse,
+            irradiance=sources,
+            spherical_albedo=result.spherical_albedo,
+            order=COUPLING_ORDER,
             reference_reflectance=_REFERENCE_REFLECTANCE,
-            adjacent_direct_w_m2_nm=adjacent[0],
-            adjacent_sky_w_m2_sr_nm=adjacent[1:],
-            coupling_direct=binned(products.coupling_direct),
-            coupling_diffuse=binned(products.coupling_diffuse),
-        ),
-    )
+        )
+
+        two_way, adjacent = binned(products.direct), binned(products.diffuse)
+        # a mean of ones can round to just above 1 (a sensor on the ground)
+        t_up = np.minimum(mean(up), 1.0)
+        tables = AtmosphereTables(
+            grid=grid,
+            solar_irradiance_toa_w_m2_nm=binned(solar_cell[used]),
+            direct_irradiance_normal_w_m2_nm=mean(sources[0]),
+            sky_bases=result.sky_bases,
+            sky_radiance_coeff_w_m2_sr_nm=mean(sky),
+            transmittance_up=t_up,
+            transmittance_up_diffuse=np.minimum(mean(up_diffuse), 1.0 - t_up),
+            path_radiance_w_m2_sr_nm=mean(solar * path),
+            spherical_albedo=mean(result.spherical_albedo),
+            two_way_direct_w_m2_nm=two_way[0],
+            two_way_sky_w_m2_sr_nm=two_way[1:],
+            two_way_resolved=True,
+            state=state,
+            geometry=view,
+            backend_name=backend.name,
+            backend_version=backend.version,
+            solar_label=backend.solar_1au.label,
+            solar_is_synthetic=backend.solar_1au.is_synthetic,
+            approximation=approximation,
+            line_products=LineProducts(
+                gas_absorption=describe(given, backend, grid),
+                reference_reflectance=_REFERENCE_REFLECTANCE,
+                adjacent_direct_w_m2_nm=adjacent[0],
+                adjacent_sky_w_m2_sr_nm=adjacent[1:],
+                coupling_direct=binned(products.coupling_direct),
+                coupling_diffuse=binned(products.coupling_diffuse),
+            ),
+        )
+        out.append(tables)
+    return out
