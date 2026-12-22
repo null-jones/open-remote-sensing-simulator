@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -249,3 +250,11 @@ def test_estimate(run_path: Path) -> None:
     assert RENDER_RUN_SPEC.name == "render.run"
     broken = estimate_render_run(RenderRunFileParameters(run_path=str(run_path.parent / "no.yaml")))
     assert "cannot be resolved" in broken.basis
+
+
+def test_what_the_studio_shows_of_the_parameters_names_no_address() -> None:
+    """A description is shown to a person behind an information icon: no API paths in it."""
+    for name, field in RenderRunParameters.model_fields.items():
+        text = field.description or ""
+        assert text, name
+        assert not re.search(r"\b(GET|POST|PUT|DELETE)\b|/projects|/api\b", text), name
