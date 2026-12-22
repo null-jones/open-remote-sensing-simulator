@@ -45,7 +45,13 @@ from orss.atmosphere.model import (
     SkyBasis,
     SunViewGeometry,
 )
-from orss.atmosphere.points import POINT_STREAMS, PointSolution, solve_points
+from orss.atmosphere.points import (
+    POINT_STREAMS,
+    PROFILE_SPLIT_M,
+    PointSolution,
+    anchor_shapes,
+    solve_points,
+)
 from orss.atmosphere.sky import TabulatedSky
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import SpectralGrid
@@ -80,7 +86,8 @@ _LEVEL_MERGE_M = 1.0
 
 _SKY_ERROR_TEXT = (
     "sky radiance tabulated in 13 by 36 bins from the solver's own at chosen wavelengths "
-    "(irradiance on shaded surfaces within about 3 percent of the light they receive)"
+    "(irradiance on shaded surfaces within about 3 percent of the light they receive; inside "
+    "gas bands up to 9 percent on surfaces facing away from the sun)"
 )
 
 # US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.
@@ -501,7 +508,8 @@ class DiscreteOrdinatesBackend:
             coarse,
             wavelength,
             gas,
-            fine.share_r,
+            anchor_shapes(profile.levels_m(altitude)),
+            np.asarray(profile.levels_m(altitude)[1:]) < PROFILE_SPLIT_M,
             self.sky_shapes,
             geometry.solar_azimuth_deg,
             down,

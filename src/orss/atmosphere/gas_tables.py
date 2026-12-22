@@ -4,13 +4,16 @@ Every representative point of the cells under the grid is solved
 (:meth:`~orss.atmosphere.discrete_ordinates.DiscreteOrdinatesBackend.solve_points`), every
 product the assembly needs is formed at the point, and only then averaged: over a cell with
 the table's weights, over a grid bin with :func:`~orss.atmosphere.gas.cells_to_grid`. The
-solar irradiance is constant over a cell (:func:`~orss.atmosphere.gas.cell_solar_irradiance`).
+solar irradiance is constant over a cell (:func:`~orss.atmosphere.gas.cell_solar_irradiance`,
+the mean, never the value at a point), and scattering is evaluated at the cell's centre: a
+point's own wavelength only says where its cross-section was taken.
 Temperature and pressure of the gases are those of the US Standard Atmosphere 1976 from the
 surface pressure of the state.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -42,8 +45,10 @@ if TYPE_CHECKING:
 FloatArray = NDArray[np.float64]
 
 #: How far a grid's bins may reach beyond the table, nm: the tails of the band responses at
-#: the ends of a sensor's range. The table's end cell is held over the overhang.
+#: the ends of a sensor's range. Cells added there hold the gas cross-sections of the end cell.
 OVERHANG_NM = 25.0
+#: Width of those cells, nm.
+BEYOND_CELL_NM = 1.0
 #: Terms of the series of the surface-atmosphere coupling factor.
 COUPLING_ORDER = 3
 _REFERENCE_REFLECTANCE = 0.5
@@ -91,7 +96,13 @@ def gas_optical_depth(
 
 
 def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
-    """``table``, its end cells widened to hold the bins of ``grid``.
+    """``table``, with cells added beyond its ends to hold the bins of ``grid``.
+
+    Each added cell is :data:`BEYOND_CELL_NM` wide (the outermost may reach past the bins) and
+    has the gas cross-sections and weights of the table's end cell at its own wavelength, so
+    that only the gases are extrapolated: scattering and the solar irradiance are those of the
+    added cell. The absorption there is an extrapolation and the run says which bands rely on
+    it (:func:`orss.services.run.plan.plan_run`).
 
     Raises:
         OutsideGasTableError: a bin reaches more than :data:`OVERHANG_NM` beyond the table.
@@ -104,9 +115,36 @@ def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
             f"the gas table covers {edges[0]:g} to {edges[-1]:g} nm, the grid's bins run from "
             f"{bins[0]:g} to {bins[-1]:g} nm (at most {OVERHANG_NM:g} nm beyond is allowed)"
         )
-    wider = edges.copy()
-    wider[0], wider[-1] = min(edges[0], bins[0]), max(edges[-1], bins[-1])
-    return replace(table, cell_edges_nm=wider)
+    below = max(math.ceil((edges[0] - bins[0]) / BEYOND_CELL_NM - 1e-9), 0)
+    above = max(math.ceil((bins[-1] - edges[-1]) / BEYOND_CELL_NM - 1e-9), 0)
+    new_edges = np.concatenate(
+        [
+            edges[0] - BEYOND_CELL_NM * np.arange(below, 0, -1),
+            edges,
+            edges[-1] + BEYOND_CELL_NM * np.arange(1, above + 1),
+        ]
+    )
+    first = np.flatnonzero(table.point_cell == 0)
+    last = np.flatnonzero(table.point_cell == table.n_cells - 1)
+    own = np.arange(table.n_points)
+    index = np.concatenate([np.tile(first, below), own, np.tile(last, above)])
+    cell = np.concatenate(
+        [
+            np.repeat(np.arange(below), first.size),
+            table.point_cell + below,
+            np.repeat(np.arange(above) + below + table.n_cells, last.size),
+        ]
+    )
+    centre = 0.5 * (new_edges[:-1] + new_edges[1:])
+    added = (cell < below) | (cell >= below + table.n_cells)
+    return replace(
+        table,
+        cell_edges_nm=new_edges,
+        point_cell=cell,
+        wavelength_nm=np.where(added, centre[cell], table.wavelength_nm[index]),
+        weight=table.weight[index],
+        cross_section_cm2={k: v[..., index] for k, v in table.cross_section_cm2.items()},
+    )
 
 
 def describe(table: GasTable, backend: DiscreteOrdinatesBackend) -> str:
@@ -142,10 +180,11 @@ def compute_with_gas(
     optical = gas_optical_depth(backend, state, geometry, grid)
     table = covering(given, grid)
     used = np.unique(optical.point_cell)
+    centres = 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
     result = backend.solve_points(
         state,
         geometry,
-        optical.wavelength_nm,
+        centres[optical.point_cell],
         optical.optical_depth.T,
         workers=backend.workers,
     )

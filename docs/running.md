@@ -176,7 +176,8 @@ print("\n".join(report.lines()))
 ## Limits
 
 - Results are not yet validated against field measurements.
-- No gas absorption in the atmosphere; the solar spectrum is synthetic.
+- Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
+  continuum, NO2 and line mixing; the solar spectrum is synthetic.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.
