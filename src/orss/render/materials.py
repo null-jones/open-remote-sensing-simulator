@@ -34,7 +34,12 @@ from orss.errors import RenderError
 from orss.render.fresnel import ANGLE_NODES, node_reflectance, node_slab
 from orss.render.gloss import TABLE_SIZE, diffuse_table
 from orss.render.optical_constants import OpticalConstants
-from orss.render.specular import lost_albedo_table, mean_reflectance, multiple_cdf
+from orss.render.specular import (
+    CAUSTIC_ALPHA,
+    lost_albedo_table,
+    mean_reflectance,
+    multiple_cdf,
+)
 
 __all__ = [
     "BiLambertian",
@@ -57,8 +62,6 @@ NO_SYMBOL = -1
 """The white term of the gloss lobe: a spectrum identically 1."""
 MAX_SYMBOLS = 65_535
 MIN_ALPHA = 0.01
-#: Fresnel surfaces sharper than this are traced with it after a diffuse bounce (ADR-0004)
-CAUSTIC_ALPHA = 0.1
 NOISE_FLOOR = 0.05
 """Negative values no larger than this are read as 0 (measurement noise)."""
 

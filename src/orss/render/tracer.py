@@ -740,6 +740,7 @@ def _glint(
         ground_above=tracer.sun32[2] > 0,
         edge_kind=0,
         only=selected,
+        count=False,  # the point sun's ray from here was counted
     )
     index = index[towards[index, 2] > 0]  # the part of the disc above the horizon
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
@@ -751,7 +752,8 @@ def _glint(
     towards[smooth] = specular.reflected_about(vertex.shading[smooth], vertex.wo[smooth])
     # the angle to the sun, from the chord: a cosine would lose it at this size
     chord = np.linalg.norm(towards[smooth].astype(np.float64) - tracer.sun, axis=1)
-    inside = smooth[chord <= 2.0 * math.sin(math.radians(settings.sun_radius_deg) / 2)]
+    disc = chord <= 2.0 * math.sin(math.radians(settings.sun_radius_deg) / 2)
+    inside = smooth[disc & (towards[smooth, 2] > 0)]  # above the horizon
     selected[:] = False
     selected[inside] = True
     index, _ = _visible(
@@ -762,6 +764,7 @@ def _glint(
         ground_above=tracer.sun32[2] > 0,
         edge_kind=0,
         only=selected,
+        count=False,
     )
     if not len(index):
         return
@@ -800,10 +803,12 @@ def _visible(
     ground_above: bool,
     edge_kind: int,
     only: np.ndarray | None = None,
+    count: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
     """``(index, lit)``: the vertices a light from ``towards`` reaches, and the same as a mask.
 
-    A light reaches a surface from its viewed side, and a leaf also from behind.
+    A light reaches a surface from its viewed side, and a leaf also from behind. ``count``:
+    include these rays in the terrain's edge shares; off for further sun rays of a vertex.
     """
     cosine = _dot(vertex.shading, towards)
     side = _dot(vertex.geometric, towards)
@@ -819,7 +824,8 @@ def _visible(
         terrain = tracer.scene.terrain
         if terrain is not None:
             blocked |= terrain.occluded(origin, direction)
-            tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
+            if count:
+                tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
         elif ground_above:
             blocked |= origin[:, 2] < 0
         lit[need] = ~blocked

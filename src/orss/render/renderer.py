@@ -32,8 +32,9 @@ from orss.render import glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
-from orss.render.materials import CAUSTIC_ALPHA, SPECULAR
+from orss.render.materials import SPECULAR
 from orss.render.scene import RenderScene, SceneLabels
+from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.terrain import TerrainGround
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -210,7 +211,12 @@ def memory_budget(settings: RenderSettings) -> int:
 
 
 def tile_bytes(
-    settings: RenderSettings, rows: int, cols: int, n_sky_bases: int, n_wavelengths: int
+    settings: RenderSettings,
+    rows: int,
+    cols: int,
+    n_sky_bases: int,
+    n_wavelengths: int,
+    specular: bool = False,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
@@ -218,7 +224,8 @@ def tile_bytes(
     pixel were measured on macOS with 9 channels and 405 wavelengths.
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
+    # the random permutations of the three nets; glass or metal adds a fourth
+    sampler = (8 if specular else 6) * settings.samples_per_pixel
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + values)
 
@@ -245,7 +252,14 @@ def estimate_render(
     ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
     does not cover what the caller keeps of the finished blocks.
     """
-    each = tile_bytes(settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths)
+    each = tile_bytes(
+        settings,
+        camera.rows,
+        camera.cols,
+        n_sky_bases,
+        n_wavelengths,
+        scene.materials.has_specular,
+    )
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
@@ -652,7 +666,12 @@ class Renderer:
         if not (self.intersector.thread_safe and safe):
             return 1
         each = tile_bytes(
-            self.settings, self.camera.rows, self.camera.cols, len(self.sky_bases), n_wavelengths
+            self.settings,
+            self.camera.rows,
+            self.camera.cols,
+            len(self.sky_bases),
+            n_wavelengths,
+            self.scene.materials.has_specular,
         )
         return max(1, min(workers, memory_budget(self.settings) // each))
 

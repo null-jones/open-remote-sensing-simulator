@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from orss.render.materials import MaterialTable
 
 __all__ = [
+    "CAUSTIC_ALPHA",
     "density",
     "lookup_g",
     "lost_albedo_table",
@@ -62,6 +63,9 @@ __all__ = [
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 
+#: Fresnel surfaces sharper than this are traced with it after a diffuse bounce, and their lobes
+#: are what counts as sharp (ADR-0004)
+CAUSTIC_ALPHA = 0.1
 #: symbols a term has at most (a pane's interior: through twice, and the interior)
 TERM_SYMBOLS = 3
 _NONE = -1
@@ -359,8 +363,10 @@ def sample(
 ) -> tuple[NDArray[np.float32], IntArray, FloatArray, NDArray[np.bool_]]:
     """The next direction of a path: ``(direction, symbols (m, 3), factor, sharp)``.
 
-    ``sharp`` marks the samples of the lobe itself: those that do not count as a diffuse
-    bounce. On a smooth surface that is the mirror direction (:func:`mirror`).
+    ``sharp`` marks the samples that do not count as a diffuse bounce: those of the lobe
+    itself on a surface whose own ``alpha`` is below :data:`~orss.render.materials.CAUSTIC_ALPHA`
+    (a rougher lobe spreads light as a matt surface does). On a smooth surface that is the
+    mirror direction (:func:`mirror`).
 
     ``u`` ``(m, 3)`` picks the direction (two numbers) and between the three densities (one);
     ``cosine_direction`` is the direction if the interior's is drawn. ``v`` ``(m, 3)`` picks
@@ -401,7 +407,7 @@ def sample(
             symbols[inside, column] = table.node_through[rows, lower + (random[inside] < part)]
         symbols[inside, 2] = table.interior_symbol[rows]
     factor = np.where(hit.cos_i > 0, total / np.maximum(hit.pdf, 1e-12), 0.0)
-    sharp = ~from_interior & ~lost & (pick < hit.lobe)
+    sharp = ~from_interior & ~lost & (pick < hit.lobe) & (alpha < CAUSTIC_ALPHA)
     if mirrored.any():
         # F at the angle of incidence; drawn with the probability left over by the interior
         low, t = node_weights(np.clip(hit.cos_o[mirrored], 0.0, 1.0))

@@ -404,6 +404,28 @@ def test_refuses_wrong_sky_bases_and_uncovered_grid() -> None:
         assemble_radiance(flat_block(uniform(0.3, (1, 1), 2), 60.0, tables.grid), no_sky)
 
 
+def test_the_diffuse_limit_takes_a_glint_of_any_size() -> None:
+    """A glint beyond what the exact sum takes is clipped and counted, not refused; a pixel
+    that glints at one wavelength only counts, and the mask says which."""
+    tables = hand_tables()
+    block = flat_block(uniform(0.5, (1, 3), 2), 0.0, tables.grid)
+    k_dir = block.k_dir.copy()
+    k_dir[0, 0] = [2 * MAX_TRANSFER_VALUE, 0.1]
+    k_dir[0, 2] = [0.1, 5.0]
+    limited = EnvironmentAccumulator((1, 3), diffuse_limit=DIFFUSE_LIMIT_SR)
+    limited.add(dataclasses.replace(block, k_dir=k_dir))
+    clipped = limited.clipped()
+    assert clipped is not None
+    assert (clipped.pixels, clipped.beyond) == (2, 1)
+    np.testing.assert_array_equal(clipped.glinting, [[True, False, True]])
+    # counted up to the most the sum takes, at the first wavelength
+    np.testing.assert_allclose(
+        clipped.removed_k_dir,
+        [(MAX_TRANSFER_VALUE - 1 / math.pi) / 3, (5.0 - 1 / math.pi) / 3],
+        rtol=1e-6,
+    )
+
+
 def test_refuses_unphysical_values() -> None:
     tables = hand_tables(s=0.5)
     with pytest.raises(UnphysicalEnvironmentError):

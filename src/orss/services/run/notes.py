@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from orss.atmosphere.sun import solar_position
+from orss.render.assembly import MAX_TRANSFER_VALUE
 from orss.render.setup import sun_angles_deg
 from orss.scene.layered import used_spectra
 from orss.scene.spec import Mesh, Plane, SceneSpec
@@ -252,9 +253,14 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
     brief = f"{pixels} of {total} pixels glint."
     full = [f"{pixels} of {total} pixels glint: brighter than a white matt surface facing the sun."]
     if pixels and record["saturated_pixels"] is not None:
-        text = f"The detector saturated in {record['saturated_pixels']} pixels."
+        text = f"Of these, {record['saturated_pixels']} saturated the detector."
         full.append(text)
         brief += f" {text}"
+    if pixels:
+        full.append(
+            "In a pixel that glints the noise estimate is not an upper one: it can be up to "
+            "three times too low."
+        )
     if record["caustic_alpha"] is not None:
         full.append(
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
@@ -267,4 +273,9 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
             "The light from the surroundings leaves out what glints above that: up to "
             f"{adjacency['largest_removed_share']:.1%} of the image's mean reflected sunlight."
         )
+        if adjacency["beyond_sum_pixels"]:
+            full.append(
+                f"That share is a lower bound: {adjacency['beyond_sum_pixels']} pixels are "
+                f"brighter than the mean can sum ({MAX_TRANSFER_VALUE:g} per steradian)."
+            )
     return " ".join(full), brief

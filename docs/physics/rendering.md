@@ -270,13 +270,14 @@ milliradians, against the sun's 4.7; documents will therefore default to a small
 
 **Caustic roughening.** A matt surface lit by the sun by way of a sharp mirror is found only by
 chance, as rare samples of very large weight. After a path has bounced off anything that is not
-a sharp mirror (matt, paint, leaf, a pane's interior or the energy lobe), glass and metal are
+a sharp mirror (matt, paint, leaf, a pane's interior, the energy lobe, or glass or metal whose own
+`alpha` is 0.1 or more), glass and metal are
 therefore traced no smoother than `alpha` = 0.1 (`RenderSettings.caustic_roughening`, on by
 default). **This is biased:** patches of reflected sunlight on the ground or on walls are
 blurred and their edges softened, by about twice the angle 0.1 rad, 20 cm per metre of
 distance from the mirror, with faint tails further out; reflections of sharp surfaces seen in
 matt ones are blurred alike. Mirrors seen directly or in other mirrors stay sharp. The energy is
-nearly kept. A 0.5 m steel mirror throwing sunlight on the floor before it, as a share of the
+nearly kept **under a high or middling sun only**. A 0.5 m steel mirror throwing sunlight on the floor before it, as a share of the
 closed form:
 
 | | inside a 6 m square | inside an 18 m square |
@@ -285,7 +286,16 @@ closed form:
 | Unroughened, `alpha` 0.02 | 95.9 ± 4.4 % | |
 | Roughened, `alpha` 0.02 traced as 0.1 | 95.9 ± 0.7 % | 98.4 ± 2.0 % |
 
-So what the 6 m square misses of the blurred patch lies further out. Turned off, the renderer is
+Those measurements are at a sun zenith of 45°. A blurred upright mirror also throws part of the
+light above the horizon, where it never reaches the ground. The share still heading down at
+`alpha` 0.1 (GGX quadrature of the single-scattering lobe; a smooth mirror gives 1):
+
+| Sun zenith | 30° | 45° | 60° | 70° | 75° | 80° | 85° |
+|---|---|---|---|---|---|---|---|
+| Share | 0.955 | 0.964 | 0.953 | 0.922 | 0.886 | 0.819 | 0.692 |
+
+So facades under a low sun lose 10 to 30 % of the sunlight they throw on the ground (at 80° the
+renderer finds 79.9 ± 3.6 % of the closed form within 40 m). Turned off, the renderer is
 unbiased and such patches are very noisy (at `alpha` = 0 practically never found).
 
 **Glint and the surroundings' light.** A glint is not diffuse light, but the image mean that
@@ -293,7 +303,9 @@ stands for the surroundings treats every pixel as if it were: one windscreen cou
 everything around it. In scenes with glass or metal, `K_dir` above `1/π` sr⁻¹ (a white matt
 surface facing the sun) therefore enters that mean as `1/π`. The pixels themselves are
 unchanged, and the run records the number of pixels above the limit and the share of the mean
-that was left out (`summary.json`, `glint`). This is applied only to scenes with glass or metal,
+that was left out (`summary.json`, `glint`). The mean is summed in fixed point and takes values
+below 16 384 sr⁻¹: a brighter glint counts as that in the share left out (a lower bound then, and
+the record says how many pixels). The pixels keep their value. This is applied only to scenes with glass or metal,
 so that others keep the same bytes; see ADR-0004 for the inconsistency this leaves.
 
 **Noise of a glinting pixel** is large when the glint is much smaller than the pixel: a few
