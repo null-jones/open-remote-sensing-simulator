@@ -479,7 +479,7 @@ def _unchanged(node: Work, src: _Source) -> bool:
 def _keeps(key: str | None, slot: Slot, entry: Any) -> bool:
     """Whether ``slot`` under ``key`` is still ``entry`` with the same value."""
     return (
-        slot.entry is entry
+        id(slot.entry) == id(entry)
         and (key is None or key == entry.key)
         and _unchanged(slot.node, entry.node)
     )

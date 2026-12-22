@@ -148,7 +148,7 @@ def test_dry_run_and_text_return(project: Call) -> None:
     )
     assert reply.data["valid"]
     assert not reply.data["saved"]
-    assert "solar_zenith_deg: 30.0" in reply.blocks[0]
+    assert "solar_zenith_deg: 30         # 0 = overhead" in reply.blocks[0]
     # A dry run also says what the runs that use the document would think of it.
     assert reply.data["runs_checked"] == ["main"]
     assert "runs_would_break" not in reply.data
@@ -182,7 +182,7 @@ def test_history_and_diff(project: Call) -> None:
     assert history.data["revisions"][0]["message"] == "higher sun"
     assert history.data["revisions"][0]["author"].startswith("mcp")
     diff = project("get_history", project="demo", kind="scene", name="main", compare_from=1)
-    assert "+  solar_zenith_deg: 30.0" in diff.blocks[0]
+    assert "+  solar_zenith_deg: 30         # 0 = overhead" in diff.blocks[0]
 
 
 def test_a_loose_document_is_checked_by_a_dry_run(call: Call) -> None:
@@ -443,7 +443,7 @@ def test_a_hand_edit_is_reported_protected_and_resolved(
     project: Call, workspace: Workspace, action: str
 ) -> None:
     view = workspace.path("demo") / "documents" / "scenes" / "main.yaml"
-    edited = view.read_text("utf-8").replace("solar_zenith_deg: 50.0", "solar_zenith_deg: 20.0")
+    edited = view.read_text("utf-8").replace("solar_zenith_deg: 50 ", "solar_zenith_deg: 20 ")
     view.write_text(edited, "utf-8")
     for reply in (
         project("open_project", project="demo"),
@@ -462,7 +462,7 @@ def test_a_hand_edit_is_reported_protected_and_resolved(
     assert view.read_text("utf-8") == edited
     done = project("resolve_file_edit", project="demo", kind="scene", name="main", action=action)
     assert done.data["saved"] is (action == "take_in")
-    expected = "20.0" if action == "take_in" else "50.0"
+    expected = "20 " if action == "take_in" else "50 "
     assert f"solar_zenith_deg: {expected}" in view.read_text("utf-8")
     assert "problems" not in project("open_project", project="demo").data
 
