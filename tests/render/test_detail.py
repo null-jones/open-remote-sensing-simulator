@@ -111,8 +111,12 @@ def test_a_mixed_slot_shows_each_material_where_the_map_says(tmp_path):
     np.testing.assert_allclose(found["second"][:, 5:7], 1.0, atol=1e-5)  # float32 sums
     np.testing.assert_allclose(found["slot"] + found["second"], 1.0, atol=1e-5)  # float32 sums
     label = tile.surface_reflectance(WL)
-    np.testing.assert_allclose(label[:, 1:3], np.broadcast_to(SLOT, (8, 2, 2)), rtol=1e-6)
-    np.testing.assert_allclose(label[:, 5:7], np.broadcast_to(SECOND, (8, 2, 2)), rtol=1e-6)
+    np.testing.assert_allclose(
+        label[:, 1:3], np.broadcast_to(SLOT, (8, 2, 2)), rtol=1e-4
+    )  # float32 sums over the samples
+    np.testing.assert_allclose(
+        label[:, 5:7], np.broadcast_to(SECOND, (8, 2, 2)), rtol=1e-4
+    )  # float32 sums over the samples
     k = tile.transfer(WL)
     sun = np.asarray(k.k_dir, np.float64)
     # Lambertian under the same sun: radiance is proportional to the reflectance
@@ -164,7 +168,9 @@ def test_a_brightness_map_scales_every_wavelength_alike(tmp_path, limit, level):
     built, tile = render(tmp_path, spec)
     factor = 1 + limit * (level - 128) / 127
     label = tile.surface_reflectance(WL)[2:6, 2:6]
-    np.testing.assert_allclose(label, factor * np.broadcast_to(SLOT, label.shape), rtol=1e-6)
+    np.testing.assert_allclose(
+        label, factor * np.broadcast_to(SLOT, label.shape), rtol=1e-4
+    )  # float32 sums over the samples
     np.testing.assert_allclose(
         abundance(built, tile)["slot"][2:6, 2:6], 1.0, atol=1e-5
     )  # float32 sums
@@ -188,8 +194,12 @@ def test_the_cap_holds_the_reflectance_at_one_and_says_so(tmp_path):
     built, tile = render(tmp_path, spec)
     label = tile.surface_reflectance(WL)
     # where the map asks for 1.3 it gets 1 / 0.9, at both wavelengths
-    np.testing.assert_allclose(label[2:6, 6], np.broadcast_to((1.0, 0.3 / 0.9), (4, 2)), rtol=1e-6)
-    np.testing.assert_allclose(label[2:6, 1], np.broadcast_to((0.9, 0.3), (4, 2)), rtol=1e-6)
+    np.testing.assert_allclose(
+        label[2:6, 6], np.broadcast_to((1.0, 0.3 / 0.9), (4, 2)), rtol=1e-4
+    )  # float32 sums over the samples
+    np.testing.assert_allclose(
+        label[2:6, 1], np.broadcast_to((0.9, 0.3), (4, 2)), rtol=1e-4
+    )  # float32 sums over the samples
     sun = tile.transfer(WL).k_dir
     np.testing.assert_allclose(sun[2:6, 6, 0] / sun[2:6, 1, 0], 1 / 0.9, rtol=1e-3)
     assert any("held back" in note and "%" in note for note in built.issues)
@@ -210,7 +220,9 @@ def test_dirt_over_a_mapped_slot_covers_both_materials(tmp_path):
     label = tile.surface_reflectance(WL)
     for columns, base in ((slice(1, 3), SLOT), (slice(5, 7), SECOND)):
         wanted = 0.75 * np.array(base) + 0.25 * np.array(DIRT)
-        np.testing.assert_allclose(label[:, columns], np.broadcast_to(wanted, (8, 2, 2)), rtol=1e-6)
+        np.testing.assert_allclose(
+            label[:, columns], np.broadcast_to(wanted, (8, 2, 2)), rtol=1e-4
+        )  # float32 sums over the samples
     sun = tile.transfer(WL).k_dir
     wanted = (0.75 * np.array(SECOND) + 0.05) / (0.75 * np.array(SLOT) + 0.05)
     ratio = sun[:, 5:7].mean((0, 1)) / sun[:, 1:3].mean((0, 1))

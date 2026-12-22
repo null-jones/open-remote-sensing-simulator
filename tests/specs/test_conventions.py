@@ -24,6 +24,7 @@ DIMENSIONLESS = {
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
     "scale",  # ratio
+    "brightness",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
     "bit_depth",
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
