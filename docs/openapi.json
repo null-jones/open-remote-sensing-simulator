@@ -1,6 +1,129 @@
 {
   "components": {
     "schemas": {
+      "Band": {
+        "additionalProperties": false,
+        "properties": {
+          "center_nm": {
+            "title": "Center Nm",
+            "type": "number"
+          },
+          "fwhm_nm": {
+            "title": "Fwhm Nm",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "center_nm",
+          "fwhm_nm"
+        ],
+        "title": "Band",
+        "type": "object"
+      },
+      "BandSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/Band"
+            },
+            "title": "Bands",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first_center_nm": {
+            "title": "First Center Nm",
+            "type": "number"
+          },
+          "last_center_nm": {
+            "title": "Last Center Nm",
+            "type": "number"
+          },
+          "narrowest_fwhm_nm": {
+            "title": "Narrowest Fwhm Nm",
+            "type": "number"
+          },
+          "widest_fwhm_nm": {
+            "title": "Widest Fwhm Nm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "count",
+          "first_center_nm",
+          "last_center_nm",
+          "narrowest_fwhm_nm",
+          "widest_fwhm_nm",
+          "bands"
+        ],
+        "title": "BandSummary",
+        "type": "object"
+      },
+      "CameraSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "image_centre_ground_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Image Centre Ground M",
+            "type": "array"
+          },
+          "position_m": {
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Position M",
+            "type": "array"
+          },
+          "slant_range_m": {
+            "title": "Slant Range M",
+            "type": "number"
+          },
+          "view_azimuth_deg": {
+            "title": "View Azimuth Deg",
+            "type": "number"
+          },
+          "view_zenith_deg": {
+            "title": "View Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "position_m",
+          "image_centre_ground_m",
+          "view_zenith_deg",
+          "view_azimuth_deg",
+          "slant_range_m"
+        ],
+        "title": "CameraSummary",
+        "type": "object"
+      },
       "Change": {
         "additionalProperties": false,
         "description": "One difference between two revisions, addressed by JSON Pointer.",
@@ -651,6 +774,289 @@
         "title": "FieldIssue",
         "type": "object"
       },
+      "FileEdit": {
+        "additionalProperties": false,
+        "description": "A file under ``documents/`` that does not hold its document's current revision.",
+        "properties": {
+          "holds_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An earlier revision with exactly this content; null: it was edited.",
+            "title": "Holds Revision"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DocumentKind"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "description": "Project-relative path of the file.",
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The current revision; null: never saved.",
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "path",
+          "revision",
+          "holds_revision",
+          "message"
+        ],
+        "title": "FileEdit",
+        "type": "object"
+      },
+      "Footprint": {
+        "additionalProperties": false,
+        "description": "Ground points ``[east, north]`` of the image corners.",
+        "properties": {
+          "bottom_left_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bottom Left M",
+            "type": "array"
+          },
+          "bottom_right_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bottom Right M",
+            "type": "array"
+          },
+          "east_range_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "East Range M",
+            "type": "array"
+          },
+          "north_range_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "North Range M",
+            "type": "array"
+          },
+          "top_left_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Top Left M",
+            "type": "array"
+          },
+          "top_right_m": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Top Right M",
+            "type": "array"
+          }
+        },
+        "required": [
+          "top_left_m",
+          "top_right_m",
+          "bottom_right_m",
+          "bottom_left_m",
+          "east_range_m",
+          "north_range_m"
+        ],
+        "title": "Footprint",
+        "type": "object"
+      },
+      "Grid": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "start_nm": {
+            "title": "Start Nm",
+            "type": "number"
+          },
+          "step_nm": {
+            "title": "Step Nm",
+            "type": "number"
+          },
+          "stop_nm": {
+            "title": "Stop Nm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_nm",
+          "stop_nm",
+          "step_nm",
+          "count"
+        ],
+        "title": "Grid",
+        "type": "object"
+      },
+      "HandEdit": {
+        "additionalProperties": false,
+        "description": "One changed file, as needed to decide what to do with it.",
+        "properties": {
+          "can_discard": {
+            "title": "Can Discard",
+            "type": "boolean"
+          },
+          "can_take_in": {
+            "title": "Can Take In",
+            "type": "boolean"
+          },
+          "diff": {
+            "description": "Unified diff from the saved revision to the file.",
+            "title": "Diff",
+            "type": "string"
+          },
+          "digest": {
+            "description": "SHA-256 of the file; send it back to act on this text.",
+            "title": "Digest",
+            "type": "string"
+          },
+          "edit": {
+            "$ref": "#/components/schemas/FileEdit"
+          },
+          "issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueInfo"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "recovery": {
+            "description": "Where the file's text is after discarding: a revision in the history, only a file in the revision store, or nowhere.",
+            "enum": [
+              "history",
+              "file",
+              "none"
+            ],
+            "title": "Recovery",
+            "type": "string"
+          },
+          "recovery_note": {
+            "description": "One or two sentences saying the same.",
+            "title": "Recovery Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edit",
+          "digest",
+          "diff",
+          "can_take_in",
+          "can_discard",
+          "recovery",
+          "recovery_note"
+        ],
+        "title": "HandEdit",
+        "type": "object"
+      },
+      "HandEditDiscard": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "default": "anonymous",
+            "title": "Author",
+            "type": "string"
+          },
+          "digest": {
+            "description": "The `digest` of the text being discarded.",
+            "title": "Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "digest"
+        ],
+        "title": "HandEditDiscard",
+        "type": "object"
+      },
+      "HandEditTakeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "default": "anonymous",
+            "title": "Author",
+            "type": "string"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "title": "HandEditTakeIn",
+        "type": "object"
+      },
       "HistoryResult": {
         "additionalProperties": false,
         "description": "A page of a document's revisions, newest first.\n\n``total`` is the number of revisions. When ``has_more`` is true, pass ``next_cursor``\n(opaque) as ``cursor`` to get the next older page.",
@@ -804,6 +1210,49 @@
           "height"
         ],
         "title": "ImageInfo",
+        "type": "object"
+      },
+      "ImageSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "right_points_to_azimuth_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Points To Azimuth Deg"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "top_points_to_azimuth_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Points To Azimuth Deg"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "top_points_to_azimuth_deg",
+          "right_points_to_azimuth_deg"
+        ],
+        "title": "ImageSummary",
         "type": "object"
       },
       "Info": {
@@ -1811,6 +2260,145 @@
         "title": "LayerInfo",
         "type": "object"
       },
+      "LocatedProblem": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "objects": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObjectSource"
+            },
+            "title": "Objects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "count"
+        ],
+        "title": "LocatedProblem",
+        "type": "object"
+      },
+      "ObjectCounts": {
+        "additionalProperties": false,
+        "description": "Objects of the expanded scene, the ground not counted. The view counts are ``None``\nwithout a camera; they ignore one object hiding another.",
+        "properties": {
+          "in_view": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In View"
+          },
+          "out_of_view": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Out Of View"
+          },
+          "partly_in_view": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partly In View"
+          },
+          "partly_in_view_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Partly In View Names",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "ObjectCounts",
+        "type": "object"
+      },
+      "ObjectSource": {
+        "additionalProperties": false,
+        "description": "Where an object of the expanded scene is written in the scene document.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          }
+        },
+        "required": [
+          "id",
+          "section",
+          "key",
+          "line"
+        ],
+        "title": "ObjectSource",
+        "type": "object"
+      },
       "OperationInfo": {
         "additionalProperties": false,
         "description": "What an interface shows about an operation: name, description, JSON Schema of its\nparameters, JSON Schema of its result, and whether a cost estimate is available.",
@@ -1957,6 +2545,117 @@
           "message"
         ],
         "title": "PatchResult",
+        "type": "object"
+      },
+      "PinnedInput": {
+        "additionalProperties": false,
+        "description": "What the run used for its scene, sensor or atmosphere.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "kind",
+          "reference",
+          "name",
+          "revision"
+        ],
+        "title": "PinnedInput",
+        "type": "object"
+      },
+      "PixelSize": {
+        "additionalProperties": false,
+        "description": "Ground length of one pixel: ``horizontal`` left to right in the image, ``vertical`` top\nto bottom.",
+        "properties": {
+          "horizontal_m": {
+            "title": "Horizontal M",
+            "type": "number"
+          },
+          "vertical_m": {
+            "title": "Vertical M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "horizontal_m",
+          "vertical_m"
+        ],
+        "title": "PixelSize",
+        "type": "object"
+      },
+      "PixelSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "at_centre": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PixelSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "largest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PixelSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nadir_gsd_m": {
+            "title": "Nadir Gsd M",
+            "type": "number"
+          },
+          "smallest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PixelSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "nadir_gsd_m",
+          "at_centre",
+          "smallest",
+          "largest"
+        ],
+        "title": "PixelSummary",
         "type": "object"
       },
       "PresetInfo": {
@@ -2668,6 +3367,163 @@
         "title": "RevisionInfo",
         "type": "object"
       },
+      "RunReport": {
+        "additionalProperties": false,
+        "description": "A run's summary and geometry checks at the revisions in ``inputs``.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ObjectCounts"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/PinnedInput"
+            },
+            "title": "Inputs",
+            "type": "array"
+          },
+          "key": {
+            "description": "Changes when the plan picture may have changed.",
+            "title": "Key",
+            "type": "string"
+          },
+          "notes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "partly_in_view": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ObjectSource"
+            },
+            "title": "Partly In View",
+            "type": "array"
+          },
+          "problems": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LocatedProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RunSummary"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueInfo"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "run",
+          "revision",
+          "inputs",
+          "summary",
+          "counts",
+          "text",
+          "key"
+        ],
+        "title": "RunReport",
+        "type": "object"
+      },
+      "RunSummary": {
+        "additionalProperties": false,
+        "description": "What a run will produce, before anything is rendered.",
+        "properties": {
+          "bands": {
+            "$ref": "#/components/schemas/BandSummary"
+          },
+          "camera": {
+            "$ref": "#/components/schemas/CameraSummary"
+          },
+          "camera_rays": {
+            "title": "Camera Rays",
+            "type": "integer"
+          },
+          "cost_estimate": {
+            "title": "Cost Estimate",
+            "type": "null"
+          },
+          "footprint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Footprint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image": {
+            "$ref": "#/components/schemas/ImageSummary"
+          },
+          "outputs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outputs",
+            "type": "array"
+          },
+          "pixel": {
+            "$ref": "#/components/schemas/PixelSummary"
+          },
+          "samples_per_pixel": {
+            "title": "Samples Per Pixel",
+            "type": "integer"
+          },
+          "spectral_grid": {
+            "$ref": "#/components/schemas/Grid"
+          },
+          "sun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transfer_grid": {
+            "$ref": "#/components/schemas/Grid"
+          }
+        },
+        "required": [
+          "camera",
+          "image",
+          "pixel",
+          "footprint",
+          "bands",
+          "spectral_grid",
+          "transfer_grid",
+          "sun",
+          "outputs",
+          "samples_per_pixel",
+          "camera_rays"
+        ],
+        "title": "RunSummary",
+        "type": "object"
+      },
       "SaveResult": {
         "additionalProperties": false,
         "description": "Outcome of saving a document.\n\nA saved revision is final: if ``documents/`` could not be updated afterwards, ``warnings``\nholds a ``view_not_updated`` warning and the save still succeeded.",
@@ -2825,6 +3681,31 @@
         "title": "ServiceErrorInfo",
         "type": "object"
       },
+      "SetAside": {
+        "additionalProperties": false,
+        "description": "Outcome of discarding a hand edit.",
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "recovery": {
+            "enum": [
+              "history",
+              "file",
+              "none"
+            ],
+            "title": "Recovery",
+            "type": "string"
+          }
+        },
+        "required": [
+          "recovery",
+          "message"
+        ],
+        "title": "SetAside",
+        "type": "object"
+      },
       "Spectrum": {
         "additionalProperties": false,
         "properties": {
@@ -2883,6 +3764,49 @@
           "values"
         ],
         "title": "Spectrum",
+        "type": "object"
+      },
+      "SunSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "shadow_azimuth_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Azimuth Deg"
+          },
+          "shadow_length_m_per_m_height": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Length M Per M Height"
+          },
+          "solar_azimuth_deg": {
+            "title": "Solar Azimuth Deg",
+            "type": "number"
+          },
+          "solar_zenith_deg": {
+            "title": "Solar Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "solar_zenith_deg",
+          "solar_azimuth_deg",
+          "shadow_azimuth_deg",
+          "shadow_length_m_per_m_height"
+        ],
+        "title": "SunSummary",
         "type": "object"
       }
     }
@@ -4393,6 +5317,254 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/documents/{kind}/{name}/file": {
+      "get": {
+        "operationId": "getFileEdit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scene",
+                "sensor",
+                "atmosphere",
+                "run"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandEdit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Edit",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/documents/{kind}/{name}/file/discard": {
+      "post": {
+        "operationId": "discardFileEdit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scene",
+                "sensor",
+                "atmosphere",
+                "run"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandEditDiscard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetAside"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Discard",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/documents/{kind}/{name}/file/take-in": {
+      "post": {
+        "operationId": "takeInFileEdit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scene",
+                "sensor",
+                "atmosphere",
+                "run"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandEditTakeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Take In",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/documents/{kind}/{name}/history": {
       "get": {
         "operationId": "getDocumentHistory",
@@ -4578,6 +5750,63 @@
         "summary": "Restore",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/file-edits": {
+      "get": {
+        "description": "Files under ``documents/`` that do not hold their document's current revision.",
+        "operationId": "listFileEdits",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileEdit"
+                  },
+                  "title": "Response Listfileedits",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Edits",
+        "tags": [
+          "checks"
         ]
       }
     },
@@ -5794,6 +7023,134 @@
         "summary": "Region",
         "tags": [
           "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/runs/{name}/check": {
+      "get": {
+        "description": "Summary and geometry checks of a saved run, at its current revisions.",
+        "operationId": "getRunCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Check",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/runs/{name}/plan.png": {
+      "get": {
+        "description": "The top-down plan of a saved run.",
+        "operationId": "getRunPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Plan",
+        "tags": [
+          "checks"
         ]
       }
     },

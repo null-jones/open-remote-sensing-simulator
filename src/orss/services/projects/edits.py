@@ -9,6 +9,7 @@ current revision back. Whatever is replaced stays in ``revisions/objects``.
 
 import os
 import re
+from dataclasses import dataclass
 
 from orss.errors import DocumentNotFoundError, OrssError
 from orss.services.projects._guard import public
@@ -42,6 +43,7 @@ from orss.services.projects.models import (
     KIND_DIRECTORIES,
     DocumentKind,
     FileEdit,
+    IssueInfo,
     SaveResult,
 )
 from orss.services.specs.documents import parse_text
@@ -51,7 +53,9 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "MAX_FILE_EDITS",
+    "FileEditContent",
     "discard_document_edit",
+    "file_edit_content",
     "file_edits",
     "runs_using",
     "take_in_edits",
@@ -86,6 +90,17 @@ def _describe(kind: DocumentKind, name: str, number: int | None, state: ViewStat
     )
 
 
+def _file_edit(kind: DocumentKind, name: str, number: int | None, state: ViewState) -> FileEdit:
+    return FileEdit(
+        kind=kind,
+        name=name,
+        path=_path(kind, name),
+        revision=number,
+        holds_revision=state.holds,
+        message=_describe(kind, name, number, state),
+    )
+
+
 @public
 def file_edits(root: str | os.PathLike[str]) -> tuple[FileEdit, ...]:
     """Every ``documents/<kind>/<name>.yaml`` that does not hold its document's current
@@ -117,17 +132,76 @@ def file_edits(root: str | os.PathLike[str]) -> tuple[FileEdit, ...]:
             if state is None:
                 continue
             number = None if head is None else head.number
-            found.append(
-                FileEdit(
-                    kind=kind,
-                    name=name,
-                    path=_path(kind, name),
-                    revision=number,
-                    holds_revision=state.holds,
-                    message=_describe(kind, name, number, state),
-                )
-            )
+            found.append(_file_edit(kind, name, number, state))
     return tuple(found)
+
+
+@dataclass(frozen=True, slots=True)
+class FileEditContent:
+    """A changed file as needed to decide between :func:`take_in_edits` and
+    :func:`discard_document_edit`. Nothing is written to find it."""
+
+    edit: FileEdit
+    data: bytes | None
+    """The file, cut at one byte over the document limit; ``None`` if it cannot be read."""
+    saved: str | None
+    """The current revision's text; ``None``: never saved."""
+    valid: bool
+    """:func:`take_in_edits` would accept the file."""
+    issues: tuple[IssueInfo, ...]
+    """Why not, and any warnings."""
+    new_revision: bool
+    """Taking it in would store a revision whose text differs from ``saved``."""
+    saved_valid: bool
+    """The current text still validates, so it can be restored over another revision."""
+
+
+@public
+def file_edit_content(root: str | os.PathLike[str], kind: str, name: str) -> FileEditContent:
+    """What :func:`take_in_edits` would make of the file under ``documents/``.
+
+    Raises:
+        DocumentNotFoundError: the file does not differ from its document.
+    """
+    layout = open_layout(root)
+    doc_kind = _kind(kind)
+    check_document_name(name)
+    head = head_revision(layout, doc_kind, name)
+    state = view_state(layout, doc_kind, name, head)
+    path = layout.documents_dir(doc_kind) / f"{name}.yaml"
+    data = read_view(layout, doc_kind, name)
+    if state is None:
+        # A file that is there and cannot be read differs for all anyone knows.
+        if data is not None or path.is_symlink() or not path.is_file():
+            raise DocumentNotFoundError(
+                f"the file of the {doc_kind} document {name!r} has no hand edit"
+            )
+        state = ViewState(edited=True)
+    edit = _file_edit(doc_kind, name, None if head is None else head.number, state)
+    saved = None if head is None else read_text(layout, head)
+    saved_valid = False
+    if saved is not None:
+        _, found = _validated(layout, doc_kind, name, saved, "yaml")
+        saved_valid = not any(i.is_error for i in found)
+
+    canonical = None
+    if data is None or len(data) > MAX_DOCUMENT_BYTES:
+        code = IssueCode.SYNTAX_ERROR if data is None else IssueCode.TOO_LARGE
+        why = "cannot be read" if data is None else f"is over {MAX_DOCUMENT_BYTES} bytes"
+        issues = [Issue(doc_kind, "", code, f"{_path(doc_kind, name)} {why}")]
+    else:
+        spec, issues = _validated(layout, doc_kind, name, data, "yaml")
+        _, canonical = _canonical(spec, doc_kind, name, issues)
+    valid = canonical is not None and not any(i.is_error for i in issues)
+    return FileEditContent(
+        edit=edit,
+        data=data,
+        saved=saved,
+        valid=valid,
+        issues=_infos(issues),
+        new_revision=valid and canonical != saved,
+        saved_valid=saved_valid,
+    )
 
 
 def _unchanged(layout: Layout, kind: DocumentKind, name: str, message: str) -> SaveResult:
