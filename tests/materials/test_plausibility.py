@@ -34,6 +34,19 @@ LIMESTONE = spectrum({400: 0.4, 2250: 0.5, 2340: 0.35, 2395: 0.5, 2500: 0.45})
 ALUMINIUM = spectrum({400: 0.3, 750: 0.3, 830: 0.2, 1000: 0.3, 2500: 0.3})
 ZINC = spectrum({400: 0.3, 900: 0.28, 1025: 0.18, 1200: 0.3, 2500: 0.3})
 BLACK_BLUE = spectrum({400: 0.002, 450: 0.01, 650: 0.2, 860: 0.3, 2500: 0.35})
+WOOD = spectrum({400: 0.15, 860: 0.6, 2000: 0.4, 2100: 0.3, 2215: 0.4, 2500: 0.2})
+GRP = spectrum(
+    {400: 0.8, 1590: 0.65, 1680: 0.3, 1785: 0.55, 2050: 0.45, 2140: 0.28, 2210: 0.35, 2500: 0.25}
+)
+BLACK_PLASTIC = spectrum({400: 0.04, 2500: 0.03})
+BLACK_IRON = spectrum({400: 0.045, 2500: 0.068})
+DRY_SAND = spectrum(
+    {400: 0.13, 860: 0.3, 1650: 0.39, 1850: 0.4, 1925: 0.32, 2000: 0.39, 2200: 0.37, 2500: 0.3}
+)
+WET_SAND = spectrum(
+    {400: 0.08, 860: 0.14, 1650: 0.17, 1850: 0.16, 1930: 0.06, 2000: 0.1, 2200: 0.12, 2500: 0.06}
+)
+SNOW = spectrum({400: 0.8, 930: 0.65, 1030: 0.45, 1090: 0.6, 1500: 0.01, 2500: 0.01})
 
 
 @pytest.mark.parametrize(
@@ -53,6 +66,15 @@ BLACK_BLUE = spectrum({400: 0.002, 450: 0.01, 650: 0.2, 860: 0.3, 2500: 0.35})
         ("painted", np.full(W.size, 0.3), LEAF),
         ("dry_grass", DRY_GRASS, LEAF),
         ("green_grass", LEAF, DRY_GRASS),
+        ("timber", WOOD, BARE_SOIL),  # no 2100 nm band
+        ("timber", WOOD, LEAF),
+        ("grp", GRP, PE),
+        ("black_plastic", BLACK_PLASTIC, BLACK_IRON),  # rises into the infrared
+        ("black_iron", BLACK_IRON, BLACK_PLASTIC),
+        ("black_iron", BLACK_IRON, BARE_SOIL),
+        ("sand_dry", DRY_SAND, WET_SAND),
+        ("sand_wet", WET_SAND, DRY_SAND),
+        ("snow", SNOW, np.full(W.size, 0.6)),  # bright but with no ice absorption
     ],
 )
 def test_passes_the_material_and_refuses_the_wrong_one(

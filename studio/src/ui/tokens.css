@@ -1,0 +1,91 @@
+/* The look of ORSS as numbers. docs/design/README.md has the rules.
+   Greys are neutral, so that nothing around a picture tints how it is judged. One accent, for the
+   action that comes next and for what is chosen. All motion uses the two durations here, which
+   become zero when the reader asks for less motion. */
+@font-face {
+  /* A Latin subset of Source Sans 3 under another name; fonts/OFL.txt has the licence. */
+  font-family: 'ORSS Bench Sans';
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('./fonts/orss-bench-sans.woff2') format('woff2');
+}
+
+:root {
+  --ui-font: 'ORSS Bench Sans', 'Source Sans 3', 'Segoe UI', system-ui, sans-serif;
+  --ui-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --ui-text-s: 13px; /* the smallest there is */
+  --ui-text: 14px;
+  --ui-text-l: 18px;
+  --ui-text-xl: 36px; /* the one figure a screen is about */
+
+  --ui-1: 4px;
+  --ui-2: 8px;
+  --ui-3: 12px;
+  --ui-4: 16px;
+  --ui-5: 24px;
+  --ui-radius: 6px;
+  --ui-control: 32px; /* height of a control; 40px on a phone */
+
+  --ui-quick: 120ms; /* a control answering */
+  --ui-move: 200ms; /* something changing place */
+  --ui-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+:root,
+[data-theme='dark'] {
+  --ui-stage: #0d0d0d; /* around a picture, in both themes dark */
+  --ui-well: #101010; /* what can be typed into */
+  --ui-bg: #171717;
+  --ui-panel: #1f1f1f;
+  --ui-raised: #2b2b2b;
+  --ui-chosen: #474747;
+  --ui-line: #363636; /* separates; carries no meaning */
+  --ui-edge: #7a7a7a; /* the outline of a control */
+  --ui-ink: #ececec;
+  --ui-muted: #a8a8a8;
+  --ui-accent: #b9d65c;
+  --ui-on-accent: #161a08;
+  --ui-caution: #f0b429;
+  --ui-bad: #ff9d8f;
+  --ui-focus: #ffffff;
+  --ui-shade: rgb(0 0 0 / 0.5);
+  /* Three pixels compared: Okabe and Ito's colours. Always with a number or a shape too. */
+  --ui-pin-1: #e69f00;
+  --ui-pin-2: #56b4e9;
+  --ui-pin-3: #d98bb8;
+}
+
+[data-theme='light'] {
+  --ui-stage: #262626;
+  --ui-well: #ffffff;
+  --ui-bg: #e9e9e9;
+  --ui-panel: #f6f6f6;
+  --ui-raised: #ffffff;
+  --ui-chosen: #ffffff;
+  --ui-line: #d2d2d2;
+  --ui-edge: #7d7d7d;
+  --ui-ink: #1a1a1a;
+  --ui-muted: #595959;
+  --ui-accent: #4d6b00;
+  --ui-on-accent: #ffffff;
+  --ui-caution: #8a5a00;
+  --ui-bad: #b3261e;
+  --ui-focus: #1a1a1a;
+  --ui-shade: rgb(0 0 0 / 0.22);
+  --ui-pin-1: #9a6500;
+  --ui-pin-2: #0672b0;
+  --ui-pin-3: #9c4478;
+}
+
+@media (max-width: 599px) {
+  :root {
+    --ui-control: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-quick: 0ms;
+    --ui-move: 0ms;
+  }
+}

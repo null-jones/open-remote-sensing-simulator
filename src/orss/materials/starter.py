@@ -17,11 +17,13 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from dataclasses import replace
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Final, Literal
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import yaml
@@ -30,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from orss.core import SpectralGrid
 from orss.errors import StarterPackDataError
 from orss.materials._build_entry import build_pack
+from orss.materials._ranges import subtract_ranges
 from orss.materials.pack import MaterialPack
 from orss.materials.plausibility import PLAUSIBILITY_TESTS
 from orss.materials.request import BuildRequest
@@ -74,7 +77,10 @@ class StarterClass(_Model):
         ids: reflectance spectrum ids.
         pairs: for leaf classes, ``[reflectance id, transmittance id]`` measured on the same
             leaf (CABO), in the order of ``ids``; empty for other classes.
-        attributes: ``{id: {"state": ..., "colour": ...}}`` where the source states them.
+        attributes: ``{id: {"state": ..., "colour": ..., "species": ...}}``, from the source's
+            names and, where the starter pack's comments say so, from the spectrum.
+        missing_above_nm: ``{id: nm}``: values above this wavelength are set missing, for a
+            source range that is not reliable.
     """
 
     test: str
@@ -82,6 +88,7 @@ class StarterClass(_Model):
     ids: list[str] = Field(min_length=1)
     pairs: list[tuple[str, str]] = Field(default_factory=list)
     attributes: dict[str, dict[str, str]] = Field(default_factory=dict)
+    missing_above_nm: dict[str, float] = Field(default_factory=dict)
 
 
 class _Grid(_Model):
@@ -253,6 +260,46 @@ def _listed(full: MaterialPack, wanted: dict[str, str], folder: Path) -> Materia
     return full.subset(wanted)
 
 
+def _missing_above(pack: MaterialPack, cuts: dict[str, float]) -> MaterialPack:
+    """``pack`` with each named spectrum's values above its wavelength (nm) set missing."""
+    values = pack.values.copy()
+    records = list(pack.records)
+    wavelength, edges = pack.grid.wavelength_nm, pack.grid.bin_edges_nm
+    for row, record in enumerate(records):
+        nm = cuts.get(record.spectrum_id)
+        if nm is None or not (wavelength > nm).any():
+            continue
+        removed = np.isfinite(values[row]) & (wavelength > nm)
+        values[row, wavelength > nm] = np.nan
+        points_gone = sum(
+            int((removed & (wavelength > a) & (wavelength < b)).sum())
+            for a, b in record.point_value_ranges_nm or ()
+        )
+        points = record.point_value_count - points_gone
+        bins = record.bin_mean_count - (int(removed.sum()) - points_gone)
+        edge = float(edges[int(np.argmax(wavelength > nm))])
+        ranges = tuple(subtract_ranges(record.measured_ranges_nm, [(edge, float(edges[-1]))]))
+        low, high = pack.grid.start_nm, pack.grid.stop_nm
+        inside = sum(max(0.0, min(b, high) - max(a, low)) for a, b in ranges)
+        gone = (edge, float(wavelength[-1]), "unreliable_in_source")
+        point_ranges = record.point_value_ranges_nm
+        if point_ranges is not None:
+            point_ranges = tuple(subtract_ranges(point_ranges, [(edge, float(edges[-1]))]))
+        records[row] = replace(
+            record,
+            has_missing=True,
+            bin_mean_count=bins,
+            point_value_count=points,
+            step_ratio=bins / max(bins + points, 1),
+            resampling="bin_mean" if not points else "point_value" if not bins else "mixed",
+            point_value_ranges_nm=point_ranges,
+            measured_ranges_nm=ranges,
+            measured_fraction=inside / (high - low),
+            missing_ranges_nm=tuple(sorted((*record.missing_ranges_nm, gone))),
+        )
+    return MaterialPack(pack.grid, values, records, pack.metadata)
+
+
 def starter_pack(
     openspeclib_dir: str | os.PathLike[str] | None = None, *, created: str | None = None
 ) -> MaterialPack:
@@ -286,7 +333,8 @@ def starter_pack(
         greys = write_grey_panels(Path(scratch) / f"{_SYNTHETIC}.parquet", definition.greys_percent)
         full = build_pack([*paths, greys], definition.grid(), request=request)
     wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
-    return _listed(full, wanted, folder)
+    cuts = {i: nm for c in definition.classes.values() for i, nm in c.missing_above_nm.items()}
+    return _missing_above(_listed(full, wanted, folder), cuts)
 
 
 def starter_transmittance_pack(

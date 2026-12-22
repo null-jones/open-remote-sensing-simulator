@@ -1569,8 +1569,13 @@ records what it filled. The needle pairs probably read low (`R + T` about 0.57 t
 against 0.83 to 0.94 for broadleaf and grass); thin needles are hard to mount in a sphere.
 
 **Coverage.** Material spectra are measured from 400 to 2500 nm outside 1340-1460 and
-1790-1960 nm; leaves to 2400 nm; `surface.*` field spectra to 2400 nm outside 755-770, 925-950,
-1340-1460 and 1785-1975 nm. Grey panels are synthetic.
+1790-1960 nm. `sand.*`, `snow.*` and `polymer.black_plastic` are only required to 2400 nm (melting
+snow and three black plastics end at 2420 to 2455 nm, the DEL2 sands at 2495 nm), so a run that
+needs their last wavelengths leaves those spectra out; leaves to 2400 nm; `surface.*` field
+spectra to 2400 nm outside 755-770, 925-950, 1340-1460 and 1785-1975 nm. In mSnw03 and mSnw04
+the values from 2450 nm up are set missing (`missing_above_nm`): they rise from 0.0035 to 0.0096
+and from 0.0032 to 0.0132, and the source blanks that range in mSnw05 to 14. Grey panels are
+synthetic.
 
 **Tests.** Each spectrum passes its class's test in `orss.materials.plausibility`. These catch
 wrong things and states, not every wrong class; `starter_pack.yaml` records which other classes
@@ -1578,10 +1583,39 @@ each test also accepts, and why. The thresholds were chosen knowing the data.
 
 Limits, none of which the data can settle:
 
-* Glossy classes (painted metal, PVC, HDPE) hold biconical spectra, but whether the specular lobe
-  was excluded is not recorded; their level is an approximate body colour.
+* Glossy classes (painted metal, PVC, HDPE, black plastic, white GRP, black iron) hold
+  reflectance factors: SLUM spectra are biconical, USGS spectra have no recorded geometry and are
+  taken as laboratory measurements. Whether the specular lobe was excluded is not recorded; their
+  level is an approximate body colour.
+* Black plastic values are read as the body reflection alone (1 to 7 %). A smooth surface adds a
+  mirror reflection of about 4 % (Fresnel, refractive index near 1.5). The renderer has a gloss
+  lobe (`orss.render.gloss`, `f0` about 0.04), but scene documents cannot set it yet, so black
+  trim renders matt.
 * USGS spectra of unstated geometry are admitted as assumed laboratory reflectance factors.
 * Some ECOSTRESS soils read near zero between 400 and 450 nm. That is instrument error, not the
   soil; the starter pack and the class rules leave out samples below 0.02 there.
+* The USGS timber, sand, black plastic and glass-fibre spectra record little more than the sample
+  name. That the DEL2 sample without "wet" in its name is dry is read from its partner's name,
+  and nothing says either is beach sand. The water content of `sand.wet` is not stated.
+* `sand.dry` holds two unlike materials, a beige natural sand that still shows water (band depth
+  at 1940 nm 0.28; R550 0.22) and a pale quartz sand (depth 0.07; R550 0.44). Do not average them.
+* `timber.*` is softwood from one laboratory, and the weathered class is cedar shake only. Fresh
+  cedar is far darker than pine (R550 0.11 against 0.32 to 0.33): do not average `timber.new`;
+  each spectrum's species is an attribute.
+* `polymer.grp_white` is one fibreglass roofing sheet, not a gelcoat.
+* PETE black rises from 0.0354 near 2450 nm to 0.0395 at 2500 nm (12 %), unexplained.
+* `metal.black_iron` is one SLUM sample that its source calls iron (not cast iron), black and
+  weathered; its level near 0.05 is not that of bare metal, so it is probably coated (an
+  inference). It carries a false bump of 3.4 % (0.002) at 975 nm and a ripple of about 0.9 %
+  past 2400 nm. It is the only such spectrum and is not smoothed, so every pixel of this class
+  shows the same false feature in a noise-free or high-SNR cube.
+* `snow.aged` (five samples, "melting snow") and `snow.slush` (mSnw09, 12, 14) are one
+  laboratory series of the USGS library (Kokaly et al. 2017, USGS Data Series 1035,
+  https://doi.org/10.3133/ds1035). Neither is clean snow. Visible reflectance falls from 0.83 to
+  0.51 as it melts, well below clean deep snow (above 0.9, Warren 1982), and R400/R560 falls
+  from 0.98 to 0.89: thin wet samples over a dark support, impurities or a coloured container are
+  possible causes. The series' sample description, which would settle this, was not read (the
+  USGS metadata pages refused the request).
+* There is no black rubber: the one tyre stops at 2349 nm.
 * The ground classes are field spectra from one campaign each (lawn and pasture: Hawaii grasses,
   not a mown lawn; dry grassland: three USGS canopies of one site).

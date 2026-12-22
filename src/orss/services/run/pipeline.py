@@ -59,6 +59,7 @@ from orss.services.run.accuracy import (
     view_angle_error,
     view_angle_text,
 )
+from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import STRIP_BYTES, RunEstimate, memory_budget_bytes
 from orss.services.run.notes import (
     brief_notes,
@@ -246,8 +247,9 @@ def execute_run(
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order)
         release_lock(staging)
         if into_existing:
-            for name in (PRODUCT_NAME, QUICKLOOK_NAME, SUMMARY_NAME):
-                (staging / name).replace(output / name)
+            for name in (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME):
+                if (staging / name).exists():
+                    (staging / name).replace(output / name)
         else:
             kept = replace_output(staging, output, token, overwrite)
             if kept:
@@ -466,6 +468,9 @@ def _write(
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
     write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
+    credit = attribution_text(plan.credits, plan.spectra, plan.attributions)
+    if credit:
+        (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
     warnings = _warning_texts(plan, environment)
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     off_axis = made.view_angle
@@ -946,6 +951,7 @@ def _provenance(
         "renderer": renderer.provenance(),
         "material_pack_sha256": plan.pack_sha256,
         "attributions": list(plan.attributions),
+        "assets": [credit.to_dict() for credit in plan.credits],
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,
         "preview": plan.preview,
