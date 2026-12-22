@@ -902,6 +902,13 @@ rounding of the bin means.
 spectrum in the view is finite and in [0, 1]. This is checked by a property test over random
 patterns of missing values and random ranges.
 
+**A run grid past the pack.** A run's transfer grid can end a few nm past the pack although no
+band does. `hold_beyond_pack=True` gives those points the spectrum's value at the pack's end
+before the run grid is checked, and lists them in `filled_ranges_nm`; a needed range is never cut
+short for them. A band that itself reaches past the pack reads that held value: the run records
+it (`gap_fills`, method `end_value_held`), refuses it under `strict_spectra`, and refuses a
+sensor whose every band lies beyond the pack.
+
 **Outside the needed ranges** a value may be NaN, and the view says so
 (`view.has_missing_outside_needed`, `view.is_finite_everywhere`). *Decision.* The renderer needs a
 finite reflectance at every transfer wavelength (ADR-0001: one NaN knot makes every band NaN), so

@@ -562,6 +562,7 @@ def make_run_view(
     fill: FillPolicy | str | None = None,
     include_geometry_assumed: bool = True,
     bridge: GapBridge | None = None,
+    hold_beyond_pack: bool = False,
     progress: ProgressCallback | None = None,
 ) -> RunView:
     """Implementation of :meth:`MaterialPack.for_run`.
@@ -691,10 +692,20 @@ def make_run_view(
         for local, row in enumerate(rows.tolist()):
             if row in completed:
                 block[local] = completed[row][0]
+        held = np.zeros((len(rows), grid.size), dtype=bool)
         if not same_grid:
-            block, _rule = resample_to_grid(pack.grid, block, grid)
-        finite = np.isfinite(block)
-        run_ok_by_range = np.stack([finite[:, mask].all(axis=1) for mask in run_masks])
+            source = block
+            block, _rule = resample_to_grid(pack.grid, source, grid)
+            if hold_beyond_pack:
+                for beyond, end in (
+                    (grid.wavelength_nm < pack.grid.start_nm, 0),
+                    (grid.wavelength_nm > pack.grid.stop_nm, -1),
+                ):
+                    block[:, beyond] = source[:, [end]]
+                    held[:, beyond] = np.isfinite(source[:, [end]])
+        usable_nodes = np.isfinite(block)
+        finite = usable_nodes & ~held  # what is measured (or estimated), not merely held
+        run_ok_by_range = np.stack([usable_nodes[:, mask].all(axis=1) for mask in run_masks])
         passed = run_ok_by_range.all(axis=0)
         for local in np.flatnonzero(~passed).tolist():
             run_failed_row = int(rows[local])
@@ -710,6 +721,7 @@ def make_run_view(
             )
         block = block[passed]
         finite = finite[passed]
+        held = held[passed]
         if block.size:
             inside = block[:, run_need]
             if float(inside.min()) < -_ROUNDING or float(inside.max()) > 1.0 + _ROUNDING:
@@ -727,9 +739,9 @@ def make_run_view(
             bridged.append(parts)
         if policy is not None and len(block):
             mask = _fill_rows(block, grid.wavelength_nm, policy)
-            filled_ranges += [mask_to_ranges(edges, mask[i]) for i in range(len(block))]
+            filled_ranges += [mask_to_ranges(edges, mask[i] | held[i]) for i in range(len(block))]
         else:
-            filled_ranges += [() for _ in range(len(block))]
+            filled_ranges += [tuple(mask_to_ranges(edges, held[i])) for i in range(len(block))]
         out[position : position + len(block)] = block  # float64 in [0, 1] -> float32 in [0, 1]
         kept_rows += [int(r) for r in rows[passed]]
         position += len(block)
