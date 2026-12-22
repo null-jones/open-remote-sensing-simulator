@@ -32,12 +32,16 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 ```
 
 * A scene names a mesh by a path beside itself, so the files used are copied to
-  `assets/<category>/<id>/` next to the document (`documents/scenes/assets/` in a project), once
-  each, checked against the manifest's SHA-256, with each asset's `asset.yaml` and
-  `ATTRIBUTION.md`. A file that
-  is there and differs is not overwritten, and no link is followed. `--assets` or
-  `ORSS_ASSET_LIBRARY` is the only way to name a library; the MCP server reads its own
-  environment, and a document that is only returned (no project) has the simple shapes.
+  `assets/<category>/<id>.<tag>/` next to the document (`documents/scenes/assets/` in a
+  project), once each, checked against the manifest's SHA-256, with each asset's `asset.yaml`
+  and `ATTRIBUTION.md`. The tag is a hash of those two, so an updated asset lies beside the
+  older copy. A file that is there and differs is not overwritten, no link is followed, each
+  file appears whole or not at all, and nothing is copied for a save that is refused.
+  `--assets` or `ORSS_ASSET_LIBRARY` is the only way to name a library; the MCP server reads
+  its own environment, and a document that is only returned (no project) has the simple shapes.
+* A library is refused, with the asset and the field named, if a manifest cannot be read, has
+  no `ATTRIBUTION.md`, or states a licence other than CC0, public domain (CC-PDDC, CC-PDM) or
+  CC BY 3.0 or 4.0.
 * Each slot takes the material of the class in the manifest; slots that allow any car paint get
   the car's colour. The document's `references` name every asset with author and licence, and a
   run carries the credits on (see `docs/running.md`).
@@ -48,7 +52,8 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   aisle. Models that cannot are not parked (on the 2.4 m `uk` bay that leaves out the widest
   vans, whose width includes the mirrors). Kinds
   are mixed differently for `uk` and `us`; the shares are chosen, and no model is expected to be
-  more than a fifth of the cars when five or more qualify. Paint colours follow the Axalta
+  more than a fifth of the cars when five or more qualify. Where the models that qualify cannot
+  give the stated mix, the description says what the mix is instead. Paint colours follow the Axalta
   Global Automotive Color Popularity Report 2025 (see `car_park._PAINTS`).
 * The manifests' surface detail maps are not used: the scene format has no place for them.
   Buildings are not placed, because the brick buildings carry their windows in such maps.
