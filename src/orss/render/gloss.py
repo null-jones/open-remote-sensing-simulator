@@ -26,7 +26,9 @@ __all__ = ["diffuse_table", "lobe_albedo"]
 
 #: Table points, uniform in ``sqrt(mu)`` (the albedo varies fastest near grazing).
 TABLE_SIZE = 128
-#: Added to the tabulated albedo, above the error of quadrature and interpolation.
+#: Added to the tabulated albedo against the error of quadrature and interpolation. It covers
+#: that error except near ``alpha`` 0.063, where the quadrature is up to 0.0035 low (see
+#: :func:`lobe_albedo`).
 MARGIN = 1.0e-3
 
 
@@ -36,7 +38,9 @@ def lobe_albedo(alpha: float, mu: np.ndarray) -> tuple[NDArray[np.float64], NDAr
 
     Midpoint quadrature over the distribution of visible normals, where the integrand is
     ``F G1(i)`` and bounded (Heitz, JCGT 7(4), 2018; sampled as spherical caps, Dupuy and
-    Benyoub, CGF 42(8), 2023). Error below 1e-3 for ``alpha`` in [0.01, 1] at any angle.
+    Benyoub, CGF 42(8), 2023). Error up to 0.0035 in ``E_white`` near ``alpha`` 0.063 (too
+    low; too high by up to 0.0026 elsewhere). With ``f0 = 1`` and a white substrate the albedo
+    then reaches 1.0025; for paint, ``f0`` about 0.04, the error is about 1e-4.
     """
     a2 = alpha**2
     u = ((np.arange(128) + 0.5) / 128)[:, None]

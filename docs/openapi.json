@@ -2267,6 +2267,157 @@
         "title": "LayerInfo",
         "type": "object"
       },
+      "LiveState": {
+        "additionalProperties": false,
+        "description": "What the live picture shows.",
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "image_height": {
+            "title": "Image Height",
+            "type": "integer"
+          },
+          "image_width": {
+            "description": "of the image being simulated",
+            "title": "Image Width",
+            "type": "integer"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoiseEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview_samples": {
+            "description": "extra camera samples spent on the coarse picture",
+            "title": "Preview Samples",
+            "type": "integer"
+          },
+          "samples_done": {
+            "description": "camera samples of finished tiles",
+            "title": "Samples Done",
+            "type": "integer"
+          },
+          "samples_per_pixel": {
+            "description": "of a finished tile",
+            "title": "Samples Per Pixel",
+            "type": "integer"
+          },
+          "samples_total": {
+            "title": "Samples Total",
+            "type": "integer"
+          },
+          "schema_version": {
+            "const": 0,
+            "default": 0,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "rough; None until a tenth of the tiles are finished, and while finishing",
+            "title": "Seconds Left"
+          },
+          "stage": {
+            "description": "coarse: no tile is finished yet; rendering: tiles are replacing the coarse picture; finishing: all tiles are finished and the product is being made",
+            "enum": [
+              "coarse",
+              "rendering",
+              "finishing"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "tile_columns": {
+            "title": "Tile Columns",
+            "type": "integer"
+          },
+          "tile_px": {
+            "description": "side of a tile in pixels of the simulated image",
+            "title": "Tile Px",
+            "type": "integer"
+          },
+          "tile_rows": {
+            "title": "Tile Rows",
+            "type": "integer"
+          },
+          "tiles": {
+            "description": "one per tile, row by row",
+            "items": {
+              "enum": [
+                "coarse",
+                "finished"
+              ],
+              "type": "string"
+            },
+            "title": "Tiles",
+            "type": "array"
+          },
+          "tiles_done": {
+            "title": "Tiles Done",
+            "type": "integer"
+          },
+          "tiles_total": {
+            "title": "Tiles Total",
+            "type": "integer"
+          },
+          "updated_utc": {
+            "format": "date-time",
+            "title": "Updated Utc",
+            "type": "string"
+          },
+          "version": {
+            "description": "counts the pictures of this job, from 1",
+            "title": "Version",
+            "type": "integer"
+          },
+          "white": {
+            "description": "apparent reflectance shown as white; may change",
+            "title": "White",
+            "type": "number"
+          },
+          "width": {
+            "description": "of the picture, at most 1024 pixels a side",
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "stage",
+          "width",
+          "height",
+          "image_width",
+          "image_height",
+          "tile_px",
+          "tile_columns",
+          "tile_rows",
+          "tiles",
+          "tiles_done",
+          "tiles_total",
+          "samples_per_pixel",
+          "samples_done",
+          "samples_total",
+          "preview_samples",
+          "white",
+          "updated_utc"
+        ],
+        "title": "LiveState",
+        "type": "object"
+      },
       "LocatedProblem": {
         "additionalProperties": false,
         "properties": {
@@ -2311,6 +2462,26 @@
           "building"
         ],
         "title": "MaterialLibraryState",
+        "type": "object"
+      },
+      "NoiseEstimate": {
+        "additionalProperties": false,
+        "properties": {
+          "relative_standard_error": {
+            "description": "upper estimate of the standard error over the radiance: the median over each finished tile, averaged over the finished pixels",
+            "title": "Relative Standard Error",
+            "type": "number"
+          },
+          "wavelength_nm": {
+            "title": "Wavelength Nm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "wavelength_nm",
+          "relative_standard_error"
+        ],
+        "title": "NoiseEstimate",
         "type": "object"
       },
       "ObjectCounts": {
@@ -2728,6 +2899,58 @@
           "text"
         ],
         "title": "PresetText",
+        "type": "object"
+      },
+      "PreviewStatus": {
+        "additionalProperties": false,
+        "description": "The answer to \"what does this job look like?\".",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why there is no picture, where that would not be expected",
+            "title": "Message"
+          },
+          "picture": {
+            "description": "none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook",
+            "enum": [
+              "none",
+              "live",
+              "final"
+            ],
+            "title": "Picture",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "job_state",
+          "picture"
+        ],
+        "title": "PreviewStatus",
         "type": "object"
       },
       "Problem": {
@@ -6669,6 +6892,146 @@
           }
         },
         "summary": "Submit",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/jobs/{job_id}/preview": {
+      "get": {
+        "description": "What the job looks like. Ask again after each `status` event of the job's event stream:\na new picture counts as a change of the job.",
+        "operationId": "getJobPreview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Preview",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/jobs/{job_id}/preview.png": {
+      "get": {
+        "description": "The live picture while the job runs, the product's quicklook once it has succeeded.",
+        "operationId": "getJobPreviewImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Orss-Preview-Version": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Preview Image",
         "tags": [
           "jobs"
         ]
