@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from orss.scene.recipes._common import Document, Materials, mm
+from orss.scene.recipes._common import FOLIAGE, Document, Materials, mm
 from orss.scene.recipes.assets import Asset, AssetLibrary, used_assets
 
 _CLASS_ROLES = {
@@ -51,7 +51,8 @@ def mesh_object(
     slots = {}
     for slot in asset.slots:
         painted = paint is not None and PAINT_VARIANTS in slot.variants
-        slots[slot.name] = use(paint if painted and paint else role_of(slot.material_class))
+        role = paint if painted and paint else role_of(slot.material_class)
+        slots[slot.name] = use.foliage(role) if role in FOLIAGE else use(role)
     transform: Document = {
         "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
         "rotation_deg": [0.0, 0.0, round(heading_deg % 360.0, 2)],

@@ -224,6 +224,31 @@ NATURAL = (
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
 
+FOLIAGE: dict[str, tuple[str, ...]] = {
+    "needles": (
+        # Abies balsamea, then Picea abies (CABO 2018-2019, in the starter pack)
+        "ecosis:651b4b0f9dbf036835615b96",
+        "ecosis:651b4b129dbf036835615be5",
+        "ecosis:651b4aa29dbf036835614eb9",
+        "ecosis:651b4b069dbf036835615a9a",
+        "ecosis:651b4b069dbf036835615a95",
+        "ecosis:651b4b059dbf036835615a75",
+    ),
+    "leaves": (
+        # Betula papyrifera, Acer rubrum, Populus tremuloides
+        "ecosis:651b4a889dbf036835614afe",
+        "ecosis:651b4b059dbf036835615a7e",
+        "ecosis:651b4a849dbf036835614a6e",
+        "ecosis:651b4a989dbf036835614d56",
+        "ecosis:651b4a9f9dbf036835614e45",
+        "ecosis:651b4a959dbf036835614ce1",
+    ),
+}
+"""Leaf spectra, each with a transmittance measured on the same leaf, that the trees and shrubs
+of an asset library choose from: one per object, seeded. Needle spectra are per needle area, as
+published; they are applied to the models' needle-shaped triangles without conversion."""
+
+
 class Materials:
     """The materials table of a document, filled as roles are used."""
 
@@ -242,6 +267,7 @@ class Materials:
                 f"{', '.join(sorted(_ILLUSTRATIVE))}",
             )
         self._measured = params.spectra == "measured"
+        self._foliage = params.spectra != "illustrative"
         self._roles = {
             "measured": MEASURED,
             "natural": {k: v for k, v in MEASURED.items() if k in NATURAL},
@@ -273,6 +299,15 @@ class Materials:
             }
             self.illustrative.append(key)
         return key
+
+    def foliage(self, role: str) -> str:
+        """The material of the leaves or needles of a modelled plant: :data:`FOLIAGE`, unless
+        the parameters ask for hand-drawn spectra or name a class for the role."""
+        if role in self._classes or not self._foliage:
+            return self(role)
+        name = f"plant_{role}"
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": list(FOLIAGE[role])}}
+        return name
 
     def __call__(self, role: str) -> str:
         """The id of the material of a role, adding it to the table."""

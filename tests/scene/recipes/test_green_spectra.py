@@ -3,7 +3,10 @@
 import numpy as np
 import pytest
 
+from orss.materials.starter import load_starter_definition
+from orss.scene.recipes import CarParkParams
 from orss.scene.recipes._common import (
+    FOLIAGE,
     GREEN_ROLES,
     WAVELENGTHS_NM,
     Materials,
@@ -52,3 +55,24 @@ def test_a_mix_with_a_green_spectrum_keeps_the_points_of_both() -> None:
     assert found["wavelength_nm"] == lush[0]
     expected = (np.asarray(lush[1]) + np.interp(lush[0], *soil)) / 2
     assert found["values"] == pytest.approx(expected, abs=1e-4)
+
+
+def test_wp113m_every_plant_spectrum_has_a_leaf_transmittance_in_its_class() -> None:
+    definition = load_starter_definition()
+    pairs = definition.leaf_pairs()
+    for role, class_name in (("needles", "vegetation.leaf_needle"),
+                             ("leaves", "vegetation.leaf_broadleaf")):  # fmt: skip
+        ids = FOLIAGE[role]
+        assert len(ids) == len(set(ids)) >= 4
+        assert set(ids) <= set(definition.classes[class_name].ids)
+        assert all(i in pairs for i in ids)
+
+
+def test_wp113m_a_plant_takes_one_of_several_measured_spectra_unless_told_otherwise() -> None:
+    use = Materials(CarParkParams())
+    name = use.foliage("needles")
+    assert use.table[name]["reflectance"]["spectrum_ids"] == list(FOLIAGE["needles"])
+    drawn = Materials(CarParkParams(spectra="illustrative"))
+    assert drawn.foliage("needles") == "illustrative_needles"
+    named = Materials(CarParkParams(classes={"leaves": "vegetation.leaf_grass"}))
+    assert named.foliage("leaves") == "leaves"
