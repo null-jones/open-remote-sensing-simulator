@@ -488,6 +488,23 @@ class _LayerCommon(SpecModel):
     )
 
 
+class Cluster(SpecModel):
+    """Gathers a layer into some places: the local density varies slowly; its mean is unchanged."""
+
+    scale_m: NoiseScale = Field(
+        description="Size of the gathered and the empty places, metres; make it several times "
+        "the size of what is gathered."
+    )
+    contrast: Fraction = Field(
+        default=0.7,
+        description="0 even; 1 almost nothing in places and 4 times the mean in others.",
+    )
+
+
+_CLUSTER_HELP = "Gather into some places instead of spreading evenly."
+_EDGE_HELP = "Above 0: the edge thins out through finer and finer grain over this width in metres."
+
+
 class NoiseLayer(_LayerCommon, _Painted):
     """Irregular blotches: dirt, moss, dry or thin grass, bare soil, litter."""
 
@@ -500,6 +517,20 @@ class NoiseLayer(_LayerCommon, _Painted):
     )
     softness: Fraction = Field(default=0.2, description="0 hard edges, 1 a gradual haze.")
     warp: WarpSpec | None = Field(default=None, description="Make the shapes ragged.")
+    cluster: Cluster | None = Field(
+        default=None,
+        description=f"{_CLUSTER_HELP} The contrast is limited to (1/coverage - 1)/3.",
+    )
+    strength: Fraction = Field(
+        default=1.0,
+        description="Cover where the blotches are: below 1 the ground shows through, and the "
+        "mean fraction covered is coverage times strength.",
+    )
+    grain_m: Distance = Field(
+        default=0.0,
+        description="Above 0: the soft edge (see softness) breaks into grains of this size, "
+        "metres.",
+    )
 
 
 class BlendLayer(_LayerCommon):
@@ -548,13 +579,25 @@ class PatchesLayer(_LayerCommon, _Painted):
     )
     ragged_m: Distance = Field(default=0.03, description="How far edges wander, metres.")
     seam: Seam | None = Field(default=None, description="A sealed seam round each patch.")
+    cluster: Cluster | None = Field(default=None, description=_CLUSTER_HELP)
+    strength: FractionRange = Field(
+        default=(1.0, 1.0),
+        description="Range of each patch's own strength: below 1 it is a faint patch that the "
+        "ground shows through.",
+    )
+    edge_m: Distance = Field(default=0.0, description=f"{_EDGE_HELP} At most the smallest size.")
 
     @model_validator(mode="after")
     def _check_patches(self) -> Self:
-        raise_problems(
-            _one_of(self, "coverage", "density_per_m2", "how much")
-            + _ordered("size_m", self.size_m)
-        )
+        problems = _one_of(self, "coverage", "density_per_m2", "how much")
+        problems += _ordered("size_m", self.size_m) + _ordered("strength", self.strength)
+        if self.strength[1] <= 0:
+            problems.append(_problem("strength", "must be above 0"))
+        if self.edge_m > self.size_m[0]:
+            problems.append(
+                _problem("edge_m", f"must be at most the smallest size, {self.size_m[0]!r} m")
+            )
+        raise_problems(problems)
         return self
 
 
@@ -587,6 +630,7 @@ class CracksLayer(_LayerCommon, _Painted):
     )
     branching: Fraction = Field(default=0.5, description="Linear only: chance of a side branch.")
     jagged_m: Distance = Field(default=0.035, description="Linear only: small wandering.")
+    cluster: Cluster | None = Field(default=None, description=f"Linear only. {_CLUSTER_HELP}")
 
     @model_validator(mode="after")
     def _check_cracks(self) -> Self:
@@ -605,6 +649,14 @@ class CracksLayer(_LayerCommon, _Painted):
                     )
                 )
         else:
+            if self.cluster is not None:
+                problems.append(
+                    _problem(
+                        "cluster",
+                        "applies to pattern 'linear' only (block cracks come in areas already)",
+                        IssueCode.CONFLICTING_FIELDS,
+                    )
+                )
             if self.area_fraction is None:
                 problems.append(
                     _problem("area_fraction", "is required for pattern 'block'", IssueCode.REQUIRED)
@@ -660,12 +712,25 @@ class PathsLayer(_LayerCommon, _Painted):
     patchiness: Fraction = Field(
         default=0.3, description="0 even wear; 1 the track disappears in places."
     )
+    fade_m: Distance = Field(
+        default=0.0, description="The track fades away over this length at both ends."
+    )
+    vary: Fraction = Field(
+        default=0.0, description="How much width and strength vary along the track."
+    )
+    wander_m: Distance = Field(
+        default=0.0, description="Sideways wander of a few metres' wavelength: a curved track."
+    )
 
 
 class SpotsLayer(_LayerCommon, _Painted):
     """Oil and rust stains, drips, litter, weeds."""
 
     type: Literal["spots"] = Field(description="Selects spots.")
+    cluster: Cluster | None = Field(
+        default=None, description=f"{_CLUSTER_HELP} Only with density_per_m2."
+    )
+    edge_m: Distance = Field(default=0.0, description=_EDGE_HELP)
     centers_m: Annotated[tuple[Point2, ...], Field(min_length=1, max_length=MAX_CENTERS)] | None = (
         Field(default=None, description="Where spots may be. Or density_per_m2.")
     )
@@ -694,6 +759,14 @@ class SpotsLayer(_LayerCommon, _Painted):
         problems = _one_of(self, "centers_m", "density_per_m2", "where")
         problems += _ordered("diameter_m", self.diameter_m)
         problems += _ordered("strength", self.strength)
+        if self.cluster is not None and self.centers_m is not None:
+            problems.append(
+                _problem(
+                    "cluster",
+                    "only random spots (density_per_m2) can be gathered, not centers_m",
+                    IssueCode.CONFLICTING_FIELDS,
+                )
+            )
         if self.strength[0] <= 0:
             problems.append(_problem("strength", "must be above 0"))
         raise_problems(problems)

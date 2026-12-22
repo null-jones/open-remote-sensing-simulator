@@ -92,7 +92,10 @@ A material can be {type: layered, base: {material: asphalt}, layers: [...]}. Lay
 first, are noise, blend, patches, cracks, markings, paths or spots; each covers a fraction of
 what is below (see get_schema detail=json_schema for fields). Lengths are metres;
 rotation_deg is counter-clockwise from EAST. Name layers so their pattern survives edits; set
-the scene's seed for another variation. Base brightness {cv: 0.15} makes asphalt uneven.
+the scene's seed for another variation.
+Real wear gathers in places (cluster: {scale_m, contrast}), is often only partial (strength
+below 1) and has grainy edges (grain_m on noise, edge_m on patches and spots); paths fade out
+(fade_m), vary (vary) and curve (wander_m). Base brightness {cv: 0.15} makes asphalt uneven.
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
 ## How results work

@@ -48,6 +48,61 @@ _Shapes = tuple[GridIndex, _Value]
 _Discs = tuple[GridIndex, tuple[_Shapes, ...]]
 
 
+_CLUSTER_POWER = 3
+_CLUSTER_STREAM = 600
+
+
+@dataclass(frozen=True)
+class Cluster:
+    """A slow field that gathers things into some places and thins them out elsewhere.
+
+    The local density is ``m(x)`` times the mean, ``m = 1 - k + k (p + 1) u**p`` with ``p = 3``,
+    ``u`` uniform noise of feature size ``scale_m`` and ``k = contrast``. ``m`` is at least
+    ``1 - k``, at most ``1 + 3 k``, and has mean 1, so the mean density is unchanged.
+    """
+
+    scale_m: float
+    contrast: float = 0.7
+
+    def __post_init__(self) -> None:
+        require_positive(self.scale_m, "scale_m")
+        require_fraction(self.contrast, "contrast")
+
+    @property
+    def peak(self) -> float:
+        """The largest density factor."""
+        return 1.0 + _CLUSTER_POWER * self.contrast
+
+    def factor(self, points_m: FloatArray, seed: int) -> FloatArray:
+        """``m`` at the points."""
+        u = uniform_noise(
+            points_m, derive_seed(seed, _CLUSTER_STREAM), (self.scale_m, self.scale_m / 3.0)
+        )
+        return np.asarray(
+            1.0 - self.contrast + self.contrast * (_CLUSTER_POWER + 1) * u**_CLUSTER_POWER,
+            dtype=np.float64,
+        )
+
+    def thin(self, items: Scattered, seed: int) -> Scattered:
+        """The items of a process of ``peak`` times the density that the field keeps."""
+        kept = items.uniform(99) * self.peak < self.factor(items.centres_m, seed)
+        return Scattered(items.centres_m[kept], items.hashes[kept])
+
+
+def _band(p: FloatArray, u: FloatArray, soft: float = 0.2) -> FloatArray:
+    """Cover with probability ``p``, decided by the grain ``u`` (uniform and independent of
+    ``p``): the mean over ``u`` is ``p``, and the edge between grains is a little soft."""
+    width = np.minimum(soft, 2.0 * np.minimum(p, 1.0 - p))
+    hard = (u > 1.0 - p).astype(np.float64)
+    ramp = smoothstep((u - (1.0 - p)) / np.maximum(width, 1e-12) + 0.5)
+    out = np.where(width > 1e-9, ramp, hard)
+    return np.asarray(np.where(p >= 1.0, 1.0, np.where(p <= 0.0, 0.0, out)), dtype=np.float64)
+
+
+def _grain(points_m: FloatArray, seed: int, size_m: float) -> FloatArray:
+    return uniform_noise(points_m, derive_seed(seed, 610), (size_m, size_m / 4.0), (1.0, 0.8))
+
+
 @dataclass(frozen=True)
 class Uniform:
     """The same coverage everywhere."""
@@ -89,8 +144,13 @@ class NoiseCover:
     softness: float = 0.2
     warps: tuple[Warp, ...] = ()
     amount: CoverageField | None = None
+    cluster: Cluster | None = None
+    strength: float = 1.0
+    grain_m: float = 0.0
 
     def __post_init__(self) -> None:
+        require_fraction(self.strength, "strength")
+        require_non_negative(self.grain_m, "grain_m")
         require_fraction(self.coverage, "coverage")
         require_fraction(self.softness, "softness")
         require_seed(self.seed)
@@ -100,6 +160,11 @@ class NoiseCover:
         """Coverage at the points."""
         points = as_points(points_m)
         local = np.full(len(points), float(self.coverage))
+        if self.cluster is not None and 0.0 < self.coverage < 1.0:
+            # so that the local coverage cannot pass 1, which would lower the mean
+            most = (1.0 / self.coverage - 1.0) / _CLUSTER_POWER
+            gathered = Cluster(self.cluster.scale_m, min(self.cluster.contrast, most))
+            local *= gathered.factor(points, self.seed)
         if self.amount is not None:
             local *= self.amount.evaluate(points)
         wanted = local > 0.0
@@ -116,7 +181,10 @@ class NoiseCover:
         out = np.where(width > 1e-9, soft, hard)
         out[local <= 0.0] = 0.0
         out[local >= 1.0] = 1.0
-        return np.asarray(out, dtype=np.float64)
+        if self.grain_m > 0.0:
+            part = (out > 0.0) & (out < 1.0)
+            out[part] = _band(out[part], _grain(points[part], self.seed, self.grain_m))
+        return np.asarray(self.strength * out, dtype=np.float64)
 
 
 @dataclass(frozen=True)
@@ -147,6 +215,9 @@ class Patches(Unkept):
     angle_jitter_deg: float = 2.0
     ragged_m: float = 0.03
     seam_m: float = 0.0
+    cluster: Cluster | None = None
+    strength: tuple[float, float] = (1.0, 1.0)
+    edge_m: float = 0.0
 
     _HARMONICS = ((2, 0.22), (3, 0.16), (5, 0.1))
 
@@ -168,6 +239,13 @@ class Patches(Unkept):
         require(bool(np.isfinite(self.angle_deg)), "angle_deg", "must be finite")
         require_non_negative(self.ragged_m, "ragged_m")
         require_non_negative(self.seam_m, "seam_m")
+        require_range(self.strength, "strength")
+        require(self.strength[1] <= 1.0, "strength", "must be at most 1")
+        require(
+            0.0 <= self.edge_m <= self.size_m[0],
+            "edge_m",
+            f"must be from 0 to the smallest size, {self.size_m[0]!r}",
+        )
 
     @property
     def mean_area_m2(self) -> float:
@@ -185,7 +263,20 @@ class Patches(Unkept):
         if self.density_per_m2 is not None:
             return self.density_per_m2
         assert self.coverage is not None  # noqa: S101 - checked in __post_init__
-        return float(-np.log1p(-self.coverage) / self.mean_area_m2)
+        plain = float(-np.log1p(-self.coverage) / self.mean_area_m2)
+        if self.cluster is None or plain == 0.0:
+            return plain
+        # Gathered patches overlap more: find the density whose mean coverage over the values
+        # of the slow field is the requested one (the field barely changes over a patch).
+        u = (np.arange(2000) + 0.5) / 2000
+        k = self.cluster.contrast
+        factor = 1.0 - k + k * (_CLUSTER_POWER + 1) * u**_CLUSTER_POWER
+        low, high = plain, 100.0 * plain
+        for _ in range(60):
+            middle = (low + high) / 2.0
+            covered = 1.0 - np.mean(np.exp(-middle * self.mean_area_m2 * factor))
+            low, high = (middle, high) if covered < self.coverage else (low, middle)
+        return float(low)
 
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         """1 inside a patch, else 0."""
@@ -198,7 +289,11 @@ class Patches(Unkept):
             chunk = points[at]
             near = index.occupied(chunk)
             found = np.zeros(len(chunk))
-            found[near] = index.reduce(warp_points(chunk[near], self.seed, warps), value)
+            moved = warp_points(chunk[near], self.seed, warps)
+            if self.edge_m > 0.0:
+                grain = _grain(chunk[near], self.seed, self.edge_m / 2.0)
+                moved = np.column_stack([moved, grain])
+            found[near] = index.reduce(moved, value)
             out[at] = found
         return out
 
@@ -210,19 +305,22 @@ class Patches(Unkept):
 
     @property
     def _margin_m(self) -> float:
-        return float(sum(warp.reach_m for warp in self._warps))
+        return float(sum(warp.reach_m for warp in self._warps)) + self.edge_m / 2.0
 
     @cached_property
     def _tiles(self) -> "TileCache[_Shapes]":
         high = self.size_m[1]
         bulge = 1.0 + sum(amp for _, amp in self._HARMONICS)
         reach = high * (0.5 * bulge if self.shape == "irregular" else 0.75)
-        return TileCache(self._shapes, self.seed, self.density, reach + self._margin_m)
+        peak = 1.0 if self.cluster is None else self.cluster.peak
+        return TileCache(self._shapes, self.seed, self.density * peak, reach + self._margin_m)
 
     def _shapes(
         self, items: Scattered, low_m: FloatArray | None, high_m: FloatArray | None
     ) -> "_Shapes":
         bulge = 1.0 + sum(amp for _, amp in self._HARMONICS)
+        if self.cluster is not None:
+            items = self.cluster.thin(items, self.seed)
         size = log_uniform(items.uniform(1), *self.size_m)
         centres = items.centres_m
         if self.shape == "rectangle":
@@ -238,33 +336,53 @@ class Patches(Unkept):
         centres, size, boxes = items.centres_m, size[keep], boxes[keep]
         if self.shape == "rectangle":
             half = half[keep]
+        low, high = self.strength
+        strength = low + (high - low) * items.uniform(4)
+        # A soft edge as wide as the patch, or its short side, at most. It adds as much area
+        # outside as it takes away inside, plus the corners (e**2 / 3 for a rectangle,
+        # pi e**2 / 12 for a disc): the patch is made that much smaller.
+        if self.shape == "rectangle":
+            edge = np.minimum(self.edge_m, 2.0 * half.min(axis=1))
+            area = 4.0 * half[:, 0] * half[:, 1]
+            half = half * np.sqrt(1.0 - edge**2 / (3.0 * area))[:, None]
+        else:
+            edge = np.minimum(self.edge_m, size)
+            size = np.sqrt(size**2 - edge**2 / 3.0)
+
+        def cover(p: FloatArray, i: IntArray, depth: FloatArray) -> FloatArray:
+            """What item ``i`` covers at depth ``depth`` metres inside its edge."""
+            if self.edge_m > 0.0:
+                inside = _band(np.clip(depth / edge[i] + 0.5, 0.0, 1.0), p[:, 2])
+                if self.seam_m > 0.0:
+                    inside = inside * (depth <= self.seam_m)
+            else:
+                hard = depth >= 0.0
+                if self.seam_m > 0.0:
+                    hard &= depth <= self.seam_m
+                inside = hard.astype(np.float64)
+            return np.asarray(strength[i] * inside, dtype=np.float64)
+
+        if self.shape == "rectangle":
             turn = np.radians(
                 self.angle_deg + self.angle_jitter_deg * (2.0 * items.uniform(3) - 1.0)
             )
             cos, sin = np.cos(turn), np.sin(turn)
 
             def value(p: FloatArray, i: IntArray) -> FloatArray:
-                rel = p - centres[i]
+                rel = p[:, :2] - centres[i]
                 along = rel[:, 0] * cos[i] + rel[:, 1] * sin[i]
                 across = rel[:, 1] * cos[i] - rel[:, 0] * sin[i]
                 depth = np.minimum(half[i, 0] - np.abs(along), half[i, 1] - np.abs(across))
-                inside = depth >= 0.0
-                if self.seam_m > 0.0:
-                    inside &= depth <= self.seam_m
-                return np.asarray(inside.astype(np.float64), dtype=np.float64)
+                return cover(p, i, depth)
 
         else:
             shape = _Harmonics.draw(items, self._HARMONICS, 10)
             base = size / 2.0
 
             def value(p: FloatArray, i: IntArray) -> FloatArray:
-                rel = p - centres[i]
+                rel = p[:, :2] - centres[i]
                 limit = base[i] * shape.factor(np.arctan2(rel[:, 1], rel[:, 0]), i)
-                depth = limit - np.hypot(rel[:, 0], rel[:, 1])
-                inside = depth >= 0.0
-                if self.seam_m > 0.0:
-                    inside &= depth <= self.seam_m
-                return inside.astype(np.float64)
+                return cover(p, i, limit - np.hypot(rel[:, 0], rel[:, 1]))
 
         return GridIndex(boxes), value
 
@@ -326,6 +444,8 @@ class Spots(Unkept):
     droplets: int = 0
     scatter_m: float = 0.0
     presence: float = 1.0
+    cluster: Cluster | None = None
+    edge_m: float = 0.0
 
     _HARMONICS = ((2, 0.2), (3, 0.16), (5, 0.1), (9, 0.06))
 
@@ -347,6 +467,12 @@ class Spots(Unkept):
         require(0 <= self.droplets <= 40, "droplets", "must be from 0 to 40")
         require_non_negative(self.scatter_m, "scatter_m")
         require_fraction(self.presence, "presence")
+        require(
+            self.cluster is None or self.centres is None,
+            "cluster",
+            "only random spots (density_per_m2) can be clustered",
+        )
+        require_non_negative(self.edge_m, "edge_m")
 
     def _placed(self, centres: Points) -> Scattered:
         xy = np.asarray(centres, dtype=np.float64).reshape(-1, 2)
@@ -377,6 +503,9 @@ class Spots(Unkept):
             chunk = points[at]
             near = index.occupied(chunk)
             moved = warp_points(chunk[near], self.seed, warps) if warps else chunk[near]
+            if self.edge_m > 0.0:
+                grain = _grain(chunk[near], self.seed, self.edge_m / 2.0)
+                moved = np.column_stack([moved, grain])
             found = np.zeros(len(chunk))
             covered = np.zeros(len(moved))
             for discs, value in layers:
@@ -395,7 +524,7 @@ class Spots(Unkept):
 
     @property
     def _margin_m(self) -> float:
-        return float(sum(warp.reach_m for warp in self._warps))
+        return float(sum(warp.reach_m for warp in self._warps)) + self.edge_m / 2.0
 
     @property
     def _reach_m(self) -> float:
@@ -410,13 +539,16 @@ class Spots(Unkept):
     @cached_property
     def _tiles(self) -> "TileCache[_Discs]":
         assert self.density_per_m2 is not None  # noqa: S101 - checked in __post_init__
+        peak = 1.0 if self.cluster is None else self.cluster.peak
         return TileCache(
-            self._shapes, self.seed, self.density_per_m2, self._reach_m + self._margin_m
+            self._shapes, self.seed, self.density_per_m2 * peak, self._reach_m + self._margin_m
         )
 
     def _shapes(
         self, items: Scattered, low_m: FloatArray | None, high_m: FloatArray | None
     ) -> "_Discs":
+        if self.cluster is not None:
+            items = self.cluster.thin(items, self.seed)
         grown = self._reach_m + self._margin_m
         boxes = np.concatenate([items.centres_m - grown, items.centres_m + grown], axis=1)
         keep = touching(boxes, low_m, high_m)
@@ -453,16 +585,19 @@ class Spots(Unkept):
         strength: FloatArray,
         shape: _Harmonics | None,
     ) -> _Shapes:
-        reach = radius * self._reach_factor
+        reach = radius * self._reach_factor + self.edge_m / 2.0
 
         def value(p: FloatArray, i: IntArray) -> FloatArray:
-            rel = p - centres[i]
+            rel = p[:, :2] - centres[i]
             distance = np.hypot(rel[:, 0], rel[:, 1])
             limit = radius[i]
             if shape is not None:
                 limit = limit * shape.factor(np.arctan2(rel[:, 1], rel[:, 0]), i)
             r = distance / np.maximum(limit, 1e-9)
-            edge = ramp_below(r, 1.0, self.softness)
+            if self.edge_m > 0.0:
+                edge = _band(np.clip((limit - distance) / self.edge_m + 0.5, 0.0, 1.0), p[:, 2])
+            else:
+                edge = ramp_below(r, 1.0, self.softness)
             return np.asarray(strength[i] * edge * (1.0 - self.core * np.minimum(r, 1.0) ** 2))
 
         boxes = np.concatenate([centres - reach[:, None], centres + reach[:, None]], axis=1)
@@ -495,6 +630,7 @@ class Cracks(Unkept):
     random_fraction: float = 0.2
     jagged_m: float = 0.035
     branching: float = 0.5
+    cluster: Cluster | None = None
 
     def __post_init__(self) -> None:
         require_seed(self.seed)
@@ -548,7 +684,8 @@ class Cracks(Unkept):
         density = 2.0 / self.spacing_m / (mean_length * (1.0 + 0.35 * self.branching))
         margin = sum(warp.reach_m for warp in self._jagged_warps)
         # A crack reaches length / 2 from its item and a branch as much again: at most ``high``.
-        return TileCache(self._shapes, self.seed, float(density), float(high + margin))
+        peak = 1.0 if self.cluster is None else self.cluster.peak
+        return TileCache(self._shapes, self.seed, float(density) * peak, float(high + margin))
 
     def _shapes(
         self, items: Scattered, low_m: FloatArray | None, high_m: FloatArray | None
@@ -557,6 +694,8 @@ class Cracks(Unkept):
         margin = sum(warp.reach_m for warp in self._jagged_warps)
         step = min(self.spacing_m / 10.0, 0.4)
         most = int(np.ceil(high / step))
+        if self.cluster is not None:
+            items = self.cluster.thin(items, self.seed)
         length = log_uniform(items.uniform(1), low, high)
         turn = np.radians(self.angle_jitter_deg * (2.0 * items.uniform(3) - 1.0))
         heading = np.radians(self.angle_deg) + np.where(items.uniform(2) < 0.5, 0.0, np.pi / 2)
@@ -739,6 +878,9 @@ class Paths:
     gauge_m: float = 0.0
     ragged_m: float = 0.15
     patchiness: float = 0.3
+    fade_m: float = 0.0
+    vary: float = 0.0
+    wander_m: float = 0.0
 
     def __post_init__(self) -> None:
         require_seed(self.seed)
@@ -748,19 +890,34 @@ class Paths:
         require_non_negative(self.gauge_m, "gauge_m")
         require_non_negative(self.ragged_m, "ragged_m")
         require_fraction(self.patchiness, "patchiness")
+        require_non_negative(self.fade_m, "fade_m")
+        require_fraction(self.vary, "vary")
+        require_non_negative(self.wander_m, "wander_m")
         _polyline_segments(self.polylines)
 
     @property
     def _warps(self) -> tuple[Warp, ...]:
+        wander = (Warp(self.wander_m, 8.0),) if self.wander_m else ()
         if not self.ragged_m:
-            return ()
-        return (Warp(self.ragged_m, max(self.width_m, 0.3) * 1.5), Warp(self.ragged_m * 0.4, 0.15))
+            return wander
+        ragged = (
+            Warp(self.ragged_m, max(self.width_m, 0.3) * 1.5),
+            Warp(self.ragged_m * 0.4, 0.15),
+        )
+        return wander + ragged
 
     @cached_property
     def _distance(self) -> PolylineDistance:
-        reach = (self.gauge_m + self.width_m + self.softness_m) / 2.0 + 0.01
+        widest = self.width_m * (1.0 + 0.6 * self.vary)
+        reach = (self.gauge_m + widest + self.softness_m) / 2.0 + 0.01
         reach += sum(warp.reach_m for warp in self._warps)
         return PolylineDistance(self.polylines, reach)
+
+    @cached_property
+    def _ends(self) -> PolylineDistance:
+        """Distance to the nearest end of a polyline."""
+        ends = tuple((end, end) for line in self.polylines for end in (line[0], line[-1]))
+        return PolylineDistance(ends, self.fade_m)
 
     def evaluate(self, points_m: npt.ArrayLike) -> FloatArray:
         """Coverage at the points."""
@@ -773,7 +930,19 @@ class Paths:
             d = np.abs(d - self.gauge_m / 2.0)
         finite = np.isfinite(d)
         out = np.zeros(len(points))
-        out[finite] = self.strength * ramp_below(d[finite], self.width_m / 2.0, self.softness_m)
+        width = np.full(int(finite.sum()), self.width_m)
+        strength = np.full(len(width), self.strength)
+        if self.vary > 0.0:
+            here = points[finite]
+            u = uniform_noise(here, derive_seed(self.seed, 32), (7.0, 2.0))
+            width *= 1.0 + self.vary * 0.6 * (2.0 * u - 1.0)
+            u = uniform_noise(here, derive_seed(self.seed, 33), (5.0, 1.5))
+            strength *= 1.0 - self.vary * 0.6 * u
+        out[finite] = strength * ramp_below(d[finite], width / 2.0, self.softness_m)
+        if self.fade_m > 0.0:
+            hit = out > 0.0
+            to_end = self._ends(points[hit])
+            out[hit] *= smoothstep(np.minimum(to_end / self.fade_m, 1.0))
         if self.patchiness > 0.0:
             hit = out > 0.0
             u = uniform_noise(points[hit], derive_seed(self.seed, 31), (4.0, 1.2, 0.3))

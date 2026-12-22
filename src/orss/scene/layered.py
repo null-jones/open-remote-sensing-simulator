@@ -71,6 +71,7 @@ from orss.scene.surface import (
     Arc,
     Arrow,
     BlockCracks,
+    Cluster,
     CoverageField,
     Cracks,
     Crossing,
@@ -158,6 +159,7 @@ def _is_seam_of(field: CoverageField, below: CoverageField) -> bool:
         isinstance(field, Patches)
         and isinstance(below, Patches)
         and field.seam_m > 0.0
+        and field.edge_m == 0.0  # soft edges decide each grain: the seam is not inside
         and replace(field, seam_m=0.0) == below
     )
 
@@ -268,6 +270,36 @@ def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
     return int.from_bytes(hashlib.sha256(text).digest()[:8], "little")
 
 
+# Fields added after the first format: left out of a layer's identity while at their default, so
+# that the pattern of an unnamed layer of an older document does not change.
+_LATER_FIELDS: dict[str, object] = {
+    "cluster": None,
+    "grain_m": 0.0,
+    "edge_m": 0.0,
+    "fade_m": 0.0,
+    "vary": 0.0,
+    "wander_m": 0.0,
+}
+
+
+def _identity(layer: Layer) -> dict[str, object]:
+    content = layer.model_dump(mode="json", by_alias=True, exclude={"brightness", "seed"})
+    for name, default in _LATER_FIELDS.items():
+        if name in content and content[name] == default:
+            del content[name]
+    # (spots have had their ``strength`` from the start)
+    if isinstance(layer, NoiseLayer) and layer.strength == 1.0:
+        del content["strength"]
+    if isinstance(layer, PatchesLayer) and layer.strength == (1.0, 1.0):
+        del content["strength"]
+    return content
+
+
+def _cluster(layer: Layer) -> Cluster | None:
+    found = getattr(layer, "cluster", None)
+    return None if found is None else Cluster(found.scale_m, found.contrast)
+
+
 def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
     """A name for each layer that does not depend on its position: its ``name``, else what it
     is (without brightness), numbered among layers that are identical."""
@@ -276,7 +308,7 @@ def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
         if layer.name is not None:
             yield f"name:{layer.name}"
             continue
-        content = layer.model_dump(mode="json", by_alias=True, exclude={"brightness", "seed"})
+        content = _identity(layer)
         digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()[:16]
         number = seen.get(digest, 0)
         seen[digest] = number + 1
@@ -457,6 +489,9 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             softness=layer.softness,
             warps=warps,
             amount=amount,
+            cluster=_cluster(layer),
+            strength=layer.strength,
+            grain_m=layer.grain_m,
         )
     if isinstance(layer, BlendLayer):
         field = Uniform(layer.coverage)
@@ -477,6 +512,7 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
                 layer.random_fraction,
                 layer.jagged_m,
                 layer.branching,
+                _cluster(layer),
             )
     elif isinstance(layer, MarkingsLayer):
         strokes = tuple(part for stroke in layer.strokes for part in _stroke(stroke))
@@ -494,6 +530,9 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             layer.gauge_m,
             layer.ragged_m,
             layer.patchiness,
+            layer.fade_m,
+            layer.vary,
+            layer.wander_m,
         )
     else:
         assert isinstance(layer, SpotsLayer)  # noqa: S101 - the last kind
@@ -509,6 +548,8 @@ def _field(layer: Layer, seed: int, scene: SceneSpec) -> CoverageField:
             droplets=layer.droplets,
             scatter_m=layer.scatter_m,
             presence=layer.share,
+            cluster=_cluster(layer),
+            edge_m=layer.edge_m,
         )
     return Product((field, *masks)) if masks else field
 
@@ -525,6 +566,9 @@ def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
         angle_jitter_deg=layer.rotation_jitter_deg,
         ragged_m=layer.ragged_m,
         seam_m=seam_m,
+        cluster=_cluster(layer),
+        strength=layer.strength,
+        edge_m=layer.edge_m,
     )
 
 

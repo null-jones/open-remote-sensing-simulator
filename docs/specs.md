@@ -295,6 +295,19 @@ naming the material and layer. Evaluating a worn surface costs several times the
 itself (about 5 to 10 microseconds per hit for the examples); the job cost estimate includes it. `surface_reflectance` costs as much again as 40 samples per
 pixel, because it samples every pixel on its own 8 x 8 grid.
 
+**Natural variation** (all off by default; leaving them out keeps older scenes' patterns):
+
+- `cluster: {scale_m, contrast}` on noise, patches, random spots and linear cracks gathers them
+  into some places. The mean coverage or density stays as asked. A noise layer's contrast is
+  limited to `(1/coverage - 1)/3`; make `scale_m` several times the size of what is gathered.
+- `strength` on noise (one number) and patches (a range): below 1 the ground shows through, so
+  a dry area or a faint repair is a mixture. A noise layer's mean fraction is then
+  `coverage x strength`.
+- Soft edges that break into grain: `grain_m` on noise (the band's width comes from
+  `softness`), `edge_m` in metres on patches and spots.
+- Paths: `fade_m` (both ends fade out), `vary` (width and strength along the track), `wander_m`
+  (a curved track).
+
 **Compiled form** (for renderers): `orss.scene.layered.compile_scene(spec)` returns a
 `CompiledScene` with `materials` (a spectrum source and brightness `factor` each, without
 repeats), `surface(instance_id, slot)` (`object_id=` for a member of a group whose members differ), and per surface `indices` and
