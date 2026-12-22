@@ -6,6 +6,7 @@ every shape here is well below the area of a 1 cm error in a line's width.
 """
 
 import itertools
+from dataclasses import replace
 
 import numpy as np
 import numpy.typing as npt
@@ -23,6 +24,7 @@ from orss.scene.surface import (
     NearEdge,
     NearFootprints,
     NearPolyline,
+    Patches,
     Paths,
     Polyline,
     PolylineDistance,
@@ -33,6 +35,8 @@ from orss.scene.surface import (
     Stripes,
     Uniform,
     Union,
+    paint_left,
+    wear_for_paint_left,
 )
 
 H = 0.004
@@ -202,3 +206,49 @@ def test_b_worn_paint_loses_the_stated_share() -> None:
     assert tracked.evaluate(on).mean() < kept[1] - 0.2
     untouched = Markings(line, wear=0.0, seed=3, extra_wear=Uniform(0.0))
     assert untouched.evaluate(on).mean() > 0.999
+
+
+def test_b_patch_seam_is_the_band_inside_each_edge() -> None:
+    """A rectangle's seam of width ``s`` covers ``2 s (a + b - 2 s)``; both share placement."""
+    patch = Patches(3, density_per_m2=0.001, size_m=(2.0, 2.0), aspect_min=1.0, ragged_m=0.0)
+    seam = replace(patch, seam_m=0.1)
+    points = np.random.default_rng(8).uniform(-300.0, 300.0, (400_000, 2))
+    whole, band = patch.evaluate(points), seam.evaluate(points)
+    assert np.all(band <= whole)
+    # A 2 m square: the band is 1 - (1.8 / 2)**2 = 0.19 of it (standard error 0.01).
+    assert band.sum() / whole.sum() == pytest.approx(0.19, abs=0.05)
+    irregular = replace(patch, shape="irregular")
+    inner = replace(irregular, seam_m=0.1).evaluate(points)
+    assert 0 < inner.sum() < irregular.evaluate(points).sum()
+
+
+@pytest.mark.parametrize("presence", [0.0, 0.4, 1.0])
+def test_b_spot_presence_is_the_share_of_places_with_a_spot(presence: float) -> None:
+    centres = tuple((float(x), float(y)) for x in range(0, 100, 5) for y in range(0, 100, 5))
+    spots = Spots(4, centres=centres, diameter_m=(1.0, 1.0), presence=presence)
+    share = (spots.evaluate(np.array(centres)) > 0).mean()
+    assert share == pytest.approx(presence, abs=0.12)  # 400 places: 5 standard errors
+
+
+def test_b_mask_fade_sets_a_hard_or_soft_band() -> None:
+    line = (((0.0, 0.0), (10.0, 0.0)),)
+    hard = NearPolyline(line, 1.0, fade_m=0.0)
+    assert list(_at(hard, (5, 0.99), (5, 1.01))) == [1.0, 0.0]
+    half = NearPolyline(line, 1.0, fade_m=0.5)
+    assert _at(half, (5, 0.4), (5, 0.75), (5, 1.2)) == pytest.approx([1.0, 0.5, 0.0], abs=1e-12)
+    car = (Footprint((0.0, 0.0), 2.0, 2.0),)
+    around = NearFootprints(car, 1.0, fade_m=0.0)
+    assert list(_at(around, (1.99, 0.0), (2.01, 0.0))) == [1.0, 0.0]
+
+
+@pytest.mark.parametrize("wear", [0.0, 0.2, 0.5, 0.8, 1.0])
+def test_b_paint_left_predicts_the_paint_that_stays(wear: float) -> None:
+    """Worn paint over 16 independent seeds against ``paint_left``; 0.02 covers the flake
+    threshold's finite width."""
+    line = (Segment((0.0, 0.0), (400.0, 0.0), 0.4),)
+    rng = np.random.default_rng(12)
+    points = np.stack([rng.uniform(1, 399, 20_000), rng.uniform(-0.15, 0.15, 20_000)], axis=1)
+    seeds = np.random.SeedSequence(1136).generate_state(16, np.uint64)
+    means = [Markings(line, wear=wear, seed=int(s)).evaluate(points).mean() for s in seeds]
+    assert np.mean(means) == pytest.approx(paint_left(wear), abs=0.02)
+    assert wear_for_paint_left(paint_left(wear)) == pytest.approx(wear, abs=1e-3)
