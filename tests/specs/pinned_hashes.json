@@ -1,0 +1,549 @@
+{
+ "atmospheres/clear_continental.yaml": {
+  "content": "a3e42f0317cacb6f8fdffdeea7d6acde0fe996ccda84c082de9fe2a4a05b2d1a"
+ },
+ "atmospheres/hazy_urban.yaml": {
+  "content": "5f047f7f010471117455532c408e045c50c4b20283b54093b8fbc59c9d8b80f8"
+ },
+ "atmospheres/high_altitude_site.yaml": {
+  "content": "e8e86e5ab2c6014dc0cc1ae0ede2773f8936e8bcaf926a9452f2172514d7579a"
+ },
+ "car_park.run.yaml": {
+  "content": "c7b183c1379978df420cdeae2a6dab71551582a423527ccecde1ba1d1b0d79b0",
+  "input": "sha256:838a478c2201a2fd0e2a56719f09173473036e4edcef14a8005f3c436d3ded48"
+ },
+ "car_park_demo.run.yaml": {
+  "content": "bbef5d46bc06c34fdf94050cd627445aa92cb817f3a5e45a90299be7a7173fa5",
+  "input": "sha256:a6ab5acbefb62bb38ed1db7e7fd1d514cdcae57a2dfbbf5e717be1702b6b31ed"
+ },
+ "field_spectrometer.run.yaml": {
+  "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
+  "input": "sha256:929b60f9761bcdedd0544f9e53f6084d6e91292b1798efa488a571567326e3bd"
+ },
+ "flat_site_sentinel2.run.yaml": {
+  "content": "473efe182a1d8c1fae7e2facb7e7abc2439ab53ed3418133cac45a78ac1f3de0",
+  "input": "sha256:0d6d2f61e8dac82f1fdbf7891ebfd701329805937cb67f1fc403fec70d0a966c"
+ },
+ "orchard.run.yaml": {
+  "content": "76485c79f2a97ab5d012487d2a29486eb84980e40f0ae8e8d10313b3641de14d",
+  "input": "sha256:971d8119900b294a89585762a9de17f711152564061b808ca6ffa3522f5ae36e"
+ },
+ "recipe:car_park-default": {
+  "content": "e5bde75eee1ab8b857a8a52bcda7fb95b18d1a57b8e58e761f2392dc9ac4a731",
+  "input": "sha256:1997b29a829d8ecfc113cf7c3713fec1d5b520b03065ee1c09a3345d98148c66",
+  "layers": {
+   "island_surface": [
+    "name:soil"
+   ],
+   "pavement": [
+    "name:tyre_tracks",
+    "name:pale_aisles",
+    "name:drip_line",
+    "name:patches",
+    "name:trench",
+    "name:cracks_sealed",
+    "name:cracks",
+    "name:oil_drips",
+    "name:oil_stains",
+    "name:concrete",
+    "name:slabs_replaced",
+    "name:slab_joints",
+    "name:foot_grime",
+    "name:bay_lines",
+    "name:accessible_marks",
+    "name:aisle_marks",
+    "name:crossing_wear",
+    "name:drains",
+    "name:kerb_dirt",
+    "name:silt",
+    "name:dirt",
+    "name:weeds",
+    "name:litter",
+    "name:verge",
+    "name:verge_soil",
+    "name:desire_path"
+   ],
+   "roof_surface": [
+    "name:stains"
+   ],
+   "surface_car_001": [
+    "name:glazing"
+   ],
+   "surface_car_002": [
+    "name:glazing"
+   ],
+   "surface_car_003": [
+    "name:glazing"
+   ],
+   "surface_car_004": [
+    "name:glazing"
+   ],
+   "surface_car_005": [
+    "name:glazing"
+   ],
+   "surface_car_006": [
+    "name:glazing"
+   ],
+   "surface_car_007": [
+    "name:glazing"
+   ],
+   "surface_car_008": [
+    "name:glazing"
+   ],
+   "surface_car_009": [
+    "name:glazing"
+   ],
+   "surface_car_010": [
+    "name:glazing"
+   ],
+   "surface_car_011": [
+    "name:glazing"
+   ],
+   "surface_car_012": [
+    "name:glazing"
+   ],
+   "surface_car_013": [
+    "name:glazing"
+   ],
+   "surface_car_014": [
+    "name:glazing"
+   ],
+   "surface_car_015": [
+    "name:glazing"
+   ],
+   "surface_car_016": [
+    "name:glazing"
+   ],
+   "surface_car_017": [
+    "name:glazing"
+   ],
+   "surface_car_018": [
+    "name:glazing"
+   ],
+   "surface_car_019": [
+    "name:glazing"
+   ],
+   "surface_car_020": [
+    "name:glazing"
+   ],
+   "surface_car_021": [
+    "name:glazing"
+   ],
+   "surface_car_022": [
+    "name:glazing"
+   ],
+   "surface_car_023": [
+    "name:glazing"
+   ],
+   "surface_car_024": [
+    "name:glazing"
+   ],
+   "surface_car_025": [
+    "name:glazing"
+   ],
+   "surface_car_026": [
+    "name:glazing"
+   ],
+   "surface_car_027": [
+    "name:glazing"
+   ],
+   "surface_car_028": [
+    "name:glazing"
+   ],
+   "surface_car_029": [
+    "name:glazing"
+   ],
+   "surface_car_030": [
+    "name:glazing"
+   ],
+   "surface_car_031": [
+    "name:glazing"
+   ],
+   "surface_car_032": [
+    "name:glazing"
+   ],
+   "surface_car_033": [
+    "name:glazing"
+   ],
+   "surface_car_034": [
+    "name:glazing"
+   ],
+   "surface_car_035": [
+    "name:glazing"
+   ],
+   "surface_car_036": [
+    "name:glazing"
+   ],
+   "surface_car_037": [
+    "name:glazing"
+   ],
+   "surface_car_038": [
+    "name:glazing"
+   ],
+   "surface_car_039": [
+    "name:glazing"
+   ],
+   "surface_car_040": [
+    "name:glazing"
+   ],
+   "surface_car_041": [
+    "name:glazing"
+   ],
+   "surface_car_042": [
+    "name:glazing"
+   ]
+  }
+ },
+ "recipe:car_park-other": {
+  "content": "177819c7b265cc202d2d4f24cc406da1710009a9444565ca2678ab184ff3e36c",
+  "input": "sha256:688699a5012db24c7cec154ae4b5ee59f563dcb9030c635a31d2978459ce1a10",
+  "layers": {
+   "island_surface": [
+    "name:soil"
+   ],
+   "pavement": [
+    "name:tyre_tracks",
+    "name:pale_aisles",
+    "name:drip_line",
+    "name:patches",
+    "name:trench",
+    "name:cracks_sealed",
+    "name:cracks",
+    "name:oil_drips",
+    "name:oil_stains",
+    "name:concrete",
+    "name:slabs_replaced",
+    "name:slab_joints",
+    "name:foot_grime",
+    "name:bay_lines",
+    "name:accessible_marks",
+    "name:aisle_marks",
+    "name:crossing_wear",
+    "name:drains",
+    "name:kerb_dirt",
+    "name:silt",
+    "name:dirt",
+    "name:weeds",
+    "name:litter",
+    "name:verge",
+    "name:verge_soil",
+    "name:desire_path"
+   ],
+   "roof_surface": [
+    "name:stains"
+   ],
+   "surface_car_001": [
+    "name:glazing"
+   ],
+   "surface_car_002": [
+    "name:glazing"
+   ],
+   "surface_car_003": [
+    "name:glazing"
+   ],
+   "surface_car_004": [
+    "name:glazing"
+   ],
+   "surface_car_005": [
+    "name:glazing"
+   ],
+   "surface_car_006": [
+    "name:glazing"
+   ],
+   "surface_car_007": [
+    "name:glazing"
+   ],
+   "surface_car_008": [
+    "name:glazing"
+   ],
+   "surface_car_009": [
+    "name:glazing"
+   ],
+   "surface_car_010": [
+    "name:glazing"
+   ],
+   "surface_car_011": [
+    "name:glazing"
+   ],
+   "surface_car_012": [
+    "name:glazing"
+   ],
+   "surface_car_013": [
+    "name:glazing"
+   ],
+   "surface_car_014": [
+    "name:glazing"
+   ],
+   "surface_car_015": [
+    "name:glazing"
+   ],
+   "surface_car_016": [
+    "name:glazing"
+   ],
+   "surface_car_017": [
+    "name:glazing"
+   ],
+   "surface_car_018": [
+    "name:glazing"
+   ],
+   "surface_car_019": [
+    "name:glazing"
+   ],
+   "surface_car_020": [
+    "name:glazing"
+   ],
+   "surface_car_021": [
+    "name:glazing"
+   ],
+   "surface_car_022": [
+    "name:glazing"
+   ],
+   "surface_car_023": [
+    "name:glazing"
+   ],
+   "surface_car_024": [
+    "name:glazing"
+   ],
+   "surface_car_025": [
+    "name:glazing"
+   ],
+   "surface_car_026": [
+    "name:glazing"
+   ],
+   "surface_car_027": [
+    "name:glazing"
+   ],
+   "surface_car_028": [
+    "name:glazing"
+   ],
+   "surface_car_029": [
+    "name:glazing"
+   ],
+   "surface_car_030": [
+    "name:glazing"
+   ],
+   "surface_car_031": [
+    "name:glazing"
+   ],
+   "surface_car_032": [
+    "name:glazing"
+   ],
+   "surface_car_033": [
+    "name:glazing"
+   ],
+   "surface_car_034": [
+    "name:glazing"
+   ],
+   "surface_car_035": [
+    "name:glazing"
+   ],
+   "surface_car_036": [
+    "name:glazing"
+   ],
+   "surface_car_037": [
+    "name:glazing"
+   ],
+   "surface_car_038": [
+    "name:glazing"
+   ],
+   "surface_car_039": [
+    "name:glazing"
+   ],
+   "surface_car_040": [
+    "name:glazing"
+   ],
+   "surface_car_041": [
+    "name:glazing"
+   ],
+   "surface_car_042": [
+    "name:glazing"
+   ]
+  }
+ },
+ "recipe:lawn-default": {
+  "content": "d911700793716fd5ee4a36fb550b9f5357fa36715c25ca41121d15619c0cb476",
+  "input": "sha256:37f11b0df76586edba3a6b8440754121e3c05b16d1e7ad3b305febed7d9d04e4",
+  "layers": {
+   "lawn": [
+    "name:mowing",
+    "name:weeds",
+    "name:bare_patches",
+    "name:trampled",
+    "name:under_trees",
+    "name:desire_margin",
+    "name:desire_lines",
+    "name:edge_wear",
+    "name:walks",
+    "name:walk_joints",
+    "name:overgrowth",
+    "name:litter"
+   ]
+  }
+ },
+ "recipe:lawn-other": {
+  "content": "c6f4ea2849c6721419a66162447005980c13e015a6ca412f89b0e4b8da10bbb4",
+  "input": "sha256:d4cfd0a766afd700f0cf25bcd4322bbd643dab05813c748c13c4678e7b497299",
+  "layers": {
+   "lawn": [
+    "name:mowing",
+    "name:weeds",
+    "name:bare_patches",
+    "name:trampled",
+    "name:under_trees",
+    "name:desire_margin",
+    "name:desire_lines",
+    "name:edge_wear",
+    "name:walks",
+    "name:walk_joints",
+    "name:overgrowth",
+    "name:litter"
+   ]
+  }
+ },
+ "scenes/car_park.yaml": {
+  "content": "74b58889df55cb1fd3eb9075161540e1ab526a2450a5dac9a3b8828145be0062",
+  "layers": {}
+ },
+ "scenes/car_park_demo.yaml": {
+  "content": "bdb1dca7beaa44f1e6284d836cb995cc297e71dc4f572a19b8659a53fc75d08a",
+  "layers": {}
+ },
+ "scenes/car_park_worn.yaml": {
+  "content": "64b1a86adc764a09596472e3b9a0b06da0eff168f7bb367997b1666ea1af4cdd",
+  "layers": {
+   "island_surface": [
+    "name:soil"
+   ],
+   "pavement": [
+    "name:tyre_tracks",
+    "name:pale_aisles",
+    "name:drip_line",
+    "name:patches",
+    "name:trench",
+    "name:cracks_sealed",
+    "name:cracks",
+    "name:fatigue",
+    "name:oil_drips",
+    "name:oil_stains",
+    "name:concrete",
+    "name:slabs_replaced",
+    "name:slab_joints",
+    "name:foot_grime",
+    "name:bay_lines",
+    "name:accessible_marks",
+    "name:aisle_marks",
+    "name:drains",
+    "name:kerb_dirt",
+    "name:silt",
+    "name:dirt",
+    "name:weeds",
+    "name:litter",
+    "name:verge",
+    "name:verge_soil",
+    "name:desire_path"
+   ],
+   "roof_surface": [
+    "name:stains"
+   ],
+   "surface_car_001": [
+    "name:glazing"
+   ],
+   "surface_car_002": [
+    "name:glazing"
+   ],
+   "surface_car_003": [
+    "name:glazing"
+   ],
+   "surface_car_004": [
+    "name:glazing"
+   ],
+   "surface_car_005": [
+    "name:glazing"
+   ],
+   "surface_car_006": [
+    "name:glazing"
+   ],
+   "surface_car_007": [
+    "name:glazing"
+   ],
+   "surface_car_008": [
+    "name:glazing"
+   ],
+   "surface_car_009": [
+    "name:glazing"
+   ],
+   "surface_car_010": [
+    "name:glazing"
+   ],
+   "surface_car_011": [
+    "name:glazing"
+   ],
+   "surface_car_012": [
+    "name:glazing"
+   ],
+   "surface_car_013": [
+    "name:glazing"
+   ],
+   "surface_car_014": [
+    "name:glazing"
+   ],
+   "surface_car_015": [
+    "name:glazing"
+   ],
+   "surface_car_016": [
+    "name:glazing"
+   ],
+   "surface_car_017": [
+    "name:glazing"
+   ]
+  }
+ },
+ "scenes/flat_site.yaml": {
+  "content": "29be8a86c0c1b364374830ba026a6a7f4085f549beed543eaf31c0c9d7214392",
+  "layers": {}
+ },
+ "scenes/geolocated_field.yaml": {
+  "content": "d7ad309ccf8214cc9c447cde432ecc21073e86031c5c9d995b2dbd79307b8cb7",
+  "layers": {}
+ },
+ "scenes/lawn_worn.yaml": {
+  "content": "81d066917c38b3f8362afb1ab7a3ba5a053d83414c506638219325fca678ff81",
+  "layers": {
+   "lawn": [
+    "name:mowing",
+    "name:weeds",
+    "name:bare_patches",
+    "name:trampled",
+    "name:under_trees",
+    "name:desire_margin",
+    "name:desire_lines",
+    "name:edge_wear",
+    "name:walks",
+    "name:walk_joints",
+    "name:overgrowth",
+    "name:litter"
+   ]
+  }
+ },
+ "scenes/orchard.yaml": {
+  "content": "1ceeaee34aa58883a54e73994bd9d0fad0e4847fc49426af142363f9c27129e4",
+  "layers": {}
+ },
+ "scenes/vehicles.yaml": {
+  "content": "df1679cdb6300f329762ec16a680215245fe973f6be862ec1bd83138faf3214f",
+  "layers": {}
+ },
+ "sensors/airborne_spectrometer.yaml": {
+  "content": "14444fe006825878402c2318a568fdcb63845d1c7f20561a76ad438b59bfea25"
+ },
+ "sensors/satellite_30m.yaml": {
+  "content": "18172cd05edac7ca1d83f3243ec3647c7151eb3f7c67f64217fd4afbee99952c"
+ },
+ "sensors/uav_multispectral.yaml": {
+  "content": "47afb2e62ef89d711461c6433f7fc4af3c78ef7f60c95f056b33958e28ffc292"
+ },
+ "vehicles_uav.run.yaml": {
+  "content": "0a6dcc6eefaeb36b6f27742b2ab6b4052dbfcc7ae1ec907f738c1b51355bd4d3",
+  "input": "sha256:9faa54117d585b660f110ccd15616aff1d16ad978dba34bb2014ed111614a02b"
+ }
+}
