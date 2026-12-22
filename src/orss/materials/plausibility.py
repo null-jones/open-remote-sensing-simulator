@@ -205,17 +205,19 @@ PLAUSIBILITY_TESTS: Final = {
     ),
     "sand_dry": _test(
         "R860 > R550, R1650 >= R860 and R2200 >= 0.85 R1650 (a dry mineral surface); NDVI < 0.25",
-        lambda r: r.ndvi() < 0.25 and r(860) > r(550) and r(1650) >= r(860) and r(2200) >= 0.85 * r(1650),
+        lambda r: (
+            r.ndvi() < 0.25 and r(860) > r(550) and r(1650) >= r(860) and r(2200) >= 0.85 * r(1650)
+        ),
     ),
     "sand_moist": _test(
-        "R860 > R550, R1650 < 0.25 and R2200 <= 0.85 R1650 (water in a mineral surface); NDVI < 0.25",
-        lambda r: r.ndvi() < 0.25 and r(860) > r(550) and r(1650) < 0.25 and r(2200) <= 0.85 * r(1650),
+        "R860 > R550, R1650 < 0.25, R2200 <= 0.85 R1650 (water in a mineral surface), NDVI < 0.25",
+        lambda r: (
+            r.ndvi() < 0.25 and r(860) > r(550) and r(1650) < 0.25 and r(2200) <= 0.85 * r(1650)
+        ),
     ),
     "snow": _test(
         "R550 >= 0.5, R1650 < 0.15 and an ice band at 1030 nm (shoulders 930 and 1090 nm) >= 0.1",
-        lambda r: (
-            r(550) >= 0.5 and r(1650) < 0.15 and band_depth(r.w, r.v, 1030, 930, 1090) >= 0.1
-        ),
+        lambda r: r(550) >= 0.5 and r(1650) < 0.15 and band_depth(r.w, r.v, 1030, 930, 1090) >= 0.1,
     ),
     "flat_grey": _test(
         "every value equal to the first (synthetic flat panel)",
