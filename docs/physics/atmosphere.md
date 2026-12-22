@@ -86,7 +86,8 @@ The larger limit is the **1 nm cells themselves**: a band is rebuilt from values
 1 nm, so at the centre of a line the error for Gaussian bands of 1 / 5 / 10 nm width is about
 33 / 0.5 / 0.2 % at Ca H and K, 8 / 0.1 / 0.01 % at H-alpha, 12 / 0.15 / 0.02 % at the Ca triplet
 and 37 / 1.0 / 0.2 % at O2 A. (An emulation of the cells with exact band integrals, not the
-run's response matrix.) Bands of about 1 nm at a line are not to be trusted; 5 nm and wider are.
+run's response matrix.) **Bands near 1 nm wide at strong lines are not to be trusted:** they can be 8 to 37 % off.
+Bands of 5 nm and wider are within about 1 %.
 The bundled library states no wavelength medium for material spectra (see `spectral.md`). The
 h5py wheel (BSD-3-Clause) bundles HDF5 (BSD-style, `hdf5.txt` in the wheel) and zlib; its licence
 files and the libraries' links showed no GPL or LGPL part (macOS arm64 wheel checked).

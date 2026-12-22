@@ -187,6 +187,9 @@ print("\n".join(report.lines()))
 - Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
   continuum, NO2 and line mixing; the solar spectrum is synthetic unless a measured one is given
   (`ORSS_SOLAR_SPECTRUM`).
+- Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
+  line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
+  37 % (O2 A). At 5 nm these are 1 % or less.
 - Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
   a scene but are refused. One surroundings reflectance for the whole image.
 - No camera heading in the documents: the top of the image points north.
