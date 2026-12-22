@@ -37,9 +37,9 @@ Surfaces with layers (worn asphalt, markings) first appear coarse, marked "Sharp
 are replaced by full detail without moving the camera. A geometry check is one line; choosing it
 outlines and frames what it names, and its information button has the advice. The first view of
 a run is from outside with every object in frame; **From sensor** shows the run's camera.
-On a car park of 3.5 million triangles with worn surfaces the first picture took 9.5 to 11 s
-with nothing kept and 3.5 to 4 s with the view cache filled, on a busy 8-core Apple machine
-(load 26 to 47). About 6 s with nothing kept is expected on a quiet one, but not verified.
+On a car park of 3.5 million triangles with worn surfaces the first picture took about 11 s
+with nothing kept and 4 s with the view cache filled, on a busy 8-core Apple machine
+(load about 30, one run each). About 6 s with nothing kept is expected on a quiet one, but not verified.
 
 It uses [three.js](https://threejs.org) 0.187 (MIT), chosen for its glTF loader with
 instancing, orbit controls and picking; it is loaded only when the tab is opened, about 170 kB

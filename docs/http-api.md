@@ -163,8 +163,8 @@ simulated image.
   surfaces or models, is quick. `ORSS_VIEW_CACHE` names another directory or `off`
   (`ORSS_TABLE_CACHE=off` turns it off too); `ORSS_VIEW_CACHE_MB` bounds its size (default
   300), the entries unused longest going first.
-  On a car park of 3.5 million triangles the first picture took 9.5 to 11 s with nothing kept
-  and 3.5 to 4 s with a filled cache on a busy machine; about 6 s with nothing kept is expected
+  On a car park of 3.5 million triangles the first picture took about 11 s with nothing kept
+  and 4 s with a filled cache on a busy machine (one run each); about 6 s with nothing kept is expected
   on a quiet one, not verified.
 - A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
   is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
