@@ -136,6 +136,35 @@ Every material, layer, map and curve is a row in a table and refers to others by
 
 **Assembly must stream by tiles.** 44 M pixels × 421 wavelengths are never held as a whole, on disk or in memory: after WP-1.17 a tile is traced, assembled, reduced to bands and written, then dropped. The band cube itself is 75 GB at 421 bands in float32, so files are written in chunks too. With a spectrometer, assembly will be the largest stage once the loop is in Rust. **Reopen this decision** when it takes more than a third of a target run.
 
+**Amendment (WP-1.16c1 experiment): layers may be evaluated a block at a time.** "One point at
+a time" was a choice of implementation, not a requirement. When the tracer's loop calls layers
+from Rust, evaluate each layer over a block of 256 to 1,024 points (structure of arrays), top
+down, with the list of points that still need it. The same list passes down into masks, amounts
+and products.
+
+Measured in a throwaway prototype on the worn scenes' largest surfaces, at 5,000 points a call,
+CPU µs a point, one thread of a busy Apple M1 Max (compare within a row only). "Today" is
+Python with the Rust noise.
+
+| Layers | Today | Rust, a point at a time | Rust, blocks | Against today | Largest difference |
+|---|---|---|---|---|---|
+| Car park, 8 noise layers | 0.99–1.04 | 0.93–1.03 | 0.60–0.62 | 1.6–1.7× | 3e-16 |
+| Lawn, 6 noise layers | 0.48–0.50 | 0.16–0.17 | 0.10–0.14 | 3.5–4.8× | 0 |
+| Car park and lawn, 9 path layers, each alone | 0.05–0.66 | not measured | 0.01–0.15 | 3.4–6× | 0 |
+| Car park, 3 worn marking layers | 0.06–0.09 | not measured | 0.005–0.013 | 5–17× | 0 |
+| 3 unworn marking layers | 0.02 | not measured | 0.012–0.023 | 0.8–1.7× | 0 |
+
+- The car park's noise layers are bound by the noise itself (0.52 of 0.90 µs when measured
+  apart), which already runs in Rust today. No layout removes it; only a faster noise kernel
+  would.
+- A block at a time beats a point at a time where most of the work is per layer (lists and
+  masks) and costs nothing elsewhere.
+- Not measured: footprints, patches, cracks, spots, scatter, masks other than as point calls,
+  and whole surfaces. These are over half of the worn car park's time.
+
+WP-1.16c1 paused on branch `wp/1.16c1-layers` (point at a time) because the gain over today was
+too small to pay for two implementations now.
+
 ### 7. Safety
 
 - `forbid(unsafe_code)` in `core`; in `python` only what PyO3's macros generate.

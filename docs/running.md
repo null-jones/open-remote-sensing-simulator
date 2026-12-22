@@ -16,7 +16,9 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 
 Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin
 surfaces (planes and meshes) also need the leaf transmittances. Both are built from a folder
-holding the OpenSpecLib v0.3.0 Parquet files (about a minute each):
+holding the OpenSpecLib v0.3.0 Parquet files (a few seconds each; `examine_all=True` also gives
+every other spectrum of the release a reason in the pack's exclusion report, and takes about a
+minute):
 
 ```bash
 mise exec -- uv run python -c '
@@ -27,7 +29,7 @@ starter_transmittance_pack("data/openspeclib/v0.3.0").save("leaves.parquet")
 export ORSS_MATERIAL_PACK=$PWD/starter.parquet ORSS_LEAF_PACK=$PWD/leaves.parquet
 ```
 
-Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 45
+Setting `ORSS_OPENSPECLIB_DIR` to the folder instead builds them when a run needs them (some 5
 CPU seconds) and keeps them in the user's cache directory, so that later runs read them in well
 under a second. An entry is named by the release files' contents, the code and pack rules and the
 library versions, so a changed one of these builds anew; a damaged entry is built again.
