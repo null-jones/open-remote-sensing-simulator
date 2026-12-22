@@ -7,17 +7,17 @@ import numpy as np
 import numpy.typing as npt
 
 from orss.scene.recipes._common import Document, Materials, Point, curve, stream, xy
-from orss.scene.recipes.assets import Asset, AssetLibrary
-from orss.scene.recipes.car_park import (
-    _CARS,
-    _MIX,
-    _PAINTS,
-    _car,
-    _engine_at_back,
-    _model_shares,
-    _models,
-    _Standard,
+from orss.scene.recipes._parking import (
+    CAR_TYPES,
+    FLEET_MIX,
+    FLEET_PAINTS,
+    Standard,
+    engine_at_back,
+    model_shares,
+    parked_car,
+    vehicle_models,
 )
+from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.recipes.parking.geometry import (
     Occupied,
     Polygon,
@@ -96,13 +96,13 @@ def place_cars(
     dims = DIMS[site.standard]
     standard = "uk" if site.standard == "nl" else site.standard
     rng = stream(seed, "cars")
-    kinds = rng.choice(len(_CARS), size=n, p=[t.share for t in _CARS])
-    paints = _PAINTS[standard]
+    kinds = rng.choice(len(CAR_TYPES), size=n, p=[t.share for t in CAR_TYPES])
+    paints = FLEET_PAINTS[standard]
     paint = rng.choice(len(paints), size=n, p=[s for _, s in paints])
     offsets = np.clip(rng.normal(0.0, (0.08, 0.12), size=(n, 2)), -0.25, 0.25)
     yaw = np.clip(rng.normal(0.0, 1.5, size=n), -4.0, 4.0)
     swapped = rng.random(n) < 0.1
-    at_back = _engine_at_back(seed, n) ^ swapped
+    at_back = engine_at_back(seed, n) ^ swapped
     drawn = stream(seed, "models").random(n)
     soil = stream(seed, "car_dirt").random(n)
     careless = stream(seed, "careless").random(n) < careless_share  # over the line
@@ -110,15 +110,15 @@ def place_cars(
 
     narrow = min((b.width_m for b in site.bays if b.kind != "parallel"), default=_PARALLEL_FIT_M)
     fleets: dict[bool, tuple[list[Asset], npt.NDArray[np.float64]]] = {}
-    mix = _MIX[standard]
+    mix = FLEET_MIX[standard]
     for parallel, width, depth in (
         (False, narrow, dims.bay_depth_m),
         (True, _PARALLEL_FIT_M, dims.parallel_m[0] - 0.7),
     ):
-        fit = _Standard(width, depth, 0.0, 0.0, dims.keeps_left)
-        models = _models(library, fit, pixel_m)
+        fit = Standard(width, depth, 0.0, 0.0, dims.keeps_left)
+        models = vehicle_models(library, fit, pixel_m)
         fleet = [a for found in models.values() for a in found]
-        edges = np.asarray(np.cumsum(_model_shares(models, mix) if fleet else []), np.float64)
+        edges = np.asarray(np.cumsum(model_shares(models, mix) if fleet else []), np.float64)
         fleets[parallel] = (fleet, edges)
 
     keys = stream(seed, "occupancy").random(n)
@@ -147,7 +147,7 @@ def place_cars(
     surfaces: dict[str, Document] = {}
     for number, index in enumerate(used, start=1):
         bay = site.bays[index]
-        kind = _CARS[kinds[index]]
+        kind = CAR_TYPES[kinds[index]]
         length, width, height = kind.size
         asset = None
         fleet, edges = fleets[bay.kind == "parallel"]
@@ -195,7 +195,7 @@ def place_cars(
                 middle, shape = other, over
         placed.add(shape)
         name = f"{prefix}car_{number:03d}"
-        entry, glazed = _car(
+        entry, glazed = parked_car(
             pixel_m,
             glazing,
             use,

@@ -23,23 +23,23 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
-from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
-from orss.scene.recipes.assets import Asset, AssetLibrary
-from orss.scene.recipes.car_park import (
-    _CRACK_AREA,
+from orss.scene.recipes._parking import (
     BROKEN,
+    CRACK_AREA,
     KERB_HEIGHT_M,
     CarParkParams,
-    _ageing,
-    _arrow,
-    _asphalt,
-    _crack,
-    _oil_layers,
-    _paler,
-    _patch,
-    _segment,
-    _tree,
+    asphalt_surface,
+    crack_fill,
+    oil_drips,
+    paint_arrow,
+    paint_segment,
+    paler_asphalt,
+    parametric_tree,
+    patch_asphalt,
+    wear_ageing,
 )
+from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
+from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.recipes.parking.build import STREET_M, STREET_SIDE_M, choose, make_site, pieces
 from orss.scene.recipes.parking.cars import place_cars
 from orss.scene.recipes.parking.geometry import (
@@ -163,13 +163,13 @@ def _markings(name: str, material: str, strokes: list[Document], left: float) ->
 
 def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     c = params.condition
-    ageing = _ageing(params)
+    ageing = wear_ageing(params)
     lot = list(site.aisles)
     ways = [*lot, *site.roads, *([site.street] if site.street else [])]
     lanes = _lanes(ways)
     layers: list[Document] = []
     tracks = pick(params.tyre_tracks, c, 0.2, 0.3)
-    paler = _paler(use, ageing)
+    paler = paler_asphalt(use, ageing)
     if tracks > 0:
         layers.append(
             {"type": "paths", "name": "tyre_tracks", "material": paler, "polylines_m": lanes,
@@ -198,11 +198,11 @@ def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
             zones.append({"center_m": xy(*at), "size_m": [9.0, 5.0]})
         inside = 45.0 * len(zones)
         layers.append(
-            {"type": "patches", "name": "patches", "material": _patch(use, ageing),
+            {"type": "patches", "name": "patches", "material": patch_asphalt(use, ageing),
              "coverage": round(min(0.35, patches * _area(site.outline) / inside), 4),
              "size_m": [0.4, 4.5], "aspect_min": 0.18, "ragged_m": 0.12,
              "rotation_jitter_deg": 3.0, "brightness": {"cv": 0.06, "scales_m": [2.5, 0.8]},
-             "seam": {"material": _crack(use, ageing), "width_m": 0.02},
+             "seam": {"material": crack_fill(use, ageing), "width_m": 0.02},
              "masks": [_near(zones, distance_m=2.0, fade_m=2.0)]}
         )  # fmt: skip
     length = pick(params.crack_m_per_m2, c, 0.25, 1.0)
@@ -211,10 +211,10 @@ def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
         share = 0.5 if c <= 0.5 else round(0.5 - 0.6 * (c - 0.5), 4)
     for name, material, part, width in (
         ("cracks_sealed", use("sealant"), share, 0.03),
-        ("cracks", _crack(use, ageing), 1.0 - share, curve(c, 0.006, 0.019, new=0.006)),
+        ("cracks", crack_fill(use, ageing), 1.0 - share, curve(c, 0.006, 0.019, new=0.006)),
     ):
         if length * part >= 0.002:
-            spacing = 2 * (1 - BROKEN) * _CRACK_AREA / (length * part)
+            spacing = 2 * (1 - BROKEN) * CRACK_AREA / (length * part)
             layers.append(
                 {"type": "cracks", "name": name, "material": material,
                  "spacing_m": mm(min(spacing, 1000.0)), "width_m": mm(width),
@@ -223,7 +223,7 @@ def _wear(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     fatigue = round(max(0.0, curve(c, 0.0, 0.3)), 4)
     if params.crack_m_per_m2 is None and fatigue > 0:
         layers.append(
-            {"type": "cracks", "name": "fatigue", "material": _crack(use, ageing),
+            {"type": "cracks", "name": "fatigue", "material": crack_fill(use, ageing),
              "pattern": "block", "spacing_m": 0.3, "width_m": 0.012, "area_fraction": fatigue,
              "masks": [{"type": "near_polyline", "polylines_m": _lanes(lot), "distance_m": 1.2,
                         "fade_m": 0.4}]}
@@ -349,10 +349,10 @@ def _joints(site: Site, slabs: list[Document]) -> tuple[list[Document], list[Doc
             at = add((x, y), u, float(s))
             p, q = add(at, n, -width / 2), add(at, n, width / 2)
             if not any(overlaps(segment_box(p, q, 0.05), d) for d in driven):
-                joints.append(_segment(p, q, 0.025))
+                joints.append(paint_segment(p, q, 0.025))
                 after = add(at, u, min(1.8, length / 2 - float(s)))
                 if not any(overlaps(segment_box(at, after, width), d) for d in driven):
-                    whole.append(_segment(at, after, width))
+                    whole.append(paint_segment(at, after, width))
     return whole, joints
 
 
@@ -394,7 +394,7 @@ def _bay_lines(site: Site) -> list[Document]:
             )
             if key not in seen:
                 seen.add(key)
-                out.append(_segment(a, b))
+                out.append(paint_segment(a, b))
     return out
 
 
@@ -414,9 +414,9 @@ def _markings_of(params: CarParkParams, site: Site, use: Materials) -> list[Docu
         wide = math.dist(a, b)
         step = 0.3
         while step + wide < length:
-            yellow.append(_segment(add(a, u, step), add(add(a, u, step + wide), along, wide)))
+            yellow.append(paint_segment(add(a, u, step), add(add(a, u, step + wide), along, wide)))
             step += 0.6
-        yellow += [_segment(a, d), _segment(b, c)]
+        yellow += [paint_segment(a, d), paint_segment(b, c)]
     yellow += [s for bay in site.bays if bay.kind == "accessible" for s in _wheelchair(bay)]
 
     arrows: list[Document] = []
@@ -428,12 +428,14 @@ def _markings_of(params: CarParkParams, site: Site, use: Materials) -> list[Docu
         heading = math.degrees(math.atan2(t[1], t[0])) % 360.0
         for share in np.arange(1, max(2, round(length / 25.0)) + 1):
             middle = add(way.a, t, length * float(share) / (max(2, round(length / 25.0)) + 1))
-            arrows.append(_arrow(middle[0], middle[1], round(heading, 3)))
+            arrows.append(paint_arrow(middle[0], middle[1], round(heading, 3)))
     if site.street is not None:
         street = site.street
         t = unit(street.a, street.b)
         for s in np.arange(1.0, math.dist(street.a, street.b) - 3.0, 9.0):
-            arrows.append(_segment(add(street.a, t, float(s)), add(street.a, t, float(s) + 3.0)))
+            arrows.append(
+                paint_segment(add(street.a, t, float(s)), add(street.a, t, float(s) + 3.0))
+            )
         for road in site.roads:  # where a road meets the street: give way
             end = min(
                 (road.a, road.b),
@@ -444,7 +446,7 @@ def _markings_of(params: CarParkParams, site: Site, use: Materials) -> list[Docu
             n = left_of(out)
             half = road.width_m / 2 - 0.2
             if abs(out[0] * t[0] + out[1] * t[1]) < 0.5:
-                arrows.append(_segment(add(line, n, -half), add(line, n, half), 0.3))
+                arrows.append(paint_segment(add(line, n, -half), add(line, n, half), 0.3))
 
     drains = []
     for way in site.aisles:
@@ -452,7 +454,7 @@ def _markings_of(params: CarParkParams, site: Site, use: Materials) -> list[Docu
         n = left_of(t)
         for part in (0.3, 0.75):
             at = add(add(way.a, t, math.dist(way.a, way.b) * part), n, way.width_m / 2 - 0.45)
-            drains.append(_segment(add(at, t, -0.22), add(at, t, 0.22), 0.3))
+            drains.append(paint_segment(add(at, t, -0.22), add(at, t, 0.22), 0.3))
 
     return [
         *_markings("bay_lines", white, _bay_lines(site), left),
@@ -606,7 +608,7 @@ def _planting(
             size = mm(min(radius, 3.0))
             if not clear(at, size):
                 return
-            put("tree", _tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
+            put("tree", parametric_tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
 
     paved = [
         site.outline,
@@ -869,17 +871,21 @@ def _roof(
         lines, patches = [], []
         for s in np.arange(-box.length_m / 2 + spacing, box.length_m / 2 - 0.2, spacing):
             at = float(s)
-            lines.append(_segment(place(at, -box.width_m / 2), place(at, box.width_m / 2), 0.05))
+            lines.append(
+                paint_segment(place(at, -box.width_m / 2), place(at, box.width_m / 2), 0.05)
+            )
             if kind != "roof_metal" and rng.random() < curve(c, 0.04, 0.25):
                 v = float(rng.uniform(-half_w, half_w))
                 long = float(rng.uniform(0.4, 1.2))
                 wide = float(rng.uniform(0.3, 0.6))
-                patches.append(_segment(place(at, v - long / 2), place(at, v + long / 2), wide))
+                patches.append(
+                    paint_segment(place(at, v - long / 2), place(at, v + long / 2), wide)
+                )
         layers += _markings("seams", use(material), lines, left)
         if patches:
-            tone = use.tone(f"{kind}_patch", kind, "grime", 0.2)
+            tone = use.tone(f"{kind}patch_asphalt", kind, "grime", 0.2)
             layers += _markings("seam_patches", tone, patches, 0.9)
-    grates = [_segment(place(s - 0.12, v), place(s + 0.12, v), 0.24) for s, v, _ in drains]
+    grates = [paint_segment(place(s - 0.12, v), place(s + 0.12, v), 0.24) for s, v, _ in drains]
     layers += _markings("outlets", use("sealant"), grates, 1.0)
     base = {"material": use(kind), "brightness": {"cv": cv, "scales_m": scales}}
     return {"type": "layered", "base": base, "layers": layers}
@@ -942,8 +948,8 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     kind = params.layout if params.layout != "any" else choose(params.bays, params.seed)
     site = make_site(kind, params.bays, params.standard, params.seed)
     use = Materials(params)
-    ageing = _ageing(params)
-    base_role = _asphalt(use, ageing)
+    ageing = wear_ageing(params)
+    base_role = asphalt_surface(use, ageing)
     parked = place_cars(
         site,
         use,
@@ -959,7 +965,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     cars, stains = parked.objects, list(parked.stains)
 
     layers = _wear(params, site, use)
-    layers += _oil_layers(params, None, use, stains)  # type: ignore[arg-type]
+    layers += oil_drips(params, use, stains)
     layers += _paving(params, site, use)
     layers += _markings_of(params, site, use)
     layers += _dirt(params, site, use)

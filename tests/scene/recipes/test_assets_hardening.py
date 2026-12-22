@@ -20,7 +20,7 @@ from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.projects import create_project
 from orss.services.recipes import recipe_document, save_recipe
 
-CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
+PARKING = importlib.import_module("orss.scene.recipes._parking")
 SLOT = [{"name": "body", "material_class": "metal"}]
 
 
@@ -102,16 +102,16 @@ def test_crowns_stay_out_of_the_building_and_each_other(library: AssetLibrary) -
 def test_each_standard_has_its_own_mix_and_paints(
     library: AssetLibrary, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    rare = dict.fromkeys(CAR_PARK._MODELS, 0.001)
+    rare = dict.fromkeys(PARKING.VEHICLE_WORDS, 0.001)
     mixes = {
         "uk": {**rare, "hatchback": 0.9, "suv": 0.1},
         "us": {**rare, "hatchback": 0.1, "suv": 0.9},
     }
-    monkeypatch.setattr(CAR_PARK, "_MIX", mixes)
+    monkeypatch.setattr(PARKING, "FLEET_MIX", mixes)
     monkeypatch.setattr(
-        CAR_PARK, "_PAINTS", {"uk": (("car_red", 1.0),), "us": (("car_blue", 1.0),)}
+        PARKING, "FLEET_PAINTS", {"uk": (("car_red", 1.0),), "us": (("car_blue", 1.0),)}
     )
-    monkeypatch.setattr(CAR_PARK, "_MODEL_CAP", 1.0)
+    monkeypatch.setattr(PARKING, "MODEL_CAP", 1.0)
     for standard, paint, most, least in (
         ("uk", "red", "hatchback", "suv"),
         ("us", "blue", "suv", "hatchback"),
@@ -123,9 +123,9 @@ def test_each_standard_has_its_own_mix_and_paints(
 
 
 def test_the_published_shares_add_up() -> None:
-    for paints in CAR_PARK._PAINTS.values():
+    for paints in PARKING.FLEET_PAINTS.values():
         assert sum(share for _, share in paints) == pytest.approx(1.0)
-    assert dict(CAR_PARK._PAINTS["us"])["car_grey"] == 0.21
+    assert dict(PARKING.FLEET_PAINTS["us"])["car_grey"] == 0.21
 
 
 def test_the_description_says_when_the_mix_cannot_be_met(library: AssetLibrary) -> None:

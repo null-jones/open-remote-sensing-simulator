@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes._common import stream
+from orss.scene.recipes._parking import accessible_bays
 from orss.scene.recipes.parking.geometry import (
     Occupied,
     Point,
@@ -35,15 +36,6 @@ from orss.scene.recipes.parking.types import TYPES, Draws, Plan
 
 EDGE_M = 8.0
 """How far the scene reaches past the site; the access roads end there."""
-
-
-def accessible_bays(bays: int) -> int:
-    """ADA 2010 table 208.2 up to 500 spaces."""
-    for limit, count in ((25, 1), (50, 2), (75, 3), (100, 4), (150, 5), (200, 6), (300, 7),
-                         (400, 8)):  # fmt: skip
-        if bays <= limit:
-            return count
-    return 9
 
 
 def choose(bays: int, seed: int) -> str:
