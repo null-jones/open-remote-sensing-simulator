@@ -33,6 +33,7 @@ from orss.specs.base import (
     raise_problems,
 )
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = ["Acquisition", "EffectiveAcquisition", "effective_acquisition"]
 
@@ -92,7 +93,7 @@ class Acquisition(SpecModel):
         lt=360,
         description="Direction from the scene to the sensor, clockwise from north.",
     )
-    image_top_azimuth_deg: FiniteFloat | None = Field(
+    image_top_azimuth_deg: Annotated[FiniteFloat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         ge=0,
         lt=360,

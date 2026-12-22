@@ -85,6 +85,7 @@ from orss.specs.base import (
     suffix_extension,
 )
 from orss.specs.codes import IssueCode, Severity
+from orss.specs.hashing import NEW_FIELD, NOT_IN_IMAGE, Added
 
 __all__ = [
     "CLASS_PATTERN",
@@ -683,7 +684,7 @@ class SceneObject(SpecModel):
         "labelled once, and are named by the group. Default: the object is a thing on its own.",
     )
 
-    seat: Seat | None = Field(
+    seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="How the object is put on terrain; flat ground ignores it. 'lowest': "
         "upright, on the lowest ground under its footprint, so that no corner stands clear "
@@ -691,7 +692,7 @@ class SceneObject(SpecModel):
         "under its position (default for mesh and sphere). 'tilt': turned to the slope under "
         "it, as a parked vehicle (default for plane).",
     )
-    level_with: Id | None = Field(
+    level_with: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="On terrain, stand on the same level as this extruded polygon (another part "
         "of one building): the lowest ground under all of them. It may not itself have "
@@ -741,7 +742,7 @@ class ScatterChoice(SpecModel):
         "on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a "
         "plane or mesh).",
     )
-    seat: Seat | None = Field(
+    seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None, description="How each copy is put on terrain, as for an object."
     )
 
@@ -1360,7 +1361,7 @@ class SceneSpec(SpecModel):
     kind: Literal["scene"] = Field(description="Document kind; always 'scene'.")
     schema_version: SchemaVersion = Field(description="Version of the scene spec; 0.")
     metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
-    provenance: SceneProvenance | None = Field(
+    provenance: Annotated[SceneProvenance | None, NOT_IN_IMAGE] = Field(
         default=None, description="Where the content comes from, for credit."
     )
     origin: GeodeticOrigin | None = Field(
