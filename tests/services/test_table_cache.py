@@ -15,7 +15,7 @@ from orss.atmosphere import (
 )
 from orss.core import SpectralGrid
 from orss.services import table_cache
-from orss.services.table_cache import cached_compute, table_cache_root
+from orss.services.table_cache import cache_problem, cached_compute, table_cache_root
 
 BACKEND = AnalyticBackend(synthetic_solar_irradiance())
 STATE = AtmosphereState(
@@ -108,3 +108,22 @@ def test_a_changed_request_is_another_entry(
     other = cached_compute(BACKEND, replace(STATE, aod_550nm=0.3), GEOMETRY, GRID)
     assert other != first
     assert len(entries(tmp_path)) == 2
+
+
+def test_the_cache_folder_may_be_named_with_a_tilde(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", "/somewhere")
+    monkeypatch.setenv("ORSS_TABLE_CACHE", "~/x")
+    assert table_cache_root() == Path("/somewhere/x")
+
+
+def test_a_cache_folder_that_cannot_be_made_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(blocker / "cache"))
+    problem = cache_problem()
+    assert problem is not None
+    assert "every run computes them again" in problem
+    monkeypatch.setenv("ORSS_TABLE_CACHE", "off")
+    assert cache_problem() is None

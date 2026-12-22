@@ -1,5 +1,6 @@
 """WP-1.4k: simulations use the multiple-scattering atmosphere, through the service."""
 
+import itertools
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +10,7 @@ import numpy as np
 import pytest
 
 from orss.atmosphere.gas import GasTable, save_gas_table
-from orss.atmosphere.solar_irradiance import solar_irradiance_from_arrays
+from orss.atmosphere.solar_irradiance import SolarSpectrum, solar_irradiance_from_arrays
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
@@ -68,13 +69,16 @@ def resolve(
     *,
     altitude_m: float = 786_000.0,
     gas_table: GasTable | str | Path | None = None,
+    solar: SolarSpectrum = FLAT,
+    use_gas_table: bool = True,
 ) -> AtmosphereSetup:
     return resolve_atmosphere(
         atmosphere,
         acquisition=acquisition(altitude_m),
-        solar_1au=FLAT,
+        solar_1au=solar,
         grid=grid,
         gas_table=gas_table,
+        use_gas_table=use_gas_table,
     )
 
 
@@ -405,13 +409,75 @@ def test_the_notes_say_what_the_table_lacks() -> None:
     assert notes == ("The gas table lacks: NO2; H2O continuum.",)
 
 
-def test_band_tails_beyond_the_table_use_its_end_values() -> None:
-    # Cells 2000-2008 nm, the last one absorbing; the grid's bins run from 1997 to 2015 nm.
+def test_beyond_the_table_only_the_gas_is_held() -> None:
+    """Review of WP-1.4k, finding 1. Cells 2000-2008 nm, the last one absorbing; the grid's bins
+    run from 1997 to 2015 nm. Beyond the table the gas is the end cell's, and the solar
+    irradiance and the scattering are those of the wavelength itself, as without gas."""
     gas = table(2000.0, 4, range(3, 4))
     grid = SpectralGrid([1997.0, 2001.0, 2011.0, 2015.0])
-    setup = resolve(spec(aod_550nm=0.0), grid, gas_table=gas)
-    assert any("end values stand" in w.message for w in setup.warnings)
-    ratio = setup.compute_tables().two_way_direct_w_m2_nm / 1.5
+    state = spec(aod_550nm=0.3)
+    tables = resolve(state, grid, gas_table=gas).compute_tables()
+    free = resolve(state, grid, use_gas_table=False).compute_tables()
+    ratio = tables.two_way_direct_w_m2_nm / free.two_way_direct_w_m2_nm
     mass = 1 / MU0 + 1 / MUV
     band = 0.5 * (math.exp(-STRONG * mass) + math.exp(-WEAK * mass))
     assert ratio[[0, 3]] == pytest.approx([1.0, band], rel=3e-3, abs=0)
+    assert tables.solar_irradiance_toa_w_m2_nm == pytest.approx(
+        free.solar_irradiance_toa_w_m2_nm, rel=1e-9, abs=0
+    )
+
+
+def test_each_cell_takes_its_own_solar_mean() -> None:
+    """A spectrum that changes from one nanometre to the next: bin i has its own value, with and
+    without bins beyond the table (review finding 5; an index shifted by a few cells showed
+    nothing before)."""
+    wavelength = np.arange(1980.0, 2030.0, 0.5)
+    values = 1.0 + 0.5 * np.sin(wavelength * 1.7)
+    sun = solar_irradiance_from_arrays(wavelength, values, label="structured")
+    grid = SpectralGrid(np.arange(1997.0, 2015.0))
+    tables = resolve(
+        spec(aod_550nm=0.1), grid, gas_table=table(2000.0, 8, range(3, 4)), solar=sun
+    ).compute_tables()
+    # The mean of each cell (1 nm cells below the table, 2 nm ones in it), then of the cells
+    # under each bin.
+    edges = np.concatenate([[1997.0, 1998.0, 1999.0], 2000.0 + 2.0 * np.arange(9)])
+    means = [
+        sun.on_grid(
+            SpectralGrid([low - (high - low) / 2, (low + high) / 2, high + (high - low) / 2])
+        ).values[1]
+        for low, high in itertools.pairwise(edges)
+    ]
+    expected = []
+    for low, high in itertools.pairwise(grid.bin_edges_nm):
+        overlap = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
+        expected.append(float(overlap @ np.array(means) / overlap.sum()))
+    assert tables.solar_irradiance_toa_w_m2_nm == pytest.approx(expected, rel=1e-9, abs=0)
+
+
+def test_the_gases_follow_the_surface_pressure() -> None:
+    """The O2 column is proportional to the surface pressure: review finding 5."""
+    grid = SpectralGrid([2002.0, 2003.0])
+    gas = table(2000.0, 4, range(0, 4))
+    mass = 1 / MU0 + 1 / MUV
+    for pressure in (1013.25, 700.0):
+        state = spec(aod_550nm=0.0, surface_pressure_hpa=pressure)
+        tables = resolve(state, grid, gas_table=gas).compute_tables()
+        free = resolve(state, grid, use_gas_table=False).compute_tables()
+        share = pressure / 1013.25
+        band = 0.5 * (math.exp(-STRONG * mass * share) + math.exp(-WEAK * mass * share))
+        ratio = tables.two_way_direct_w_m2_nm / free.two_way_direct_w_m2_nm
+        assert ratio[0] == pytest.approx(band, rel=5e-3, abs=0)
+
+
+def test_scattering_is_that_of_the_cell_centre() -> None:
+    """Review finding 4: where in its cell a point's cross-section was taken changes nothing
+    but the gas."""
+    grid = SpectralGrid([743.0, 745.0])
+    gas = table(740.0, 4, range(1, 3))
+    moved = replace(gas, wavelength_nm=gas.cell_edges_nm[gas.point_cell] + np.tile([0.1, 1.9], 4))
+    state = spec(aod_550nm=0.2)
+    one = resolve(state, grid, gas_table=gas).compute_tables()
+    two = resolve(state, grid, gas_table=moved).compute_tables()
+    assert two.path_radiance_w_m2_sr_nm == pytest.approx(
+        one.path_radiance_w_m2_sr_nm, rel=1e-12, abs=0
+    )

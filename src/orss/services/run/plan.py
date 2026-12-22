@@ -17,9 +17,9 @@ from numpy.typing import NDArray
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.core import BandSet, SpectralGrid
 from orss.errors import RenderError, SpecValidationError
-from orss.instrument import band_set_from_spec, detector_parameters_from_spec
+from orss.instrument import band_radiance, band_set_from_spec, detector_parameters_from_spec
 from orss.instrument.params import DetectorParameters
-from orss.instrument.spec.models import CORE_SUPPORT_LOG2
+from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
 from orss.render.scene import RenderScene
@@ -271,6 +271,48 @@ def _compile(
         ) from exc
 
 
+#: A band with more than this share of its response beyond the gas table is named.
+_BEYOND_SHARE = 0.01
+_BEYOND_NAMED = 8
+
+
+def _beyond_gas_table(
+    atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
+) -> list[Issue]:
+    """Which bands rest on gas absorption extrapolated beyond the table, and how much."""
+    table = getattr(atmosphere.backend, "gas_table", None)
+    if table is None:
+        return []
+    low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
+    edges = grid.bin_edges_nm
+    inside = np.clip(np.minimum(edges[1:], high) - np.maximum(edges[:-1], low), 0.0, None)
+    outside = 1.0 - inside / np.diff(edges)
+    if not outside.any():
+        return []
+    share = band_radiance(outside, grid, band_set).mean_radiance_w_m2_sr_nm
+    named = [
+        f"{band.center_nm:g} nm ({100 * s:.0f} %)"
+        for band, s in zip(sensor.band_table(), share, strict=True)
+        if s > _BEYOND_SHARE
+    ]
+    if not named:
+        return []
+    more = f" and {len(named) - _BEYOND_NAMED} more" if len(named) > _BEYOND_NAMED else ""
+    message = (
+        f"gas absorption beyond the table ({low:g} to {high:g} nm) is that of its end cell, an "
+        "extrapolation; share of the response there: " + ", ".join(named[:_BEYOND_NAMED]) + more
+    )
+    return [
+        Issue(
+            "atmosphere",
+            "/model/profile",
+            IssueCode.APPROXIMATED,
+            message,
+            severity=Severity.WARNING,
+        )
+    ]
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -334,6 +376,7 @@ def plan_run(
         grid=grid,
     )
     warnings.extend(atmosphere.warnings)
+    warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
 
     needed = [b.support_nm(CORE_SUPPORT_LOG2) for b in sensor.band_table()]
     resolver = RunSpectra(transfer_nm, pack, needed, lambda: open_leaves(leaves))

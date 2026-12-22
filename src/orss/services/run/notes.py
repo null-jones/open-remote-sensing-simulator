@@ -4,6 +4,7 @@ material's spectrum is, and the warning that the run's sun replaced the scene's.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from orss.atmosphere.sun import solar_position
 from orss.render.setup import sun_angles_deg
@@ -24,6 +25,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "ILLUSTRATIVE",
+    "brief_notes",
     "key_notes",
     "material_sources",
     "opaque_vegetation",
@@ -167,3 +169,72 @@ def sun_override_warning(bundle: RunBundle) -> Issue | None:
         f"{ours[1]:.1f} degrees",
         severity=Severity.WARNING,
     )
+
+
+#: Names a brief note lists before "and N more", and characters of a quoted warning.
+_NAMES = 3
+_QUOTE = 90
+
+
+def _some(names: Sequence[str]) -> str:
+    more = len(names) - _NAMES
+    return ", ".join(names[:_NAMES]) + (f" and {more} more" if more > 0 else "")
+
+
+def _first(texts: Sequence[str]) -> str:
+    text = texts[0]
+    return text if len(text) <= _QUOTE else text[: _QUOTE - 3].rstrip() + "..."
+
+
+def brief_notes(
+    *,
+    preview: bool,
+    sun: tuple[float, float] | None,
+    layout: Sequence[str],
+    renderer: Sequence[str],
+    opaque: Sequence[str],
+    noise: str | None,
+    materials: dict[str, str],
+    no_gas_absorption: bool,
+    synthetic_sun: bool,
+    image_surroundings: bool,
+    view_angle: str | None,
+    surface_reflectance: bool,
+) -> tuple[str, ...]:
+    """The notes a terminal shows: one short sentence or two each, the most important first.
+
+    The full text of each is in ``summary.json``. ``sun`` is ``(zenith, azimuth)`` when the run's
+    sun replaced the scene's; ``noise`` and ``view_angle`` are already short.
+    """
+    notes: list[str] = []
+    if preview:
+        notes.append("Preview: coarse pixels and few samples; not for measurements.")
+    if sun is not None:
+        notes.append(
+            f"The sun comes from the run's time and place (zenith {sun[0]:.0f}, azimuth "
+            f"{sun[1]:.0f} degrees), not from the scene."
+        )
+    if layout:
+        notes.append(f"Layout: {len(layout)} warning(s), see `orss check`. {_first(layout)}")
+    if any(text.startswith("leaf transmittance") for text in renderer):
+        notes.append("Leaf transmittance was lowered to 1 - reflectance where the two exceeded 1.")
+    if others := [text for text in renderer if not text.startswith("leaf transmittance")]:
+        notes.append(f"Renderer: {len(others)} warning(s). {_first(others)}")
+    if opaque:
+        notes.append(f"Typed-in leaves are opaque, so too dark in near infrared: {_some(opaque)}.")
+    if noise:
+        notes.append(noise)
+    illustrative = sorted(n for n, t in materials.items() if t.startswith(ILLUSTRATIVE))
+    if illustrative:
+        notes.append(f"Typed-in spectra, not measurements: {_some(illustrative)}.")
+    if no_gas_absorption:
+        notes.append("No gas absorption: no water vapour, oxygen or ozone features.")
+    if synthetic_sun:
+        notes.append("The solar spectrum is a synthetic black body, not a measurement.")
+    if image_surroundings:
+        notes.append("Surroundings are the image's own mean; set run:/surroundings if they differ.")
+    if view_angle:
+        notes.append(view_angle)
+    if surface_reflectance:
+        notes.append("surface_reflectance is material albedo: no shadow, shading or slope.")
+    return tuple(notes)

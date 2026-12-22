@@ -318,6 +318,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/documents/{kind}/{name}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Edit */
+        get: operations["getFileEdit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/documents/{kind}/{name}/file/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard */
+        post: operations["discardFileEdit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/documents/{kind}/{name}/file/take-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take In */
+        post: operations["takeInFileEdit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/documents/{kind}/{name}/history": {
         parameters: {
             query?: never;
@@ -346,6 +397,26 @@ export interface paths {
         put?: never;
         /** Restore */
         post: operations["restoreRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/file-edits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Edits
+         * @description Files under ``documents/`` that do not hold their document's current revision.
+         */
+        get: operations["listFileEdits"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -509,6 +580,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/runs/{name}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check
+         * @description Summary and geometry checks of a saved run, at its current revisions.
+         */
+        get: operations["getRunCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/runs/{name}/plan.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Plan
+         * @description The top-down plan of a saved run.
+         */
+        get: operations["getRunPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/schemas": {
         parameters: {
             query?: never;
@@ -547,6 +658,50 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Band */
+        Band: {
+            /** Center Nm */
+            center_nm: number;
+            /** Fwhm Nm */
+            fwhm_nm: number;
+            /** Id */
+            id: string;
+        };
+        /** BandSummary */
+        BandSummary: {
+            /** Bands */
+            bands: components["schemas"]["Band"][];
+            /** Count */
+            count: number;
+            /** First Center Nm */
+            first_center_nm: number;
+            /** Last Center Nm */
+            last_center_nm: number;
+            /** Narrowest Fwhm Nm */
+            narrowest_fwhm_nm: number;
+            /** Widest Fwhm Nm */
+            widest_fwhm_nm: number;
+        };
+        /** CameraSummary */
+        CameraSummary: {
+            /** Image Centre Ground M */
+            image_centre_ground_m: [
+                number,
+                number
+            ];
+            /** Position M */
+            position_m: [
+                number,
+                number,
+                number
+            ];
+            /** Slant Range M */
+            slant_range_m: number;
+            /** View Azimuth Deg */
+            view_azimuth_deg: number;
+            /** View Zenith Deg */
+            view_zenith_deg: number;
+        };
         /**
          * Change
          * @description One difference between two revisions, addressed by JSON Pointer.
@@ -878,6 +1033,142 @@ export interface components {
             path: string;
         };
         /**
+         * FileEdit
+         * @description A file under ``documents/`` that does not hold its document's current revision.
+         */
+        FileEdit: {
+            /**
+             * Holds Revision
+             * @description An earlier revision with exactly this content; null: it was edited.
+             */
+            holds_revision: number | null;
+            kind: components["schemas"]["DocumentKind"];
+            /** Message */
+            message: string;
+            /** Name */
+            name: string;
+            /**
+             * Path
+             * @description Project-relative path of the file.
+             */
+            path: string;
+            /**
+             * Revision
+             * @description The current revision; null: never saved.
+             */
+            revision: number | null;
+        };
+        /**
+         * Footprint
+         * @description Ground points ``[east, north]`` of the image corners.
+         */
+        Footprint: {
+            /** Bottom Left M */
+            bottom_left_m: [
+                number,
+                number
+            ];
+            /** Bottom Right M */
+            bottom_right_m: [
+                number,
+                number
+            ];
+            /** East Range M */
+            east_range_m: [
+                number,
+                number
+            ];
+            /** North Range M */
+            north_range_m: [
+                number,
+                number
+            ];
+            /** Top Left M */
+            top_left_m: [
+                number,
+                number
+            ];
+            /** Top Right M */
+            top_right_m: [
+                number,
+                number
+            ];
+        };
+        /** Grid */
+        Grid: {
+            /** Count */
+            count: number;
+            /** Start Nm */
+            start_nm: number;
+            /** Step Nm */
+            step_nm: number;
+            /** Stop Nm */
+            stop_nm: number;
+        };
+        /**
+         * HandEdit
+         * @description One changed file, as needed to decide what to do with it.
+         */
+        HandEdit: {
+            /** Can Discard */
+            can_discard: boolean;
+            /** Can Take In */
+            can_take_in: boolean;
+            /**
+             * Diff
+             * @description Unified diff from the saved revision to the file.
+             */
+            diff: string;
+            /**
+             * Digest
+             * @description SHA-256 of the file; send it back to act on this text.
+             */
+            digest: string;
+            edit: components["schemas"]["FileEdit"];
+            /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["IssueInfo"][];
+            /**
+             * Recovery
+             * @description Where the file's text is after discarding: a revision in the history, only a file in the revision store, or nowhere.
+             * @enum {string}
+             */
+            recovery: "history" | "file" | "none";
+            /**
+             * Recovery Note
+             * @description One or two sentences saying the same.
+             */
+            recovery_note: string;
+        };
+        /** HandEditDiscard */
+        HandEditDiscard: {
+            /**
+             * Author
+             * @default anonymous
+             */
+            author: string;
+            /**
+             * Digest
+             * @description The `digest` of the text being discarded.
+             */
+            digest: string;
+        };
+        /** HandEditTakeIn */
+        HandEditTakeIn: {
+            /**
+             * Author
+             * @default anonymous
+             */
+            author: string;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+        };
+        /**
          * HistoryResult
          * @description A page of a document's revisions, newest first.
          *
@@ -951,6 +1242,17 @@ export interface components {
              * @description Image width, pixels.
              */
             width: number;
+        };
+        /** ImageSummary */
+        ImageSummary: {
+            /** Columns */
+            columns: number;
+            /** Right Points To Azimuth Deg */
+            right_points_to_azimuth_deg: number | null;
+            /** Rows */
+            rows: number;
+            /** Top Points To Azimuth Deg */
+            top_points_to_azimuth_deg: number | null;
         };
         /** Info */
         Info: {
@@ -1367,6 +1669,54 @@ export interface components {
              */
             wavelength_nm: number[] | null;
         };
+        /** LocatedProblem */
+        LocatedProblem: {
+            /** Code */
+            code: string;
+            /** Count */
+            count: number;
+            /** Message */
+            message: string;
+            /**
+             * Objects
+             * @default []
+             */
+            objects: components["schemas"]["ObjectSource"][];
+        };
+        /**
+         * ObjectCounts
+         * @description Objects of the expanded scene, the ground not counted. The view counts are ``None``
+         *     without a camera; they ignore one object hiding another.
+         */
+        ObjectCounts: {
+            /** In View */
+            in_view?: number | null;
+            /** Out Of View */
+            out_of_view?: number | null;
+            /** Partly In View */
+            partly_in_view?: number | null;
+            /**
+             * Partly In View Names
+             * @default []
+             */
+            partly_in_view_names: string[];
+            /** Total */
+            total: number;
+        };
+        /**
+         * ObjectSource
+         * @description Where an object of the expanded scene is written in the scene document.
+         */
+        ObjectSource: {
+            /** Id */
+            id: string;
+            /** Key */
+            key: string | null;
+            /** Line */
+            line: number | null;
+            /** Section */
+            section: string | null;
+        };
         /**
          * OperationInfo
          * @description What an interface shows about an operation: name, description, JSON Schema of its
@@ -1395,6 +1745,11 @@ export interface components {
         PatchResult: {
             /** Base Revision Id */
             base_revision_id: string;
+            /**
+             * Base Revision Number
+             * @description The revision the patch was applied to.
+             */
+            base_revision_number: number;
             /**
              * Changed
              * @description The patched document differs from the current revision.
@@ -1437,6 +1792,39 @@ export interface components {
              * @description The patched document passes validation.
              */
             valid: boolean;
+        };
+        /**
+         * PinnedInput
+         * @description What the run used for its scene, sensor or atmosphere.
+         */
+        PinnedInput: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string | null;
+            /** Reference */
+            reference: string;
+            /** Revision */
+            revision: number | null;
+        };
+        /**
+         * PixelSize
+         * @description Ground length of one pixel: ``horizontal`` left to right in the image, ``vertical`` top
+         *     to bottom.
+         */
+        PixelSize: {
+            /** Horizontal M */
+            horizontal_m: number;
+            /** Vertical M */
+            vertical_m: number;
+        };
+        /** PixelSummary */
+        PixelSummary: {
+            at_centre: components["schemas"]["PixelSize"] | null;
+            largest: components["schemas"]["PixelSize"] | null;
+            /** Nadir Gsd M */
+            nadir_gsd_m: number;
+            smallest: components["schemas"]["PixelSize"] | null;
         };
         /** PresetInfo */
         PresetInfo: {
@@ -1790,6 +2178,69 @@ export interface components {
             timestamp_utc: string;
         };
         /**
+         * RunReport
+         * @description A run's summary and geometry checks at the revisions in ``inputs``.
+         */
+        RunReport: {
+            counts: components["schemas"]["ObjectCounts"];
+            /** Inputs */
+            inputs: components["schemas"]["PinnedInput"][];
+            /**
+             * Key
+             * @description Changes when the plan picture may have changed.
+             */
+            key: string;
+            /**
+             * Notes
+             * @default []
+             */
+            notes: string[];
+            /**
+             * Partly In View
+             * @default []
+             */
+            partly_in_view: components["schemas"]["ObjectSource"][];
+            /**
+             * Problems
+             * @default []
+             */
+            problems: components["schemas"]["LocatedProblem"][];
+            /** Revision */
+            revision: number;
+            /** Run */
+            run: string;
+            summary: components["schemas"]["RunSummary"];
+            /** Text */
+            text: string;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: components["schemas"]["IssueInfo"][];
+        };
+        /**
+         * RunSummary
+         * @description What a run will produce, before anything is rendered.
+         */
+        RunSummary: {
+            bands: components["schemas"]["BandSummary"];
+            camera: components["schemas"]["CameraSummary"];
+            /** Camera Rays */
+            camera_rays: number;
+            /** Cost Estimate */
+            cost_estimate?: null;
+            footprint: components["schemas"]["Footprint"] | null;
+            image: components["schemas"]["ImageSummary"];
+            /** Outputs */
+            outputs: string[];
+            pixel: components["schemas"]["PixelSummary"];
+            /** Samples Per Pixel */
+            samples_per_pixel: number;
+            spectral_grid: components["schemas"]["Grid"];
+            sun: components["schemas"]["SunSummary"] | null;
+            transfer_grid: components["schemas"]["Grid"];
+        };
+        /**
          * SaveResult
          * @description Outcome of saving a document.
          *
@@ -1879,6 +2330,19 @@ export interface components {
              */
             valid: string[];
         };
+        /**
+         * SetAside
+         * @description Outcome of discarding a hand edit.
+         */
+        SetAside: {
+            /** Message */
+            message: string;
+            /**
+             * Recovery
+             * @enum {string}
+             */
+            recovery: "history" | "file" | "none";
+        };
         /** Spectrum */
         Spectrum: {
             /** Col */
@@ -1896,6 +2360,17 @@ export interface components {
             values: (number | null)[];
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
+        };
+        /** SunSummary */
+        SunSummary: {
+            /** Shadow Azimuth Deg */
+            shadow_azimuth_deg: number | null;
+            /** Shadow Length M Per M Height */
+            shadow_length_m_per_m_height: number | null;
+            /** Solar Azimuth Deg */
+            solar_azimuth_deg: number;
+            /** Solar Zenith Deg */
+            solar_zenith_deg: number;
         };
     };
     responses: never;
@@ -2875,6 +3350,140 @@ export interface operations {
             };
         };
     };
+    getFileEdit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                kind: "scene" | "sensor" | "atmosphere" | "run";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandEdit"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    discardFileEdit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                kind: "scene" | "sensor" | "atmosphere" | "run";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandEditDiscard"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetAside"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    takeInFileEdit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                kind: "scene" | "sensor" | "atmosphere" | "run";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandEditTakeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveResult"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getDocumentHistory: {
         parameters: {
             query?: {
@@ -2944,6 +3553,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SaveResult"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listFileEdits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEdit"][];
                 };
             };
             /** @description The request was refused. */
@@ -3427,6 +4076,95 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RegionSpectrum"];
                 };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getRunCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getRunPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused. */
             "4XX": {

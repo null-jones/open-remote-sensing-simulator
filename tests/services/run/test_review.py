@@ -565,6 +565,7 @@ KEPT = {
     "roulette_from",
     "roulette_survival",
     "stratify_pixels",
+    "noise_sub_nets",  # calibration of the renderer's noise estimate only
     "sky_sampling",
     "samples_per_batch",
     "buffer_limit",

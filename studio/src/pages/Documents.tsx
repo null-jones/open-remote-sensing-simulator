@@ -27,7 +27,14 @@ export function useDocuments(slug: string) {
   });
 }
 
-export function Documents(props: { slug: string; project: string; kind?: string; name?: string }) {
+export function Documents(props: {
+  slug: string;
+  project: string;
+  kind?: string;
+  name?: string;
+  /** A line of the open document to go to. */
+  line?: number;
+}) {
   const { slug, project, kind, name } = props;
   const documents = useDocuments(slug);
   const unsaved = useDraftList(project);
@@ -117,6 +124,7 @@ export function Documents(props: { slug: string; project: string; kind?: string;
           project={project}
           {...current}
           documents={saved}
+          line={props.line}
         />
       ) : (
         <div className="page">

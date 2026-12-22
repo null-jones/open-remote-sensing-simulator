@@ -29,6 +29,7 @@ from orss.errors import CacheDirectoryError
 __all__ = [
     "TABLE_CACHE_SIZE_VARIABLE",
     "TABLE_CACHE_VARIABLE",
+    "cache_problem",
     "cached_compute",
     "has_entry",
     "table_cache_root",
@@ -48,7 +49,10 @@ def table_cache_root() -> Path | None:
     if given.lower() in _OFF:
         return None
     if given:
-        return Path(given)
+        try:
+            return Path(given).expanduser()
+        except RuntimeError:  # no home directory
+            return Path(given)
     try:
         if sys.platform == "darwin":
             base = Path.home() / "Library" / "Caches"
@@ -118,6 +122,18 @@ def has_entry(
         backend.name, backend.version, backend_class_name(backend), state, geometry, grid
     )
     return (root / _fingerprint() / f"{key}.npz").is_file()
+
+
+def cache_problem() -> str | None:
+    """Why the cache that is switched on cannot be used, or ``None``."""
+    root = table_cache_root()
+    if root is None:
+        return None
+    try:
+        TableCache(root / _fingerprint())
+    except CacheDirectoryError as exc:
+        return f"atmosphere tables are not kept, every run computes them again: {exc}"
+    return None
 
 
 def cached_compute(

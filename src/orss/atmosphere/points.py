@@ -2,20 +2,21 @@
 
 A gas table gives thousands of points, each with its own absorption optical depth per layer.
 Every point is solved with :data:`POINT_STREAMS` streams and multiplied by the ratio of the
-full-stream solution to that one, computed at a few *anchors*: wavelengths spaced by at most
-:data:`ANCHOR_SPACING` and column absorption depths :data:`ANCHOR_DEPTHS`. An anchor takes the
-vertical distribution of the requested point nearest to it, scaled to its depth, and the ratio
-is interpolated linearly in ``ln(wavelength)`` and ``log10(depth)``. The sky shapes are chosen
-from the anchors' skies and each point's sky is interpolated between them in the same way.
+full-stream solution to that one, computed at a few *anchors*: the wavelengths
+:data:`ANCHOR_WAVELENGTHS_NM`, the column absorption depths :data:`ANCHOR_DEPTHS`, and two
+vertical distributions of the absorber from well mixed to low-lying. The ratio is
+interpolated linearly in ``ln(wavelength)``, ``log10(depth)`` and the point's own share of
+absorption below :data:`PROFILE_SPLIT_M`, and each point's sky between the anchors' skies in the
+same way. The sky shapes are chosen from the skies of a fixed set of anchors, so no result at a
+point depends on the other points asked for.
 """
 
 from __future__ import annotations
 
-import math
 import multiprocessing
 import os
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
@@ -35,8 +36,23 @@ FloatArray = NDArray[np.float64]
 POINT_STREAMS = 8
 #: Column gas absorption optical depths of the anchors; deeper points take the last.
 ANCHOR_DEPTHS: tuple[float, ...] = (0.0, 0.03, 0.2, 0.8, 2.5, 8.0, 30.0)
-#: Largest ratio of neighbouring anchor wavelengths.
+#: Ratio of neighbouring anchor wavelengths.
 ANCHOR_SPACING = 1.2
+#: The anchor wavelengths, nm: fixed, so that no result depends on the request.
+ANCHOR_WAVELENGTHS_NM: tuple[float, ...] = (
+    *(250.0 * ANCHOR_SPACING**i for i in range(13)),
+    2600.0,
+)
+#: The height that separates the two vertical profiles of the anchors, m.
+PROFILE_SPLIT_M = 2000.0
+#: Scale heights of the anchors' absorbers, m, with increasing share of the depth below 2 km:
+#: a well-mixed gas with Doppler lines (0.22), with pressure-broadened lines (0.38) and water
+#: vapour (0.76). A point's own share is interpolated between them.
+ANCHOR_SCALE_HEIGHTS_M: tuple[float, ...] = (8000.0, 4200.0, 1400.0)
+#: Anchors whose skies the sky shapes are chosen from: ``(wavelength, depth, profile)``.
+_SKY_REFERENCES: tuple[tuple[int, int, int], ...] = tuple(
+    (p, q, r) for p in (4, 7) for q, r in ((0, 0), (3, 0), (3, 1), (3, 2), (5, 0), (5, 1), (5, 2))
+)
 _DEPTH_FLOOR = 0.01
 #: Below this a quantity (per unit extraterrestrial irradiance) is not worth correcting.
 _TINY = 1e-9
@@ -163,12 +179,28 @@ def _bracket(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64], 
     return lower.astype(np.int64), weight
 
 
+def anchor_shapes(levels_m: Sequence[float]) -> tuple[FloatArray, ...]:
+    """The share of each layer (top first, between ``levels_m``) of each anchor profile."""
+    levels = np.asarray(levels_m, dtype=np.float64)
+    shapes = (np.diff(np.exp(-levels / h)) for h in ANCHOR_SCALE_HEIGHTS_M)
+    return tuple(shape / shape.sum() for shape in shapes)
+
+
+def _share_below(
+    absorption: FloatArray, column: FloatArray, below: NDArray[np.bool_]
+) -> FloatArray:
+    return np.asarray(
+        np.where(column > 0, absorption[:, below].sum(axis=1) / np.maximum(column, _TINY), 0.0)
+    )
+
+
 def solve_points(
     fine: Solver,
     coarse: Solver,
     wavelength_nm: FloatArray,
     absorption: FloatArray,
-    default_shape: FloatArray,
+    shapes: tuple[FloatArray, ...],
+    below: NDArray[np.bool_],
     sky_shapes: int,
     solar_azimuth_deg: float,
     transmittance_down: FloatArray,
@@ -177,45 +209,49 @@ def solve_points(
 ) -> PointSolution:
     """The work behind ``DiscreteOrdinatesBackend.solve_points`` (arguments already checked).
 
-    ``default_shape`` is the share of each layer used for the anchor of a point without
-    absorption.
+    ``shapes`` are the shares of each layer in the column absorption of each anchor profile,
+    in the order of :data:`ANCHOR_SCALE_HEIGHTS_M`, and ``below`` marks the layers under
+    :data:`PROFILE_SPLIT_M`.
+    Nothing about an anchor depends on which points are asked for.
     """
     n = wavelength_nm.size
     column = absorption.sum(axis=1)
     log_wl = np.log(wavelength_nm)
-    low, high = float(log_wl.min()), float(log_wl.max())
-    count = 1 + math.ceil((high - low) / math.log(ANCHOR_SPACING) - 1e-9)
-    wl_nodes = np.linspace(low, high, max(count, 1))
+    wl_nodes = np.log(np.asarray(ANCHOR_WAVELENGTHS_NM))
     depth = np.log10(np.asarray(ANCHOR_DEPTHS) + _DEPTH_FLOOR)
-    point_depth = np.log10(column + _DEPTH_FLOOR)
+    profile_shares = np.array([float(shape[below].sum()) for shape in shapes])
+    share = _share_below(absorption, column, below)
 
     i_wl, f_wl = _bracket(wl_nodes, log_wl)
-    i_d, f_d = _bracket(depth, point_depth)
-    corners = [
-        (i_wl + a, i_d + b, (f_wl if a else 1.0 - f_wl) * (f_d if b else 1.0 - f_d))
-        for a in ((0, 1) if wl_nodes.size > 1 else (0,))
-        for b in (0, 1)
-    ]
+    i_d, f_d = _bracket(depth, np.log10(column + _DEPTH_FLOOR))
+    i_r, f_r = _bracket(profile_shares, share)
+    corners = []
+    for a in (0, 1):
+        for b in (0, 1):
+            for c in (0, 1):
+                weight = (f_wl if a else 1.0 - f_wl) * (f_d if b else 1.0 - f_d)
+                weight = weight * (f_r if c else 1.0 - f_r)
+                d = i_d + b
+                # Without absorption the profiles are the same anchor.
+                profile = np.where(d == 0, 0, i_r + c)
+                corners.append((i_wl + a, d, profile, weight))
     keys = sorted(
         {
-            (int(p), int(q))
-            for i, j, w in corners
-            for p, q, v in zip(i, j, w, strict=True)
+            (int(p), int(q), int(r))
+            for i, j, k, w in corners
+            for p, q, r, v in zip(i, j, k, w, strict=True)
             if v > 0.0
         }
     )
+    # The shapes of the sky come from a fixed set of anchors, whatever is asked for.
+    references = [key for key in _SKY_REFERENCES if key not in keys]
+    keys = references + keys
 
     anchors = np.empty((len(keys), 2, 4))
     skies = []
-    for a, (p, q) in enumerate(keys):
-        # The requested point nearest to the anchor gives its vertical distribution.
-        distance = np.abs(log_wl - wl_nodes[p]) / math.log(ANCHOR_SPACING) + np.abs(
-            point_depth - depth[q]
-        )
-        nearest = int(np.argmin(distance))
-        shape = absorption[nearest] / column[nearest] if column[nearest] > 0 else default_shape
-        layers = ANCHOR_DEPTHS[q] * shape
-        wavelength = float(np.exp(wl_nodes[p]))
+    for a, (p, q, r) in enumerate(keys):
+        layers = ANCHOR_DEPTHS[q] * shapes[r]
+        wavelength = ANCHOR_WAVELENGTHS_NM[p]
         for k, solver in enumerate((fine, coarse)):
             node = solver.solve(wavelength, layers, sky=k == 0)
             anchors[a, k] = (
@@ -227,14 +263,19 @@ def solve_points(
             if k == 0:
                 skies.append(node.sky_bins)
     ratio = np.where(anchors[:, 1] > _TINY, anchors[:, 0] / np.maximum(anchors[:, 1], _TINY), 1.0)
-    fit = SkyFit(np.stack(skies), anchors[:, 0, 1], sky_shapes)
+    candidates = [a for a, key in enumerate(keys) if key in _SKY_REFERENCES]
+    fit = SkyFit(np.stack(skies), anchors[:, 0, 1], sky_shapes, candidates)
 
     where = {key: a for a, key in enumerate(keys)}
     correction = np.zeros((n, 4))
     targets = np.zeros((n, fit.targets.shape[1]))
-    for i, j, w in corners:
+    for i, j, profiles, w in corners:
         index = np.array(
-            [where.get((int(p), int(q)), 0) for p, q in zip(i, j, strict=True)], dtype=np.int64
+            [
+                where.get((int(p), int(q), int(r)), 0)
+                for p, q, r in zip(i, j, profiles, strict=True)
+            ],
+            dtype=np.int64,
         )
         correction += w[:, np.newaxis] * ratio[index]
         targets += w[:, np.newaxis] * fit.targets[index]

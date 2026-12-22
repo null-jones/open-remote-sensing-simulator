@@ -79,9 +79,10 @@ class TraceSettings:
     sky_sampling: bool = False  # next-event estimation of the sky, with MIS
     samples_per_batch: int = 16
     buffer_limit: int = 2_000_000
+    noise_sub_nets: bool = False  # draw each group as its own net, for calibrating the estimate
 
 
-#: independent sub-nets that each pixel's samples are split into, for the noise estimate
+#: groups that each pixel's samples are split into for the noise estimate
 NOISE_GROUPS = 4
 
 
@@ -311,8 +312,10 @@ def trace_block(
     ``sun`` is the unit vector towards the sun; ``sky`` the bases, isotropic first.
 
     ``noise_spectra`` ``(symbols, wavelengths)`` asks for a noise estimate: with at least
-    :data:`NOISE_GROUPS` samples per pixel they are then drawn as that many independent
-    sub-nets. Smaller nets are less well stratified, so such a render is noisier than one net.
+    :data:`NOISE_GROUPS` samples per pixel the records of sample ``s`` are also summed by
+    ``s % NOISE_GROUPS``, without any change to what is traced. With
+    ``settings.noise_sub_nets`` each group is instead drawn as its own net, which makes the
+    groups independent estimates and the image noisier.
     """
     r0, c0, rows, cols = block
     n_pix = rows * cols
@@ -322,10 +325,11 @@ def trace_block(
     groups = NOISE_GROUPS if noise_spectra is not None and spp >= NOISE_GROUPS else 1
     truth = _TruthSums(scene, n_pix, spp, groups)
     recorder = _Recorder(histories, groups, noise_spectra, n_pix)
+    nets = groups if settings.noise_sub_nets else 1
     vertices, truncated = 0, 0
-    pixel_net = ScrambledNet(rng, n_pix * groups, -(-spp // groups))
-    direction_net = ScrambledNet(rng, n_pix * groups, -(-spp // groups))
-    sky_net = ScrambledNet(rng, n_pix * groups, -(-spp // groups))
+    pixel_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+    direction_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+    sky_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
 
     batches = range(0, spp, settings.samples_per_batch)
     # a child generator per batch: its numbers do not depend on earlier batches
@@ -334,16 +338,18 @@ def trace_block(
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
         virtual = pixel * groups + sample % groups
-        of_group = sample // groups
+        # which net, and which of its points
+        net_pixel = virtual if nets > 1 else pixel
+        point = sample // nets
         if settings.stratify_pixels:
-            jitter = pixel_net.points(virtual, of_group)
+            jitter = pixel_net.points(net_pixel, point)
         else:
             jitter = child.random((len(pixel), 2), dtype=np.float32)
         paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel)
         paths.pixel = virtual
         # the first scattering direction of each path still alive, in the same order
-        first_direction: Float32 | None = direction_net.points(virtual, of_group)
-        first_sky: Float32 | None = sky_net.points(virtual, of_group)
+        first_direction: Float32 | None = direction_net.points(net_pixel, point)
+        first_sky: Float32 | None = sky_net.points(net_pixel, point)
         for bounce in range(settings.max_depth + 1):
             if not len(paths.pixel):
                 break

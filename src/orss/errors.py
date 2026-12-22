@@ -46,6 +46,7 @@ __all__ = [
     "GasError",
     "GasFitError",
     "GridMismatchError",
+    "HandEditNotDiscardableError",
     "IdempotencyConflictError",
     "InputShapeError",
     "InstrumentError",
@@ -72,6 +73,7 @@ __all__ = [
     "InvalidProductError",
     "InvalidProgressError",
     "InvalidProjectError",
+    "InvalidRecipeParameterError",
     "InvalidResponseError",
     "InvalidRunRequestError",
     "InvalidSelectionError",
@@ -1173,6 +1175,13 @@ class InvalidDocumentNameError(ProjectError, ValueError):
     code = "invalid_document_name"
 
 
+class HandEditNotDiscardableError(ProjectError):
+    """A hand edit is not discarded, because that would destroy work no copy can be kept of
+    (or there is no saved revision to put back). The file is left as it is."""
+
+    code = "hand_edit_not_discardable"
+
+
 class DocumentNotFoundError(ProjectError):
     """The project has no document of that kind and name; the message lists the ones it has."""
 
@@ -1492,3 +1501,46 @@ class InvalidSurfaceParameterError(SurfaceError):
     @property
     def details(self) -> dict[str, object]:
         return {"parameter": self.parameter}
+
+
+class InvalidRecipeParameterError(SurfaceError):
+    """A parameter of a scene recipe (``car_park``, ``lawn``) is unknown or out of range. The
+    message names the parameter and says what is valid.
+
+    ``details``: ``parameter`` (its name)."""
+
+    code = "invalid_recipe_parameter"
+
+    def __init__(self, parameter: str, requirement: str) -> None:
+        self.parameter = parameter
+        super().__init__(f"{parameter}: {requirement}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"parameter": self.parameter}
+
+
+class GeoError(OrssError):
+    """A georeferencing request cannot be carried out (:mod:`orss.geo`)."""
+
+    code = "geo_error"
+
+    def __init__(self, field: str, problem: str) -> None:
+        self.field = field
+        super().__init__(f"{field} {problem}")
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"field": self.field}
+
+
+class InvalidGeoValueError(GeoError):
+    """A coordinate, zone or projection parameter is not a finite number in its valid range."""
+
+    code = "invalid_geo_value"
+
+
+class OutsideProjectionError(GeoError):
+    """A point is too far from a projection's central meridian for its series to hold."""
+
+    code = "outside_projection"

@@ -40,7 +40,12 @@ from orss.atmosphere.sun import solar_position
 from orss.core import SpectralGrid
 from orss.errors import GasError, SpecValidationError
 from orss.services.specs.acquisition import EffectiveAcquisition
-from orss.services.table_cache import TABLE_CACHE_VARIABLE, cached_compute, has_entry
+from orss.services.table_cache import (
+    TABLE_CACHE_VARIABLE,
+    cache_problem,
+    cached_compute,
+    has_entry,
+)
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -550,18 +555,6 @@ def resolve_atmosphere(
             warnings.extend(_no_gas_warnings(model, grid))
         else:
             warnings.extend(_gas_warnings(model, table))
-            low, high = table.cell_edges_nm[0], table.cell_edges_nm[-1]
-            if grid.bin_edges_nm[0] < low or grid.bin_edges_nm[-1] > high:
-                warnings.append(
-                    _warning(
-                        "atmosphere",
-                        "/model/profile",
-                        IssueCode.APPROXIMATED,
-                        f"the gas table ends at {low:g} and {high:g} nm: its end values stand "
-                        "for the tails of the bands beyond",
-                        model.profile,
-                    )
-                )
         optics = AEROSOL_OPTICS[model.aerosol_type]
         warnings.append(
             _warning(
@@ -601,6 +594,9 @@ def resolve_atmosphere(
                 None,
             )
         )
+    problem = cache_problem()
+    if problem:
+        warnings.append(_warning("atmosphere", "/", IssueCode.NOT_HONOURED, problem, None))
     return AtmosphereSetup(
         state=state, geometry=geometry, backend=backend, grid=grid, warnings=tuple(warnings)
     )

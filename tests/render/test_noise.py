@@ -1,6 +1,7 @@
 """The sampler's noise: nets independent of each other, falling with samples, and estimated."""
 
 import math
+from dataclasses import fields
 
 import numpy as np
 import pytest
@@ -157,43 +158,56 @@ def test_noise_falls_with_the_samples_and_the_mean_stays(sky, monkeypatch):
         assert np.all(np.abs(mine.mean(0) - plain.mean(0)) < 5 * error)
 
 
-def test_the_noise_estimate_matches_the_scatter_of_independent_renders(sky):
+def estimated_and_observed(sky, spp: int, renders: int, **kw) -> tuple:
+    """Per pixel: the estimate (root mean square over renders) and the renders' own scatter."""
     sun, coefficients, _ = sky
+    offset = 0.01  # path radiance: it lowers the relative noise
     images, estimates = [], []
-    for seed in np.random.SeedSequence(8).generate_state(200):
-        renderer = canyon(sky, int(seed), samples_per_pixel=64, noise_wavelength_nm=(550.0,))
+    for seed in np.random.SeedSequence(8).generate_state(renders):
+        renderer = canyon(sky, int(seed), samples_per_pixel=spp, noise_wavelength_nm=(550.0,), **kw)
         (tile,) = renderer.tiles()
-        offset = 0.01  # path radiance: it lowers the relative noise
         images.append(radiance(sky, tile.transfer(WL[:2]), offset))
         error = relative_standard_error(tile.noise, sun=sun, sky=coefficients, offset=offset)
         estimates.append(error[..., 0])
     images, estimates = np.stack(images), np.stack(estimates)
-    observed = images.std(0, ddof=1) / images.mean(0)
-    estimated = np.sqrt((estimates**2).mean(0))
+    return np.sqrt((estimates**2).mean(0)), images.std(0, ddof=1) / images.mean(0)
+
+
+def test_sub_nets_calibrate_the_estimate(sky):
+    estimated, observed = estimated_and_observed(sky, 64, 200, noise_sub_nets=True)
     # 200 renders: the observed scatter is good to 5 %, the root mean square estimate better
     assert np.all(np.abs(estimated / observed - 1) < 0.2), estimated / observed
 
 
-def test_the_groups_add_up_to_the_image_and_need_four_samples(sky):
-    def one(spp, **kw):
-        (tile,) = canyon(sky, 3, samples_per_pixel=spp, **kw).tiles()
-        return tile, tile.transfer(WL)
+def test_the_default_estimate_is_an_upper_one(sky):
+    estimated, observed = estimated_and_observed(sky, 64, 100)
+    ratio = np.median(estimated) / np.median(observed)
+    assert 0.8 < ratio < 3.0, ratio
 
-    with_noise, a = one(16, noise_wavelength_nm=(450.0, 850.0))
-    without, b = one(16)
+
+@pytest.mark.parametrize("spp", [1, 7, 64])
+def test_the_image_is_the_same_bytes_with_and_without_the_estimate(sky, spp):
+    def one(**kw):
+        (tile,) = canyon(sky, 3, samples_per_pixel=spp, **kw).tiles()
+        block = tile.transfer(WL)
+        layers = [getattr(tile.truth, f.name) for f in fields(tile.truth)]
+        return tile, [np.asarray(a).tobytes() for a in (block.k_dir, block.k_sky, *layers)]
+
+    with_noise, a = one(noise_wavelength_nm=(450.0, 850.0))
+    without, b = one()
+    assert a == b
     assert without.noise is None
-    assert not np.array_equal(a.k_sky, b.k_sky)  # the sub-nets are other samples
-    noise = with_noise.noise
-    np.testing.assert_allclose(noise.k_dir.mean(0), a.k_dir[..., [0, 2]], rtol=1e-5, atol=1e-7)
-    np.testing.assert_allclose(noise.k_sky.mean(0), a.k_sky[..., [0, 2]], rtol=1e-5, atol=1e-7)
-    # below four samples there is no estimate, and the image is the same as without asking
-    for spp in (1, 3):
-        tile, image = one(spp, noise_wavelength_nm=(550.0,))
-        assert tile.noise is None
-        assert np.array_equal(image.k_sky, one(spp)[1].k_sky)
-    odd, c = one(7, noise_wavelength_nm=(550.0,))  # groups of unequal size
-    pooled = np.average(odd.noise.k_sky, axis=0, weights=[2, 2, 2, 1])
-    np.testing.assert_allclose(pooled, c.k_sky[..., [1]], rtol=1e-5, atol=1e-7)
+    assert (with_noise.noise is None) == (spp < 4)
+
+
+def test_the_groups_add_up_to_the_image(sky):
+    for spp, weights in ((16, [1, 1, 1, 1]), (7, [2, 2, 2, 1])):  # 7: unequal groups
+        renderer = canyon(sky, 3, samples_per_pixel=spp, noise_wavelength_nm=(450.0, 850.0))
+        (tile,) = renderer.tiles()
+        block, noise = tile.transfer(WL), tile.noise
+        for groups, image in ((noise.k_dir, block.k_dir), (noise.k_sky, block.k_sky)):
+            pooled = np.average(groups, axis=0, weights=weights)
+            np.testing.assert_allclose(pooled, image[..., [0, 2]], rtol=1e-5, atol=1e-7)
 
 
 def test_missed_pixels_have_no_noise_value(sky):
