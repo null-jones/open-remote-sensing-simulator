@@ -33,7 +33,10 @@ GARDEN_SPACING_M = 14.0
 ROW_SPACING_M = 7.0
 _MOST_PLACES = 20_000
 MOST_TRIANGLES = 18_000_000
-"""Of the plants, lamps and cars together: the renderer holds 20 million triangles."""
+"""Of the plants, lamps and cars together: the renderer holds 20 million triangles.
+
+Once shared meshes (WP-1.18) lift that limit, this budget can go up, and the heavier tree
+level (see ``_Models``) can be used again."""
 _LIGHT_PIXEL_M = 0.1
 _TRUNK_M = 0.35
 _CELL_M = 10.0

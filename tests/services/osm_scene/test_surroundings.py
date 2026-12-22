@@ -366,3 +366,19 @@ def test_the_edge_of_assumed_ground_has_no_stair_steps() -> None:
     touching = np.zeros((40, 40), bool)
     touching[0:4, 0:4] = touching[4:8, 4:8] = True
     assert len(raster.outlines(touching, np.zeros((40, 40), bool))) == 2
+
+
+def test_a_pond_has_a_kerb_and_a_darker_rim_and_grass_by_a_road_a_kerb() -> None:
+    made = Map()
+    made.box(-30, -30, -10, -10, natural="water")
+    made.box(0, 2.75, 30, 20, landuse="grass")
+    made.way([(-5, 0), (40, 0)], highway="residential")
+    ground = built(made).document["materials"]["ground_surface"]["layers"]
+    masks = {layer["name"]: layer["masks"][0] for layer in ground}
+    kerbs = masks["kerbs"]["lines"]
+    assert all(line["width_m"] == 0.12 for line in kerbs)
+    ys = [y for line in kerbs for _, y in line["points_m"]]
+    assert any(abs(y - 2.75) < 0.05 for y in ys)  # where the grass meets the road
+    assert not any(abs(y - 20) < 0.05 for y in ys)  # and not where nothing is mapped
+    (rim,) = masks["water_rim"]["lines"]
+    assert all(-30 < x < -10 and -30 < y < -10 for x, y in rim["points_m"])

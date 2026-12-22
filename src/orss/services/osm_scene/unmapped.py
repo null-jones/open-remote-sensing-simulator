@@ -28,7 +28,7 @@ from orss.services.osm_scene import assumptions, geometry
 PAVING = frozenset(["asphalt", "concrete", "concrete_paver", "brick_paver", "cobble", "gravel"])
 _MOST_CELLS_ACROSS = 2000
 _SPECK = 4
-_FREE, _PAVED, _BUILT, _OTHER = 0, 1, 2, 3
+_FREE, PAVED, _BUILT, OTHER = 0, 1, 2, 3
 Bools = npt.NDArray[np.bool_]
 Rectangle = tuple[float, float, float, float]
 Ring = list[tuple[float, float]]
@@ -91,6 +91,38 @@ class Raster:
             out.append((i, j, np.hypot(gx - a[0] - t * dx, gy - a[1] - t * dy) <= half))
         return out
 
+    def cover(self, painted: Sequence["Painted"]) -> "Cover":
+        """What each cell shows of the mapped layers, taken in painting order."""
+        shape = (self.rows, self.columns)
+        code = np.zeros(shape, np.int8)
+        role = np.zeros(shape, np.int16)
+        roles: list[str] = []
+        for layer in painted:
+            kind = PAVED if layer.role in PAVING else OTHER
+            number = 0
+            if layer.role is not None and kind == PAVED:
+                if layer.role not in roles:
+                    roles.append(layer.role)
+                number = roles.index(layer.role)
+            found = [
+                self.polygon([area["outer_m"], *area.get("holes_m", [])])
+                for area in layer.mask.get("areas", [])
+            ]
+            for line in layer.mask.get("lines", []):
+                found += self.line(line["points_m"], line["width_m"])
+            for i, j, cells in found:
+                code[i, j][cells] = kind
+                role[i, j][cells] = number
+        return Cover(code, role, roles)
+
+    def code(self, cover: "Cover", x: float, y: float) -> int:
+        """The code of the cell at a point, free outside."""
+        i = math.floor((y - self.y0) / self.cell_m)
+        j = math.floor((x - self.x0) / self.cell_m)
+        if not (0 <= i < self.rows and 0 <= j < self.columns):
+            return _FREE
+        return int(cover.codes[i, j])
+
     def outlines(self, cells: Bools, hidden: Bools) -> list[Shape]:
         """Outlines with holes around ``cells``, smoothed: no stair steps.
 
@@ -129,7 +161,7 @@ class Raster:
         closed = geometry.simplify(
             [[geometry.mm(x), geometry.mm(y)] for x, y in [*points, points[0]]],
             frozenset(),
-            0.75 * self.cell_m,
+            1.5 * self.cell_m,
         )[:-1]
         ring = [(float(x), float(y)) for x, y in closed]
         try:
@@ -183,6 +215,15 @@ def _boundaries(cells: Bools) -> list[npt.NDArray[np.float64]]:
 
 
 @dataclass(frozen=True)
+class Cover:
+    codes: npt.NDArray[np.int8]
+    """``PAVED``, ``OTHER`` or 0 where nothing is mapped."""
+    roles: npt.NDArray[np.int16]
+    """Of paved cells: the index in ``names`` of the paving."""
+    names: list[str]
+
+
+@dataclass(frozen=True)
 class Painted:
     """One mapped layer: its role (``None`` for a mix) and its mask."""
 
@@ -211,25 +252,8 @@ def classify(
     """``painted`` in painting order; ``commercial`` says which of ``buildings`` are."""
     raster = Raster.over(rect_m, cell_m)
     shape = (raster.rows, raster.columns)
-    cover = np.zeros(shape, np.int8)
-    role = np.zeros(shape, np.int16)
-    roles: list[str] = []
-    for layer in painted:
-        code = _PAVED if layer.role in PAVING else _OTHER
-        number = 0
-        if layer.role is not None and code == _PAVED:
-            if layer.role not in roles:
-                roles.append(layer.role)
-            number = roles.index(layer.role)
-        found = [
-            raster.polygon([area["outer_m"], *area.get("holes_m", [])])
-            for area in layer.mask.get("areas", [])
-        ]
-        for line in layer.mask.get("lines", []):
-            found += raster.line(line["points_m"], line["width_m"])
-        for i, j, cells in found:
-            cover[i, j][cells] = code
-            role[i, j][cells] = number
+    found_cover = raster.cover(painted)
+    cover, role, roles = found_cover.codes, found_cover.roles, found_cover.names
     near_commerce = np.zeros(shape, bool)
     for building, business in zip(buildings, commercial, strict=True):
         for polygon in building.polygons:
@@ -243,7 +267,7 @@ def classify(
 
     free = cover == _FREE
     built = cover == _BUILT
-    paved = cover == _PAVED
+    paved = cover == PAVED
     to_building = _distance(built, raster.cell_m)
     gap = np.zeros(shape, bool)
     nearest = np.zeros(shape, np.int16)

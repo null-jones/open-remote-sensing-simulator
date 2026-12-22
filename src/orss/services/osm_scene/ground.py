@@ -8,6 +8,7 @@ directly above the road it wears. Among
 areas of one rank, larger ones lie below.
 """
 
+import itertools
 import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -77,6 +78,10 @@ _CLASSES = {
     "leisure": "leisure",
 }
 CELL_M = 1.0
+KERB_M = 0.12
+RIM_M = 0.6
+_ASIDE_M = 0.8
+_RIM_MIX = (("water", 0.55), ("crack", 0.45))
 """The raster unmapped ground is worked out on (coarser for very large scenes)."""
 CRACK_PIXEL_M = 0.1
 """Cracks are painted only for ground pixels up to this."""
@@ -250,10 +255,8 @@ def _element(source: Source) -> str:
     return f"{source.kind} {source.id}"
 
 
-def _chunks[T](
-    items: Sequence[tuple[Source, T, int]], most: int
-) -> Iterable[list[tuple[Source, T, int]]]:
-    chunk: list[tuple[Source, T, int]] = []
+def _chunks[S, T](items: Sequence[tuple[S, T, int]], most: int) -> Iterable[list[tuple[S, T, int]]]:
+    chunk: list[tuple[S, T, int]] = []
     corners = 0
     for item in items:
         if chunk and (corners + item[2] > MAX_MASK_CORNERS or len(chunk) >= most):
@@ -562,7 +565,9 @@ def _roads(features: Features, out: Layers, report: BuildReport,
     return asphalt
 
 
-def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) -> None:
+def _wear(
+    asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions, patched: bool = True
+) -> None:
     """Patches and cracks on the asphalt, at the amounts of a car park, directly above the
     road they wear. Wheel tracks wait for the asphalt surface functions of WP-1.13j."""
     c = options.wear
@@ -570,18 +575,20 @@ def _wear(asphalt: dict[str, list[_Way]], out: Layers, options: BuilderOptions) 
         return
     for name in asphalt:
         region = [{"type": "of_layer", "layer": name}]
-        patches = out.add(
-            "patches",
-            {"type": "patches", "material": out.use("asphalt"),
-             "coverage": round(curve(c, 0.03, 0.1), 4),
-             "size_m": [0.4, 4.5], "aspect_min": 0.18, "ragged_m": 0.12,
-             "rotation_jitter_deg": 90.0, "strength": [0.3, 0.55],
-             "brightness": {"cv": 0.07, "scales_m": [2.5, 0.8]},
-             "seam": {"material": out.use("crack"), "width_m": 0.02}},
-            region,
-            assumed=["wear"],
-            after=name,
-        )  # fmt: skip
+        patches = name
+        if patched:
+            patches = out.add(
+                "patches",
+                {"type": "patches", "material": out.use("asphalt"),
+                 "coverage": round(curve(c, 0.03, 0.1), 4),
+                 "size_m": [0.4, 4.5], "aspect_min": 0.18, "ragged_m": 0.12,
+                 "rotation_jitter_deg": 90.0, "strength": [0.3, 0.55],
+                 "brightness": {"cv": 0.07, "scales_m": [2.5, 0.8]},
+                 "seam": {"material": out.use("crack"), "width_m": 0.02}},
+                region,
+                assumed=["wear"],
+                after=name,
+            )  # fmt: skip
         if options.pixel_m > CRACK_PIXEL_M:
             continue  # a crack is a few millimetres to centimetres wide: not seen, and costly
         wanted = curve(c, 0.25, 1.0)
@@ -608,16 +615,7 @@ def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[unma
         commercial.append(
             building.value in assumptions.COMMERCIAL or is_large_commercial(building, area)
         )
-    painted = [
-        unmapped.Painted(out.roles.get(layer["name"]), mask)
-        for layer in out.layers
-        for mask in layer["masks"]
-        if ("areas" in mask or "lines" in mask)
-        and not (
-            layer["name"].startswith("land_use")
-            and not any(s.tags.get("landuse") in _EARTH_LAND for s in out.sources[layer["name"]])
-        )
-    ]
+    painted = _painted(out)
     found = unmapped.classify(out.rect_m, CELL_M, painted, buildings, commercial)
     raster = found.raster
     at = 1 + max(
@@ -655,6 +653,124 @@ def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[unma
     if listed:
         report.note(f"unmapped ground is assumed: {listed}; the rest rough grass with bare soil")
     return gardens
+
+
+def _drop_underlay(out: Layers) -> None:
+    """Land use that says nothing of the ground shows only where nothing else was assumed."""
+    gone = [
+        layer["name"]
+        for layer in out.layers
+        if layer["name"].startswith("land_use")
+        and not any(s.tags.get("landuse") in _EARTH_LAND for s in out.sources[layer["name"]])
+    ]
+    out.layers[:] = [layer for layer in out.layers if layer["name"] not in gone]
+    for name in gone:
+        out.sources.pop(name, None)
+        out.assumed.pop(name, None)
+
+
+def _painted(out: Layers) -> list[unmapped.Painted]:
+    """The mapped layers in painting order, without land use that says nothing of the ground."""
+    return [
+        unmapped.Painted(out.roles.get(layer["name"]), mask)
+        for layer in out.layers
+        for mask in layer["masks"]
+        if ("areas" in mask or "lines" in mask)
+        and not (
+            layer["name"].startswith("land_use")
+            and not any(s.tags.get("landuse") in _EARTH_LAND for s in out.sources[layer["name"]])
+        )
+    ]
+
+
+def _edges(out: Layers, kerbs_by_grass: bool) -> None:
+    """Kerbs round ponds and between mapped grass and paving, and darker water at a pond's
+    rim."""
+    water: list[list[list[float]]] = []
+    rims: list[list[list[float]]] = []
+    green: list[list[list[float]]] = []
+    for layer in out.layers:
+        kind = layer["name"].split("_")[0]
+        if kind not in ("water", "grass", "leisure"):
+            continue
+        for mask in layer["masks"]:
+            for area in mask.get("areas", []):
+                rings = [area["outer_m"], *area.get("holes_m", [])]
+                if kind != "water":
+                    green.extend(rings)
+                    continue
+                water.extend(rings)
+                # the rim lies on the water side: inside the outline, outside an island
+                for n, ring in enumerate(rings):
+                    side = (1.0 if _counterclockwise(ring) else -1.0) * (1.0 if n == 0 else -1.0)
+                    # once round and a corner more at each end, so every corner is mitred
+                    inset = geometry.offset_line([ring[-1], *ring, ring[0]], side * RIM_M / 2)
+                    rims.append([*inset[1:-1], inset[1]])
+    kerbs = [[*ring, ring[0]] for ring in water]
+    if green and kerbs_by_grass:
+        raster = unmapped.Raster.over(out.rect_m, CELL_M / 2)
+        cover = raster.cover(_painted(out))
+        for ring in green:
+            kerbs += _beside_paving([*ring, ring[0]], raster, cover)
+    _lines(out, "kerbs", out.paint("concrete_paver"), kerbs, KERB_M)
+    if rims:
+        _lines(out, "water_rim", out.paint(_RIM_MIX), rims, RIM_M, "water")
+
+
+def _lines(
+    out: Layers,
+    name: str,
+    fields: dict[str, Any],
+    lines: list[list[list[float]]],
+    width_m: float,
+    semantic_class: str | None = None,
+) -> None:
+    items: list[tuple[None, dict[str, Any], int]] = [
+        (None, {"points_m": x, "width_m": width_m}, len(x)) for x in lines if len(x) >= 2
+    ]
+    for chunk in _chunks(items, MAX_WIDTH_LINES):
+        mask = {"type": "inside_areas", "lines": [item for _, item, _ in chunk]}
+        out.add(name, fields, [mask], semantic_class, assumed=["edge"])
+
+
+def _counterclockwise(ring: list[list[float]]) -> bool:
+    pairs = zip(ring, [*ring[1:], ring[0]], strict=True)
+    return sum(a[0] * b[1] - b[0] * a[1] for a, b in pairs) > 0
+
+
+def _beside_paving(
+    ring: list[list[float]], raster: unmapped.Raster, cover: unmapped.Cover
+) -> list[list[list[float]]]:
+    """The stretches of a closed outline with paving on one side and mapped ground that is not
+    paved on the other."""
+    out: list[list[list[float]]] = []
+    run: list[list[float]] = []
+    for a, b in itertools.pairwise(ring):
+        length = math.dist(a, b)
+        if not length:
+            continue
+        nx, ny = -(b[1] - a[1]) / length, (b[0] - a[0]) / length
+        count = math.ceil(length / 0.5)
+        for k in range(count):
+            p, q = (
+                [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+                for t in (k / count, (k + 1) / count)
+            )
+            mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+            sides = {
+                raster.code(cover, mid[0] + s * nx * _ASIDE_M, mid[1] + s * ny * _ASIDE_M)
+                for s in (-1.0, 1.0)
+            }
+            if sides == {unmapped.PAVED, unmapped.OTHER}:
+                if not run:
+                    run.append([geometry.mm(p[0]), geometry.mm(p[1])])
+                run.append([geometry.mm(q[0]), geometry.mm(q[1])])
+            elif run:
+                out.append(geometry.simplify(run, frozenset(), 0.05))
+                run = []
+    if run:
+        out.append(geometry.simplify(run, frozenset(), 0.05))
+    return [x for x in out if math.dist(x[0], x[-1]) > 1 or len(x) > 2]
 
 
 def _batches(shapes: Sequence[unmapped.Shape]) -> Iterator[list[unmapped.Shape]]:
@@ -720,6 +836,9 @@ def build_ground(
     report: BuildReport,
     tolerance_m: float = 0.0,
     shared: frozenset[tuple[float, float]] = frozenset(),
+    underlay: bool = True,
+    kerbs: bool = True,
+    patches: bool = True,
 ) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]], list[Any]]:
     """The ground's layered material, the elements each layer draws, what it assumes, and the
     outlines of the assumed gardens."""
@@ -727,10 +846,13 @@ def build_ground(
     base = base_surface(options, use)
     _ground_areas(features, out, report, options)
     _water(features, out, report, options)
-    _wear(_roads(features, out, report, options), out, options)
+    _wear(_roads(features, out, report, options), out, options, patches)
     gardens = []
     if options.unmapped_ground == "auto":
         gardens = _unmapped(features, out, report)
+        if not underlay:
+            _drop_underlay(out)
+    _edges(out, kerbs)
     x0, y0, x1, y1 = rect_m
     material = {
         "type": "layered",

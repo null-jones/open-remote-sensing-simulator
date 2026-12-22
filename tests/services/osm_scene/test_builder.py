@@ -271,7 +271,14 @@ def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
         # too costly: the edges, then the wear; too large: the trees, then the element ids
         (
             "/materials/ground_surface/layers",
-            ["by up to 0.1", "by up to 0.3", "wear is left out"],
+            [
+                "by up to 0.1",
+                "by up to 0.3",
+                "land uses",
+                "patches are",
+                "kerbs by",
+                "wear is left out",
+            ],
         ),
         (
             "/objects",
@@ -323,7 +330,9 @@ def test_simplified_neighbours_keep_their_common_side() -> None:
         ground.shared_corners(features),
     )
     rings = [
-        {tuple(p) for p in layer["masks"][0]["areas"][0]["outer_m"]} for layer in found["layers"]
+        {tuple(p) for p in layer["masks"][0]["areas"][0]["outer_m"]}
+        for layer in found["layers"]
+        if "areas" in layer["masks"][0]
     ]
     assert len(rings) == 2
     common = rings[0] & rings[1]

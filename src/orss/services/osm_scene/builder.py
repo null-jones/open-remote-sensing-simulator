@@ -66,6 +66,9 @@ class _Detail:
     tolerance_m: float = 0.0
     ids: bool = True
     wear: bool = True
+    underlay: bool = True
+    patches: bool = True
+    kerbs: bool = True
     scatter: bool = True
     pitched: bool = True
 
@@ -75,6 +78,15 @@ class _Detail:
         if costly:  # plants and ids cost the ground nothing; simpler edges are hardly seen
             if finer:
                 return self._simpler(finer[0])
+            if self.underlay:
+                return (
+                    dataclasses.replace(self, underlay=False),
+                    "built land uses under the assumed ground are not painted",
+                )
+            if self.patches and worn:
+                return dataclasses.replace(self, patches=False), "the roads' patches are left out"
+            if self.kerbs:
+                return dataclasses.replace(self, kerbs=False), "kerbs by grass are left out"
             if self.wear and worn:
                 return dataclasses.replace(self, wear=False), "the roads' wear is left out"
             return None
@@ -181,8 +193,9 @@ def _build(
     use = Materials()
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
     ground, layer_sources, layer_assumed, gardens = build_ground(
-        features, rect_m, options, use, report, detail.tolerance_m, shared
-    )
+        features, rect_m, options, use, report, detail.tolerance_m, shared,
+        underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches,
+    )  # fmt: skip
     if not detail.pitched:
         solids = [dataclasses.replace(s, gable=None) for s in solids]
     objects, object_sources = build_objects(solids, seed, use, report, detail.tolerance_m, shared)
