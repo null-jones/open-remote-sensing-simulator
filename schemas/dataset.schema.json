@@ -866,6 +866,14 @@
           "minimum": 4,
           "title": "Lawn",
           "type": "integer"
+        },
+        "terminal": {
+          "default": 64,
+          "description": "Samples per pixel of container terminals.",
+          "maximum": 4096,
+          "minimum": 4,
+          "title": "Terminal",
+          "type": "integer"
         }
       },
       "title": "Samples",
@@ -968,6 +976,56 @@
         "order"
       ],
       "title": "SuperGaussianShape",
+      "type": "object"
+    },
+    "Terminals": {
+      "additionalProperties": false,
+      "description": "The numbers of the ``container_terminal`` recipe that vary.",
+      "properties": {
+        "share": {
+          "default": 0.0,
+          "description": "Share of the train, val and test scenes that are container terminals; test_assets scenes are all car parks.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Share",
+          "type": "number"
+        },
+        "fill": {
+          "$ref": "#/$defs/Range",
+          "description": "Share of the yard's bays that hold containers.",
+          "title": "Fill"
+        },
+        "max_tiers": {
+          "$ref": "#/$defs/IntRange",
+          "description": "Containers stacked at most.",
+          "title": "Max tiers"
+        },
+        "traffic": {
+          "$ref": "#/$defs/Range",
+          "description": "Trucks, cars and fork-lifts relative to usual.",
+          "title": "Traffic"
+        },
+        "ship_share": {
+          "default": 0.75,
+          "description": "Share with a ship at the berth.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Ship share",
+          "type": "number"
+        },
+        "surroundings_m": {
+          "default": 0.0,
+          "description": "Land beyond the terminal on each side: 0 (none) or 200 to 700. Chips that reach past the terminal, such as at 5 m, need it.",
+          "title": "Surroundings (m)",
+          "type": "number"
+        },
+        "condition": {
+          "$ref": "#/$defs/Range",
+          "description": "Wear and dirt, 0 new to 1 worn out.",
+          "title": "Condition"
+        }
+      },
+      "title": "Terminals",
       "type": "object"
     },
     "ViewDraws": {
@@ -1074,6 +1132,11 @@
       "$ref": "#/$defs/Lawns",
       "description": "The lawn scenes.",
       "title": "Lawn"
+    },
+    "terminal": {
+      "$ref": "#/$defs/Terminals",
+      "description": "The container terminal scenes.",
+      "title": "Terminal"
     },
     "sun": {
       "$ref": "#/$defs/Sun",

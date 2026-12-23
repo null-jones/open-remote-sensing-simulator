@@ -20,7 +20,7 @@ from orss.factory.checks import (
     set_report,
 )
 from orss.factory.chip import draw_overlay
-from orss.factory.labels import CLASSES, SURFACES
+from orss.factory.labels import CLASSES, INSTANCE_CLASSES, SURFACES
 from orss.factory.noise import MIN_PIXELS, NOISE_LIMIT, region_name
 from orss.factory.spec import SPLITS, ChipSensor, DatasetSpec
 from orss.instrument.spec.models import MtfBlur, PartsBlur
@@ -49,8 +49,8 @@ LIMITS = (
     "The look of a car park near condition 0.9 is not checked against photographs.",
     "Surfaces are Lambertian; the surroundings are one mean reflectance; the ground is flat.",
     "Bright litter under trees is labelled grass or vegetation.",
-    "Only car parks and lawns. Hand-drawn (illustrative) spectra stand in for several "
-    "materials. Nothing is validated against field data.",
+    "Only car parks, lawns and a container terminal. Hand-drawn (illustrative) spectra stand in "
+    "for several materials. Nothing is validated against field data.",
     "Thin lines rarely have the largest share of a pixel, so mask_surface.png mostly lacks "
     "them; abundance.npy keeps their share.",
 )
@@ -84,7 +84,7 @@ def split_annotations(chips: Mapping[str, Path]) -> dict[str, dict[str, Any]]:
         split: {
             "images": images[split],
             "annotations": annotations[split],
-            "categories": [{"id": 1, "name": "vehicle"}],
+            "categories": [{"id": i, "name": n} for i, n in enumerate(INSTANCE_CLASSES, 1)],
         }
         for split in SPLITS
         if split in images
@@ -431,7 +431,7 @@ def card(
         w for chip in records for w in chip.get("warnings", ()) if "completed by estimate" not in w
     )
     lines = [
-        f"# {spec.metadata.name or 'Synthetic car park and lawn chips'}",
+        f"# {spec.metadata.name or 'Synthetic chips'}",
         "",
         *[f"**Warning: {w}**\n" for w in warnings],
         *([spec.metadata.description, ""] if spec.metadata.description else []),
@@ -469,8 +469,10 @@ def card(
         "",
         "* classes: " + ", ".join(f"{i} {n}" for i, n in enumerate(CLASSES)),
         "* surfaces: " + ", ".join(f"{i} {n}" for i, n in enumerate(SURFACES)),
-        "* `annotations/<split>.json`: COCO, vehicles only, from visible pixels. `iscrowd` marks "
-        "vehicles under 20 visible pixels, which is not COCO's meaning.",
+        "* `annotations/<split>.json`: COCO, the categories "
+        + ", ".join(INSTANCE_CLASSES)
+        + ", from visible pixels. `iscrowd` marks objects under 20 visible pixels, which is not "
+        "COCO's meaning.",
         "* Chips have no georeference.",
         "",
         "## Known limits",

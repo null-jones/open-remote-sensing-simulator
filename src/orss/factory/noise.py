@@ -48,6 +48,7 @@ REGIONS = ("sunlit_ground", "shadowed_ground", "vehicles", "trees_and_shrubs", "
 HELD = {
     "car_park": ("sunlit_ground", "shadowed_ground", "vehicles"),
     "lawn": ("sunlit_ground",),
+    "terminal": ("sunlit_ground",),
 }
 """The regions that keep a set from release. A lawn's shade, and trees and shrubs anywhere, stay
 noisier than the sensor at any sample count that can be afforded, so they are named and
@@ -61,6 +62,7 @@ over its degrees."""
 SAMPLES_NEEDED = {
     "car_park": {"sunlit_ground": 36, "vehicles": 370, "shadowed_ground": 110},
     "lawn": {"sunlit_ground": 28, "shadowed_ground": 1800, "trees_and_shrubs": 3900},
+    "terminal": {"sunlit_ground": 64},
 }
 """Samples per pixel at which the worst band of a region comes to :data:`NOISE_LIMIT`; above 128
 an extrapolation. The car park's shadow is from renders with independent sets, as the chips'

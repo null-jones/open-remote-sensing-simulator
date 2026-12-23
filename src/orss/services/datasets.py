@@ -219,14 +219,13 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
     recipes = counts([d.recipe for d in draws])
-    samples = {"car_park": spec.samples_per_pixel.car_park, "lawn": spec.samples_per_pixel.lawn}
     return DatasetPlan(
         spec.count,
         counts([d.split for d in draws]),
         recipes,
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
-        tuple(noise_outlook(recipe, samples[recipe]) for recipe in recipes),
+        tuple(noise_outlook(r, getattr(spec.samples_per_pixel, r)) for r in recipes),
     )
 
 

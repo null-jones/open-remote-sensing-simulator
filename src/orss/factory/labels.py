@@ -38,6 +38,7 @@ from orss.scene.spec.models import (
 
 __all__ = [
     "CLASSES",
+    "INSTANCE_CLASSES",
     "MIN_VISIBLE_PX",
     "NO_LABEL",
     "SURFACES",
@@ -63,8 +64,30 @@ CLASSES = (
     "island",
     "pole",
     "bench",
+    "water",
+    "road",
+    "soil",
+    "container",
+    "ship",
+    "crane",
+    "truck",
+    "tank",
+    "other_object",
 )
-"""Class ids of ``mask_class``: the position in this tuple."""
+"""Class ids of ``mask_class``: the position in this tuple. ``ground`` is hard ground that is
+no road (quays, yards, car parks), ``vegetation`` is grass and crops, ``vehicle`` cars, vans and
+fork-lifts, ``truck`` trucks and trailers, ``tree`` trees and hedges."""
+
+#: scene classes that are one of :data:`CLASSES` under another name
+_ALIASES = {
+    "lamp": "pole",
+    "fence": "other_object",
+    "barrier": "other_object",
+    "pallet": "other_object",
+}
+
+INSTANCE_CLASSES = ("vehicle", "container", "ship", "crane", "truck")
+"""Classes whose objects are annotated one by one; COCO category ids are the positions + 1."""
 
 SURFACES = ("asphalt", "concrete", "paint", "grass", "soil", "foliage", "roof", "other")
 """Surface ids of ``mask_surface`` and the order of the abundance layers."""
@@ -78,23 +101,25 @@ _SUPERSAMPLE = 4
 # prefix of glass drawn by a map. Cracks, their sealant and oil lie on the pavement and count as
 # it; grime does on the ground only. Recipes derive names by these beginnings, too.
 _SURFACE_OF = {
-    "asphalt": ("asphalt", "crack", "sealant", "oil"),
-    "concrete": ("concrete", "concrete_new", "footway_concrete", "slab_darker", "slab_dirtier"),
+    "asphalt": ("asphalt", "crack", "sealant", "oil", "block_grime", "repair", "far_road"),
+    "concrete": ("concrete", "concrete_new", "footway_concrete", "slab_darker", "slab_dirtier",
+                 "coping", "joint", "far_paving"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
-    "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch", "turf_pale", "turf_dark"),
-    "soil": ("soil", "dirt"),
-    "foliage": ("leaves", "needles", "weeds"),
+    "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch", "turf_pale", "turf_dark",
+              "far_lush_field", "far_pasture_field", "far_stubble_field", "straw"),
+    "soil": ("soil", "dirt", "far_ploughed_field", "far_gravel", "rut"),
+    "foliage": ("leaves", "needles", "weeds", "hedge", "hedge_light"),
     "roof": ("roof", "membrane"),
     "other": ("aluminium", "bark", "brick", "car_black", "car_blue", "car_brown", "car_dirt",
               "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
               "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber",
-              "side_window", "windscreen"),
+              "side_window", "water", "windscreen"),
 }  # fmt: skip
 _BEGINNINGS = {
     "asphalt": ("asphalt_", "crack_"),
-    "roof": ("roof_", "house_roof_", "home_roof_", "sheet_"),
+    "roof": ("roof_", "house_roof_", "home_roof_", "far_roof_", "sheet_"),
     "foliage": ("plant_",),
-    "other": ("wall_", "house_wall_", "home_wall_"),
+    "other": ("wall_", "house_wall_", "home_wall_", "box_"),  # box_: painted containers
 }
 _SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
 _SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance
@@ -123,7 +148,8 @@ def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]
         OrssError: a class that is not in :data:`CLASSES`.
     """
     out = np.full(mask.shape, NO_LABEL, np.uint8)
-    for key, name in names.items():
+    for key, scene_name in names.items():
+        name = _ALIASES.get(scene_name, scene_name)
         if name not in CLASSES:
             raise OrssError(f"class {name!r} is not one of the dataset's: {', '.join(CLASSES)}")
         out[mask == int(key)] = CLASSES.index(name)
@@ -206,11 +232,13 @@ def silhouettes(
     files = AssetFiles(assets_dir)
     loaded: dict[str, TriangleMesh] = {}
     out = {}
+    named: dict[int, list[tuple[str, Any]]] = {}
+    for name, obj in scene.objects.items():
+        if obj.instance_id is not None:
+            named.setdefault(obj.instance_id, []).append((name, obj))
     for wanted in instance_ids:
         polygons = []
-        for name, obj in scene.objects.items():
-            if obj.instance_id != wanted:
-                continue
+        for name, obj in named.get(wanted, []):
             mesh, size = _mesh(scene, name, files, loaded)
             t = obj.transform
             matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
@@ -241,9 +269,11 @@ def ground_classes(
 ) -> NDArray[np.uint8]:
     """``classes`` with the ground object's pixels classed by what they show, not by what the
     recipe calls its ground: ``vegetation`` where the surface group (:func:`surface_map`) is
-    grass or foliage, else ``ground``. Pixels of other objects and :data:`NO_LABEL` stay."""
+    grass or foliage, else ``ground``; ``water``, ``road`` and ``soil``, which a surface cannot
+    tell, stay as the scene has them. Pixels of other objects and :data:`NO_LABEL` stay."""
     plants = np.isin(surfaces, [SURFACES.index("grass"), SURFACES.index("foliage")])
-    chosen = ground & (classes != NO_LABEL)
+    kept = [CLASSES.index(c) for c in ("water", "road", "soil")]
+    chosen = ground & (classes != NO_LABEL) & ~np.isin(classes, kept)
     out = classes.copy()
     out[chosen & plants] = CLASSES.index("vegetation")
     out[chosen & ~plants] = CLASSES.index("ground")
@@ -260,9 +290,9 @@ def uncompressed_rle(mask: NDArray[np.bool_]) -> dict[str, list[int]]:
 
 @dataclass(frozen=True)
 class VehicleLabel:
-    """One vehicle that the chip shows. ``visible_fraction`` is the visible pixels over the
-    whole unobstructed silhouette, so it falls with cover by other objects and with the image
-    edge; ``inside_fraction`` is the part of that silhouette within the image."""
+    """One object of :data:`INSTANCE_CLASSES` that the chip shows. ``visible_fraction`` is the
+    visible pixels over the whole unobstructed silhouette, so it falls with cover by other objects
+    and with the image edge; ``inside_fraction`` is the part of that silhouette within the image."""
 
     instance_id: int
     name: str
@@ -273,17 +303,19 @@ class VehicleLabel:
     inside_fraction: float
     truncated: bool
     iscrowd: bool
+    category: str = "vehicle"
 
 
 def vehicle_labels(
     instance_mask: NDArray[Any], scene: SceneSpec, assets_dir: Path, camera: Camera
 ) -> list[VehicleLabel]:
-    """The vehicles with at least one visible pixel, by instance id. Vehicles outside the
-    image, or wholly hidden, are not listed."""
+    """The objects of :data:`INSTANCE_CLASSES` (vehicles, trucks, containers, ships and cranes)
+    with at least one visible pixel, by instance id. Objects outside the image, or wholly hidden,
+    are not listed."""
     named = {
         obj.instance_id: name
         for name, obj in scene.objects.items()
-        if obj.semantic_class == "vehicle"
+        if obj.semantic_class in INSTANCE_CLASSES
     }
     present = sorted(set(np.unique(instance_mask).tolist()) & set(named))
     found = silhouettes(scene, assets_dir, camera, present)
@@ -310,6 +342,7 @@ def vehicle_labels(
                 round(inside, 4),
                 inside < _WHOLE,
                 count < MIN_VISIBLE_PX,
+                scene.objects[named[instance]].semantic_class,
             )
         )
     return out

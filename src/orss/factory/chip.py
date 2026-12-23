@@ -29,6 +29,7 @@ from orss.core import SpectralGrid
 from orss.errors import OrssError
 from orss.factory.labels import (
     CLASSES,
+    INSTANCE_CLASSES,
     NO_LABEL,
     SURFACES,
     VehicleLabel,
@@ -57,7 +58,8 @@ __all__ = ["RGB_WHITE", "draw_overlay", "export_chip", "value_digest"]
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 _MAX_INSTANCE = np.iinfo(np.uint16).max
 _ANNOTATION_IDS = _MAX_INSTANCE + 1  # per image
-_VEHICLE = 1  # the one COCO category
+_CATEGORIES = [{"id": i, "name": n} for i, n in enumerate(INSTANCE_CLASSES, 1)]
+_VEHICLES = ("vehicle", "truck")
 _ATTRIBUTION = "ATTRIBUTION.md"
 _CITED_SOURCES = ("Sun spectrum", "Gas absorption table")
 
@@ -377,10 +379,11 @@ def export_chip(
         class_map(layers["class_mask"], labels["class_mask"]), surfaces, ground
     )
     instance = np.maximum(layers["instance_mask"], 0).astype(np.uint16)
-    vehicles = [
+    annotated = [
         _annotation(v, image_id, *_vehicle(v.name, scene))
         for v in vehicle_labels(instance, scene, assets_dir, camera)
     ]
+    vehicles = [a for a in annotated if INSTANCE_CLASSES[a["category_id"] - 1] in _VEHICLES]
     rgb = _rgb(image, centres)
 
     names = [b.name or b.id for b in table]
@@ -427,12 +430,16 @@ def export_chip(
         # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
         "blur": _blur(sensor),
         "vehicles": len(vehicles),
+        "instances": len(annotated),
         # pixels of a vehicle in mask_instance where mask_class says something else
-        "vehicle_pixels_of_another_class": int(
-            (
-                np.isin(instance, [v["instance_id"] for v in vehicles])
-                & (classes != CLASSES.index("vehicle"))
-            ).sum()
+        "vehicle_pixels_of_another_class": sum(
+            int(
+                (
+                    (instance == v["instance_id"])
+                    & (classes != CLASSES.index(INSTANCE_CLASSES[v["category_id"] - 1]))
+                ).sum()
+            )
+            for v in vehicles
         ),
         "material_share": {
             name: round(float(np.mean(layers["abundance"][:, :, i])), 6)
@@ -459,8 +466,8 @@ def export_chip(
         "images": [
             {"id": image_id, "file_name": "rgb.png", "width": camera.cols, "height": camera.rows}
         ],
-        "annotations": vehicles,
-        "categories": [{"id": _VEHICLE, "name": "vehicle"}],
+        "annotations": annotated,
+        "categories": _CATEGORIES,
     }
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -508,7 +515,7 @@ def _annotation(
     return {
         "id": image_id * _ANNOTATION_IDS + label.instance_id,
         "image_id": image_id,
-        "category_id": _VEHICLE,
+        "category_id": INSTANCE_CLASSES.index(label.category) + 1,
         "asset_id": asset_id,
         "kind": kind,
         "instance_id": label.instance_id,

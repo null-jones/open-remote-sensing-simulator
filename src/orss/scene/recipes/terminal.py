@@ -157,6 +157,7 @@ class ContainerTerminalParams(RecipeParams):
     traffic: float = Field(
         default=1.0, ge=0, le=2, description="Trucks, cars and fork-lifts relative to usual."
     )
+    ship: bool = Field(default=True, description="Whether the container ship lies at the berth.")
     surroundings_m: float = Field(
         default=0.0,
         ge=0,
@@ -259,6 +260,11 @@ def _stacks(yard: Yard, params: ContainerTerminalParams) -> None:
                             )
 
 
+def _road_label(asset: str) -> str:
+    """The semantic class of a road or yard vehicle: trucks apart from vans and fork-lifts."""
+    return "truck" if asset.startswith("truck_") else "vehicle"
+
+
 def _quay(yard: Yard, params: ContainerTerminalParams) -> None:
     rng = stream(params.seed, "quay")
     for x in CRANES_M:
@@ -269,7 +275,7 @@ def _quay(yard: Yard, params: ContainerTerminalParams) -> None:
             heading = 0.0 if rng.random() < 0.7 else 180.0
             paint = _choose(rng, (("white", 0.6), ("silver", 0.15), ("blue", 0.15), ("red", 0.1)))
             yard.add(truck, float(x) + float(rng.uniform(-6, 6)), QUAY_ROAD_M, heading,
-                     "vehicle", paint=f"car_{paint}")  # fmt: skip
+                     _road_label(truck), paint=f"car_{paint}")  # fmt: skip
 
 
 def _set_down(yard: Yard, params: ContainerTerminalParams) -> None:
@@ -291,7 +297,8 @@ def _set_down(yard: Yard, params: ContainerTerminalParams) -> None:
         if rng.random() < 0.8 * params.traffic:
             truck = str(rng.choice(_TRUCKS[:3]))
             yard.add(truck, crane_x + 16.0 + float(rng.uniform(-6, 6)), -80.0,
-                     float(rng.normal(0.0, 3.0)), "vehicle", paint="car_white")  # fmt: skip
+                     float(rng.normal(0.0, 3.0)), _road_label(truck),
+                     paint="car_white")  # fmt: skip
 
 
 def _traffic(yard: Yard, params: ContainerTerminalParams) -> None:
@@ -307,7 +314,8 @@ def _traffic(yard: Yard, params: ContainerTerminalParams) -> None:
             side = -1.0 if rng.random() < 0.5 else 1.0
             heading = (0.0 if side < 0 else 180.0) + float(rng.normal(0.0, 1.5))
             paint = "car_yellow" if lift else f"car_{_choose(rng, paints)}"
-            yard.add(asset, float(x), y + side * 3.0, heading, "vehicle", paint=paint)
+            yard.add(asset, float(x), y + side * 3.0, heading, _road_label(asset),
+                     paint=paint)  # fmt: skip
     # the queue at the gate
     for lane in GATE_LANES_M:
         y = 71.0 + float(rng.uniform(0.0, 4.0))
@@ -317,7 +325,7 @@ def _traffic(yard: Yard, params: ContainerTerminalParams) -> None:
             if y + length + TRAILER_M[0] > FENCE_NORTH_M - 1.0:
                 break
             yard.add(truck, lane + float(rng.normal(0.0, 0.2)), y + length / 2,
-                     270.0 + float(rng.normal(0.0, 1.0)), "vehicle",
+                     270.0 + float(rng.normal(0.0, 1.0)), _road_label(truck),
                      paint=f"car_{_choose(rng, paints)}")  # fmt: skip
             y += length + TRAILER_M[0] + float(rng.uniform(1.5, 3.0))
 
@@ -417,7 +425,7 @@ def _trailers(yard: Yard, params: ContainerTerminalParams) -> None:
         if rng.random() < 0.65:
             x += float(rng.normal(0.0, 0.1))
             heading += float(rng.normal(0.0, 0.8))
-            yard.add(TRAILER, x, y, heading, "vehicle", paint=f"car_{_choose(rng, paints)}")
+            yard.add(TRAILER, x, y, heading, "truck", paint=f"car_{_choose(rng, paints)}")
 
 
 def _length_m(truck: str) -> float:
@@ -686,8 +694,8 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
          "size_m": xy(e - w + 1.0, n - s + 0.6), "width_m": 0.15}
         for w, s, e, n in yard.blocks
     ]  # fmt: skip
-    layers.append({"type": "markings", "name": "block_lines", "material": yellow, "strokes": lines,
-                   "semantic_class": "road_marking"})  # fmt: skip
+    layers.append({"type": "markings", "name": "block_lines", "material": yellow,
+                   "strokes": lines})  # fmt: skip
     dashes: list[Document] = []
     for y in (*AISLES_M, NORTH_ROAD_M):
         for x in np.arange(-half + 16.0, half - 18.0, 6.0):
@@ -710,14 +718,14 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
          "end_m": xy(first + pitch * (n - 0.5), row_y + 7.5), "width_m": 0.12}
         for n in range(number + 1)
     ]  # fmt: skip
-    layers.append({"type": "markings", "name": "trailer_bays", "material": white, "strokes": bays,
-                   "semantic_class": "road_marking"})  # fmt: skip
-    layers.append({"type": "markings", "name": "lane_lines", "material": white, "strokes": dashes,
-                   "semantic_class": "road_marking"})  # fmt: skip
+    layers.append({"type": "markings", "name": "trailer_bays", "material": white,
+                   "strokes": bays})  # fmt: skip
+    layers.append({"type": "markings", "name": "lane_lines", "material": white,
+                   "strokes": dashes})  # fmt: skip
     layers.append({"type": "markings", "name": "quay_line", "material": yellow, "strokes": [
         {"type": "segment", "start_m": xy(west, QUAY_EDGE_M + 1.6),
          "end_m": xy(half, QUAY_EDGE_M + 1.6), "width_m": 0.3}
-    ], "semantic_class": "road_marking"})  # fmt: skip
+    ]})  # fmt: skip
     area("coping", use.tone("coping", "concrete", "dirt", 0.35),
          _rectangle(west, QUAY_EDGE_M, half, QUAY_EDGE_M + 0.9))  # fmt: skip
     if c > 0:
@@ -738,7 +746,7 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
         for x in np.arange(-wide, wide - 3.0, 9.0)
     ]  # fmt: skip
     layers.append({"type": "markings", "name": "public_road_lines", "material": white,
-                   "strokes": road, "semantic_class": "road_marking"})  # fmt: skip
+                   "strokes": road})  # fmt: skip
     west = -half - (QUAY_RUN_M if far else 0.0)  # where the quay ends
     sea_south = -152.0 - far  # the south edge of the ground
     sea = _rectangle(-half, sea_south, half, QUAY_EDGE_M)
@@ -809,7 +817,8 @@ def _object(
 
 _STAND_IN = {
     "ship": "car_black",
-    "container": "metal", "crane": "metal", "vehicle": "car_grey",
+    "container": "metal", "crane": "metal", "vehicle": "car_grey", "truck": "car_grey",
+    "tank": "roof_metal",
     "building": "roof_metal", "lamp": "galvanised", "fence": "galvanised", "barrier": "concrete",
     "pallet": "wall_timber",
 }  # fmt: skip
@@ -838,7 +847,7 @@ def _surround(
             continue
         entry = mesh_object(
             asset, params.pixel_m, use, (building.x, building.y, 0.0), building.heading_deg,
-            "building",
+            "tank" if building.asset == "storage_tank_flat_roof" else "building",
         )  # fmt: skip
         for slot in asset.slots:
             if slot.material_class.startswith("roof."):
@@ -865,7 +874,7 @@ def _surround(
                 },
                 "transform": {"translation_m": [hedge.x, hedge.y, 0.0]},
                 "material": leaves[n % 2],
-                "semantic_class": "vegetation",
+                "semantic_class": "tree",
             },
         )
     pick = stream(params.seed, "tree_species")
@@ -893,7 +902,7 @@ def build_container_terminal(
     use = Materials(params)
     library = None if library is None else library.drawn(params.maps, params.map_max_side)
     have = frozenset() if library is None else frozenset(library.assets)
-    yard = terminal_layout(params, ship=SHIP in have, trailers=TRAILER in have)
+    yard = terminal_layout(params, ship=params.ship and SHIP in have, trailers=TRAILER in have)
     objects: dict[str, Document] = {}
     for number, place in enumerate(yard.placements, start=1):
         entry = _object(place, library, params.pixel_m, use)
@@ -913,10 +922,14 @@ def build_container_terminal(
             "or reach stacker, so there are none.",
             *(
                 []
-                if SHIP in have
+                if params.ship and SHIP in have
                 else [
-                    f"The berth from x {BERTH_M[0]:g} to {BERTH_M[1]:g} is empty: the library "
-                    "has no container ship."
+                    f"The berth from x {BERTH_M[0]:g} to {BERTH_M[1]:g} is empty: "
+                    + (
+                        "no ship was asked for."
+                        if not params.ship
+                        else "the library has no container ship."
+                    )
                 ]
             ),
             shapes_note(library),

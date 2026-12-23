@@ -236,6 +236,49 @@ class Lawns(SpecModel):
         return self
 
 
+class Terminals(SpecModel):
+    """The numbers of the ``container_terminal`` recipe that vary."""
+
+    share: Share = Field(
+        default=0.0,
+        description="Share of the train, val and test scenes that are container terminals; "
+        "test_assets scenes are all car parks.",
+    )
+    fill: Range = _span(0.3, 0.95, "Share of the yard's bays that hold containers.")
+    max_tiers: IntRange = Field(
+        default_factory=lambda: IntRange(min=1, max=4),
+        description="Containers stacked at most.",
+    )
+    traffic: Range = _span(0.3, 1.5, "Trucks, cars and fork-lifts relative to usual.")
+    ship_share: Share = Field(default=0.75, description="Share with a ship at the berth.")
+    surroundings_m: Number = Field(
+        default=0.0,
+        description="Land beyond the terminal on each side: 0 (none) or 200 to 700. Chips that "
+        "reach past the terminal, such as at 5 m, need it.",
+    )
+    condition: Range = _span(0.0, 1.0, "Wear and dirt, 0 new to 1 worn out.")
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        problems = (
+            _within("fill", self.fill, 0, 1)
+            + _within("max_tiers", self.max_tiers, 1, 4)
+            + _within("traffic", self.traffic, 0, 2)
+            + _within("condition", self.condition, 0, 1)
+        )
+        if not (self.surroundings_m == 0 or 200 <= self.surroundings_m <= 700):
+            problems.append(
+                Problem(
+                    ("surroundings_m",),
+                    IssueCode.OUT_OF_RANGE,
+                    f"must be 0 or 200 to 700; got {self.surroundings_m!r}",
+                    self.surroundings_m,
+                )
+            )
+        raise_problems(problems)
+        return self
+
+
 _LEAST_SUNNY = 0.01  # below this a draw takes hundreds of tries, or fails
 
 
@@ -370,7 +413,7 @@ class ViewDraws(SpecModel):
     def _check(self) -> Self:
         raise_problems(
             _within("off_nadir_deg", self.off_nadir_deg, 0, 45)
-            + _within("gsd_m", self.gsd_m, 0.02, 2)
+            + _within("gsd_m", self.gsd_m, 0.02, 10)
         )
         return self
 
@@ -467,6 +510,9 @@ class Samples(SpecModel):
         default=96, ge=4, le=4096, description="Samples per pixel of car parks."
     )
     lawn: StrictInt = Field(default=32, ge=4, le=4096, description="Samples per pixel of lawns.")
+    terminal: StrictInt = Field(
+        default=64, ge=4, le=4096, description="Samples per pixel of container terminals."
+    )
 
 
 class DatasetSpec(SpecModel):
@@ -499,6 +545,9 @@ class DatasetSpec(SpecModel):
     )
     car_park: CarParks = Field(default_factory=CarParks, description="The car park scenes.")
     lawn: Lawns = Field(default_factory=Lawns, description="The lawn scenes.")
+    terminal: Terminals = Field(
+        default_factory=Terminals, description="The container terminal scenes."
+    )
     sun: Sun = Field(default_factory=Sun, description="Dates, hours and latitudes drawn.")
     air: Air = Field(default_factory=Air, description="Aerosol and water vapour drawn.")
     view: ViewDraws = Field(default_factory=ViewDraws, description="Where the camera looks.")
@@ -524,8 +573,18 @@ class DatasetSpec(SpecModel):
                     "needs a model while splits.test_assets is above 0",
                 )
             )
+        if self.lawn.share + self.terminal.share > 1:
+            problems.append(
+                Problem(
+                    ("terminal", "share"),
+                    IssueCode.OUT_OF_RANGE,
+                    "lawn.share and terminal.share must add to at most 1; got "
+                    f"{self.lawn.share + self.terminal.share!r}",
+                    self.terminal.share,
+                )
+            )
         # every split that has car parks needs a site of its own
-        if self.lawn.share < 1:
+        if self.lawn.share + self.terminal.share < 1 or self.splits.test_assets:
             pattern = interleaved(self.splits.counts())
             count = len(bay_sites(self.car_park.bays.min, self.car_park.bays.max))
             found = {pattern[i % len(pattern)] for i in range(count)}

@@ -164,6 +164,20 @@ def _lawn(spec: DatasetSpec, index: int) -> dict[str, object]:
     }
 
 
+def _terminal(spec: DatasetSpec, index: int) -> dict[str, object]:
+    layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
+    t = spec.terminal
+    return {
+        "fill": _uniform(layout, t.fill),
+        "max_tiers": int(layout.integers(t.max_tiers.min, t.max_tiers.max + 1)),
+        "traffic": _uniform(layout, t.traffic),
+        "ship": bool(layout.random() < t.ship_share),
+        "surroundings_m": t.surroundings_m,
+        "condition": _condition(numbers, t.condition),
+        "seed": _seed(spec, index, _RECIPE_SEED),
+    }
+
+
 def _sun(spec: DatasetSpec, index: int) -> SunDraw:
     rng, sun = _stream(spec, index, _SUN), spec.sun
     days = 366 if calendar.isleap(sun.year) else 365
@@ -232,21 +246,28 @@ def draw_scene(spec: DatasetSpec, index: int) -> SceneDraw:
     if index < 0:
         raise OrssError(f"a scene's number is 0 or more; got {index}")
     split = split_of(spec, index)
-    lawn = (
-        split != "test_assets" and float(_stream(spec, index, _RECIPE).random()) < spec.lawn.share
-    )
-    recipe = "lawn" if lawn else "car_park"
+    recipe = "car_park"
+    if split != "test_assets":
+        pick = float(_stream(spec, index, _RECIPE).random())
+        if pick < spec.lawn.share:
+            recipe = "lawn"
+        elif pick < spec.lawn.share + spec.terminal.share:
+            recipe = "terminal"
     sun = _sun(spec, index)
     return SceneDraw(
         index,
         split,
         recipe,
         _season(sun.time_utc, sun.latitude_deg),
-        _lawn(spec, index) if lawn else _car_park(spec, index, split),
+        _lawn(spec, index)
+        if recipe == "lawn"
+        else _terminal(spec, index)
+        if recipe == "terminal"
+        else _car_park(spec, index, split),
         sun,
         _air(spec, index, sun.time_utc, sun.latitude_deg),
         _view(spec, index),
-        spec.samples_per_pixel.lawn if lawn else spec.samples_per_pixel.car_park,
+        getattr(spec.samples_per_pixel, recipe),
         _seed(spec, index, _RENDER_SEED),
     )
 

@@ -23,7 +23,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from orss.factory.chip import value_digest
-from orss.factory.labels import CLASSES, NO_LABEL, SURFACES
+from orss.factory.labels import CLASSES, INSTANCE_CLASSES, NO_LABEL, SURFACES
 from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
 from orss.factory.spec import DatasetSpec, bay_sites
 
@@ -216,15 +216,16 @@ def _label_problems(
         ):
             problems.append(f"annotation {name}: its ids are wrong")
     if len(set(annotated)) != len(annotated):
-        problems.append("a vehicle is annotated twice")
-    if chip["vehicles"] != len(annotated):
-        problems.append(f"{len(annotated)} annotations for {chip['vehicles']} vehicles")
-    vehicle = classes == CLASSES.index("vehicle")
-    for number in sorted(set(np.unique(instance[vehicle]).tolist()) - {0, *annotated}):
-        # a pixel may be a vehicle's in class and another object's in instance; an object
-        # that is mostly vehicle is a vehicle
-        if vehicle[instance == number].mean() > 0.5:
-            problems.append(f"the vehicle of instance {number} has no annotation")
+        problems.append("an object is annotated twice")
+    if chip.get("instances", chip["vehicles"]) != len(annotated):
+        problems.append(f"{len(annotated)} annotations for {chip['instances']} objects")
+    for name in INSTANCE_CLASSES:
+        own = classes == CLASSES.index(name)
+        for number in sorted(set(np.unique(instance[own]).tolist()) - {0, *annotated}):
+            # a pixel may be one object's in class and another's in instance; an object that
+            # is mostly of the class is of it
+            if own[instance == number].mean() > 0.5:
+                problems.append(f"the {name} of instance {number} has no annotation")
     return problems
 
 

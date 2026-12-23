@@ -7,13 +7,14 @@ from typing import Any
 from orss.errors import AssetLibraryError
 from orss.factory.draws import SceneDraw
 from orss.factory.spec import DatasetSpec
-from orss.scene.recipes import CarParkParams, car_park, lawn
+from orss.scene.recipes import CarParkParams, car_park, container_terminal, lawn
 from orss.scene.recipes.assets import AssetLibrary
 
 __all__ = ["SceneDocuments", "check_held_out", "library_for", "scene_documents"]
 
 # the package's ``car_park`` is the function; the module has the layout and the models
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
+_TERMINAL = importlib.import_module("orss.scene.recipes.terminal")
 
 OUTPUTS = (
     "radiance",
@@ -83,6 +84,8 @@ def library_for(spec: DatasetSpec, split: str, library: AssetLibrary) -> AssetLi
 def _extent_m(draw: SceneDraw) -> tuple[float, float]:
     """Width and depth of what the image should stay on."""
     p = draw.parameters
+    if draw.recipe == "terminal":
+        return _TERMINAL.WIDTH_M, _TERMINAL.FENCE_NORTH_M - _TERMINAL.WATER_SOUTH_M
     if draw.recipe == "lawn":
         return float(p["width_m"]), float(p["depth_m"])  # type: ignore[arg-type]
     plan = _CAR_PARK.layout(
@@ -92,7 +95,7 @@ def _extent_m(draw: SceneDraw) -> tuple[float, float]:
 
 
 def _scene(spec: DatasetSpec, draw: SceneDraw, library: AssetLibrary | None) -> dict[str, Any]:
-    recipe = lawn if draw.recipe == "lawn" else car_park
+    recipe = {"lawn": lawn, "terminal": container_terminal, "car_park": car_park}[draw.recipe]
     chosen = None if library is None else library_for(spec, draw.split, library)
     document = dict(recipe(chosen, **draw.parameters, pixel_m=draw.view.gsd_m))
     document["origin"] = {
