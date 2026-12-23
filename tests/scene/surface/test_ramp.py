@@ -8,13 +8,13 @@ import numpy.typing as npt
 import pytest
 
 from orss.errors import InvalidSurfaceParameterError
-from orss.scene.layered import CompiledScene, compile_scene
+from orss.scene.layered import CompiledScene, compile_scene, layer_seed
 from orss.scene.spec.models import SceneSpec
 from orss.scene.spec.surface_checks import (
     estimate_seconds_per_million,
     surface_warnings,
 )
-from orss.scene.surface import Ramp, ramp_mean_weights, ramp_weights
+from orss.scene.surface import Ramp, derive_seed, ramp_mean_weights, ramp_weights
 from orss.services.specs.documents import check_data
 
 SHARES = (0.55, 0.33, 0.11, 0.01)
@@ -378,3 +378,62 @@ def test_brightness_of_a_stop_does_not_move_the_pattern_of_an_unnamed_layer() ->
     brighter[1]["brightness"] = {"cv": 0.1}
     other = compiled(scene(ground, [{**RAMP, "stops": brighter}])).surface(0)
     assert other.weights(at)[1] == pytest.approx(plain.weights(at)[1], abs=1e-12)
+
+
+# --------------------------------------------------------------------------- document to pattern
+
+_AREAS = [
+    {"outer_m": [[0, 0], [40, 0], [40, 40], [0, 40]], "from": 0.2, "to": 0.6},
+    {"outer_m": [[5, 5], [30, 5], [17, 30]], "from": 0.9, "to": 1.0},
+]
+_SHAPE = {"scales_m": [20.0, 3.0], "mix": 0.1, "stretch": 3.0, "direction_deg": 40.0}
+
+
+def _by_hand(seed: int) -> Ramp:
+    areas = tuple(
+        ((tuple(map(tuple, a["outer_m"])), ()), a["from"], a["to"])  # type: ignore[arg-type]
+        for a in _AREAS
+    )
+    return Ramp(derive_seed(seed, 800), SHARES, (20.0, 3.0), 0.1, 3.0, 40.0, areas)
+
+
+def test_a_base_of_a_document_is_the_ramp_its_fields_describe() -> None:
+    """WP-1.13p-1 review H1: every field reaches the pattern, and the scene seed does."""
+    at = points(5000, 60.0, 1)
+    ramp = {**RAMP, **_SHAPE, "areas": _AREAS}
+    for seed in (0, 1):
+        document = {**scene(ramp), "seed": seed}
+        found = compiled(document).surface(0).weights(at)
+        expected = _by_hand(layer_seed(seed, "lot", "base")).weights(at).T
+        assert found == pytest.approx(expected, abs=1e-12)
+
+
+def test_a_layer_of_a_document_is_the_ramp_its_fields_describe() -> None:
+    """WP-1.13p-1 review H1: and the coverage of the layer, with the layer's own seed."""
+    at = points(5000, 60.0, 1)
+    layer = {**RAMP, **_SHAPE, "areas": _AREAS, "coverage": 0.7, "name": "g", "seed": 9}
+    found = compiled(scene({"material": "soil"}, [layer])).surface(0).weights(at)
+    expected = 0.7 * _by_hand(9).weights(at).T
+    assert found[1:] == pytest.approx(expected[:3], abs=1e-12)
+    assert found[0] == pytest.approx(0.3 + expected[3], abs=1e-12)  # the base is soil too
+
+
+def test_the_seed_of_a_ramp_is_not_that_of_a_brightness() -> None:
+    bright = [{**s, "brightness": {"cv": 0.1}} for s in stops()]
+    paint = compiled(scene({**RAMP, "stops": bright})).surface(0)._paints[0]
+    assert paint.ramp is not None
+    assert paint.ramp.seed not in {split.seed for split in paint.split if split is not None}
+
+
+def test_a_dropped_area_does_not_move_the_part_of_the_next() -> None:
+    """An outline with no sloped edge holds nothing; the parts keep their numbers."""
+    flat = (((0.0, 0.0), (5.0, 0.0), (9.0, 0.0)), ())
+    real = (((0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)), ())
+    ramp = Ramp(7, SHARES, areas=((flat, 0.0, 0.1), (real, 0.9, 1.0)))
+    assert ramp.places([[5.0, 5.0]])[0] >= 0.9
+
+
+def test_the_cost_check_counts_the_brightness_of_stops() -> None:
+    bright = [{**s, "brightness": {"cv": 0.1}} for s in stops()]
+    found = SceneSpec.model_validate(scene({**RAMP, "stops": bright})).materials["lot"]
+    assert estimate_seconds_per_million(found) == pytest.approx(0.85 + 4 * 0.2)
