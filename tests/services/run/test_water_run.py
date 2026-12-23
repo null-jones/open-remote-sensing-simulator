@@ -305,7 +305,8 @@ def test_review_h2_water_has_no_surface_reflectance_and_says_why_it_is_nan(
     path = write_run(pool(), sensor(), outputs=["radiance", "surface_reflectance"])
     run_file(path, tmp_path / "out")
     layer = read_zarr(tmp_path / "out" / "product.zarr")["surface_reflectance"]
-    assert np.isnan(np.float64(layer.nodata))  # type: ignore[arg-type]
+    assert layer.nodata is not None
+    assert np.isnan(layer.nodata)
     values = layer[:, :, :]
     assert np.all(np.isnan(values[32, at(1.0)]))
     assert np.all(np.isfinite(values[32, at(-2.7)]))
