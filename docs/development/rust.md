@@ -2,7 +2,8 @@
 
 `rust/` holds the compiled part of the rendering core ([ADR-0006](adr/0006-rust-rendering-core.md)).
 It is optional: without it `orss` runs its Python version, which stays the reference. Today it
-holds the noise: the fractal sum, `uniform_noise` and the domain warps.
+holds the noise (the fractal sum, `uniform_noise` and the domain warps) and the tracing loop of
+plain scenes.
 
 | Folder | Crate or package | What it is |
 |---|---|---|
@@ -21,6 +22,29 @@ version; a package of another version is not used.
 | `rust` | Rust, or an error that says why not |
 
 A run records the choice in its provenance (`extra.core`). It is not part of the input hash.
+
+## The tracing loop (WP-1.16d1)
+
+For now the loop runs only under `ORSS_CORE=rust`; `auto` covers the noise alone.
+`LOOP_CHOICES` in `src/orss/render/rust_loop.py` is the one line that changes this. Rays are still
+answered by the Python intersector, in batches. A renderer chooses once, for all its tiles, and
+records it in its provenance (`tracer.loop` and `tracer.not_in_the_rust_loop`). A scene that needs
+any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES`), also under
+`ORSS_CORE=rust`:
+
+- layered surfaces
+- terrain
+- gloss
+- glass or bare metal
+- texture maps
+- a sky basis other than the isotropic and tabulated ones
+- more than 65,536 samples per pixel
+
+The two loops draw the same random numbers and, on macOS arm64, the same rays: `rust/core/src/trig.rs`
+reproduces NumPy's `float32` sine and cosine, which differ from the C library's in the last bit for
+about one value in eight. Where another platform's NumPy differs, the promise is that of ADR-0006:
+histories equal for at least 99.9 % of paths, weights within 1e-5 relative, and images within
+noise (`tests/render/test_rust_loop.py`).
 
 ## Setting up
 
@@ -79,7 +103,7 @@ from the same numbers, and the loops only add, subtract, multiply, take floors a
 and hash integers, which IEEE 754 and wrapping integer arithmetic fix to the bit. Rust does not
 fuse a multiplication and an addition, and neither does NumPy.
 
-**The promise is 1e-12** ([running.md](../guides/running.md#the-same-bytes)). Equal bytes were observed for
+These arguments are about the noise. **Its promise is 1e-12** ([running.md](../guides/running.md#the-same-bytes)). Equal bytes were observed for
 `fractal_noise`, `uniform_noise` and the warps on macOS arm64; that is a measurement, not a
 guarantee for other functions or platforms. Do not write a test that needs it.
 
@@ -129,4 +153,15 @@ points; `spikes/rust-core/measure.py`, CPU seconds, three runs each, same machin
 | Layered surfaces | 10.3 to 10.7 | 6.7 to 6.9 | 1.55 |
 | Whole run | 27.2 to 28.1 | 23.4 to 24.3 | 1.17 |
 
-Only the noise is in Rust so far; the rest of the layered surfaces is WP-1.16c.
+The tracing loop on the car park demo (plain, 128 x 128, 64 samples, one tile at a time; CPU
+seconds of `Renderer.trace_tile`, Embree included; Apple M2, 2026-12-23, seven alternating pairs,
+load average 13 to 37):
+
+| Python | Rust loop | Times faster (median of the paired ratios) |
+|---|---|---|
+| 6.5 to 7.2 | 1.69 to 1.82 | 3.9 (3.7 to 4.1) |
+
+Of the Rust loop's time, the loop in the core takes about 65 %, Embree 29 %, setting up the tile
+3 %, and the hand-over between Python and the core about 1 %.
+
+The rest of the layered surfaces is WP-1.16c.

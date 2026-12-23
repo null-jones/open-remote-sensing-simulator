@@ -208,10 +208,7 @@ impl Ground {
 /// A ray origin moved off the surface, to the side that `direction` leaves from.
 #[inline]
 pub fn spawn(point_m: D3, normal: F3, direction: F3) -> F3 {
-    let largest = point_m[0]
-        .abs()
-        .max(point_m[1].abs())
-        .max(point_m[2].abs());
+    let largest = point_m[0].abs().max(point_m[1].abs()).max(point_m[2].abs());
     let offset = RAY_OFFSET * (1.0 + largest);
     let dot = vec::dot(normal, direction);
     let side = if dot > 0.0 {

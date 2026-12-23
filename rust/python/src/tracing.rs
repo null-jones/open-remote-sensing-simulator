@@ -180,15 +180,7 @@ pub(crate) type BasisRow = Option<(f64, Vec<f64>, usize, Vec<f64>)>;
 
 /// n_mu, n_azimuth, probability, row probability, row cumulative, column cumulative, bin solid
 /// angle: the arrays of `orss.render.sampling.SkyImportance`.
-pub(crate) type ImportanceRow = (
-    usize,
-    usize,
-    Vec<f64>,
-    Vec<f64>,
-    Vec<f64>,
-    Vec<f64>,
-    f64,
-);
+pub(crate) type ImportanceRow = (usize, usize, Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>, f64);
 
 pub(crate) fn bases_of(rows: Vec<BasisRow>) -> PyResult<Vec<Basis>> {
     rows.into_iter()

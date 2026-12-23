@@ -154,7 +154,7 @@ pub fn link_blocks(
     blocks: usize,
 ) -> Result<(), Error> {
     let size = position.size;
-    if blocks == 0 || size % blocks != 0 {
+    if blocks == 0 || !size.is_multiple_of(blocks) {
         return Err(Error::Limit("blocks"));
     }
     let each = size / blocks;

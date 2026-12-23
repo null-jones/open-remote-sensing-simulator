@@ -47,10 +47,9 @@ impl Camera {
         } else {
             let towards: [f64; 3] =
                 std::array::from_fn(|k| self.forward[k] * self.altitude_m + offset[k]);
-            let length = (towards[0] * towards[0]
-                + towards[1] * towards[1]
-                + towards[2] * towards[2])
-                .sqrt();
+            let length =
+                (towards[0] * towards[0] + towards[1] * towards[1] + towards[2] * towards[2])
+                    .sqrt();
             (self.position_m, towards.map(|c| c / length))
         };
         // start just above the scene, in f64, so that a distant camera loses no precision

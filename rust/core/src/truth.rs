@@ -29,9 +29,12 @@ pub struct Truth {
     seen: Vec<(u64, u32)>,
     seen_at: Table<u32>,
     /// (pixel * symbols + symbol, sum of shares), if asked for
-    shares: Option<(Vec<(u64, f64)>, Table<u32>)>,
+    shares: Option<Shares>,
     slots: u64,
 }
+
+/// (key, sum) in order of first sight, and where each key is.
+type Shares = (Vec<(u64, f64)>, Table<u32>);
 
 /// The most frequent first-hit instance of each pixel and its class, -1 for none; and the
 /// share of the pixel's visible surface of each spectrum, sorted by pixel and spectrum.
@@ -140,10 +143,7 @@ impl Truth {
                 (0, i64::from(ground.class))
             } else {
                 let i = slot as usize;
-                (
-                    geometry.instance_id[i],
-                    i64::from(geometry.class_index[i]),
-                )
+                (geometry.instance_id[i], i64::from(geometry.class_index[i]))
             }
         };
         let (instance_id, instance_class) = best.iter().map(id_and_class).unzip();

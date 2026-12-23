@@ -334,11 +334,7 @@ impl Tile {
             1
         };
         let n_wavelengths = if groups > 1 { n_wavelengths } else { 0 };
-        let nets = if settings.noise_sub_nets {
-            groups
-        } else {
-            1
-        };
+        let nets = if settings.noise_sub_nets { groups } else { 1 };
         // what each net's pixels are numbered: with sub-nets, one for each group of a pixel
         let numbered: Vec<u64> = (0..pixels)
             .flat_map(|p| {
@@ -509,8 +505,7 @@ impl Tile {
             return Err(Error::Number("hits"));
         }
         let scene = Arc::clone(&self.scene);
-        let seen =
-            geometry::visible_surfaces(&scene.geometry, &scene.ground, &self.rays, found)?;
+        let seen = geometry::visible_surfaces(&scene.geometry, &scene.ground, &self.rays, found)?;
         let paths = std::mem::replace(&mut self.paths, Paths::empty(0));
         let spp = self.settings.samples_per_pixel as f32;
         let bounce = self.bounce;
@@ -638,11 +633,7 @@ impl Tile {
     /// Follows the camera hits that get no direct sun `shadow_splits` ways.
     fn split(&mut self, blocked: &[u8]) {
         let below_ground = self.sun32[2] > 0.0;
-        for (&i, (&hit, ray)) in self
-            .ray_of
-            .iter()
-            .zip(blocked.iter().zip(&self.rays))
-        {
+        for (&i, (&hit, ray)) in self.ray_of.iter().zip(blocked.iter().zip(&self.rays)) {
             let vertex = &mut self.at_vertex[i as usize];
             vertex.cast = true;
             vertex.blocked = hit != 0 || (below_ground && ray.0[2] < 0.0);
@@ -693,11 +684,7 @@ impl Tile {
         for vertex in &mut self.at_vertex {
             vertex.lit = vertex.cast && !vertex.blocked;
         }
-        for (&i, (&hit, ray)) in self
-            .ray_of
-            .iter()
-            .zip(blocked.iter().zip(&self.rays))
-        {
+        for (&i, (&hit, ray)) in self.ray_of.iter().zip(blocked.iter().zip(&self.rays)) {
             self.at_vertex[i as usize].lit = !(hit != 0 || (below_ground && ray.0[2] < 0.0));
         }
         if self.bounce == 0 {
@@ -734,9 +721,7 @@ impl Tile {
                     &self.sobol,
                 )
             } else {
-                [0, 1].map(|d| {
-                    stream::uniform(path.stream, self.bounce as u64, purpose::SKY + d)
-                })
+                [0, 1].map(|d| stream::uniform(path.stream, self.bounce as u64, purpose::SKY + d))
             };
             (vertex.towards, vertex.density) = importance.sample(numbers);
             vertex.lit = false;
@@ -824,8 +809,7 @@ impl Tile {
             {
                 symbol = material.mixed();
             }
-            let mut u =
-                [0, 1, 2].map(|d| stream::uniform(path.stream, bounce, purpose::BSDF + d));
+            let mut u = [0, 1, 2].map(|d| stream::uniform(path.stream, bounce, purpose::BSDF + d));
             if bounce == 0 {
                 [u[0], u[1]] = self.direction_net.nested_point(
                     path.net_pixel as usize,
@@ -834,8 +818,7 @@ impl Tile {
                     &self.sobol,
                 );
             }
-            let (direction, symbol, factor) =
-                bsdf::sample(material, symbol, vertex.shading, u);
+            let (direction, symbol, factor) = bsdf::sample(material, symbol, vertex.shading, u);
             path.weight *= factor;
             // a sample below the true surface (smooth normals) carries nothing
             let above = vec::dot(vertex.geometric, direction);

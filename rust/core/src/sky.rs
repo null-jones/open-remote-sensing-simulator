@@ -55,7 +55,6 @@ impl Basis {
             }
         }
     }
-
 }
 
 /// Zenith angle (at most 90) and azimuth clockwise from north of a unit direction, degrees.
@@ -96,7 +95,9 @@ impl Sky {
             basis.check()?;
         }
         let alike = (0..bases.len())
-            .map(|i| i > 0 && bases[i].layout().is_some() && bases[i].layout() == bases[i - 1].layout())
+            .map(|i| {
+                i > 0 && bases[i].layout().is_some() && bases[i].layout() == bases[i - 1].layout()
+            })
             .collect();
         Ok(Self { bases, alike })
     }
@@ -177,7 +178,7 @@ impl Importance {
             .chain(&row_cumulative)
             .chain(&column_cumulative)
             .all(|v| v.is_finite());
-        if !finite || !(bin_solid_angle > 0.0) {
+        if !finite || !bin_solid_angle.is_finite() || bin_solid_angle <= 0.0 {
             return Err(Error::Number("sky_importance"));
         }
         let steps = column_cumulative
