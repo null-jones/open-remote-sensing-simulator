@@ -40,7 +40,6 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.core.response import DEFAULT_MIN_COVERAGE
 from orss.errors import SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
@@ -116,6 +115,9 @@ MAX_TOTAL_MESH_BYTES = 256 * 1024 * 1024
 """Most mesh bytes read for one scene."""
 DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
+MIN_COVERAGE = 0.999
+"""``orss.core.response.DEFAULT_MIN_COVERAGE``, repeated because importing it loads NumPy, which
+opening a document must not. A test holds the two together."""
 
 
 LOW_SENSOR_ALTITUDE_M = 3000.0
@@ -220,7 +222,7 @@ def _band_issues(
             continue  # refused by thermal_issues; a wider grid would not help
         short = (
             band.response is not None
-            and band.response.coverage(grid.start_nm, grid.stop_nm) < DEFAULT_MIN_COVERAGE
+            and band.response.coverage(grid.start_nm, grid.stop_nm) < MIN_COVERAGE
         )
         if short:
             severity = Severity.ERROR  # the run's band averages refuse it
@@ -241,7 +243,7 @@ def _band_issues(
         share = (
             None if band.response is None else band.response.coverage(grid.start_nm, grid.stop_nm)
         )
-        if share is not None and share < DEFAULT_MIN_COVERAGE:
+        if share is not None and share < MIN_COVERAGE:
             level = FULL_SUPPORT_LOG2
         low, high = band.support_nm(level)
         needed_low, needed_high = min(needed_low, low), max(needed_high, high)
@@ -251,9 +253,9 @@ def _band_issues(
         else:
             subject = f"band {band.id!r}"
         detail = f"response down to 2^-{level:g}"
-        if share is not None and share < DEFAULT_MIN_COVERAGE:
+        if share is not None and share < MIN_COVERAGE:
             detail = (
-                f"the grid must hold {DEFAULT_MIN_COVERAGE:g} of its response and holds "
+                f"the grid must hold {MIN_COVERAGE:g} of its response and holds "
                 f"{math.floor(share * 1e5) / 1e5:g}"
             )
         issues.append(
