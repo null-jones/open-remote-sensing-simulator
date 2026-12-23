@@ -273,8 +273,7 @@ class Materials:
         if unknown:
             raise InvalidRecipeParameterError(
                 "classes",
-                f"has no role {unknown[0][:40]!r}; the roles are "
-                f"{', '.join(sorted(roles))}",
+                f"has no role {unknown[0][:40]!r}; the roles are {', '.join(sorted(roles))}",
             )
         self._glossy = params.glossy
         self._measured = params.spectra == "measured"
