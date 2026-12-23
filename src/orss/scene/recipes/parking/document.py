@@ -53,24 +53,40 @@ from orss.scene.spec.surfaces import LayeredMaterial
 
 _TIME_MARGIN_S = 0.5
 """Left under the checker's limit on the estimated seconds per million points."""
-_LEAST_MISSED = ("bands_dark", "paving_strips", "verge_edge", "footway_weeds", "footway_grime")
-"""What a layout with many paths, footways and trees gives up for time, in this order. The
-paving strips stay, with every second line."""
+_LEAST_MISSED = {
+    "paving_strips": "every second paving strip",
+    "footway_weeds": "weeds on the footways",
+    "verge_edge": "the greener band beside paving",
+    "footway_grime": "grime on the footways",
+    "bands_dark": "the dark bands in the asphalt",
+}
+"""What a large layout gives up for time, in this order. The first four cost the asphalt no
+contrast; without the dark bands its contrast at 96 cm falls from 0.037 to 0.024 (60 bays,
+condition 0.5, three seeds of 'blocks' and 'ring'), so they go last."""
 
 
-def _within_time(pavement: Document) -> None:
-    """Leave out the layers least missed while the checker's estimate of the pavement is close
-    to its limit."""
-    for name in _LEAST_MISSED:
+def _within_time(pavement: Document) -> list[str]:
+    """Leave out what is least missed while the checker's estimate of the pavement is close to
+    its limit; return what was left out, in words.
+
+    Sizes, conditions and overrides all move the estimate, so changing one of them can bring a
+    layer back that another setting left out.
+    """
+    left: list[str] = []
+    for name, words in _LEAST_MISSED.items():
         estimate = estimate_seconds_per_million(LayeredMaterial.model_validate(pavement))
         if estimate <= MAX_SECONDS_PER_MILLION - _TIME_MARGIN_S:
-            return
+            break
+        if not any(layer["name"] == name for layer in pavement["layers"]):
+            continue
         if name == "paving_strips":
             for layer in pavement["layers"]:
                 if layer["name"] == name:
                     layer["polylines_m"] = layer["polylines_m"][::2]
         else:
             pavement["layers"] = [x for x in pavement["layers"] if x["name"] != name]
+        left.append(words)
+    return left
 
 
 def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Document:
@@ -143,7 +159,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             "size_m": xy(x1 - x0, y1 - y0),
         },
     }
-    _within_time(pavement)
+    left_out = _within_time(pavement)
     surface: Document = {
         "type": "layered",
         "base": _grass.turf(
@@ -169,6 +185,14 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             "Written by the car_park recipe; edit freely.",
             shapes_note(library, plants=params.ball_trees),
             *stretch_note(objects, library, params.pixel_m),
+            *(
+                [
+                    f"Left out to keep the pavement quick to draw, the site being large: "
+                    f"{', '.join(left_out)}."
+                ]
+                if left_out
+                else []
+            ),
         ],
         use,
     )
