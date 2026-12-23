@@ -74,7 +74,7 @@ def test_the_catalogue_pins_the_files_of_data_v1_with_their_notices() -> None:
     (sun,) = [f for f in sets["solar"].files if f.file == data_files.SUN_FILE]
     assert sun.sha256 == data_files.SUN_SHA256
     assert sun.fallback[0].startswith("https://lasp.colorado.edu/")
-    assert data_files.SPECTRA_FOUND == tuple(parts.SPECTRA_FILES)
+    assert tuple(parts.SPECTRA_FILES) == data_files.SPECTRA_FOUND
     assert data_files.LEAVES_FOUND == (parts.LEAVES_FILE,)
 
 

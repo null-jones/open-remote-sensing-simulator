@@ -227,7 +227,12 @@ def test_the_studios_notices_hold_what_the_bundle_holds(tmp_path: Path) -> None:
     studio = _studio(tmp_path)
     assert notices.main(["studio"], tmp_path) == 0
     written = (studio / "dist" / notices.STUDIO_NOTICES).read_text()
-    for part in ("made-up 2.0  [MIT]", "Copyright (c) Nobody", "font licence", "made-up data terms"):
+    for part in (
+        "made-up 2.0  [MIT]",
+        "Copyright (c) Nobody",
+        "font licence",
+        "made-up data terms",
+    ):
         assert part in written
 
 
