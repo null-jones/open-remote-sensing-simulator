@@ -51,6 +51,12 @@
   display: grid;
   gap: var(--ui-2);
 }
+.about-data summary {
+  cursor: pointer;
+}
+.about-data details > ul {
+  margin-top: var(--ui-2);
+}
 /* Nothing left to get: no empty box, though it had the focus. */
 .about-data > div:empty {
   display: none;

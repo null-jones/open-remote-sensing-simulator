@@ -4,10 +4,16 @@ import { megabytes, remaining, titleOf, wanted, type Item, type Provides } from 
 import { useData } from './DataContext';
 import './data.css';
 
-/** Nothing when there is nothing to get. While a fetch runs, the bar above says how far. */
-export function GetData({ kinds, kind }: { kinds?: readonly Provides[]; kind?: 'main' | 'plain' }) {
+/** Nothing when there is nothing to get. While a fetch runs, the bar above says how far.
+ * `items` names the sets outright, for one that nothing needs and someone may still want. */
+export function GetData(props: {
+  kinds?: readonly Provides[];
+  items?: readonly Item[];
+  kind?: 'main' | 'plain';
+}) {
+  const { kinds, kind } = props;
   const data = useData();
-  const chosen = wanted(data.items, kinds);
+  const chosen = props.items ?? wanted(data.items, kinds);
   if (chosen.length === 0) return null;
   if (data.job) return <span className="ui-label">Getting data…</span>;
   return (

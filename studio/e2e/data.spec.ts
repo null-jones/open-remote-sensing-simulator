@@ -482,7 +482,9 @@ base('everything came with the application: nothing to get, and it is said', asy
 
     await page.getByRole('button', { name: 'About ORSS' }).click();
     const about = page.getByRole('dialog');
-    await expect(about.getByRole('button', { name: /^Get data · / })).toHaveCount(0);
+    await expect(
+      about.getByRole('button', { name: /^Get data · / }).filter({ visible: true }),
+    ).toHaveCount(0);
     for (const [title, credit, licence] of [
       ['material spectra (starter pack)', 'spectra.NOTICE.txt', 'mixed, by file'],
       ['TSIS-1 HSRS measured solar spectrum', 'Coddington', 'CC BY 4.0'],
@@ -497,6 +499,17 @@ base('everything came with the application: nothing to get, and it is said', asy
       await page.keyboard.press('Escape');
     }
     await looks(page, 'd7-included-about');
+
+    // What only experts need is folded away, each with a button of its own.
+    const extra = about.getByRole('listitem').filter({ hasText: /OpenSpecLib|Serdyuchenko/i });
+    await expect(extra.first()).toBeHidden();
+    await about.getByText('Extras').click();
+    await expect(extra).toHaveCount(2);
+    for (const entry of await extra.all()) {
+      await expect(entry).toContainText('· not here');
+      await expect(entry.getByRole('button', { name: /^Get data · / })).toBeVisible();
+    }
+    await looks(page, 'd7-included-extras');
     expect(server.requests).toEqual([]);
   });
 });

@@ -2,13 +2,15 @@
 import { useEffect, useRef } from 'react';
 
 import { Info } from '../ui';
-import { present, titleOf } from './data';
+import { present, titleOf, type Item } from './data';
 import { useData } from './DataContext';
 import { GetData, Sources } from './GetData';
 import './data.css';
 
 export function DataList() {
-  const { items, job } = useData();
+  const data = useData();
+  const items: readonly Item[] = data.items;
+  const { job } = data;
   // The button that started a fetch is gone with it: the focus stays where it was.
   const get = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
@@ -17,30 +19,47 @@ export function DataList() {
     pressed.current = false;
     get.current?.focus();
   }, [job]);
-  // A set that is only there for building another (ozone) is listed once it is here.
-  const shown = items.filter((i) => present(i) || !!i.provides);
-  if (shown.length === 0) return null;
+  // A set that is only there for building another is listed once it is here.
+  const shown = items.filter((i) => !i.optional && (present(i) || !!i.provides));
+  const extras = items.filter((i) => i.optional);
+  if (shown.length + extras.length === 0) return null;
   return (
     <section className="about-data" aria-labelledby="about-data">
       <h3 id="about-data">Data</h3>
-      <ul className="data-list">
-        {shown.map((item) => (
-          <li key={item.name}>
-            <span>
-              {titleOf(item)}
-              {!present(item) && <span className="ui-label"> · not here</span>}
-              {item.state === 'included' && <span className="ui-label"> · included</span>}
-            </span>
+      <Entries items={shown} />
+      <div ref={get} tabIndex={-1} onClickCapture={() => (pressed.current = true)}>
+        <GetData />
+      </div>
+      {extras.length > 0 && (
+        <details>
+          <summary>Extras</summary>
+          <Entries items={extras} get />
+        </details>
+      )}
+    </section>
+  );
+}
+
+/** One line each; with `get`, a button of its own for a set that is not here. */
+function Entries({ items, get }: { items: readonly Item[]; get?: boolean }) {
+  return (
+    <ul className="data-list">
+      {items.map((item) => (
+        <li key={item.name}>
+          <span>
+            {titleOf(item)}
+            {!present(item) && <span className="ui-label"> · not here</span>}
+            {item.state === 'included' && <span className="ui-label"> · included</span>}
+          </span>
+          <span className="ui-row">
+            {get && !present(item) && !item.blocked && <GetData items={[item]} />}
             <Info title={titleOf(item)}>
               <Sources items={[item]} untitled credit />
               {item.notice && <p>{item.notice}</p>}
             </Info>
-          </li>
-        ))}
-      </ul>
-      <div ref={get} tabIndex={-1} onClickCapture={() => (pressed.current = true)}>
-        <GetData />
-      </div>
-    </section>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
