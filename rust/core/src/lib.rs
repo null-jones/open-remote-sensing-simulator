@@ -9,5 +9,6 @@
 
 mod error;
 pub mod noise;
+pub mod stream;
 
 pub use error::Error;

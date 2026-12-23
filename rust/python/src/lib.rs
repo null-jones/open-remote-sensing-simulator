@@ -9,7 +9,7 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use orss_kernel::noise::{self, Fractal, Levels, Octave};
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::{Element, PyBuffer};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
@@ -31,20 +31,25 @@ fn octaves(rows: Vec<OctaveRow>) -> Vec<Octave> {
     rows.into_iter().map(octave).collect()
 }
 
-fn input_error(parameter: &str, requirement: &str) -> PyErr {
+mod tracing;
+
+pub(crate) fn input_error(parameter: &str, requirement: &str) -> PyErr {
     CoreError::new_err(("input", parameter.to_owned(), requirement.to_owned()))
 }
 
-fn zeros(len: usize) -> PyResult<Vec<f64>> {
+pub(crate) fn zeros<T: Clone + Default>(len: usize) -> PyResult<Vec<T>> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(len)
         .map_err(|_| PyMemoryError::new_err("the Rust core could not allocate its copy"))?;
-    values.resize(len, 0.0);
+    values.resize(len, T::default());
     Ok(values)
 }
 
-fn copy_in(py: Python<'_>, buffer: &PyBuffer<f64>) -> PyResult<Vec<f64>> {
+pub(crate) fn copy_in<T: Element + Clone + Default>(
+    py: Python<'_>,
+    buffer: &PyBuffer<T>,
+) -> PyResult<Vec<T>> {
     let mut values = zeros(buffer.item_count())?;
     buffer.copy_to_slice(py, &mut values)?;
     Ok(values)
@@ -64,7 +69,7 @@ fn message_of(panic: &(dyn Any + Send)) -> String {
 }
 
 /// Runs `work` without the interpreter lock; a panic becomes a `CoreError`.
-fn detached<T: Send>(
+pub(crate) fn detached<T: Send>(
     py: Python<'_>,
     work: impl FnOnce() -> Result<T, orss_kernel::Error> + Send,
 ) -> PyResult<T> {
@@ -171,5 +176,6 @@ fn orss_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(uniform, m)?)?;
     m.add_function(wrap_pyfunction!(warp, m)?)?;
     m.add_function(wrap_pyfunction!(_panic, m)?)?;
+    tracing::register(m)?;
     Ok(())
 }
