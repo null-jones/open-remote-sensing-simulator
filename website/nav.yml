@@ -9,6 +9,7 @@
 - Guides:
     - Overview: guides/README.md
     - Web Studio: studio.md
+    - Sensor presets: sensors.md
     - Products: products.md
     - Datasets and image chips: datasets.md
     - Recipes: recipes.md
