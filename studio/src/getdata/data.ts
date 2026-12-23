@@ -8,7 +8,7 @@ export type Listing = Schema<'DataListing'>;
 export type Provides = NonNullable<Item['provides']>;
 /** Why a set of a `data.fetch` result failed. */
 export type Reason =
-  'unreachable' | 'interrupted' | 'disk_full' | 'wrong_content' | 'cancelled' | 'other';
+  'unreachable' | 'interrupted' | 'disk_full' | 'wrong_content' | 'cancelled' | 'busy' | 'other';
 
 const ALL: readonly Provides[] = ['spectra', 'sun', 'gas'];
 
@@ -40,6 +40,7 @@ const SENTENCES: Record<Reason, string> = {
   disk_full: 'The disk is full.',
   wrong_content: 'The site did not send the right data.',
   cancelled: 'The download was stopped.',
+  busy: 'Another download is running.',
   other: 'The download did not work.',
 };
 export const sentence = (reason: Reason | null | undefined) => SENTENCES[reason ?? 'other'];

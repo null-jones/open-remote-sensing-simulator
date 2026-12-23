@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
-import { GetData } from '../getdata/GetData';
+import { DataInfo, GetData } from '../getdata/GetData';
+import { useLacking, useRunScene } from '../getdata/models';
 import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
@@ -303,6 +304,8 @@ function Scene3D({
   });
 
   const data = info.data;
+  const ofRun = useRunScene(slug, source.kind === 'run' ? source.name : undefined);
+  const lacking = useLacking(slug, source.kind === 'run' ? ofRun : source.name);
   const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
   const loading = !noWebGL && !error && (!data || drawn?.split(' ')[0] !== data.revision);
@@ -377,6 +380,14 @@ function Scene3D({
             </About>
           </span>
         )}
+        {lacking && (
+          <span className="view3d-mark warning">
+            Simple shapes
+            <span className="ui">
+              <DataInfo kinds={[]} lacking={lacking} />
+            </span>
+          </span>
+        )}
         {data?.material_notice && (
           <>
             <span className="view3d-mark warning">
@@ -385,10 +396,12 @@ function Scene3D({
                 <p>{data.material_notice}</p>
               </About>
             </span>
-            <span className="ui view3d-get">
-              <GetData kinds={['spectra']} />
-            </span>
           </>
+        )}
+        {(data?.material_notice || lacking) && (
+          <span className="ui view3d-get">
+            <GetData kinds={data?.material_notice ? ['spectra'] : []} lacking={lacking} />
+          </span>
         )}
         {flagged > 0 && !open && (
           <button type="button" className="view3d-mark warning" onClick={() => setWanted(true)}>

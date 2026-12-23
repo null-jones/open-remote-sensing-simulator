@@ -4,11 +4,11 @@ import { useSyncExternalStore } from 'react';
 import { connection } from '../api/client';
 import type { Report } from '../checks/report';
 import { useSimulate } from '../checks/useSimulate';
-import { MaterialsNotice } from '../components/MaterialsNotice';
 import { RendererNotice } from '../components/RendererNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure } from '../components/ui';
-import { SunAndGas } from '../getdata/SunAndGas';
+import { useLacking } from '../getdata/models';
+import { SceneNotice } from '../getdata/SceneNotice';
 import { useMissingRenderer } from '../lib/info';
 import { Button, icons, Info, Segmented } from '../ui';
 import { saved } from './documents';
@@ -18,6 +18,8 @@ export function Simulate(props: {
   slug: string;
   run: string;
   report: Report | undefined;
+  /** The scene the run is of, once known. */
+  scene: string | undefined;
   /** Of the documents the report is of. */
   stamp: string;
   /** The check could not be made: the documents have errors. */
@@ -48,6 +50,7 @@ export function Simulate(props: {
     before,
   );
   const problem = report?.materials_problem;
+  const lacking = useLacking(slug, props.scene);
   const state = simulateState(report, quality, props.broken, props.blocked);
   const off = state.off || offline || !!renderer || start.pending;
   const each = { quick: times?.preview, full: times?.full };
@@ -55,7 +58,7 @@ export function Simulate(props: {
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
   return (
     <div className="setup-next">
-      {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
+      <SceneNotice problem={problem} lacking={lacking} />
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
       {state.why && (
@@ -87,7 +90,9 @@ export function Simulate(props: {
           {unfit.map((q) => (
             <p key={q}>
               {q === 'quick' ? 'Quick' : 'Full'} cannot run:{' '}
-              {report!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
+              {lacking
+                ? '3D models are not here.'
+                : report!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
             </p>
           ))}
           <p>Quick is smaller and noisier. Full is the sensor’s own pixels and samples.</p>
