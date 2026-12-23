@@ -222,7 +222,7 @@ bands:
 **Fixed pattern.** `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` above 0 give the detector an uneven response, and the digital numbers of a run carry it. Nothing corrects it: there is no flat-field step.
 
 - A `framing` camera has its own value for each pixel and band. A `gsd` camera is taken to be a pushbroom (one detector row reads every line), so it has one value for each column and band: stripes along the track.
-- The pattern belongs to the sensor, not to the run. Runs that differ in `seed` have the same pattern, so the chips of one dataset share it, as the images of one real camera do. `pattern_seed` (default 0) gives another specimen of the same sensor. Two sensor documents with the same size and the same `pattern_seed` draw the same pattern.
+- The pattern belongs to the sensor, not to the run. Runs that differ in `seed` have the same pattern, so the chips of one dataset share it, as the images of one real camera do. `pattern_seed` (default 0) gives another specimen of the same sensor. Two sensor documents with the same columns, rows and bands and the same `pattern_seed` draw the same pattern. A preview has larger pixels, so its pattern is not that of the full run.
 - Radiance, reflectance and the renderer's noise layers do not hold the pattern. `summary.json` says so under `fixed_pattern`, which a uniform detector does not have.
 - No shipped sensor preset sets any of the three, so preset runs are unchanged. A sensor document of your own that sets one gives other digital numbers than it did before runs applied it.
 
