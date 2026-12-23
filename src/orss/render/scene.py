@@ -44,6 +44,7 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
+from orss.render.water import Water
 from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
@@ -142,6 +143,8 @@ class RenderScene:
     files: Mapping[str, str] = field(default_factory=dict)
     #: the ground the objects were seated on, instead of the plane z = 0
     terrain: TerrainSurface | None = None
+    #: a level water body over the plane (:func:`orss.render.water.with_water`)
+    water: Water | None = None
 
     def __post_init__(self) -> None:
         # a layer's material goes into surface_reflectance with its share alone, so a map on

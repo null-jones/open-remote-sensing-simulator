@@ -16,6 +16,17 @@ The path lengths of a view follow the index 1.34; Fresnel, the critical angle an
 
 The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped in `render/optical_data/water/`) and, from 700 nm, `a = 4πk/λ` from his `k`. Below 700 nm his `k` is many times that of pure water, so there the absorption is **illustrative** (rounded orders of magnitude from no source that was read) until WP-8.5.
 
+## Flat water in the tracer (WP-8.2)
+
+`orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more level `BottomZone(depth_m, material, areas)`; the last has no areas and is the deepest. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
+
+- The ground plane is the water surface inside the outline. A camera ray writes the reflection (the mirrored sky at both angle nodes, with no noise on open water, or a path onward where an object is mirrored) and the light from below for every depth node, direction node and bottom spectrum, summed by pixel. After a bounce a path takes one of the two parts, and below the surface one node and one bottom spectrum.
+- The refracted ray (index 1.34) reaches the bottom at `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth. A step is taken where the ray reaches its depth inside its area; upright step faces are not there.
+- The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the ground beside the water blocks the rest, as a wall would. The sky on the bottom is that of endless water.
+- Objects below the surface are not seen through it (a note says so).
+- Not in yet: scattering, waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
+- The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.
+
 ## Radiance across the surface
 
 A facet with normal `m` is seen from the unit direction `o` (towards the viewer), with `c = m·o`. The ray goes on in the water along

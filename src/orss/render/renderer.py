@@ -14,6 +14,7 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
@@ -32,6 +33,7 @@ from orss.errors import RenderError
 from orss.geo import TerrainSurface
 from orss.render import embree_c, glint, rust_loop
 from orss.render.camera import Camera, direction_vector
+from orss.render.geometry import Geometry
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector, plan_storage
 from orss.render.materials import SPECULAR, Specular
@@ -42,6 +44,7 @@ from orss.render.streams import MAX_BOUNCES
 from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
+from orss.render.water_trace import WaterTrace
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
 
@@ -468,6 +471,8 @@ class Tile:
     noise: NoiseSamples | None = None
     #: with ``settings.surface_reflectance``: (pixel, symbol, share), see the tracer
     surface_shares: SurfaceShares | None = None
+    #: with water, which pixels see any of it, ``(rows, cols)``
+    on_water: NDArray[np.bool_] | None = None
 
     def surface_reflectance(
         self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None
@@ -481,8 +486,8 @@ class Tile:
         radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
         part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
         this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
-        NaN where no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in
-        :meth:`transfer`.
+        NaN where no sample hit anything, and where any sample met water, which has no such
+        albedo. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
         """
         if self.surface_shares is None:
             raise RenderError("render with settings.surface_reflectance to have it")
@@ -502,6 +507,8 @@ class Tile:
             out[pixel[at]] += share[at, None] * table[number]
         # not by height, which is NaN too for a pixel that sees only objects past the terrain
         out[self.truth.instance_id.ravel() < 0] = np.nan
+        if self.on_water is not None:
+            out[self.on_water.ravel()] = np.nan
         return out.reshape(rows, cols, wavelength.size).astype(np.float32)
 
     def transfer(self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None) -> TransferBlock:
@@ -522,7 +529,14 @@ class Tile:
             self.renderer.scene.materials.check_spectra(table)
         rows, cols = self.missed.shape
         # float32 as shaded: the block makes the one float64 copy
+        water = self.renderer._water
+        if water is not None:
+            table = np.concatenate([table, water.rows(wavelength, table)])
         cube: NDArray[Any] = self.histories.expand(table)
+        if water is not None:
+            # Depth weights are signed, so a signal that is all but gone (strong absorption)
+            # can come out a little below 0.
+            np.maximum(cube, 0.0, out=cube)
         cube = cube.reshape(self.histories.n_channels, rows, cols, wavelength.size)
         cube[:, self.missed] = np.nan
         return TransferBlock(
@@ -620,12 +634,15 @@ class Renderer:
         if note:
             self._notes.append(note)
         top = float(geometry.bounds()[1][2])
+        self._water, level = self._build_water(geometry, origin)
         ground = None
         if terrain is not None:
             _check_camera(camera, terrain)
             ground = TerrainMesh(terrain, origin, self.settings.backend)
             _check_frame(camera, ground)
             top = max(top, ground.top_m) if scene.instances else ground.top_m
+        if self._water is not None:
+            top = max(top, level) if scene.instances else level
         self._trace_scene = TraceScene(
             geometry,
             self.intersector,
@@ -639,8 +656,41 @@ class Renderer:
             top,
             terrain=ground,
             layered=scene.layered,
+            water=self._water,
+            ground_z=level,
         )
         self._choose_loop()
+
+    def _build_water(
+        self, geometry: Geometry, origin: FloatArray
+    ) -> tuple[WaterTrace | None, float]:
+        """What the tracer needs of the scene's water, and the height of the ground plane."""
+        scene, water = self.scene, self.scene.water
+        if water is None:
+            return None, 0.0
+        if self.terrain is not None:
+            raise RenderError("water on terrain is not supported yet (ADR-0009, WP-8.9)")
+        trace = WaterTrace.build(
+            water,
+            self.sun,
+            self.sun_zenith_deg,
+            self.sky_bases,
+            scene.materials,
+            scene.layered,
+            self.camera,
+            origin,
+            scene.labels.materials,
+            scene.labels.classes,
+        )
+        if geometry.instance_id.size and geometry.bounds()[0][2] < water.level_m - 1e-6:
+            self._notes.append(
+                "parts of objects below the water are not seen through it; they only cast "
+                "shadows on the bottom"
+            )
+        self._notes.append(
+            "water: flat and clear, absorption only (no scattering, waves or walls yet)"
+        )
+        return trace, water.level_m
 
     def _choose_loop(self) -> None:
         """Which loop traces the tiles, decided once: the core's (ADR-0006) if it is in use and
@@ -780,6 +830,10 @@ class Renderer:
         noise_spectra = None
         if wavelengths.size:
             noise_spectra = self.scene.materials.spectra(wavelengths)
+            if self._water is not None:
+                noise_spectra = np.concatenate(
+                    [noise_spectra, self._water.rows(wavelengths, noise_spectra)]
+                )
         result = None
         if self._core is not None and self._compiled is not None:
             try:
@@ -853,6 +907,7 @@ class Renderer:
             if result.noise is None
             else _noise(wavelengths, result.noise, result.missed, shape),
             result.surface_shares,
+            None if result.on_water is None else result.on_water.reshape(shape),
         )
 
     def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
@@ -960,6 +1015,22 @@ class Renderer:
             "files": dict(self.files),
             "issues": self.issues,
             **self._glint_provenance(),
+            **self._water_provenance(),
+        }
+
+    def _water_provenance(self) -> dict[str, Any]:
+        water = self.scene.water
+        if water is None:
+            return {}
+        optics = water.optics
+        numbers = (optics.wavelength_nm, optics.absorption_per_m, optics.n, optics.k)
+        return {
+            "water": {
+                "level_m": water.level_m,
+                "outline": water.outline is not None,
+                "depths_m": [zone.depth_m for zone in water.bottom],
+                "optics_sha256": hashlib.sha256(np.concatenate(numbers).tobytes()).hexdigest(),
+            }
         }
 
     def _tracer_provenance(self) -> dict[str, Any]:
