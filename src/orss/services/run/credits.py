@@ -121,15 +121,21 @@ def attribution_text(
     spectra: Sequence[SpectrumSource],
     notices: Sequence[object],
     data: SceneProvenance | None = None,
+    elevation: tuple[str, str] | None = None,
 ) -> str:
     """The Markdown that goes beside a run's picture; empty if there is nobody to credit."""
-    if not (assets or spectra or notices or data):
+    if not (assets or spectra or notices or data or elevation):
         return ""
     lines = [
         "# Attribution",
         "",
         "What the picture and data in this directory were made from. Keep this file with them.",
     ]
+    if elevation is not None:
+        text, sha256 = elevation
+        lines += ["", "## Elevation", ""]
+        lines += [_clean(line, 4000) for line in text.splitlines()]
+        lines += [f"File SHA-256: {sha256}"]
     if data is not None:
         line = (
             f"- {_clean(data.source, 200)}: {_clean(data.attribution, 500)}. Licence: "

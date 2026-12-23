@@ -18,6 +18,8 @@ from typing import Protocol
 import numpy as np
 
 from orss.errors import RenderError, SpecValidationError
+from orss.geo import TerrainSurface
+from orss.render import intersect
 from orss.render.assets import AssetFiles
 from orss.render.detail import (
     MAX_UV,
@@ -38,7 +40,6 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
-from orss.render.intersect import MAX_FLATTENED_TRIANGLES
 from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
 from orss.render.materials import (
     BiLambertian,
@@ -52,6 +53,7 @@ from orss.render.materials import (
 from orss.render.meshio import load_mesh
 from orss.scene.layered import CompiledMaterial, CompiledSurface, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
+from orss.scene.placement import seat_scene
 from orss.scene.polygon import extrude, make_polygon
 from orss.scene.spec.models import (
     Box,
@@ -67,6 +69,7 @@ from orss.scene.spec.models import (
     SpectrumSource,
     Sphere,
     TabulatedSpectrum,
+    TerrainGround,
     slot_maps,
 )
 from orss.scene.spec.models import Material as DocumentMaterial
@@ -143,6 +146,8 @@ class RenderScene:
     layered: LayeredSurfaces | None = None
     #: ``{path relative to the scene's directory: SHA-256}`` of the bytes compiled
     files: Mapping[str, str] = field(default_factory=dict)
+    #: the ground the objects were seated on, instead of the plane z = 0
+    terrain: TerrainSurface | None = None
 
     def __post_init__(self) -> None:
         # a layer's material goes into surface_reflectance with its share alone, so a map on
@@ -421,12 +426,18 @@ def compile_scene(
     resolver: SpectrumResolver | None = None,
     assets_dir: Path | None = None,
     gsd_m: float | None = None,
+    terrain: TerrainSurface | None = None,
 ) -> RenderScene:
     """Compile an expanded scene document.
 
     ``assets_dir`` is the scene document's directory (for mesh files). Expand ``scatter``
     entries first (:func:`orss.services.specs.crosscheck.expand_scene`). ``gsd_m``, the pixel
     on the ground, sets how finely spheres are divided (:func:`sphere_level`).
+
+    A scene with terrain ground needs ``terrain``, from
+    :func:`orss.scene.terrain.load_terrain`; its objects are seated on it
+    (:func:`orss.scene.placement.seat_scene`) and the renderer takes the terrain from the
+    compiled scene.
 
     The scene's ``files`` records what was read, ``issues`` what the user should be told.
 
@@ -438,6 +449,11 @@ def compile_scene(
         raise RenderError(
             "the scene has scatter entries: expand it first with "
             "orss.services.specs.crosscheck.expand_scene (or orss.scene.scatter.expand_scatter)"
+        )
+    if isinstance(scene.ground, TerrainGround) != (terrain is not None):
+        raise RenderError(
+            "a scene with terrain ground needs terrain=orss.scene.terrain.load_terrain(...), "
+            "and a scene with flat ground takes none"
         )
     spectra = _Spectra(scene, seed, resolver)
     assets = AssetFiles(assets_dir)
@@ -736,11 +752,28 @@ def compile_scene(
                 classes.index(obj.semantic_class),
             )
         )
-    triangles = sum(len(meshes[i.mesh].faces) for i in instances)
-    if triangles > MAX_FLATTENED_TRIANGLES:
+    if terrain is not None:
+        bounds = {
+            path: (tuple(m.vertices.min(axis=0)), tuple(m.vertices.max(axis=0)))
+            for path, m in loaded.items()
+        }
+        seats = seat_scene(scene, terrain, bounds)
+        instances = [
+            replace(i, matrix=seats[name].apply(i.matrix))
+            for name, i in zip(scene.objects, instances, strict=True)
+        ]
+    plan = intersect.plan_storage(
+        [len(m.faces) for m in meshes],
+        [i.mesh for i in instances],
+        np.array([i.matrix[:, :3] for i in instances]).reshape(-1, 3, 3),
+    )
+    if plan.stored > intersect.MAX_STORED_TRIANGLES:
         raise RenderError(
-            f"the objects add up to {triangles} triangles; the renderer holds at most "
-            f"{MAX_FLATTENED_TRIANGLES}. Use fewer objects or meshes with fewer triangles",
+            f"the objects need {plan.stored} triangles and placements to be stored "
+            f"({plan.flat_triangles} triangles written out, {plan.shared_triangles} in repeated "
+            f"meshes, {plan.placements} placements of those); the renderer holds at most "
+            f"{intersect.MAX_STORED_TRIANGLES}. Use fewer different meshes, a coarser level of "
+            "detail, or fewer objects",
             pointer="/objects",
         )
     compiled = build_scene(
@@ -775,4 +808,7 @@ def compile_scene(
         "opaque: its transmittance is left out"
         for name in sorted(opaque)
     ]
-    return replace(compiled, issues=tuple(notes), files=dict(assets.digests))
+    files = dict(assets.digests)
+    if terrain is not None and isinstance(scene.ground, TerrainGround):
+        files[scene.ground.elevation.path] = terrain.source_sha256
+    return replace(compiled, issues=tuple(notes), files=files, terrain=terrain)

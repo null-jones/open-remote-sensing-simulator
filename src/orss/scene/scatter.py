@@ -533,6 +533,7 @@ def _copy(
         detail=choice.detail,
         semantic_class=choice.semantic_class,
         instance_id=instance_id,
+        seat=choice.seat,
     )
 
 

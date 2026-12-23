@@ -27,6 +27,8 @@ DIMENSIONLESS = {
     "max_change",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
     "bit_depth",
+    "max_triangles",  # count
+    "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "columns",
@@ -199,7 +201,8 @@ def test_type_tags(model: type[BaseModel]) -> None:
         return
     field = model.model_fields["type"]
     assert get_origin(field.annotation) is typing.Literal
-    if model in UNION_MEMBERS:
+    # flat ground is the default member of its union, so that ``ground`` may leave ``type`` out
+    if model in UNION_MEMBERS and model.__name__ != "FlatGround":
         assert field.is_required(), f"{model.__name__}.type must be required in its union"
     else:
         assert not field.is_required(), f"{model.__name__}.type should default (single variant)"

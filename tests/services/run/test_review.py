@@ -605,7 +605,7 @@ def test_no_renderer_input_is_left_to_a_default_unnoticed(
         "compile_scene": set(),
         "RenderCamera": set(),
         "RenderSettings": KEPT,
-        # runs have no terrain until WP-2.9b-6 gives them one
+        # a compiled scene brings the terrain it was seated on
         "PathRenderer": {"terrain"},
     }
 

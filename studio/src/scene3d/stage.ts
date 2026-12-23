@@ -81,6 +81,14 @@ const MAX_STAND_IN_OUTLINES = 500;
 /** How far the ground fades out past what is drawn, in its own longer sides. */
 const SKIRT = 2;
 /**
+ * The light that exposure 0 stands for in natural colour, "as simulated": a run's picture shows
+ * an apparent reflectance of 0.4 as white unless the scene has much that is brighter, so the two
+ * are about equally bright.
+ */
+const AS_SIMULATED = 1 / 0.4;
+/** Parts of each of its rounded corners. */
+const CORNER_STEPS = 12;
+/**
  * Draw this behind whatever lies exactly on it: in the simulation an object on the ground wins
  * over the ground. Only the drawing moves, by a few steps of the depth buffer.
  */
@@ -100,6 +108,7 @@ export class Stage {
   private footprint = new Group();
   private surround = new Group();
   private pins = new Group();
+  private stops = 0;
   private sun = new DirectionalLight(0xffffff, 0);
   /** Light from the sky: neutral, full on level surfaces, less on walls, so shapes show. */
   private sky = new HemisphereLight(0xffffff, new Color().setRGB(0.5, 0.5, 0.5), Math.PI);
@@ -136,6 +145,7 @@ export class Stage {
     this.renderer.setClearColor(0x000000, 0);
     // Multiplies linear light by the exposure and nothing else: at 1 a level surface in full
     // sun shows exactly its own colour.
+    this.renderer.toneMappingExposure = AS_SIMULATED;
     this.renderer.toneMapping = LinearToneMapping;
     this.scene.add(this.content, this.surround, this.pins);
     this.scene.add(this.marks, this.selection, this.footprint);
@@ -313,18 +323,30 @@ export class Stage {
     const info = this.info!;
     const [w, s, e, n] = info.ground.extent_m;
     const reach = SKIRT * Math.max(e - w, n - s);
-    const ring = (by: number) =>
-      [
-        [w - by, s - by],
-        [e + by, s - by],
-        [e + by, n + by],
-        [w - by, n + by],
-      ].map(([east, north]) => toWorld([east!, north!, 0], info.origin_m));
-    const points = [...ring(0), ...ring(reach)];
+    // Spokes from the ground's edge outwards, turning round each corner, so that the ground
+    // fades with the distance from it and no seam shows where two sides meet.
+    const corners = [
+      [e, n],
+      [w, n],
+      [w, s],
+      [e, s],
+    ] as const;
+    const spokes = corners.flatMap(([east, north], corner) =>
+      Array.from({ length: CORNER_STEPS + 1 }, (_, i) => {
+        const angle = (corner + i / CORNER_STEPS) * (Math.PI / 2);
+        return [
+          [east, north],
+          [east + reach * Math.cos(angle), north + reach * Math.sin(angle)],
+        ] as const;
+      }),
+    );
+    const points = spokes.flatMap((spoke) =>
+      spoke.map(([east, north]) => toWorld([east, north, 0], info.origin_m)),
+    );
     const index: number[] = [];
-    for (let i = 0; i < 4; i += 1) {
-      const j = (i + 1) % 4;
-      index.push(i, i + 4, j + 4, i, j + 4, j);
+    for (let i = 0; i < spokes.length; i += 1) {
+      const [a, b] = [2 * i, 2 * ((i + 1) % spokes.length)];
+      index.push(a, a + 1, b + 1, a, b + 1, b);
     }
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute(points.flat(), 3));
@@ -338,7 +360,7 @@ export class Stage {
     geometry.setAttribute(
       'color',
       new Float32BufferAttribute(
-        points.flatMap((_, i) => [1, 1, 1, i < 4 ? 1 : 0]),
+        points.flatMap((_, i) => [1, 1, 1, i % 2 ? 0 : 1]),
         4,
       ),
     );
@@ -460,9 +482,16 @@ export class Stage {
     }
   }
 
+  /** Class and material colours are a key, not light: at exposure 0 they are drawn as given. */
+  private expose() {
+    const base = this.mode === 'natural' ? AS_SIMULATED : 1;
+    this.renderer.toneMappingExposure = base * 2 ** this.stops;
+  }
+
   /** Exposure in stops: each one doubles the light. */
   setExposure(stops: number) {
-    this.renderer.toneMappingExposure = 2 ** stops;
+    this.stops = stops;
+    this.expose();
     this.render();
   }
 
@@ -550,6 +579,7 @@ export class Stage {
 
   setMode(mode: Mode) {
     this.mode = mode;
+    this.expose();
     if (!this.info) return;
     this.colourSurround();
     const info = this.info;

@@ -25,7 +25,7 @@ from orss.render.materials import (
     Texture,
     constant_curve,
 )
-from orss.render.renderer import Renderer, RenderSettings
+from orss.render.renderer import Renderer, RenderSettings, estimate_render
 from orss.render.scene import compile_scene
 from orss.render.split import _diffuse
 from orss.scene.layered import used_spectra
@@ -790,3 +790,14 @@ def test_an_object_without_maps_adds_nothing_to_the_input_hash(tmp_path, monkeyp
 def test_a_scenes_memory_estimate_counts_the_pixels_of_its_maps(tmp_path):
     spec = scene(tmp_path, GOOD, {"mix": "second"})
     assert _map_pixels(spec, tmp_path, "") == 16
+
+
+def test_the_renderer_counts_the_memory_of_the_maps(tmp_path):
+    built = compile_scene(scene(tmp_path, GOOD, {"mix": "second"}), assets_dir=tmp_path)
+    camera = Camera(8, 8, 1.0, 100.0, 0.0, 0.0, 0.0, (0.0, 0.0, 0.0), "orthographic")
+    settings = RenderSettings(samples_per_pixel=1)
+    held = sum(texture.values.nbytes for texture in built.materials.textures)
+    assert held > 0
+    with_maps = estimate_render(built, camera, settings, 1, 2).peak_bytes
+    built.materials.textures.clear()
+    assert with_maps - estimate_render(built, camera, settings, 1, 2).peak_bytes == held

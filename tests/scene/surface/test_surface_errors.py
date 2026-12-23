@@ -4,8 +4,10 @@ from collections.abc import Callable
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from orss.errors import InvalidSurfaceParameterError, OrssError, SurfaceError
+from orss.scene.spec.surfaces import Brightness
 from orss.scene.surface import (
     Arc,
     Arrow,
@@ -35,6 +37,7 @@ from orss.scene.surface import (
     cellular_noise,
     fractal_noise,
     layer_weights,
+    uniform_noise,
 )
 
 LINE = (((0.0, 0.0), (1.0, 0.0)),)
@@ -122,3 +125,25 @@ def test_g_errors_belong_to_the_orss_family() -> None:
     assert issubclass(InvalidSurfaceParameterError, SurfaceError)
     assert issubclass(SurfaceError, OrssError)
     assert issubclass(SurfaceError, ValueError)
+
+
+@pytest.mark.parametrize("function_scales", [(3.0, 1e-9), (10_000.0, 0.005), (2.000002, 2e-6)])
+def test_scales_too_far_apart_are_refused(function_scales: tuple[float, ...]) -> None:
+    """Scales more than 1e6 to 1 rounded to a ratio of 0 in the distribution table, which
+    divided by zero. They are refused, whichever core is in use."""
+    with pytest.raises(InvalidSurfaceParameterError, match=r"scales_m.*at most 1e\+06 times"):
+        uniform_noise(np.zeros((1, 2)), 1, function_scales)
+
+
+def test_scales_at_the_ratio_limit_work() -> None:
+    """1e6 to 1 is accepted: values in [0, 1], and no warning (warnings fail the tests)."""
+    values = uniform_noise(np.array([[0.3, -2.0], [40.0, 7.0]]), 1, (1000.0, 0.001))
+    assert np.all((values >= 0.0) & (values <= 1.0))
+
+
+def test_a_document_with_scales_too_far_apart_names_the_field() -> None:
+    with pytest.raises(ValidationError) as caught:
+        Brightness(cv=0.1, scales_m=(10_000.0, 0.005))
+    (error,) = caught.value.errors()
+    assert error["loc"] == ("scales_m",)
+    assert "at most 1e+06 times" in error["msg"]

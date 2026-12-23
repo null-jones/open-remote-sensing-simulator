@@ -6,8 +6,13 @@ test('start a run, watch it, cancel it, read a failure, remove it', async ({ pag
   await expect(page.getByRole('heading', { name: 'Nothing has run yet' })).toBeVisible();
 
   await page.getByLabel('Operation').selectOption('test.sleep_count');
-  await page.getByLabel(/^steps/).fill('600');
-  await page.getByLabel(/^step_interval_s/).fill('0.1');
+  // Short names; what they mean is behind the icon, and nothing shows an address of the API.
+  await expect(page.locator('form')).not.toContainText('live');
+  await page.getByRole('button', { name: 'About Step interval (s)' }).click();
+  await expect(page.getByRole('group', { name: 'Step interval (s)' })).toContainText(/\w/);
+  await page.keyboard.press('Escape');
+  await page.getByLabel(/^Steps/).fill('600');
+  await page.getByLabel(/^Step interval/).fill('0.1');
   await page.getByLabel(/^Label/).fill('Long count');
   // A double click starts one run.
   await page.getByRole('button', { name: 'Start run' }).dblclick();
@@ -27,7 +32,7 @@ test('start a run, watch it, cancel it, read a failure, remove it', async ({ pag
   await expect(long.getByLabel('Log', { exact: true })).toBeVisible();
 
   await page.getByLabel('Operation').selectOption('test.fail');
-  await page.getByLabel(/^message/).fill('the atmosphere table is missing');
+  await page.getByLabel(/^Message/).fill('the atmosphere table is missing');
   await page.getByRole('button', { name: 'Start run' }).click();
   const failed = page.getByTestId('job').filter({ hasText: 'test.fail' });
   await expect(failed.getByRole('alert')).toContainText('the atmosphere table is missing');

@@ -71,9 +71,9 @@ from orss.services.specs.acquisition import (
 )
 from orss.services.specs.documents import (
     AnySpec,
-    CheckResult,
     DocumentKind,
     check_data,
+    check_text,
     format_for_path,
     parse_text,
     read_bounded,
@@ -630,25 +630,20 @@ def _load_path(
     try:
         text_format = format_for_path(Path(relative))
         raw = read_relative_file(base_dir, relative, MAX_DOCUMENT_BYTES + 1)
-        parsed = parse_text(raw, text_format, kind)
     except FileProblem as problem:
         return (
             None,
             [Issue("run", pointer, problem.code, problem.message, relative, source=run_source)],
             source,
         )
-    except SpecLoadError as exc:
-        if exc.issues and exc.issues[0].code is IssueCode.UNSUPPORTED_FILE_TYPE:
-            issue = exc.issues[0]
-            return (
-                None,
-                [Issue("run", pointer, issue.code, issue.message, relative, source=run_source)],
-                source,
-            )
-        return None, with_source(exc.issues, source), source
-    result: CheckResult = check_data(
-        parsed.data, kind, lines=parsed.lines, source=source, catalog=catalog, _from_text=True
-    )
+    except SpecLoadError as exc:  # not a file type that is read
+        issue = exc.issues[0]
+        return (
+            None,
+            [Issue("run", pointer, issue.code, issue.message, relative, source=run_source)],
+            source,
+        )
+    result = check_text(raw, text_format=text_format, kind=kind, source=source, catalog=catalog)
     return (result.spec if result.ok else None), list(result.issues), source
 
 

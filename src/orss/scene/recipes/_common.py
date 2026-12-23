@@ -155,6 +155,17 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "brick": (0.07, 0.08, 0.12, 0.24, 0.32, 0.42, 0.40, 0.34),
     "membrane": (0.06, 0.065, 0.07, 0.075, 0.08, 0.09, 0.09, 0.09),
     "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
+    # roofs and walls, drawn by hand like the rest; measured classes where the pack has them
+    "roof_shingle": (0.05, 0.06, 0.07, 0.08, 0.11, 0.14, 0.12, 0.10),
+    "roof_tile": (0.05, 0.07, 0.11, 0.20, 0.30, 0.38, 0.30, 0.24),
+    "roof_slab": (0.13, 0.16, 0.20, 0.23, 0.27, 0.33, 0.30, 0.27),
+    "roof_bitumen": (0.035, 0.040, 0.045, 0.050, 0.065, 0.080, 0.075, 0.065),
+    "roof_membrane": (0.30, 0.48, 0.55, 0.57, 0.58, 0.45, 0.30, 0.24),
+    "roof_gravel": (0.12, 0.16, 0.21, 0.24, 0.28, 0.33, 0.28, 0.25),
+    "roof_metal": (0.22, 0.28, 0.31, 0.32, 0.34, 0.38, 0.34, 0.30),
+    "wall_brick": (0.05, 0.07, 0.11, 0.24, 0.34, 0.42, 0.34, 0.28),
+    "wall_render": (0.30, 0.45, 0.55, 0.60, 0.62, 0.55, 0.40, 0.32),
+    "wall_timber": (0.20, 0.35, 0.42, 0.46, 0.50, 0.45, 0.28, 0.22),
     "glass": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
     "car_dirt": (0.08, 0.11, 0.15, 0.20, 0.27, 0.36, 0.31, 0.27),
     "car_white": (0.35, 0.58, 0.63, 0.64, 0.63, 0.40, 0.20, 0.15),
@@ -212,10 +223,19 @@ MEASURED: dict[str, str] = {
     "grass_dry": "surface.dry_grassland",
     "thatch": "vegetation.dry_litter",
     "leaves": "vegetation.leaf_broadleaf",
+    "roof_shingle": "roof.asphalt_shingle",
+    "roof_tile": "roof.clay_tile",
+    "roof_slab": "roof.concrete_tile",
+    "roof_bitumen": "roof.bitumen_membrane",
+    "roof_metal": "metal.painted",
+    "wall_brick": "wall.brick",
 }
 """Roles that have measured spectra; all others stay illustrative."""
 
-NATURAL = ("soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves")
+NATURAL = (
+    "soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves",
+    "roof_shingle", "roof_tile", "roof_slab", "roof_bitumen", "roof_metal", "wall_brick",
+)  # fmt: skip
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
 

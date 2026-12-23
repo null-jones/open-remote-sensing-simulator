@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from 'react';
 
 import { ApiFailure, Unreachable } from '../api/client';
 import { href, navigate } from '../lib/router';
+import { opensElsewhere } from '../ui/click';
 
 export function Link(props: {
   to: string;
@@ -9,6 +10,10 @@ export function Link(props: {
   className?: string;
   current?: boolean;
   title?: string;
+  /** The name read aloud, when what is shown does not say it. */
+  label?: string;
+  /** The one to open first, marked for the style sheet. */
+  newest?: boolean;
   /** Looks like the design system's button of this kind (inside `.ui`). */
   button?: 'main' | 'plain';
 }) {
@@ -18,9 +23,11 @@ export function Link(props: {
       href={props.to}
       className={props.className}
       title={props.title}
+      aria-label={props.label}
+      data-newest={props.newest || undefined}
       aria-current={props.current ? 'page' : undefined}
       onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+        if (opensElsewhere(event)) return;
         event.preventDefault();
         navigate(props.to);
       }}

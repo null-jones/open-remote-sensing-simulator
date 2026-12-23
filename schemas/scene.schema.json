@@ -1380,6 +1380,171 @@
       "title": "DirtRange",
       "type": "object"
     },
+    "ElevationFile": {
+      "additionalProperties": false,
+      "description": "A local GeoTIFF of ground elevations and how to read it.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path to a GeoTIFF, resolved against the scene document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file, 64 lowercase hex digits (`shasum -a 256 <file>`). The file is checked against it before it is read.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "vertical_datum": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9 ._-]{1,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the elevations are measured from, required when the file does not say: 'NAVD88' for USGS 3DEP, 'EGM2008' for Copernicus GLO-30.",
+          "title": "Vertical datum"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "const": "m",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Unit of the elevations, required when the file does not say. Only metres.",
+          "title": "Unit"
+        },
+        "nodata": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Value of missing posts, for a file that does not declare one.",
+          "title": "Nodata"
+        },
+        "fill_holes_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fill holes up to this width from the posts around them; without it a missing post where ground is needed is refused.",
+          "title": "Fill holes (m)"
+        },
+        "surface": {
+          "anyOf": [
+            {
+              "enum": [
+                "smooth",
+                "facets"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The ground between the posts where pixels are smaller than half their spacing: 'smooth' (default), a cubic surface through every post, which shades without facets and adds no real detail; or 'facets', flat triangles between posts.",
+          "title": "Surface"
+        },
+        "max_triangles": {
+          "anyOf": [
+            {
+              "maximum": 20000000,
+              "minimum": 2,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Thin the posts to at most this many triangles; default 4 million.",
+          "title": "Max triangles"
+        },
+        "extent_m": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "[x_min, y_min, x_max, y_max] in scene metres that the ground must cover at least. The ground under the camera and the objects is always covered.",
+          "title": "Extent (m)"
+        },
+        "credit": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who made the elevation data: 'copernicus-glo-30' or 'usgs-3dep' for their notices, or the text to show beside what is made from it.",
+          "title": "Credit"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "ElevationFile",
+      "type": "object"
+    },
     "ExtrudedPolygon": {
       "additionalProperties": false,
       "description": "A solid with vertical walls and a flat roof over an outline, such as a building.",
@@ -1474,7 +1639,7 @@
         "type": {
           "const": "flat",
           "default": "flat",
-          "description": "Ground model. Only 'flat' exists in v0; terrain will be added.",
+          "description": "Ground model: the plane z = 0.",
           "title": "Type",
           "type": "string"
         },
@@ -4161,6 +4326,24 @@
           "default": null,
           "description": "Height of the object's origin above the ground in metres. Default: resting on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a plane or mesh).",
           "title": "Z (m)"
+        },
+        "seat": {
+          "anyOf": [
+            {
+              "enum": [
+                "lowest",
+                "centre",
+                "tilt"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How each copy is put on terrain, as for an object.",
+          "title": "Seat"
         }
       },
       "required": [
@@ -4346,6 +4529,40 @@
           "default": null,
           "description": "Makes several objects one thing (a boat of hull, bow and cabin): give each the same group, instance_id and semantic_class. They may overlap, are counted and labelled once, and are named by the group. Default: the object is a thing on its own.",
           "title": "Group"
+        },
+        "seat": {
+          "anyOf": [
+            {
+              "enum": [
+                "lowest",
+                "centre",
+                "tilt"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane).",
+          "title": "Seat"
+        },
+        "level_with": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "On terrain, stand on the same level as this extruded polygon (another part of one building): the lowest ground under all of them. It may not itself have level_with.",
+          "title": "Level with"
         },
         "dirt": {
           "anyOf": [
@@ -5106,6 +5323,47 @@
       "title": "TabulatedSpectrum",
       "type": "object"
     },
+    "TerrainGround": {
+      "additionalProperties": false,
+      "description": "Ground that follows an elevation file. Object heights are above the ground under them.\nNeeds ``origin``. Its instance id is 0.",
+      "properties": {
+        "type": {
+          "const": "terrain",
+          "description": "Selects ground from an elevation file.",
+          "title": "Type",
+          "type": "string"
+        },
+        "material": {
+          "description": "Id of an entry in the scene's materials table.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "semantic_class": {
+          "default": "ground",
+          "description": "Label class written to the class mask for the ground.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Semantic class",
+          "type": "string"
+        },
+        "elevation": {
+          "$ref": "#/$defs/ElevationFile",
+          "description": "The elevation file.",
+          "title": "Elevation"
+        }
+      },
+      "required": [
+        "type",
+        "material",
+        "elevation"
+      ],
+      "title": "TerrainGround",
+      "type": "object"
+    },
     "Transform": {
       "additionalProperties": false,
       "description": "Places an object: scale, then rotate, then translate.",
@@ -5394,8 +5652,15 @@
       "type": "integer"
     },
     "ground": {
-      "$ref": "#/$defs/FlatGround",
       "description": "The ground under the scene.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/FlatGround"
+        },
+        {
+          "$ref": "#/$defs/TerrainGround"
+        }
+      ],
       "title": "Ground"
     },
     "objects": {
