@@ -8,6 +8,7 @@ tried in a child interpreter, once. What clients read names no local path.
 
 from __future__ import annotations
 
+import platform
 import sys
 import threading
 from dataclasses import dataclass
@@ -18,20 +19,29 @@ from orss.services.environment import Probes
 
 __all__ = ["INSTALL", "RendererState", "check_renderer", "renderer_state", "start_renderer_check"]
 
-#: A source checkout gets Embree with its development packages; an installed ORSS has no
-#: renderer without the ``render`` extra.
+#: ORSS depends on Embree where it has wheels, so it is missing only if it was removed, or on
+#: other processors.
 _CHECKOUT = Path(orss.__file__).resolve().parents[1].name == "src"
 
 
-#: The third-party renderers, with the version ranges of the ``render`` extra in pyproject.toml.
+#: The third-party renderers, with the version ranges of pyproject.toml (``embreex`` among the
+#: dependencies, ``mitsuba`` in the ``render`` extra).
 #: No command installs ORSS itself from a package index: it is not published there, so anyone
 #: could register its name.
 _REQUIREMENTS = {"embreex": "embreex>=4.4.0.post1", "mitsuba": "mitsuba==3.9.1"}
 _ORSS_AGAIN = "install ORSS again from where you got it"
 
 
+def _has_embree_wheel() -> bool:
+    """The processors pyproject.toml's marker on ``embreex`` names."""
+    machine = platform.machine()
+    return machine in ("x86_64", "AMD64") or (sys.platform == "darwin" and machine == "arm64")
+
+
 def _install_command(checkout: bool) -> str:
-    return "mise run setup" if checkout else f"pip install '{_REQUIREMENTS['embreex']}'"
+    if checkout:
+        return "mise run setup"
+    return f"pip install '{_REQUIREMENTS['embreex' if _has_embree_wheel() else 'mitsuba']}'"
 
 
 def _reinstall_command(checkout: bool, module: str) -> str | None:
