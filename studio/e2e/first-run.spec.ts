@@ -260,7 +260,7 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await toLook.click(); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await expect(page.locator('.look-pins tr')).toHaveCount(3);
-    for (const text of ['Car park', 'UAV', 'UTC', 'clear'])
+    for (const text of ['Car park', 'Drone camera', 'UTC', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
     for (const name of ['Asphalt', 'White', 'grass'])
       await expect(page.locator('.look-pins')).toContainText(name);
