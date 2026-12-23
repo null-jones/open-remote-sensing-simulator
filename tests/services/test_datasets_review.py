@@ -494,11 +494,11 @@ def test_wp27_p4_unknown_noise_is_counted_apart_from_too_much(copy: Path) -> Non
 @pytest.mark.parametrize(
     ("recipe", "samples", "says"),
     [
-        ("lawn", 8, "noisier than the rule allows: sunlit ground (needs about 16)"),
+        ("lawn", 8, "noisier than the rule allows: sunlit ground (needs about 28)"),
         ("lawn", 32, "noisier than the rule allows: shadowed ground (needs about 1800, accepted)"),
         ("lawn", 4096, "no region noisier"),
-        ("car_park", 160, "noisier than the rule allows: shadowed ground (needs about 260)"),
-        ("car_park", 260, "no region noisier"),
+        ("car_park", 160, "noisier than the rule allows: vehicles (needs about 370)"),
+        ("car_park", 370, "no region noisier"),
     ],
 )
 def test_wp27_p4_plan_says_whether_the_noise_rule_is_likely_met(

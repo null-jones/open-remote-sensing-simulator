@@ -23,11 +23,13 @@ tailed, so the recorded median reads low: with the default blur, against 10 and 
 sunlit 1.03, 0.81). The mean recorded variance was 1.00 and 1.02 of the true one at 840 nm, so
 the four-group estimate itself is sound.
 
-**The table.** :data:`SAMPLES_NEEDED` was measured on 2026-12-22 (8 renders per sample count,
-128 pixels, one car park and one lawn scene, without sensor blur, which only lowers noise),
-and scaled from a ratio of 1 to :data:`NOISE_LIMIT`. See docs/guides/datasets.md. Measure it again
-when
-the renderer's noise changes.
+**The table.** :data:`SAMPLES_NEEDED` is without sensor blur, which only lowers noise, scaled from
+one measured ratio to :data:`NOISE_LIMIT`. The held regions are by ``render_rms``, from one car
+park chip at 64 samples and one lawn chip at 32 (dataset seed 2027, scenes 1 and 0, with the
+shadow split, 2026-12-23). The lawn's shade and trees are older, from 8 renders per sample count
+judged by a typical pixel, as such regions still are. With blur the same car park chip needs about
+85 samples for its vehicles. See docs/guides/datasets.md. Measure it again when the renderer's
+noise changes.
 """
 
 __all__ = [
@@ -57,8 +59,8 @@ MEDIAN_OF_TRUE = 0.888
 standard error: ``sqrt(2.366 / 3)``, the median of a chi-square with three degrees of freedom
 over its degrees."""
 SAMPLES_NEEDED = {
-    "car_park": {"sunlit_ground": 16, "vehicles": 64, "shadowed_ground": 260},
-    "lawn": {"sunlit_ground": 16, "shadowed_ground": 1800, "trees_and_shrubs": 3900},
+    "car_park": {"sunlit_ground": 36, "vehicles": 370, "shadowed_ground": 110},
+    "lawn": {"sunlit_ground": 28, "shadowed_ground": 1800, "trees_and_shrubs": 3900},
 }
 """Samples per pixel at which the worst band of a region comes to :data:`NOISE_LIMIT`; above 128
 an extrapolation. The car park's shadow is from renders with independent sets, as the chips'

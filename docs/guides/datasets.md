@@ -291,14 +291,28 @@ kinds at most 0.30. Lawn shade (1.1 to 2.5) and in one chip the lawn's objects (
 behind roofs in the region's median as it was then) were above and accepted. Twelve chips are few,
 and the table has not been measured with blur.
 
+**By the root mean square** (2026-12-23, with the shadow split; one car park chip at 64 samples and
+one lawn chip at 32, dataset seed 2027), renderer noise over the sensor's in the worst band of the
+regions that hold a set back. The tables above are older, by a typical pixel, and read lower.
+
+| scene | region | with blur | without blur | samples for 0.85 without blur |
+|---|---|---|---|---|
+| car park, 64 | sunlit ground | 0.33 | 0.64 | 36 |
+| car park, 64 | shadowed ground | 0.55 | 1.12 | 110 |
+| car park, 64 | vehicles | **0.97** | 2.03 | 370 |
+| lawn, 32 | sunlit ground | 0.40 | 0.79 | 28 |
+
+**At the defaults that car park chip is above the rule**, by its vehicles: with blur it needs about
+85 samples. One chip of each recipe is very little to set a default by.
+
 **What to set** for the 100 chips of the default dataset (CPU time scaled from 128 to 256
-pixels, not measured at 256):
+pixels, not measured at 256 or again since the shadow split):
 
 | `samples_per_pixel` | CPU time | |
 |---|---|---|
-| `{car_park: 64, lawn: 32}` | about 2.6 h | the default, until measured again; some car park chips are above the rule (2 of 8 in the trial) |
-| `{car_park: 160, lawn: 32}` | about 6 h | a margin in shadow (about 1.1 times the sensor's noise without blur, extrapolated) |
-| `{car_park: 260, lawn: 32}` | about 9 h | car park shadow at the rule's limit even without blur (extrapolated) |
+| `{car_park: 64, lawn: 32}` | about 2.6 h | the default; car park chips can be above the rule by their vehicles |
+| `{car_park: 96, lawn: 32}` | about 3.7 h | a small margin for the measured chip, with blur |
+| `{car_park: 370, lawn: 32}` | about 13 h | car park vehicles at the limit even without blur (extrapolated) |
 
 The 12 trial chips took 17 CPU minutes, which would be about 2.3 h for 100.
 
