@@ -21,6 +21,10 @@
 
 *Simulated by ORSS from a car park that it generates. The cars are simple shapes.*
 
+<!-- Showcase picture: change only the file name, alt text and caption above. If it shows CC BY models, add one credit line here:
+<sub>3D models: TITLE by AUTHOR, CC BY 4.0.</sub>
+-->
+
 **Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 
 ## What it does
