@@ -281,7 +281,7 @@ histories interface should be agreed with WP-1.17.
 | Level | Test | Tolerance and reason |
 |---|---|---|
 | Fields | every layer kind and every scene of the gallery, 10⁵ points, Rust against Python | 1e-12 absolute; the experiment had 3.3e-16 |
-| Paths | same seed: hits, material rows, weights and history keys of each path | histories equal in at least 99.9 % of paths, their weights to 1e-5 relative (float32). Rounding can turn a comparison, after which a path goes its own way; every other difference is a fault |
+| Paths | same seed: hits, material rows, weights and history keys of each path | histories equal in at least 99.9 % of paths, their weights to 1e-5 relative (float32) plus 1e-7 absolute, because the rounding of a cosine is absolute and at grazing angles it is most of the weight. Rounding can turn a comparison, after which a path goes its own way; every other difference is a fault |
 | Images | paired seeds, 16 independent pairs from `SeedSequence`, for every pixel block and wavelength | \|z\| < 5 for the mean of the differences, and at most 0.1 % of the image mean |
 | Truth | abundance, shadow, instance, noise estimate | as paths |
 | Physics | the L1 validation, closed forms and Mitsuba comparisons, run with either core | as today |
