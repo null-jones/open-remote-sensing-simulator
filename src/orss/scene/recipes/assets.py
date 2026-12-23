@@ -148,6 +148,18 @@ class Asset:
     def folder(self) -> str:
         return f"{PREFIX}/{self.category}/{self.id}.{self.tag}"
 
+    def shrinks_maps(self, max_side: int | None) -> bool:
+        """Whether ``max_side`` scales any of its maps down."""
+        if max_side is None:
+            return False
+        return any(
+            _png_side(chosen.path) > max_side
+            for slot in self.slots
+            if slot.maps
+            for chosen in (slot.maps.mix, slot.maps.brightness)
+            if chosen is not None
+        )
+
     def map_file(self, name: str) -> tuple[bytes, str] | None:
         """``(bytes, document path)`` of the map called ``name`` in a document: a library map,
         or one scaled down to the side its name gives. ``None`` if the asset has no such map."""
@@ -223,15 +235,16 @@ class AssetLibrary:
             )
         return cls(found)
 
-    def drawn(self, maps: bool) -> "AssetLibrary":
+    def drawn(self, maps: bool, map_max_side: int | None = None) -> "AssetLibrary":
         """The library for a scene drawn with the assets' maps or without them: with maps,
-        an asset's ``finest_pixel_maps_m`` is the finest pixel it is judged by."""
+        an asset's ``finest_pixel_maps_m`` is the finest pixel it is judged by, unless
+        ``map_max_side`` scales its maps down, which was not rated."""
         if not maps:
             return self
         return AssetLibrary(
             {
                 asset_id: replace(a, finest_pixel_m=a.finest_pixel_maps_m)
-                if a.finest_pixel_maps_m is not None
+                if a.finest_pixel_maps_m is not None and not a.shrinks_maps(map_max_side)
                 else a
                 for asset_id, a in self.assets.items()
             }
@@ -240,6 +253,19 @@ class AssetLibrary:
     def get(self, asset_id: str, pixel_m: float) -> Asset | None:
         asset = self.assets.get(asset_id)
         return asset if asset is not None and asset.suits(pixel_m) else None
+
+
+def _png_side(path: Path) -> int:
+    """The longer side of a PNG, from its header; 0 if it is no readable PNG (which reading
+    the map itself refuses)."""
+    try:
+        with path.open("rb") as file:
+            head = file.read(24)
+    except OSError:
+        return 0
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return 0
+    return max(int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big"))
 
 
 def _plain_file(root: Path, path: Path) -> bool:

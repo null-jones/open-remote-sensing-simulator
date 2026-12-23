@@ -1005,7 +1005,7 @@ def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None)
 
 def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
-    library = None if library is None else library.drawn(params.maps)
+    library = None if library is None else library.drawn(params.maps, params.map_max_side)
     if params.layout != "rows":
         if params.building is not None:
             raise InvalidRecipeParameterError("building", "is only for the 'rows' layout")

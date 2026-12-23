@@ -220,7 +220,7 @@ def _bend(start: Point, end: Point, sideways: float) -> list[Point]:
 
 def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
-    library = None if library is None else library.drawn(params.maps)
+    library = None if library is None else library.drawn(params.maps, params.map_max_side)
     use = Materials(params)
     half_x, half_y = params.width_m / 2, params.depth_m / 2
     door = (0.0, half_y)

@@ -201,3 +201,15 @@ def test_a_map_scaled_down_keeps_its_mean(library: AssetLibrary) -> None:
     scaled = np.asarray(Image.open(io.BytesIO(data)), float)
     assert scaled.shape == (16, 16)
     assert scaled.mean() == pytest.approx(63.0, abs=0.6)
+
+
+def test_maps_scaled_down_are_not_judged_by_the_rating_of_the_full_maps(
+    library: AssetLibrary,
+) -> None:
+    """The maps are 64 pixels: at 64 nothing changes, at 32 the shape's own limit holds."""
+    building = library.assets["block_brick"]
+    rated = AssetLibrary(
+        {"block_brick": replace(building, finest_pixel_m=0.3, finest_pixel_maps_m=0.1)}
+    )
+    assert rated.drawn(True, 64).assets["block_brick"].finest_pixel_m == 0.1
+    assert rated.drawn(True, 32).assets["block_brick"].finest_pixel_m == 0.3
