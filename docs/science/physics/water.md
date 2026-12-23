@@ -1,6 +1,77 @@
 # Water: equations and constants
 
-Working page for [ADR-0009](../../development/adr/0009-water.md). No code yet: each package of WP-8 replaces "planned" by what it built. Symbols: `a`, `b`, `bb` absorption, scattering and backscattering, m⁻¹; `λ` in nm; `n` refractive index of water; `θ` zenith angle; `μ = cos θ` in the water.
+Working page for [ADR-0009](../../development/adr/0009-water.md). Each package of WP-8 adds what it built. Symbols: `a`, `b`, `bb` absorption, scattering and backscattering, m⁻¹; `λ` in nm; `n` refractive index of water; `θ` zenith angle; `μ = cos θ` in the water.
+
+## The column as built (WP-8.1a)
+
+`orss.render.water_column` holds the interface of ADR-0009, 1.3: below-surface `P`, `B_z`, `B_x` (sun and uniform sky) at 60 depth nodes and at direction nodes, `s` at the depth nodes and `(1 − F(1))/n²`. A column of water that only absorbs does not depend on azimuth and stores radial nodes of `|u|`, 0 to 1.4 in steps of 0.1; a scattering column stores a grid of `u` along and across the sun's plane (the weights are built and tested, the solver is WP-8.1b).
+
+With `θ₀` the sun's zenith angle in air, `μ₀` and `μ` the cosines in the water of the sun and of the view (index 1.34), and `R(m)` the underside's reflectance at the water cosine `m` (1 beyond the critical angle):
+
+    B_z(sun) = (1 − F(θ₀)) cos θ₀ · exp(−a d (1/μ₀ + 1/μ)) / π,   B_x(sun) = B_z(sun) tan θ₀(water)
+    B_z(sky) = 2 ∫₀¹ (1 − F(c)) exp(−a d/μ(c)) c dc · exp(−a d/μ),   B_x(sky) = 0
+    s        = 2 ∫₀¹ R(m) exp(−2 a d/m) m dm,   P = 0
+
+The path lengths of a view follow the index 1.34; Fresnel, the critical angle and `n²` use the true `n(λ)`.
+
+**Depth nodes:** the dry bottom, then 59 a factor 2^(1/3) apart, from 0.49 mm (0.05 m / 2^(20/3)) to 325 m. Interpolation is cubic in the logarithm of depth over 4 nodes, linear to the dry bottom below 0.49 mm. A bottom deeper than 325 m is not there at all (the run says so).
+
+**Error of the interpolation** against the closed form, pure water at 350 to 2500 nm, sun 30°, nadir view, bottom 0.4, random depths, in reflectance:
+
+| Depth | Worst error | Note |
+|---|---|---|
+| 0.49 mm to 325 m | 0.00003 (at most 1.7 % of any value above 0.001) | |
+| below 0.49 mm | 0.2, near 1935 nm (absorption 10⁴ m⁻¹), 99 % below 0.19; 0.0004 up to 1000 nm | a film of water on a shore, linear to the dry bottom; too bright in the strong infrared bands |
+
+The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped in `render/optical_data/water/`) and, from 700 nm to 4000 nm, `a = 4πk/λ` from his `k`; outside 350 to 4000 nm a run that needs a wavelength is refused, and others give NaN with a note. Below 700 nm his `k` is many times that of pure water, so there the absorption is **illustrative** (rounded orders of magnitude from no source that was read, with more nodes at 575 and 590 nm, where a straight line between 550 and 600 nm read far too high) until WP-8.5. The run notes it.
+
+## Flat water in the tracer (WP-8.2)
+
+`orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more level `BottomZone(depth_m, material, areas)`; the last has no areas and is the deepest. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
+
+- The ground plane is the water surface inside the outline. A camera ray writes the reflection (the mirrored sky at both angle nodes, with no noise on open water, or a path onward where an object is mirrored) and the light from below for every depth node, direction node and bottom spectrum, summed by pixel. After a bounce a path takes one of the two parts, and below the surface one node and one bottom spectrum. The sun's disc seen through mirrors is written for every such path, without that choice.
+- The bounces between bottom and surface are exact: a history of light from the bottom holds the symbol of `B` at a depth and direction node and the symbol of `ρ/(1 − sρ)` for that depth node and bottom spectrum.
+- The refracted ray (index 1.34) reaches the bottom at `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth. A step is taken where the ray reaches its depth inside its area; upright step faces are not there.
+- The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the ground beside the water blocks the rest, as a wall would. The sky on the bottom is that of endless water.
+- The truth's `shadow_fraction` over water is that of the water's **surface**, not of the bottom: a bottom in a shadow under a sunlit surface counts as lit.
+- Objects below the surface are not seen through it (a note says so).
+- Not in yet: scattering, waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
+- The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.
+- **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it for the run's estimate.
+
+### Declared limits, with sizes
+
+Errors of the renderer against a Monte Carlo of the scientific review, sun 40° (other where said), nadir view unless said; water of absorption `a` m⁻¹; positive: the renderer is too bright. Sun and sky are separate, the figures are over the middle of the water, the extremes within one depth of a wall.
+
+| Scene | Sun part, middle | Sun part, extreme | Sky part, middle | Sky part, at a wall |
+|---|---|---|---|---|
+| Pool 12 × 6 × 2 m, bottom 0.6, walls 0.6, `a` 0.06 | +1 to +10 % | −6 % (lit wall), −100 % (the shadow of the far wall is black, the true value about 0.02) | +5 % | +32 % |
+| The same, walls 0.2 | +9 to +14 % | | +12 % | +51 % |
+| The same, walls 0.6, `a` 0.3 | +1 % | −12 % | −1 % | +24 % |
+| The same, view 30°, walls 0.6, `a` 0.06 | +3 to +10 % | +19 %, −4 % | +5 % | +93 % |
+| Harbour 200 × 60 × 10 m, bottom 0.1, walls 0.3, `a` 0.06 | within 1 % | −5 % | within 2 % | +12 % |
+| River 30 m wide, 3 m deep, bottom 0.15, `a` 0.3 | within 0.1 % | −2 % | within 2 % | +7 % |
+| Ship above the water, sun 30° | within 0.2 % | | +2 to +16 % beside the hull | close under the hull up to twice the truth, or light where the truth is black |
+| Under a bridge 4 m up | within 0.2 % | | +5 to +13 % | at one point light where the truth is black |
+
+The causes: the walls do not light or hide the bottom (only the sun is tested there), the sky on the bottom is endless water's, and sunlight mirrored by the surface onto a wall or hull is left out (of the direct light on a wall facing the sun, the share `F` of the sun's zenith angle is missing: 2.2 % at 30°, 2.8 % at 45°, 6 % at 60°, 13 % at 70°, 35 % at 80°).
+
+**Polarisation** is ignored. The reflected sky is wrong by the product of the sky's polarisation and the difference of the two Fresnel reflectances. Estimate for a single Rayleigh sky of maximum polarisation 0.8 (0.5 in brackets), over the azimuths, error of the reflected sky:
+
+| Sun zenith | View 20° | View 30° | View 40° | View 53° | View 60° | View 70° |
+|---|---|---|---|---|---|---|
+| 30° | −2 to +6 % (−1 to +4) | −3 to +21 % (−2 to +13) | −2 to +48 % (−1 to +30) | +5 to +78 % (+3 to +49) | +10 to +74 % (+6 to +47) | +13 to +49 % (+8 to +31) |
+| 60° | −9 to +14 % (−6 to +9) | −20 to +35 % (−13 to +22) | −34 to +57 % (−22 to +36) | −44 to +59 % (−27 to +37) | −40 to +45 % (−25 to +28) | −27 to +22 % (−17 to +14) |
+
+At nadir there is none.
+
+**A sky that is not uniform** enters the water as one number, its irradiance through the surface at no depth, so its attenuation is that of the uniform sky's directions. Error of the light from below for a nadir view over a bottom of 0.3 (positive: too bright):
+
+| Sky | `a·d` = 0 | 1 | 2 |
+|---|---|---|---|
+| Dark horizon | −0.1 % | −2.5 % | −4.7 % |
+| Bright horizon | +0.1 % | +8 % | +17 % |
+| Bright patch at 30 to 45° from the zenith, as around the sun | +1.8 % | +7 % | +13 % |
 
 ## Radiance across the surface
 
@@ -14,7 +85,7 @@ The factor is split so that only one part depends on wavelength:
 
     (1 − F(c, λ))/n(λ)² ≈ (1 − F(1, λ))/n(λ)² · (1 − F(c, 1.34))/(1 − F(1, 1.34))
 
-Largest error for `n` between 1.324 and 1.350: 0.01 % at 30°, 0.04 % at 45°, 0.15 % at 60°, 0.33 % at 70°, 0.47 % at 75°.
+Largest error for `n` between 1.324 and 1.350 (400 to 900 nm): 0.01 % at 30°, 0.04 % at 45°, 0.15 % at 60°, 0.33 % at 70°, 0.47 % at 75°. Water's `n` falls further in the infrared (Segelstein: 1.314 at 1400 nm, 1.297 at 2000, 1.253 at 2500, 1.18 at 2700, then 1.35 at 3000). At `n` = 1.30 (near 2000 nm) the error is 0.01 % at 30°, 0.39 % at 60° and 1.2 % at 75°; at 1.26 (near 2500 nm) 0.03, 0.83 and 2.7 %. Refraction follows 1.34 at all wavelengths too, but there the water absorbs nearly everything and only the surface is seen.
 
 A facet counts with the weight `max(c, 0)/(m_z o_z)`, the share of it that the viewer sees. Valid while waves do not hide each other (view zenith to about 60°).
 
@@ -37,11 +108,7 @@ What remains is mostly the change of depth to the side, which a level column can
 
 ## Bounces between bottom and surface
 
-`ρ/(1 − sρ)` around the mean bottom `ρ̄(λ)` of the scene, with `q = 1/(1 − sρ̄)`:
-
-    ρ/(1 − sρ) ≈ ρ q (1 + s q (ρ − ρ̄)) = ρ (q − s q² ρ̄) + ρ² s q²
-
-The relative error is `−(s q (ρ − ρ̄))²`. Both brackets belong in the table, so a history holds one node symbol and `ρ` once or twice.
+`ρ/(1 − sρ)` with `s` at a depth node: one row of the table for each depth node and bottom spectrum, exact for every bottom (no mean bottom, so a pixel does not depend on what else is in the frame). `ρ` changes with the spectra of a run, the trace does not.
 
 ## Sideways spread
 

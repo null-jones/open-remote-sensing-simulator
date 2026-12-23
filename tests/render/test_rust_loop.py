@@ -587,6 +587,7 @@ def unsupported_scene(feature: str) -> types.SimpleNamespace:
         materials=table,
         layered=None,
         terrain=object() if feature == "terrain" else None,
+        water=object() if feature == "water" else None,
     )
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, fields, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -61,6 +62,9 @@ from orss.render.streams import GLOSS as GLOSS_NUMBERS
 from orss.render.streams import SPECULAR as SPECULAR_NUMBERS
 from orss.render.terrain import TerrainMesh
 
+if TYPE_CHECKING:
+    from orss.render.water_trace import WaterTrace
+
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
 
 Float32 = NDArray[np.float32]
@@ -96,6 +100,8 @@ class TraceScene:
     top_m: float  # highest point of any object or of the terrain
     terrain: TerrainMesh | None = None  # instead of the plane
     layered: LayeredSurfaces | None = None
+    water: WaterTrace | None = None  # part of the plane is a water surface (ADR-0009)
+    ground_z: float = 0.0  # height of the plane: 0, or the water's level where water is all
 
 
 @dataclass(frozen=True)
@@ -149,6 +155,8 @@ class TraceResult:
     #: with ``settings.surface_shares``: (pixel, symbol, share of the pixel's visible surface
     #: whose reflectance is that spectrum), sorted by pixel and symbol
     surface_shares: SurfaceShares | None = None
+    #: with water, which pixels have a camera sample that met it, else None
+    on_water: NDArray[np.bool_] | None = None
 
 
 @dataclass
@@ -318,7 +326,8 @@ class _Tracer:
         self.sun32 = self.sun.astype(np.float32)
         self.sky = list(sky)
         self.settings = settings
-        self.keys = symbol_keys(max(scene.materials.n_symbols, 1))
+        n_water = 0 if scene.water is None else scene.water.n_rows
+        self.keys = symbol_keys(max(scene.materials.n_symbols + n_water, 1))
         self.sky_importance = SkyImportance(sky) if sky and settings.sky_sampling else None
         self.edge_rays = np.zeros((2, 2), np.int64)
 
@@ -339,7 +348,9 @@ class _Tracer:
         terrain = self.scene.terrain
         if terrain is None:
             with np.errstate(divide="ignore", invalid="ignore"):
-                to_ground = -origin[:, 2].astype(np.float64) / direction[:, 2]
+                to_ground = (self.scene.ground_z - origin[:, 2].astype(np.float64)) / direction[
+                    :, 2
+                ]
             to_ground[~(to_ground > 0)] = np.inf
         else:
             to_ground, facet = terrain.hits(origin, direction)
@@ -368,7 +379,7 @@ class _Tracer:
         g = index[from_ground]
         if terrain is None:
             p = origin[g].astype(np.float64) + to_ground[g, None] * direction[g]
-            p[:, 2] = 0.0
+            p[:, 2] = self.scene.ground_z
         else:
             p, normal = terrain.surface_points(origin[g], direction[g], to_ground[g], facet[g])
             geometric[from_ground] = normal
@@ -533,6 +544,16 @@ def trace_block(
                 break
             vertices += _originals(paths, index)
             paths = paths.take(index)
+            mirrored = None
+            if scene.water is not None:
+                wet = scene.water.covers(surface)
+                if wet.any():
+                    on = np.flatnonzero(wet)
+                    mirrored = scene.water.step(
+                        tracer, paths.take(on), surface.take(on), recorder, truth, bounce
+                    )
+                    dry = np.flatnonzero(~wet)
+                    paths, surface, index = paths.take(dry), surface.take(dry), index[dry]
             stratified = None
             stratified_sky = None
             stratified_pick = None
@@ -585,6 +606,8 @@ def trace_block(
                 shadow,
                 stratified_sun,
             )
+            if mirrored is not None and len(mirrored.pixel):
+                paths = _joined(paths, mirrored)
         histories.compact()
 
     histories.compact()
@@ -1020,6 +1043,49 @@ def _first(part: Part, count: int) -> Part:
     return at[own], rows, fractions[:, own], classes, under_map
 
 
+def _joined(first: _Paths, second: _Paths) -> _Paths:
+    """The paths of both, in that order; a camera hit's split number is -1 where there is none."""
+    width = max(first.symbols.shape[1], second.symbols.shape[1])
+
+    def padded(symbols: np.ndarray) -> np.ndarray:
+        out = np.zeros((len(symbols), width), SYMBOL)
+        out[:, : symbols.shape[1]] = symbols
+        return out
+
+    def optional(name: str, missing: int) -> np.ndarray | None:
+        values = [getattr(p, name) for p in (first, second)]
+        if all(v is None for v in values):
+            return None
+        kind = next(v for v in values if v is not None).dtype
+        return np.concatenate(
+            [
+                np.full(len(p.pixel), missing, kind) if v is None else v
+                for p, v in zip((first, second), values, strict=True)
+            ]
+        )
+
+    merged = [
+        np.concatenate([getattr(first, f.name), getattr(second, f.name)])
+        for f in fields(_Paths)
+        if f.name not in ("symbols", "split", "extra")
+    ]
+    pixel, origin, direction, weight, key, length, pdf, stream, diffused = merged
+    return _Paths(
+        pixel,
+        origin,
+        direction,
+        weight,
+        key,
+        np.concatenate([padded(first.symbols), padded(second.symbols)]),
+        length,
+        pdf,
+        stream,
+        diffused,
+        optional("split", -1),
+        optional("extra", 0),
+    )
+
+
 def _originals(paths: _Paths, index: np.ndarray) -> int:
     """How many of the paths ``index`` are not further replicates of a split."""
     return len(index) if paths.extra is None else int(np.count_nonzero(~paths.extra[index]))
@@ -1067,7 +1133,7 @@ def _visible(
             if count:
                 tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
         elif ground_above:
-            blocked |= origin[:, 2] < 0
+            blocked |= origin[:, 2] < tracer.scene.ground_z
         lit[need] = ~blocked
     return np.flatnonzero(lit), lit
 
@@ -1388,6 +1454,32 @@ class _TruthSums:
         self.ids = np.concatenate([ids, [0]])
         self.classes_of = np.concatenate([scene.geometry.class_index, [scene.ground_class]])
         self.seen: list[np.ndarray] = []
+        self.on_water = None if scene.water is None else np.zeros(n_pix, bool)
+
+    def water_hit(
+        self,
+        pixel: np.ndarray,
+        point: FloatArray,
+        lit: np.ndarray,
+        material: int,
+        label: int,
+    ) -> None:
+        """Camera samples that meet water: the material and class ``material``, ``label``.
+        ``lit`` is the sun on the water's surface, not on the bottom: it gives the shadow
+        fraction."""
+        n = self.n_pix
+        assert self.on_water is not None  # noqa: S101 - with water
+        self.on_water[pixel] = True
+        self.material += np.bincount(
+            pixel * self.scene.n_material_names + material, minlength=self.material.size
+        )
+        self.classes += np.bincount(
+            pixel * self.scene.n_classes + label, minlength=self.classes.size
+        )
+        self.count += np.bincount(pixel, minlength=n)
+        self.shadow += np.bincount(pixel, weights=~lit, minlength=n)
+        self.height += np.bincount(pixel, weights=point[:, 2], minlength=n)
+        self.seen.append(pixel * len(self.ids) + len(self.ids) - 1)
 
     def miss(self, pixel: np.ndarray) -> None:
         self.missed[pixel] = True
@@ -1551,6 +1643,7 @@ class _TruthSums:
             if self.scene.terrain is None
             else np.where(heights > 0, self.ground / with_height, np.nan),
             surface_shares=self._surface_shares(),
+            on_water=self.on_water,
         )
 
 

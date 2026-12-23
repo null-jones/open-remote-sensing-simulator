@@ -13,9 +13,9 @@ Font
   renamed Latin subset of Source Sans 3, Copyright 2023 Adobe, under the SIL Open Font
   License 1.1. Its text is in studio/src/ui/fonts/OFL.txt.
 
-Optical constants of glass and metals
+Optical constants of glass, metals and water
   The files in src/orss/render/optical_data/ (soda-lime glass, aluminium, chromium, iron,
-  stainless steel) are unchanged copies of entries of the refractiveindex.info database
+  stainless steel, liquid water) are unchanged copies of entries of the refractiveindex.info database
   (M. N. Polyanskiy, Sci. Data 11, 94, 2024), under CC0 1.0. The licence text is beside them,
   and each file cites the measurements it holds.
 
