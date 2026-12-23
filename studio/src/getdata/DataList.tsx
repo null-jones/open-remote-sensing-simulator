@@ -8,9 +8,7 @@ import { GetData, Sources } from './GetData';
 import './data.css';
 
 export function DataList() {
-  const data = useData();
-  const items: readonly Item[] = data.items;
-  const { job } = data;
+  const { items, job } = useData();
   // The button that started a fetch is gone with it: the focus stays where it was.
   const get = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);

@@ -2,8 +2,7 @@
 import { api, unwrap, type Schema } from '../api/client';
 import { POLL } from '../lib/poll';
 
-/** `optional` marks a set only experts need; the types get it with the API that sends it. */
-export type Item = Schema<'DataItem'> & { optional?: boolean };
+export type Item = Schema<'DataItem'>;
 export type Listing = Schema<'DataListing'>;
 /** What a simulation gets from a set; a set that only goes into building another has none. */
 export type Provides = NonNullable<Item['provides']>;
