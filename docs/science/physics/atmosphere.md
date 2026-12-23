@@ -1042,5 +1042,9 @@ control point `G` and `D` come from the lattice nodes (`T_up` as a vertical dept
 `D` in the logarithm), and between control points they are blended bilinearly over the image. The
 environment is one for the frame.
 Checked on uniform ground seen 35 degrees off nadir
-from 120 m, 59 degrees corner to corner: every pixel tried within 0.5 percent of a solution of the
-atmosphere at its own angles, with and without gas lines, where one view is over 1 percent off.
+from 120 m, 59 degrees corner to corner, against a solution of the atmosphere at each pixel's own
+angles (one view is over 1 percent off there). Without gas lines the worst difference is 0.26
+percent. With them the agreement depends on the case: the tests hold 0.5 percent for that frame,
+but in a hazy atmosphere with the sun at 70 degrees and a 90 degree field of view it is 0.6 to
+1.0 percent at 1470 nm and 0.8 to 1.3 percent at 1350 nm, deep water-vapour bands where next to
+no radiance reaches the sensor.
