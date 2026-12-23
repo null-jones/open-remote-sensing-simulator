@@ -728,6 +728,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "nadir_gsd_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Gsd M"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2986,6 +2997,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "nadir_gsd_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Gsd M"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -3875,6 +3897,47 @@
         "title": "RevisionInfo",
         "type": "object"
       },
+      "RunBand": {
+        "additionalProperties": false,
+        "properties": {
+          "center_nm": {
+            "title": "Center Nm",
+            "type": "number"
+          },
+          "fwhm_nm": {
+            "title": "Fwhm Nm",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "center_nm",
+          "fwhm_nm"
+        ],
+        "title": "RunBand",
+        "type": "object"
+      },
+      "RunBands": {
+        "additionalProperties": false,
+        "properties": {
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/RunBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bands"
+        ],
+        "title": "RunBands",
+        "type": "object"
+      },
       "RunReport": {
         "additionalProperties": false,
         "description": "A run's summary and geometry checks at the revisions in ``inputs``.",
@@ -4050,6 +4113,33 @@
           "camera_rays"
         ],
         "title": "RunSummary",
+        "type": "object"
+      },
+      "RunTimes": {
+        "additionalProperties": false,
+        "properties": {
+          "full": {
+            "$ref": "#/components/schemas/TimeRange"
+          },
+          "full_gsd_m": {
+            "title": "Full Gsd M",
+            "type": "number"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/TimeRange"
+          },
+          "preview_gsd_m": {
+            "title": "Preview Gsd M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "preview",
+          "full",
+          "preview_gsd_m",
+          "full_gsd_m"
+        ],
+        "title": "RunTimes",
         "type": "object"
       },
       "SaveResult": {
@@ -4476,6 +4566,103 @@
         "title": "Spectrum",
         "type": "object"
       },
+      "SunPath": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "latitude_deg": {
+            "title": "Latitude Deg",
+            "type": "number"
+          },
+          "longitude_deg": {
+            "title": "Longitude Deg",
+            "type": "number"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/SunPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "polar": {
+            "anyOf": [
+              {
+                "enum": [
+                  "day",
+                  "night"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polar"
+          },
+          "sunrise_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunrise Utc"
+          },
+          "sunset_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunset Utc"
+          }
+        },
+        "required": [
+          "date",
+          "latitude_deg",
+          "longitude_deg",
+          "points",
+          "sunrise_utc",
+          "sunset_utc",
+          "polar"
+        ],
+        "title": "SunPath",
+        "type": "object"
+      },
+      "SunPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "azimuth_deg": {
+            "title": "Azimuth Deg",
+            "type": "number"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          },
+          "zenith_deg": {
+            "title": "Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "time_utc",
+          "zenith_deg",
+          "azimuth_deg"
+        ],
+        "title": "SunPoint",
+        "type": "object"
+      },
       "SunSummary": {
         "additionalProperties": false,
         "properties": {
@@ -4517,6 +4704,31 @@
           "shadow_length_m_per_m_height"
         ],
         "title": "SunSummary",
+        "type": "object"
+      },
+      "TimeRange": {
+        "additionalProperties": false,
+        "description": "Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.",
+        "properties": {
+          "high_s": {
+            "title": "High S",
+            "type": "number"
+          },
+          "low_s": {
+            "title": "Low S",
+            "type": "number"
+          },
+          "typical_s": {
+            "title": "Typical S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "low_s",
+          "typical_s",
+          "high_s"
+        ],
+        "title": "TimeRange",
         "type": "object"
       },
       "ViewCamera": {
@@ -7015,6 +7227,16 @@
               "title": "Slug",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "scene_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Scene Only",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -8497,6 +8719,68 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/runs/{name}/bands": {
+      "get": {
+        "description": "Every band of the sensor a saved run uses.",
+        "operationId": "getRunBands",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunBands"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Bands",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/runs/{name}/check": {
       "get": {
         "description": "Summary and geometry checks of a saved run, at its current revisions.",
@@ -8560,6 +8844,66 @@
       }
     },
     "/api/v1/projects/{slug}/runs/{name}/estimate": {
+      "get": {
+        "description": "How long a saved run is expected to take, at preview and at full quality.",
+        "operationId": "getRunEstimate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTimes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Times",
+        "tags": [
+          "checks"
+        ]
+      },
       "post": {
         "description": "The estimate of a job on the saved run ``name``: what submitting it would be told.",
         "operationId": "estimateRun",
@@ -9140,6 +9484,81 @@
         "summary": "Quit Studio",
         "tags": [
           "studio"
+        ]
+      }
+    },
+    "/api/v1/sun-path": {
+      "get": {
+        "operationId": "getSunPath",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "latitude_deg",
+            "required": true,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "title": "Latitude Deg",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "longitude_deg",
+            "required": true,
+            "schema": {
+              "maximum": 360,
+              "minimum": -180,
+              "title": "Longitude Deg",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SunPath"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Path",
+        "tags": [
+          "catalog"
         ]
       }
     }

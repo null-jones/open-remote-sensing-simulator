@@ -13,7 +13,9 @@ test('the server stops in the middle of an edit and comes back', async ({
   await page.keyboard.type(' (kept)');
 
   await server.stop();
-  await expect(page.locator('.offline')).toContainText('Server not reachable');
+  await expect(page.locator('.offline')).toContainText(
+    'ORSS isn’t answering. Start orss serve again.',
+  );
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.banner.error')).toContainText('cannot be reached');
   await shot(page, '13-server-stopped');
