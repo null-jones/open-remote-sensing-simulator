@@ -3,6 +3,7 @@ import { ApiFailure } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
+import { SunAndGas } from '../getdata/SunAndGas';
 import { PlanView } from './PlanView';
 import { useRunReport, type Report } from './report';
 
@@ -29,7 +30,7 @@ export function RunChecks(props: {
           Check again
         </button>
       </div>
-      {problem && <MaterialsNotice problem={problem} />}
+      {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
       {report.data?.simple_shapes && <SimpleShapesNotice />}
       {!problem && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">

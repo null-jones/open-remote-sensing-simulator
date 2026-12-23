@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { api, ApiFailure, unwrap, type Schema } from '../api/client';
 import { RendererNotice } from '../components/RendererNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
+import { GetData } from '../getdata/GetData';
 import { stageHref } from '../frame/stages';
 import { useMissingRenderer } from '../lib/info';
 import { jobOf, jobsQuery } from '../lib/jobs';
@@ -294,6 +295,9 @@ function Stage(props: {
       <div role="alert">
         <p>{failed.what}</p>
         <p className="ui-label">{failed.todo}</p>
+        {job.error?.field_errors?.some((f) => f.code === 'missing_spectra') && (
+          <GetData kinds={['spectra']} />
+        )}
       </div>
     );
   else if (!image)
