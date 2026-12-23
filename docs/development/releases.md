@@ -15,7 +15,7 @@ The result is in `build/release/`: the folder `orss/` and the archive `ORSS-<sys
 | Needs | the pinned [Rust toolchain](rust.md), a network for the first build |
 | Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
 | Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
-| Left out | Tk, pip, the C headers, the standard library's tests, and pyarrow's Flight, Substrait and S3 parts. Whole files only: no binary is changed |
+| Left out | Tk, pip, the C headers, the standard library's tests, and pyarrow's Flight and S3 parts. Its Substrait part stays, because pyarrow's core links it. Whole files only: no binary is changed |
 | Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, or with a licence that is not allowed, stops the build. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
 | Limits | the build fails if the folder or the archive grows past the sizes in `scripts/build_release.py` |
 

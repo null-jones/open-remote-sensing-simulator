@@ -139,8 +139,9 @@ _STDLIB = f"python/lib/python{PYTHON_SERIES}"
 _SITE = f"{_STDLIB}/site-packages"
 #: What is taken out of the interpreter and the installed packages, as patterns of whole paths
 #: relative to the folder. Whole files only: no binary is changed. Tk, pip, the standard
-#: library's own tests and the C headers, then the parts of pyarrow that ORSS does not use
-#: (Flight and Substrait; S3 support is inside libarrow itself, so only its binding goes).
+#: library's own tests and the C headers, then the parts of pyarrow that ORSS does not use:
+#: Flight and S3, each a library that only its own binding links. Substrait stays: pyarrow's
+#: core (``libarrow_python``) links ``libarrow_substrait``, so nothing imports without it.
 _UNWANTED = tuple(
     re.compile(pattern)
     for pattern in (
@@ -155,9 +156,9 @@ _UNWANTED = tuple(
         rf"{_SITE}/pyarrow/(include|tests|src|includes)",
         rf"{_SITE}/pyarrow/[^/]+\.(pyx|pxd|pxi)",
         rf"{_SITE}/pyarrow/(lib)?arrow_(python_)?flight[^/]*",
-        rf"{_SITE}/pyarrow/(lib)?arrow_substrait[^/]*",
-        rf"{_SITE}/pyarrow/_(flight|substrait|s3fs)\.[^/]+",
-        rf"{_SITE}/pyarrow/(flight|substrait)\.py",
+        rf"{_SITE}/pyarrow/(lib)?arrow_s3\.[^/]+",
+        rf"{_SITE}/pyarrow/_(flight|s3fs)\.[^/]+",
+        rf"{_SITE}/pyarrow/flight\.py",
     )
 )
 #: In ``python/bin`` only the interpreter stays: the scripts there name paths of the build.
