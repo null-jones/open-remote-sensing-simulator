@@ -201,7 +201,7 @@ The built-in test operations (`OperationRegistry.with_builtins()`): `test.sleep_
 
 ### Errors
 
-Every public call raises `JobError`s with a stable `code` (table in [projects](projects.md#error-codes)). Turn one into data with `orss.services.errors_info.error_info(exc)`. Project errors such as `project_not_found` pass through.
+Every public call raises `JobError`s with a stable `code` ([all codes](error-codes.md)). Turn one into data with `orss.services.errors_info.error_info(exc)`. Project errors such as `project_not_found` pass through.
 
 | Code | Suggested HTTP status |
 |---|---|

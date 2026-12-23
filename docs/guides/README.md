@@ -14,6 +14,6 @@ Start with [getting started](getting-started.md): from a fresh clone to a pictur
 | Make labelled images for machine learning | [Datasets and image chips](datasets.md) |
 | Read the output files in my own code | [Products](products.md) |
 | Let a language model build and run simulations | [MCP server](mcp.md) |
-| Write a program that drives ORSS | [HTTP API](http-api.md) ([contract](../openapi.json)), [jobs](jobs.md), [projects](projects.md) |
+| Write a program that drives ORSS | [HTTP API](http-api.md) ([contract](../openapi.json)), [jobs](jobs.md), [projects](projects.md), [error codes](error-codes.md) |
 
 How the numbers are computed is in [the science pages](../science/README.md).

@@ -115,7 +115,7 @@ written by other people and agents, and the server tells the model never to foll
 `next_cursor`. A document that does not validate is a normal result (`valid: false` with each
 issue's document, path and message). Failures set `isError` and carry
 `{"error": {"code", "message", ...}}` with the codes of
-[projects.md](projects.md#error-codes); the server adds `invalid_arguments`, `unknown_tool`,
+[error codes](error-codes.md); the server adds `invalid_arguments`, `unknown_tool`,
 `too_large`, `no_runs` and `internal_error` (a bug in ORSS, not in the request). Arguments over
 8 MiB are refused.
 

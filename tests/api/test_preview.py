@@ -359,3 +359,18 @@ def test_c5_a_picture_too_large_to_serve_is_said(
     response = client.get(f"{JOBS}/{job_id}/preview.png")
     assert response.status_code == 404
     assert "bytes" in response.json()["message"]
+
+
+def test_head_of_the_state_answers_as_get_does(client: httpx.Client, project: str) -> None:
+    """HEAD on the JSON route once went to the picture's handler: 404 where GET said 200."""
+    job_id = submit(client, pictures=0)
+    ended_or_waiting = f"{JOBS}/{job_id}/preview"  # no picture: the PNG route answers 404
+    until(lambda: preview(client, job_id)["picture"] == "none")
+    get, head = client.get(ended_or_waiting), client.head(ended_or_waiting)
+    assert (get.status_code, head.status_code) == (200, 200)
+    assert head.content == b""
+    for name in ("content-type", "cache-control"):
+        assert head.headers[name] == get.headers[name]
+    assert "etag" not in head.headers
+    assert client.head(f"{JOBS}/{job_id}/preview.png").status_code == 404
+    assert client.head(f"{JOBS}/nosuchjob/preview").status_code == 404
