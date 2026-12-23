@@ -15,7 +15,20 @@ Sensor presets
   The files in src/orss/instrument/spec/presets/ hold nominal figures. The Sentinel-2
   presets take band centres and widths from ESA publications and the Landsat 8 preset from
   Barsi et al. (2014); each file names its sources. The generic preset is invented by ORSS.
-  The presets are approximations and are not endorsed by the operators of those missions.
+  The presets are approximations and are not official products of those missions' operators.
+
+Wyvern Dragonette spectral response curves
+  src/orss/instrument/spec/presets/wyvern_dragonette_00*.yaml hold the relative spectral
+  response curves from https://github.com/Nrevyw/wyvern-public-resources (commit e79690fc),
+  reduced in the number of points, MIT License, Copyright (c) 2024 Wyvern. The licence text is
+  in src/orss/instrument/spec/presets/WYVERN-LICENSE.txt. The presets are built from public
+  information and are not official products of Wyvern.
+
+WorldView Legion and SEEING 230 Ident presets
+  worldview_legion.yaml (Vantor, formerly Maxar) and safran_seeing230_ident.yaml (Safran)
+  state nominal figures taken from public pages, named in each file, with assumed values
+  marked. They are built from public information and are not official products of those
+  companies. Names are used only to say what a preset describes.
 
 Solar position
   src/orss/atmosphere/sun.py implements the NREL Solar Position Algorithm of Reda and

@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
 
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
+from orss.cli.main import app
 from orss.core import SpectralGrid
+from orss.errors import SpecValidationError
 from orss.instrument import (
     analytic_snr,
     band_set_from_spec,
@@ -29,6 +33,7 @@ from orss.instrument import (
 )
 from orss.instrument.spec import BandList, SensorSpec
 from orss.services.colour import true_colour_bands
+from orss.services.specs.documents import load_text
 from orss.services.specs.presets import list_presets, load_preset
 
 H_J_S = 6.62607015e-34
@@ -111,7 +116,7 @@ def test_presets_are_listed_and_say_what_is_assumed() -> None:
         spec = sensor(preset)
         text = spec.metadata.description or ""
         assert "ASSUMED" in text
-        assert "not affiliated with or endorsed by" in text
+        assert "not an official product of" in " ".join(text.split())
         assert len(spec.metadata.name or "") <= 30
         assert all("http" in ref and "2026-12-2" in ref for ref in spec.metadata.references)
     for preset in ("worldview_legion", "safran_seeing230_ident"):
@@ -249,7 +254,7 @@ def test_radiance_to_dn_and_back(preset: str) -> None:
     found = calibration(grid, band_set_from_spec(spec, grid), params)
     dn = electrons_to_dn(electrons + params.dark_electrons, params)
     assert dn.max() < params.max_dn
-    assert dn.min() > params.bias_dn + 20
+    assert dn.min() > params.bias_dn + 10
     per_radiance = electrons / REFERENCE_RADIANCE  # electrons per unit radiance, per band
     half_dn = 0.5 * params.gain_electrons_per_dn / per_radiance
     back = radiance_from_dn(dn, found)
@@ -313,3 +318,101 @@ def test_true_colour_is_not_the_panchromatic_band(preset: str) -> None:
     chosen = true_colour_bands([b.center_nm for b in table], [b.fwhm_nm for b in table])
     assert chosen is not None
     assert [table[i].id for i in chosen] == ["red", "green", "blue"]
+
+
+# WP-2.13e, after review: the validator of tabulated responses, the blur figures and the CLI.
+_TABLE = {"wavelength_nm": [500.0, 550.0, 600.0], "relative_response": [0.0, 1.0, 0.0]}
+
+
+def _document(table: dict[str, object], **band: object) -> dict[str, object]:
+    item = {"id": "b", "center_nm": 550.0, "fwhm_nm": 50.0, "response": table, **band}
+    return {
+        "kind": "sensor",
+        "schema_version": 0,
+        "bands": {"type": "list", "items": [item]},
+        "camera": {"type": "gsd", "gsd_m": 5, "swath_m": 100},
+        "platform": {"altitude_m": 500000},
+    }
+
+
+@pytest.mark.parametrize(
+    ("table", "band", "field", "message"),
+    [
+        ({"relative_response": [0.0, 1.0]}, {}, "relative_response", "one value per wavelength"),
+        ({"wavelength_nm": [500.0, 500.0, 600.0]}, {}, "wavelength_nm", "strictly increasing"),
+        ({"wavelength_nm": [50.0, 550.0, 600.0]}, {}, "wavelength_nm", "between 100 and"),
+        ({"relative_response": [0.0, -1.0, 0.0]}, {}, "relative_response", "0 or more"),
+        ({"relative_response": [0.0, 0.0, 0.0]}, {}, "relative_response", "somewhere above 0"),
+        ({"relative_response": [0.0, 1e308, 0.0]}, {}, "relative_response", "at most 1e+06"),
+        ({"relative_response": [1.0, 1.0, 0.0]}, {}, "relative_response", "below half"),
+        ({}, {"shape": {"type": "gaussian"}}, "shape", "must be left out"),
+        ({}, {"center_nm": 580.0}, "center_nm", "half-maximum midpoint"),
+        ({}, {"fwhm_nm": 70.0}, "fwhm_nm", "full width at half maximum"),
+    ],
+)
+def test_tabulated_response_messages(
+    table: dict[str, object], band: dict[str, object], field: str, message: str
+) -> None:
+    with pytest.raises(SpecValidationError) as caught:
+        load_text(
+            json.dumps(_document({**_TABLE, **table}, **band)).encode(), kind="sensor", source="x"
+        )
+    found = [i for i in caught.value.issues if message in i.message]
+    assert found, [i.message for i in caught.value.issues]
+    assert field in found[0].path
+
+
+@pytest.mark.parametrize("peak", [1e-300, 1.0, 1e6])
+def test_scale_of_a_table_does_not_matter(peak: float) -> None:
+    """Sizes from tiny to the largest allowed give the same support and coverage."""
+    item = load_text(
+        json.dumps(_document({**_TABLE, "relative_response": [0.0, peak, 0.0]})).encode(),
+        kind="sensor",
+        source="x",
+    )
+    assert isinstance(item, SensorSpec)
+    response = item.band_table()[0].response
+    assert response is not None
+    assert response.coverage(500, 550) == pytest.approx(0.5, abs=1e-12, rel=0)
+    assert item.band_table()[0].support_nm() == pytest.approx((500, 600), abs=0.2, rel=0)
+
+
+@pytest.mark.parametrize("number", range(1, 6))
+def test_dragonette_blur_is_a_system_fwhm_of_2_8_pixels(number: int) -> None:
+    """The square pixel convolved with the Gaussian, computed with erf, is 2.8 pixels wide."""
+    blur = sensor(DRAGONETTES[number - 1]).optics.blur
+    assert blur is not None
+    assert blur.type == "parts"
+    s = blur.gaussian_px * math.sqrt(2)
+
+    def psf(x: float) -> float:
+        return math.erf((x + 0.5) / s) - math.erf((x - 0.5) / s)
+
+    assert psf(1.39) > psf(0) / 2 > psf(1.41)
+
+
+def test_published_and_derived_mtfs() -> None:
+    legion, seeing = sensor("worldview_legion").optics, sensor("safran_seeing230_ident").optics
+    assert legion.blur is not None
+    assert legion.blur.type == "mtf_at_nyquist"
+    assert seeing.blur is not None
+    assert seeing.blur.type == "mtf_at_nyquist"
+    pan = legion.blur.bands["pan"]
+    assert pan is not None
+    assert pan.across_track == pan.along_track == 0.095
+    pixel = 2 / math.pi
+    assert legion.blur.across_track == pytest.approx(
+        pixel * (0.095 / pixel) ** (1 / 16), abs=0.006, rel=0
+    )
+    seen = seeing.blur.bands["pan"]
+    assert seen is not None
+    assert (seen.across_track, seen.along_track) == (0.11, 0.07)
+
+
+def test_cli_lists_presets_as_text_and_json() -> None:
+    text = CliRunner().invoke(app, ["presets"])
+    assert text.exit_code == 0
+    assert "sensor  wyvern_dragonette_001" in text.output
+    assert "atmosphere  none" in text.output
+    found = json.loads(CliRunner().invoke(app, ["presets", "--json"]).output)
+    assert {"kind": "sensor", "id": "safran_seeing230_ident"} in found

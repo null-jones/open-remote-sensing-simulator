@@ -36,8 +36,13 @@ TOLERANCE = 5e-6
 ALTITUDE_KM = {1: 524.7, 2: 500.2, 3: 514.6, 4: 533.5, 5: 516.0}
 MEAN_SNR = {1: 91, 2: 97, 3: 109, 4: 165, 5: 133}
 # Effective integration time (ms), fitted so that the mean band SNR at the assumed reference
-# radiance equals MEAN_SNR (tests/instrument/spec/test_dragonette.py checks it).
+# radiance equals MEAN_SNR (tests/instrument/spec/test_public_presets.py checks it).
 INTEGRATION_MS: dict[int, float] = {1: 3.169, 2: 2.562, 3: 3.368, 4: 7.999, 5: 4.943}
+
+SLIDES = "https://earth.esa.int/eogateway/documents/d/earth-online/08_2_vh-roda-2025-a-semple"
+# Standard deviation (pixels) of the Gaussian that, with the square pixel, gives a system FWHM of
+# 2.8 pixels.
+BLUR_SIGMA_PX = 1.15
 
 GUIDE = "https://guide.wyvern.space/data-product-guide/technical-specifications"
 REPOSITORY = "https://github.com/Nrevyw/wyvern-public-resources"
@@ -51,6 +56,8 @@ REFERENCES = (
     f"Wyvern, signal-to-noise per band, {REPOSITORY}/blob/{COMMIT}/"
     f"signal-to-noise/snr_mean_std.csv "
     f"(accessed 2026-12-22)",
+    f"NASA CSDA, VH-RODA 2025 slides on true spatial resolution (FWHM 2.8 pixels, Dragonette-3 "
+    f"at 869 nm), {SLIDES} (read through a web search excerpt, 2026-12-22)",
 )
 
 
@@ -113,20 +120,26 @@ def description(number: int, count: int, low: int, high: int) -> str:
         if number == 1
         else ""
     )
+    size = (
+        " (a size that fits a 6U satellite, as Dragonette-001 to -003 are)"
+        if number <= 3
+        else " (the size chosen for the 6U Dragonette-001 to -003; this satellite is not 6U)"
+    )
     return f"""Wyvern Dragonette-00{number}, {count} bands ({low} to {high} nm) with
 Wyvern's published relative spectral response curves, which Wyvern calls theoretical (not
 measured in orbit).{d1}
 Published: the curves, 5.3 m GSD at nadir, 20 km swath, 10-bit sensor, orbit altitude
 {ALTITUDE_KM[number]} km, mean signal to noise {MEAN_SNR[number]}:1 (estimated from images, at no
 stated radiance).
-ASSUMED, not published by Wyvern: the 95 mm aperture (a size that fits a 6U satellite), the
+ASSUMED, not published by Wyvern: the 95 mm aperture{size}, the
 effective integration time {INTEGRATION_MS[number]} ms (fitted so that the mean band SNR at a flat
 radiance of 0.1 W m^-2 sr^-1 nm^-1 equals the published mean; it stands for time-delay integration
 and binning and is not a camera setting), ORSS generic detector values (quantum efficiency,
-transmission, full well, read noise, dark current), and the blur (system MTF 0.2 at Nyquist,
-plausible 0.15 to 0.3, the range of the Sentinel-2 requirement). Per-band SNR therefore differs
-from Wyvern's by the shape of those values. The camera covers a 256-pixel chip (1357 m).
-ORSS is not affiliated with or endorsed by Wyvern; the name says what the preset describes."""
+transmission, full well, read noise, dark current). Per-band SNR therefore differs from Wyvern's
+by the shape of those values. The blur gives a FWHM of 2.8 pixels in all bands: NASA's figure for
+one satellite (Dragonette-3, 869 nm; the same slides give 2.8 to 5.5 over their data), read only
+in a search excerpt and applied to all five. The camera covers a 256-pixel chip (1357 m).
+Built from public information; not an official product of Wyvern."""
 
 
 def preset(directory: Path, number: int) -> str:
@@ -184,8 +197,8 @@ def preset(directory: Path, number: int) -> str:
         "optics:",
         "  aperture_diameter_mm: 95  # assumed",
         "  transmission: 0.9  # assumed",
-        "  # Assumed: no MTF is published.",
-        "  blur: {type: mtf_at_nyquist, across_track: 0.2, along_track: 0.2}",
+        "  # A system FWHM of 2.8 pixels (NASA, one satellite; see the description).",
+        f"  blur: {{type: parts, gaussian_px: {BLUR_SIGMA_PX}}}",
     ]
     return "\n".join(lines) + "\n"
 

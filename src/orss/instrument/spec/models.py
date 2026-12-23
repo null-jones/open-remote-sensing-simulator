@@ -96,6 +96,8 @@ CORE_SUPPORT_LOG2 = 4.0
 
 MAX_RESPONSE_SAMPLES = 20_000
 """Most entries of one tabulated response."""
+MAX_RELATIVE_RESPONSE = 1.0e6
+"""Largest value of a tabulated response; its scale does not matter and 1 at the peak is usual."""
 RESPONSE_LABEL_TOLERANCE = 0.1
 """How far, as a share of the FWHM, a tabulated band's stated centre and width may be from
 those of its table (half-maximum midpoint and full width at half maximum)."""
@@ -171,7 +173,7 @@ class BandResponse(SpecModel):
     relative_response: tuple[FiniteFloat, ...] = Field(
         min_length=2,
         max_length=MAX_RESPONSE_SAMPLES,
-        description="Response at each wavelength, dimensionless, 0 or more, not all 0.",
+        description="Response at each wavelength, dimensionless, 0 to 1e6, not all 0.",
     )
 
     @model_validator(mode="after")
@@ -193,6 +195,12 @@ class BandResponse(SpecModel):
             )
         elif min(value) < 0 or max(value) <= 0:
             problem = ("relative_response", "must be 0 or more everywhere and somewhere above 0")
+        elif max(value) > MAX_RELATIVE_RESPONSE:
+            problem = (
+                "relative_response",
+                f"must be at most {MAX_RELATIVE_RESPONSE:g} (the scale does not matter: divide "
+                f"by the peak so that it is 1); got {max(value)!r}",
+            )
         elif value[0] >= max(value) / 2 or value[-1] >= max(value) / 2:
             problem = (
                 "relative_response",
@@ -221,8 +229,9 @@ class BandResponse(SpecModel):
 
     def support_nm(self, log2_level: float) -> tuple[float, float]:
         """See :meth:`ResolvedBand.support_nm`."""
-        wl, value = self.wavelength_nm, self.relative_response
-        low, high = self._crossings(max(value) * 2.0**-log2_level)
+        wl = self.wavelength_nm
+        low, high = self._crossings(max(self.relative_response) * 2.0**-log2_level)
+        value = self._normalised()
         areas = [(value[i] + value[i + 1]) / 2 * (wl[i + 1] - wl[i]) for i in range(len(wl) - 1)]
         allowed = math.fsum(areas) * 2.0 ** -(log2_level + 2)
         for start, step, end in ((0, 1, 0), (len(areas) - 1, -1, 1)):
@@ -235,6 +244,24 @@ class BandResponse(SpecModel):
             else:
                 high = max(high, wl[index + 1])
         return low, high
+
+    def _normalised(self) -> list[float]:
+        """The values divided by the largest, so that sums cannot overflow or underflow."""
+        peak = max(self.relative_response)
+        return [v / peak for v in self.relative_response]
+
+    def coverage(self, lo_nm: float, hi_nm: float) -> float:
+        """The share of the response's integral that lies between ``lo_nm`` and ``hi_nm``."""
+        wl, value = self.wavelength_nm, self._normalised()
+        total = inside = 0.0
+        for i in range(len(wl) - 1):
+            a, b, va, vb = wl[i], wl[i + 1], value[i], value[i + 1]
+            total += (va + vb) / 2 * (b - a)
+            left, right = max(a, lo_nm), min(b, hi_nm)
+            if right > left:
+                slope = (vb - va) / (b - a)
+                inside += (va + slope * ((left + right) / 2 - a)) * (right - left)
+        return inside / total
 
 
 # --------------------------------------------------------------------------- band shapes

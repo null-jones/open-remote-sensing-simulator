@@ -5,7 +5,7 @@
 # say 14). Each band is an order-8 super-Gaussian whose half-maximum points are the published
 # edges: an ASSUMPTION. These are NOT the measured spectral response functions, and no open
 # Legion response table was found. No aperture, so a run cannot ask for DN and no noise is
-# modelled. The blur (MTF 0.2 at Nyquist) is assumed; no MTF is published by the maker.
+# modelled. Blur: see the description.
 kind: sensor
 schema_version: 0
 metadata:
@@ -15,15 +15,18 @@ metadata:
     edges, 0.34 m panchromatic and 1.36 m multispectral GSD at nadir, 10 km swath, 518 km
     orbit, 11-bit dynamic range (NASA; other public pages give 14). ASSUMED: each response is
     an order-8 super-Gaussian between the published edges (approximate, NOT the measured
-    response), and the system MTF at Nyquist is 0.2 in both directions (plausible 0.15 to 0.3,
-    the range of the Sentinel-2 requirement; not a Legion value). There is no aperture, so this
-    preset gives radiance but not DN. The camera covers a 256-pixel panchromatic chip (87 m).
-    ORSS is not affiliated with or endorsed by Vantor or Maxar; the name says what the preset
-    describes.
+    response). Blur: the panchromatic system MTF at Nyquist is 0.095, the middle of the published
+    9 to 10 % (geometric mean), a design requirement, not measured in orbit. The multispectral
+    value 0.57 is DERIVED by ORSS, not published: the blur beyond the pixel is taken to be
+    Gaussian and the same size on the ground as in the panchromatic band, whose pixel is 4 times
+    smaller; real multispectral images are probably less sharp. The aperture is published only as
+    "slightly below 1 m", so none is set and this preset gives radiance but not DN. The camera covers a 256-pixel panchromatic chip (87 m).
+    Built from public information; not an official product of Vantor or Maxar.
   references:
     - "ESA Earth Online, WorldView Legion (bands, GSD, swath, altitude), https://earth.esa.int/eogateway/missions/worldview-legion (accessed 2026-12-22)"
     - "NASA CSDA, Vantor vendor page (dynamic range 11 bits, bands), https://science.nasa.gov/earth-science/csda/vendor-vantor/ (accessed 2026-12-22)"
-    - "ESA SentiWiki, S2 Mission (the MTF requirement range used for the assumed blur), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+    - "eoPortal, WorldView Legion (system MTF 9 to 10 % at Nyquist; aperture slightly below 1 m), https://www.eoportal.org/ftp/satellite-missions/w/WorldviewLegion_111021/WorldviewLegion.html (read through a web search excerpt, 2026-12-22)"
+    - "SmallSat Conference paper SSC20-I-05 (the same figures), https://digitalcommons.usu.edu/cgi/viewcontent.cgi?article=4709&context=smallsat (read through a web search excerpt, 2026-12-22)"
 bands:
   type: list
   shape: {type: super_gaussian, order: 8}
@@ -46,5 +49,10 @@ platform:
 detector:
   bit_depth: 11
 optics:
-  # Assumed: no MTF is published.
-  blur: {type: mtf_at_nyquist, across_track: 0.2, along_track: 0.2}
+  # Pan: published design requirement. Multispectral: derived (see the description).
+  blur:
+    type: mtf_at_nyquist
+    across_track: 0.57
+    along_track: 0.57
+    bands:
+      pan: {across_track: 0.095, along_track: 0.095}

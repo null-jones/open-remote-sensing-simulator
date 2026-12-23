@@ -1,11 +1,11 @@
 # Safran (Safran Reosc) SEEING 230 Ident: ORSS sensor preset.
 #
-# Published: 230 mm entrance pupil, 1550 mm focal length (f/6.7), 3.2 um panchromatic pixel,
-# 1.03 m native GSD at 500 km (1550 mm and 3.2 um give 1.032 m), seven multispectral bands and
-# one panchromatic band, panchromatic 500 to 750 nm, 450 to 900 nm in all, binned
-# multispectral pixels, 9.6 km swath. Not published: the edges of the seven bands, the binning
-# factor, the detector and the noise. See the description: the multispectral bands are
-# STAND-INS and these are NOT the measured spectral response functions.
+# Published (as quoted in search excerpts): 230 mm entrance pupil, 1550 mm focal length
+# (f/6.7), 3.2 um panchromatic pixel, 1.03 m native GSD at 500 km (1550 mm and 3.2 um give
+# 1.032 m), panchromatic 500 to 750 nm, seven multispectral bands (blue, green, red, NIR, three
+# red edge) with 2 x 2 binning, 450 to 900 nm in all, up to 32 TDI stages per band and 96 in all
+# (red 12), 9.6 km swath. Not published: the edges of the seven bands, the detector. The band
+# edges are STAND-INS and these are NOT the measured spectral response functions.
 kind: sensor
 schema_version: 0
 metadata:
@@ -13,24 +13,25 @@ metadata:
   description: |-
     Safran SEEING 230 Ident, a compact all-mirror imager for small satellites, at 500 km.
     Published: 230 mm entrance pupil, 1550 mm focal length, 3.2 um panchromatic pixel, 1.03 m
-    native GSD at 500 km, 9.6 km swath (another sheet gives 9 x 6 km), seven multispectral
-    bands plus panchromatic, panchromatic 500 to 750 nm, total range 450 to 900 nm, binned
-    multispectral pixels, red edge bands among the seven. The optional 0.70 m super-resolution
-    mode is not modelled.
-    ASSUMED, not published: which seven bands and their edges (blue, green, red, three red edge
-    and near infrared, with the centres and widths of Sentinel-2A's B02, B03, B04, B05, B06,
-    B07 and B8A as stand-ins), order-8 super-Gaussian responses for all eight (approximate, NOT
-    the measured responses), 2 x 2 binning (2.06 m multispectral), system MTF 0.2 at Nyquist
-    (plausible 0.15 to 0.3, the Sentinel-2 requirement range), an integration time of 4.67 ms
-    (32 delay-and-integrate lines of 1.03 m at 7.06 km/s ground speed), 12 bits, a full well of
-    200000 electrons and ORSS generic detector values. Digital numbers and noise are therefore
-    illustrative, not the instrument's performance. The camera covers a 256-pixel chip
-    (264 m). ORSS is not affiliated with or endorsed by Safran; the name says what the preset
-    describes.
+    native GSD at 500 km, 9.6 km swath (another sheet gives 9 x 6 km), panchromatic 500 to
+    750 nm, seven multispectral bands (blue, green, red, near infrared and three red edge) with
+    2 x 2 binning, total range 450 to 900 nm, up to 32 delay-and-integrate (TDI) stages per band
+    with 96 in all (red 12), signal to noise above 20 at 15 and above 70 at
+    100 W m^-2 sr^-1 um^-1. The optional 0.70 m super-resolution mode is not modelled.
+    ASSUMED, not published: the centres and widths of the seven bands (those of Sentinel-2A's
+    B02, B03, B04, B05, B06, B07 and B8A as stand-ins), order-8 super-Gaussian responses for all
+    eight (approximate, NOT the measured responses), the multispectral system MTF 0.2 at
+    Nyquist, an integration time of 1.75 ms (12 stages of 1.03 m at 7.06 km/s ground speed, the
+    same for every band, so that eight bands use the published 96), 12 bits, a full well of
+    200000 electrons and ORSS generic detector values. The panchromatic MTF at Nyquist, 0.11
+    across and 0.07 along track, is as quoted in search excerpts of SmallSat paper SSC25-VII-02,
+    not read in the document. Digital numbers and noise are illustrative, not the instrument's
+    performance. The camera covers a 256-pixel chip (264 m). Built from public information; not
+    an official product of Safran.
   references:
     - "Safran Reosc, SEEING 230 Ident datasheet and product page (pupil, focal length, GSD, bands, swath), https://www.safran-group.com/products-services/seeing-230-ident-small-instrument-earth-imaging (read through a web search excerpt, 2026-12-22)"
-    - "SEEING 230 IDENT: a compact, high-precision ZERODUR-based imager for smallsat, SmallSat conference (3.2 um pixel, panchromatic 500-750 nm, range 450-900 nm, binning, red edge bands), https://digitalcommons.usu.edu/cgi/viewcontent.cgi?article=6150&context=smallsat (read through a web search excerpt, 2026-12-22)"
-    - "ESA SentiWiki, S2 Mission, Table 3 (the stand-in band centres and widths) and the MTF requirement, https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
+    - "SEEING 230 IDENT: a compact, high-precision ZERODUR-based imager for smallsat, SmallSat conference SSC25-VII-02 (3.2 um pixel, bands, binning, TDI stages, SNR, panchromatic MTF), https://digitalcommons.usu.edu/cgi/viewcontent.cgi?article=6150&context=smallsat (read through a web search excerpt, 2026-12-22)"
+    - "ESA SentiWiki, S2 Mission, Table 3 (the stand-in band centres and widths), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
 bands:
   type: list
   shape: {type: super_gaussian, order: 8}
@@ -51,7 +52,7 @@ platform:
   altitude_m: 500000
 detector:
   # Assumed throughout (see the description).
-  integration_time_s: 0.00467
+  integration_time_s: 0.00175
   full_well_electrons: 200000
   quantum_efficiency: 0.7
   read_noise_electrons: 10
@@ -60,5 +61,10 @@ detector:
 optics:
   aperture_diameter_mm: 230  # published
   transmission: 0.9  # assumed
-  # Assumed: no MTF figure is published in what was read.
-  blur: {type: mtf_at_nyquist, across_track: 0.2, along_track: 0.2}
+  # Pan: as quoted from the SmallSat paper (excerpts). Multispectral: assumed.
+  blur:
+    type: mtf_at_nyquist
+    across_track: 0.2
+    along_track: 0.2
+    bands:
+      pan: {across_track: 0.11, along_track: 0.07}
