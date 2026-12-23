@@ -53,6 +53,7 @@ __all__ = [
     "SetupItem",
     "SetupProgress",
     "SetupResult",
+    "building_catalogue",
     "data_listing",
     "data_overview",
     "fetch_data",
@@ -177,13 +178,16 @@ def plan_setup(
     """What :func:`fetch_data` would get, in order. ``names`` none or empty: everything needed;
     else those, and what their builds need that is missing. Nothing is read from the network.
 
-    ``build`` allows names whose data is built here (the command line only).
+    ``build`` builds the named data here, also where there is a download of it (the command line
+    only).
 
     Raises:
         UnknownDataError: a name the catalogue does not have, or one that can only be built
             and ``build`` is not set.
     """
     catalogue = catalogue or load_catalogue()
+    if build:
+        catalogue = building_catalogue(catalogue, names or ())
     listed = {s.name: s for s in data_listing(catalogue, root=root)}
     if names:
         wanted = set(names)
@@ -210,6 +214,13 @@ def plan_setup(
                         )
                         wanted.add(status.name)
     return tuple(listed[n] for n in catalogue.names() if n in wanted)
+
+
+def building_catalogue(catalogue: Catalogue, names: Sequence[str]) -> Catalogue:
+    """``catalogue`` with no ready-made file for ``names``, so that they are built."""
+    without = {"ready": None, "ready_folder": None, "ready_notice": None}
+    built = [b.model_copy(update=without) if b.name in names else b for b in catalogue.built]
+    return catalogue.model_copy(update={"built": built})
 
 
 def _gas_builder(directory: Path, report: Callable[[float, str], None],
@@ -299,7 +310,7 @@ def fetch_data(
         progress: called as the work goes on.
         cancelled: ``True`` stops; what was downloaded and computed is kept.
         builder: makes the gas table; default the HITRAN build (tests give a stand-in).
-        build: allow ``names`` that are built here from HITRAN with the user's own key.
+        build: build ``names`` here from HITRAN with the user's own key, not download them.
 
     Raises:
         UnknownDataError: as :func:`plan_setup` (before anything is done).
@@ -309,6 +320,8 @@ def fetch_data(
     """
     catalogue = catalogue or load_catalogue()
     found = data_root(root)
+    if build:
+        catalogue = building_catalogue(catalogue, names or ())
     plan = plan_setup(names, catalogue, root=found, build=build)
     found.mkdir(parents=True, exist_ok=True)
     lock = try_lock(found / ".fetch.lock")

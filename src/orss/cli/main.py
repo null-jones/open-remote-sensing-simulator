@@ -145,7 +145,7 @@ def _spectra_hint(exc: Exception) -> None:
 
     if any(i.code is IssueCode.MISSING_SPECTRA for i in getattr(exc, "issues", ())):
         typer.echo(
-            "`orss data get openspeclib` fetches the spectra; or give packs with --pack and "
+            "`orss data get` fetches the spectra; or give packs with --pack and "
             "--leaf-pack (ORSS_MATERIAL_PACK, ORSS_LEAF_PACK, ORSS_OPENSPECLIB_DIR)",
             err=True,
         )
@@ -299,7 +299,7 @@ def build_app(
             Path | None,
             typer.Option(
                 "--pack",
-                help="Material pack; default $ORSS_MATERIAL_PACK, or the starter pack built from "
+                help="Material pack or data folder; default $ORSS_MATERIAL_PACK, else built from "
                 "$ORSS_OPENSPECLIB_DIR.",
             ),
         ] = None,

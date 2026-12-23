@@ -197,6 +197,7 @@ class DataItem(BaseModel):
     purpose: str
     state: Literal["installed", "included", "elsewhere", "partial", "missing"]
     needed: bool = Field(description="Whether fetching everything missing would get it.")
+    optional: bool = Field(description="No normal run needs it; never counted as needed.")
     bytes: int | None = Field(description="Size; for a build, about what it downloads.")
     present_bytes: int
     licence: str = Field(description="Licence or terms, to show before fetching.")

@@ -1,0 +1,41 @@
+ORSS material spectra, data-v1: USGS, EcoSIS, MADLib and grey panels
+
+These are not the original files. Every spectrum was resampled to 400 to 2500 nm in 5 nm
+steps; single gaps were filled or marked as missing, as each record in the file says. Each
+record also keeps its source, licence and citation.
+
+USGS Spectral Library Version 7 (splib07), 46 spectra
+Licence: LicenseRef-USGS-PublicDomain (U.S. Government work, public domain). The data were
+changed as described above.
+R. F. Kokaly, R. N. Clark, G. A. Swayze, K. E. Livo, T. M. Hoefen, N. C. Pearson, R. A. Wise,
+W. M. Benzel, H. A. Lowers, R. L. Driscoll and A. J. Klein, 2017, USGS Spectral Library
+Version 7: U.S. Geological Survey Data Series 1035, https://doi.org/10.3133/ds1035
+
+EcoSIS, CABO 2018-2019 Leaf-Level Spectra v2, 39 reflectance spectra
+Licence: LicenseRef-EcoSIS-CC-BY (Creative Commons Attribution, version not stated),
+https://creativecommons.org/licenses/
+S. Kothari, R. Beauchamp-Rioux, F. Blanchard, A. L. Crofts, A. Girard, X. Guilbeault-Mayers,
+P. W. Hacker, J. Pardo, A. K. Schweiger, S. Demers-Thibeault, A. Bruneau, N. C. Coops,
+M. Kalacska, M. Vellend and E. Laliberte, 2022, CABO 2018-2019 Leaf-Level Spectra v2,
+EcoSIS, https://doi.org/10.21232/58kApoRy. The data were changed as described above.
+
+EcoSIS, Hawaii 2000 vegetation species spectra, 28 spectra
+Licence: ODC-By-1.0, https://opendatacommons.org/licenses/by/1-0/
+P. E. Dennison and M. E. Gardner, 2018, Hawaii 2000 vegetation species spectra, EcoSIS,
+https://doi.org/10.21232/C2HT0K. The data were changed as described above.
+
+MADLib (MArine Debris hyperspectral reference Library), 2 spectra
+Licence: CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/
+R. V. F. de Vries and S. P. Garaba, 2023, Dataset of spectral reflectances and hypercubes of
+submerged plastic litter, including COVID-19 medical waste, pristine plastics, and
+ocean-harvested plastics, 4TU.ResearchData,
+https://doi.org/10.4121/769cc482-b104-4927-a94b-b16f6618c3b3.v1. The data were changed as
+described above.
+
+ORSS synthetic grey panels, 4 spectra
+Licence: CC0-1.0, https://creativecommons.org/publicdomain/zero/1.0/
+These are not measurements: they are flat calibration panels made by ORSS.
+
+The spectra of this file were collected in OpenSpecLib 0.3.0,
+https://github.com/null-jones/openspeclib. None of the authors above has reviewed or endorsed
+ORSS or these files.

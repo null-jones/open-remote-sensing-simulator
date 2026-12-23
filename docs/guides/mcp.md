@@ -51,7 +51,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 
 `orss mcp` finds measured spectra, which scenes such as the car park need, as `orss serve` does:
 what `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` names, else a checkout's `data/`, else what
-[`orss data get openspeclib`](data.md) fetched. It looks for no other data by itself. A variable
+[`orss data get`](data.md) fetched, else what came with ORSS. It looks for no other data by itself. A variable
 goes in the server's environment; in Claude Desktop that is an `env` block beside `command` and
 `args`.
 

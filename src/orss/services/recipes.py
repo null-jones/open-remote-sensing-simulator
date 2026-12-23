@@ -32,7 +32,7 @@ from orss.scene.recipes import (
 )
 from orss.scene.recipes.assets import AssetLibrary, install_assets, is_beside, used_assets
 from orss.services.data import data_root
-from orss.services.material_classes import class_catalog
+from orss.services.material_classes import class_catalog, pack_catalog
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
 from orss.services.projects.documents import RevisionRef
 from orss.services.specs.documents import check_text
@@ -232,7 +232,7 @@ def _pack_catalog() -> MaterialCatalog | None:
         return None
     if pack is None:
         return None
-    return MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+    return pack_catalog(pack)
 
 
 def _without_unverified(issues: tuple[IssueInfo, ...]) -> tuple[IssueInfo, ...]:

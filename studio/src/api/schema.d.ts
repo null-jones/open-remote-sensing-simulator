@@ -1266,6 +1266,11 @@ export interface components {
              */
             notice: string;
             /**
+             * Optional
+             * @description No normal run needs it; never counted as needed.
+             */
+            optional: boolean;
+            /**
              * Page
              * @description The publisher's page.
              */
@@ -2007,9 +2012,10 @@ export interface components {
          *     ``worker_crashed``, ...). ``message`` says what was wrong and what would be valid;
          *     ``field_errors`` names the field paths; ``valid`` lists accepted names; ``details`` is the
          *     structured data of a :class:`~orss.errors.JobError` raised in the job (``path`` for
-         *     ``unsafe_job_output``), as bounded JSON. For a failed job, ``exception_type`` and ``detail``
-         *     (a bounded traceback or the end of the worker's output) and, for a crashed worker,
-         *     ``exit_code`` and ``signal`` say how it ended.
+         *     ``unsafe_job_output``) and, for a failed fetch of data or models, ``reason``
+         *     (:data:`~orss.errors.DataFailReason`), as bounded JSON. For a failed job, ``exception_type``
+         *     and ``detail`` (a bounded traceback or the end of the worker's output) and, for a crashed
+         *     worker, ``exit_code`` and ``signal`` say how it ended.
          */
         JobErrorInfo: {
             /** Code */
@@ -2560,6 +2566,12 @@ export interface components {
              * @description What fetching them downloads.
              */
             total_bytes: number;
+            /**
+             * Unknown Paths
+             * @description Mesh files that are not there and that no fetch can bring.
+             * @default []
+             */
+            unknown_paths: string[];
         };
         /** NoiseEstimate */
         NoiseEstimate: {

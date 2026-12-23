@@ -400,6 +400,11 @@
             "title": "Notice",
             "type": "string"
           },
+          "optional": {
+            "description": "No normal run needs it; never counted as needed.",
+            "title": "Optional",
+            "type": "boolean"
+          },
           "page": {
             "description": "The publisher's page.",
             "title": "Page",
@@ -453,6 +458,7 @@
           "purpose",
           "state",
           "needed",
+          "optional",
           "bytes",
           "present_bytes",
           "licence",
@@ -1244,6 +1250,7 @@
           },
           "models": {
             "items": {
+              "pattern": "^[a-z0-9_]{1,64}$",
               "type": "string"
             },
             "maxItems": 200,
@@ -3185,6 +3192,15 @@
             "description": "What fetching them downloads.",
             "title": "Total Bytes",
             "type": "integer"
+          },
+          "unknown_paths": {
+            "default": [],
+            "description": "Mesh files that are not there and that no fetch can bring.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Paths",
+            "type": "array"
           }
         },
         "required": [

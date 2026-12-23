@@ -1445,6 +1445,22 @@ permissions or a full disk raise `PackWriteError` (with the `OSError` as `__caus
 file raises `PackExistsError`. On a file system without hard links the no-overwrite commit falls
 back to a check and a rename, which is not atomic against another creator of the same name.
 
+### 6.6 The default pack as data files
+
+The spectra ORSS passes on (data release `data-v1`, `scripts/build_data_release.py`) are the
+starter pack cut by source into files that can each be left out: `spectra.parquet` (USGS,
+EcoSIS, MADLib and the grey panels), `spectra_slum.parquet` (MPL-2.0 is a file-level licence),
+`spectra_ecostress.parquet`, and `leaves.parquet`. Each has a notice beside it. Each part is
+built from its own collections only, so it holds only their sources and attributions.
+
+`ORSS_MATERIAL_PACK` (or `--pack`) may name the folder. `load_pack_folder` reads the files that
+are there and `merge_packs` makes one pack of them: spectra sorted by id, sources by
+collection, class-rule counts and unexamined rows summed. With all three files the result is
+equal to the starter pack, content hash included. With a file missing, ORSS starts, and a scene
+that needs a class only that file holds is told which file is missing and which classes go with
+it (without `spectra_ecostress.parquet`: `vegetation.bark`, `soil.dry.sandy`,
+`soil.dry.sandy_loam` and `soil.dry.loam`).
+
 ## 7. The exclusion report
 
 `pack.exclusions` is an `ExclusionReport`: every spectrum left out, sorted by id, each an

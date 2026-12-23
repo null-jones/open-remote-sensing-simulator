@@ -33,7 +33,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
-from functools import cache, lru_cache
+from functools import cache
 from http.client import HTTPMessage
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
@@ -60,7 +60,7 @@ from orss.errors import (
     OrssError,
     UnknownDataError,
 )
-from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_problem
+from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_rejected
 
 __all__ = [
     "BuiltData",
@@ -145,6 +145,8 @@ class DataSet(_Model):
     licence: str
     files: list[DataFile] = Field(min_length=1)
     provides: Provides | None = None
+    optional: bool = False
+    """No normal run needs it: never needed, so "fetch everything" does not get it."""
 
     _folder = field_validator("folder")(_inside)
 
@@ -180,9 +182,18 @@ class BuiltData(_Model):
     download_bytes: int = Field(gt=0)
     minutes: int = Field(gt=0)
     ready: DataFile | None = None
+    ready_folder: str | None = None
+    """Where ``ready`` goes, if not ``folder``: a download must not sit where one builds."""
+    ready_notice: DataFile | None = None
+    """The notice that goes beside ``ready``."""
     provides: Provides | None = None
 
     _folder = field_validator("folder")(_inside)
+
+    @field_validator("ready_folder")
+    @classmethod
+    def _ready_folder(cls, value: str | None) -> str | None:
+        return None if value is None else _inside(value)
 
     @field_validator("file")
     @classmethod
@@ -205,10 +216,10 @@ class BuiltData(_Model):
             name=self.name,
             title=self.title,
             purpose=self.purpose,
-            folder=self.folder,
+            folder=self.ready_folder or self.folder,
             page=self.page,
             licence=self.ready.licence,
-            files=[self.ready],
+            files=[self.ready, *([self.ready_notice] if self.ready_notice else [])],
             provides=self.provides,
         )
 
@@ -278,7 +289,7 @@ def load_catalogue() -> Catalogue:
         raise ValueError("data_catalogue.yaml cannot set schemes")
     catalogue = Catalogue.model_validate(raw)
     listed = [f for d in catalogue.datasets for f in d.files]
-    listed += [b.ready for b in catalogue.built if b.ready is not None]
+    listed += [f for b in catalogue.built for f in (b.ready, b.ready_notice) if f is not None]
     refused = [u for f in listed for u in f.addresses if not catalogue.allows(u)]
     if refused:
         raise ValueError(f"data_catalogue.yaml: addresses outside its hosts: {refused}")
@@ -316,7 +327,8 @@ class DataStatus:
         path: where it goes, or ``None``.
         in_use: the file or folder ORSS takes this kind of data from now, or ``None``.
         in_use_from: why that one: a variable, the checkout or the data folder.
-        needed: whether "fetch everything" would fetch or build it.
+        needed: whether "fetch everything" would fetch or build it; never for an optional one.
+        optional: no normal run needs it (the catalogue says so).
         minutes: about how long a build takes, else ``None``.
         blocked: why it cannot be fetched or built here, or ``None``.
     """
@@ -339,6 +351,7 @@ class DataStatus:
     blocked: str | None = None
     notice: str = ""
     provides: Provides | None = None
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -430,6 +443,7 @@ def _status(dataset: DataSet, root: Path) -> DataStatus:
         str(folder),
         tuple(dataset.files),
         provides=dataset.provides,
+        optional=dataset.optional,
     )
 
 
@@ -484,6 +498,8 @@ def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatu
     if (kind := status.provides) is None or kind not in used:
         return status
     path, why = used[kind]
+    if status.optional and Path(path).name == "packs":
+        return status  # the data files are in use, not anything of this extra
     state = status.state
     if status.kind != "manual" and state in ("missing", "partial"):
         state = "elsewhere"
@@ -500,34 +516,28 @@ def _notice(path: str) -> str:
         return ""
 
 
-def _gas_rejected(path: str) -> bool:
-    """Whether the gas table ORSS would take is not good enough to be used."""
-    try:
-        found = Path(path).stat()
-    except OSError:
-        return True
-    return _judged(path, found.st_mtime_ns, found.st_size)
-
-
-@lru_cache(maxsize=4)
-def _judged(path: str, _mtime_ns: int, _size_bytes: int) -> bool:
-    return gas_table_problem(Path(path)) is not None
-
-
 def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
-    """``listed`` with ``needed`` set: what is not here, or a gas table that would not be used;
-    a set that only a build needs, when that build is."""
+    """``listed`` with ``needed`` set: what is not here, a gas table that would not be used, or
+    a folder of spectra that lacks a file; a set that only a build needs, when that build is.
+    What is optional is never needed."""
     by_name = {s.name: s for s in listed}
     needed = {s.name: s.kind != "manual" and s.state in ("missing", "partial") for s in listed}
     # nothing is built unasked
     needed.update({b.name: False for b in catalogue.built if b.ready is None})
+    for dataset in catalogue.datasets:
+        in_use = by_name[dataset.name].in_use
+        if in_use is None or by_name[dataset.name].state == "installed":
+            continue
+        if dataset.name == "spectra" and Path(in_use).parts[-2:] == Path(dataset.folder).parts:
+            # the folder of data files in use, which may lack one that was taken out
+            needed[dataset.name] = any(not (Path(in_use) / f.file).is_file() for f in dataset.files)
     for built in catalogue.built:
         status = by_name[built.name]
         if built.provides == "gas" and built.ready and status.in_use is not None:
             # one that was installed is judged, whatever a variable names besides
             installed = status.state == "installed" and status.path is not None
             own = str(Path(status.path) / built.file) if installed else status.in_use  # type: ignore[arg-type]
-            needed[built.name] = _gas_rejected(own)
+            needed[built.name] = gas_table_rejected(Path(own))
     only_for_builds = {n for b in catalogue.built for n in b.needs}
     for name in only_for_builds:
         users = [b for b in catalogue.built if name in b.needs]
@@ -535,7 +545,8 @@ def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
         needed[name] = by_name[name].state != "installed" and any(
             needed[b.name] and b.ready is None for b in users
         )
-    return [replace(s, needed=needed[s.name]) for s in listed]
+    # the one place that leaves optional data out, of the count and of the total size alike
+    return [replace(s, needed=needed[s.name] and not s.optional) for s in listed]
 
 
 def list_data(

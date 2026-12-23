@@ -28,7 +28,8 @@ One release `data-v1` in the simulator's repository, not marked "latest", so the
 - **Release folder:** the build fetches these files by the checksums in `data_catalogue.yaml` into `orss/data/`.
 - **pip:** the wheel carries only the catalogue. The Studio's first-start button gets the same files into the user's data folder. The table would fit under PyPI's 100 MB (F5), but then it could not be taken out alone.
 - **Models:** release `models-v1`, two archives per model: `<id>.base.zip` (manifest, attribution, L0, maps) and `<id>.l1.zip` (finer level): 206 files, under GitHub's 1000 per release (F5). **The asset repository can stay private for this.**
-- **Who wins:** a setting, then the user's data folder, then the packaged files. A table one built oneself is therefore used.
+- **Who wins:** a setting, then a file the user put in the data folder (`solar/`, `hitran/`, `packs/`), then what ORSS fetched of this data release (`data-v1/`), then the packaged files. A table one built oneself is therefore used. A gas table that cannot be used is passed over for the next, and the start says so.
+- **Updating:** the application's own files are used before older fetched ones, because each ORSS looks only in the data folder of the release it was built with (`data-v1/` now). Files fetched by an earlier ORSS stay on the disk unused; they were never chosen by the user. A file the user did choose (a variable, or one put into `solar/`, `hitran/` or `packs/`) still wins over a newer packaged one.
 - **Versions:** a data release never changes; a correction is `data-v2`. Each ORSS version names exact files and sums, so an old version keeps working. Sums come from the code, never from the network.
 - **Taking something out:** one file, one catalogue entry, one notice. ORSS then runs without it and says so.
 
