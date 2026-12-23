@@ -32,7 +32,7 @@ from orss.render import embree_c, glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector, plan_storage
-from orss.render.materials import SPECULAR
+from orss.render.materials import SPECULAR, Specular
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
@@ -858,8 +858,12 @@ class Renderer:
         if not table.has_specular:
             return {}
         sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
+        specular = [isinstance(m, Specular) for m in table.materials]
+        glass = any(isinstance(m, Specular) and m.interior is not None for m in table.materials)
         return {
             "glint": {
+                # glass beside matt surfaces, which it can throw sunlight onto
+                "glass_by_diffuse": glass and not all(specular),
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
                 "limb_darkening": "none",
                 "caustic_alpha": CAUSTIC_ALPHA

@@ -46,14 +46,17 @@ from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.placement import seat_scene
 from orss.scene.polygon import extrude, make_polygon
+from orss.scene.smooth import specular_material
 from orss.scene.spec.models import (
     Box,
     ClassSpectrum,
     ConstantSpectrum,
     Cylinder,
     ExtrudedPolygon,
+    GlassMaterial,
     LibrarySpectrum,
     Mesh,
+    MetalMaterial,
     Plane,
     SceneObject,
     SceneSpec,
@@ -423,7 +426,22 @@ def compile_scene(
     names: list[str] = []
     material_index: dict[tuple[str, str, bool], int] = {}
 
+    def smooth(name: str) -> int | None:
+        """The table entry of a material of glass or metal; None for any other."""
+        entry = scene.materials.get(name)
+        if not isinstance(entry, GlassMaterial | MetalMaterial):
+            return None
+        key = (name, "smooth", False)
+        if key not in material_index:
+            material_index[key] = len(materials)
+            materials.append(specular_material(f"smooth:{name}", entry))
+            names.append(name)
+        return material_index[key]
+
     def material(name: str, instance_id: int, thin: bool = False) -> int:
+        found = smooth(name)
+        if found is not None:
+            return found
         curve = spectra.curve(name, instance_id)
         paired = getattr(resolver, "transmittance", None) if thin else None
         through = None if paired is None else paired(curve)
@@ -472,6 +490,9 @@ def compile_scene(
 
     def part(found: CompiledMaterial, instance_id: int) -> int:
         """The table entry of one material of a layered surface: its spectrum times factor."""
+        bare = smooth(found.material_id)
+        if bare is not None:
+            return bare
         curve = spectra.curve(found.material_id, instance_id, found.spectrum)
         if found.factor != 1.0:
             curve = _brightened(scene, found, curve)
@@ -500,7 +521,7 @@ def compile_scene(
         compiled = layering.surface(instance_id, slot, object_id=object_id)
         rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
         through = getattr(resolver, "transmittance", None) if thin else None
-        if through is not None and any(through(curves[row]) for row in rows):
+        if through is not None and any(through(curves[row]) for row in rows if row in curves):
             opaque.add(name)
         key = (id(compiled), rows)
         if key not in marker_index:
@@ -509,7 +530,7 @@ def compile_scene(
             # instead of picking paint or dirt path by path
             mixed = dirty and not isinstance(scene.materials[name], LayeredMaterial)
             table = materials[rows[0]]
-            if mixed and len(rows) == 2:
+            if mixed and len(rows) == 2 and all(r in curves for r in rows):
                 amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
                 table = Lambertian(_mixed(curves[rows[0]], curves[rows[1]], amount))
             materials.append(table)

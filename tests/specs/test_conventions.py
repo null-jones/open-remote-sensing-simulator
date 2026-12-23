@@ -19,6 +19,7 @@ from orss.specs.base import SpecModel
 # Numeric fields whose quantity has no unit. Everything else numeric must end in a unit suffix.
 DIMENSIONLESS = {
     "value",  # fraction 0-1
+    "roughness",  # GGX alpha (WP-1.15d)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1

@@ -23,7 +23,8 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import Material, Mesh, SceneSpec, SunAngles
+from orss.scene.spec.models import Mesh, SceneSpec, SunAngles
+from orss.scene.spec.surfaces import LayeredMaterial
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_project_run
 from orss.services.geometry.sun import sun_angles
@@ -58,7 +59,7 @@ def _uses_library(scene: SceneSpec) -> bool:
     used = [scene.materials[name] for name in used_materials(scene)]
     return (
         needs_pack(scene)
-        or any(not isinstance(m, Material) for m in used)
+        or any(isinstance(m, LayeredMaterial) for m in used)
         or any(getattr(o, "dirt", None) is not None for o in scene.objects.values())
     )
 

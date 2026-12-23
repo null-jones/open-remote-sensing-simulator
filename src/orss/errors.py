@@ -162,6 +162,7 @@ __all__ = [
     "SpectralError",
     "SpectrumShapeError",
     "StoreChangedError",
+    "StudioError",
     "SurfaceError",
     "TableConsistencyError",
     "TableShapeError",
@@ -1315,6 +1316,12 @@ class PatchTestFailedError(PatchError):
     """A JSON Patch ``test`` operation found a different value than expected."""
 
     code = "patch_test_failed"
+
+
+class StudioError(OrssError):
+    """``orss studio`` can neither open a running ORSS nor start one; the message says why."""
+
+    code = "studio_unavailable"
 
 
 # ---------------------------------------------------------------------- jobs
