@@ -542,22 +542,22 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     yard_box = _rectangle(-half, APRON_NORTH_M, half, FENCE_NORTH_M)
     if c > 0:
         layers.append(
-            {"type": "paths", "name": "quay_tyre_marks", "material": use("asphalt_aged"),
+            {"type": "paths", "name": "quay_tyre_marks", "material": use("asphalt_dark"),
              "polylines_m": [[xy(-half, y), xy(half, y)] for y in (-71.0, -78.5, -89.0)],
              "width_m": 0.5, "gauge_m": 2.1, "softness_m": 0.25, "patchiness": 0.6,
-             "wander_m": 0.4, "strength": round(curve(c, 0.25, 0.45), 4)}
+             "wander_m": 0.4, "strength": round(curve(c, 0.3, 0.55), 4)}
         )  # fmt: skip
         below = {"type": "inside_areas", "areas": [
             area_
             for x in CRANES_M
             for area_ in _rectangle(
-                x - 8.5, CRANE_Y_M - 11.0, x + 8.5, CRANE_Y_M + 15.0
+                x - 9.0, CRANE_Y_M + 6.0, x + 9.0, CRANE_Y_M + 30.0
             )["areas"]
         ]}  # fmt: skip
         layers.append(
             {"type": "spots", "name": "crane_stains", "material": use("oil"),
-             "density_per_m2": round(curve(c, 0.03, 0.08), 5), "diameter_m": [0.2, 2.2],
-             "strength": [0.2, 0.6], "softness": 0.7, "irregularity": 1.2, "masks": [below]}
+             "density_per_m2": round(curve(c, 0.05, 0.12), 5), "diameter_m": [0.3, 2.4],
+             "strength": [0.3, 0.75], "softness": 0.7, "irregularity": 1.2, "masks": [below]}
         )  # fmt: skip
     if c > 0:
         area("yard_blotches", use.tone("asphalt_pale", "asphalt_aged", "concrete", 0.45), yard_box,
