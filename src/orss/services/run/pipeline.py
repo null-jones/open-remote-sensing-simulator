@@ -62,6 +62,7 @@ from orss.render.view_geometry import (
     slant_range_m,
     sun_zenith_span_deg,
 )
+from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
@@ -96,7 +97,10 @@ from orss.services.run.estimate import (
 )
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
+from orss.services.run.materials import used_constants
 from orss.services.run.notes import (
+    ILLUSTRATIVE,
+    Caveat,
     assumed_heights_note,
     brief_notes,
     glint_notes,
@@ -168,6 +172,8 @@ class RunReport:
     brief: tuple[str, ...] = ()
     #: warnings that are not in ``summary.json`` (they arose after it was written)
     late_warnings: tuple[str, ...] = ()
+    #: the notes with the code and severity of each
+    caveats: tuple[Caveat, ...] = ()
 
     def lines(self, *, verbose: bool = False) -> list[str]:
         """The summary for a terminal: the short notes, where the full text is, and last the
@@ -302,7 +308,7 @@ def execute_run(
             while the atmosphere is computed; raises to stop the run.
         tile_order: reorders the render tiles (the result does not depend on it).
         live: where to send pictures of the run while it works (see
-            :mod:`orss.services.run.live`); None, or a quick (``preview``) run: none are made.
+            :mod:`orss.services.run.live`); None: none are made.
             The products are the same bytes with or without.
 
     Raises:
@@ -574,7 +580,8 @@ def _write(
     stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"], glinting)
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
-    provenance = _provenance(plan, environment, labels, stretch, made.renderer)
+    materials = material_sources(plan.bundle)
+    provenance = _provenance(plan, environment, labels, stretch, made.renderer, materials)
     glint = _glint_record(plan, made)
     if glint is not None:
         provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
@@ -590,6 +597,7 @@ def _write(
         plan.credits,
         plan.spectra,
         plan.attributions,
+        used_constants(plan.bundle.expanded_scene),
         data=plan.bundle.scene.provenance,
         elevation=elevation,
     )
@@ -600,10 +608,9 @@ def _write(
     off_axis = made.view_angle
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         warnings.append(view_angle_text(off_axis))
-    materials = material_sources(plan.bundle)
     record = environment.provenance
     clear = plan.bundle.atmosphere.model.type == "none"
-    notes = key_notes(
+    caveats = key_notes(
         materials,
         sun_override=plan.sun_override,
         no_gas_absorption=record.gas_absorption.startswith("none") and not clear,
@@ -613,18 +620,20 @@ def _write(
         preview=plan.preview,
     )
     if heights := assumed_heights_note(plan.bundle.scene):
-        notes = (*notes, heights)
+        caveats = (*caveats, Caveat("assumed_heights", heights))
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
-        notes = (*notes, opaque_vegetation_text(opaque))
+        text = opaque_vegetation_text(opaque)
+        caveats = (*caveats, Caveat("opaque_leaves", text, "caution"))
         warnings.append(opaque_vegetation_text(opaque))
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
-        notes = (*notes, view_angle_text(off_axis).capitalize() + ".")
+        angle = view_angle_text(off_axis).capitalize() + "."
+        caveats = (*caveats, Caveat("one_view_angle", angle))
     sampling_noise, noisy = _sampling_noise(plan, made)
     if noisy:
-        notes = (*notes, noisy)
+        caveats = (*caveats, Caveat("noise", noisy))
     bands = plan.bundle.sensor.band_table()
     if filled := fill_note(plan.gap_fills, bands, plan.camera.altitude_m):
-        notes = (*notes, filled)
+        caveats = (*caveats, Caveat("filled_spectra", filled))
     brief = brief_notes(
         filled=fill_brief(plan.gap_fills, bands),
         preview=plan.preview,
@@ -649,19 +658,24 @@ def _write(
     )
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
-        notes = (*notes, f"Sharpness: {sharper}.")
+        caveats = (*caveats, Caveat("blur", f"Sharpness: {sharper}."))
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
     if glint is not None:
         full, short = glint_notes(glint)
-        notes, brief = (*notes, full), (*brief, short)
+        caveats = (*caveats, Caveat("glint", full))
+        brief = (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
-    notes = (*notes, *layer_notes.values())
+    caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
     # shadows that may be missing are said where the user looks first
     if plan.ground is not None:
-        for said in (plan.ground.shadow_note, plan.ground.height_note):
+        for code, said in (
+            ("terrain_shadows", plan.ground.shadow_note),
+            ("terrain_heights", plan.ground.height_note),
+        ):
             if said is not None:
-                notes = (*notes, said)
+                caveats = (*caveats, Caveat(code, said, "caution"))
                 brief = (*brief, said)
+    notes = tuple(c.text for c in caveats)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
         "kind": MARKER,
@@ -716,6 +730,7 @@ def _write(
         clock.seconds,
         notes,
         brief,
+        caveats=caveats,
     )
 
 
@@ -1374,12 +1389,36 @@ def _view_record(plan: RunPlan) -> dict[str, Any]:
     }
 
 
+def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
+    """What the run was made with, as a person calls it, and which spectra were typed in."""
+    bundle = plan.bundle
+    scene, sensor, air = (
+        name or getattr(ref, "preset", None) or Path(str(getattr(ref, "path", ""))).stem
+        for name, ref in (
+            (bundle.scene.metadata.name, bundle.run.scene),
+            (bundle.sensor.metadata.name, bundle.run.sensor),
+            (bundle.atmosphere.metadata.name, bundle.run.atmosphere),
+        )
+    )
+    typed = {n for n, t in materials.items() if t.startswith(ILLUSTRATIVE)}
+    # For products with no material layer: which classes wear a typed-in spectrum.
+    by_class = {c: sorted(n & typed) for c, n in class_spectra(bundle.expanded_scene).items()}
+    return {
+        "scene": scene,
+        "sensor": sensor,
+        "air": air,
+        "typed_materials": sorted(typed),
+        "typed_classes": {c: n for c, n in by_class.items() if n},
+    }
+
+
 def _provenance(
     plan: RunPlan,
     environment: Environment,
     labels: dict[str, Any],
     stretch: dict[str, Any],
     renderer: Renderer,
+    materials: dict[str, str],
 ) -> Provenance:
     blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur)}
     extra = blurred | {
@@ -1401,6 +1440,7 @@ def _provenance(
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,
         "preview": plan.preview,
+        "settings": _settings(plan, materials),
         "samples_per_pixel": plan.samples_per_pixel,
         "transfer_step_nm": float(plan.transfer_nm[1] - plan.transfer_nm[0]),
         **({} if plan.ground is None else {"terrain": plan.ground.record()}),

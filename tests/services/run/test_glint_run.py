@@ -192,6 +192,12 @@ class _Sink:
     def publish_preview(self, image: bytes, state: str) -> None:
         self.pictures += 1
 
+    def withdraw_preview(self) -> None:
+        self.pictures = 0
+
+    def preview_asked_age_s(self) -> float | None:
+        return 0.0  # somebody is looking
+
     def log(self, message: str) -> None:
         self.lines.append(message)
 

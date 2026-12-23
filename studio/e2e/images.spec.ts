@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-import { createProject, expect, shot, test } from './server';
+import { clearStartPins, createProject, expect, openDisplay, shot, test } from './server';
 
 const LAYER = '/api/v1/projects/img/products/demo~cube.zarr/layers/radiance';
 
@@ -19,24 +19,29 @@ test('a project without images says what to do', async ({ page }) => {
 
 test('bands, contrast, spectra, area, labels and CSV', async ({ page, request }) => {
   await page.goto('/p/img/images');
+  await clearStartPins(page);
+  await openDisplay(page);
   const shown = page.getByTestId('shown');
   await expect(shown).toContainText(/R \d+.* nm · G .* nm · B .* nm/);
   await expect(page.getByTestId('stretch')).toContainText('W m⁻² sr⁻¹ nm⁻¹');
 
   const before = await page.getByTestId('stretch').textContent();
-  await page.getByRole('button', { name: 'Colour infrared' }).click();
+  await page.getByRole('radio', { name: 'Colour infrared' }).check();
   await expect(page.getByTestId('stretch')).not.toHaveText(before!);
   await page.getByRole('slider', { name: /White/ }).fill('90');
-  await page.getByRole('button', { name: 'Single band' }).click();
+  // A preset that the line above the picture has no room for is here.
+  await page.getByRole('combobox', { name: 'Preset' }).selectOption('swir');
+  await expect(shown).toContainText(/^R 2\d{3}/);
+  await page.getByRole('radio', { name: 'Single band' }).check();
   await expect(shown).toHaveText(/^\d+(\.\d+)? nm$/);
-  await page.getByRole('button', { name: 'True colour' }).click();
+  await page.getByRole('radio', { name: 'True colour' }).check();
   await expect(shown).toContainText(/^R /);
   await page.getByRole('button', { name: 'Reset contrast' }).click();
 
   const box = (await page.locator('.stage').boundingBox())!;
   const at = (fx: number, fy: number) => [box.x + box.width * fx, box.y + box.height * fy] as const;
   await page.mouse.click(...at(0.55, 0.3));
-  await expect(page.locator('.spectra header li')).toHaveCount(1);
+  await expect(page.locator('.look-pins tr')).toHaveCount(1);
   await page.keyboard.down('Shift');
   await page.mouse.click(...at(0.63, 0.6));
   await page.mouse.move(...at(0.4, 0.45));
@@ -44,21 +49,21 @@ test('bands, contrast, spectra, area, labels and CSV', async ({ page, request })
   await page.mouse.move(...at(0.47, 0.6), { steps: 6 });
   await page.mouse.up();
   await page.keyboard.up('Shift');
-  await expect(page.locator('.spectra header li')).toHaveCount(3);
-  await expect(page.locator('.spectra header li').nth(2)).toContainText(/area 3: rows \d+–\d+/);
+  await expect(page.locator('.look-pins tr')).toHaveCount(3);
+  await expect(page.locator('.look-pins tr').nth(2)).toContainText(/area 3: rows \d+–\d+/);
   await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
-  await expect(page.locator('.chart')).toContainText('Wavelength (nm)');
+  await expect(page.locator('.chart')).toContainText('nm');
   await expect(page.locator('.chart')).toContainText('W m⁻² sr⁻¹ nm⁻¹');
-  await page.locator('.chart rect').hover({ position: { x: 260, y: 30 } });
+  await page.locator('.chart svg > rect').hover({ position: { x: 260, y: 30 } });
   await expect(page.locator('.tooltip')).toContainText('±');
 
-  await page.getByLabel('Label layer').selectOption('material_id');
+  await page.getByRole('radio', { name: 'Materials' }).check();
   await expect(page.getByLabel('Legend').locator('li')).toHaveCount(7);
-  await expect(page.getByLabel('Legend')).toContainText('4 water');
+  await expect(page.getByLabel('Legend')).toContainText('Water');
   await shot(page, '11-viewer-spectra-labels');
 
   // The exported numbers are the ones the service gives for that pixel.
-  const label = (await page.locator('.spectra header li').first().innerText()).match(
+  const label = (await page.locator('.look-pins tr').first().innerText()).match(
     /row (\d+), col (\d+)/,
   )!;
   const pixel = await (await request.get(`${LAYER}/pixel?row=${label[1]}&col=${label[2]}`)).json();
@@ -79,6 +84,7 @@ test('bands, contrast, spectra, area, labels and CSV', async ({ page, request })
 
 test('zoom and pan by wheel, drag and keyboard; read a pixel without a mouse', async ({ page }) => {
   await page.goto('/p/img/images');
+  await clearStartPins(page);
   const stage = page.locator('.stage');
   const value = async (name: string) => Number(await stage.getAttribute(name));
   await expect.poll(() => value('data-scale')).toBeGreaterThan(1);
@@ -106,13 +112,11 @@ test('zoom and pan by wheel, drag and keyboard; read a pixel without a mouse', a
   await page.keyboard.press('Shift+ArrowDown');
   await expect(page.getByTestId('cursor')).toHaveText('row 138, col 161');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.spectra header li')).toContainText('row 138, col 161');
+  await expect(page.locator('.look-pins tr')).toContainText('row 138, col 161');
   await page.keyboard.press('r');
   await page.keyboard.press('Shift+ArrowRight');
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('Shift+Enter');
-  await expect(page.locator('.spectra header li').nth(1)).toContainText(
-    'rows 138–148, cols 161–171',
-  );
+  await expect(page.locator('.look-pins tr').nth(1)).toContainText('rows 138–148, cols 161–171');
   await shot(page, '12-viewer-keyboard');
 });

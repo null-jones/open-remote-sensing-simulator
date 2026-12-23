@@ -1,14 +1,14 @@
 /** The next step: simulate the run shown, quickly or at full quality. */
-import { useMutation } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
 
-import { api, unwrap } from '../api/client';
+import { connection } from '../api/client';
 import type { Report } from '../checks/report';
+import { useSimulate } from '../checks/useSimulate';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { RendererNotice } from '../components/RendererNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
-import { Failure, projectHref } from '../components/ui';
-import { useCannotSimulate } from '../frame/useCannotSimulate';
-import { useOnce } from '../lib/once';
-import { navigate } from '../lib/router';
+import { Failure } from '../components/ui';
+import { useMissingRenderer } from '../lib/info';
 import { Button, icons, Info, Segmented } from '../ui';
 import { saved } from './documents';
 import { qualityLabel, refused, simulateState, span, type Quality, type useTimes } from './quality';
@@ -17,6 +17,8 @@ export function Simulate(props: {
   slug: string;
   run: string;
   report: Report | undefined;
+  /** Of the documents the report is of. */
+  stamp: string;
   /** The check could not be made: the documents have errors. */
   broken: boolean;
   times: ReturnType<typeof useTimes>['data'];
@@ -25,54 +27,42 @@ export function Simulate(props: {
   blocked: boolean;
 }) {
   const { slug, run, report, times, quality } = props;
-  const once = useOnce();
-  const { offline, reason } = useCannotSimulate();
-  const start = useMutation({
-    mutationFn: (preview: boolean) =>
-      unwrap(
-        api.POST('/api/v1/projects/{slug}/jobs', {
-          params: { path: { slug } },
-          body: {
-            operation: 'render.run',
-            parameters: { preview, live_preview: !preview },
-            run_name: run,
-            inputs: [],
-          },
-        }),
-      ),
-    onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
-    onSettled: once.done,
-  });
+  // The server's absence is already said by the line under the top bar.
+  const offline = useSyncExternalStore(connection.subscribe, () => !connection.reachable);
+  const renderer = useMissingRenderer();
+  // What was just changed goes first: the job takes the documents as they stand.
+  const before = async () => {
+    const bad = document.querySelector<HTMLElement>('.setup [aria-invalid="true"]');
+    if (!bad) return saved(slug);
+    bad.focus();
+    return false;
+  };
+  const start = useSimulate(
+    slug,
+    run,
+    props.stamp,
+    false,
+    true,
+    quality === 'quick' ? 'preview' : 'full',
+    before,
+  );
   const problem = report?.materials_problem;
   const state = simulateState(report, quality, props.broken, props.blocked);
-  const off = state.off || offline || !!reason || start.isPending;
+  const off = state.off || offline || !!renderer || start.pending;
   const each = { quick: times?.preview, full: times?.full };
   const chosen = each[quality];
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
-  // What was just changed goes first: the job takes the documents as they stand.
-  const go = () =>
-    once.start(() => {
-      const bad = document.querySelector<HTMLElement>('.setup [aria-invalid="true"]');
-      if (bad) {
-        bad.focus();
-        once.done();
-        return;
-      }
-      void saved(slug).then((all) => {
-        if (all) start.mutate(quality === 'quick');
-        else once.done();
-      });
-    });
   return (
     <div className="setup-next">
       {problem && <MaterialsNotice problem={problem} />}
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
-      {(reason ?? state.why) && (
+      {state.why && (
         <p className="setup-why" role="note">
-          {reason ?? state.why}
+          {state.why}
         </p>
       )}
+      {renderer && <RendererNotice renderer={renderer} />}
       {start.error && <Failure title="Not started." error={start.error} />}
       <div className="setup-quality">
         <Segmented
@@ -108,7 +98,7 @@ export function Simulate(props: {
           )}
         </Info>
       </div>
-      <Button kind="main" wide icon={<icons.PlayIcon />} disabled={off} onClick={go}>
+      <Button kind="main" wide icon={<icons.PlayIcon />} disabled={off} onClick={start.start}>
         Simulate
       </Button>
     </div>

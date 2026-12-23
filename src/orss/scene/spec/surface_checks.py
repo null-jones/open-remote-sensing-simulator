@@ -422,7 +422,13 @@ def _total(layer: object) -> bool:
 def _brightness_problems(
     scene: "SceneSpec", name: str, surface: LayeredMaterial
 ) -> Iterator[Problem]:
-    from orss.scene.spec.models import ConstantSpectrum, Material, TabulatedSpectrum
+    from orss.scene.spec.models import (
+        ConstantSpectrum,
+        GlassMaterial,
+        Material,
+        MetalMaterial,
+        TabulatedSpectrum,
+    )
 
     parts: list[tuple[tuple[str | int, ...], object]] = [(("base",), surface.base)]
     parts += [(("base", "blend", i), p) for i, p in enumerate(surface.base.blend or ())]
@@ -434,6 +440,14 @@ def _brightness_problems(
     for path, part in parts:
         brightness = getattr(part, "brightness", None)
         used = scene.materials.get(getattr(part, "material", None) or "")
+        if brightness is not None and isinstance(used, GlassMaterial | MetalMaterial):
+            yield Problem(
+                ("materials", name, *path, "brightness"),
+                IssueCode.INVALID_CHOICE,
+                f"{used.type} has no brightness to vary: its reflectance comes from its optical "
+                "constants",
+                None,
+            )
         if brightness is None or not isinstance(used, Material):
             continue
         spectrum = used.reflectance

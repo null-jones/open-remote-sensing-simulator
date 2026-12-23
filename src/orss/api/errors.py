@@ -133,6 +133,7 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "project_error",
         "project_io",
         "unsupported_file_system",
+        "studio_unavailable",
         "job_error",
         "invalid_operation_registration",
         "invalid_progress",

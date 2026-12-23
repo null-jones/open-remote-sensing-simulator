@@ -52,7 +52,8 @@ its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=
 never for a release. No material pack comes with it: the flat site and scenes with typed spectra
 work, the car park does not until there are spectra.
 
-`orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
+`orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
+running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
 in its data folder, with the same variables winning:
 
 | In the data folder | What |
@@ -67,6 +68,7 @@ in its data folder, with the same variables winning:
 | Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
 | Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
 | Workspace | `~/ORSS` | `~/ORSS` | `~/ORSS` |
+| Log of `orss studio` | `~/Library/Logs/ORSS` | `$XDG_STATE_HOME/orss`, else `~/.local/state/orss` | `%LOCALAPPDATA%\ORSS\logs` |
 
 ## Material packs
 
@@ -179,7 +181,7 @@ looked into), and leaf transmittances are left to the run.
 | File | Contents |
 |---|---|
 | `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
-| `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
+| `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
@@ -337,8 +339,9 @@ print("\n".join(report.lines()))
 - Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.
-- Surfaces in a scene are Lambertian, and leaves also transmit. Layered surfaces (wear, patches,
-  damage) are rendered. Gloss, glass and bare metal cannot yet be written in a scene.
+- Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
+  bare metal ([specs.md](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
+  damage) are rendered. Glossy paint cannot yet be written in a scene.
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([specs.md](specs.md)).

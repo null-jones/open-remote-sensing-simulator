@@ -4,8 +4,10 @@ import { useLatest } from '../lib/latest';
 import { icons, Info, NumberField, Panel, Value } from '../ui';
 import { readAngle, type Hemispheres } from './angle';
 import { readClock } from './clock';
-import type { Change, Sun } from './sun';
+import type { Change, Make, Place, Sun } from './sun';
 import { SunDial } from './SunDial';
+
+type Timed = Extract<Sun, { mode: 'time' }>;
 
 /** A time or a date: saved when the field is left, goes away or Enter is pressed. */
 function Typed(props: {
@@ -172,9 +174,15 @@ export function Light(props: {
   /** The sun the run will use, computed by the server. */
   zenithDeg: number | undefined;
   disabled: boolean;
-  onChange: (change: Change) => void;
+  onChange: (make: Make) => void;
 }) {
   const { sun, disabled, onChange } = props;
+  const timed = (make: (now: Timed) => Change) =>
+    onChange((now) => (now.mode === 'time' ? make(now) : undefined));
+  const setClock = (time: string) =>
+    timed((now) => now.setTime(`${now.time.slice(0, 10)}T${time}:00Z`));
+  const setPlace = (part: Partial<Place>) =>
+    timed((now) => now.setPlace({ ...now.place!, ...part }));
   const note = (
     <Info title="Light">
       <p>
@@ -194,7 +202,7 @@ export function Light(props: {
           longitude_deg={sun.place.longitude_deg}
           time={sun.time.slice(11, 16)}
           disabled={disabled}
-          onChange={(time) => onChange(sun.setTime(`${sun.time.slice(0, 10)}T${time}:00Z`))}
+          onChange={setClock}
         />
       )}
       {sun.mode === 'time' ? (
@@ -204,7 +212,7 @@ export function Light(props: {
             type="time"
             value={sun.time.slice(11, 16)}
             disabled={disabled}
-            onChange={(time) => onChange(sun.setTime(`${sun.time.slice(0, 10)}T${time}:00Z`))}
+            onChange={setClock}
           />
           <span className="ui-unit">UTC</span>
           <Typed
@@ -212,7 +220,7 @@ export function Light(props: {
             type="date"
             value={sun.time.slice(0, 10)}
             disabled={disabled}
-            onChange={(date) => onChange(sun.setTime(`${date}T${sun.time.slice(11)}`))}
+            onChange={(date) => timed((now) => now.setTime(`${date}T${now.time.slice(11)}`))}
           />
           {sun.place && (
             <span className="ui-row">
@@ -223,7 +231,7 @@ export function Light(props: {
                 limit={90}
                 disabled={disabled}
                 value={sun.place.latitude_deg}
-                onChange={(latitude_deg) => onChange(sun.setPlace({ ...sun.place!, latitude_deg }))}
+                onChange={(latitude_deg) => setPlace({ latitude_deg })}
               />
               <Angle
                 label="Longitude"
@@ -231,9 +239,7 @@ export function Light(props: {
                 limit={180}
                 disabled={disabled}
                 value={sun.place.longitude_deg}
-                onChange={(longitude_deg) =>
-                  onChange(sun.setPlace({ ...sun.place!, longitude_deg }))
-                }
+                onChange={(longitude_deg) => setPlace({ longitude_deg })}
               />
             </span>
           )}
@@ -248,7 +254,7 @@ export function Light(props: {
             step={1}
             disabled={disabled}
             value={sun.zenith}
-            onChange={(solar_zenith_deg) => onChange(sun.set({ solar_zenith_deg }))}
+            onChange={(solar_zenith_deg) => onChange(() => sun.set({ solar_zenith_deg }))}
           />
           <NumberField
             label="Azimuth"
@@ -258,7 +264,7 @@ export function Light(props: {
             step={5}
             disabled={disabled}
             value={sun.azimuth}
-            onChange={(solar_azimuth_deg) => onChange(sun.set({ solar_azimuth_deg }))}
+            onChange={(solar_azimuth_deg) => onChange(() => sun.set({ solar_azimuth_deg }))}
           />
         </div>
       )}

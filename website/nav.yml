@@ -36,6 +36,7 @@
     - "Research: surface variation": research/surface-variation.md
 - Reference:
     - HTTP API: http-api.md
+    - Error codes: error-codes.md
     - MCP server: mcp.md
     - Spec documents: specs.md
     - OpenAPI description: openapi.json

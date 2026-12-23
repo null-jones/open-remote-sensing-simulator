@@ -6,15 +6,16 @@ saved like any other.
 
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from orss.errors import AssetLibraryError, InvalidRecipeParameterError, MaterialError
-from orss.scene.catalog import MaterialCatalog
+from orss.scene.catalog import ClassNames, MaterialCatalog
 from orss.scene.recipes import CarParkParams, LawnParams, car_park, lawn
-from orss.scene.recipes.assets import AssetLibrary, install_assets
+from orss.scene.recipes.assets import AssetLibrary, install_assets, used_assets
+from orss.services.material_classes import class_catalog
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
 from orss.services.projects.documents import RevisionRef
 from orss.services.specs.documents import check_text
@@ -99,14 +100,19 @@ def recipe_document(
     values = dict(parameters or {})
     if "library" in values:
         raise InvalidRecipeParameterError("library", "is configured by the user, not passed")
+    catalog = class_catalog()
+    _check_classes(values.get("classes"), catalog)
     document = _recipe(recipe).build(library, **values)
     text = dump_yaml(document)
     named = _named_spectra(document)
-    catalog = _pack_catalog() if named else None
-    found = check_text(text, kind="scene", catalog=catalog).issues
+    pack = _pack_catalog() if named else None
+    checked = catalog if pack is None else replace(catalog, spectrum_ids=pack.spectrum_ids)
+    found = check_text(text, kind="scene", catalog=checked).issues
     issues = tuple(IssueInfo.model_validate(i.to_dict()) for i in found)
+    if library is not None:
+        issues += _slot_class_warnings(document, library, catalog)
     notes: tuple[str, ...] = ()
-    if catalog is None and named and named <= _starter_ids():
+    if pack is None and named and named <= _starter_ids():
         issues, notes = _without_unverified(issues), (SPECTRA_NOTE,)
     return RecipeText(text, issues, document, notes)
 
@@ -145,6 +151,51 @@ def _without_unverified(issues: tuple[IssueInfo, ...]) -> tuple[IssueInfo, ...]:
     return tuple(i for i in issues if i.code != IssueCode.UNVERIFIED_REFERENCE)
 
 
+def _check_classes(classes: object, catalog: MaterialCatalog) -> None:
+    """Refuse a role bound to a class that does not exist, whether the scene uses the role or
+    not. Ids of spectra (with a ':') and anything that is not a class name are left to the
+    recipe and the scene's own checks.
+
+    Raises:
+        InvalidRecipeParameterError: naming ``classes.<role>``.
+    """
+    if not isinstance(classes, Mapping):
+        return
+    names = ClassNames(catalog)
+    for role, source in list(classes.items())[:200]:
+        if not isinstance(source, str) or ":" in source or "." not in source:
+            continue
+        if message := names.unknown(source):
+            raise InvalidRecipeParameterError(f"classes.{str(role)[:40]}", message)
+
+
+def _slot_class_warnings(
+    document: Mapping[str, object], library: AssetLibrary, catalog: MaterialCatalog
+) -> tuple[IssueInfo, ...]:
+    """Slots of the placed assets whose manifest names a class that does not exist: the recipe
+    gives them bare metal. A branch such as ``metal`` is accepted."""
+    names = ClassNames(catalog)
+    found: list[IssueInfo] = []
+    for asset in used_assets(document, library).values():
+        for number, slot in enumerate(asset.slots):
+            wanted = slot.material_class
+            if not wanted or names.unknown(wanted) is None or names.unknown(f"{wanted}.*") is None:
+                continue
+            found.append(
+                IssueInfo(
+                    document="asset",
+                    source=f"{asset.id}/asset.yaml",
+                    path=f"/slots/{number}/material_class",
+                    line=None,
+                    severity="warning",
+                    code=IssueCode.UNKNOWN_REFERENCE.value,
+                    message=f"asset {asset.id!r}: {names.unknown(wanted)}",
+                    value=wanted[:128],
+                )
+            )
+    return tuple(dict.fromkeys(found))[:50]
+
+
 def save_recipe(
     root: str | os.PathLike[str],
     name: str,
@@ -168,10 +219,11 @@ def save_recipe(
     built = recipe_document(recipe, parameters, library)
     if sun is not None:
         document = {**built.document, "sun": dict(sun)}
-        built = RecipeText(dump_yaml(document), built.issues, document)
+        built = RecipeText(dump_yaml(document), built.issues, document, built.notes)
 
     named = _named_spectra(built.document)
     own = bool(named) and named <= _starter_ids()
+    unknown_slots = tuple(i for i in built.issues if i.document == "asset")
 
     def save(dry: bool) -> SaveResult:
         saved = save_document(
@@ -184,16 +236,16 @@ def save_recipe(
             message=message or f"written by the {recipe} recipe",
             dry_run=dry,
         )
-        if not own:
-            return saved
-        noted = f"{saved.message} Note: {SPECTRA_NOTE}." if built.notes else saved.message
-        return saved.model_copy(
-            update={
-                "warnings": _without_unverified(saved.warnings),
-                "issues": _without_unverified(saved.issues),
-                "message": noted,
-            }
-        )
+        if own:
+            noted = f"{saved.message} Note: {SPECTRA_NOTE}." if built.notes else saved.message
+            saved = saved.model_copy(
+                update={
+                    "warnings": _without_unverified(saved.warnings),
+                    "issues": _without_unverified(saved.issues),
+                    "message": noted,
+                }
+            )
+        return saved.model_copy(update={"warnings": (*saved.warnings, *unknown_slots)})
 
     if library is None or dry_run:
         return save(dry_run)
