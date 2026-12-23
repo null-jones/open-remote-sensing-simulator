@@ -493,6 +493,8 @@ def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatu
     if (kind := _KINDS.get(status.name)) not in used:
         return status
     path, why = used[kind]
+    if status.name == "openspeclib" and Path(path).name == "packs":
+        return status  # the data files are in use, not anything of this extra
     state = status.state
     if status.kind != "manual" and state in ("missing", "partial"):
         state = "elsewhere"

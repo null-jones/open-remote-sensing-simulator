@@ -105,6 +105,9 @@ def test_what_came_with_the_application_is_included_and_used(
     assert found.sun.path in (version / "solar" / data_files.SUN_FILE, None)  # None: no h5py
     assert found.gas.path == version / "hitran" / data_files.GAS_FILE
     assert found.pack.note == "included with the application"
+    (openspeclib,) = [s for s in list_data() if s.name == "openspeclib"]
+    assert (openspeclib.state, openspeclib.in_use) == ("missing", None)
+    assert [s.name for s in list_data() if s.needed] == []
 
 
 def test_a_taken_out_file_makes_the_set_needed_again(places: tuple[Path, Path, Path]) -> None:

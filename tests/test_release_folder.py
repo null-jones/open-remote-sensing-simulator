@@ -390,11 +390,12 @@ def test_a_fresh_folder_without_network_simulates_the_car_park(
     (attribution,) = out.rglob("ATTRIBUTION.md")
     credits = attribution.read_text("utf-8")
     assert "## Data files" in credits
-    assert "hybrid_reference_spectrum_p1nm" in credits
-    assert "gas_table.npz, data-v1" in credits
-    assert "splib07" in credits or "EcoSIS" in credits, credits
-    (provenance,) = out.rglob("provenance.json")
-    record = json.loads(provenance.read_text("utf-8"))
-    assert [file["name"] for file in record["extra"]["data_files"]][1] == "gas_table.npz"
-    assert record["extra"]["gas_table"]["sha256"]
+    assert "TSIS-1 Hybrid Solar Reference Spectrum" in credits
+    assert "Gas absorption table calculated by ORSS (data-v1)" in credits
+    assert "USGS Spectral Library" in credits
+    (document,) = out.rglob("product.zarr/zarr.json")
+    record = json.loads(document.read_text("utf-8"))["attributes"]["provenance"]["extra"]
+    assert [file["version"] for file in record["data_files"]] == ["data-v1", "data-v1"]
+    assert [file["sha256_of"] for file in record["data_files"]] == ["file", "contents"]
+    assert record["gas_table"]["sha256"] == record["data_files"][1]["sha256"]
     assert _snapshot(moved) == before
