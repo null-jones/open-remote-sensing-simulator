@@ -30,7 +30,6 @@ message: codes do not change once released.
 | `polygon_invalid` | `PolygonError` | A ring that does not make a solid. `ring` is 0 for the outline and `k + 1` for hole `k`; `point` is the index of the point (or of the edge starting there), or `None`. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
-| `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
 | `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
