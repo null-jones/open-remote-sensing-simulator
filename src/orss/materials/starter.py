@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Collection
 from dataclasses import replace
 from functools import cache
 from importlib.resources import files
@@ -29,6 +30,7 @@ import pyarrow.parquet as pq
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from orss import _os
 from orss.core import SpectralGrid
 from orss.errors import StarterPackDataError
 from orss.materials._build_entry import build_pack
@@ -209,7 +211,8 @@ def _collection_paths(folder: Path, collections: list[str]) -> list[Path]:
     missing = [p.name for p in paths if not p.is_file()]
     if missing:
         raise StarterPackDataError(
-            f"the OpenSpecLib folder {str(folder)!r} lacks {missing}. The starter pack is built "
+            f"the OpenSpecLib folder {_os.shown(folder)} lacks {missing}. The starter pack "
+            "is built "
             "from the OpenSpecLib v0.3.0 collection files: download them from the releases of "
             "https://github.com/null-jones/openspeclib into one folder, then pass it to "
             f"starter_pack(folder) or set {OPENSPECLIB_DIR_VARIABLE}."
@@ -254,7 +257,8 @@ def _listed(full: MaterialPack, wanted: dict[str, str], folder: Path) -> Materia
     )
     if wrong:
         raise StarterPackDataError(
-            f"{len(wrong)} of the {len(wanted)} starter spectra are missing from {str(folder)!r} "
+            f"{len(wrong)} of the {len(wanted)} starter spectra are missing from "
+            f"{_os.shown(folder)} "
             f"or are not in their class (for example {wrong[:5]}); the starter pack is defined "
             "against OpenSpecLib v0.3.0"
         )
@@ -307,6 +311,7 @@ def starter_pack(
     created: str | None = None,
     progress: ProgressCallback | None = None,
     examine_all: bool = False,
+    collections: Collection[str] | None = None,
 ) -> MaterialPack:
     """Build the starter reflectance pack (save it with ``pack.save``).
 
@@ -322,6 +327,10 @@ def starter_pack(
         progress: called while the files are read (:data:`ProgressCallback`).
         examine_all: the audit of :func:`~orss.materials.build_pack`: give every other row of
             the release its reason in the exclusion report, instead of counting the rows.
+        collections: build only the part of the pack from these collections (the grey panels
+            are ``orss_synthetic``), reading only their files; default all. The parts of a
+            partition of the collections, merged (:func:`~orss.materials.merge_packs`), are
+            the whole pack.
 
     Returns:
         A :class:`MaterialPack` holding exactly the spectra of
@@ -333,15 +342,23 @@ def starter_pack(
     """
     definition = load_starter_definition()
     folder = _folder(openspeclib_dir)
-    paths = _collection_paths(folder, definition.collections)
-    wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
+    chosen = set([*definition.collections, _SYNTHETIC] if collections is None else collections)
+    paths = _collection_paths(folder, [c for c in definition.collections if c in chosen])
+    wanted = {
+        i: name
+        for name, c in definition.classes.items()
+        for i in c.ids
+        if i.split(":")[0] in chosen
+    }
     request = definition.request.model_copy(
         update={"class_rules": list(class_rule_requests()), "created": created}
     )
     with tempfile.TemporaryDirectory() as scratch:
-        greys = write_grey_panels(Path(scratch) / f"{_SYNTHETIC}.parquet", definition.greys_percent)
+        if _SYNTHETIC in chosen:
+            greys = Path(scratch) / f"{_SYNTHETIC}.parquet"
+            paths = [*paths, write_grey_panels(greys, definition.greys_percent)]
         full = build_pack(
-            [*paths, greys],
+            paths,
             definition.grid(),
             request=request,
             progress=progress,

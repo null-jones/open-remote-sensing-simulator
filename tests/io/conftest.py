@@ -68,7 +68,7 @@ def tree_bytes(root: Path) -> dict[str, bytes]:
     for dirpath, _dirs, names in os.walk(root):
         for name in names:
             path = Path(dirpath) / name
-            files[str(path.relative_to(root))] = path.read_bytes()
+            files[path.relative_to(root).as_posix()] = path.read_bytes()
     return files
 
 

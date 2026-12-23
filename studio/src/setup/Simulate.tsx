@@ -8,6 +8,7 @@ import { MaterialsNotice } from '../components/MaterialsNotice';
 import { RendererNotice } from '../components/RendererNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure } from '../components/ui';
+import { SunAndGas } from '../getdata/SunAndGas';
 import { useMissingRenderer } from '../lib/info';
 import { Button, icons, Info, Segmented } from '../ui';
 import { saved } from './documents';
@@ -54,7 +55,7 @@ export function Simulate(props: {
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
   return (
     <div className="setup-next">
-      {problem && <MaterialsNotice problem={problem} />}
+      {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
       {state.why && (

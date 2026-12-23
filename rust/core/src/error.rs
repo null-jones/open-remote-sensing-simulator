@@ -9,8 +9,16 @@ pub enum Error {
     Point,
     /// A number that may not be NaN, or must be finite, is not.
     Number(&'static str),
+    /// Fractions of a whole that do not add up to 1.
+    Sum(&'static str),
     /// An array of the wrong length.
     Length(&'static str),
+    /// An index that points outside its table.
+    Index(&'static str),
+    /// More than the core takes, or more memory than it may use.
+    Limit(&'static str),
+    /// The tile would hold more than its byte budget.
+    Budget,
 }
 
 impl Error {
@@ -18,7 +26,12 @@ impl Error {
     pub fn parameter(&self) -> &'static str {
         match self {
             Self::Point => "points_m",
-            Self::Number(name) | Self::Length(name) => name,
+            Self::Budget => "memory",
+            Self::Sum(name)
+            | Self::Number(name)
+            | Self::Length(name)
+            | Self::Index(name)
+            | Self::Limit(name) => name,
         }
     }
 
@@ -27,7 +40,11 @@ impl Error {
         match self {
             Self::Point => "must be finite and within +/-1e+08 m",
             Self::Number(_) => "must be a number (a step must be above 0)",
+            Self::Sum(_) => "must add up to 1 at every hit",
             Self::Length(_) => "has the wrong length",
+            Self::Index(_) => "has an index outside its table",
+            Self::Limit(_) => "is beyond what the core takes",
+            Self::Budget => "is more than the tile may hold",
         }
     }
 }

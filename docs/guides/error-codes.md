@@ -26,7 +26,7 @@ message: codes do not change once released.
 | `data_busy` | `DataBusyError` | Another process is working on the same data set. |
 | `data_cancelled` | `DataCancelledError` | The caller stopped the work; what was downloaded is kept. |
 | `data_download` | `DataDownloadError` | The server could not be reached or did not send the file. |
-| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). |
+| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `cancelled` or `other`. |
 | `data_space` | `DataSpaceError` | There is not enough free space. |
 | `data_verification` | `DataVerificationError` | A file does not have the size or SHA-256 the catalogue states. |
 | `mesh_format` | `MeshFormatError` | A mesh file cannot be read for its material names or its extent. |

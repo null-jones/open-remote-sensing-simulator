@@ -6,8 +6,6 @@ process ids the runner recorded (processes these tests started, nobody else's).
 
 import contextlib
 import json
-import os
-import signal
 import subprocess
 import sys
 import time
@@ -18,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.services.jobs import JobRunner, JobStatus, OperationRegistry
 
 WAIT_S = 60.0
@@ -46,9 +45,7 @@ def _kill_recorded(runner: JobRunner, job_id: str) -> None:
         return
     for pid in (details.worker_pid, details.supervisor_pid):
         if pid and pid > 1:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                if os.getpgid(pid) == pid:
-                    os.killpg(pid, signal.SIGKILL)
+            _os.signal_group_leader(pid, force=True)
 
 
 def _live_ids(runner: JobRunner) -> list[str]:

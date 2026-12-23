@@ -1,12 +1,22 @@
 # Building the gas absorption table (WP-1.9b)
 
 `mise run build-gas-table` makes `data/hitran/gas_table.npz` (format `orss.gas-table` version 1)
-from HITRAN. It needs a free HITRAN account: put the API key from your profile page in
+from HITRAN. In an installed ORSS, without a checkout, `orss data get gas-table --build` does the same
+(it also fetches the ozone file, and puts the table in the data folder). Either needs a free HITRAN account: put the API key from your profile page in
 `~/.config/orss/hitran_api_key` and `chmod 600` it (or set `HITRAN_API_KEY`). The key is read
 only when a request is made, sent only to `https://hitran.org`, and never written.
 
-**HITRAN's terms on redistribution are unknown. Do not commit or upload the line lists, the
-collision files or the table.** `data/` is ignored by git.
+**HITRAN's terms on redistribution are unknown. Do not commit or upload the line lists or the
+collision files, nor a table you built.** `data/` is ignored by git. The ORSS project publishes
+one table, in data release `data-v1` with its notice (the owner's decision of 2026-12-23):
+`scripts/build_data_release.py` puts the notice of `src/orss/services/notices/` into its
+`source_terms` and leaves every array as built.
+
+**Citations.** For data downloaded now, HITRAN's citation page names HITRAN2024 (Gordon et al.,
+JQSRT 353, 109807, 2026, doi:10.1016/j.jqsrt.2026.109807); the previous edition is HITRAN2020
+(doi:10.1016/j.jqsrt.2021.107949). The O2 collision files are of HITRAN2024 (Terragni et al.,
+JQSRT 347, 109631, 2025, doi:10.1016/j.jqsrt.2025.109631; Karman et al., Icarus 328, 160,
+2019, doi:10.1016/j.icarus.2019.02.034). The server does not state the edition of a download.
 
 ## Steps
 

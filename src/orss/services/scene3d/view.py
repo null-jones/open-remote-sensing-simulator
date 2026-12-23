@@ -445,9 +445,15 @@ class _Placed:
     extras: dict[str, object] = field(default_factory=dict)
 
 
-def _scatter_of(name: str, scatter_ids: tuple[str, ...]) -> str | None:
+def _scatter_of(
+    name: str, scatter_ids: tuple[str, ...], table_ids: tuple[str, ...] = ()
+) -> str | None:
+    """The scatter entry the object called ``name`` is a copy of: ``<entry>-<number>``, or for
+    an entry of ``table_ids`` ``<entry>-<row id>``."""
     prefix, _, number = name.rpartition("-")
-    return prefix if number.isdigit() and prefix in scatter_ids else None
+    if prefix in table_ids or (number.isdigit() and prefix in scatter_ids):
+        return prefix
+    return None
 
 
 def _material_name(obj: SceneObject) -> str:
@@ -788,6 +794,7 @@ def view_of(
     revision: str,
     mesh_bounds: Mapping[str, Bounds],
     scatter_ids: tuple[str, ...] = (),
+    table_ids: tuple[str, ...] = (),
     camera: Camera | None = None,
     sun: ViewSun | None = None,
     geometry: GeometryReport | None = None,
@@ -817,7 +824,9 @@ def view_of(
     items = instances_of(scene, mesh_bounds)
     index_of = {n: i for i, n in enumerate(items.names)}
     said = list(notes)
-    report = geometry or check_geometry(scene, mesh_bounds=mesh_bounds, scatter_ids=scatter_ids)
+    report = geometry or check_geometry(
+        scene, mesh_bounds=mesh_bounds, scatter_ids=scatter_ids, table_ids=table_ids
+    )
 
     # Mesh files and primitives, and the triangle count before anything large is made.
     counts = Counter(_shape(o)[0] for o in scene.objects.values())
@@ -928,7 +937,7 @@ def view_of(
         flagged = tuple(problem_of.get(object_id, ()))
         if not flagged and object_id in report.flagged:
             flagged = ("a geometry check names this object; see the run's checks",)
-        scatter = _scatter_of(object_id, scatter_ids)
+        scatter = _scatter_of(object_id, scatter_ids, table_ids)
         common: dict[str, object] = {
             "id": object_id,
             "scatter": scatter,
@@ -1084,21 +1093,19 @@ def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
 
 
 def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
-    """How to get real colours, when measured materials had to be shown in placeholder greys."""
+    """Why measured materials had to be shown in placeholder greys."""
     if not stand_ins:
         return None
     names = sorted(stand_ins)
     listed = ", ".join(escape_text(n, 80) for n in names[:6]) + (", ..." if len(names) > 6 else "")
     why = (
-        "no material pack is configured"
+        "the material spectra they come from are not here"
         if problem is None
         else f"the configured material pack cannot be read ({escape_text(problem, 300)})"
     )
     return (
         f"Measured materials ({listed}) are shown in placeholder greys, not their real "
-        f"colours: {why}. To see them, run `orss data get openspeclib` (or set "
-        "ORSS_MATERIAL_PACK or ORSS_OPENSPECLIB_DIR where `orss serve` runs) and start "
-        "`orss serve` again (docs/guides/data.md)."
+        f"colours: {why}."
     )
 
 

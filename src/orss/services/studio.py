@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from orss import _os
 from orss._folders import data_dir
 from orss._fsutil import try_lock
 from orss.errors import OrssError, StudioError
@@ -113,7 +114,10 @@ class Instance:
             folder = base / "studio"
         workspace.mkdir(parents=True, exist_ok=True)
         found = workspace.stat()
-        key = hashlib.sha256(f"{found.st_dev}:{found.st_ino}".encode()).hexdigest()[:16]
+        folder_is = f"{found.st_dev}:{found.st_ino}"
+        if not found.st_ino:  # a file system that numbers no files: every folder would be one
+            folder_is = os.path.normcase(workspace.resolve())
+        key = hashlib.sha256(folder_is.encode()).hexdigest()[:16]
         self._key = key
         self.folder = folder
         self.lock_path = folder / f"{key}.lock"
@@ -198,13 +202,13 @@ class Instance:
     def write(self, record: Record) -> None:
         """Keep the record, readable by its user only (call with the lock held)."""
         part = self.record_path.with_suffix(".part")
-        part.unlink(missing_ok=True)
+        _os.remove_file(part, missing_ok=True)
         descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             json.dump(
                 {"port": record.port, "token": record.token, "version": record.version}, stream
             )
-        part.replace(self.record_path)
+        _os.replace(part, self.record_path)  # waits out a reader on Windows
 
     def read(self) -> Record | None:
         """The record, or ``None`` if there is none that can be used."""
@@ -219,7 +223,7 @@ class Instance:
         return Record(port, token, version)
 
     def forget(self) -> None:
-        self.record_path.unlink(missing_ok=True)
+        _os.remove_file(self.record_path, missing_ok=True)
 
 
 def _mac(token: str, *parts: object) -> str:

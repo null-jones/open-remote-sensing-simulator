@@ -7,11 +7,14 @@ import os
 import shutil
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import orss.services as services
+from orss import _os
 from orss.errors import (
+    DocumentEditedError,
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
@@ -55,7 +58,7 @@ atmosphere: {preset: midlatitude_summer_clear}
 seed: 3
 outputs: [radiance]
 """
-ROOT_USER = os.geteuid() == 0
+ROOT_USER = not hasattr(os, "geteuid") or os.geteuid() == 0
 
 
 @pytest.fixture
@@ -146,6 +149,54 @@ def test_a_save_into_a_project_that_is_deleted_mid_save_fails_cleanly(
         save_document(directory, "scene", "flat", scene_text)
     monkeypatch.undo()
     assert list(ws.root.iterdir()) == []
+
+
+def test_a_save_never_follows_the_project_to_the_name_a_delete_gives_it(
+    ws: Workspace, scene_text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14e: Windows resolves a path by opening it and reading the name the handle has
+    then. A delete renaming the project away in between must not hand the save the hidden name:
+    what it wrote there would be removed although it was reported as saved."""
+    ws.create("alpha", "Alpha")
+    directory = ws.path("alpha")
+    trash = ws.root / ".deleting-alpha-0"
+    real = Path.resolve
+
+    def renamed_while_resolving(self: Path, strict: bool = False) -> Path:
+        if self == directory and directory.exists():
+            directory.rename(trash)
+            return trash
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", renamed_while_resolving)
+    save_document(directory, "scene", "flat", scene_text)
+    monkeypatch.undo()
+    shutil.rmtree(trash, ignore_errors=True)  # the delete goes on: it had counted nothing
+    assert get_document(directory, "scene", "flat").revision.number == 1
+
+
+def test_a_project_path_is_built_from_the_name_given(
+    ws: Workspace, scene_text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14e: with the project renamed away just before its path is resolved, the save says
+    so instead of writing under the hidden name."""
+    ws.create("alpha", "Alpha")
+    directory = ws.path("alpha")
+    trash = ws.root / ".deleting-alpha-0"
+    real = Path.resolve
+
+    def renamed_first(self: Path, strict: bool = False) -> Path:
+        if self == directory.parent and directory.exists():
+            directory.rename(trash)
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", renamed_first)
+    with pytest.raises(ProjectNotFoundError):
+        save_document(directory, "scene", "flat", scene_text)
+    monkeypatch.undo()
+    assert [p.name for p in ws.root.iterdir()] == [trash.name]
+    assert not list(trash.rglob("*.json.tmp"))
+    assert not list((trash / "revisions" / "scenes").iterdir())
 
 
 TRIALS = 120
@@ -315,7 +366,7 @@ def test_snapshot_retries_when_a_pinned_document_changes(
 # ---------------------------------------------------------------------- item 6: leaks
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root ignores permissions")
+@pytest.mark.skipif(ROOT_USER, reason="root and Windows ignore permissions")
 def test_resolve_in_project_wraps_permission_errors(root: Path) -> None:
     (root / "outputs" / "a").mkdir()
     (root / "outputs" / "a").chmod(0o000)
@@ -336,7 +387,7 @@ def test_resolve_in_project_bounds_the_path_before_the_system_sees_it(root: Path
     assert resolve_in_project(root, "outputs", "/".join(["d"] * 16)).name == "d"
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root ignores permissions")
+@pytest.mark.skipif(ROOT_USER, reason="root and Windows ignore permissions")
 def test_an_unreadable_record_is_a_project_io_error(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
     record = root / "revisions" / "scenes" / "flat" / "000001.json"
@@ -350,7 +401,7 @@ def test_an_unreadable_record_is_a_project_io_error(root: Path, scene_text: str)
     assert str(root) not in str(info.value)
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root ignores permissions")
+@pytest.mark.skipif(ROOT_USER, reason="root and Windows ignore permissions")
 def test_an_unreadable_content_file_is_a_project_io_error(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
     head = document_history(root, "scene", "flat").revisions[0]
@@ -721,3 +772,40 @@ def test_delete_that_cannot_remove_names_the_hidden_directory_without_its_path(
     with pytest.raises(ProjectIOError, match=r"\.deleting-alpha-") as info:
         ws.delete("alpha")
     assert str(ws.root) not in str(info.value)
+
+
+@pytest.mark.parametrize("failures", [1, 2, 99])
+def test_a_hand_edit_that_cannot_be_read_for_a_moment_is_not_written_over(
+    root: Path, scene_text: str, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    """WP-2.14e: a virus scanner holding the file must not make a save lose the edit in it.
+    Every read after the first (the check) fails ``failures`` times."""
+    first = save_document(root, "scene", "town", scene_text).revision
+    view = root / "documents" / "scenes" / "town.yaml"
+    edited = view.read_text() + "# by hand\n"
+    view.write_text(edited)
+    real_os_open, real_path_open = _os.open, Path.open
+    seen = [0]
+
+    def fail(path: object) -> None:
+        if Path(str(path)) == view.resolve():
+            seen[0] += 1
+            if 1 < seen[0] <= 1 + failures:
+                raise PermissionError(13, "in use")
+
+    def os_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        fail(path)
+        return real_os_open(path, flags, *args, **kwargs)
+
+    def path_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        fail(self)
+        return real_path_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(_os, "open", os_open)
+    monkeypatch.setattr(Path, "open", path_open)
+    with pytest.raises(DocumentEditedError):
+        save_document(
+            root, "scene", "town", scene_text + "# again\n", base_revision=first.revision_id
+        )
+    monkeypatch.undo()
+    assert view.read_text() == edited

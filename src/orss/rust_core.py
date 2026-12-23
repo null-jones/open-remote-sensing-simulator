@@ -1,9 +1,10 @@
 """Whether the compiled core (the package ``orss-core``, ADR-0006) is used, and calls into it.
 
 The core is optional. Where it is installed and has exactly the version of ``orss``, the
-functions ported to it use it; otherwise ORSS runs its Python version and says so once. The
-environment variable ``ORSS_CORE`` overrides this: ``python`` forces Python, ``rust`` refuses
-to run without the core, and ``auto`` (or nothing) is the behaviour above.
+functions ported to it use it (the tracing loop only under ``ORSS_CORE=rust`` for now, see
+:data:`orss.render.rust_loop.LOOP_CHOICES`); otherwise ORSS runs its Python version and says so
+once. The environment variable ``ORSS_CORE`` overrides this: ``python`` forces Python, ``rust``
+refuses to run without the core, and ``auto`` (or nothing) is the behaviour above.
 """
 
 import importlib
@@ -17,7 +18,7 @@ from types import ModuleType
 from orss import __version__
 from orss.errors import InvalidSurfaceParameterError, RenderError
 
-__all__ = ["CHOICE_VARIABLE", "core_in_use", "module", "translated_errors"]
+__all__ = ["CHOICE_VARIABLE", "choice", "core_in_use", "module", "translated_errors"]
 
 CHOICE_VARIABLE = "ORSS_CORE"
 _CHOICES = ("auto", "python", "rust")
@@ -50,6 +51,18 @@ def _say_once(reason: str) -> None:
     )
 
 
+def choice() -> str:
+    """What ``ORSS_CORE`` asks for: ``auto`` (also when unset), ``python`` or ``rust``.
+
+    Raises:
+        RenderError: another value.
+    """
+    value = os.environ.get(CHOICE_VARIABLE, "") or "auto"
+    if value not in _CHOICES:
+        raise RenderError(f"{CHOICE_VARIABLE} must be one of {', '.join(_CHOICES)}, not {value!r}")
+    return value
+
+
 def module() -> ModuleType | None:
     """The compiled module if it is to be used now, else ``None``.
 
@@ -57,14 +70,12 @@ def module() -> ModuleType | None:
         RenderError: ``ORSS_CORE`` has an unknown value, or is ``rust`` and the core cannot be
             used.
     """
-    choice = os.environ.get(CHOICE_VARIABLE, "") or "auto"
-    if choice not in _CHOICES:
-        raise RenderError(f"{CHOICE_VARIABLE} must be one of {', '.join(_CHOICES)}, not {choice!r}")
-    if choice == "python":
+    wanted = choice()
+    if wanted == "python":
         return None
     core, reason = _load()
     if core is None:
-        if choice == "rust":
+        if wanted == "rust":
             raise RenderError(f"{CHOICE_VARIABLE}=rust, but the Rust core (orss-core) {reason}")
         _say_once(reason)
     return core
@@ -84,7 +95,8 @@ def translated_errors(core: ModuleType) -> Iterator[None]:
 
     Raises:
         InvalidSurfaceParameterError: the core refused an argument.
-        RenderError: the core failed (a panic, or no memory for its copy).
+        RenderError: the core failed (a panic, or no memory for its copy), or an array or a
+            number passed to it has a type it does not take.
     """
     try:
         yield
@@ -93,5 +105,8 @@ def translated_errors(core: ModuleType) -> Iterator[None]:
         if kind == "input":
             raise InvalidSurfaceParameterError(parameter, detail) from error
         raise RenderError(f"the Rust core failed: {detail}") from error
+    except (BufferError, OverflowError) as error:
+        # an array of another element type, or a negative number where there can be none
+        raise RenderError(f"the Rust core does not take what it was given: {error}") from error
     except MemoryError as error:
         raise RenderError(f"the Rust core failed: {error}") from error

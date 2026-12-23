@@ -713,8 +713,9 @@ test('measured materials without a pack are grey, with one mark saying how to ge
   await expect(page.locator('.view3d-mark.warning')).toContainText(['Colours missing']);
   await page.getByRole('button', { name: 'About the missing colours' }).click();
   const why = page.getByRole('region', { name: 'About the missing colours' });
+  await expect(why).toContainText('placeholder greys');
   await expect(why).toContainText('vegetation.leaf_grass');
-  await expect(why).toContainText('ORSS_MATERIAL_PACK');
+  await expect(why).not.toContainText(/ORSS_|orss /);
   await page.getByRole('button', { name: /^ground/ }).click();
   await expect(page.getByRole('region', { name: 'Selected' })).toContainText('placeholder grey');
   await shot(page, '3d-no-pack-dark');

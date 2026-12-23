@@ -27,7 +27,7 @@ mise run studio-build
 
 ## 2. Get the spectra
 
-The quickest way is `mise exec -- uv run orss data get openspeclib` ([data on request](data.md)), which fetches, checks and places them; then go to step 3 and leave out the `export` in step 4.
+The quickest way is `mise exec -- uv run orss data get` ([data on request](data.md)), which fetches, checks and places the spectra, the measured sun and the gas table (22 MB); then go to step 3 and leave out the `export` in step 4.
 
 By hand instead: the car park takes its materials from [OpenSpecLib release v0.3.0](https://github.com/null-jones/openspeclib/releases/tag/v0.3.0). Download these files from that page into `data/openspeclib/v0.3.0/` inside the checkout (git ignores it):
 

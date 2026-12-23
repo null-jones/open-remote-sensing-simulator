@@ -4,6 +4,7 @@ The scene is built by :func:`orss.services.osm_scene.scene_from_extract`; this r
 extract, writes the document and says what goes with it.
 """
 
+import errno
 import json
 import os
 from dataclasses import dataclass
@@ -131,6 +132,9 @@ def write_osm_scene(
             f"of {MAX_DOCUMENT_BYTES // 2**20} MiB a document: write a .json file (smaller) or "
             "use a smaller bbox"
         )
+    nearest = next((p for p in target.parents if p.exists()), None)
+    if nearest is not None and not nearest.is_dir():  # said by name: the system's words mislead
+        raise NotADirectoryError(errno.ENOTDIR, f"{nearest} is a file, not a folder")
     target.parent.mkdir(parents=True, exist_ok=True)
     if library is not None:
         install_assets(built.document, library, target.parent)

@@ -23,6 +23,7 @@ import re
 import stat
 from pathlib import Path
 
+from orss import _os
 from orss._fsutil import WINDOWS_DEVICE_NAMES
 from orss.errors import InvalidDocumentNameError, InvalidProjectError, UnsafePathError
 
@@ -92,7 +93,7 @@ def check_real_directory(path: Path, what: str) -> None:
         FileNotFoundError: it does not exist.
     """
     info = os.lstat(path)
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise UnsafePathError(
             f"refusing to use {what} {path.name!r}: it is a symbolic link; a project must not "
             "contain symbolic links"
@@ -199,7 +200,7 @@ def _resolve(root: str | os.PathLike[str], area: str, relative: str) -> Path:
             info = os.lstat(current)
         except FileNotFoundError:
             break
-        if stat.S_ISLNK(info.st_mode):
+        if _os.is_link(info):
             raise UnsafePathError(
                 f"unsafe path {_shown(relative)}: {part!r} is a symbolic link; symbolic links "
                 "are refused inside a project"

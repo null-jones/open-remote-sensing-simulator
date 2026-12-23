@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
+import { GetData } from '../getdata/GetData';
 import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
@@ -377,12 +378,17 @@ function Scene3D({
           </span>
         )}
         {data?.material_notice && (
-          <span className="view3d-mark warning">
-            Colours missing
-            <About label="About the missing colours">
-              <p>{data.material_notice}</p>
-            </About>
-          </span>
+          <>
+            <span className="view3d-mark warning">
+              Colours missing
+              <About label="About the missing colours">
+                <p>{data.material_notice}</p>
+              </About>
+            </span>
+            <span className="ui view3d-get">
+              <GetData kinds={['spectra']} />
+            </span>
+          </>
         )}
         {flagged > 0 && !open && (
           <button type="button" className="view3d-mark warning" onClick={() => setWanted(true)}>

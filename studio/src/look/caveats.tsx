@@ -1,4 +1,6 @@
 /** What limits a picture, as caveats: a short title each, the run's own words inside. */
+import type { Provides } from '../getdata/data';
+import { GetData } from '../getdata/GetData';
 import type { Caveat } from '../ui';
 
 /** `key_caveats` of a run's result, which the API's description leaves open. */
@@ -29,6 +31,9 @@ const TITLES: Record<string, string> = {
   terrain_heights: 'Terrain heights',
 };
 
+/** Caveats whose cause data can be fetched, for the next run. */
+const CURE: Record<string, Provides> = { no_gas_absorption: 'gas', synthetic_sun: 'sun' };
+
 /**
  * The caveats of a run's result. Runs from before the codes have only sentences (`warnings`),
  * which are shown together as run notes.
@@ -42,7 +47,12 @@ export function caveatsOf(
     ? coded.map((c) => ({
         title: TITLES[c.code] ?? c.code.replaceAll('_', ' '),
         severity: c.severity,
-        detail: <p>{c.text}</p>,
+        detail: (
+          <>
+            <p>{c.text}</p>
+            {CURE[c.code] && <GetData kinds={[CURE[c.code]!]} />}
+          </>
+        ),
       }))
     : warnings.map((text) => ({
         title: 'Run notes',
