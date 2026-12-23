@@ -170,9 +170,42 @@ Based on [`examples/sensors/airborne_spectrometer.yaml`](../../examples/sensors/
 ```yaml
 kind: sensor
 schema_version: 0
-bands: {type: regular, start_nm: 450, stop_nm: 900, step_nm: 50, fwhm_nm: 20}
-camera: {type: framing, focal_length_mm: 5.5, pixel_pitch_um: 3.75, columns: 640, rows: 480}
-platform: {altitude_m: 120}
+metadata:
+  name: Airborne VNIR-SWIR spectrometer, 5 nm
+bands:
+  type: regular               # evenly spaced bands
+  start_nm: 400               # first centre
+  stop_nm: 2500               # last centre: start_nm plus a whole number of steps
+  step_nm: 5
+  fwhm_nm: 6
+  shape: {type: gaussian}     # the default
+camera:
+  type: framing
+  focal_length_mm: 60
+  pixel_pitch_um: 30
+  columns: 640                # across track, 1 to 65 536
+  rows: 640                   # along track, 1 to 65 536
+platform:
+  type: fixed                 # the default and only platform in v0
+  altitude_m: 2000            # above the scene's ground plane
+  view_zenith_deg: 10         # 0 (nadir, default) to below 90
+  view_azimuth_deg: 90        # scene-to-sensor direction, clockwise from north; default 0
+detector:                     # optional; defaults (a silicon VNIR class) except where set
+  quantum_efficiency: 0.7     # (0, 1]
+  integration_time_s: 0.01
+  full_well_electrons: 100000
+  read_noise_electrons: 10    # must be below the full well
+  dark_current_electrons_per_s: 10
+  bit_depth: 14               # 1 to 32
+  gain_electrons_per_dn: null # default: full well / (2**bit_depth - 1)
+  bias_dn: null               # offset level in DN, 0 to below the largest DN; default from the dark noise (below)
+  prnu_relative_std: 0        # per-pixel gain non-uniformity, 0 to 0.1; default 0
+  drnu_relative_std: 0        # dark-current non-uniformity (log-normal), 0 to 2; default 0
+  offset_nonuniformity_electrons: 0  # additive per-pixel offset std in e-; default 0
+optics:                       # optional
+  aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
+  transmission: 0.9           # (0, 1]
+  blur: {type: parts, diffraction: true, gaussian_px: 0.3}  # below; left out: none, and the run says so
 ```
 
 **Bands** are `regular` (evenly spaced, as above) or a `list`:
