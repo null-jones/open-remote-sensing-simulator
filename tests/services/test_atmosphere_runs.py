@@ -288,7 +288,8 @@ def test_without_a_table_the_warning_says_which_bands_suffer() -> None:
     setup = resolve(spec(aod_550nm=0.1), SpectralGrid([700.0, 800.0, 900.0, 1000.0]))
     (warning,) = [w for w in setup.warnings if w.path == "/model/profile"]
     assert "758 to 770 nm (oxygen)" in warning.message
-    assert "ORSS_GAS_TABLE" in warning.message
+    assert "gas table" in warning.message
+    assert "ORSS_" not in warning.message
     assert "carbon dioxide" not in warning.message
 
 
