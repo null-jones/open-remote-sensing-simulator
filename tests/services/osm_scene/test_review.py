@@ -274,8 +274,19 @@ def test_the_report_names_what_was_invented() -> None:
     made.way([(-50, 0), (50, 0)], highway="residential")
     made.box(10, -30, 20, -20, natural="water")
     made.box(30, -30, 40, -18, building="house")
-    text = "\n".join(made.build().report)
+    made.box(-50, 40, -20, 60, amenity="parking")
+    made.way([(-60, -50), (-40, -50)], barrier="fence")
+    made.node(45, 45)
+    xml = made.extract_xml().decode()
+    start = xml.index(f'<node id="{made.node(45, 45)}" ')
+    end = xml.index("/>", start)
+    xml = xml[:end] + '><tag k="highway" v="street_lamp"/></node>' + xml[end + 2 :]
+    lat, lon = FRAME.from_local([-100, 100], [-100, 100])
+    bbox = (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1]))
+    text = "\n".join(scene_from_extract(parse_osm(xml.encode()), bbox, 1).report)
     for words in (
+        "lamp post(s): model assumed",
+        "bays are of the Dutch size",
         "tree(s): species and size assumed",
         "hedge(s): species assumed; width assumed for 1, height for 1",
         "buildings: roof shape assumed",
