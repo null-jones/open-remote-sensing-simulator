@@ -298,7 +298,7 @@ def test_surface_sampling_matches(core: types.ModuleType, leaf: bool) -> None:
     symbols = np.zeros(n, np.int64)
     factors = np.zeros(n, np.float32)
     density = np.zeros(n, np.float32)
-    row = (leaf, int(table.first[0]), int(table.second[0]), float(table.mix[0]))
+    row = (leaf, int(table.first[0]), int(table.second[0]), float(table.mix[0]), -1, -1, -1)
     core.surface_sample(
         row, int(table.first[0]), normals.ravel(), u.ravel(), direction.ravel(), symbols,
         factors, density,
@@ -585,7 +585,7 @@ def unsupported_scene(feature: str) -> types.SimpleNamespace:
         table.kind[0] = 9
     return types.SimpleNamespace(
         materials=table,
-        layered=object() if feature == "layered surfaces" else None,
+        layered=None,
         terrain=object() if feature == "terrain" else None,
     )
 

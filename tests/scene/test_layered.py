@@ -591,7 +591,8 @@ def test_shape_and_time_limits_are_stated() -> None:
     area = {"type": "rectangle", "size_m": [100_000, 100_000]}
     errors = _errors(scene([dense], area=area))
     assert any("shapes over the surface" in message for _, message in errors), errors
-    slow = [{"type": "paths", "material": "soil", "polylines_m": [[[0, 0], [1, 1]]]}] * 32
+    scales = [8, 4, 2, 1, 0.5, 0.25, 0.12, 0.06]
+    slow = [{"type": "noise", "material": "soil", "coverage": 0.1, "scales_m": scales}] * 32
     errors = _errors(scene(slow))
     assert any("s per million points" in message for _, message in errors), errors
 
