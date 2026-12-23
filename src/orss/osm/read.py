@@ -77,7 +77,7 @@ def read_osm(path: str | os.PathLike[str]) -> OsmExtract:
         OsmFormatError, OsmLimitError, OsmIncompleteError: as :func:`parse_osm`.
     """
     file = Path(path)
-    name = repr(file.name[:120])
+    name = repr(file.name[:120] or str(file)[:120])  # "." has no name
     try:
         # Non-blocking, so that a FIFO cannot stall the reader before it is refused.
         try:
@@ -99,4 +99,6 @@ def read_osm(path: str | os.PathLike[str]) -> OsmExtract:
         with stream:
             return _parse(stream, name)
     except OSError as exc:
+        if file.is_dir():  # Windows refuses to open one at all
+            raise OsmFileError(f"{name}: not a regular file") from None
         raise OsmFileError(f"{name}: cannot be read: {exc.strerror or exc}") from None
