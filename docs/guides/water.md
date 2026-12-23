@@ -59,7 +59,8 @@ refractive index, are Segelstein's (1981). A run says so in its notes and its `A
 
 With water in the scene a run can write `water_depth` (depth in metres where the ray from the
 camera, refracted at the surface, meets the bottom) and `water_depth_below` (depth straight below
-the point where the view meets the surface). Both are NaN outside water. Under a slanted view
+the point where the view meets the surface). Both are NaN outside water; a pixel that is partly water or lies over a step holds the mean
+over its water. Under a slanted view
 they differ beside a step. Water pixels have the class `water` in `class_mask`; their height is
 the water's level and they have no `surface_reflectance`. `shadow_fraction` on water is the
 shadow on the **water's surface**, not on the bottom seen through it.
