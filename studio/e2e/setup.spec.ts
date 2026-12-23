@@ -440,7 +440,7 @@ test('choosing a scene by keyboard copies it in and shows it', async ({ page, re
   await expect(page.locator('.setup-why')).toHaveCount(0);
 });
 
-test('WP-8.3a: the pool over sand is offered, copied in and can be simulated', async ({
+test('WP-8.3a: the pool over sand is offered with its picture and copied in', async ({
   page,
   request,
 }) => {

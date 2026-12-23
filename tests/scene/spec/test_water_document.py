@@ -120,3 +120,12 @@ def test_the_shipped_example_is_what_the_recipe_writes() -> None:
     example = Path(__file__).parents[3] / "examples" / "scenes" / "pool.yaml"
     written = yaml.safe_load(example.read_text(encoding="utf-8"))
     assert written == yaml.safe_load(recipe_document("pool", {}).text)
+
+
+def test_the_pool_uses_classes_of_the_starter_pack_only() -> None:
+    from orss.materials.starter import load_starter_definition
+
+    materials = yaml.safe_load(recipe_document("pool", {}).text)["materials"]
+    classes = {m["reflectance"]["class"] for m in materials.values()}
+    starter = load_starter_definition().classes
+    assert classes <= set(starter)
