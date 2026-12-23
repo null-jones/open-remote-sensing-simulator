@@ -137,6 +137,7 @@ _PREVIEW = "/projects/{slug}/jobs/{job_id}/preview"
 _VERSION_HEADER = "X-Orss-Preview-Version"
 
 
+@router.head(_PREVIEW, include_in_schema=False)
 @router.get(_PREVIEW, operation_id="getJobPreview")
 def preview(slug: str, job_id: str, context: ContextDep, response: Response) -> PreviewStatus:
     """What the job looks like. Ask again after each `status` event of the job's event stream:
@@ -145,7 +146,6 @@ def preview(slug: str, job_id: str, context: ContextDep, response: Response) -> 
     return _preview(context, slug, job_id).status
 
 
-@router.head(_PREVIEW, include_in_schema=False)
 @router.head(_PREVIEW + ".png", include_in_schema=False)
 @router.get(
     _PREVIEW + ".png",

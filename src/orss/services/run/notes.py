@@ -5,18 +5,23 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from orss.atmosphere.sun import solar_position
 from orss.render.assembly import MAX_TRANSFER_VALUE
+from orss.render.optical_constants import NAMED_CONSTANTS
 from orss.render.setup import sun_angles_deg
 from orss.scene.layered import used_spectra
+from orss.scene.smooth import constants_name
 from orss.scene.spec import Mesh, Plane, SceneSpec
 from orss.scene.spec.models import (
     ClassSpectrum,
     ConstantSpectrum,
+    GlassMaterial,
     LibrarySpectrum,
     Material,
+    MetalMaterial,
     SunAngles,
     TabulatedSpectrum,
 )
@@ -28,6 +33,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "ILLUSTRATIVE",
+    "Caveat",
     "assumed_heights_note",
     "brief_notes",
     "key_notes",
@@ -59,6 +65,15 @@ def _describe(source: SpectrumSpec) -> str:
     return f"library: {', '.join(source.spectrum_ids)} of the material pack"
 
 
+def _describe_smooth(material: GlassMaterial | MetalMaterial) -> str:
+    what = NAMED_CONSTANTS[constants_name(material)].label
+    if isinstance(material, GlassMaterial):
+        what = f"{material.thickness_mm:g} mm pane of {what}"
+    else:
+        what = f"clean {what}"
+    return f"{what}, roughness {material.roughness:g}, from measured optical constants"
+
+
 def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
@@ -67,10 +82,26 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
         for name in used_materials(scene)
         if isinstance(material := scene.materials[name], Material)
     }
+    found.update(
+        {
+            name: _describe_smooth(material)
+            for name in used_materials(scene)
+            if isinstance(material := scene.materials[name], GlassMaterial | MetalMaterial)
+        }
+    )
     found.update({label: _describe(source) for label, source, _ in used_spectra(scene)[1]})
     if bundle.run.surroundings is not None:
         found["(surroundings)"] = _describe(bundle.run.surroundings.reflectance)
     return found
+
+
+@dataclass(frozen=True)
+class Caveat:
+    """One thing that limits a picture: ``code`` says which, for a viewer to title it."""
+
+    code: str
+    text: str
+    severity: Literal["note", "caution"] = "note"
 
 
 def key_notes(
@@ -82,29 +113,41 @@ def key_notes(
     image_surroundings: bool,
     preview: bool,
     gas_absent: tuple[str, ...] = (),
-) -> tuple[str, ...]:
+) -> tuple[Caveat, ...]:
     """The few things that most limit what the picture and the cube can be used for."""
-    notes = []
+    notes: list[Caveat] = []
+
+    def add(code: str, text: str, severity: Literal["note", "caution"] = "note") -> None:
+        notes.append(Caveat(code, text, severity))
+
     if preview:
-        notes.append("Preview: coarse pixels, few samples; not for measurements.")
+        add("preview", "Preview: coarse pixels, few samples; not for measurements.", "caution")
     illustrative = [n for n, text in materials.items() if text.startswith(ILLUSTRATIVE)]
     if illustrative:
-        notes.append(
-            f"Illustrative spectra, not measurements, for: {', '.join(sorted(illustrative))}."
-        )
+        names = ", ".join(sorted(illustrative))
+        add("typed_spectra", f"Illustrative spectra, not measurements, for: {names}.", "caution")
     if no_gas_absorption:
-        notes.append("No gas absorption: water vapour, oxygen and ozone features are missing.")
+        add(
+            "no_gas_absorption",
+            "No gas absorption: water vapour, oxygen and ozone features are missing.",
+            "caution",
+        )
     if gas_absent:
-        notes.append(f"The gas table lacks: {'; '.join(gas_absent)}.")
+        add("gas_table_gaps", f"The gas table lacks: {'; '.join(gas_absent)}.")
     if synthetic_sun:
-        notes.append("The solar spectrum is synthetic (a black body), not measured.")
+        add(
+            "synthetic_sun",
+            "The solar spectrum is synthetic (a black body), not measured.",
+            "caution",
+        )
     if image_surroundings:
-        notes.append(
+        add(
+            "surroundings",
             "The image's own mean stands in for the surroundings; set run:/surroundings if "
-            "they differ."
+            "they differ.",
         )
     if sun_override:
-        notes.append(f"{sun_override[0].upper()}{sun_override[1:]}.")
+        add("sun_from_run", f"{sun_override[0].upper()}{sun_override[1:]}.")
     return tuple(notes)
 
 
@@ -264,6 +307,11 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
             "that glass or metal throws onto other surfaces is blurred (roughness "
             f"{record['caustic_alpha']:g})."
+        )
+    if record.get("glass_by_diffuse"):
+        full.append(
+            "Glass throws rare bright single pixels on nearby surfaces; the noise estimate "
+            "shows them only where one landed."
         )
     adjacency = record["adjacency"]
     if adjacency is not None and adjacency["largest_removed_share"] > 0:

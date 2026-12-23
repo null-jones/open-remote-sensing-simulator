@@ -111,16 +111,25 @@ def seated(items: Instances, seats: Mapping[str, Placement]) -> Instances:
     """``items`` as they stand on terrain (see :func:`orss.scene.placement.seat_scene`)."""
     center, rotation = items.center.copy(), items.rotation.copy()
     extent, radius = items.extent.copy(), items.round_radius.copy()
+    half = items.half.copy()
     for k, name in enumerate(items.names):
         seat = seats[name]
         px, py = seat.pivot[:2]
+        if seat.seat == "drape":  # as tall as it is, over all the ground it follows
+            rise = seat.ground_high_m - seat.ground_low_m
+            center[k, 2] += seat.ground_low_m + rise / 2
+            half[k, 2] += rise / 2
+            extent[k, 2] += rise / 2
+            continue
         center[k] = seat.pivot + seat.rotation @ (items.center[k] - (px, py, 0.0))
         rotation[k] = seat.rotation @ items.rotation[k]
         if seat.seat == "tilt":
             # the oriented box's own reach, not that of the box round its upright one
             extent[k] = np.abs(rotation[k]) @ items.half[k]
             radius[k] = np.nan
-    return replace(items, center=center, rotation=rotation, extent=extent, round_radius=radius)
+    return replace(
+        items, center=center, rotation=rotation, half=half, extent=extent, round_radius=radius
+    )
 
 
 def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instances:

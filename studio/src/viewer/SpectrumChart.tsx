@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-import { format, nearestBand, ticks } from './math';
+import { format, threeDigits, lineRuns, nearestBand, ticks } from './math';
+import { shapeOf, type Shape } from './shapes';
 
 export interface Curve {
   id: string;
@@ -11,22 +12,22 @@ export interface Curve {
   values: (number | null)[];
   std?: (number | null)[];
   count?: number[];
+  /** What the curve is called to a person, where that is not `name`. */
+  label?: string;
+  /** Its spectrum is partly typed in: the points are hollow and the values marked. */
+  approx?: boolean;
 }
 
 export const DASHES = ['', '7 3', '2 3', '9 3 2 3', '14 4', '4 2', '1 2', '10 2 3 2 3 2'];
 
-/** Contiguous runs of defined values, so a gap in the data is a gap in the line. */
-function runs(values: (number | null)[]): number[][] {
-  const out: number[][] = [];
-  let run: number[] = [];
-  values.forEach((v, i) => {
-    if (v === null) {
-      if (run.length) out.push(run);
-      run = [];
-    } else run.push(i);
-  });
-  if (run.length) out.push(run);
-  return out;
+function Point(props: { shape: Shape; x: number; y: number; color: string; hollow?: boolean }) {
+  const { shape, x, y } = props;
+  const paint = props.hollow
+    ? { fill: 'var(--ui-panel)', stroke: props.color, strokeWidth: 1.5, 'data-hollow': true }
+    : { fill: props.color };
+  if (shape === 'circle') return <circle cx={x} cy={y} r={3} {...paint} />;
+  if (shape === 'square') return <rect x={x - 3} y={y - 3} width={6} height={6} {...paint} />;
+  return <path d={`M${x} ${y - 4.5}l4.5 4.5l-4.5 4.5l-4.5 -4.5z`} {...paint} />;
 }
 
 export function SpectrumChart(props: {
@@ -75,6 +76,8 @@ export function SpectrumChart(props: {
   const sorted = <T,>(values: T[]) => order.map((i) => values[i]!);
   const sortedX = sorted(x);
 
+  const inNm = props.xLabel.includes('nm');
+  const runs = (values: (number | null)[]) => lineRuns(sortedX, values, inNm);
   const line = (values: (number | null)[]) =>
     runs(values)
       .map((r) => r.map((i, n) => `${n ? 'L' : 'M'}${sx(sortedX[i]!)},${sy(values[i]!)}`).join(''))
@@ -123,7 +126,7 @@ export function SpectrumChart(props: {
             </text>
           </g>
         ))}
-        {ticks(x0, x1, Math.max(2, (width - left) / 90)).map((t) => (
+        {ticks(x0, x1, Math.max(2, (width - left) / 60)).map((t) => (
           <g key={t}>
             <line className="grid" x1={sx(t)} x2={sx(t)} y1={top} y2={height - bottom} />
             <text x={sx(t)} y={height - bottom + 14} textAnchor="middle">
@@ -131,6 +134,17 @@ export function SpectrumChart(props: {
             </text>
           </g>
         ))}
+        {x.length <= 60 &&
+          x.map((v, i) => (
+            <line
+              key={i}
+              className="band"
+              x1={sx(v)}
+              x2={sx(v)}
+              y1={height - bottom}
+              y2={height - bottom - 6}
+            />
+          ))}
         <text
           className="axis-label"
           x={(left + width - right) / 2}
@@ -168,12 +182,22 @@ export function SpectrumChart(props: {
               strokeWidth={1.75}
               strokeDasharray={DASHES[c.slot % DASHES.length]}
             />
-            {x.length <= 40 &&
-              c.values.map((v, i) =>
-                v === null ? null : (
-                  <circle key={i} cx={sx(x[i]!)} cy={sy(v)} r={2.5} fill={c.color} />
-                ),
-              )}
+            {(x.length <= 40
+              ? order.filter((i) => c.values[i] !== null)
+              : // Too many to mark each; a band that no line reaches still has to be seen.
+                runs(sorted(c.values))
+                  .filter((r) => r.length === 1)
+                  .map((r) => order[r[0]!]!)
+            ).map((i) => (
+              <Point
+                key={i}
+                shape={shapeOf(c.slot)}
+                x={sx(x[i]!)}
+                y={sy(c.values[i]!)}
+                color={c.color}
+                hollow={c.approx}
+              />
+            ))}
           </g>
         ))}
         {band !== undefined && (
@@ -211,11 +235,13 @@ export function SpectrumChart(props: {
           </b>
           {curves.map((c) => (
             <div key={c.id}>
-              <span className="swatch" style={{ background: c.color }} /> {c.name}{' '}
-              {format(c.values[band])}
+              <span className="swatch" style={{ background: c.color }} /> {c.label ?? c.name}{' '}
+              {c.approx && c.values[band] !== null && '≈'}
+              {threeDigits(c.values[band])}
               {c.std && c.values[band] !== null && (
                 <span className="muted"> ± {format(c.std[band], 2)}</span>
-              )}
+              )}{' '}
+              {c.values[band] !== null && props.unit}
             </div>
           ))}
         </div>

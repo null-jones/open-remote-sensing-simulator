@@ -11,7 +11,8 @@ direction are stratified (:mod:`orss.render.sampling`). Estimator, per path with
 
 where ``w_i = f cos / pdf`` at vertex i is one spectrum times a wavelength-independent number.
 ``K_dir`` is per unit irradiance on a plane normal to the beam, ``K_sky,j`` radiance per unit
-radiance of the basis ``g_j``. All randomness comes from the generator passed in.
+radiance of the basis ``g_j``. Every random number is keyed by the run's seed, the pixel, the
+sample, the bounce and its use (:mod:`orss.render.streams`); no generator is drawn from in order.
 
 The ground is the endless plane z = 0, intersected here exactly, and blocks light from both
 sides; or the terrain mesh of :mod:`orss.render.terrain`, if the scene has one.
@@ -42,8 +43,22 @@ from orss.render.materials import (
     MaterialTable,
     sample_texture,
 )
-from orss.render.sampling import ScrambledNet, SkyImportance
+from orss.render.sampling import ScrambledNet, SkyImportance, link_blocks, nested_points
 from orss.render.split import FirstHitSplit, split_first_hits
+from orss.render.streams import (
+    BSDF,
+    JITTER,
+    MIXTURE,
+    PICK,
+    ROULETTE,
+    SKY,
+    SUN,
+    replicate_streams,
+    sample_streams,
+    uniform,
+)
+from orss.render.streams import GLOSS as GLOSS_NUMBERS
+from orss.render.streams import SPECULAR as SPECULAR_NUMBERS
 from orss.render.terrain import TerrainMesh
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
@@ -97,6 +112,8 @@ class TraceSettings:
     buffer_limit: int = 2_000_000
     noise_sub_nets: bool = False  # draw each group as its own net, for calibrating the estimate
     surface_shares: bool = False  # keep which spectra each pixel sees, for surface reflectance
+    #: a camera hit that gets no direct sun is followed this many times (a power of two)
+    shadow_splits: int = 4
     #: angular radius of the sun's disc for glass and bare metal, degrees; 0: a point
     sun_radius_deg: float = glint.sun_angular_radius_deg()
     #: after a diffuse bounce, trace Fresnel surfaces no smoother than CAUSTIC_ALPHA (biased)
@@ -115,6 +132,8 @@ class TraceResult:
     missed: NDArray[np.bool_]  # a camera sample met neither an object nor the ground
     material_abundance: FloatArray  # (pixels, material names)
     class_abundance: FloatArray  # (pixels, classes)
+    #: class of the object in ``instance_id`` (the ground's for 0), -1 for none
+    instance_class: np.ndarray
     instance_id: NDArray[np.int64]  # most frequent first-hit instance id, -1 for none
     shadow_fraction: FloatArray
     height_m: FloatArray
@@ -142,8 +161,10 @@ class _Paths:
     symbols: np.ndarray  # (n, L) uint16
     length: NDArray[np.int32]
     pdf: Float32  # density of the direction, if it was sampled at a surface
+    stream: NDArray[np.uint64]  # what the path's random numbers are drawn from (streams)
     diffused: NDArray[np.bool_]  # has bounced off something that is not a sharp mirror
     split: NDArray[np.int32] | None = None  # number of the split camera hit, -1 for none
+    extra: NDArray[np.bool_] | None = None  # a further replicate of a shadow split
 
     def take(self, index: np.ndarray) -> _Paths:
         return _Paths(
@@ -155,8 +176,10 @@ class _Paths:
             self.symbols[index],
             self.length[index],
             self.pdf[index],
+            self.stream[index],
             self.diffused[index],
             None if self.split is None else self.split[index],
+            None if self.extra is None else self.extra[index],
         )
 
 
@@ -394,7 +417,7 @@ def trace_block(
     sun: FloatArray,
     sky: Sequence[SkyBasis],
     settings: TraceSettings,
-    rng: np.random.Generator,
+    key: int,
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
     check: Callable[[], None] | None = None,
@@ -420,28 +443,39 @@ def trace_block(
     recorder = _Recorder(histories, groups, noise_spectra, n_pix)
     nets = groups if settings.noise_sub_nets else 1
     vertices, truncated = 0, 0
-    pixel_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
-    direction_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
-    sky_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
-    # only made when needed, so that other scenes use the same numbers as before
+    of_image = ((r0 + np.arange(rows))[:, None] * camera.cols + c0 + np.arange(cols)).ravel()
+    #: what each net's pixels are numbered: with sub-nets, one for each group of a pixel
+    numbered = (of_image[:, None] * nets + np.arange(nets)).ravel()
+    pixel_net, direction_net, sky_net = (
+        ScrambledNet(key, numbered, -(-spp // nets), net) for net in range(3)
+    )
     pick_net = (
-        ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+        ScrambledNet(key, numbered, -(-spp // nets), 3)
         if scene.layered is not None and scene.layered.picks
         else None
     )
     sun_net = None
     if scene.materials.has_specular:
-        sun_net = ScrambledNet(rng, n_pix * nets, -(-spp // nets))
+        sun_net = ScrambledNet(key, numbered, -(-spp // nets), 4)
+    # One group of the noise estimate is then a block of every net, not of the positions alone.
+    # Linked whether or not the estimate is asked for: it must not change the image.
+    if nets == 1 and spp >= NOISE_GROUPS and not spp & (spp - 1):
+        others = [(1, direction_net), (2, sky_net)]
+        if pick_net is not None:
+            others.append((3, pick_net))
+        if sun_net is not None:
+            others.append((4, sun_net))
+        link_blocks(key, numbered, pixel_net, others, NOISE_GROUPS)
 
-    batches = range(0, spp, settings.samples_per_batch)
-    # a child generator per batch: its numbers do not depend on earlier batches
-    children = rng.spawn(len(batches))
-    # spawned after them and only when needed, so that no other number moves
-    spares = rng.spawn(len(batches)) if scene.materials.has_specular else [None] * len(batches)
-    for start, child, spare in zip(batches, children, spares, strict=True):
+    replicates = settings.shadow_splits
+    # A batch keeps its size in camera samples when paths are split (tile_bytes allows for the
+    # extra paths): smaller ones merge fewer records before the histories, which cost half
+    # again as much time.
+    for start in range(0, spp, settings.samples_per_batch):
         n_s = min(settings.samples_per_batch, spp - start)
         pixel = np.repeat(np.arange(n_pix), n_s)
         sample = start + np.tile(np.arange(n_s), n_pix)
+        stream = sample_streams(key, of_image[pixel], sample)
         # sub-nets are dealt by sample number: the group decides which net is drawn from
         group = sample % groups if nets > 1 else noise_groups(pixel_net, pixel, sample, groups, spp)
         virtual = pixel * groups + group
@@ -451,8 +485,8 @@ def trace_block(
         if settings.stratify_pixels:
             jitter = pixel_net.points(net_pixel, point)
         else:
-            jitter = child.random((len(pixel), 2), dtype=np.float32)
-        paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel)
+            jitter = uniform(stream, 0, JITTER, 2)
+        paths = _camera_paths(scene, camera, jitter, (r0, c0, cols), pixel, stream)
         paths.pixel = virtual
         # the first scattering direction of each path still alive, in the same order
         first_direction: Float32 | None = direction_net.points(net_pixel, point)
@@ -488,15 +522,18 @@ def trace_block(
                         gone.pixel, gone.key, gone.symbols, gone.length, 1, weight, gone.split
                     )
             if bounce == settings.max_depth:
-                truncated += len(index)
+                truncated += _originals(paths, index)
                 break
+            vertices += _originals(paths, index)
             paths = paths.take(index)
-            vertices += len(index)
             stratified = None
             stratified_sky = None
+            stratified_pick = None
             if bounce == 0 and first_direction is not None and first_sky is not None:
                 stratified, first_direction = first_direction[index], None
                 stratified_sky, first_sky = first_sky[index], None
+                if first_pick is not None:
+                    stratified_pick, first_pick = first_pick[index], None
             stratified_sun = None
             if bounce == 0 and first_sun is not None:
                 stratified_sun, first_sun = first_sun[index], None
@@ -504,17 +541,30 @@ def trace_block(
             if scene.layered is not None:
                 xy = surface.point[:, :2] + scene.geometry.origin_m[:2]
                 parts = scene.layered.fractions(surface.material, xy)
-                if scene.layered.picks:
-                    pick = child.random(len(index), dtype=np.float32)
-                    if bounce == 0 and first_pick is not None:
-                        pick, first_pick = first_pick[index], None
-                    scene.layered.pick(parts, surface.material, pick.astype(np.float64))
-                    if bounce == 0:
-                        recorder.split = split_first_hits(
-                            scene.materials, scene.layered, parts, surface.material, tracer.keys
-                        )
-                        if recorder.split is not None:
-                            paths.split = recorder.split.of_hit
+            shadow = None
+            if bounce == 0 and replicates > 1:
+                paths, surface, parts, shadow, numbers = _split_shadowed(
+                    tracer,
+                    paths,
+                    surface,
+                    parts,
+                    replicates,
+                    (net_pixel[index], point[index]),
+                    (direction_net, sky_net, sun_net, pick_net),
+                    (stratified, stratified_sky, stratified_sun, stratified_pick),
+                )
+                stratified, stratified_sky, stratified_sun, stratified_pick = numbers
+            if scene.layered is not None and scene.layered.picks:
+                pick = uniform(paths.stream, bounce, PICK)[:, 0]
+                if stratified_pick is not None:
+                    pick = stratified_pick
+                scene.layered.pick(parts, surface.material, pick.astype(np.float64))
+                if bounce == 0:
+                    recorder.split = split_first_hits(
+                        scene.materials, scene.layered, parts, surface.material, tracer.keys
+                    )
+                    if recorder.split is not None:
+                        paths.split = recorder.split.of_hit
             paths = _scatter(
                 tracer,
                 paths,
@@ -522,11 +572,10 @@ def trace_block(
                 recorder,
                 truth,
                 bounce,
-                child,
                 stratified,
                 stratified_sky,
                 parts,
-                spare,
+                shadow,
                 stratified_sun,
             )
         histories.compact()
@@ -537,12 +586,48 @@ def trace_block(
     return replace(result, noise=recorder.group_estimates(spp), edge_rays=edge)
 
 
+def _split_shadowed(
+    tracer: _Tracer,
+    paths: _Paths,
+    surface: _Surface,
+    parts: list[Part],
+    ways: int,
+    drawn: tuple[NDArray[np.int64], NDArray[np.int64]],
+    nets: tuple[ScrambledNet | None, ...],
+    numbers: tuple[Float32 | None, ...],
+) -> tuple[_Paths, _Surface, list[Part], _Shadow, list[Float32 | None]]:
+    """Camera hits that get no direct sun, each followed ``ways`` times.
+
+    ``drawn`` is each hit's (net pixel, point of its nets); ``nets`` and ``numbers`` are the
+    direction, sky, sun and pick nets and the numbers the hits took from them, ``None`` where
+    there is none. The further replicates come after the hits, in every array returned.
+    """
+    # Decided by geometry and the sun alone, before anything random: a choice that looked at
+    # a random number of the sample would bias it.
+    shadow = _probe_sun(tracer, surface, paths.direction)
+    source = np.repeat(np.flatnonzero(shadow.dark), ways - 1)
+    which = np.tile(np.arange(1, ways), len(source) // (ways - 1)).astype(np.int64)
+    shadow.times = np.where(shadow.dark, ways, 1).astype(np.float32)
+    whose, number = drawn[0][source], drawn[1][source]
+    parts = _extended(parts, source, len(paths.pixel))
+    paths, surface = _split(paths, surface, shadow, source, which)
+    extended = list(numbers)
+    for k, (net, taken) in enumerate(zip(nets, numbers, strict=True)):
+        if net is None:
+            continue
+        assert taken is not None  # noqa: S101
+        more = nested_points(net, whose, number, which, ways)
+        extended[k] = np.concatenate([taken, more if taken.ndim == 2 else more[:, 0]])
+    return paths, surface, parts, shadow, extended
+
+
 def _camera_paths(
     scene: TraceScene,
     camera: Camera,
     jitter: Float32,
     block: tuple[int, int, int],
     pixel: NDArray[np.int64],
+    stream: NDArray[np.uint64],
 ) -> _Paths:
     r0, c0, cols = block
     count = len(pixel)
@@ -566,6 +651,7 @@ def _camera_paths(
         np.zeros((count, 0), SYMBOL),
         np.zeros(count, np.int32),
         np.zeros(count, np.float32),
+        stream,
         np.zeros(count, bool),
     )
 
@@ -577,12 +663,11 @@ def _scatter(
     histories: _Recorder,
     truth: _TruthSums,
     bounce: int,
-    rng: np.random.Generator,
     stratified: Float32 | None,
     stratified_sky: Float32 | None,
     parts: list[Part],
-    spare: np.random.Generator | None,
-    stratified_sun: Float32 | None,
+    shadow: _Shadow | None = None,
+    stratified_sun: Float32 | None = None,
 ) -> _Paths:
     """Record the lights at this vertex and sample the next ray; returns the surviving paths."""
     table = tracer.scene.materials
@@ -622,29 +707,45 @@ def _scatter(
     # the sun
     sun = np.broadcast_to(tracer.sun32, shading.shape)
     index, lit = _visible(
-        tracer, vertex, surface.point, sun, ground_above=tracer.sun32[2] > 0, edge_kind=0
+        tracer,
+        vertex,
+        surface.point,
+        sun,
+        ground_above=tracer.sun32[2] > 0,
+        edge_kind=0,
+        known=None if shadow is None else (shadow.cast, shadow.blocked),
     )
     if bounce == 0:
         reflected = np.zeros(len(material), bool)
         reflected[index] = True
         # a camera path's weight is 1, so here ``weight`` is the factor of the scale map
-        truth.first_hit(paths.pixel // truth.groups, surface, reflected & lit, mix, parts, weight)
+        seen = reflected & lit
+        if shadow is None:
+            truth.first_hit(paths.pixel // truth.groups, surface, seen, mix, parts, weight)
+        else:  # once for each camera sample, whose own entries come first
+            own = np.arange(len(shadow.dark))
+            truth.first_hit(
+                paths.pixel[own] // truth.groups,
+                surface.take(own),
+                seen[own],
+                mix[own],
+                [_first(part, len(own)) for part in parts],
+                weight[own] * shadow.times,
+            )
     fresnel = np.flatnonzero(kind == SPECULAR)
     if len(fresnel):
-        assert spare is not None  # noqa: S101 - the table has such a material
         index = index[kind[index] != SPECULAR]  # they see the disc instead
     share = np.full((len(index), 1), 1.0 / settings.samples_per_pixel, np.float32)
     _light_records(tracer, histories, vertex, index, sun[index], 0, share)
     if len(fresnel):
         numbers = stratified_sun
         if numbers is None:
-            assert spare is not None  # noqa: S101
-            numbers = spare.random((len(material), 2), dtype=np.float32)
+            numbers = uniform(paths.stream, bounce, SUN, 2)
         _glint(tracer, histories, vertex, surface.point, fresnel, numbers)
 
     # the sky, sampled towards its bright parts and weighted against surface sampling (MIS)
     if tracer.sky_importance is not None:
-        numbers = rng.random((len(material), 2), dtype=np.float32)
+        numbers = uniform(paths.stream, bounce, SKY, 2)
         if stratified_sky is not None:
             numbers = stratified_sky
         towards, density = tracer.sky_importance.sample(numbers)
@@ -662,16 +763,20 @@ def _scatter(
     # the next direction, and the spectrum of the sampled term
     mixed = np.flatnonzero(mix > 0)
     symbol = symbol_1.copy()
-    chosen = mixed[rng.random(len(mixed), dtype=np.float32) < mix[mixed]]
+    chosen = mixed[uniform(paths.stream[mixed], bounce, MIXTURE)[:, 0] < mix[mixed]]
     symbol[chosen] = symbol_2[chosen]
-    u = rng.random((len(material), 3), dtype=np.float32)
+    u = uniform(paths.stream, bounce, BSDF, 3)
     if stratified is not None:
         u[:, :2] = stratified
-    new_direction, symbol, factor = _sample(table, material, symbol, shading, wo, cos_o, u, rng)
+    gloss_pick = (
+        uniform(paths.stream, bounce, GLOSS_NUMBERS)[:, 0] if (kind == GLOSS).any() else None
+    )
+    new_direction, symbol, factor = _sample(
+        table, material, symbol, shading, wo, cos_o, u, gloss_pick
+    )
     extra = None
     sharp = np.zeros(len(material), bool)
     if len(fresnel):
-        assert spare is not None  # noqa: S101 - the table has such a material
         sampled, chosen_symbols, gain, sharp[fresnel] = specular.sample(
             table,
             material[fresnel],
@@ -680,7 +785,7 @@ def _scatter(
             cos_o[fresnel],
             u[fresnel],
             new_direction[fresnel],
-            spare.random((len(fresnel), 3)),
+            uniform(paths.stream[fresnel], bounce, SPECULAR_NUMBERS, 3).astype(np.float64),
         )
         new_direction[fresnel] = sampled
         factor[fresnel] = gain.astype(np.float32)
@@ -693,7 +798,7 @@ def _scatter(
     leaf_through = (kind == LEAF) & (_dot(shading, new_direction) < 0)
     keep = (factor > 0) & np.where(leaf_through, above < 0, above > 0)
     if bounce >= settings.roulette_from:
-        keep &= rng.random(len(keep), dtype=np.float32) < settings.roulette_survival
+        keep &= uniform(paths.stream, bounce, ROULETTE)[:, 0] < settings.roulette_survival
         weight = weight / np.float32(settings.roulette_survival)
 
     index = np.flatnonzero(keep)
@@ -725,8 +830,10 @@ def _scatter(
         symbols,
         length,
         pdf,
+        paths.stream[index],
         paths.diffused[index] | ~sharp[index],
         None if paths.split is None else paths.split[index],
+        None if paths.extra is None else paths.extra[index],
     )
 
 
@@ -816,13 +923,105 @@ class _Vertex:
     symbol_2: NDArray[np.int64]
 
 
+@dataclass
+class _Shadow:
+    """The camera hits of a batch against the sun, probed before any random number."""
+
+    material: NDArray[np.int64]
+    kind: np.ndarray
+    geometric: Float32
+    shading: Float32
+    cast: NDArray[np.bool_]  # per entry: its sun ray is known
+    blocked: NDArray[np.bool_]  # ... and met something
+    dark: NDArray[np.bool_]  # per camera hit: no direct sun
+    times: Float32  # per camera hit: how many ways it is followed
+
+
+def _probe_sun(tracer: _Tracer, surface: _Surface, direction: Float32) -> _Shadow:
+    back = _dot(surface.geometric, direction) > 0
+    probe = _Shadow(
+        surface.material,
+        tracer.scene.materials.kind[surface.material],
+        np.where(back[:, None], -surface.geometric, surface.geometric),
+        np.where(back[:, None], -surface.shading, surface.shading),
+        np.zeros(len(back), bool),
+        np.zeros(len(back), bool),
+        np.zeros(len(back), bool),
+        np.ones(len(back), np.float32),
+    )
+    sun = np.broadcast_to(tracer.sun32, probe.shading.shape)
+    _, lit = _visible(
+        tracer, probe, surface.point, sun, ground_above=tracer.sun32[2] > 0, edge_kind=0
+    )
+    probe.cast = _faces(probe, sun)
+    probe.blocked = probe.cast & ~lit
+    probe.dark = ~lit
+    return probe
+
+
+def _split(
+    paths: _Paths, surface: _Surface, shadow: _Shadow, source: np.ndarray, which: np.ndarray
+) -> tuple[_Paths, _Surface]:
+    """The batch with the further replicates ``which`` of the hits ``source`` after its own
+    entries, and each hit that is split weighted by one over the number of ways."""
+    count = len(shadow.dark)
+    every = np.concatenate([np.arange(count), source])
+    out = paths.take(every)
+    out.weight = out.weight / shadow.times[every]
+    out.stream = replicate_streams(out.stream, np.concatenate([np.zeros(count, np.int64), which]))
+    out.extra = np.arange(len(every)) >= count
+    shadow.cast, shadow.blocked = shadow.cast[every], shadow.blocked[every]
+    return out, surface.take(every)
+
+
+def _extended(parts: list[Part], source: np.ndarray, count: int) -> list[Part]:
+    """The fractions with those of the replicates, which lie where their hits do."""
+    out: list[Part] = []
+    for at, rows, fractions, classes in parts:
+        place = np.full(count, -1, np.int64)
+        place[at] = np.arange(len(at))
+        of = place[source]
+        have = np.flatnonzero(of >= 0)
+        out.append(
+            (
+                np.concatenate([at, count + have]),
+                rows,
+                np.concatenate([fractions, fractions[:, of[have]]], axis=1),
+                classes,
+            )
+        )
+    return out
+
+
+def _first(part: Part, count: int) -> Part:
+    """The entries of ``part`` among the first ``count``."""
+    at, rows, fractions, classes = part
+    own = at < count
+    return at[own], rows, fractions[:, own], classes
+
+
+def _originals(paths: _Paths, index: np.ndarray) -> int:
+    """How many of the paths ``index`` are not further replicates of a split."""
+    return len(index) if paths.extra is None else int(np.count_nonzero(~paths.extra[index]))
+
+
+def _faces(vertex: _Vertex | _Shadow, towards: np.ndarray) -> NDArray[np.bool_]:
+    """Whether light from ``towards`` reaches the surface's viewed side, or a leaf's back."""
+    cosine = _dot(vertex.shading, towards)
+    side = _dot(vertex.geometric, towards)
+    reflects = (side > 0) & (cosine > 0)
+    passes = (vertex.kind == LEAF) & (side < 0) & (cosine < 0)
+    return np.asarray(reflects | passes, bool)
+
+
 def _visible(
     tracer: _Tracer,
-    vertex: _Vertex,
+    vertex: _Vertex | _Shadow,
     point: FloatArray,
     towards: np.ndarray,
     ground_above: bool,
     edge_kind: int,
+    known: tuple[np.ndarray, np.ndarray] | None = None,
     only: np.ndarray | None = None,
     count: bool = True,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -831,13 +1030,13 @@ def _visible(
     A light reaches a surface from its viewed side, and a leaf also from behind. ``count``:
     include these rays in the terrain's edge shares; off for further sun rays of a vertex.
     """
-    cosine = _dot(vertex.shading, towards)
-    side = _dot(vertex.geometric, towards)
-    reflects = (side > 0) & (cosine > 0)
-    passes = (vertex.kind == LEAF) & (side < 0) & (cosine < 0)
-    wanted = reflects | passes
+    wanted = _faces(vertex, towards)
     need = np.flatnonzero(wanted if only is None else wanted & only)
     lit = np.zeros(len(vertex.material), bool)
+    if known is not None:  # rays already traced, which a replicate shares with its hit
+        cast, blocked_before = known
+        lit[need] = cast[need] & ~blocked_before[need]
+        need = need[~cast[need]]
     if len(need):
         direction = np.ascontiguousarray(towards[need], np.float32)
         origin = tracer.spawn(point[need], vertex.geometric[need], direction)
@@ -1068,7 +1267,7 @@ def _sample(
     wo: np.ndarray,
     cos_o: np.ndarray,
     u: Float32,
-    rng: np.random.Generator,
+    gloss_pick: Float32 | None,
 ) -> tuple[Float32, np.ndarray, Float32]:
     """Next direction, the symbol of the sampled term and its wavelength-independent weight."""
     count = len(material)
@@ -1085,7 +1284,10 @@ def _sample(
         factor[leaf] = 2.0
     gloss = np.flatnonzero(kind == GLOSS)
     if len(gloss):
-        _sample_gloss(gloss, table, material, n, wo, cos_o, u, rng, direction, symbol, factor)
+        assert gloss_pick is not None  # noqa: S101 - drawn where there is gloss
+        _sample_gloss(
+            gloss, table, material, n, wo, cos_o, u, gloss_pick, direction, symbol, factor
+        )
     return direction.astype(np.float32), symbol, factor
 
 
@@ -1097,7 +1299,7 @@ def _sample_gloss(
     wo: np.ndarray,
     cos_o: np.ndarray,
     u: np.ndarray,
-    rng: np.random.Generator,
+    gloss_pick: np.ndarray,
     direction: np.ndarray,
     symbol: np.ndarray,
     factor: np.ndarray,
@@ -1124,7 +1326,7 @@ def _sample_gloss(
     diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
     value = np.where(ok, value, 0.0)
     total = diffuse + value
-    pick = rng.random(len(index), dtype=np.float32) * total
+    pick = gloss_pick[index] * total
     is_diffuse = pick < diffuse
     is_f0 = ~is_diffuse & (pick < diffuse + value * (1 - s))
     symbol[index] = np.where(
@@ -1280,12 +1482,14 @@ class _TruthSums:
 
     def result(self, histories: Histories, truncated: float, vertices: float) -> TraceResult:
         instance = np.full(self.n_pix, -1, np.int64)
+        instance_class = np.full(self.n_pix, -1, np.int64)
         if self.seen:
             combined, count = np.unique(np.concatenate(self.seen), return_counts=True)
             pixel, slot = np.divmod(combined, len(self.ids))
             order = np.lexsort((-count, pixel))
             first = order[np.unique(pixel[order], return_index=True)[1]]
             instance[pixel[first]] = self.ids[slot[first]]
+            instance_class[pixel[first]] = self.classes_of[slot[first]]
         seen = np.maximum(self.count, 1)
         heights = self.count if self.scene.terrain is None else self.over_ground
         with_height = np.maximum(heights, 1)
@@ -1295,6 +1499,7 @@ class _TruthSums:
             self.material.reshape(self.n_pix, -1) / self.spp,
             # (moving fractions between classes can leave -1e-17 where none is left)
             np.maximum(self.classes, 0).reshape(self.n_pix, -1) / self.spp,
+            instance_class,
             instance,
             self.shadow / seen,
             np.where(heights > 0, self.height / with_height, np.nan),

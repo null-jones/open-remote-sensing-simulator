@@ -124,6 +124,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{job_id}/dataset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report
+         * @description Complete or not, for release or not and why, the next step, then the numbers.
+         */
+        get: operations["getDatasetReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/chips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chips */
+        get: operations["listDatasetChips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}/overlay.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chip Image */
+        get: operations["getDatasetChipImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/contact-sheet.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Contact Sheet */
+        get: operations["getDatasetContactSheet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}/events": {
         parameters: {
             query?: never;
@@ -280,6 +351,26 @@ export interface paths {
         post?: never;
         /** Remove Project */
         delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/datasets/{name}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Plan
+         * @description What a build of the dataset would make, its time and its disk; nothing is rendered.
+         */
+        get: operations["planDataset"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -658,6 +749,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/products/{product_id}/picks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Picks
+         * @description A few pixels on clearly different materials, to look at first.
+         */
+        get: operations["getProductPicks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/products/{product_id}/typed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typed
+         * @description How much of a pixel or area wears a spectrum that was typed in, not measured.
+         */
+        get: operations["getTypedShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/bands": {
         parameters: {
             query?: never;
@@ -816,6 +947,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/studio/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hello
+         * @description Proof, without a token, that this server holds the token of the running Studio.
+         */
+        get: operations["helloStudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/studio/quit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quit Studio
+         * @description End the server. With jobs that have not ended, or that cannot be read, and no choice of
+         *     what becomes of them, nothing is done and their number is returned.
+         */
+        post: operations["quitStudio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sun-path": {
         parameters: {
             query?: never;
@@ -917,6 +1089,13 @@ export interface components {
              */
             path: string;
         };
+        /** ChipPage */
+        ChipPage: {
+            /** Chip Ids */
+            chip_ids: string[];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * CostEstimate
          * @description Estimated cost of a job before it runs.
@@ -940,6 +1119,90 @@ export interface components {
             time_max_s?: number | null;
             /** Time S */
             time_s?: number | null;
+        };
+        /**
+         * DatasetReport
+         * @description A summary of bounded size. The first four fields are the answer.
+         */
+        DatasetReport: {
+            /**
+             * Chip Ids
+             * @default []
+             */
+            chip_ids: string[];
+            /** Chips */
+            chips: number;
+            /**
+             * Class Share
+             * @default {}
+             */
+            class_share: {
+                [key: string]: number;
+            };
+            /** Complete */
+            complete: boolean;
+            /** Dataset */
+            dataset: string;
+            /** Failed */
+            failed: number;
+            /**
+             * Failed Checks
+             * @default 0
+             */
+            failed_checks: number;
+            /**
+             * Failures
+             * @default []
+             */
+            failures: components["schemas"]["FailureCause"][];
+            /**
+             * First Failed Checks
+             * @default []
+             */
+            first_failed_checks: string[];
+            /** For Release */
+            for_release: boolean;
+            /** Job Id */
+            job_id: string;
+            /**
+             * Near Duplicates
+             * @default 0
+             */
+            near_duplicates: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Next Step */
+            next_step: string;
+            /**
+             * Noise Over Rule Chips
+             * @default 0
+             */
+            noise_over_rule_chips: number;
+            /**
+             * Noise Unknown Chips
+             * @default 0
+             */
+            noise_unknown_chips: number;
+            /** Output */
+            output?: string | null;
+            /**
+             * Splits
+             * @default {}
+             */
+            splits: {
+                [key: string]: components["schemas"]["SplitSummary"];
+            };
+            /** State */
+            state: string;
+            /** Wanted */
+            wanted: number;
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
+            /** Why */
+            why: string;
         };
         /**
          * DeleteResult
@@ -1031,7 +1294,7 @@ export interface components {
             text: string;
         };
         /** @enum {string} */
-        DocumentKind: "scene" | "sensor" | "atmosphere" | "run";
+        DocumentKind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
         /**
          * DocumentList
          * @description A page of the documents of a project (optionally of one kind), sorted by kind then name.
@@ -1219,6 +1482,15 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** FailureCause */
+        FailureCause: {
+            /** Cause */
+            cause: string;
+            /** Count */
+            count: number;
+            /** Ids */
+            ids: string[];
+        };
         /**
          * FieldError
          * @description One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.
@@ -1232,8 +1504,13 @@ export interface components {
         /**
          * FieldIssue
          * @description One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.
+         *
+         *     For a document that could not be used, ``path`` is ``<document>:<path in it>`` (for example
+         *     ``scene:/materials/roof``) and ``code`` the issue code (for example ``unknown_reference``).
          */
         FieldIssue: {
+            /** Code */
+            code?: string | null;
             /** Message */
             message: string;
             /** Path */
@@ -1472,12 +1749,19 @@ export interface components {
             /** Api Version */
             api_version: string;
             /**
+             * Can Quit
+             * @description Started by `orss studio`: the Studio offers to quit.
+             * @default false
+             */
+            can_quit: boolean;
+            /**
              * Materials Problem
              * @description Why no material spectra can be used, or null.
              */
             materials_problem?: string | null;
             /** Orss Version */
             orss_version: string;
+            renderer: components["schemas"]["RendererInfo"];
         };
         /**
          * IssueInfo
@@ -1572,7 +1856,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "scene" | "sensor" | "atmosphere" | "run";
+            kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
             /** Name */
             name: string;
             /** Revision Id */
@@ -1913,6 +2197,12 @@ export interface components {
              */
             preview_samples: number;
             /**
+             * Quick
+             * @description the run is a quick (preview) one
+             * @default false
+             */
+            quick: boolean;
+            /**
              * Samples Done
              * @description camera samples of finished tiles
              */
@@ -2014,7 +2304,7 @@ export interface components {
         NoiseEstimate: {
             /**
              * Relative Standard Error
-             * @description upper estimate of the standard error over the radiance: the median over each finished tile, averaged over the finished pixels
+             * @description estimate of the standard error over the radiance: the root mean square over each finished tile, averaged over the finished pixels
              */
             relative_standard_error: number;
             /** Wavelength Nm */
@@ -2135,6 +2425,20 @@ export interface components {
              */
             valid: boolean;
         };
+        /** PickedPixel */
+        PickedPixel: {
+            /** Col */
+            col: number;
+            /** Name */
+            name: string | null;
+            /** Row */
+            row: number;
+            /**
+             * Value
+             * @description The label at the pixel, if the product has labels.
+             */
+            value: number | null;
+        };
         /**
          * PinnedInput
          * @description What the run used for its scene, sensor or atmosphere.
@@ -2148,6 +2452,23 @@ export interface components {
             reference: string;
             /** Revision */
             revision: number | null;
+        };
+        /** PixelPicks */
+        PixelPicks: {
+            /**
+             * Label Layer
+             * @description The layer that says what each pixel is: a mask, or the abundance cube.
+             */
+            label_layer: string | null;
+            /**
+             * Names
+             * @description Label value to name.
+             */
+            names: {
+                [key: string]: string;
+            };
+            /** Picks */
+            picks: components["schemas"]["PickedPixel"][];
         };
         /**
          * PixelSize
@@ -2208,10 +2529,15 @@ export interface components {
             message?: string | null;
             /**
              * Picture
-             * @description none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
+             * @description none: no picture (not started, ended without success, a run too small to show one, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
              * @enum {string}
              */
             picture: "none" | "live" | "final";
+            /**
+             * Product Id
+             * @description final: the finished product
+             */
+            product_id?: string | null;
         };
         /**
          * Problem
@@ -2293,6 +2619,11 @@ export interface components {
             product_id: string;
             /** Rows */
             rows?: number | null;
+            /**
+             * Scene
+             * @description Title of the scene it pictures.
+             */
+            scene?: string | null;
         };
         /**
          * ProjectCreate
@@ -2311,6 +2642,46 @@ export interface components {
             name: string;
             /** Slug */
             slug: string;
+        };
+        /**
+         * ProjectDatasetPlan
+         * @description What a build would make and cost; nothing is rendered.
+         */
+        ProjectDatasetPlan: {
+            /** Chips */
+            chips: number;
+            /** Dataset */
+            dataset: string;
+            /** Estimated Disk Bytes */
+            estimated_disk_bytes: number;
+            /** Estimated Time S */
+            estimated_time_s: number;
+            /** Free Disk Bytes */
+            free_disk_bytes: number;
+            /** Held Out Assets */
+            held_out_assets: string[];
+            /** Needs Confirm Long */
+            needs_confirm_long: boolean;
+            /** Next Step */
+            next_step: string;
+            /**
+             * Noise
+             * @description By recipe, whether the samples are likely to meet the noise rule.
+             */
+            noise: string[];
+            /** Recipes */
+            recipes: {
+                [key: string]: number;
+            };
+            /** Splits */
+            splits: {
+                [key: string]: number;
+            };
+            /**
+             * Warnings
+             * @description What is wrong with the server's inputs.
+             */
+            warnings: string[];
         };
         /**
          * ProjectDescription
@@ -2459,6 +2830,14 @@ export interface components {
              */
             slug?: string | null;
         };
+        /** Proof */
+        Proof: {
+            /**
+             * Proof
+             * @description The nonce, keyed with this server's access token.
+             */
+            proof: string;
+        };
         /**
          * Qualities
          * @description A run at each quality it can be asked for.
@@ -2476,6 +2855,27 @@ export interface components {
             can_run: boolean;
             /** Reason */
             reason?: string | null;
+        };
+        /** QuitRequest */
+        QuitRequest: {
+            /**
+             * Jobs
+             * @description What becomes of jobs that have not ended; needed only if there are any.
+             */
+            jobs?: ("stop" | "keep") | null;
+        };
+        /** QuitResult */
+        QuitResult: {
+            /**
+             * Quit
+             * @description False: nothing was done, because jobs need a choice.
+             */
+            quit: boolean;
+            /**
+             * Running Jobs
+             * @description Jobs that had not ended when asked; null if that could not be told.
+             */
+            running_jobs: number | null;
         };
         /** RegionSpectrum */
         RegionSpectrum: {
@@ -2508,6 +2908,32 @@ export interface components {
             unit: string;
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
+        };
+        /**
+         * RendererInfo
+         * @description Whether a simulation can start on this server.
+         */
+        RendererInfo: {
+            /**
+             * Can Simulate
+             * @description Null while the server is still trying the renderer: ask again.
+             */
+            can_simulate: boolean | null;
+            /**
+             * Code
+             * @description 'renderer_missing' or 'renderer_broken', when it cannot.
+             */
+            code?: string | null;
+            /**
+             * Command
+             * @description The command that puts it right.
+             */
+            command?: string | null;
+            /**
+             * Message
+             * @description What is wrong and what to do.
+             */
+            message?: string | null;
         };
         /**
          * RevisionInfo
@@ -2852,6 +3278,15 @@ export interface components {
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
         };
+        /** SplitSummary */
+        SplitSummary: {
+            /** Chips */
+            chips: number;
+            /** Chips Without Vehicles */
+            chips_without_vehicles: number;
+            /** Vehicles */
+            vehicles: number;
+        };
         /** SunPath */
         SunPath: {
             /**
@@ -2894,15 +3329,33 @@ export interface components {
         };
         /**
          * TimeRange
-         * @description Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.
+         * @description One quality of a run: the size of its picture, and the seconds a simulation is expected to
+         *     take, on a quiet fast machine and on a busy one.
          */
         TimeRange: {
+            /** Columns */
+            columns: number;
             /** High S */
             high_s: number;
             /** Low S */
             low_s: number;
+            /** Rows */
+            rows: number;
             /** Typical S */
             typical_s: number;
+        };
+        /** TypedShare */
+        TypedShare: {
+            /**
+             * Materials
+             * @description The typed-in ones there, the largest first.
+             */
+            materials: string[];
+            /**
+             * Share
+             * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
+             */
+            share: number | null;
         };
         /** ViewCamera */
         ViewCamera: {
@@ -3456,6 +3909,171 @@ export interface operations {
             };
         };
     };
+    getDatasetReport: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetReport"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listDatasetChips: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChipPage"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getDatasetChipImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                chip: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getDatasetContactSheet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     streamJobEvents: {
         parameters: {
             query?: never;
@@ -3907,10 +4525,51 @@ export interface operations {
             };
         };
     };
+    planDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDatasetPlan"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listDocuments: {
         parameters: {
             query?: {
-                kind?: ("scene" | "sensor" | "atmosphere" | "run") | null;
+                kind?: ("scene" | "sensor" | "atmosphere" | "run" | "dataset") | null;
                 limit?: number;
                 cursor?: string | null;
             };
@@ -3959,7 +4618,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4001,7 +4660,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4056,7 +4715,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4106,7 +4765,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4148,7 +4807,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4190,7 +4849,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4236,7 +4895,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4285,7 +4944,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -4327,7 +4986,7 @@ export interface operations {
             header?: never;
             path: {
                 slug: string;
-                kind: "scene" | "sensor" | "atmosphere" | "run";
+                kind: "scene" | "sensor" | "atmosphere" | "run" | "dataset";
                 name: string;
             };
             cookie?: never;
@@ -5023,6 +5682,93 @@ export interface operations {
             };
         };
     };
+    getProductPicks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PixelPicks"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getTypedShare: {
+        parameters: {
+            query: {
+                row: number;
+                col: number;
+                rows?: number;
+                cols?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypedShare"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getRunBands: {
         parameters: {
             query?: never;
@@ -5405,6 +6151,88 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    helloStudio: {
+        parameters: {
+            query: {
+                nonce: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proof"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    quitStudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuitResult"];
                 };
             };
             /** @description The request was refused. */

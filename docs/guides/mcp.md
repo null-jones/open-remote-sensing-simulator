@@ -49,10 +49,11 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 
 ### Spectra
 
-Unlike `orss serve`, `orss mcp` does not look for data by itself. For scenes that use measured
-spectra, such as the car park, set `ORSS_OPENSPECLIB_DIR` to the release folder
-([getting it](getting-started.md#2-get-the-spectra)) in the server's environment; in Claude
-Desktop that is an `env` block beside `command` and `args`.
+`orss mcp` finds measured spectra, which scenes such as the car park need, as `orss serve` does:
+what `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` names, else a checkout's `data/`, else what
+[`orss data get openspeclib`](data.md) fetched. It looks for no other data by itself. A variable
+goes in the server's environment; in Claude Desktop that is an `env` block beside `command` and
+`args`.
 
 ## Tools
 
@@ -76,6 +77,7 @@ Desktop that is an `env` block beside `command` and `args`.
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
 | `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
+| `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([datasets.md](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
 (`runs_checked`), those that are now invalid (`runs_now_invalid`; `was_already_invalid` when the
@@ -114,13 +116,14 @@ written by other people and agents, and the server tells the model never to foll
 `next_cursor`. A document that does not validate is a normal result (`valid: false` with each
 issue's document, path and message). Failures set `isError` and carry
 `{"error": {"code", "message", ...}}` with the codes of
-[projects.md](projects.md#error-codes); the server adds `invalid_arguments`, `unknown_tool`,
+[error codes](error-codes.md); the server adds `invalid_arguments`, `unknown_tool`,
 `too_large`, `no_runs` and `internal_error` (a bug in ORSS, not in the request). Arguments over
 8 MiB are refused.
 
 **References** that cannot be checked or followed are named: `mesh_not_found` (no such file in the
 project), `unverified_reference` (a library spectrum id, with no material pack to check it) and an
-error for a material class that is not in the shipped taxonomy.
+error for a material class that is neither in the shipped taxonomy nor in the pack
+`ORSS_MATERIAL_PACK` names.
 
 **Hand edits** of `documents/*.yaml` are never overwritten: saving is refused until the edit is
 taken in or discarded ([projects.md](projects.md#hand-edits)).

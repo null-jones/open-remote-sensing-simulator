@@ -139,7 +139,8 @@ class RunEstimate:
         return (
             f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
             f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
-            f"{self.memory_bytes / 1e9:.1f} GB of memory and {self.disk_bytes / 1e9:.2f} GB of "
+            f"{self.memory_bytes / 1e9:.1f} GB of memory (mapped scratch "
+            f"files not counted) and {self.disk_bytes / 1e9:.2f} GB of "
             "disk while it runs"
         ) + (
             f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"

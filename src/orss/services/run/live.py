@@ -70,6 +70,12 @@ SAMPLES = 4
 #: The first pass may cost at most this share of the run's camera samples; a smaller run is
 #: over before a picture would help and gets none.
 COARSE_SHARE = 0.1
+#: A quick run is small: its one coarse pass is shrunk to cost at most this share of its camera
+#: samples, at :data:`QUICK_SAMPLES` a pixel; there is no refinement.
+QUICK_SHARE = 0.03
+QUICK_SAMPLES = 2
+#: A coarse picture with a shorter longest side than this would show nothing.
+_QUICK_SIDE_MIN_PX = 32
 #: Camera samples of all coarse passes, as a share of the run's (more only if the first pass
 #: alone needs more).
 EXTRA_SHARE = 0.01
@@ -80,6 +86,13 @@ _REFINE_OVER_S = 30.0
 #: Least time between two pictures, s, and as a multiple of what the last one cost.
 MIN_INTERVAL_S = 2.0
 _COST_MULTIPLE = 30.0
+#: A picture that nobody has asked for in this long is nobody's: pictures then come no oftener than
+#: :data:`IDLE_INTERVAL_S`, and the coarse picture is not refined.
+WATCHED_S = 10.0
+IDLE_INTERVAL_S = 20.0
+#: Points (pixel x spectral sample) a second of what follows the last tile: assembly, blur, noise
+#: estimate and writing together (the car park demo: 1.2 million pixels x 471 in about 110 s).
+FINISH_POINTS_PER_S = 5e6
 _SEED_TAG = 0x5056
 _CHUNK_ROWS = 32
 
@@ -88,6 +101,10 @@ class PreviewSink(Protocol):
     """Where the pictures go (a job's progress reporter)."""
 
     def publish_preview(self, image: bytes, state: str) -> None: ...
+
+    def withdraw_preview(self) -> None: ...
+
+    def preview_asked_age_s(self) -> float | None: ...
 
     def log(self, message: str) -> None: ...
 
@@ -276,6 +293,8 @@ class LivePreview:
             return
         self.failed = True
         with contextlib.suppress(Exception):
+            self.sink.withdraw_preview()
+        with contextlib.suppress(Exception):
             self.sink.log(
                 f"the live preview stopped ({type(exc).__name__}: {exc}); the run is not affected"
             )
@@ -289,10 +308,20 @@ class LivePreview:
         nodes = _needed_nodes(plan, self._bands, noise_nm)
         wavelength = plan.transfer_nm[nodes]
 
-        first = _scaled(plan.camera, COARSE_SIDE_PX)
         total = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
-        self._samples = min(SAMPLES, plan.samples_per_pixel)
-        if first.rows * first.columns * self._samples > COARSE_SHARE * total:
+        if plan.preview:
+            self._samples = min(QUICK_SAMPLES, plan.samples_per_pixel)
+            longest = max(plan.camera.rows, plan.camera.columns)
+            shrink = math.sqrt(QUICK_SHARE * plan.samples_per_pixel / self._samples)
+            first = _scaled(plan.camera, max(1, min(COARSE_SIDE_PX, int(longest * shrink))))
+            share = QUICK_SHARE
+            if max(first.rows, first.columns) < _QUICK_SIDE_MIN_PX:
+                return False
+        else:
+            self._samples = min(SAMPLES, plan.samples_per_pixel)
+            first = _scaled(plan.camera, COARSE_SIDE_PX)
+            share = COARSE_SHARE
+        if first.rows * first.columns * self._samples > share * total:
             return False
         coarse = renderer.variant(first, self._samples, self._seed(0), wavelength)
         windows = coarse.windows()
@@ -346,7 +375,8 @@ class LivePreview:
         self._extra = first.rows * first.columns * self._samples
         self._extra_budget = EXTRA_SHARE * total - self._extra
         # with one window at a time the renderer must not be shared with the run's threads
-        self._refinement = self._refine_steps(wavelength) if renderer.workers > 1 else iter(())
+        refine = renderer.workers > 1 and not plan.preview
+        self._refinement = self._refine_steps(wavelength) if refine else iter(())
         self._version = 0
         self._thread = threading.Thread(target=self._loop, name="live-preview", daemon=True)
         self._thread.start()
@@ -382,13 +412,13 @@ class LivePreview:
             few = replace(
                 tile.noise,
                 wavelength_nm=tile.noise.wavelength_nm[at : at + 1],
-                # every fourth pixel each way is plenty for a median
+                # every fourth pixel each way is plenty for a figure over the tile
                 k_dir=tile.noise.k_dir[:, ::4, ::4, at : at + 1],
                 k_sky=tile.noise.k_sky[:, :, ::4, ::4, at : at + 1],
             )
             error = relative_standard_error(few, sun=sun, sky=sky, offset=offset)
             if np.isfinite(error).any():
-                noise = float(np.median(error[np.isfinite(error)]))
+                noise = float(np.sqrt(np.mean(error[np.isfinite(error)] ** 2)))
         reflectance = self._shading.reflectance(tile.transfer, self._shading.nodes)
         return _Tile(window, reflectance, noise)
 
@@ -454,8 +484,10 @@ class LivePreview:
             now = time.monotonic()
             # spread the refinement over the first half minute
             due = spent_at_start * min(1.0, (now - self._started) / _REFINE_OVER_S)
-            refine = refining and spent_at_start - self._extra_budget <= due
-            if dirty and (urgent or now - last >= wait_s):
+            age = self.sink.preview_asked_age_s()
+            watched = age is not None and age <= WATCHED_S
+            refine = watched and refining and spent_at_start - self._extra_budget <= due
+            if dirty and (urgent or now - last >= (wait_s if watched else IDLE_INTERVAL_S)):
                 cost = self._publish()
                 last, dirty, urgent = time.monotonic(), False, False
                 wait_s = max(MIN_INTERVAL_S, _COST_MULTIPLE * cost)
@@ -504,8 +536,8 @@ class LivePreview:
         # an estimate from the first tile or two would be far off, and the finishing is unknown
         if self._stage == "rendering" and done * 10 >= len(self._tiles) and self._pixels_done:
             elapsed = time.monotonic() - self._started
-            assembly = total * plan.grid.size / 1.2e7
-            left = elapsed * (total - self._pixels_done) / self._pixels_done + assembly
+            finishing = total * plan.grid.size / FINISH_POINTS_PER_S
+            left = elapsed * (total - self._pixels_done) / self._pixels_done + finishing
         self._version += 1
         # the number travels in the picture, so that the two files cannot be mismatched
         info = PngImagePlugin.PngInfo()
@@ -520,6 +552,7 @@ class LivePreview:
                 relative_standard_error=self._noise_sum / self._noise_pixels,
             )
         state = LiveState(
+            quick=plan.preview,
             version=self._version,
             stage=self._stage,  # type: ignore[arg-type]
             width=canvas.columns,
@@ -550,9 +583,8 @@ class LivePreview:
 def live_preview(
     plan: RunPlan, sink: PreviewSink | None, check_cancelled: Callable[[], None] | None
 ) -> Iterator[LivePreview | None]:
-    """The pictures of a run for the block, or None: no sink, or a quick (``preview``) run,
-    which is over before pictures would help."""
-    if sink is None or plan.preview:
+    """The pictures of a run for the block, or None: no sink."""
+    if sink is None:
         yield None
         return
     live = LivePreview(plan, sink, check_cancelled)

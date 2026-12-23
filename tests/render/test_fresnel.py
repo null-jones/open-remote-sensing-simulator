@@ -20,6 +20,8 @@ from orss.render.fresnel import (
     node_weights,
     slab_reflectance_transmittance,
 )
+from orss.render.optical_constants import NAMED_CONSTANTS, named_constants
+from orss.scene.smooth import optical_grid
 
 #: both are closed forms in float64; what differs is rounding in a few operations
 EXACT = 1e-12
@@ -158,19 +160,26 @@ def test_nodes_and_weights() -> None:
         node_weights(-1e-9)
 
 
-@pytest.mark.parametrize(
-    ("n", "k"),
-    [(1.494, 0.0), (1.537, 0.0), (0.52, 5.0), (2.77, 8.39), (3.34, 25.0), (1.52, 2.79), (5.9, 8.5)],
-)
-def test_interpolation_between_nodes_stays_within_the_bound(n: float, k: float) -> None:
-    """ADR-0004: 0.004 absolute for glass, aluminium, stainless steel and zinc."""
-    cos = np.cos(np.linspace(0.0, np.pi / 2, 20_001))
-    cos = np.clip(cos, 0.0, 1.0)
+@pytest.mark.parametrize("name", sorted(NAMED_CONSTANTS))
+def test_interpolation_between_nodes_stays_within_the_bound(name: str) -> None:
+    """ADR-0004: below 0.004 absolute for every packaged table, at every 5 nm it has from 250
+    to 3000 nm and every angle. The largest is stainless steel's, 0.00397 at 2500 nm."""
+    wavelength = optical_grid(name)
+    n, k = named_constants(name).evaluate(wavelength)
+    cos = np.clip(np.cos(np.linspace(0.0, np.pi / 2, 2001)), 0.0, 1.0)
     lower, t = node_weights(cos)
-    table = node_reflectance(n, k)[:, 0]
-    read = (1 - t) * table[lower] + t * table[lower + 1]
-    r_s, r_p = _oracle(np.maximum(cos, 1e-12), n, k)
-    assert np.max(np.abs(read - (r_s + r_p) / 2)) < 0.004
+
+    def read(table: np.ndarray) -> np.ndarray:
+        return (1 - t)[:, None] * table[lower] + t[:, None] * table[lower + 1]
+
+    if name.startswith("glass"):
+        for thickness_mm in (0.5, 4.0, 5.0, 100.0):
+            exact = slab_reflectance_transmittance(cos[:, None], wavelength, n, k, thickness_mm)
+            for table, truth in zip(node_slab(wavelength, n, k, thickness_mm), exact, strict=True):
+                assert np.max(np.abs(read(table) - truth)) < 0.004
+    else:
+        r_s, r_p = _oracle(np.maximum(cos, 1e-12)[:, None], n, k)
+        assert np.max(np.abs(read(node_reflectance(n, k)) - (r_s + r_p) / 2)) < 0.004
 
 
 def test_node_spectra_have_one_row_a_node() -> None:

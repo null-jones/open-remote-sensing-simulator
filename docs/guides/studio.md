@@ -1,10 +1,10 @@
 # Web Studio
 
 The Studio is the browser interface of ORSS: projects, documents, runs and the image viewer.
-`orss serve` serves it with the API, on your own machine.
+`orss studio` or `orss serve` serves it with the API, on your own machine.
 
 The build also writes the licence notices of everything it put into the pages
-(`studio/dist/THIRD-PARTY-NOTICES.txt`, linked at the foot of the rail), and fails for a package
+(`studio/dist/THIRD-PARTY-NOTICES.txt`, linked from **About**), and fails for a package
 without a licence text or under a licence that is not allowed. `mise run notices` writes the
 notices of a whole download (Python, its packages, the Rust crates and the Studio) to
 `build/notices/` and the committed list `third_party/inventory.tsv`; `mise run notices-check`
@@ -13,20 +13,16 @@ download is built for.
 
 ## Start it
 
-With [mise](https://mise.jdx.dev) and git installed, copy:
+[Getting started](getting-started.md#1-install) installs ORSS and the Studio. Then, in the checkout:
 
 ```bash
-git clone https://github.com/null-jones/open-remote-sensing-simulator.git
-cd open-remote-sensing-simulator
-mise trust
-mise run setup
-mise run studio-setup
-mise run studio-build
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
 Then open <http://127.0.0.1:8000/>. Ctrl+C stops the server. The workspace folder is created
-if it is not there; it holds your projects.
+if it is not there; it holds your projects. After a `git pull`, run `mise run setup` and
+`mise run studio-build` again. If the browser says the Studio has not been built, run
+`mise run studio-build` and reload. Port 8000 taken? Add `--port 8010`.
 
 The **Car park example** needs measured spectra, which are not in the repository.
 [Get them](getting-started.md#2-get-the-spectra) into `data/openspeclib/v0.3.0/` before you start
@@ -36,10 +32,35 @@ Already have the checkout? `git pull`, then the last three commands. If the brow
 Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add
 `--port 8010`.
 
+## Open it with one command
+
+```bash
+mise exec -- uv run orss studio
+```
+
+This starts ORSS on your own machine and opens the browser at it. Run it again and it opens the
+ORSS that is already running. It keeps projects in `~/ORSS` (or `ORSS_WORKSPACE`, or
+`--workspace DIR`), listens only on 127.0.0.1, on port 8000 if that is free and on another if
+not, and always asks for an access token, which the address it opens carries in a form that
+works once. Without a browser (or with `--no-browser`) it prints that address.
+
+Except on macOS and Windows, or when `BROWSER` is set, the browser is not given the address
+itself, which other users of the machine could read in its command line, but a file only you can
+read that forwards to it. A browser installed as a Snap or Flatpak may not be allowed to open
+that file: then run `orss studio --print-address` and open the address it prints.
+
+After an upgrade, a start that finds the older version still running says so and offers to quit
+it (its running jobs go on).
+
+To stop it, open **About** (the ⓘ at the top) and choose **Quit ORSS**, or press Ctrl+C. With a
+job still running, Quit asks whether to stop it or to let it finish; a job left running goes on
+without the server. If ORSS does not start, it says why and where its log is.
+
 ## The stages
 
 The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
-at its foot, **Documents**. Set up shows the scene and its controls ([below](#set-up)), Simulate the runs, Look the images and
+at its foot, **Documents**. Set up shows the scene and its controls ([below](#set-up)), Simulate the running
+picture and earlier runs, Look the images and
 Documents the editor. The rail shows what the server says about the work: the line between two
 stages fills when the earlier one is done, a running simulation shows its percentage (with
 several, the oldest one that runs), **failed** says the last run failed, and **changed** under
@@ -55,7 +76,9 @@ the other projects, newest first. Without a project the Studio shows the list of
 half-filled circle, top right, goes round three themes: from the system's (the start) to the one
 the system does not show, then the other, then the system's again; its tooltip says which is on.
 
-**Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
+Where the server has no renderer, or cannot load it, **Simulate** and **Full quality** are off and
+a line says so; its mark holds the command that installs it. The Studio notices an installation
+when you come back to the window. **Simulate** on Set up is also off while the server cannot be
 reached.
 
 ## Set up
@@ -89,8 +112,8 @@ project has its first picture; after that the last choice stays.
 
 1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It
    opens in Set up.
-2. **Simulate**: a quick picture.
-3. **Open image** when it ends, then click a pixel for its spectrum.
+2. **Simulate**: a quick picture, shown while it is made.
+3. **Look** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack: an OpenSpecLib release in
 `data/openspeclib/` (see above), or what `ORSS_MATERIAL_PACK` (a saved pack) or
@@ -104,7 +127,15 @@ time the example is made). Without it, or where it has no vehicles or cannot be 
 fewer, simple box cars and no trees, and Set up, the run check and the scene
 document say so.
 
-On **Simulate**, choose the run and the quality, **Preview** or **Full**.
+## Simulate
+
+The picture of the running simulation fills the page: a rough first pass, then the finished parts,
+with the time left, the light paths per pixel and the noise where the server states them, and one
+**Stop**. A stopped run keeps nothing. Beside a finished quick picture, **Full quality** simulates
+the same saved run at full size, with its size and time on the button; it becomes the main button
+once you have looked at the quick picture. Earlier runs are a strip of small pictures; choosing one
+shows it, and a run that has ended can be removed there (its files stay). When a run fails the page
+says why and leads to Set up, or to the document that names something that is not there.
 
 ## The image
 
@@ -112,7 +143,10 @@ A run's picture opens as its `quicklook.png`, and **True colour** is the same ba
 alone keeps its range; **Black**, **White** or other bands stretch between percentiles instead,
 exactly as set. A range the Studio chooses itself is at least 5 % of the value and twenty times
 the recorded sampling noise, so noise does not look like contrast. **Reset contrast** returns to
-the start. Images are listed newest first; the run's notes are under **Limits of this picture**.
+the start. Images are listed newest first; the run's notes are under **Caveats**.
+
+Look picks three pixels on different materials; **≈** and hollow points mean that more than 5 %
+of that pixel or area has a typed-in spectrum, not a measured one (older pictures show no mark).
 
 ## Before rendering
 

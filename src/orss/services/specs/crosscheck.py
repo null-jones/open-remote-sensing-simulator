@@ -56,7 +56,14 @@ from orss.scene.mesh_slots import (
     slot_problems,
 )
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import Material, Mesh, SceneSpec, TabulatedSpectrum
+from orss.scene.spec.models import (
+    GlassMaterial,
+    Material,
+    Mesh,
+    MetalMaterial,
+    SceneSpec,
+    TabulatedSpectrum,
+)
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -115,6 +122,9 @@ MAX_TOTAL_MESH_BYTES = 256 * 1024 * 1024
 """Most mesh bytes read for one scene."""
 DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
+MIN_COVERAGE = 0.999
+"""``orss.core.response.DEFAULT_MIN_COVERAGE``, repeated because importing it loads NumPy, which
+opening a document must not. A test holds the two together."""
 
 
 LOW_SENSOR_ALTITUDE_M = 3000.0
@@ -217,7 +227,13 @@ def _band_issues(
         core, full = band.support_nm(CORE_SUPPORT_LOG2), band.support_nm(FULL_SUPPORT_LOG2)
         if beyond_simulated_range(full[1]):
             continue  # refused by thermal_issues; a wider grid would not help
-        if not _covers(grid, core):
+        short = (
+            band.response is not None
+            and band.response.coverage(grid.start_nm, grid.stop_nm) < MIN_COVERAGE
+        )
+        if short:
+            severity = Severity.ERROR  # the run's band averages refuse it
+        elif not _covers(grid, core):
             severity = Severity.ERROR
         elif not _covers(grid, full):
             severity = Severity.WARNING
@@ -231,6 +247,11 @@ def _band_issues(
         if len(issues) > MAX_ISSUES:
             break  # more than can be shown; the caller's cap says so
         level = CORE_SUPPORT_LOG2 if severity is Severity.ERROR else FULL_SUPPORT_LOG2
+        share = (
+            None if band.response is None else band.response.coverage(grid.start_nm, grid.stop_nm)
+        )
+        if share is not None and share < MIN_COVERAGE:
+            level = FULL_SUPPORT_LOG2
         low, high = band.support_nm(level)
         needed_low, needed_high = min(needed_low, low), max(needed_high, high)
         what = "must" if severity is Severity.ERROR else "should"
@@ -238,6 +259,12 @@ def _band_issues(
             subject = f"the generated band {band.id!r}"
         else:
             subject = f"band {band.id!r}"
+        detail = f"response down to 2^-{level:g}"
+        if share is not None and share < MIN_COVERAGE:
+            detail = (
+                f"the grid must hold {MIN_COVERAGE:g} of its response and holds "
+                f"{math.floor(share * 1e5) / 1e5:g}"
+            )
         issues.append(
             Issue(
                 "sensor",
@@ -245,7 +272,7 @@ def _band_issues(
                 IssueCode.BAND_OUTSIDE_GRID,
                 f"{subject} (centre {_near(band.center_nm)} nm, "
                 f"FWHM {_near(band.fwhm_nm)} nm) {what} be "
-                f"covered from {_down(low)} to {_up(high)} nm (response down to 2^-{level:g}), but "
+                f"covered from {_down(low)} to {_up(high)} nm ({detail}), but "
                 f"{covered}; {hint}",
                 band.id,
                 severity=severity,
@@ -302,6 +329,9 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     for name, material in scene.materials.items():
         if len(issues) > MAX_ISSUES:
             break
+        if isinstance(material, GlassMaterial | MetalMaterial):
+            issues += _optical_range_issues(name, material, need_low, need_high)
+            continue
         if not isinstance(material, Material):
             continue  # a layered surface names materials of this table, checked on their own
         spectrum = material.reflectance
@@ -332,6 +362,34 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     return issues
 
 
+def _optical_range_issues(
+    name: str, material: GlassMaterial | MetalMaterial, need_low: float, need_high: float
+) -> list[Issue]:
+    """Optical constants are never extrapolated, so the sensor's bands must lie within them."""
+    # here, not at the top: it loads NumPy, which checking other documents does without
+    from orss.scene.smooth import constants_name, optical_grid
+
+    grid = optical_grid(constants_name(material))
+    low, high = float(grid[0]), float(grid[-1])
+    what = constants_name(material).replace("_", " ")
+    if isinstance(material, GlassMaterial) and isinstance(material.interior, TabulatedSpectrum):
+        inside = material.interior.wavelength_nm
+        low, high = max(low, inside[0]), min(high, inside[-1])
+    if low <= need_low and high >= need_high:
+        return []
+    return [
+        Issue(
+            "scene",
+            json_pointer(["materials", name]),
+            IssueCode.SPECTRUM_OUTSIDE_GRID,
+            f"material {name!r} ({what}) is known from {_up(low)} to {_down(high)} nm but the "
+            f"sensor's bands need {_down(need_low)} to {_up(need_high)} nm; spectra are never "
+            "extrapolated: use bands inside that range or another material",
+            name,
+        )
+    ]
+
+
 def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
     if "dn" not in run.outputs or sensor.optics.aperture_diameter_mm is not None:
         return []
@@ -342,7 +400,8 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
             f"/outputs/{index}",
             IssueCode.MISSING_DEPENDENCY,
             "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
-            "add it to the sensor or remove 'dn' (the real-sensor presets have none)",
+            "add it to the sensor or remove 'dn' (the Sentinel-2, Landsat and WorldView presets "
+            "have none)",
             "dn",
         )
     ]
@@ -593,7 +652,12 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
     except SpecLoadError as exc:
         raise SpecLoadError(with_source(exc.issues, run_source)) from None
     run_result = check_data(
-        parsed.data, "run", lines=parsed.lines, source=run_source, _from_text=True
+        parsed.data,
+        "run",
+        lines=parsed.lines,
+        source=run_source,
+        catalog=catalog,
+        _from_text=True,
     )
     if not run_result.ok or not isinstance(run_result.spec, RunSpec):
         raise SpecValidationError(run_result.issues)

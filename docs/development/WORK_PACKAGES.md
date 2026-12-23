@@ -54,6 +54,7 @@ In the order of the table; k can run beside c. Tracing such scenes is WP-1.16 an
 | Package | Acceptance | Needs | Review |
 |---|---|---|---|
 | WP-2.11b Read once, hashes held | Content and input hashes of every example and of recipe outputs are fixed in a test. One rule leaves out later-added unset fields, replacing the hand-written cases. Each distinct scene text is validated once per process: patching one object validates at most 2 times (now 4), checking a run once (now 3). No consumer changes a cached scene | none | B |
+| WP-2.11b2 Fast edits | An edit inside one material, object or scatter entry costs what the entry costs, not what the scene does, where it can: saved bytes, hashes, error texts and undo are as before. A material in use, like any entry named elsewhere in the scene, takes the full way | b | B |
 | WP-2.11c Trees by ground layer and among buildings | Obstacles are found through an index: every example expands to the same bytes, and 2,000 trees among 2,900 houses need at most a tenth of today's comparisons (counted, not timed). `on` and `not_on` name ground layers: no copy on an excluded layer, density on the layer as asked (\|z\| < 5), soft-edged layers refused | b, 2.10b | B |
 | WP-2.11k Dataset chips from one site | A dataset recipe `site` takes a saved scene and draws camera place, sun and scatter seeds. Chips whose ground overlaps never fall in different splits. 20 chips from one site build, resume and pass `orss dataset check`. The site is read and validated once per process | b, 2.7 | A |
 | WP-2.11d Tables of places | `layout: {type: table, path, sha256}` in `scatter`, `region` then not needed, choices get a `name`. A safe reader: no links, 32 MB, exact columns, finite numbers, unique ids, errors naming row and column, fuzzed. Files are never overwritten; an older revision still loads its table. The same objects as table and as list give the same labels and picture. Command-line import. At most 20,000 objects in all until f | b | A |
@@ -81,6 +82,7 @@ A critical review of the whole project ([docs/development/reviews/2026-12-21-cri
 | WP-1.4k Gas and scattering in runs | `orss run` uses the scattering atmosphere with the gas table; absorption bands agree with a hand calculation for a satellite and a drone; results cached safely | 1.4j, 1.9b, 1.10a | A |
 | WP-1.9c Measured sun | Runs can use the measured solar spectrum (TSIS-1 HSRS, fetched by each user, never bundled); wavelengths converted from vacuum to air where the rest of the simulator uses air; Fraunhofer lines appear at the right place and depth for a 1 nm and a 5 nm sensor | 1.4k | A |
 | WP-1.15 Glass and bare metal | Windows, windscreens and bare metal reflect the sky and the sun by Fresnel's equations with a roughness, checked against closed forms | 1.5b | A |
+| WP-1.15e Glass in use | Windows and car glass on library objects, L1 cases, pictures for the owner. **Before `glossy` becomes the default:** from diffuse hits, sample the sun's mirrored lobe too and combine it with the cosine sampling by multiple importance sampling (one or two more rays per diffuse hit), so that the rare bright pixels glass throws go and the noise estimate is right; no clamp, and no lobe wider than 0.1 | 1.15d | A |
 | WP-1.7d Optical blur of the sensor | A run applies the sensor's point spread function (diffraction, aberrations, motion, jitter; the detector footprint only once) to the radiance of each band before noise; a slanted edge reproduces the configured MTF within 3% at Nyquist; energy conserved; independent of tiles; labels stay the geometric truth. Brought forward from phase 3 because dataset images and comparisons with photographs need it | 1.10a | A |
 | WP-1.14 View angle over the frame | Atmosphere and sensor geometry vary over a wide image instead of one angle per frame; pushbroom lines have their own position | 1.10a, 1.4k | A |
 
@@ -401,5 +403,4 @@ Every package in this phase is verified by using the running app or, for the MCP
 
 ## Backlog
 
-- The server says whether a renderer is installed (the Studio now learns it from a refused run).
 - On Simulate, Start run is off while the server is down (for the Simulate developer).

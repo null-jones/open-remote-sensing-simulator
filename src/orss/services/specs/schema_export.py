@@ -1,7 +1,7 @@
 """JSON Schema for every spec document, for form generators, editors and LLMs.
 
-One file per document kind, ``<kind>.schema.json`` (the four spec documents and
-``material_pack_build_request``), in JSON Schema draft 2020-12
+One file per document kind, ``<kind>.schema.json`` (the four spec documents, the dataset
+document and ``material_pack_build_request``), in JSON Schema draft 2020-12
 as produced by pydantic in validation mode: titles (with units), descriptions,
 enums (``enum``/``const``), bounds, defaults and the ``type`` discriminator of
 every union are present, plus the cross-field rules JSON Schema can express
@@ -61,9 +61,9 @@ def _add_titles(schema: dict[str, Any]) -> None:
 
 
 SCHEMA_KINDS = (*SPEC_MODELS, BUILD_REQUEST_KIND)
-"""Every schema written: the spec document kinds, then the material-pack build request (a JSON
-document, not a spec: it has no ``kind`` property and its ``schema_version`` is the string
-``"1.0.0"``)."""
+"""Every schema written: the spec document kinds, then the
+material-pack build request (a JSON document, not a spec: it has no ``kind`` property and its
+``schema_version`` is the string ``"1.0.0"``)."""
 
 
 def json_schema(kind: str) -> dict[str, Any]:

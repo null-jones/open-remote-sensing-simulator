@@ -19,6 +19,7 @@ from orss.atmosphere.model import IsotropicSky
 from orss.errors import RenderError
 from orss.render.camera import direction_vector
 from orss.render.geometry import Instance
+from orss.render.gloss import lobe_albedo
 from orss.render.materials import Gloss, Lambertian, Mixture, Texture, constant_curve
 from orss.render.renderer import Renderer
 from orss.render.scene import build_scene
@@ -317,3 +318,29 @@ def test_gloss_is_reciprocal():
         k_dir, _, _ = image(renderer)
         values.append(k_dir.mean((0, 1)) / math.cos(math.radians(sun)))
     np.testing.assert_allclose(values[0], values[1], rtol=2e-4)
+
+
+@pytest.mark.parametrize("alpha", [0.01, 0.05, 0.063, 0.2, 1.0])
+def test_the_lobes_albedo_against_a_quadrature_over_slopes(alpha):
+    """An integral over microfacet slopes, which shares nothing with the renderer's over
+    visible normals. Equally spaced points were 0.0035 low near ``alpha`` 0.063."""
+    x, w = np.polynomial.legendre.leggauss(1500)
+    s, w = (x + 1) / 2, w / 2
+    q = (1 - s) ** 4  # the share of slopes above the current one, clustered in the tail
+    slope = alpha * np.sqrt((1 - q) / q)[:, None]
+    weight = 4 * (1 - s) ** 3 * w
+    phi = (np.arange(720) + 0.5) * math.pi / 720
+    cos_h = 1 / np.sqrt(1 + slope**2)
+
+    def g1(c):
+        return 2 / (1 + np.sqrt(1 + alpha**2 * (1 / np.maximum(c, 1e-12) ** 2 - 1)))
+
+    mu = np.array([0.02, 0.1, 0.3, 0.7, 1.0])
+    want = np.empty(mu.size)
+    for i, m in enumerate(mu):
+        o_h = (slope * np.cos(phi) * math.sqrt(1 - m**2) + m) * cos_h
+        cos_i = 2 * o_h * cos_h - m
+        good = (o_h > 0) & (cos_i > 0)
+        value = np.where(good, o_h / (cos_h * m) * g1(m) * g1(cos_i), 0.0)
+        want[i] = value.mean(1) @ weight
+    assert lobe_albedo(alpha, mu)[0] == pytest.approx(want, abs=3e-4)

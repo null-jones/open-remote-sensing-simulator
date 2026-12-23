@@ -620,3 +620,30 @@ def test_a_file_that_cannot_be_kept_is_not_discarded(
     finally:
         view.chmod(0o644)
     assert view.read_bytes() == content
+
+
+def test_a_huge_tabulated_response_is_an_issue(call: Call) -> None:
+    """WP-2.13e: values near the largest float are refused with a message, not a failure."""
+    call("create_project", project="huge", name="Huge")
+    reply = call(
+        "write_document",
+        project="huge",
+        kind="sensor",
+        name="main",
+        content=(
+            "kind: sensor\nschema_version: 0\nbands:\n  type: list\n  items:\n"
+            "    - {id: b, center_nm: 550, fwhm_nm: 50, response: {wavelength_nm: [500, 550, 600],"
+            " relative_response: [0.0, 1.0e+308, 0.0]}}\n"
+            "camera: {type: gsd, gsd_m: 5, swath_m: 100}\nplatform: {altitude_m: 500000}\n"
+        ),
+    )
+    assert "internal_error" not in str(reply.data)
+    assert "at most 1e+06" in str(reply.data) + str(reply.blocks)
+
+
+def test_a_cursor_that_is_too_long_is_an_invalid_cursor_too(project: Call) -> None:
+    refused = project("open_project", cursor="c" * 501)
+    assert refused.data["error"]["code"] == "invalid_cursor"
+    # the schema still says how long one may be, and other mistakes are still the schema's
+    other = project("open_project", cursor=5)
+    assert other.data["error"]["code"] == "invalid_arguments"

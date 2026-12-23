@@ -24,9 +24,10 @@ from pydantic import ValidationError
 from starlette.applications import Starlette
 
 from orss import __version__
-from orss.errors import OrssError
+from orss.errors import InvalidCursorError, OrssError
 from orss.mcp import content, results
 from orss.mcp.tools import DEFAULT_AUTHOR, TOOLS, Context, ToolSpec
+from orss.services.dataset_jobs import register_dataset_operation
 from orss.services.drafts import DraftStore
 from orss.services.jobs import JobRunner
 from orss.services.preload import load_all
@@ -104,6 +105,13 @@ async def call_tool(
     try:
         parsed = spec.arguments.model_validate(arguments)
     except ValidationError as exc:
+        # too long a cursor is a bad cursor like any other, not a mistake in the arguments
+        if all(e["loc"] == ("cursor",) and e["type"] == "string_too_long" for e in exc.errors()):
+            return results.service_error(
+                InvalidCursorError(
+                    "cursor is too long; pass back the next_cursor of a previous page unchanged"
+                )
+            )
         return results.invalid_arguments(name, exc, list(spec.arguments.model_fields))
     if spec.waiter is not None:
         try:
@@ -170,6 +178,7 @@ def build_server(workspace: Workspace, runner: JobRunner | None = None) -> Serve
 def run_stdio(workspace: Workspace) -> None:
     """Serve one client over standard input and output until it closes. Logs go to stderr."""
     register_run_operation()
+    register_dataset_operation()
     server = build_server(workspace)
 
     async def serve() -> None:
@@ -272,6 +281,7 @@ def run_http(
     import uvicorn
 
     register_run_operation()
+    register_dataset_operation()
     app = http_app(workspace, host=host, port=port, allowed_hosts=allowed_hosts)
     uvicorn.run(app, host=host.strip("[]"), port=port, log_level="info")
 

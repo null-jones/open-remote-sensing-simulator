@@ -72,6 +72,12 @@ def test_a_building_the_slope_buries_is_reported(write_run: RunWriter, tmp_path:
     scene["objects"]["hut"]["transform"]["translation_m"] = [0, 0, 1.5]
     check = check_run_file(write_run(scene))
     assert "buried_by_slope" in [p.code for p in check.geometry.problems]
+    # review S4: on a plinth it stands at the middle height, and the uphill end still buries it
+    scene["objects"]["hut"] |= {"seat": "plinth"}
+    scene["objects"]["hut"]["geometry"]["size_m"] = [200, 4, 2]
+    scene["objects"]["hut"]["transform"]["translation_m"] = [0, 0, 1.0]
+    check = check_run_file(write_run(scene))
+    assert "buried_by_slope" in [p.code for p in check.geometry.problems]
 
 
 def test_the_3d_view_refuses_and_says_what_is_missing() -> None:

@@ -11,10 +11,12 @@ import orss
 from orss.api import (
     routes_catalog,
     routes_checks,
+    routes_datasets,
     routes_documents,
     routes_jobs,
     routes_products,
     routes_scene3d,
+    routes_studio,
 )
 from orss.api.context import Context
 from orss.api.errors import ApiError, install_error_handlers
@@ -23,6 +25,7 @@ from orss.services.errors_info import ServiceErrorInfo
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
+from orss.services.studio import HELLO_PATH, StudioSession
 
 __all__ = [
     "API_PREFIX",
@@ -63,6 +66,8 @@ class ServerSettings:
     """Offer the job runner's ``test.*`` operations, for trying out an interface."""
     max_concurrent_jobs: int | None = None
     max_body_bytes: int = field(default=MAX_BODY_BYTES)
+    studio: StudioSession | None = None
+    """The run of ``orss studio``: its token and port replace :attr:`token`."""
 
 
 def default_studio_dir() -> Path | None:
@@ -121,14 +126,18 @@ def create_app(settings: ServerSettings) -> FastAPI:
             "5XX": {"model": ServiceErrorInfo, "description": "The server failed."},
         },
     )
-    app.state.context = Context(workspace, runner, token=settings.token)
+    session = settings.studio
+    token = settings.token if session is None else session.record.token
+    app.state.context = Context(workspace, runner, token=token, studio=session)
     for module, tag in (
         (routes_catalog, "catalog"),
         (routes_documents, "projects"),
         (routes_jobs, "jobs"),
+        (routes_datasets, "datasets"),
         (routes_products, "products"),
         (routes_checks, "checks"),
         (routes_scene3d, "view3d"),
+        (routes_studio, "studio"),
     ):
         app.include_router(module.router, prefix=API_PREFIX, tags=[tag])
     _serve_studio(app, settings.studio_dir or default_studio_dir())
@@ -138,6 +147,15 @@ def create_app(settings: ServerSettings) -> FastAPI:
         allowed_hosts=settings.allowed_hosts,
         allowed_origins=settings.allowed_origins,
         max_body_bytes=settings.max_body_bytes,
-        token=settings.token,
+        token=token,
+        # Cookies ignore the port: without it in the name, two Studios would sign each other out.
+        cookie_name="orss_token" if session is None else f"orss_token_{session.record.port}",
+        redeem=None if session is None else session.redeem,
+        open_paths=() if session is None else (HELLO_PATH,),
+        **(
+            {}
+            if session is None
+            else {"unauthorized": "Run `orss studio` again to open a signed-in page."}
+        ),
     )
     return app

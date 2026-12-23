@@ -288,6 +288,8 @@ def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Docum
     wall = min(params.width_m * 0.5, 30.0)
     add("building", {"type": "box", "size_m": [mm(wall), 5.0, 3.5]},
         [0.0, mm(half_y + 2.501), 1.75], use("roof"), "building")  # fmt: skip
+    # on terrain: a floor at the middle height of its ground, on a concrete plinth
+    objects["building"] |= {"seat": "plinth", "plinth_material": use("concrete")}
     seat = (half_x - PATH_M - 0.8, 0.2 * half_y)
     if benches:
         objects["bench"] = mesh_object(

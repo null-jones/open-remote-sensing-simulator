@@ -14,6 +14,7 @@ const PLURAL: Record<Kind, string> = {
   sensor: 'Sensors',
   atmosphere: 'Atmospheres',
   run: 'Runs',
+  dataset: 'Datasets',
 };
 
 /** `watch` joins the list to the poll loop (lib/poll.ts), as the rail of a project also does. */

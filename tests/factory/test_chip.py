@@ -22,8 +22,10 @@ from PIL import Image
 from orss.core import SpectralGrid
 from orss.errors import OrssError
 from orss.factory import chip as chip_module
+from orss.factory.checks import chip_noise
 from orss.factory.chip import RGB_WHITE, draw_overlay, export_chip
 from orss.factory.labels import CLASSES, SURFACES
+from orss.factory.noise import MEDIAN_OF_TRUE, REGIONS
 from orss.instrument import (
     band_set_from_spec,
     detector_parameters_from_spec,
@@ -189,10 +191,13 @@ def _run(
     ground_class: str = "ground",
     instance_value: int = 1,
     labels: Mapping[str, Any] | None = None,
+    other_class: int = 0,
 ) -> Path:
-    """A run output of 40 x 40 pixels."""
+    """A run output of 40 x 40 pixels; ``other_class`` of the car's pixels are classed as
+    ground."""
     instance = np.where(MASK, instance_value, 0).astype(np.int32)
     classes = np.where(MASK, 1, 0).astype(np.int16)
+    classes.ravel()[np.flatnonzero(MASK)[:other_class]] = 0
     saturated = np.zeros((ROWS, COLUMNS, 5), bool)
     saturated[0, :4, 0] = True
     saturated[1, :4, 1] = True
@@ -277,6 +282,7 @@ def test_wp27_p3_a_chip_holds_these_files(chip: tuple[Path, dict[str, Any]]) -> 
         "ATTRIBUTION.md",
         "abundance.npy",
         "annotations.json",
+        "attributions.json",
         "chip.json",
         "image.tif",
         "mask_class.png",
@@ -416,8 +422,16 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
         "material_pack_sha256": ["ab" * 32],
         "samples_per_pixel": 64,
         "assets": [],
+        "gap_fills": [],
+        "core": None,  # a hand-made run names none
     }
     assert facts["view_and_sun_verified"] is True
+    assert facts["vehicle_pixels_of_another_class"] == 0
+    shares = facts["material_share"]
+    assert list(shares) == MATERIALS
+    assert shares["grass_dry"] == pytest.approx(float(_abundance()[:, :, 1].mean()), abs=1e-6)
+    credits = json.loads((out / "attributions.json").read_text())
+    assert credits == {"assets": [], "spectra": [], "collections": []}
     assert facts["band_names"] == list(NAMES)
     image = tifffile.imread(out / "image.tif")
     digest = hashlib.sha256(b"<f4(40, 40, 5)" + image.tobytes()).hexdigest()
@@ -435,25 +449,43 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
     ]
 
 
+def test_wp27_p4_a_vehicle_pixel_of_another_class_is_counted_not_repaired(
+    tmp_path: Path,
+) -> None:
+    """The run says ground where its instance mask says car: the chip keeps both and counts."""
+    run = _run(tmp_path / "run", other_class=3)
+    facts = export_chip(run, SCENE, SENSOR, tmp_path, tmp_path / "out", "0")
+    classes = np.asarray(Image.open(tmp_path / "out" / "mask_class.png"))
+    assert facts["vehicle_pixels_of_another_class"] == 3
+    assert np.sum((classes != CLASSES.index("vehicle")) & MASK) == 3
+
+
 def test_wp27_p3_noise_is_recorded_for_sunlit_and_shadow(
     chip: tuple[Path, dict[str, Any]],
 ) -> None:
     _, facts = chip
-    sunlit, shadowed = facts["noise"]["sunlit"], facts["noise"]["shadowed"]
-    assert (sunlit["pixels"], shadowed["pixels"]) == (28 * ROWS, 8 * ROWS)
+    sunlit, shadowed = facts["noise"]["sunlit_ground"], facts["noise"]["shadowed_ground"]
+    ground_sunlit, ground_shadowed = (SHADOW <= 0.05) & ~MASK, (SHADOW >= 0.95) & ~MASK
+    assert (sunlit["pixels"], shadowed["pixels"]) == (ground_sunlit.sum(), ground_shadowed.sum())
+    assert facts["noise"]["vehicles"]["pixels"] == MASK.sum()
+    assert facts["noise"]["other_objects"]["pixels"] == 0
+    assert facts["noise"]["trees_and_shrubs"]["pixels"] == 0
     green = sunlit["bands"]["560"]
     signal = (RADIANCE * _electrons_per_radiance())[:, :, 1]
     # the 1 nm grid and the rounding to 5 decimals: 0.1 %
-    electrons = float(np.median(signal[SHADOW <= 0.05]))
+    electrons = float(np.median(signal[ground_sunlit]))
     assert green["electrons"] == pytest.approx(electrons, rel=1e-3, abs=0)
     assert shadowed["bands"]["560"]["electrons"] == pytest.approx(
-        float(np.median(signal[SHADOW >= 0.95])), rel=1e-3, abs=0
+        float(np.median(signal[ground_shadowed])), rel=1e-3, abs=0
     )
     # shot, read and quantisation noise of the budget, by hand
     gain = 20000 / 4095
     expected = np.sqrt(electrons + 25 + gain**2 / 12) / electrons
     assert green["sensor"] == pytest.approx(expected, rel=1e-3, abs=0)
-    assert green["render"] == pytest.approx(0.004, rel=1e-3, abs=0)
+    # the layer's median over the median of a standard error from four sets
+    assert green["render"] == pytest.approx(0.004 / 0.888, rel=2e-3, abs=0)  # 5 decimals
+    # the root mean square of a constant layer is the constant, not divided
+    assert green["render_rms"] == pytest.approx(0.004, rel=2e-3, abs=0)
     assert sunlit["bands"]["840"]["render"] is None
     # four pixels saturated in one band and four others in another
     assert facts["saturated_share"] == pytest.approx(8 / 1600)
@@ -563,3 +595,55 @@ def test_wp27_p3_the_camera_is_the_run_s(chip: tuple[Path, dict[str, Any]]) -> N
     found = chip_module._camera(extra)
     points = np.array([[0.0, 0.0, 0.0], [2.0, -1.0, 0.5], [-1.0, 1.5, 1.2]])
     assert found.project(points)[0] == pytest.approx(CAMERA.project(points)[0], abs=1e-9)
+
+
+def test_wp27_the_median_factor_fits_the_renderers_noise_groups() -> None:
+    """``render = median(layer) / MEDIAN_OF_TRUE`` holds for this many independent groups."""
+    tracer = pytest.importorskip("orss.render.tracer")
+    medians_of_chi2 = {3: 2.365974}  # tabulated medians of chi-squared, by degrees of freedom
+    freedom = tracer.NOISE_GROUPS - 1
+    expected = math.sqrt(medians_of_chi2[freedom] / freedom)
+    assert pytest.approx(expected, abs=5e-4) == MEDIAN_OF_TRUE
+
+
+def test_wp27_vehicles_trees_and_other_objects_have_regions_of_their_own() -> None:
+    instance = np.array([[0, 1, 2, 3, 3, 3]])  # ground, a car, a building, a tree
+    names = ("ground", "vehicle", "building", "tree", "shrub", "tree")
+    classes = np.array([[CLASSES.index(n) for n in names]], np.uint8)
+    layer = np.array([[0.001, 0.002, 0.004, 0.01, 0.03, 0.05]], np.float32)
+    layers = {
+        "shadow_fraction": np.zeros((1, 6), np.float32),
+        "instance_mask": instance,
+        "radiance_noise_560nm": layer,
+    }
+    params = detector_parameters_from_spec(SENSOR)
+    signal = np.full((1, 6, 1), 1000.0)
+    found = chip_module._noise(layers, signal, params, [560.0], [1], classes)
+    assert {k: v["pixels"] for k, v in found.items()} == {
+        "sunlit_ground": 1,
+        "shadowed_ground": 0,
+        "vehicles": 1,
+        "trees_and_shrubs": 3,
+        "other_objects": 1,
+    }
+    band = found["trees_and_shrubs"]["bands"]["560"]
+    assert band["render"] == pytest.approx(0.03 / 0.888, rel=1e-3, abs=0)
+    assert band["render_rms"] == pytest.approx(
+        math.sqrt((0.01**2 + 0.03**2 + 0.05**2) / 3), rel=1e-3, abs=0
+    )
+
+
+def test_a_held_region_is_judged_by_its_root_mean_square() -> None:
+    """The median of the recorded noise reads far too low where few paths carry it, so a region
+    that holds a set back is judged by the root mean square; the others by the median."""
+    under = {"render": 0.005, "render_rms": 0.009, "sensor": 0.01}
+    empty = {"pixels": 0, "bands": {}}
+    noise = dict.fromkeys(REGIONS, empty)
+    noise["sunlit_ground"] = {"pixels": 500, "bands": {"840": under}}
+    noise["trees_and_shrubs"] = {"pixels": 500, "bands": {"840": under}}
+    found = chip_noise({"recipe": "car_park", "noise": noise})
+    assert found.state == "above"
+    assert found.ratios["sunlit_ground"] == (pytest.approx(0.9), "840")
+    assert found.ratios["trees_and_shrubs"] == (pytest.approx(0.5), "840")
+    (line,) = found.lines
+    assert line.startswith("sunlit ground, 840 nm: render 0.0090")

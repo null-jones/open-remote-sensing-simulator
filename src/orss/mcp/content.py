@@ -23,7 +23,7 @@ __all__ = [
     "read_resource",
 ]
 
-DocumentKind = Literal["scene", "sensor", "atmosphere", "run"]
+DocumentKind = Literal["scene", "sensor", "atmosphere", "run", "dataset"]
 ExampleSize = Literal["minimal", "full"]
 
 INSTRUCTIONS = (
@@ -38,7 +38,10 @@ EXAMPLE_NOTES: dict[str, str] = {
     "scene": _SHARED_NOTE
     + " Parts of one thing share group, instance_id and semantic_class (the truck)."
     + " A material can instead name a measured class, {type: class, class: paint.automotive.red} "
-    "(an unknown class is refused with near matches), and a scatter block places many copies "
+    "(an unknown class is refused with near matches). Glass is "
+    "{type: glass, glass: green}; polished, unweathered metal is {type: metal, metal: aluminium, "
+    "roughness: 0.2} (weathered metal stays a spectrum). A scatter "
+    "block places many copies "
     "(rows or random): see detail=json_schema.",
     "sensor": _SHARED_NOTE
     + " Hyperspectral sensors give evenly spaced bands with the regular form instead of a list: "
@@ -46,20 +49,24 @@ EXAMPLE_NOTES: dict[str, str] = {
     "is start_nm plus a whole number of steps). Beyond about 1000 nm set the detector values "
     "too: the defaults are a silicon detector's.",
     "atmosphere": _SHARED_NOTE,
+    "dataset": "A dataset is not part of a run: it draws its own scenes (car parks and lawns). "
+    "plan_dataset says what it would make, start_dataset renders it.",
     "run": _SHARED_NOTE
     + " To switch a run from a document to a preset with a merge patch, delete the path: "
-    '{"sensor": {"preset": "landsat8_oli", "path": null}}. The real-sensor presets have no '
-    "aperture, so a run using one cannot ask for dn; generic_vnir_swir_10nm has one.",
+    '{"sensor": {"preset": "landsat8_oli", "path": null}}. The Sentinel-2, Landsat and '
+    "WorldView presets have no aperture, so a run using one cannot ask for dn; the Wyvern, "
+    "Safran and generic presets have one.",
 }
 
 GUIDE = """\
 # Working with ORSS
 
-ORSS simulates spectral imagery. A PROJECT holds four kinds of DOCUMENT (YAML):
+ORSS simulates spectral imagery. A PROJECT holds five kinds of DOCUMENT (YAML):
 - scene: flat ground, objects, their materials, the sun
 - sensor: spectral bands, camera, platform altitude (or use a preset)
 - atmosphere: profile, aerosol, water vapour (or use a preset)
 - run: which scene, sensor and atmosphere to simulate, seed and outputs
+- dataset: how to draw many scenes, for labelled training images (see below)
 
 ## Workflow
 1. open_project (no argument lists projects) or create_project.
@@ -133,6 +140,14 @@ start_run(project, run) simulates a run: at-sensor spectral cube, true-colour pi
 labels. It returns a job_id and an estimate at once; watch_job shows progress and, when done,
 the picture and the warnings. Use preview=true first. Tell the user the warnings: results are
 not yet validated against field measurements.
+
+## Datasets (training images)
+write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the
+splits, the time and the disk, then start_dataset: it returns a job_id at once. watch_job
+shows progress; get_dataset_report says whether the set is complete, whether it may be released
+and what to do next; view_dataset_chip shows one chip with its vehicle boxes. A build above
+24 hours, or over half the free disk, is refused until confirm_long is true: ask the user
+first. A build that stopped is started again; finished chips are kept.
 
 ## Not available yet
 - Images come only from start_run. If it is not in your tools, this server cannot render: say

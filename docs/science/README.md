@@ -22,7 +22,7 @@ K_sky_j(λ) = Σ_h w_sky_j(h) Π_{s ∈ h} ρ_s(λ)        [1]
 
 The tracer is ORSS's own, in Python with Intel Embree for the ray hits. Surfaces in a scene file are Lambertian, and leaves also transmit. Gloss, glass and bare metal exist in the renderer, but a scene file cannot use them.
 
-The sampling noise of a pixel falls as one over the square root of the samples. By default a run writes an upper estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
+The sampling noise of a pixel falls as one over the square root of the samples. By default a run writes an estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
 
 Read: [rendering](physics/rendering.md), [the choice of method](../development/adr/0001-render-decomposition.md).
 
@@ -81,7 +81,7 @@ Read: [instrument](physics/instrument.md), [optics of glass and metal](physics/o
 
 The ground is a flat plane, or follows an elevation file (GeoTIFF) as a triangle mesh. The atmosphere is computed for the mean ground, not for each height.
 
-Read: [geodesy and elevation files](physics/geodesy.md), [terrain in a scene](../guides/specs.md#terrain), [the decision](../development/adr/0003-georeferencing-and-terrain.md).
+Read: [geodesy and elevation files](physics/geodesy.md), [a scene on real terrain](../guides/terrain.md), [the decision](../development/adr/0003-georeferencing-and-terrain.md).
 
 ## Validation, and what is not validated
 

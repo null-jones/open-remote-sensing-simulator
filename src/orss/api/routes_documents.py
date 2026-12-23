@@ -40,7 +40,7 @@ __all__ = ["router"]
 
 router = APIRouter()
 
-Kind = Literal["scene", "sensor", "atmosphere", "run"]
+Kind = Literal["scene", "sensor", "atmosphere", "run", "dataset"]
 _DOCUMENT = "/projects/{slug}/documents/{kind}/{name}"
 
 

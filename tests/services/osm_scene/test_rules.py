@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from tests.services.osm_scene.test_builder import FRAME, Map, valid
+from tests.services.osm_scene.test_builder import FRAME, Map, buildings, valid
 
 from orss.errors import (
     InvalidGeoValueError,
@@ -32,7 +32,7 @@ from orss.services.specs.documents import check_data
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
-NO_WEAR = BuilderOptions(wear=0.0)
+NO_WEAR = BuilderOptions(wear=0.0, pitched_roofs=False)
 
 
 def built(made: Map, options: BuilderOptions = NO_WEAR, half_m: float = 100, seed: int = 1):
@@ -54,11 +54,11 @@ def top(scene: BuiltScene, x: float, y: float) -> str:
 
 
 def heights(scene: BuiltScene) -> dict[str, float]:
-    return {k: v["geometry"]["top_m"] for k, v in scene.document["objects"].items()}
+    return {k: v["geometry"]["top_m"] for k, v in buildings(scene).items()}
 
 
 def only(scene: BuiltScene) -> dict[str, Any]:
-    (found,) = scene.document["objects"].values()
+    (found,) = buildings(scene).values()
     return found
 
 
@@ -123,7 +123,7 @@ def test_underground_buildings_are_not_built() -> None:
     made.box(0, 0, 10, 10, building="yes", location="underground")
     made.box(20, 0, 30, 10, building="house")
     scene = built(made)
-    assert len(scene.document["objects"]) == 1
+    assert len(buildings(scene)) == 1
     assert any("under the ground" in line for line in scene.report)
 
 
@@ -141,7 +141,7 @@ def test_tags_name_the_roof_and_wall_and_industry_has_concrete_walls() -> None:
     made.box(0, 0, 10, 10, building="house", roof__material="bitumen", building__material="wood")
     made.box(20, 0, 30, 10, building="industrial")
     made.box(40, 0, 50, 10, building="house")
-    slots = {k: v["slots"] for k, v in built(made).document["objects"].items()}
+    slots = {k: v["slots"] for k, v in buildings(built(made)).items()}
     first, second, third = slots.values()
     assert first == {"roof": "roof_bitumen", "walls": "timber"}
     assert second["walls"] == "concrete_wall"
@@ -153,12 +153,12 @@ def test_the_roof_stock_follows_the_building() -> None:
     for i in range(12):
         made.box(15 * i - 90, 0, 15 * i - 80, 10, building="apartments")
         made.box(15 * i - 90, 30, 15 * i - 80, 40, building="house")
-    objects = built(made).document["objects"].values()
+    objects = buildings(built(made)).values()
     roofs = [v["slots"]["roof"] for v in objects]
     flat, houses = roofs[0::2], roofs[1::2]
     assert "roof_bitumen" in flat
     assert "roof_bitumen" not in houses
-    assert "roof_clay_tile" in houses
+    assert any(r.startswith("roof_clay_tile") for r in houses)
 
 
 def test_an_unknown_stated_value_is_listed() -> None:
@@ -181,10 +181,11 @@ def test_buildings_draw_their_tone_and_metal_roofs_no_moss() -> None:
         made.box(15 * i - 90, 0, 15 * i - 80, 10, building="house")
     made.box(0, 50, 60, 90, building="retail")
     scene = built(made)
-    tones = {v.get("dirt", {}).get("amount", 0) for v in scene.document["objects"].values()}
+    tones = {v.get("dirt", {}).get("amount", 0) for v in buildings(scene).values()}
     assert len(tones) > 1
     materials = scene.document["materials"]
-    assert "moss" in [layer["name"] for layer in materials["roof_clay_tile"]["layers"]]
+    tiled = next(v for k, v in materials.items() if k.startswith("roof_clay_tile"))
+    assert "moss" in [layer["name"] for layer in tiled["layers"]]
     for name in ("roof_metal_light", "roof_membrane"):
         if name in materials:
             assert "moss" not in [layer["name"] for layer in materials[name]["layers"]]
@@ -207,11 +208,11 @@ def test_a_part_in_a_quarter_of_its_outline_leaves_the_rest_at_the_outlines_heig
     for i in range(4):  # stacked on one quarter
         made.box(0, 0, 10, 10, building__part="yes", height=str(20 + i), min_height=str(i))
     scene = built(made)
-    outline = [v for v in scene.document["objects"].values() if v["geometry"]["top_m"] == 10]
+    outline = [v for v in buildings(scene).values() if v["geometry"]["top_m"] == 10]
     (found,) = outline
     (hole,) = found["geometry"]["holes_m"]
     assert max(x for x, _ in hole) == pytest.approx(9.99, abs=0.05)
-    assert len(scene.document["objects"]) == 5
+    assert len(buildings(scene)) == 5
 
 
 def test_parts_that_cover_the_outline_replace_it_and_inherit_its_height() -> None:
@@ -235,7 +236,7 @@ def test_a_u_shaped_part_is_matched_to_its_outline() -> None:
     u = [(0, 0), (30, 0), (30, 30), (22, 30), (22, 8), (8, 8), (8, 30), (0, 30)]
     made.way(u, closed=True, building__part="yes", height="9")
     scene = built(made)
-    outline = next(v for v in scene.document["objects"].values() if v["geometry"]["top_m"] == 6)
+    outline = next(v for v in buildings(scene).values() if v["geometry"]["top_m"] == 6)
     assert len(outline["geometry"]["holes_m"]) == 1
 
 
@@ -258,7 +259,7 @@ def test_a_building_of_too_many_corners_or_courtyards_is_left_out_with_the_reaso
     made.way(ring, closed=True, building="yes")
     made.box(50, 50, 60, 60, building="house")
     scene = built(made)
-    assert len(scene.document["objects"]) == 1
+    assert len(buildings(scene)) == 1
     assert any("more than 2000 corners" in line for line in scene.report)
 
 
@@ -387,7 +388,7 @@ def test_tunnels_and_culverts_are_not_drawn_and_are_grouped() -> None:
     made.way([(-80, -20), (80, -20)], highway="residential", tunnel="yes")
     made.box(-50, -60, -30, -40, natural="water", tunnel="yes")
     scene = built(made)
-    assert not layers(scene) or all(x["name"] == "aprons" for x in layers(scene))
+    assert not layers(scene)
     text = "\n".join(scene.report)
     assert "3 waterways in a culvert, not drawn" in text
     assert "1 water areas under the ground" in text
@@ -432,8 +433,10 @@ def test_wear_lies_directly_above_its_road_and_below_the_bridge() -> None:
     made = Map()
     made.way([(-80, 0), (80, 0)], highway="residential")
     made.way([(0, -80), (0, 80)], highway="footway", surface="concrete", bridge="yes")
-    names = [x["name"] for x in layers(built(made, BuilderOptions()))]
+    names = [x["name"] for x in layers(built(made, BuilderOptions(pixel_m=0.1)))]
     assert names == ["road_asphalt", "patches", "cracks", "bridge_concrete"]
+    coarse = [x["name"] for x in layers(built(made, BuilderOptions(pixel_m=0.2)))]
+    assert coarse == ["road_asphalt", "patches", "bridge_concrete"]
 
 
 def test_without_wear_none_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -477,12 +480,6 @@ def test_any_other_failed_check_is_an_error_that_names_the_element(
         made.build()
 
 
-def test_no_aprons_around_what_is_under_the_ground() -> None:
-    made = Map()
-    made.box(0, 0, 30, 30, building="retail", location="underground")
-    assert not any(x["name"] == "aprons" for x in layers(built(made)))
-
-
 def test_multi_storey_parking_and_parking_lots_name_what_is_assumed_per_layer() -> None:
     made = Map()
     made.box(-40, -40, -10, -10, amenity="parking")
@@ -490,7 +487,6 @@ def test_multi_storey_parking_and_parking_lots_name_what_is_assumed_per_layer() 
     made.way([(-80, 60), (80, 60)], highway="residential", sidewalk="both", surface="asphalt")
     scene = built(made, BuilderOptions())
     found = {k: set(v["assumed"]) for k, v in scene.document["provenance"]["layers"].items()}
-    assert found["aprons"] == {"paving"}
     assert found["land_use"] == {"surface mix"}
     assert found["pavements"] == {"width", "surface"}
     assert found["parking"] == {"surface"}
@@ -506,7 +502,7 @@ def test_multi_storey_parking_and_parking_lots_name_what_is_assumed_per_layer() 
 
 def test_everything_not_built_is_counted() -> None:
     made = Map()
-    made.box(0, 0, 10, 10, building="house", roof__shape="gabled")
+    made.box(0, 0, 10, 10, building="house", roof__shape="hipped")
     made.way([(-50, 30), (50, 30)], barrier="hedge")
     made.way([(-50, 40), (50, 40)], barrier="fence")
     made.box(-40, -40, -20, -20, landuse="allotments")
@@ -523,8 +519,7 @@ def test_everything_not_built_is_counted() -> None:
         parse_osm(xml.encode()), (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1])), 1
     )
     text = "\n".join(scene.report)
-    assert "1 mapped tree(s) not built yet" in text
-    assert "2 hedge(s), wall(s) and fence(s) not built yet" in text
+    assert "1 wall(s) and fence(s) not built yet: 1 'fence'" in text
     assert "1 standing thing(s) not built yet: 1 'waste_basket'" in text
     assert "land uses not drawn: 'allotments'" in text
     assert "1 mapped roof shape(s) built flat" in text
@@ -639,7 +634,7 @@ def test_building_outlines_are_simplified_when_the_scene_is_too_large() -> None:
     made = Map()
     wiggle = [(x / 2, 0.02 if x % 2 else 0.0) for x in range(41)]
     made.way([*wiggle, (20, 10), (0, 10)], closed=True, building="house")
-    solids = prepare_buildings(made.features(), 1, BuilderOptions(), BuildReport())
+    solids = prepare_buildings(made.features(), 1, NO_WEAR, BuildReport())
     exact, _ = build_objects(solids, 1, Materials(), BuildReport())
     coarse, _ = build_objects(solids, 1, Materials(), BuildReport(), 0.3)
     ((first,), (second,)) = (list(exact.values()), list(coarse.values()))

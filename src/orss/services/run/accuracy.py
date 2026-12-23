@@ -201,13 +201,19 @@ def noise_layer_name(wavelength_nm: float) -> str:
     return f"radiance_noise_{wavelength_nm:.0f}nm"
 
 
-def noise_layer_description(wavelength_nm: float) -> str:
+def noise_layer_description(wavelength_nm: float, *, measured: bool = False) -> str:
+    if measured:
+        return (
+            f"Sampling noise: standard error of the radiance at {wavelength_nm:g} nm as a "
+            "fraction of the pixel's radiance, from four independent sets of samples. One "
+            "pixel's value is itself uncertain by about 40 %, and the median of many reads about "
+            "0.89 of the true noise: use medians over many pixels and divide by 0.89."
+        )
     return (
-        f"UPPER ESTIMATE of the sampling noise: standard error of the radiance at "
-        f"{wavelength_nm:g} nm as a fraction of the pixel's radiance; about 1.5 times the true "
-        "noise in shadow and 1.5 to 2.2 times in sunlight (up to 4 times in part shadow "
-        "when the number of samples is not a power of two). "
-        "One pixel's value is itself uncertain by about 40 %: use medians over many pixels."
+        f"Estimate of the sampling noise: standard error of the radiance at {wavelength_nm:g} nm "
+        "as a fraction of the pixel's radiance. Over a region use the root mean square, which "
+        "read 1.2 to 1.9 times the true noise in calibration; one pixel's value, or a median, "
+        "can be far too low where few light paths carry the noise (as little as 0.3 of it)."
     )
 
 
@@ -264,12 +270,16 @@ def noise_summary(
     return summary
 
 
-def _worst_noise(summary: Mapping[str, Mapping[str, Any]]) -> float | None:
-    """The larger typical noise in shadow, if many pixels say it is above the warning level."""
+def _worst_noise(
+    summary: Mapping[str, Mapping[str, Any]], *, measured: bool = False
+) -> float | None:
+    """The larger noise in shadow, if many pixels say it is above the warning level: the root
+    mean square of the estimate, whose median can be far too low; the median of a measured one."""
     shadowed = summary["shadowed"]
     if shadowed["pixels"] < NOISE_MIN_PIXELS:
         return None
-    worst = max((v for v in shadowed["median"] if v is not None), default=0.0)
+    values = shadowed["median" if measured else "rms"]
+    worst = max((v for v in values if v is not None), default=0.0)
     return float(worst) if worst > NOISE_WARNING else None
 
 
@@ -278,10 +288,14 @@ def _samples_needed(worst: float, samples_per_pixel: int) -> int:
 
 
 def noise_brief(
-    summary: Mapping[str, Mapping[str, Any]], samples_per_pixel: int, *, preview: bool = False
+    summary: Mapping[str, Mapping[str, Any]],
+    samples_per_pixel: int,
+    *,
+    preview: bool = False,
+    measured: bool = False,
 ) -> str | None:
     """:func:`noise_text` in one line, for a terminal."""
-    worst = _worst_noise(summary)
+    worst = _worst_noise(summary, measured=measured)
     if worst is None:
         return None
     needed = _samples_needed(worst, samples_per_pixel)
@@ -290,10 +304,9 @@ def noise_brief(
         more = "; a full run has more samples"
     elif needed <= MAX_SAMPLES:
         more = f"; samples_per_pixel: {needed} should bring it to {NOISE_WARNING:.0%}"
-    return (
-        f"Shadows are noisy: typically at most {worst:.0%} of radiance there (an upper "
-        f"estimate){more}."
-    )
+    how = "typically about" if measured else "about"
+    kind = "measured" if measured else "estimated, root mean square"
+    return f"Shadows are noisy: {how} {worst:.0%} of radiance there ({kind}){more}."
 
 
 def view_angle_brief(found: ViewAngleError) -> str:
@@ -309,28 +322,36 @@ def noise_text(
     summary: Mapping[str, Mapping[str, Any]],
     wavelength_nm: Sequence[float],
     samples_per_pixel: int,
+    *,
+    measured: bool = False,
 ) -> str | None:
     """The key note on noise in shadow, or None where it is small or too few pixels tell."""
-    worst = _worst_noise(summary)
+    worst = _worst_noise(summary, measured=measured)
     if worst is None:
         return None
     shadowed = summary["shadowed"]
     levels = " and ".join(
-        f"{v:.0%} at {w:g} nm" for w, v in zip(wavelength_nm, shadowed["median"], strict=True)
+        f"{v:.0%} at {w:g} nm"
+        for w, v in zip(wavelength_nm, shadowed["median" if measured else "rms"], strict=True)
     )
     # Noise falls as one over the square root of the samples (stratified samples a little
-    # faster) and the figure overstates it, so this errs towards too many; nets like powers of
-    # two.
+    # faster) and an estimated root mean square is high, so from it this errs towards too many;
+    # nets like powers of two.
     needed = _samples_needed(worst, samples_per_pixel)
     how = (
         f"{needed} samples per pixel (samples_per_pixel) should bring it to "
-        f"{NOISE_WARNING:.0%}, a conservative figure since the estimate is high"
+        f"{NOISE_WARNING:.0%}"
+        + ("" if measured else ", a conservative figure since this estimate is high")
         if needed <= MAX_SAMPLES
         else f"even {MAX_SAMPLES} samples per pixel would not bring it to {NOISE_WARNING:.0%}"
     )
+    said = (
+        f"their typical (median) sampling noise, measured, is about {levels} of the radiance"
+        if measured
+        else f"their sampling noise, estimated (root mean square), is about {levels} of the "
+        "radiance (1.2 to 1.9 times the true noise in calibration at 64 samples)"
+    )
     return (
-        f"Pixels in full shadow are noisy: an upper estimate of their typical (median) sampling "
-        f"noise is {levels} of the radiance (about 1.5 times the true noise in a test scene at 64 "
-        f"samples). It is shared between bands, so it can pass for real variation and "
-        f"averaging bands does not remove it; {how}."
+        f"Pixels in full shadow are noisy: {said}. It is shared between bands, so it can pass "
+        f"for real variation and averaging bands does not remove it; {how}."
     )
