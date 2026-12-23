@@ -382,13 +382,13 @@ class LivePreview:
             few = replace(
                 tile.noise,
                 wavelength_nm=tile.noise.wavelength_nm[at : at + 1],
-                # every fourth pixel each way is plenty for a median
+                # every fourth pixel each way is plenty for a figure over the tile
                 k_dir=tile.noise.k_dir[:, ::4, ::4, at : at + 1],
                 k_sky=tile.noise.k_sky[:, :, ::4, ::4, at : at + 1],
             )
             error = relative_standard_error(few, sun=sun, sky=sky, offset=offset)
             if np.isfinite(error).any():
-                noise = float(np.median(error[np.isfinite(error)]))
+                noise = float(np.sqrt(np.mean(error[np.isfinite(error)] ** 2)))
         reflectance = self._shading.reflectance(tile.transfer, self._shading.nodes)
         return _Tile(window, reflectance, noise)
 

@@ -311,14 +311,14 @@ class RunSpec(SpecModel):
     )
     noise_estimate: Annotated[bool, Strict()] = Field(
         default=True,
-        description="Write an upper estimate of each pixel's sampling noise as truth layers "
+        description="Write an estimate of each pixel's sampling noise as truth layers "
         "('radiance_noise_560nm' and '..._840nm', or the sensor's nearest wavelengths). Needs at "
         "least 4 samples per pixel. The image is the same with or without it.",
     )
     noise_independent: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
         default=False,
         description="Draw each of the noise estimate's four groups of samples as its own set, so "
-        "that the noise layers are measured and not an upper estimate. The image is a little "
+        "that the noise layers are measured and not the usual estimate. The image is a little "
         "noisier, because the samples of different groups are not stratified together.",
     )
     surroundings: Surroundings | None = Field(

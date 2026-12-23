@@ -9,9 +9,10 @@ import pytest
 from tests.render.render_helpers import WL, curve, parts_scene, plane, settings, small_camera
 
 from orss.atmosphere.model import IsotropicSky
+from orss.errors import RenderError
 from orss.render import streams
 from orss.render.materials import Gloss, Lambertian, Mixture
-from orss.render.renderer import Renderer
+from orss.render.renderer import Renderer, RenderSettings
 from orss.render.sampling import ScrambledNet, link_blocks
 from orss.render.streams import BSDF, mix, replicate_streams, sample_streams, uniform
 
@@ -120,7 +121,14 @@ def test_the_dimensions_are_those_of_the_specification() -> None:
     assert {name: getattr(streams, name) for name in specified} == {
         name: first for name, (first, _) in specified.items()
     }
-    assert sorted(specified) == sorted(n for n in streams.__all__ if n.isupper())
+    assert sorted([*specified, "MAX_BOUNCES"]) == sorted(n for n in streams.__all__ if n.isupper())
     used = [first + i for first, count in specified.values() for i in range(count)]
     assert len(used) == len(set(used))
     assert max(used) < 64
+
+
+def test_max_depth_leaves_room_in_the_counter() -> None:
+    """A replicate's numbers begin 1024 bounces after its sample's: deeper paths are refused."""
+    assert RenderSettings(max_depth=1023).max_depth == 1023
+    with pytest.raises(RenderError, match="max_depth must be below 1024"):
+        RenderSettings(max_depth=1024)

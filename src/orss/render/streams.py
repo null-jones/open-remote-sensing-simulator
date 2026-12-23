@@ -12,12 +12,12 @@ import numpy as np
 from numpy.typing import NDArray
 
 __all__ = ["BSDF", "GLOSS", "JITTER", "MIXTURE", "PICK", "ROULETTE", "SKY", "SPECULAR", "SUN"]
-__all__ += ["mix", "replicate_streams", "sample_streams", "uniform"]
+__all__ += ["MAX_BOUNCES", "mix", "replicate_streams", "sample_streams", "uniform"]
 
 #: the purposes: the first of the dimensions each one draws from
 JITTER, PICK, SKY, MIXTURE, BSDF, GLOSS, SPECULAR, ROULETTE, SUN = 0, 2, 3, 5, 6, 9, 10, 13, 14
 #: dimensions of a bounce, and bounces of a replicate, in the counter
-_DIMENSIONS, _BOUNCES = 64, 1024
+_DIMENSIONS, MAX_BOUNCES = 64, 1024
 #: 2^64 over the golden ratio: the increment of SplitMix64
 GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 
@@ -39,7 +39,7 @@ def sample_streams(key: int, pixel: np.ndarray, sample: np.ndarray) -> NDArray[n
 def replicate_streams(stream: NDArray[np.uint64], replicate: np.ndarray) -> NDArray[np.uint64]:
     """The streams of replicate ``replicate`` of a split camera sample (0: the sample's own):
     ``stream + GOLDEN * 64 * 1024 * replicate``, beyond every number of every bounce."""
-    step = np.uint64(_DIMENSIONS * _BOUNCES)
+    step = np.uint64(_DIMENSIONS * MAX_BOUNCES)
     return np.asarray(stream + GOLDEN * (replicate.astype(np.uint64) * step), np.uint64)
 
 

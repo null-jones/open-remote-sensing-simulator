@@ -36,6 +36,7 @@ from orss.render.materials import SPECULAR
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
+from orss.render.streams import MAX_BOUNCES
 from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -116,6 +117,11 @@ class RenderSettings:
         ):
             if getattr(self, name) < 1:
                 raise RenderError(f"{name} must be at least 1, got {getattr(self, name)}")
+        if self.max_depth >= MAX_BOUNCES:
+            raise RenderError(
+                f"max_depth must be below {MAX_BOUNCES}, the bounces the random numbers of a "
+                f"sample have room for: {self.max_depth}"
+            )
         if self.shadow_splits not in SHADOW_SPLITS:
             raise RenderError(f"shadow_splits must be one of {SHADOW_SPLITS}: {self.shadow_splits}")
         if min(self.seed, self.roulette_from, self.workers) < 0:
@@ -416,7 +422,7 @@ class NoiseSamples:
 def relative_standard_error(
     noise: NoiseSamples, *, sun: ArrayLike, sky: ArrayLike, offset: ArrayLike = 0.0
 ) -> NDArray[np.float32]:
-    """An upper estimate of the standard error of each pixel's radiance over the radiance.
+    """An estimate of the standard error of each pixel's radiance over the radiance.
 
     Radiance is ``L = sun k_dir + sum_j sky[j] k_sky[j] + offset`` with ``sun`` ``(K,)`` and
     ``sky`` ``(bases, K)`` the factors of the assembly at ``noise.wavelength_nm`` and ``offset``
@@ -424,10 +430,11 @@ def relative_standard_error(
     ``L_g``: ``std(L_g) / sqrt(g) / mean(L_g)``, ``(rows, cols, K)``; NaN where ``L`` is 0 or
     missing.
 
-    It overstates the error because the scatter of parts of a sample set cannot see all that
-    stratification gains (factors in ``docs/science/physics/rendering.md``); with
-    ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four groups one
-    pixel's value is itself uncertain by some 40 per cent: summarise over many pixels.
+    Its root mean square over a region read 1.2 to 1.9 times the true noise in calibration
+    (``docs/science/physics/rendering.md``), but it is no upper bound pixel by pixel: where few
+    paths carry the noise, most pixels' groups see none and the median reads as little as 0.3 of
+    it. With ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four
+    groups one pixel's value is itself uncertain by some 40 per cent or more.
     """
     radiance = noise.k_dir * np.asarray(sun, np.float64) + np.einsum(
         "gbrck,bk->grck", noise.k_sky, np.asarray(sky, np.float64)

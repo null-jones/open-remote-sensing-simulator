@@ -197,8 +197,10 @@ pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
 None. With a power of two of samples a group is also a quarter of the direction, sky and pick
-nets ([linked groups](#random-numbers-and-nets-specification)). The estimate is **usually a little
-high, and can be low**. One pixel's figure is uncertain by about 40 %; summarise over many.
+nets ([linked groups](#random-numbers-and-nets-specification)). It is **no upper
+bound**. Over a region quote its root mean square, which read 1.18 to 1.89 times the true noise in
+every region of the calibration, never below it. One pixel's figure, or a median, can be far too
+low where few paths carry the noise (0.28 to 0.39 of the truth for a sunlit building at 840 nm).
 
 A noise group is a set of a pixel's camera samples, one of four. Everything traced from a camera
 sample (its bounces and every record they make) belongs to its group. Which numbers the groups
@@ -217,9 +219,9 @@ estimate over median true error, at 560 and 840 nm:
 | vegetation, part in shadow | 1.22 and 1.09 | | 1.70 and 1.62 |
 | vegetation, full shadow | 1.97 and 1.49 | | 1.80 and 1.23 |
 
-The 0.34 is the median of one render's figures: where noise comes from rare paths (a sunlit wall or
-roof at 840 nm, lit now and then off leaves) most pixels' four groups do not see one, and a few see
-a large one. The root mean square of the estimate over the renders is 1.21 times the truth there.
+The table is of medians. The bold 0.34 is where noise comes from rare paths (a sunlit wall or roof
+at 840 nm, lit now and then off leaves): most pixels' four groups do not see one, and a few see a
+large one. The root mean square of the estimate is 1.21 times the truth there.
 Other sample counts were not calibrated; those that are not powers of two keep the older grouping,
 which read about 4 times too high in pixels cut by a shadow edge. A checkerboard aligned with the
 pixels reads low.
@@ -272,15 +274,58 @@ scrambled sequence, so that all `M N` points are one net.
 (aligned index blocks, each a net itself) of the position net. When the sample count is a power of
 two of at least 4, the other nets are reordered so that the same samples are also a quarter of
 each of them: with `q = N / 4`, samples are ranked by (their position point divided by `q`, then
-the top 62 bits of `mix(base + G (i + 2))`), where `base` is the stream of sample `2^33 + net`;
+`mix(base + G (i + 2))`), where `base` is the stream of sample `2^33 + net`;
 `pi` lists `0..3` sorted by `mix(base + G (N + 2 + k))` with its low bits replaced by `k`, as for
 `order`; the sample of rank `r` takes point `pi[r div q] q + r mod q`. Each sample's points stay
 uniform and independent between nets, so every estimate keeps its expectation; only the scatter of
 the groups, which now shows what joint stratification gains, changes. It is done whether or not
 the estimate is asked for.
 
-**Sky density.** Bins of 32 (cos zenith) by 72 (azimuth). Each basis, averaged over 3 x 3 points of
-a bin, is scaled to a mean of 1; their sum is multiplied by the bin-centre cos zenith; the
+**Bounces.** The camera ray's hit is bounce 0, the next surface bounce 1. The position in the
+pixel uses the dimensions of bounce 0. A counter holds 1024 bounces to a replicate, so
+`max_depth` must be below 1024 (refused otherwise).
+
+**Independent groups** (`noise_independent`). Each pixel has four sets of nets, numbered as if
+they were pixels: `4 p + g`, `p` the pixel's number. Sample `s` is in group `g = s mod 4` and
+takes point `s // 4` of that set, whose `N` is `ceil(samples / 4)` rounded up to a power of two.
+Nothing is linked. The sample's own stream still uses `p` and `s`.
+
+**Numbers to choices.** `u_d` is the number of dimension `d` of the bounce. A frame about a unit
+normal is that of Duff et al. (JCGT 6(1), 2017).
+
+- Surface direction: `cos θ = sqrt(1 − u6)` about the shading normal, azimuth `2π u7`. From the
+  camera hit, `u6, u7` are the direction net's point.
+- A leaf scatters through, with its second spectrum, if `u8 < 0.5` (the direction mirrored in
+  the surface). A two-spectrum material takes the second if `u5 < mix`.
+- Gloss: half vector `cos θ_h = sqrt((1 − u6) / (1 + (alpha² − 1) u6))`, azimuth `2π u7`;
+  mirrored about it if `u8 < 0.5`, else the cosine direction above from the same `u6, u7`. With
+  `d` the diffuse and `v` the gloss weight of `f cos` and `s` the Schlick weight, `u9 (d + v)`
+  picks diffuse below `d`, the second spectrum (F0) below `d + v (1 − s)`, else white.
+- Glass and metal: `u8` below the interior's share takes the cosine direction; below that plus
+  the multiple-scattering share, the table of the second term (`u6` zenith, `u7` azimuth);
+  else a visible normal from `u6, u7` (Dupuy and Benyoub 2023). `u10` picks the term in
+  proportion to its weight, `u11` the upper of two angle nodes (below the fraction between them;
+  for a pane's interior the outgoing angle) and `u12` the node of the incoming angle there.
+- The sun's disc: `cos a = 1 − u14 (1 − cos R)`, azimuth `2π u15` about the sun, `R` its radius;
+  at the camera hit from the sun's net. The frame is `x = o × s`, `y = s × x` with `o` east if
+  `|s_east| < 0.9`, else north.
+- Sky direction from `(u3, u4)`, at the camera hit the sky net's point: the row is where `u3`
+  falls in the cumulative row probabilities (rows of `cos θ` from `r/32` to `(r+1)/32`), and its
+  place within the row gives `cos θ = (r + w) / 32`, at least 1e-6; the column is where `u4`
+  falls in that row's cumulative azimuth probabilities, its place `w'` giving the azimuth
+  `(c + w') 2π / 72`, clockwise from north.
+- The layer pick is `u2`, at the camera hit the pick net's first coordinate.
+- Russian roulette: from bounce 5 a path goes on if `u13 < 0.8`, its weight divided by 0.8.
+
+**Shadow split.** Whether a camera hit is dark is decided before the layer pick, with the
+material of the surface hit (not the layer picked), and for glass and metal against the point
+sun, not the disc.
+
+**Link order.** The linked groups' ranking compares the block, then the top 46 bits of the random
+number, then the sample's index.
+
+**Sky density.** Bins of 32 (cos zenith) by 72 (azimuth). The absolute value of each basis,
+averaged over 3 x 3 points of a bin, is scaled to a mean of 1 (a basis of mean 0 is left out); their sum is multiplied by the bin-centre cos zenith; the
 probability is 0.9 of that, normalised, plus 0.1 spread evenly. Next-event estimation keeps
 multiple-importance sampling with the surface sample.
 

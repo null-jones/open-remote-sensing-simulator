@@ -142,8 +142,8 @@ The live state says:
   `width` x `height`, at most 1024 a side);
 - `tiles_done`/`tiles_total`, `samples_done`/`samples_total` (finished tiles), `preview_samples`
   (spent on the coarse picture);
-- `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
-  noise; `seconds_left`: rough, null until a tenth of the
+- `noise`: an estimate of the relative standard error near 550 nm (root mean square), if the run
+  estimates noise; `seconds_left`: rough, null until a tenth of the
   tiles are finished and while finishing; `white`: the stretch in use;
   `version`, `updated_utc`;
 - `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so

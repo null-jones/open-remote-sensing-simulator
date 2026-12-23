@@ -247,19 +247,20 @@ variation and **averaging bands does not remove it**.
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is **usually a little high, but can be too low** (in pixels that
-glint it can be up to three times too low: see below); it comes from the
-scatter of four groups of each pixel's samples. In its calibration on three scenes at 64 samples
-the median estimate over the median true error was 1.0 to 1.5 in most kinds of pixel and up to 2.0
-in shaded vegetation. It read low (0.34) in the sunlit parts of a building at 840 nm, where the
-noise comes from rare paths, and reads low on a checkerboard aligned with the pixels
+fraction of that radiance. It comes from the scatter of four groups of each pixel's samples and is
+**no upper bound**. Over a region quote the **root mean square**, which read 1.18 to 1.89 times the
+true noise in every region of its calibration (three scenes, 64 samples), never below. One pixel's
+figure, or a median, can be far too low where few light paths carry the noise (0.28 to 0.39 of the
+truth in the sunlit parts of a building at 840 nm); in pixels that glint it can be up to three
+times too low (see below), and it reads low on a checkerboard aligned with the pixels
 ([rendering.md](../science/physics/rendering.md)). When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
-**One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
-pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
-the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
-number is conservative, since it is worked out from an estimate that is high.
+`summary.json` (`sampling_noise`) gives the root mean square and the median for sunlit and for
+shadowed pixels (**prefer the root mean square**), and when the root mean square in shadow is above
+3 % the run says how many samples would bring it down. That number is conservative, since it is
+worked out from a figure that is high. With `noise_independent: true` the layers are measured
+instead, and the note quotes their median.
 
 **Shadow is noisier than sunlight**, and `shadow_splits` in the run document (default 4) buys it
 down: a camera hit that gets no direct sun is followed that many times, for more rays in shadow
