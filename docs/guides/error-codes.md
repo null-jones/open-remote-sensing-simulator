@@ -48,6 +48,7 @@ message: codes do not change once released.
 | Code | Class | When |
 |---|---|---|
 | `corrupt_revision` | `CorruptRevisionError` | A revision record or content file does not match its hash, or a revision is missing from the sequence. Nothing is repaired silently; the message names the file. |
+| `dataset_exists` | `DatasetExistsError` | A new dataset was given a name that a dataset of the project has already. |
 | `document_edited` | `DocumentEditedError` | A file under `documents/` was edited by hand, so saving would overwrite the edit. Nothing was saved. Take the edit in (`take_in_edits`) or discard it (`discard_document_edit`). |
 | `document_not_found` | `DocumentNotFoundError` | The project has no document of that kind and name; the message lists the ones it has. |
 | `draft_not_found` | `DraftNotFoundError` | A `draft_id` is unknown, expired or belongs to another document. |
@@ -68,6 +69,7 @@ message: codes do not change once released.
 | `project_not_found` | `ProjectNotFoundError` | There is no project at the given directory (no `project.yaml`). |
 | `revision_conflict` | `RevisionConflictError` | A save was based on a revision that is no longer the document's current one (or named no base for an existing document). Nothing was saved. `current_revision_id` and `current_number` name the revision to re-read; retry with it as `base_revision`. |
 | `revision_not_found` | `RevisionNotFoundError` | The document has no revision matching the given number, id or id prefix. |
+| `unknown_dataset_kind` | `UnknownDatasetKindError` | There is no dataset kind of that name (the message lists the kinds). |
 | `unsupported_project_version` | `UnsupportedProjectVersionError` | A project manifest or revision record was written by a newer ORSS than this one reads. It is not damaged: upgrade ORSS. `found` is the version in the file and `supported` the newest this ORSS reads. |
 
 ## Spec documents

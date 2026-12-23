@@ -207,6 +207,174 @@
         "title": "ChipPage",
         "type": "object"
       },
+      "ClassForecast": {
+        "additionalProperties": false,
+        "description": "How many objects and images of one class a set is expected to have, by split.",
+        "properties": {
+          "boxes": {
+            "title": "Boxes",
+            "type": "boolean"
+          },
+          "few": {
+            "anyOf": [
+              {
+                "enum": [
+                  "test",
+                  "train"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Few"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "images": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Images",
+            "type": "object"
+          },
+          "images_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images Needed"
+          },
+          "objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Objects"
+          }
+        },
+        "required": [
+          "id",
+          "boxes",
+          "images"
+        ],
+        "title": "ClassForecast",
+        "type": "object"
+      },
+      "Control": {
+        "additionalProperties": false,
+        "description": "One control over what varies, at ``path`` (a JSON Pointer) of the dataset document.\n\n``range`` and ``int_range`` set ``{\"min\": a, \"max\": b}`` there; ``share`` (a fraction) and\n``number`` set one value. Any value or pair from ``min`` to ``max`` gives a valid document.",
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "ends": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Words for the two ends of the scale.",
+            "title": "Ends"
+          },
+          "group": {
+            "enum": [
+              "scene",
+              "light",
+              "air",
+              "view"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "range",
+              "int_range",
+              "share",
+              "number"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "group",
+          "type",
+          "path",
+          "min",
+          "max",
+          "step",
+          "about"
+        ],
+        "title": "Control",
+        "type": "object"
+      },
       "CostEstimate": {
         "additionalProperties": false,
         "description": "Estimated cost of a job before it runs.\n\n``time_s`` is wall-clock seconds, ``disk_bytes`` the output size; either may be ``None``\nwhen the operation cannot say. ``confidence`` is a stated grade: ``low`` (order of\nmagnitude), ``medium`` (within a factor of about two), ``high`` (within about 20 %);\n``basis`` (at most 2000 characters) says what the figure rests on.",
@@ -495,6 +663,102 @@
         "title": "DataListing",
         "type": "object"
       },
+      "DatasetKind": {
+        "additionalProperties": false,
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/KindClass"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "controls": {
+            "items": {
+              "$ref": "#/components/schemas/Control"
+            },
+            "title": "Controls",
+            "type": "array"
+          },
+          "first": {
+            "$ref": "#/components/schemas/FirstSet"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "layers": {
+            "items": {
+              "$ref": "#/components/schemas/Layer"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "sensors": {
+            "items": {
+              "$ref": "#/components/schemas/SensorChoice"
+            },
+            "title": "Sensors",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "about",
+          "sensors",
+          "controls",
+          "layers",
+          "classes",
+          "first"
+        ],
+        "title": "DatasetKind",
+        "type": "object"
+      },
+      "DatasetList": {
+        "additionalProperties": false,
+        "properties": {
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetSummary"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "problems": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "datasets"
+        ],
+        "title": "DatasetList",
+        "type": "object"
+      },
       "DatasetReport": {
         "additionalProperties": false,
         "description": "A summary of bounded size. The first four fields are the answer.",
@@ -645,6 +909,111 @@
         "title": "DatasetReport",
         "type": "object"
       },
+      "DatasetSummary": {
+        "additionalProperties": false,
+        "description": "One set: what it is and where it stands.",
+        "properties": {
+          "bytes": {
+            "default": 0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "changed": {
+            "default": false,
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "cover": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Cover",
+            "type": "array"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "left_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left S"
+          },
+          "made": {
+            "title": "Made",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preview_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Job Id"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "queued",
+              "running",
+              "paused",
+              "failed",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_utc": {
+            "format": "date-time",
+            "title": "Updated Utc",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "kind",
+          "count",
+          "made",
+          "state",
+          "updated_utc"
+        ],
+        "title": "DatasetSummary",
+        "type": "object"
+      },
       "DeleteResult": {
         "additionalProperties": false,
         "description": "Outcome of deleting a project from a workspace.",
@@ -684,6 +1053,20 @@
           "message"
         ],
         "title": "DeleteResult",
+        "type": "object"
+      },
+      "DeletedDataset": {
+        "additionalProperties": false,
+        "properties": {
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "freed_bytes"
+        ],
+        "title": "DeletedDataset",
         "type": "object"
       },
       "DiffResult": {
@@ -1338,6 +1721,38 @@
           "message"
         ],
         "title": "FileEdit",
+        "type": "object"
+      },
+      "FirstSet": {
+        "additionalProperties": false,
+        "description": "What a set of this kind, as first chosen, would be: shown before one exists.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "classes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ClassForecast"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "time": {
+            "$ref": "#/components/schemas/TimeEstimate"
+          }
+        },
+        "required": [
+          "count",
+          "time",
+          "bytes"
+        ],
+        "title": "FirstSet",
         "type": "object"
       },
       "Footprint": {
@@ -2591,6 +3006,31 @@
         "type": "object"
       },
       "JsonValue": {},
+      "KindClass": {
+        "additionalProperties": false,
+        "properties": {
+          "boxes": {
+            "description": "Whether objects of the class have boxes to count.",
+            "title": "Boxes",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "boxes"
+        ],
+        "title": "KindClass",
+        "type": "object"
+      },
       "LabelClass": {
         "additionalProperties": false,
         "properties": {
@@ -2674,6 +3114,47 @@
           "nodata"
         ],
         "title": "LabelLegend",
+        "type": "object"
+      },
+      "Layer": {
+        "additionalProperties": false,
+        "description": "A label layer a picture can show.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "boxes",
+              "classes",
+              "amount"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "type"
+        ],
+        "title": "Layer",
         "type": "object"
       },
       "LayerInfo": {
@@ -3034,6 +3515,52 @@
         "title": "MaterialLibraryState",
         "type": "object"
       },
+      "NewDataset": {
+        "additionalProperties": false,
+        "properties": {
+          "copy_of": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Or copy this set.",
+            "title": "Copy Of"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from this kind.",
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Else a free one.",
+            "title": "Name"
+          }
+        },
+        "title": "NewDataset",
+        "type": "object"
+      },
       "NoiseEstimate": {
         "additionalProperties": false,
         "properties": {
@@ -3052,6 +3579,25 @@
           "relative_standard_error"
         ],
         "title": "NoiseEstimate",
+        "type": "object"
+      },
+      "NumberRange": {
+        "additionalProperties": false,
+        "properties": {
+          "max": {
+            "title": "Max",
+            "type": "number"
+          },
+          "min": {
+            "title": "Min",
+            "type": "number"
+          }
+        },
+        "required": [
+          "min",
+          "max"
+        ],
+        "title": "NumberRange",
         "type": "object"
       },
       "ObjectCounts": {
@@ -5091,6 +5637,42 @@
         "title": "SchemaList",
         "type": "object"
       },
+      "SensorChoice": {
+        "additionalProperties": false,
+        "description": "A sensor a set can use; ``patch`` is a JSON Merge Patch of the dataset document.",
+        "properties": {
+          "bands": {
+            "title": "Bands",
+            "type": "integer"
+          },
+          "gsd_m": {
+            "$ref": "#/components/schemas/NumberRange",
+            "description": "Ground pixel at nadir, metres."
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "patch": {
+            "additionalProperties": true,
+            "title": "Patch",
+            "type": "object"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "gsd_m",
+          "bands",
+          "patch"
+        ],
+        "title": "SensorChoice",
+        "type": "object"
+      },
       "ServiceErrorInfo": {
         "additionalProperties": false,
         "description": "A failure in the form interfaces return (see the module docstring). Every text is\nescaped (control, bidirectional and zero-width characters become ``\\x1b``-style escapes)\nand bounded, and no integer beyond +-(2^53 - 1) appears in ``details`` as a number.",
@@ -5395,6 +5977,31 @@
           "shadow_length_m_per_m_height"
         ],
         "title": "SunSummary",
+        "type": "object"
+      },
+      "TimeEstimate": {
+        "additionalProperties": false,
+        "properties": {
+          "high_s": {
+            "title": "High S",
+            "type": "number"
+          },
+          "low_s": {
+            "title": "Low S",
+            "type": "number"
+          },
+          "measured_here": {
+            "description": "Whether this computer's own images were timed.",
+            "title": "Measured Here",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "low_s",
+          "high_s",
+          "measured_here"
+        ],
+        "title": "TimeEstimate",
         "type": "object"
       },
       "TimeRange": {
@@ -6059,6 +6666,52 @@
         "summary": "Fetch",
         "tags": [
           "data"
+        ]
+      }
+    },
+    "/api/v1/dataset-kinds": {
+      "get": {
+        "description": "The scenes a set can be made of, and what can be chosen for each.",
+        "operationId": "listDatasetKinds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DatasetKind"
+                  },
+                  "title": "Response Listdatasetkinds",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Kinds",
+        "tags": [
+          "datasets"
         ]
       }
     },
@@ -7371,6 +8024,180 @@
         "summary": "Get Project",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/datasets": {
+      "get": {
+        "operationId": "listDatasets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Datasets",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "description": "A new set from a kind, or a copy of one; the service picks a free name and seed.",
+        "operationId": "createDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDataset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Create",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/datasets/{name}": {
+      "delete": {
+        "operationId": "deleteDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedDataset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Delete",
+        "tags": [
+          "datasets"
         ]
       }
     },

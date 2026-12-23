@@ -155,7 +155,7 @@ class DatasetReport(_Model):
     next_cursor: str | None = None
 
 
-def _estimate_of(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[str, int]]:
+def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[str, int]]:
     """Seconds, bytes on disk (chips in the cache and copied into the dataset), splits, recipes."""
     from orss.services.datasets import plan_dataset
 
@@ -200,7 +200,7 @@ def estimate_build_dataset(
         )
     try:
         item = _pinned(inputs)
-        seconds, disk, _, _ = _estimate_of(_document(root, item.name, item.revision_id))
+        seconds, disk, _, _ = estimate_of_spec(_document(root, item.name, item.revision_id))
     except OrssError:
         # the job says what is wrong
         return CostEstimate(time_s=1.0, confidence="low", basis="the dataset cannot be read")
@@ -250,7 +250,7 @@ def plan_project_dataset(root: str, name: str) -> ProjectDatasetPlan:
     library = asset_library(None)
     if library is not None:
         check_held_out(spec, library)
-    seconds, disk, splits, recipes = _estimate_of(spec)
+    seconds, disk, splits, recipes = estimate_of_spec(spec)
     free = shutil.disk_usage(root).free
     confirm = bool(_why_confirm(seconds, disk, free))
     if disk > free:

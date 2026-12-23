@@ -6,9 +6,18 @@ A build is submitted, watched and cancelled with the job routes.
 from typing import Any
 
 from fastapi import APIRouter, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from orss.api.context import ContextDep
+from orss.services.dataset_kinds import DatasetKind, dataset_kinds
+from orss.services.dataset_sets import (
+    DatasetList,
+    DatasetSummary,
+    DeletedDataset,
+    create_dataset,
+    delete_dataset,
+    list_datasets,
+)
 from orss.services.dataset_jobs import (
     DatasetReport,
     ProjectDatasetPlan,
@@ -34,8 +43,45 @@ class ChipPage(BaseModel):
     next_cursor: str | None
 
 
+class NewDataset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str | None = Field(default=None, max_length=64, description="Start from this kind.")
+    copy_of: str | None = Field(default=None, max_length=64, description="Or copy this set.")
+    name: str | None = Field(default=None, max_length=64, description="Else a free one.")
+
+
 def _png(data: bytes) -> Response:
     return Response(data, media_type="image/png", headers={"Cache-Control": "private, no-cache"})
+
+
+@router.get("/dataset-kinds", operation_id="listDatasetKinds")
+def kinds() -> tuple[DatasetKind, ...]:
+    """The scenes a set can be made of, and what can be chosen for each."""
+    return dataset_kinds()
+
+
+@router.get("/projects/{slug}/datasets", operation_id="listDatasets")
+def datasets(slug: str, context: ContextDep) -> DatasetList:
+    return list_datasets(context.runner, str(context.project(slug)), slug)
+
+
+@router.post("/projects/{slug}/datasets", operation_id="createDataset", status_code=201)
+def create(slug: str, body: NewDataset, context: ContextDep) -> DatasetSummary:
+    """A new set from a kind, or a copy of one; the service picks a free name and seed."""
+    return create_dataset(
+        context.runner,
+        str(context.project(slug)),
+        slug,
+        kind=body.kind,
+        copy_of=body.copy_of,
+        name=body.name,
+    )
+
+
+@router.delete("/projects/{slug}/datasets/{name}", operation_id="deleteDataset")
+def delete(slug: str, name: str, context: ContextDep) -> DeletedDataset:
+    return delete_dataset(context.runner, str(context.project(slug)), slug, name)
 
 
 @router.get("/projects/{slug}/datasets/{name}/plan", operation_id="planDataset")

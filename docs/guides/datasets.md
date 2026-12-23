@@ -348,6 +348,14 @@ path, and cannot link chips to the cache.
 | report and contact sheet | `GET /jobs/{id}/dataset`, `.../contact-sheet.png` | `get_dataset_report` |
 | chips | `.../chips`, `.../chips/{chip}/overlay.png` | `view_dataset_chip` |
 
+**Sets** (what the Studio's Datasets page is made of). `GET /dataset-kinds` gives the kinds (car
+parks, lawns) with their sensors, controls (a JSON Pointer of the document each), label layers and
+classes. `GET /projects/{slug}/datasets` lists the sets with their state; `POST` it with
+`{"kind": "car-parks"}` or `{"copy_of": "<name>"}` (and optionally `name`) for a new one: the
+service picks a free name and a seed above the highest in the project, so two sets never show the
+same images. `DELETE .../datasets/{name}` removes a set, its builds and the images kept for it
+alone; a set being built is not removed.
+
 A build estimated over 24 hours, or needing more than half of the free disk, is refused until
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
 those of the first 2000 scenes, scaled. Two builds of one dataset

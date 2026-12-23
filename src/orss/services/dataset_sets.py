@@ -1,0 +1,357 @@
+"""The datasets of a project as sets a person makes: list them with their state, start one
+from a kind or as a copy, and remove one (docs/development/design/studio-datasets.md).
+
+A set is a dataset document and the builds of it. A client names a project and a set, never
+a path.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from orss import _os
+from orss.errors import (
+    DatasetExistsError,
+    DocumentNotFoundError,
+    InvalidArgumentError,
+    OrssError,
+    ProjectBusyError,
+    RevisionConflictError,
+)
+from orss.services.dataset_kinds import dataset_document, kind_of
+from orss.services.file_lock import held
+from orss.services.jobs.models import ACTIVE_STATES, JobStatus
+from orss.services.projects import (
+    check_document_name,
+    delete_document,
+    get_document,
+    list_documents,
+    resolve_in_project,
+    save_document,
+)
+
+if TYPE_CHECKING:
+    from orss.factory.spec import DatasetSpec
+    from orss.services.jobs import JobRunner
+
+__all__ = [
+    "DatasetList",
+    "DatasetSummary",
+    "DeletedDataset",
+    "create_dataset",
+    "dataset_jobs_of",
+    "delete_dataset",
+    "list_datasets",
+    "project_sets_locked",
+]
+
+SetState = Literal["draft", "queued", "running", "paused", "failed", "ready"]
+_COVER = 4
+_AUTHOR = "datasets"
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DatasetSummary(_Model):
+    """One set: what it is and where it stands."""
+
+    name: str
+    title: str
+    kind: str
+    count: int
+    made: int
+    job_id: str | None = None
+    preview_job_id: str | None = None
+    changed: bool = False
+    state: SetState
+    left_s: float | None = None
+    bytes: int = 0
+    cover: tuple[str, ...] = ()
+    updated_utc: datetime
+
+
+class DatasetList(_Model):
+    datasets: tuple[DatasetSummary, ...]
+    problems: tuple[str, ...] = ()
+
+
+class DeletedDataset(_Model):
+    freed_bytes: int
+
+
+def _spec(root: str, name: str, revision: str | None = None) -> DatasetSpec:
+    from orss.services.datasets import load_dataset
+
+    return load_dataset(get_document(root, "dataset", name, revision).text)
+
+
+def _title(name: str, spec: DatasetSpec) -> str:
+    return spec.metadata.name or name.replace("-", " ").replace("_", " ").capitalize()
+
+
+def dataset_jobs_of(runner: JobRunner, slug: str) -> dict[str, list[JobStatus]]:
+    """The builds of each set of the project, the newest first."""
+    found: dict[str, list[JobStatus]] = {}
+    cursor = None
+    while True:
+        page = runner.list_jobs(project=slug, limit=1000, cursor=cursor)
+        for job in page.jobs:
+            if job.operation != "dataset.build":
+                continue
+            for item in job.inputs:
+                if item.kind == "dataset":
+                    found.setdefault(item.name, []).append(job)
+        cursor = page.next_cursor
+        if cursor is None:
+            return found
+
+
+def _names(root: str) -> list[str]:
+    names: list[str] = []
+    cursor = None
+    while True:
+        page = list_documents(root, "dataset", limit=1000, cursor=cursor)
+        names += [d.name for d in page.documents]
+        cursor = page.next_cursor
+        if cursor is None:
+            return names
+
+
+@dataclass(frozen=True)
+class _Made:
+    ids: tuple[str, ...] = ()
+    count: int | None = None
+    complete: bool = True
+    bytes: int = 0
+
+
+def _size(folder: Path) -> int:
+    total = 0
+    for base, _, files in os.walk(folder):
+        for name in files:
+            try:
+                total += (Path(base) / name).lstat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _made(root: str, job: JobStatus) -> _Made:
+    """The images a build has made, so far as its folder says."""
+    from orss.services.datasets import load_dataset
+
+    if job.output_path is None:
+        return _Made()
+    folder = Path(root) / job.output_path / "dataset"
+    if not (folder / "dataset.json").is_file():
+        return _Made()
+    try:
+        ids = tuple(sorted(p.name for p in (folder / "chips").iterdir() if p.is_dir()))
+        spec = load_dataset((folder / "dataset.yaml").read_bytes())
+    except (OSError, OrssError):
+        return _Made()
+    return _Made(ids, spec.count, len(ids) >= spec.count, _size(folder))
+
+
+def _state(job: JobStatus, made: _Made) -> SetState:
+    if job.state == "queued":
+        return "queued"
+    if job.state in ("starting", "running"):
+        return "running"
+    if job.state == "cancelled":
+        return "paused"
+    if job.state == "failed":
+        # the computer was switched off, or the worker was killed: nothing is wrong to remove
+        crashed = job.error is not None and job.error.code == "worker_crashed"
+        return "paused" if crashed else "failed"
+    return "ready" if made.complete else "failed"
+
+
+def _summary(root: str, name: str, jobs: list[JobStatus]) -> DatasetSummary:
+    head = get_document(root, "dataset", name).revision
+    spec = _spec(root, name)
+    latest = jobs[0] if jobs else None
+    made = _made(root, latest) if latest else _Made()
+    changed = False
+    updated = head.timestamp_utc
+    if latest is not None:
+        pinned = next(i for i in latest.inputs if i.kind == "dataset")
+        built = get_document(root, "dataset", name, pinned.revision_id).revision
+        changed = built.content_hash != head.content_hash
+        updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
+    state: SetState = "draft" if latest is None else _state(latest, made)
+    return DatasetSummary(
+        name=name,
+        title=_title(name, spec),
+        kind=kind_of(spec),
+        count=made.count if state == "ready" and made.count else spec.count,
+        made=len(made.ids),
+        job_id=None if latest is None else latest.job_id,
+        changed=changed,
+        state=state,
+        bytes=made.bytes,
+        cover=made.ids[:_COVER],
+        updated_utc=updated,
+    )
+
+
+def list_datasets(runner: JobRunner, root: str, slug: str) -> DatasetList:
+    """Every set of the project with its state, by name. A document that cannot be read is
+    named in ``problems``."""
+    jobs = dataset_jobs_of(runner, slug)
+    found: list[DatasetSummary] = []
+    problems: list[str] = []
+    for name in _names(root):
+        try:
+            found.append(_summary(root, name, jobs.get(name, [])))
+        except OrssError as exc:
+            problems.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
+    return DatasetList(datasets=tuple(found), problems=tuple(problems))
+
+
+@contextmanager
+def project_sets_locked(root: str) -> Iterator[None]:
+    """One change of the project's sets at a time: two requests never take the same name or
+    seed, and no set is removed while a build of it is being asked for."""
+    cache = resolve_in_project(root, "cache", "datasets")
+    cache.mkdir(parents=True, exist_ok=True)
+
+    def wait(_: str) -> None:
+        return None
+
+    with held(cache / ".sets.lock", wait):
+        yield
+
+
+def _next_seed(root: str, names: list[str]) -> int:
+    seeds = set()
+    for name in names:
+        try:
+            seeds.add(_spec(root, name).seed)
+        except OrssError:
+            continue
+    highest = max(seeds, default=0)
+    if highest < 2**63 - 1:
+        return highest + 1
+    return next(n for n in range(1, len(seeds) + 2) if n not in seeds)
+
+
+def _free_name(base: str, names: list[str]) -> str:
+    taken = set(names)
+    if base not in taken:
+        return base
+    stem = re.sub(r"-[0-9]{1,6}$", "", base)[:56] or "set"
+    return next(f"{stem}-{n}" for n in range(2, len(taken) + 3) if f"{stem}-{n}" not in taken)
+
+
+def create_dataset(
+    runner: JobRunner,
+    root: str,
+    slug: str,
+    *,
+    kind: str | None = None,
+    copy_of: str | None = None,
+    name: str | None = None,
+) -> DatasetSummary:
+    """A new set of ``kind``, or a copy of the set ``copy_of`` that differs only in its name
+    and its seed. Without ``name`` a free one is chosen; the seed is one above the highest of
+    the project's sets, so that two sets never show the same images.
+
+    Raises:
+        InvalidArgumentError: not exactly one of ``kind`` and ``copy_of``.
+        UnknownDatasetKindError, DocumentNotFoundError, DatasetExistsError,
+        InvalidDocumentNameError.
+    """
+    if (kind is None) == (copy_of is None):
+        raise InvalidArgumentError("give exactly one of kind and copy_of")
+    if name is not None:
+        check_document_name(name)
+    with project_sets_locked(root):
+        names = _names(root)
+        if name is not None and name in names:
+            raise DatasetExistsError(f"there is a dataset {name!r} already; choose another name")
+        seed = _next_seed(root, names)
+        content: dict[str, Any]
+        if copy_of is not None:
+            original = get_document(root, "dataset", copy_of).data
+            assert isinstance(original, dict)  # noqa: S101 - a saved dataset is a mapping
+            content = {**original, "seed": seed}
+            base = copy_of
+        else:
+            assert kind is not None  # noqa: S101 - checked above
+            content = dataset_document(kind, seed).model_dump(mode="json")
+            base = kind
+        chosen = name or _free_name(base, names)
+        try:
+            saved = save_document(root, "dataset", chosen, content, author=_AUTHOR)
+        except RevisionConflictError:
+            raise DatasetExistsError(f"there is a dataset {chosen!r} already") from None
+        if not saved.valid:
+            why = "; ".join(f"{i.path}: {i.message}" for i in saved.issues[:5])
+            raise InvalidArgumentError(f"the dataset cannot be saved: {why}")
+    return _summary(root, chosen, [])
+
+
+def delete_dataset(runner: JobRunner, root: str, slug: str, name: str) -> DeletedDataset:
+    """Remove a set: its document and history, its builds with what they wrote, and the images
+    kept for it that no other set of the project uses.
+
+    Raises:
+        DocumentNotFoundError: there is no such set.
+        ProjectBusyError: a build of it is queued or running.
+    """
+    check_document_name(name)
+    with project_sets_locked(root):
+        jobs = dataset_jobs_of(runner, slug)
+        if name not in _names(root):
+            raise DocumentNotFoundError(f"there is no dataset {name!r} in this project")
+        mine = jobs.get(name, [])
+        if any(job.state in ACTIVE_STATES for job in mine):
+            raise ProjectBusyError(f"dataset {name!r} is being built; pause it, then remove it")
+        keys = {key for job in mine for key in _cache_keys(root, job)}
+        for other, others in jobs.items():
+            if other != name:
+                keys -= {key for job in others for key in _cache_keys(root, job)}
+        freed = 0
+        delete_document(root, "dataset", name)
+        for job in mine:
+            runner.delete(job.job_id)
+            if job.output_path is not None and job.area is not None:
+                folder = resolve_in_project(root, job.area, job.job_id)
+                freed += _size(folder)
+                _os.remove_tree(folder, ignore_errors=True)
+        for key in sorted(keys):
+            folder = resolve_in_project(root, "cache", f"datasets/{key}")
+            freed += _size(folder)
+            _os.remove_tree(folder, ignore_errors=True)
+    return DeletedDataset(freed_bytes=freed)
+
+
+_KEY = re.compile(r"[0-9a-f]{32}")
+
+
+def _cache_keys(root: str, job: JobStatus) -> set[str]:
+    """The cache folders a build used."""
+    import json
+
+    if job.output_path is None:
+        return set()
+    try:
+        marker = json.loads(
+            (Path(root) / job.output_path / "dataset" / "dataset.json").read_text("utf-8")
+        )
+        key = str(marker["cache_key"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+    return {key} if _KEY.fullmatch(key) else set()

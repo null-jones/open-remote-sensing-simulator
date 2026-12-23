@@ -1187,6 +1187,18 @@ class ProjectBusyError(ProjectError):
     code = "project_busy"
 
 
+class UnknownDatasetKindError(ProjectError):
+    """There is no dataset kind of that name (the message lists the kinds)."""
+
+    code = "unknown_dataset_kind"
+
+
+class DatasetExistsError(ProjectError):
+    """A new dataset was given a name that a dataset of the project has already."""
+
+    code = "dataset_exists"
+
+
 class ProjectNotEmptyError(ProjectError):
     """A project was not deleted because it holds documents, products or files made by hand, and
     the caller did not ask for a forced delete. Nothing was removed."""
