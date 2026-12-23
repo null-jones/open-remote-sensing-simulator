@@ -64,8 +64,8 @@ def get(server: Script, root: Path, **options: object) -> data.DataStatus:
 
 def test_shipped_catalogue() -> None:
     """WP-2.14h AC1: the shipped catalogue has the starter pack's release with sizes, sums,
-    licences and citations over https. WP-2.14l AC2: the sun and the ozone file too; the
-    gas table is built, with no address until a ready-made file is listed."""
+    licences and citations over https. WP-2.14l AC2: the sun and the ozone file too.
+    WP-2.14n2 AC1: the spectra, sun and gas table of data release data-v1."""
     shipped = load_catalogue()
     release = shipped.get("openspeclib")
     assert shipped.schemes == {"https"}
@@ -78,17 +78,18 @@ def test_shipped_catalogue() -> None:
         assert shipped.allows(file.url)
         assert file.licence
         assert file.citation
-    assert shipped.names() == ("openspeclib", "solar", "ozone", "gas-table")
+    assert shipped.names() == ("spectra", "solar", "openspeclib", "ozone", "gas-table")
     assert shipped.manual == []
-    assert shipped.built[0].ready is None
+    table = shipped.get("gas-table")
+    assert table.folder == "data-v1/hitran"
+    assert [f.file for f in table.files] == ["gas_table.npz", "gas_table.NOTICE.txt"]
+    assert [d.name for d in shipped.datasets if d.optional] == ["openspeclib", "ozone"]
     # the files of 2026-12, by size and sum
     sun, ozone = shipped.get("solar").files[0], shipped.get("ozone").files[0]
     assert (sun.bytes, sun.sha256[:8]) == (2_442_585, "7255573e")
     assert (ozone.bytes, ozone.sha256[:8]) == (12_536_239, "b5001c30")
     assert shipped.hosts >= {"lasp.colorado.edu", "zenodo.org"}
     assert all(shipped.allows(f.url) for f in (sun, ozone))
-    with pytest.raises(UnknownDataError, match="made on this computer"):
-        shipped.get("gas-table")
     with pytest.raises(UnknownDataError, match="openspeclib"):
         shipped.get("nonsense")
 

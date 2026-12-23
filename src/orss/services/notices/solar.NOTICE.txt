@@ -1,0 +1,16 @@
+ORSS measured solar spectrum, data-v1
+
+TSIS-1 Hybrid Solar Reference Spectrum, version 2, 0.1 nm resolution, file of 2022-11-30,
+unchanged.
+
+O. M. Coddington, E. C. Richard, D. Harber, P. Pilewskie, T. N. Woods, M. Snow, K. Chance,
+X. Liu and K. Sun, Earth and Space Science 10 (3), e2022EA002637 (2023),
+https://doi.org/10.1029/2022EA002637
+
+Publisher: Laboratory for Atmospheric and Space Physics (LASP), University of Colorado;
+obtained through LISIRD, https://lasp.colorado.edu/lisird/
+
+Licence: CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/
+
+LASP also suggests an acknowledgement for publications; see the data set's page,
+https://lasp.colorado.edu/lisird/data/tsis1_hsrs_p1nm

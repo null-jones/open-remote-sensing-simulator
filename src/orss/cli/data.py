@@ -26,13 +26,21 @@ _STATE = {
 }
 _HEADINGS = {
     "fetch": "Fetched by `orss data get`",
-    "build": "Comes with ORSS; `orss data get NAME` builds it here with your own HITRAN key",
+    "build": "Comes with ORSS; `orss data get NAME --build` builds it with your own HITRAN key",
     "manual": "Fetch these yourself",
 }
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
 _YES = typer.Option("--yes", "-y", help="Do not ask first.")
 _NAME = typer.Argument(help="A name from `orss data list`.")
 _SOME_NAME = typer.Argument(help="A name from `orss data list`; without one, all that is missing.")
+
+
+_BUILD = typer.Option(
+    "--build", help="Build the gas table here with your own HITRAN key (about 30 minutes)."
+)
+
+
+_LONG = typer.Option("--long", "-l", help="Also folders, licences, notices and what is in use.")
 
 
 _IMPORT_HINT = "Or fetch the files on another computer and use `orss data import`."
@@ -55,7 +63,27 @@ def _status(catalogue: Catalogue | None, name: str) -> DataStatus:
     return next(s for s in list_data(catalogue) if s.name == name)
 
 
-def _lines(found: tuple[DataStatus, ...]) -> list[str]:
+def _state(status: DataStatus) -> str:
+    """The state in words; what was installed and is taken from there reads "in use"."""
+    if status.kind == "manual" and status.in_use is not None:
+        return "in use from elsewhere"
+    taken = status.state == "installed" and status.path is not None and status.in_use is not None
+    if taken and Path(str(status.in_use)).is_relative_to(str(status.path)):
+        return "in use"
+    return _STATE[status.state]
+
+
+def _short_lines(found: tuple[DataStatus, ...]) -> list[str]:
+    """One line per entry: name, state, size and what it is for."""
+    lines = []
+    for s in found:
+        size = "" if s.bytes is None else _mb(s.bytes)
+        optional = " (optional)" if s.optional else ""
+        lines.append(f"{s.name:<12}  {_state(s):<21}  {size:>8}  {s.purpose}{optional}")
+    return [*lines, "`orss data list --long` shows folders, licences and what is in use."]
+
+
+def _long_lines(found: tuple[DataStatus, ...]) -> list[str]:
     lines = []
     for kind in ("fetch", "build", "manual"):
         of_kind = [s for s in found if s.kind == kind]
@@ -64,11 +92,13 @@ def _lines(found: tuple[DataStatus, ...]) -> list[str]:
         lines.append(_HEADINGS[kind])
         for status in of_kind:
             size = "" if status.bytes is None else f"  {_mb(status.bytes)}"
-            state = _STATE[status.state]
-            if status.kind == "manual" and status.in_use is not None:
-                state = "in use from elsewhere"
+            state = _state(status)
             lines.append(f"  {status.name}  {state}{size}  {status.title}")
             lines.append(f"      for: {status.purpose}")
+            if status.optional:
+                lines.append(
+                    "      optional: no normal run needs it, and `get` without a name skips it"
+                )
             if status.in_use is not None:
                 lines.append(f"      in use: {status.in_use} ({status.in_use_from})")
             if kind != "manual":
@@ -165,11 +195,15 @@ def _describe(status: DataStatus, replaces: tuple[str, ...]) -> None:
     typer.echo(f"  goes to: {status.path}", err=True)
 
 
-def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: bool) -> None:
+def _get(
+    catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: bool, build: bool
+) -> None:
     """Everything missing, or one data set. Exit 2 if anything failed."""
+    from orss.errors import UnknownDataError
     from orss.services.data import load_catalogue, plan_install
     from orss.services.data_setup import (
         SetupProgress,
+        building_catalogue,
         data_listing,
         fetch_data,
         hitran_key_problem,
@@ -178,9 +212,13 @@ def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: b
     )
 
     catalogue = catalogue or load_catalogue()
+    if build:
+        if name not in {b.name for b in catalogue.built}:
+            raise UnknownDataError("--build needs the name of data ORSS can build: gas-table")
+        catalogue = building_catalogue(catalogue, [name])
     names = None if name is None else [name]
     builds = {b.name for b in catalogue.built if b.ready is None}
-    plan = plan_setup(names, catalogue, build=name is not None)
+    plan = plan_setup(names, catalogue, build=build)
     listed = data_listing(catalogue)
     # a gas table that is not here is not built unasked
     absent = ("missing", "partial")
@@ -217,7 +255,7 @@ def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: b
         show(p.fraction, p.text)
 
     try:
-        done = fetch_data(names, catalogue, progress=progress, build=name is not None)
+        done = fetch_data(names, catalogue, progress=progress, build=build)
     finally:
         show.clear()
     asked = {s.name for s, _ in todo}
@@ -240,10 +278,8 @@ def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: b
         if name is None and lacking:
             typer.echo(
                 f"Not included, and not fetched: {', '.join(s.title for s in lacking)}. "
-                f"`orss data get {lacking[0].name}` builds it."
+                f"`orss data get {lacking[0].name} --build` builds it."
             )
-            if hitran_key_problem() is not None:
-                typer.echo(KEY_HELP)
         if done.items and done.ok:
             typer.echo(
                 "`orss run` and `orss serve` find it without a setting; a running server too."
@@ -262,7 +298,9 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
     """Add ``list``, ``get``, ``import`` and ``remove``."""
 
     @data_app.command("list")
-    def list_command(as_json: Annotated[bool, _JSON] = False) -> None:
+    def list_command(
+        as_json: Annotated[bool, _JSON] = False, long: Annotated[bool, _LONG] = False
+    ) -> None:
         """What ORSS can use, what is there, its size and licence."""
 
         def work() -> None:
@@ -272,7 +310,7 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
             if as_json:
                 typer.echo(json.dumps([_as_dict(s) for s in found], indent=2))
             else:
-                for line in _lines(found):
+                for line in (_long_lines if long else _short_lines)(found):
                     typer.echo(line)
 
         _run(work)
@@ -282,10 +320,14 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         name: Annotated[str | None, _SOME_NAME] = None,
         yes: Annotated[bool, _YES] = False,
         as_json: Annotated[bool, _JSON] = False,
+        build: Annotated[bool, _BUILD] = False,
     ) -> None:
         """Get data, after saying what, from where, how much and under what terms."""
 
-        _run(lambda: _get(catalogue, name, yes=yes, as_json=as_json))
+        def work() -> None:
+            _get(catalogue, name, yes=yes, as_json=as_json, build=build)
+
+        _run(work)
 
     @data_app.command("import")
     def import_command(

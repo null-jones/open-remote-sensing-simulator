@@ -20,17 +20,30 @@ pub struct Material {
     pub second: u32,
     /// The weight of the second spectrum of a mixture.
     pub mix: f32,
+    /// The maps of the row, as indices of the scene's textures: of the weight, of the first
+    /// spectrum of a mixture, and of the second's weight.
+    pub scale: Option<u32>,
+    pub tint: Option<u32>,
+    pub weight: Option<u32>,
 }
 
 impl Material {
+    /// Whether the row scatters as one Lambertian lobe without a map.
+    #[inline]
+    pub fn diffuse(&self) -> bool {
+        !self.leaf && self.scale.is_none() && self.tint.is_none() && self.weight.is_none()
+    }
+
     /// The second spectrum of a mixture's records: the first where there is no mixture.
     #[inline]
     pub fn mixed(&self) -> u32 {
-        if self.mix > 0.0 {
-            self.second
-        } else {
-            self.first
-        }
+        self.mixed_at(self.mix)
+    }
+
+    /// The same where a map gives the weight `mix`.
+    #[inline]
+    pub fn mixed_at(&self, mix: f32) -> u32 {
+        if mix > 0.0 { self.second } else { self.first }
     }
 }
 

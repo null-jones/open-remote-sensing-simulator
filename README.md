@@ -33,7 +33,7 @@
 - **Writes spectral radiance, digital numbers and reflectance**, with labels such as class, instance, material abundance, shadow and height.
 - **Works from** a browser Studio, the command line, an HTTP API, and an MCP server for language models.
 
-It does not yet do: pushbroom cameras, thermal, LiDAR, SAR, glossy surfaces or GPU rendering, and there is no single command that builds a training dataset. Gas absorption and a measured solar spectrum need data that you fetch yourself. [What is computed, and what is validated](docs/science/README.md).
+It does not yet do: pushbroom cameras, thermal, LiDAR, SAR, glossy surfaces or GPU rendering, and there is no single command that builds a training dataset. A download brings the spectra, the measured sun and the gas table it needs; a source checkout fetches them with one command. [What is computed, and what is validated](docs/science/README.md).
 
 ## Run it from source
 
@@ -49,7 +49,11 @@ mise run studio-setup
 mise run studio-build
 ```
 
-The car park example needs measured material spectra, about 150 MB that are not part of this repository. Fetch them with `mise exec -- uv run orss data get openspeclib` ([data on request](docs/guides/data.md)), or put [the five files](docs/guides/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/` yourself, then:
+The car park example needs measured material spectra, which are not part of this repository. Fetch them, with the measured sun and the gas table (22 MB, [data on request](docs/guides/data.md)), then start the server:
+
+```bash
+mise exec -- uv run orss data get
+```
 
 ```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace
@@ -74,6 +78,10 @@ The [getting-started page](docs/guides/getting-started.md) walks from here to a 
 
 The code is under [Apache-2.0](LICENSE). Data keeps its source's licence, and every output records the spectra it used and their licences.
 
-- **Spectra** come from [OpenSpecLib](https://github.com/null-jones/openspeclib), which you download. The material packs ORSS builds from it include spectra under the ECOSTRESS Spectral Library's own terms of use, which ask for a citation, and SLUM spectra under MPL-2.0. A pack records both notices; keep them if you pass a pack on. A pack that holds SLUM spectra is itself a file covered by MPL-2.0. See [materials](docs/science/physics/materials.md).
-- **ORSS bundles no HITRAN lines and no TSIS-1 HSRS solar spectrum.** Each user fetches those.
+A download of ORSS brings three data sets, each under its own terms ([details](docs/guides/data.md#what-comes-with-orss); the full notices are in `THIRD-PARTY-NOTICES.txt` and behind About, Licences):
+
+- **Material spectra**, a selection from [OpenSpecLib](https://github.com/null-jones/openspeclib): public domain, CC BY, ODC-By and CC0; SLUM spectra under MPL-2.0, in a file of their own; ECOSTRESS spectra under the ECOSTRESS Spectral Library's own terms, which ask for a citation and a credit ("from the ECOSTRESS Spectral Library, by courtesy of the Jet Propulsion Laboratory"). A pack that holds SLUM spectra is itself covered by MPL-2.0. See [materials](docs/science/physics/materials.md).
+- **The TSIS-1 HSRS measured solar spectrum** (LASP), CC BY 4.0.
+- **A gas absorption table** that ORSS calculated from HITRAN line lists and ozone cross-sections (CC BY 4.0). HITRAN states no terms for calculated tables; cite HITRAN if you publish results. ORSS passes on no HITRAN line list.
+
 - **3D models** are in a separate [asset library](docs/development/ASSET_LIBRARY.md), not public yet. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.

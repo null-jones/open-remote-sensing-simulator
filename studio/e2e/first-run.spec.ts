@@ -100,7 +100,7 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('no material spectra are set up');
-    await expect(notice(page)).toContainText('orss data get openspeclib');
+    await expect(notice(page)).toContainText('orss data get');
     await shot(page, '30-no-material-spectra');
     // Said on Set up, where the example opens, and beside the run's check too.
     await page.goto(`${server.url}/p/example/documents/run/car_park`);
