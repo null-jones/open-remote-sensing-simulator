@@ -17,7 +17,12 @@ if TYPE_CHECKING:
 
 __all__ = ["add_data_commands"]
 
-_STATE = {"installed": "there", "partial": "partly there", "missing": "missing"}
+_STATE = {
+    "installed": "there",
+    "partial": "partly there",
+    "missing": "missing",
+    "elsewhere": "not looked for",
+}
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
 _YES = typer.Option("--yes", "-y", help="Do not ask first.")
 _NAME = typer.Argument(help="A name from `orss data list`.")
@@ -42,19 +47,39 @@ def _status(catalogue: Catalogue | None, name: str) -> DataStatus:
 
 def _lines(found: tuple[DataStatus, ...]) -> list[str]:
     lines = []
-    for kind, heading in (("fetch", "Fetched by `orss data get NAME`"), ("manual", "")):
-        lines.append(heading or "Fetch these yourself")
+    for kind in ("fetch", "manual"):
+        lines.append(
+            "Fetched by `orss data get NAME`" if kind == "fetch" else "Fetch these yourself"
+        )
         for status in (s for s in found if s.kind == kind):
             size = "" if status.bytes is None else f"  {_mb(status.bytes)}"
-            lines.append(f"  {status.name}  {_STATE[status.state]}{size}  {status.title}")
+            used = status.in_use is not None and status.state != "installed"
+            state = "in use from elsewhere" if used else _STATE[status.state]
+            lines.append(f"  {status.name}  {state}{size}  {status.title}")
             lines.append(f"      for: {status.purpose}")
+            if status.in_use is not None:
+                lines.append(f"      in use: {status.in_use} ({status.in_use_from})")
             if kind == "fetch":
                 lines.append(f"      licence: {status.licence}")
-                lines.append(f"      in: {status.path}")
+                lines.append(f"      data folder: {status.path}")
             else:
                 lines.append(f"      from: {status.page}")
                 lines.append(f"      terms: {status.licence}")
+                if status.path is not None:
+                    lines.append(f"      put it at: {status.path}")
     return lines
+
+
+def _confirm(question: str, nothing: str) -> None:
+    """Ask; exit 1 saying ``nothing`` unless the answer is yes."""
+    try:
+        yes = typer.confirm(question, err=True)
+    except typer.Abort:
+        typer.echo(f"\nno answer (not a terminal?); {nothing}. Add --yes to go on", err=True)
+        raise typer.Exit(code=1) from None
+    if not yes:
+        typer.echo(nothing, err=True)
+        raise typer.Exit(code=1)
 
 
 def _run(work: Callable[[], None]) -> None:
@@ -88,11 +113,13 @@ def _progress() -> tuple[Callable[[DataProgress], None], ProgressLine]:
     return show, console_line
 
 
-def _finish(status: DataStatus, as_json: bool, verb: str) -> None:
+def _finish(status: DataStatus, as_json: bool, *, installed: bool) -> None:
     if as_json:
         typer.echo(json.dumps(_as_dict(status), indent=2))
     else:
-        typer.echo(f"{verb} {status.name} in {status.path}")
+        where = f"in {status.path}"
+        said = f"Installed {status.name}" if installed else f"{status.name} is already"
+        typer.echo(f"{said} {where}")
         typer.echo(
             "`orss run` and `orss serve` find it without a setting; restart a server that is "
             "running."
@@ -127,29 +154,30 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         """Download a data set, after saying from where, how much and under what licence."""
 
         def work() -> None:
-            from orss.services.data import bytes_to_fetch, get_data
+            from orss.services.data import get_data, plan_install
 
             status = _status(catalogue, name)
             # by checksum, not by size: nothing is downloaded that was not asked about
-            missing = bytes_to_fetch(name, catalogue)
-            if missing:
+            plan = plan_install(name, catalogue)
+            if plan.needed:
                 typer.echo(f"{status.title}: {status.purpose}", err=True)
                 typer.echo(f"from: {status.page}", err=True)
-                typer.echo(f"size: {_mb(status.bytes or 0)}, {_mb(missing)} to fetch", err=True)
-                typer.echo(f"goes to: {status.path}", err=True)
-                typer.echo("licence and citation of each file:", err=True)
                 for file in status.files:
                     typer.echo(f"  {file.file}: {file.licence}", err=True)
-                    typer.echo(f"    cite: {file.citation}", err=True)
-                if not yes and not typer.confirm("Download?", err=True):
-                    typer.echo("nothing was downloaded", err=True)
-                    raise typer.Exit(code=1)
+                typer.echo("citations: orss data list --json", err=True)
+                if plan.replaces:
+                    typer.echo(f"replaces: {', '.join(plan.replaces)}", err=True)
+                typer.echo(f"size: {_mb(status.bytes or 0)}, {_mb(plan.fetch_bytes)} to fetch",
+                           err=True)  # fmt: skip
+                typer.echo(f"goes to: {plan.path}", err=True)
+                if not yes:
+                    _confirm("Download?", "nothing was downloaded")
             show, line = _progress()
             try:
                 done = get_data(name, catalogue, progress=show)
             finally:
                 line.clear()
-            _finish(done, as_json, "Installed" if missing else "Already")
+            _finish(done, as_json, installed=plan.needed)
 
         _run(work)
 
@@ -157,19 +185,26 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
     def import_command(
         name: Annotated[str, _NAME],
         path: Annotated[Path, typer.Argument(help="The folder holding the set's files.")],
+        yes: Annotated[bool, _YES] = False,
         as_json: Annotated[bool, _JSON] = False,
     ) -> None:
         """Install a data set from files fetched on another computer, with the same checks."""
 
         def work() -> None:
-            from orss.services.data import import_data
+            from orss.services.data import import_data, plan_install
 
+            plan = plan_install(name, catalogue)
+            if plan.replaces:
+                typer.echo(f"replaces: {', '.join(plan.replaces)}", err=True)
+                typer.echo(f"in: {plan.path}", err=True)
+                if not yes:
+                    _confirm("Replace?", "nothing was installed")
             show, line = _progress()
             try:
                 done = import_data(name, path, catalogue, progress=show)
             finally:
                 line.clear()
-            _finish(done, as_json, "Installed")
+            _finish(done, as_json, installed=plan.needed)
 
         _run(work)
 
@@ -179,19 +214,26 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         yes: Annotated[bool, _YES] = False,
         as_json: Annotated[bool, _JSON] = False,
     ) -> None:
-        """Delete a data set that was fetched or imported."""
+        """Delete what was fetched or imported of a data set; other files are kept."""
 
         def work() -> None:
-            from orss.services.data import remove_data
+            from orss.services.data import plan_removal, remove_data
 
-            status = _status(catalogue, name)
-            if not yes and not typer.confirm(f"Delete {name} from {status.path}?", err=True):
-                typer.echo("nothing was deleted", err=True)
-                raise typer.Exit(code=1)
-            removed = remove_data(name, catalogue)
+            plan = plan_removal(name, catalogue)
+            if plan.removed and not yes:
+                _confirm(f"Delete {name} from {plan.path}?", "nothing was deleted")
+            done = remove_data(name, catalogue) if plan.removed else plan
+            removed = done.removed if plan.removed else ()
             if as_json:
-                typer.echo(json.dumps({"name": name, "removed": list(removed)}, indent=2))
-            else:
-                typer.echo(f"deleted {len(removed)} file(s) of {name}")
+                found = {"name": name, "removed": list(removed), "kept": list(done.kept)}
+                typer.echo(json.dumps(found, indent=2))
+                return
+            typer.echo(
+                f"deleted {len(removed)} file(s) of {name}"
+                if removed
+                else f"nothing of {name} is installed in {plan.path}"
+            )
+            if done.kept:
+                typer.echo(f"kept in {plan.path}, not installed by ORSS: {', '.join(done.kept)}")
 
         _run(work)

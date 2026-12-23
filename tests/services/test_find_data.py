@@ -291,7 +291,8 @@ def test_serve_looks_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_nothing_else_looks(
     tmp_path: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Library code, command-line runs and the tests read only what the environment names."""
+    """Library code and the tests read only what the environment names, and a command looks for
+    nothing where the environment says."""
     importers = set()
     for source in SRC.rglob("*.py"):
         for node in ast.walk(ast.parse(source.read_text())):
@@ -300,12 +301,13 @@ def test_nothing_else_looks(
                 names = [f"{node.module}.{a.name}" for a in node.names]
             if any(n.startswith("orss.services.find_data") for n in names):
                 importers.add(source.relative_to(SRC).as_posix())
-    assert importers == {"cli/main.py"}
+    assert importers == {"cli/main.py", "services/data.py"}  # the latter: `orss data list`
 
     def never(*_: object, **__: object) -> None:
         raise AssertionError("looked for data")
 
-    monkeypatch.setattr(finding, "find_data", never)
+    monkeypatch.setattr(finding, "_newest_release", never)
+    monkeypatch.setattr(finding, "_data_file", never)
     monkeypatch.setattr(cli, "use_found_data", never)
     examples = tmp_path / "examples"
     shutil.copytree(repo_root / "examples", examples)

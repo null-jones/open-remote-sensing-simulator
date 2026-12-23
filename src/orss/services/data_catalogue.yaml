@@ -15,7 +15,7 @@ datasets:
         url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/ecosis.parquet
         bytes: 86404119
         sha256: 79bccf153ca41ba4515df2d8cd29b3c60434fcf4cc37264db6079abba01be298
-        licence: "varies by dataset; some are non-commercial or state none (per-spectrum `license` column)"
+        licence: "varies by dataset; a third state none, some are share-alike or non-commercial (per-spectrum `license` column)"
         citation: "Ecological Spectral Information System (EcoSIS), https://ecosis.org. Cite each contributing dataset; the file's footer `datasets` lists them."
       - file: ecostress.parquet
         url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/ecostress.parquet

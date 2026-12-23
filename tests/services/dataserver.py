@@ -57,6 +57,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(data + b"x" * 10)
         elif kind == "slow":
             time.sleep(float(value))
+        elif kind == "wrongrest":  # a valid answer to Range with the wrong bytes
+            rest = bytes(len(data) - start)
+            self._send(206, {"Content-Range": f"bytes {start}-{len(data) - 1}/{len(data)}"}, rest)
+        elif kind == "starrange":
+            self._send(206, {"Content-Range": f"bytes {start}-{len(data) - 1}/*"}, data[start:])
         elif kind == "badrange":
             self._send(206, {"Content-Range": "bytes 0-1/2"}, b"ab")
         else:

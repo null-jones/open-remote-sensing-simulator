@@ -23,12 +23,13 @@ import os
 import shutil
 import socket
 import ssl
+import stat
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from email.message import Message
+from dataclasses import dataclass, replace
 from functools import cache
+from http.client import HTTPMessage
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Literal
@@ -49,6 +50,7 @@ from orss.errors import (
     DataVerificationError,
     UnknownDataError,
 )
+from orss.services.find_data import data_in_use
 
 __all__ = [
     "Catalogue",
@@ -56,12 +58,15 @@ __all__ = [
     "DataProgress",
     "DataSet",
     "DataStatus",
+    "InstallPlan",
     "ManualData",
-    "bytes_to_fetch",
+    "Removal",
     "get_data",
     "import_data",
     "list_data",
     "load_catalogue",
+    "plan_install",
+    "plan_removal",
     "remove_data",
 ]
 
@@ -206,28 +211,59 @@ type Cancelled = Callable[[], bool]
 
 @dataclass(frozen=True)
 class DataStatus:
-    """One entry of the catalogue and what of it is in the data folder.
+    """One entry of the catalogue, what of it is in the data folder and what is in use.
 
     Attributes:
         kind: ``"fetch"`` (``orss data get``) or ``"manual"``.
-        state: ``"installed"``, ``"partial"`` or ``"missing"``. Installed means that the files
-            are there with the stated size; ``get`` also compares their SHA-256.
+        state: of the data folder: ``"installed"``, ``"partial"``, ``"missing"`` or, for what
+            does not go there, ``"elsewhere"``. Installed means that the files are there with
+            the stated size; ``get`` also compares their SHA-256.
         bytes: size of the whole set, or ``None`` if the catalogue does not state it.
         present_bytes: bytes of it that are already downloaded or installed.
         path: where it goes, or ``None``.
+        in_use: the file or folder ORSS takes this kind of data from now, or ``None``.
+        in_use_from: why that one: a variable, the checkout or the data folder.
     """
 
     name: str
     kind: Literal["fetch", "manual"]
     title: str
     purpose: str
-    state: Literal["installed", "partial", "missing"]
+    state: Literal["installed", "partial", "missing", "elsewhere"]
     bytes: int | None
     present_bytes: int
     licence: str
     page: str
     path: str | None
     files: tuple[DataFile, ...] = ()
+    in_use: str | None = None
+    in_use_from: str = ""
+
+
+@dataclass(frozen=True)
+class InstallPlan:
+    """What installing a set would do.
+
+    Attributes:
+        path: the folder it goes to, links above it followed.
+        fetch_bytes: bytes a download would ask for; 0 also when all is there.
+        needed: whether any file has to be put in place.
+        replaces: files already in the folder that differ and would be replaced.
+    """
+
+    path: Path
+    fetch_bytes: int
+    needed: bool
+    replaces: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Removal:
+    """What removing a set deletes and what it leaves because ORSS did not install it."""
+
+    path: Path
+    removed: tuple[str, ...]
+    kept: tuple[str, ...]
 
 
 def _root(root: Path | None) -> Path:
@@ -235,6 +271,13 @@ def _root(root: Path | None) -> Path:
     if found is None:
         raise DataError("no home directory is known, so there is no data folder to use")
     return found
+
+
+def _folder(dataset: DataSet, root: Path) -> Path:
+    """Where the set goes. Links above the set's own folder are followed, once, here; all work
+    is done on the path this returns."""
+    folder = root / dataset.folder
+    return folder.parent.resolve() / folder.name
 
 
 def _size(path: Path) -> int | None:
@@ -250,7 +293,7 @@ def _partial(folder: Path) -> Path:
 
 
 def _status(dataset: DataSet, root: Path) -> DataStatus:
-    folder = root / dataset.folder
+    folder = _folder(dataset, root)
     present, complete = 0, True
     for file in dataset.files:
         if _size(folder / file.file) == file.bytes:
@@ -278,13 +321,15 @@ def _status(dataset: DataSet, root: Path) -> DataStatus:
 
 def _manual_status(entry: ManualData, root: Path) -> DataStatus:
     path = None if entry.put is None else root / entry.put
-    there = path is not None and path.is_file()
+    state: Literal["installed", "missing", "elsewhere"] = "elsewhere"
+    if path is not None:
+        state = "installed" if path.is_file() else "missing"
     return DataStatus(
         entry.name,
         "manual",
         entry.title,
         entry.purpose,
-        "installed" if there else "missing",
+        state,
         None,
         0,
         entry.terms,
@@ -293,10 +338,15 @@ def _manual_status(entry: ManualData, root: Path) -> DataStatus:
     )
 
 
+#: the kind of data in use (:func:`orss.services.find_data.data_in_use`) of a catalogue entry
+_KINDS = {"openspeclib": "spectra", "solar": "sun", "gas-table": "gas"}
+
+
 def list_data(
     catalogue: Catalogue | None = None, *, root: Path | None = None
 ) -> tuple[DataStatus, ...]:
-    """Every entry of the catalogue with what is there. Nothing is read from the network.
+    """Every entry of the catalogue with what is there and what is in use. Nothing is read from
+    the network.
 
     Args:
         catalogue: default the shipped one.
@@ -307,10 +357,24 @@ def list_data(
     """
     catalogue = catalogue or load_catalogue()
     found = _root(root)
-    return (
+    used = data_in_use()
+    listed = [
         *(_status(d, found) for d in catalogue.datasets),
         *(_manual_status(m, found) for m in catalogue.manual),
-    )
+    ]
+    for index, status in enumerate(listed):
+        if (kind := _KINDS.get(status.name)) in used:
+            path, why = used[kind]
+            listed[index] = replace(status, in_use=path, in_use_from=why)
+    return tuple(listed)
+
+
+def _mode(path: Path) -> int | None:
+    """The type of what is at ``path``, a link not followed, or ``None`` if nothing is."""
+    try:
+        return path.lstat().st_mode
+    except FileNotFoundError:
+        return None
 
 
 @contextlib.contextmanager
@@ -318,7 +382,10 @@ def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
     """Be the only process that writes or removes this data set."""
     for path in (folder, _partial(folder)):
         if path.is_symlink():
-            raise DataError(f"{path} is a symbolic link; ORSS does not write or remove through it")
+            raise DataError(
+                f"{path} is a symbolic link; ORSS does not write or remove through a link in "
+                "place of the set's own folder. Put a folder there, or link a folder above it"
+            )
         if path.exists() and not path.is_dir():
             raise DataError(f"{path} is not a folder; move it away and try again")
     folder.parent.mkdir(parents=True, exist_ok=True)
@@ -331,6 +398,19 @@ def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
         yield
     finally:
         os.close(descriptor)
+
+
+def _check_in_the_way(dataset: DataSet, folder: Path) -> None:
+    """Refuse what is not a plain file where a file is to be written or taken from."""
+    staged = _partial(folder)
+    for file in dataset.files:
+        for path in (staged / file.file, staged / f"{file.file}.part"):
+            mode = _mode(path)
+            if mode is not None and not stat.S_ISREG(mode):
+                raise DataError(f"{path} is a link or not a plain file; delete it and try again")
+        for path in (folder / file.file, staged / f"{file.file}.import"):
+            if path.is_dir():
+                raise DataError(f"{path} is a folder in the way; move it away and try again")
 
 
 def _check_space(dataset: DataSet, folder: Path, needed: int) -> None:
@@ -369,24 +449,27 @@ def _write_failed(exc: OSError, path: Path) -> DataError:
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Redirects are followed by :func:`_open`, which checks every address."""
+    """Redirects are followed by :func:`_open`, which checks every address. urllib's own
+    handler must not even read the address: it fails on a malformed one and leaves the
+    connection open."""
 
-    def redirect_request(
+    def http_error_302(
         self,
         req: urllib.request.Request,
         fp: IO[bytes],
         code: int,
         msg: str,
-        headers: Message,
-        newurl: str,
+        headers: HTTPMessage,
     ) -> None:
         return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
 
 def _unreachable(host: str | None, reason: object) -> DataDownloadError:
     if isinstance(reason, ssl.SSLError):
         return DataDownloadError(
-            f"no secure connection to {host} ({reason}); a proxy or a wrong clock can cause "
+            f"no secure connection to {host} ({str(reason)!r}); a proxy or a wrong clock can cause "
             "this. Nothing was fetched from it. Or use `orss data import`"
         )
     if isinstance(reason, TimeoutError):
@@ -394,8 +477,8 @@ def _unreachable(host: str | None, reason: object) -> DataDownloadError:
     if isinstance(reason, socket.gaierror):
         reason = "the name cannot be looked up"
     return DataDownloadError(
-        f"cannot reach {host} ({reason}); check the network connection, or fetch the files on "
-        "another computer and use `orss data import`"
+        f"cannot reach {host} ({str(reason)!r}); check the network connection, or fetch the "
+        "files on another computer and use `orss data import`"
     )
 
 
@@ -405,13 +488,19 @@ def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
     headers = {"User-Agent": f"orss/{orss.__version__}", "Accept-Encoding": "identity"}
     if start:
         headers["Range"] = f"bytes={start}-"
+    bad = "the server sent an address that cannot be read; a proxy or captive portal can cause this"
     for _ in range(_MAX_REDIRECTS + 1):
-        host = urlsplit(url).hostname
         if not catalogue.allows(url):
+            try:
+                parts = urlsplit(url)
+                where = f"{parts.scheme}://{parts.hostname}"
+            except ValueError:
+                raise DataDownloadError(bad) from None
             raise DataDownloadError(
-                f"the download was sent to {urlsplit(url).scheme}://{host}, which is not an "
-                "address ORSS downloads from; a proxy or captive portal can cause this"
+                f"the download was sent to {where!r}, which is not an address ORSS downloads "
+                "from; a proxy or captive portal can cause this"
             )
+        host = urlsplit(url).hostname
         request = urllib.request.Request(url, headers=headers)  # noqa: S310 - checked above
         try:
             return opener.open(request, timeout=timeout_s)
@@ -422,17 +511,37 @@ def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
                 del headers["Range"]
                 continue  # nothing there to go on from: ask for the whole file
             if exc.code in (301, 302, 303, 307, 308) and location:
-                url = urljoin(url, location)
+                try:
+                    url = urljoin(url, location)
+                except ValueError:
+                    raise DataDownloadError(bad) from None
                 continue
             raise DataDownloadError(
-                f"{host} answered with error {exc.code} ({exc.reason}); try again later, or "
+                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); try again later, or "
                 "use `orss data import`"
             ) from None
         except urllib.error.URLError as exc:
             raise _unreachable(host, exc.reason) from None
         except (OSError, http.client.HTTPException) as exc:
             raise _unreachable(host, exc) from None
+        except ValueError:  # for example a redirect to an address that is not ASCII
+            raise DataDownloadError(bad) from None
     raise DataDownloadError(f"more than {_MAX_REDIRECTS} redirects; try again later")
+
+
+def _is_the_rest(response: Any, start: int, file: DataFile) -> bool:
+    expected = f"bytes {start}-{file.bytes - 1}/{file.bytes}"
+    return bool(response.headers.get("Content-Range") == expected)
+
+
+def _ask(catalogue: Catalogue, file: DataFile, have: int, timeout_s: float) -> tuple[Any, int]:
+    """A response for ``file`` and the byte it is to be asked from: once more for the whole
+    file if the server does not send the rest that was asked for."""
+    response = _open(catalogue, file.url, have, timeout_s)
+    if have and response.status == 206 and not _is_the_rest(response, have, file):
+        response.close()
+        return _open(catalogue, file.url, 0, timeout_s), 0
+    return response, have
 
 
 def _starts_at(response: Any, start: int, file: DataFile) -> int:
@@ -444,8 +553,7 @@ def _starts_at(response: Any, start: int, file: DataFile) -> int:
             "(sign in to the network first) or an error page can cause this"
         )
     if response.status == 206:
-        expected = f"bytes {start}-{file.bytes - 1}/{file.bytes}"
-        if response.headers.get("Content-Range") != expected:
+        if not _is_the_rest(response, start, file):
             raise DataDownloadError(f"the server sent another part of {file.file} than asked")
     elif response.status == 200:
         start = 0  # it does not go on from where asked, so from the beginning
@@ -454,7 +562,7 @@ def _starts_at(response: Any, start: int, file: DataFile) -> int:
     length = response.headers.get("Content-Length")
     if length is not None and length != str(file.bytes - start):
         raise DataVerificationError(
-            f"the server offers {length[:20]} bytes of {file.file} and ORSS expects "
+            f"the server offers {length[:20]!r} bytes of {file.file} and ORSS expects "
             f"{file.bytes - start}; nothing of it was written. Update ORSS or try again later"
         )
     return start
@@ -478,7 +586,8 @@ def _download(
     if have == file.bytes:
         return
     cut = "the download of {} was cut off after {:.1f} of {:.1f} MB; run again to go on"
-    with _open(catalogue, file.url, have, timeout_s) as response:
+    opened, have = _ask(catalogue, file, have, timeout_s)
+    with opened as response:
         have = _starts_at(response, have, file)
         flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         flags |= getattr(os, "O_BINARY", 0) | (os.O_APPEND if have else os.O_TRUNC)
@@ -523,10 +632,14 @@ def _publish(dataset: DataSet, folder: Path) -> None:
     """Move the verified files of the hidden folder to where they are found."""
     staged = _partial(folder)
     wanted = [f.file for f in dataset.files if (staged / f.file).is_file()]
-    if not folder.exists() and len(wanted) == len(dataset.files):
-        for extra in staged.iterdir():
-            if extra.name not in wanted:
-                extra.unlink()
+    extras = [p for p in staged.iterdir() if p.name not in wanted]
+    if (
+        not folder.exists()
+        and len(wanted) == len(dataset.files)
+        and not any(p.is_dir() for p in extras)
+    ):
+        for extra in extras:
+            extra.unlink()
         staged.rename(folder)  # all at once
         return
     folder.mkdir(exist_ok=True)
@@ -546,9 +659,10 @@ def _install(
 ) -> DataStatus:
     """Put every file of ``dataset`` that is not right in place, with ``fetch(file, staged
     folder, report)`` leaving a verified file in the hidden folder."""
-    folder = root / dataset.folder
+    folder = _folder(dataset, root)
     try:
         with _alone(dataset, folder):
+            _check_in_the_way(dataset, folder)
             staged = _partial(folder)
             done = 0
             missing = []
@@ -576,34 +690,41 @@ def _install(
                 report(0, before=done)
             if missing:
                 _publish(dataset, folder)
+            else:
+                with contextlib.suppress(OSError):
+                    staged.rmdir()  # empty, left by a process that was killed
     except OSError as exc:
         raise _write_failed(exc, folder) from None
     return _status(dataset, root)
 
 
-def bytes_to_fetch(
+def plan_install(
     name: str, catalogue: Catalogue | None = None, *, root: Path | None = None
-) -> int:
-    """How many bytes :func:`get_data` would download, found by comparing the SHA-256 of what
-    is there; 0 means it would ask the network nothing. Nothing is written.
+) -> InstallPlan:
+    """What :func:`get_data` or :func:`import_data` would do, found by comparing the SHA-256
+    of what is there. Nothing is written.
 
     Raises:
         UnknownDataError, DataError: as :func:`get_data`.
     """
     dataset = (catalogue or load_catalogue()).get(name)
-    folder = _root(root) / dataset.folder
-    needed = 0
+    folder = _folder(dataset, _root(root))
+    staged = _partial(folder)
+    fetch, needed, replaces = 0, False, []
     try:
+        _check_in_the_way(dataset, folder)
         for file in dataset.files:
-            if _is_right(folder / file.file, file, None):
+            final = folder / file.file
+            if _is_right(final, file, None):
                 continue
-            staged = _partial(folder)
-            if _is_right(staged / file.file, file, None):
-                continue
-            needed += file.bytes - min(_size(staged / f"{file.file}.part") or 0, file.bytes)
+            needed = True
+            if _mode(final) is not None:
+                replaces.append(file.file)
+            if not _is_right(staged / file.file, file, None):
+                fetch += file.bytes - min(_size(staged / f"{file.file}.part") or 0, file.bytes)
     except OSError as exc:
         raise DataError(f"cannot read {folder}: {exc.strerror or exc}") from None
-    return needed
+    return InstallPlan(folder, fetch, needed, tuple(replaces))
 
 
 def get_data(
@@ -681,75 +802,121 @@ def import_data(
     if not source.is_dir():
         names = ", ".join(f.file for f in dataset.files)
         raise DataError(f"{source} is not a folder; give the folder that holds {names}")
-    folder = found / dataset.folder
-    lacking = [
-        f.file
-        for f in dataset.files
-        if _size(folder / f.file) != f.bytes and not (source / f.file).is_file()
-    ]
+    folder = _folder(dataset, found)
+    try:
+        lacking = [
+            f.file
+            for f in dataset.files
+            if _size(folder / f.file) != f.bytes and not (source / f.file).is_file()
+        ]
+    except OSError as exc:
+        raise DataError(f"cannot read {source}: {exc.strerror or exc}") from None
     if lacking:
         raise DataError(f"{source} lacks {', '.join(lacking)}; download them from {dataset.page}")
 
     def copy(file: DataFile, staged: Path, report: Callable[[int], None]) -> None:
         given = source / file.file
-        if not given.is_file():
-            raise DataError(f"{given} is missing or not a regular file")
-        size = given.stat().st_size
         wrong = f"{given} is not the file of the catalogue (%s); nothing was installed from it"
-        if size != file.bytes:
-            raise DataVerificationError(wrong % f"{size} bytes, expected {file.bytes}")
+        unreadable = f"cannot read {given}: %s; nothing was installed from it"
+        try:
+            if not given.is_file():
+                raise DataError(f"{given} is missing or not a regular file")
+            size = given.stat().st_size
+            if size != file.bytes:
+                raise DataVerificationError(wrong % f"{size} bytes, expected {file.bytes}")
+            read = given.open("rb")
+        except OSError as exc:
+            raise DataError(unreadable % (exc.strerror or exc)) from None
         temporary = staged / f"{file.file}.import"
         digest = hashlib.sha256()
         have = 0
-        try:
-            with given.open("rb") as read, temporary.open("wb") as out:
-                while have <= file.bytes and (piece := read.read(_PIECE_BYTES)):
-                    _stop_if(cancelled)
-                    digest.update(piece)
-                    out.write(piece)
-                    have += len(piece)
-                    report(min(have, file.bytes))
-            if have != file.bytes or digest.hexdigest() != file.sha256:
-                raise DataVerificationError(wrong % "wrong SHA-256 checksum")
-            temporary.replace(staged / file.file)
-        finally:
-            temporary.unlink(missing_ok=True)
+        with read:
+            temporary.unlink(missing_ok=True)  # a link there would be written through
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            try:
+                with os.fdopen(os.open(temporary, flags, 0o644), "wb") as out:
+                    while have <= file.bytes:
+                        try:
+                            piece = read.read(_PIECE_BYTES)
+                        except OSError as exc:
+                            raise DataError(unreadable % (exc.strerror or exc)) from None
+                        if not piece:
+                            break
+                        _stop_if(cancelled)
+                        digest.update(piece)
+                        out.write(piece)
+                        have += len(piece)
+                        report(min(have, file.bytes))
+                if have != file.bytes or digest.hexdigest() != file.sha256:
+                    raise DataVerificationError(wrong % "wrong SHA-256 checksum")
+                temporary.replace(staged / file.file)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     return _install(dataset, found, copy, progress=progress, cancelled=cancelled)
 
 
+def _sort_for_removal(dataset: DataSet, folder: Path) -> tuple[list[Path], list[Path]]:
+    """The paths to delete, and the files to keep: a file in the folder under a set's name
+    that is a link or does not have the set's content was not installed by ORSS."""
+    delete: list[Path] = []
+    keep: list[Path] = []
+    staged = _partial(folder)
+    for file in dataset.files:
+        final = folder / file.file
+        mode = _mode(final)
+        if mode is not None:
+            ours = stat.S_ISREG(mode) and _is_right(final, file, None)
+            (delete if ours else keep).append(final)
+        for name in (file.file, f"{file.file}.part", f"{file.file}.import"):
+            if _mode(staged / name) is not None:
+                delete.append(staged / name)
+    return delete, keep
+
+
+def plan_removal(
+    name: str, catalogue: Catalogue | None = None, *, root: Path | None = None
+) -> Removal:
+    """What :func:`remove_data` would delete and keep. Nothing is written.
+
+    Raises:
+        UnknownDataError, DataError: as :func:`get_data`.
+    """
+    dataset = (catalogue or load_catalogue()).get(name)
+    folder = _folder(dataset, _root(root))
+    try:
+        delete, keep = _sort_for_removal(dataset, folder)
+    except OSError as exc:
+        raise DataError(f"cannot read {folder}: {exc.strerror or exc}") from None
+    return Removal(folder, tuple(p.name for p in delete), tuple(p.name for p in keep))
+
+
 def remove_data(
     name: str, catalogue: Catalogue | None = None, *, root: Path | None = None
-) -> tuple[str, ...]:
-    """Delete the files of the data set ``name`` and any unfinished download of it; other files
-    in its folder are kept. Returns the names of the files deleted.
+) -> Removal:
+    """Delete what ORSS installed of the data set ``name`` and any unfinished download of it.
+    Other files, and files under a set's name whose content differs, are kept.
 
     Raises:
         UnknownDataError, DataBusyError: as :func:`get_data`.
-        DataError: a file cannot be deleted.
+        DataError: a file cannot be deleted, or a link is in place of the set's folder.
     """
-    catalogue = catalogue or load_catalogue()
-    dataset = catalogue.get(name)
-    folder = _root(root) / dataset.folder
+    dataset = (catalogue or load_catalogue()).get(name)
+    folder = _folder(dataset, _root(root))
     removed: list[str] = []
+    keep: list[Path] = []
     if not folder.parent.is_dir():
-        return ()
+        return Removal(folder, (), ())
     try:
         with _alone(dataset, folder):
-            staged = _partial(folder)
-            for file in dataset.files:
-                for path in (
-                    folder / file.file,
-                    staged / file.file,
-                    staged / f"{file.file}.part",
-                    staged / f"{file.file}.import",
-                ):
-                    with contextlib.suppress(FileNotFoundError):
-                        path.unlink()
-                        removed.append(path.name)
-            for empty in (staged, folder):
+            delete, keep = _sort_for_removal(dataset, folder)
+            for path in delete:
+                path.unlink()
+                removed.append(path.name)
+            for empty in (_partial(folder), folder):
                 with contextlib.suppress(OSError):
                     empty.rmdir()
     except OSError as exc:
         raise DataError(f"cannot remove {name} from {folder}: {exc.strerror or exc}") from None
-    return tuple(removed)
+    return Removal(folder, tuple(removed), tuple(p.name for p in keep))

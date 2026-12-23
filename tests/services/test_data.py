@@ -25,11 +25,12 @@ from orss.services import data
 from orss.services.data import (
     Catalogue,
     DataProgress,
-    bytes_to_fetch,
     get_data,
     import_data,
     list_data,
     load_catalogue,
+    plan_install,
+    plan_removal,
     remove_data,
 )
 
@@ -91,6 +92,8 @@ def test_shipped_catalogue() -> None:
         "https://github.com:8443/x",
         "https://github.com:bad/x",
         "file:///etc/passwd",
+        "https://evilgithub.com/x",
+        "https://github.com./x",
     ],
 )
 def test_only_https_and_listed_hosts(url: str) -> None:
@@ -205,13 +208,45 @@ def test_a_server_that_does_not_go_on(server: Script, root: Path, answer: str) -
     assert installed(root)
 
 
-def test_wrong_range(server: Script, root: Path) -> None:
-    """WP-2.14h AC3: another part than asked is refused."""
-    server.plan["a.bin"] = ["cut:1000", "badrange"]
+@pytest.mark.parametrize("answer", ["badrange", "starrange"])
+def test_wrong_range(server: Script, root: Path, answer: str) -> None:
+    """WP-2.14h AC3: a wrong or unstated range is not used; the whole file is asked for once."""
+    server.plan["a.bin"] = ["cut:1000", answer]
     with pytest.raises(DataDownloadError, match="cut off"):
         get(server, root)
+    assert get(server, root).state == "installed"
+    assert installed(root)
+    ranges = [h.get("Range") for n, h in server.requests if n == "a.bin"]
+    assert ranges == [None, "bytes=1000-", None]
+
+
+def test_a_206_nobody_asked_for(server: Script, root: Path) -> None:
+    """WP-2.14h AC3: part of a file when the whole was asked for is refused."""
+    server.plan["a.bin"] = ["badrange"]
     with pytest.raises(DataDownloadError, match="another part"):
         get(server, root)
+
+
+def test_resumed_bytes_are_checked(server: Script, root: Path) -> None:
+    """WP-2.14h AC3: a rest with wrong bytes fails the checksum, shows nothing and keeps no
+    part (review S1a)."""
+    server.plan["a.bin"] = ["cut:1000", "wrongrest"]
+    with pytest.raises(DataDownloadError):
+        get(server, root)
+    with pytest.raises(DataVerificationError, match="SHA-256"):
+        get(server, root)
+    assert not folder(root).exists()
+    assert not list((folder(root).parent / ".v1.0.0.partial").glob("a.bin*"))
+
+
+@pytest.mark.parametrize("target", ["http://[::1/x", "/caf\xe9", "http://ev\x1b]0;x\x07il/x"])
+def test_an_unreadable_redirect(server: Script, root: Path, target: str) -> None:
+    """WP-2.14h AC3: a malformed address is an error, not a traceback, and no control
+    character of the server's reaches the message (review S4)."""
+    server.plan["a.bin"] = [f"redirect:{target}"]
+    with pytest.raises(DataDownloadError) as raised:
+        get(server, root)
+    assert "\x1b" not in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -356,21 +391,150 @@ def test_repair_and_keeping_other_files(server: Script, root: Path) -> None:
     (folder(root) / "a.bin").write_bytes(bytes(len(CONTENT["a.bin"])))
     (folder(root) / "b.bin").write_bytes(CONTENT["b.bin"])
     (folder(root) / "mine.txt").write_text("keep")
+    plan = plan_install("tiny", catalogue(server), root=root)
+    assert (plan.needed, plan.replaces) == (True, ("a.bin",))
     assert get(server, root).state == "installed"
     assert installed(root)
     assert [n for n, _ in server.requests] == ["a.bin"]
-    assert sorted(remove_data("tiny", catalogue(server), root=root)) == sorted(CONTENT)
+    done = remove_data("tiny", catalogue(server), root=root)
+    assert sorted(done.removed) == sorted(CONTENT)
     assert [p.name for p in folder(root).iterdir()] == ["mine.txt"]
-    assert remove_data("tiny", catalogue(server), root=root) == ()
+    assert remove_data("tiny", catalogue(server), root=root).removed == ()
+
+
+def test_remove_keeps_what_it_did_not_install(server: Script, root: Path, tmp_path: Path) -> None:
+    """WP-2.14h AC2: a file under a set's name with other content, or a link, is kept and
+    named (review S2)."""
+    folder(root).mkdir(parents=True)
+    (folder(root) / "a.bin").write_bytes(b"my own")
+    right = tmp_path / "right"
+    right.write_bytes(CONTENT["b.bin"])
+    (folder(root) / "b.bin").symlink_to(right)
+    plan = plan_removal("tiny", catalogue(server), root=root)
+    done = remove_data("tiny", catalogue(server), root=root)
+    assert plan.removed == done.removed == ()
+    assert sorted(done.kept) == ["a.bin", "b.bin"]
+    assert (folder(root) / "a.bin").read_bytes() == b"my own"
+    assert (folder(root) / "b.bin").is_symlink()
+
+
+def test_remove_refuses_a_linked_folder(server: Script, root: Path, tmp_path: Path) -> None:
+    """WP-2.14h AC5: nothing is removed through a link in place of the set's folder."""
+    get(server, root)
+    moved = tmp_path / "moved"
+    folder(root).rename(moved)
+    folder(root).symlink_to(moved)
+    with pytest.raises(DataError, match="symbolic link"):
+        remove_data("tiny", catalogue(server), root=root)
+    assert sorted(p.name for p in moved.iterdir()) == sorted(CONTENT)
+
+
+@pytest.mark.parametrize("make", ["link", "fifo", "folder"])
+@pytest.mark.parametrize("name", ["a.bin.part", "a.bin"])
+def test_only_plain_files_are_written_or_published(
+    server: Script, root: Path, tmp_path: Path, make: str, name: str
+) -> None:
+    """WP-2.14h AC5: a link, FIFO or folder where a download is kept is refused, at once
+    (review S3)."""
+    staged = folder(root).parent / ".v1.0.0.partial"
+    staged.mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.write_bytes(CONTENT["a.bin"])
+    if make == "link":
+        (staged / name).symlink_to(victim)
+    elif make == "fifo":
+        os.mkfifo(staged / name)
+    else:
+        (staged / name).mkdir()
+    with pytest.raises(DataError, match="delete it"):
+        get(server, root)
+    assert not folder(root).exists()
+    assert victim.read_bytes() == CONTENT["a.bin"]
+
+
+@pytest.mark.parametrize("where", ["final", "import"])
+def test_a_folder_in_the_way(server: Script, root: Path, where: str) -> None:
+    """WP-2.14h AC3: a folder where a file goes is named."""
+    path = (
+        folder(root) / "a.bin"
+        if where == "final"
+        else folder(root).parent / ".v1.0.0.partial" / "a.bin.import"
+    )
+    path.mkdir(parents=True)
+    with pytest.raises(DataError, match="in the way"):
+        get(server, root)
+
+
+def test_an_import_link_is_not_written_through(server: Script, root: Path, tmp_path: Path) -> None:
+    """WP-2.14h AC5: a link left where an import copies is replaced, its target untouched
+    (review S3)."""
+    source = tmp_path / "usb"
+    source.mkdir()
+    for name, content in CONTENT.items():
+        (source / name).write_bytes(content)
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep")
+    staged = folder(root).parent / ".v1.0.0.partial"
+    staged.mkdir(parents=True)
+    (staged / "a.bin.import").symlink_to(victim)
+    assert import_data("tiny", source, catalogue(server), root=root).state == "installed"
+    assert victim.read_bytes() == b"keep"
+
+
+def test_a_linked_parent_is_followed_and_shown(server: Script, root: Path, tmp_path: Path) -> None:
+    """WP-2.14h AC5: a linked folder above the set's is resolved, and the real path is given."""
+    elsewhere = tmp_path / "disk"
+    elsewhere.mkdir()
+    root.mkdir()
+    (root / "sets").symlink_to(elsewhere)
+    real = elsewhere.resolve() / "v1.0.0"
+    assert plan_install("tiny", catalogue(server), root=root).path == real
+    assert get(server, root).path == str(real)
+    assert (real / "a.bin").is_file()
+
+
+@pytest.mark.parametrize("failing", ["open", "read"])
+def test_import_blames_the_source(
+    server: Script,
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+) -> None:
+    """WP-2.14h AC3: a source that cannot be read is named as the source."""
+    for name, content in CONTENT.items():
+        (tmp_path / name).write_bytes(content)
+    real = Path.open
+
+    class Broken:
+        def __enter__(self) -> "Broken":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+        def read(self, _: int) -> bytes:
+            raise OSError(errno.EIO, "bad sector")
+
+    def opened(self: Path, mode: str = "r", *args: object, **kwargs: object) -> object:
+        if self.parent == tmp_path and self.name == "a.bin":
+            if failing == "read":
+                return Broken()
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return real(self, mode, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(Path, "open", opened)
+    with pytest.raises(DataError, match=f"cannot read {tmp_path / 'a.bin'}"):
+        import_data("tiny", tmp_path, catalogue(server), root=root)
 
 
 def test_remove(server: Script, root: Path) -> None:
     """WP-2.14h AC2: remove deletes the files, an unfinished download and the empty folder."""
-    assert remove_data("tiny", catalogue(server), root=root) == ()
+    assert remove_data("tiny", catalogue(server), root=root).removed == ()
     server.plan["b.bin"] = ["cut:10"]
     with pytest.raises(DataDownloadError):
         get(server, root)
-    assert remove_data("tiny", catalogue(server), root=root)
+    assert remove_data("tiny", catalogue(server), root=root).removed
     assert list_data(catalogue(server), root=root)[0].state == "missing"
     assert not folder(root).parent.joinpath(".v1.0.0.partial").exists()
 
@@ -467,13 +631,27 @@ def test_manual_entries_and_no_home(
         list_data()
 
 
-def test_bytes_to_fetch(server: Script, root: Path) -> None:
-    """WP-2.14h AC2: what a download would fetch counts what is kept and reads no network."""
-    assert bytes_to_fetch("tiny", catalogue(server), root=root) == TOTAL
+def test_plan_install(server: Script, root: Path) -> None:
+    """WP-2.14h AC2: what installing would do counts what is kept and reads no network; a
+    partly installed set still needs a yes."""
+    plan = plan_install("tiny", catalogue(server), root=root)
+    assert (plan.fetch_bytes, plan.needed, plan.replaces) == (TOTAL, True, ())
     server.plan["b.bin"] = ["cut:100"]
     with pytest.raises(DataDownloadError):
         get(server, root)
     rest = len(CONTENT["b.bin"]) - 100
-    assert bytes_to_fetch("tiny", catalogue(server), root=root) == rest
+    assert plan_install("tiny", catalogue(server), root=root).fetch_bytes == rest
     get(server, root)
-    assert bytes_to_fetch("tiny", catalogue(server), root=root) == 0
+    assert not plan_install("tiny", catalogue(server), root=root).needed
+    (folder(root) / "b.bin").unlink()
+    plan = plan_install("tiny", catalogue(server), root=root)
+    assert (plan.needed, plan.fetch_bytes) == (True, len(CONTENT["b.bin"]))
+
+
+def test_an_empty_hidden_folder_left_behind_goes(server: Script, root: Path) -> None:
+    """WP-2.14h AC2: what a killed repair leaves empty is removed by the next get."""
+    get(server, root)
+    left = folder(root).parent / ".v1.0.0.partial"
+    left.mkdir()
+    get(server, root)
+    assert not left.exists()

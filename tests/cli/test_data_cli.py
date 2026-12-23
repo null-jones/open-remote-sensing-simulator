@@ -12,7 +12,7 @@ from typer.testing import CliRunner, Result
 from orss.cli.main import build_app
 from orss.materials.starter import load_starter_definition
 from orss.services import data, find_data
-from orss.services.run.plan import materials_problem
+from orss.services.run import plan
 
 
 @pytest.fixture
@@ -44,7 +44,7 @@ def test_list_get_remove(server: Script, root: Path) -> None:
     for text in (
         "example.invalid/page",
         "licence of a.bin",
-        "citation of b.bin",
+        "citations: orss data list --json",
         str(root / "sets" / "v1.0.0"),
         "nothing was downloaded",
     ):
@@ -58,12 +58,13 @@ def test_list_get_remove(server: Script, root: Path) -> None:
     found = json.loads(orss(server, "list", "--json").stdout)
     assert found[0]["state"] == "installed"
     assert found[0]["files"][0]["licence"] == "licence of a.bin"
-    assert "Already" in orss(server, "get", "tiny").stdout
+    assert "tiny is already in" in orss(server, "get", "tiny").stdout
 
     assert orss(server, "remove", "tiny", answer="n\n").exit_code == 1
     removed = orss(server, "remove", "tiny", "--yes", "--json")
     assert sorted(json.loads(removed.stdout)["removed"]) == sorted(CONTENT)
-    assert "deleted 0" in orss(server, "remove", "tiny", "-y").stdout
+    nothing = orss(server, "remove", "tiny")  # and no question
+    assert (nothing.exit_code, "nothing of tiny is installed" in nothing.stdout) == (0, True)
 
 
 def test_a_damaged_file_is_not_replaced_unasked(server: Script, root: Path) -> None:
@@ -74,9 +75,33 @@ def test_a_damaged_file_is_not_replaced_unasked(server: Script, root: Path) -> N
     refused = orss(server, "get", "tiny", answer="n\n")
     assert refused.exit_code == 1
     assert "nothing was downloaded" in refused.stderr
+    assert "replaces: b.bin" in refused.stderr
     assert len(server.requests) == asked
     assert orss(server, "get", "tiny", "-y").exit_code == 0
     assert len(server.requests) == asked + 1
+
+
+def test_import_asks_before_replacing_and_remove_names_what_it_keeps(
+    server: Script, root: Path, tmp_path: Path
+) -> None:
+    """WP-2.14h AC2: import says what it replaces and asks; without an answer it says --yes."""
+    source = tmp_path / "usb"
+    source.mkdir()
+    for name, content in CONTENT.items():
+        (source / name).write_bytes(content)
+    folder = root / "sets" / "v1.0.0"
+    folder.mkdir(parents=True)
+    (folder / "a.bin").write_bytes(b"my own")
+    silent = orss(server, "import", "tiny", str(source))
+    assert silent.exit_code == 1
+    assert "replaces: a.bin" in silent.stderr
+    assert "Add --yes" in silent.stderr
+    assert (folder / "a.bin").read_bytes() == b"my own"
+    kept = orss(server, "remove", "tiny", "-y", "--json")
+    assert json.loads(kept.stdout) == {"name": "tiny", "removed": [], "kept": ["a.bin"]}
+    assert "not installed by ORSS: a.bin" in orss(server, "remove", "tiny").stdout
+    assert orss(server, "import", "tiny", str(source), "--yes").exit_code == 0
+    assert (folder / "a.bin").read_bytes() == CONTENT["a.bin"]
 
 
 def test_get_json_and_import(server: Script, root: Path, tmp_path: Path) -> None:
@@ -114,8 +139,8 @@ def test_ctrl_c(server: Script, root: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert (stopped.exit_code, "kept" in stopped.stderr) == (130, True)
 
 
-def _fetched(root: Path) -> Path:
-    release = root / "openspeclib" / "v0.3.0"
+def _fetched(data_folder: Path) -> Path:
+    release = data_folder / "openspeclib" / "v0.3.0"
     release.mkdir(parents=True)
     for name in load_starter_definition().collections:
         (release / f"{name}.parquet").write_bytes(b"PAR1")
@@ -125,49 +150,116 @@ def _fetched(root: Path) -> Path:
 @pytest.fixture
 def unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(find_data, "data_dir", lambda: tmp_path / "data")
-    for variable in ("ORSS_OPENSPECLIB_DIR", "ORSS_MATERIAL_PACK"):
+    for variable in ("ORSS_OPENSPECLIB_DIR", "ORSS_MATERIAL_PACK", "ORSS_LEAF_PACK"):
         monkeypatch.delenv(variable, raising=False)
     return tmp_path / "data"
 
 
-def test_commands_find_fetched_spectra(unset: Path, tmp_path: Path) -> None:
-    """WP-2.14h AC4: a command finds what was fetched without a variable, and says so."""
-    release = _fetched(unset)
-    result = CliRunner().invoke(build_app(), ["check", str(tmp_path / "none.yaml")])
-    assert f"Data: spectra {release}" in result.stderr
-    assert os.environ["ORSS_OPENSPECLIB_DIR"] == str(release)
+def _package(tmp_path: Path, kind: str) -> Path:
+    """``orss/__init__.py`` of an installed ORSS or of a checkout at ``tmp_path/work``."""
+    package = tmp_path / ("lib" if kind == "installed" else "work/src") / "orss" / "__init__.py"
+    package.parent.mkdir(parents=True)
+    if kind == "checkout":
+        (tmp_path / "work" / "pyproject.toml").write_text('[project]\nname = "orss"\n')
+    return package
+
+
+@pytest.mark.parametrize("kind", ["installed", "checkout"])
+def test_serve_and_commands_use_the_same_spectra(unset: Path, tmp_path: Path, kind: str) -> None:
+    """WP-2.14h AC4: one rule for `orss serve`, `doctor` and the other commands: a variable,
+    the checkout's data/, the data folder; a saved pack there beats the release (review S5)."""
+    package = _package(tmp_path, kind)
+    fetched = _fetched(unset)
+    (unset / "packs").mkdir()
+    (unset / "packs" / "reflectance.parquet").write_bytes(b"PAR1")
+    own = _fetched(tmp_path / "work" / "data") if kind == "checkout" else None
+    found = find_data.find_data({}, package, load=False)
+    assert found is not None
+    environ: dict[str, str] = {}
+    lines = find_data.use_spectra(environ, package)
+    wanted = found.environment()
+    assert environ == {
+        k: v
+        for k, v in wanted.items()
+        if k in ("ORSS_MATERIAL_PACK", "ORSS_LEAF_PACK", "ORSS_OPENSPECLIB_DIR")
+    }
+    assert environ["ORSS_OPENSPECLIB_DIR"] == str(own or fetched)
+    assert ("ORSS_MATERIAL_PACK" in environ) is (kind == "installed")
+    assert len(lines) == len(environ)
 
 
 @pytest.mark.parametrize("variable", ["ORSS_OPENSPECLIB_DIR", "ORSS_MATERIAL_PACK"])
-def test_a_set_variable_wins(unset: Path, variable: str) -> None:
+@pytest.mark.parametrize("value", ["", "/somewhere"])
+def test_a_set_variable_wins(unset: Path, tmp_path: Path, variable: str, value: str) -> None:
     """WP-2.14h AC4: a variable that is set, even to nothing, wins."""
+    package = _package(tmp_path, "installed")
     _fetched(unset)
-    assert find_data.use_fetched_spectra({variable: ""}) is None
-    assert find_data.use_fetched_spectra({}) is not None
+    (unset / "packs").mkdir()
+    (unset / "packs" / "reflectance.parquet").write_bytes(b"PAR1")
+    environ = {variable: value}
+    find_data.use_spectra(environ, package)
+    if variable == "ORSS_OPENSPECLIB_DIR":
+        assert environ == {variable: value}
+    else:
+        assert environ[variable] == value
+        assert "ORSS_OPENSPECLIB_DIR" not in environ
 
 
-def test_nothing_fetched(unset: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP-2.14h AC4: without fetched data or a home nothing changes."""
-    assert find_data.use_fetched_spectra({}) is None
+def test_nothing_to_find(unset: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-2.14h AC4: without data or a home nothing changes."""
+    package = _package(tmp_path, "installed")
+    assert find_data.use_spectra({}, package) == ()
     monkeypatch.setattr(find_data, "data_dir", lambda: None)
-    assert find_data.use_fetched_spectra({}) is None
+    assert find_data.use_spectra({}, package) == ()
+    assert find_data.data_in_use({}, package) == {}
 
 
-@pytest.mark.parametrize("installed", [False, True])
-def test_the_server_finds_fetched_spectra(unset: Path, tmp_path: Path, installed: bool) -> None:
-    """WP-2.14h AC4: `orss serve`, installed or from a checkout, finds what was fetched."""
+def test_list_shows_what_is_in_use(
+    server: Script, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14h AC2: a checkout or variable with the release does not read "missing", and
+    files to fetch by hand have a place (review S5)."""
+    monkeypatch.setattr(
+        data,
+        "data_in_use",
+        lambda: {"spectra": ("/r/v0.3.0", "from the main checkout of this worktree")},
+    )
+    shipped = CliRunner().invoke(build_app(), ["data", "list"]).stdout
+    assert "openspeclib  in use from elsewhere" in shipped
+    assert "in use: /r/v0.3.0 (from the main checkout of this worktree)" in shipped
+    assert f"put it at: {root / 'hitran' / 'gas_table.npz'}" in shipped
+    assert "ozone  not looked for" in shipped
+
+
+@pytest.mark.parametrize(
+    ("command", "scene_takes_spectra"), [("check", True), ("check", False), ("run", True)]
+)
+def test_the_line_is_said_only_when_the_run_takes_spectra(
+    unset: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    scene_takes_spectra: bool,
+) -> None:
+    """WP-2.14h AC4: the commands take the fetched spectra and say so only when used."""
     release = _fetched(unset)
-    package = tmp_path / ("lib" if installed else "work/src") / "orss" / "__init__.py"
-    package.parent.mkdir(parents=True)
-    if not installed:
-        (tmp_path / "work" / "pyproject.toml").write_text('[project]\nname = "orss"\n')
-    found = find_data.find_data({}, package, load=False)
-    assert found is not None
-    assert found.spectra.path == release
+    monkeypatch.setattr(find_data, "_checkout", lambda _: None)  # as an installed ORSS
+    monkeypatch.setattr(plan, "run_needs_spectra", lambda _: scene_takes_spectra)
+    result = CliRunner().invoke(build_app(), [command, str(tmp_path / "none.yaml")])
+    assert (f"Data: spectra {release}" in result.stderr) is scene_takes_spectra
+    assert os.environ["ORSS_OPENSPECLIB_DIR"] == str(release)
+
+
+def test_run_needs_spectra(tmp_path: Path) -> None:
+    """WP-2.14h AC4: the examples that name library materials need spectra; a document that
+    cannot be read does not."""
+    examples = Path(__file__).resolve().parents[2] / "examples"
+    assert plan.run_needs_spectra(examples / "car_park_demo.run.yaml")
+    assert not plan.run_needs_spectra(tmp_path / "none.yaml")
 
 
 def test_the_first_message_names_the_command(monkeypatch: pytest.MonkeyPatch) -> None:
     """WP-2.14h AC4: what a new user is told when spectra are missing names the command."""
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", "")
     monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
-    assert "orss data get openspeclib" in str(materials_problem())
+    assert "orss data get openspeclib" in str(plan.materials_problem())

@@ -28,8 +28,8 @@ from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
     doctor_report,
     in_checkout,
-    use_fetched_spectra,
     use_found_data,
+    use_spectra,
 )
 
 if TYPE_CHECKING:
@@ -104,10 +104,19 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def _take_fetched() -> None:
-    """Use the spectra of ``orss data get`` if the environment says nothing about spectra."""
-    if release := use_fetched_spectra():
-        typer.echo(f"Data: spectra {release} (in the data folder)", err=True)
+def _take_spectra(run_path: Path | None = None, *, say: bool = True) -> None:
+    """Use the spectra ``orss serve`` would (:func:`use_spectra`), and say which if the run at
+    ``run_path`` takes any."""
+    lines = use_spectra()
+    if not (lines and say):
+        return
+    if run_path is not None:
+        from orss.services.run.plan import run_needs_spectra
+
+        if not run_needs_spectra(run_path):
+            return
+    for line in lines:
+        typer.echo(line, err=True)
 
 
 def build_app(
@@ -195,7 +204,7 @@ def build_app(
         from orss.errors import SpecError
         from orss.services.geometry import check_run_file, render_check
 
-        _take_fetched()
+        _take_spectra(run)
         try:
             result = check_run_file(run)
         except SpecError as exc:
@@ -284,7 +293,7 @@ def build_app(
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
-        _take_fetched()
+        _take_spectra(run_file_path, say=pack is None)
         try:
             with stop_on_sigterm():
                 report = run_file(
@@ -554,7 +563,7 @@ def build_app(
         except OrssError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
-        _take_fetched()
+        _take_spectra(say=False)
         server.log_to_stderr()
         if http:
             server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
@@ -738,7 +747,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 if not quiet:
                     typer.echo(message, err=True)
 
-            _take_fetched()
+            _take_spectra(say=pack is None)
             spec = load_dataset(document.read_bytes())
             report = build_dataset(
                 spec,
@@ -818,7 +827,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             from orss.services.recipes import asset_library
             from orss.services.run import open_materials
 
-            _take_fetched()
+            _take_spectra(say=pack is None)
             written = dataset_chip(
                 load_dataset(document.read_bytes()),
                 index,

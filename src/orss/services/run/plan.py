@@ -79,6 +79,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_needs_spectra",
     "spectra_issues",
 ]
 
@@ -232,6 +233,19 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
             if parts[2].startswith(name):
                 return f"/scatter/{name}"
     return pointer
+
+
+def run_needs_spectra(run_path: str | os.PathLike[str]) -> bool:
+    """Whether the run takes spectra from a material pack; ``False`` for documents that are
+    not valid, which the run itself reports."""
+    try:
+        bundle = load_run_bundle(Path(run_path))
+    except (OrssError, OSError):
+        return False
+    surroundings = bundle.run.surroundings
+    return needs_pack(
+        bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
+    )
 
 
 def materials_problem() -> str | None:

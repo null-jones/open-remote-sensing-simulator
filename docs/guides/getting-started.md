@@ -81,7 +81,7 @@ cp ~/orss-workspace/example/documents/runs/car_park.yaml ~/orss-first-run/car_pa
 mise exec -- uv run orss run ~/orss-first-run/car_park.run.yaml --preview -o ~/orss-first-run/car_park
 ```
 
-The command line, unlike the server, does not look in the checkout's `data/`, so keep the `export` (not needed after `orss data get`). `example` is the name of the car park's project folder in a new workspace.
+The command line finds the spectra as the server does, so the `export` is only needed for spectra kept elsewhere. `example` is the name of the car park's project folder in a new workspace.
 
 After about 40 seconds you see `Simulated preview: 320 x 240 pixels, 5 bands`, a list headed **Before you rely on this picture**, and the paths of the cube (`product.zarr`) and the picture (`quicklook.png`). With only the spectra beside the checkout, the picture is the one you saw in the Studio.
 
