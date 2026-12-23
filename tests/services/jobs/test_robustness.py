@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import CorruptJobStateError, JobNotFinishedError
 from orss.services.jobs import JobRunner, JobStatus
 
@@ -139,11 +140,10 @@ def test_running_job_with_no_lock_file_is_reported_failed(
 
 
 def test_a_running_job_with_a_live_lock_is_left_alone(runner: JobRunner, prepare: Prepare) -> None:
-    import fcntl
 
     paths = prepare(runner.jobs_dir, "alive", state="running")
     fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    _os.lock(fd, blocking=True)
     try:
         assert runner.status("alive").state == "running"
         assert runner.list_jobs(states=["running"]).jobs[0].job_id == "alive"
@@ -231,7 +231,7 @@ def test_project_dir_output_is_not_created_for_a_job_that_fails_to_start(
     def refuse(*args: object, **kwargs: object) -> None:
         raise OSError("exec format error")
 
-    monkeypatch.setattr("orss.services.jobs._store.subprocess.Popen", refuse)
+    monkeypatch.setattr("orss._os.subprocess.Popen", refuse)
     runner = make_runner(max_concurrent=1)
     out = tmp_path / "never-made"
     job = runner.submit("test.fail", {}, output_dir=out)

@@ -50,6 +50,7 @@ from zarr.core.buffer import Buffer, BufferPrototype
 from zarr.core.buffer.core import default_buffer_prototype
 from zarr.storage import LocalStore
 
+from orss import _os
 from orss.errors import (
     CompressedChunkError,
     CorruptProductError,
@@ -536,8 +537,8 @@ def write_zarr(
 
 # ---------------------------------------------------------------------- reading
 
-_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NOFOLLOW = _os.O_NOFOLLOW
+_O_DIRECTORY = _os.O_DIRECTORY
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
 
@@ -700,11 +701,11 @@ def _read_beneath(root_fd: int, parts: Sequence[str], max_bytes: int, what: str)
             flags = os.O_RDONLY | _O_NOFOLLOW | _O_BINARY
             flags |= _O_NONBLOCK if is_leaf else _O_DIRECTORY
             try:
-                current_next = os.open(part, flags, dir_fd=current)
+                current_next = _os.open(part, flags, dir_fd=current)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                     try:
-                        kind = os.lstat(part, dir_fd=current).st_mode
+                        kind = _os.lstat(part, dir_fd=current).st_mode
                     except OSError:
                         raise FileNotFoundError(what) from exc
                     if stat.S_ISLNK(kind):
@@ -733,7 +734,7 @@ def _read_beneath(root_fd: int, parts: Sequence[str], max_bytes: int, what: str)
         return data
     finally:
         for fd in opened:
-            os.close(fd)
+            _os.close(fd)
 
 
 @dataclass(frozen=True)
@@ -763,8 +764,8 @@ class _StoreGuard:
     def __init__(self, root: Path, limits: ReadLimits) -> None:
         self.root = root
         self.limits = limits
-        self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
-        self._finalizer = weakref.finalize(self, os.close, self._fd)
+        self._fd = _os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
+        self._finalizer = weakref.finalize(self, _os.close, self._fd)
         self.closed = False
         self._lock = threading.Lock()
         self._in_flight = 0
@@ -773,7 +774,7 @@ class _StoreGuard:
         self.chunk_specs: dict[str, _ChunkSpec] = {}
         self._metadata_total = 0
         try:
-            info = os.fstat(self._fd)
+            info = _os.fstat(self._fd)
             self.identity = (info.st_dev, info.st_ino)
             self.check_identity()
         except BaseException:

@@ -34,11 +34,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows
-    fcntl = None  # type: ignore[assignment]
-
+from orss import _os
 from orss.errors import (
     InvalidProductError,
     LimitExceededError,
@@ -88,31 +84,24 @@ _NO_HARD_LINKS = (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS)
 
 
 def try_lock(path: Path, *, shared: bool = False, create: bool = True) -> int | None:
-    """An open descriptor holding an ``flock`` on ``path``, or ``None`` if another open
-    descriptor (of any process) holds one that excludes it. Closing the descriptor releases the
-    lock; so does the death of its process. Where there is no ``flock`` (Windows) the
-    descriptor is returned without one.
+    """An open descriptor holding a lock (``flock``, or ``LockFileEx`` on Windows) on ``path``,
+    or ``None`` if another open descriptor (of any process) holds one that excludes it. Closing
+    the descriptor releases the lock; so does the death of its process.
 
     Raises:
         OSError: the file cannot be opened or locked, for example on a file system without
             ``flock`` (``ENOTSUP``, ``ENOLCK``). That is not the same as being held.
     """
     flags = (os.O_RDWR | os.O_CREAT) if create else os.O_RDONLY
-    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o644)
-    if fcntl is not None:
-        operation = (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB
-        while True:
-            try:
-                fcntl.flock(fd, operation)
-                break
-            except InterruptedError:
-                continue
-            except OSError as exc:
-                os.close(fd)
-                if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES):
-                    return None
-                raise
-    return fd
+    fd = _os.open(path, flags | _os.O_NOFOLLOW, 0o644)
+    try:
+        if _os.lock(fd, shared=shared):
+            return fd
+    except OSError:
+        os.close(fd)
+        raise
+    os.close(fd)
+    return None
 
 
 def check_path_arg(value: object, argument: str) -> str:
@@ -333,7 +322,7 @@ def _commit(tmp_name: str, name: str, dir_fd: int | None, parent: Path, *, overw
         src, dst = parent / tmp_name, parent / name
     if overwrite:
         _check_target(name, dir_fd, parent, overwrite=True)
-        os.replace(src, dst, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        _os.replace(src, dst, dir_fd=dir_fd)
         return
     try:
         os.link(src, dst, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -415,7 +404,7 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     if stat.S_ISLNK(info.st_mode):
         raise UnsafePathError(f"refusing to read {what} through the symlink {Path(path).name!r}")
     try:
-        fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_BINARY | O_NONBLOCK)
+        fd = _os.open(path, os.O_RDONLY | _os.O_NOFOLLOW | O_BINARY | O_NONBLOCK)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise UnsafePathError(f"refusing to read {what} through a symlink") from exc

@@ -1,7 +1,6 @@
 """WP-1.8c item 10: ``orss._fsutil`` is dependency-free and its atomic writes behave."""
 
 import errno
-import fcntl
 import os
 import subprocess
 import sys
@@ -252,7 +251,6 @@ def _open_descriptors() -> int:
     return sum(1 for _ in Path("/dev/fd").iterdir())
 
 
-@pytest.mark.skipif(os.name != "posix", reason="needs flock")
 class TestTryLock:
     def test_a_held_lock_is_none_until_it_is_let_go(self, tmp_path: Path) -> None:
         held = _fsutil.try_lock(tmp_path / "lock")
@@ -264,10 +262,13 @@ class TestTryLock:
         assert again is not None
         os.close(again)
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="flock is POSIX only")
     @pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.EINVAL])
     def test_a_failing_flock_is_raised_and_leaves_no_descriptor(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
     ) -> None:
+        import fcntl
+
         def fails(*_: object) -> None:
             raise OSError(code, os.strerror(code))
 
@@ -278,9 +279,12 @@ class TestTryLock:
         assert raised.value.errno == code
         assert _open_descriptors() == before
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="flock is POSIX only")
     def test_an_interrupted_flock_is_tried_again(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        import fcntl
+
         calls: list[int] = []
 
         def interrupted_once(*_: object) -> None:

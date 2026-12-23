@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from orss import _os
 from orss._fsutil import atomic_write
 from orss.errors import InvalidProgressError, JobCancelledError, UnsafeJobOutputError
 from orss.services.jobs._files import write_text
@@ -188,8 +189,9 @@ class OutputDirectory:
     """A subdirectory of a job's output directory, held open by descriptor (see the module
     docstring). Use it as a context manager or call :meth:`close`.
 
-    ``fd`` serves ``os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)``; :meth:`open`,
-    :meth:`mkdir` and :meth:`subdir` do that with the name checked.
+    On POSIX ``fd`` serves ``os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)``; Windows has
+    no directory descriptors (:mod:`orss._os`). :meth:`open`, :meth:`mkdir` and :meth:`subdir`
+    work on both, with the name checked.
     """
 
     def __init__(self, fd: int, path: Path, root: "JobContext") -> None:
@@ -229,13 +231,13 @@ class OutputDirectory:
     def open(self, name: str, flags: int = os.O_WRONLY | os.O_CREAT | os.O_EXCL) -> int:
         """Open the plain file ``name`` in this directory (``O_NOFOLLOW`` added)."""
         _check_plain_name(name)
-        return os.open(name, flags | os.O_NOFOLLOW, 0o644, dir_fd=self.fd)
+        return _os.open(name, flags | _os.O_NOFOLLOW, 0o644, dir_fd=self.fd)
 
     def mkdir(self, name: str) -> None:
         """Create the plain directory ``name`` here (existing is fine if it is a directory)."""
         _check_plain_name(name)
         child = open_subdirectory(self.fd, name)
-        os.close(child)
+        _os.close(child)
 
     def subdir(self, name: str) -> "OutputDirectory":
         """A nested :class:`OutputDirectory` ``name``, created if missing."""
@@ -246,7 +248,7 @@ class OutputDirectory:
         """Close the descriptor (safe to call twice)."""
         if self._fd is not None:
             with contextlib.suppress(OSError):
-                os.close(self._fd)
+                _os.close(self._fd)
             self._fd = None
 
     def __enter__(self) -> "OutputDirectory":
@@ -329,5 +331,5 @@ class JobContext:
         (``O_NOFOLLOW`` added) after :meth:`check_output_dir`; returns a file descriptor."""
         path = self.output_path(name)
         if self.output_dir_fd is None:
-            return os.open(path, flags | os.O_NOFOLLOW, 0o644)
-        return os.open(name, flags | os.O_NOFOLLOW, 0o644, dir_fd=self.output_dir_fd)
+            return _os.open(path, flags | _os.O_NOFOLLOW, 0o644)
+        return _os.open(name, flags | _os.O_NOFOLLOW, 0o644, dir_fd=self.output_dir_fd)

@@ -29,6 +29,7 @@ from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
+from orss import _os
 from orss._fsutil import try_lock
 from orss.errors import MaterialError
 from orss.materials.pack import MaterialPack
@@ -74,13 +75,9 @@ def pack_cache_root() -> Path | None:
     if given:
         return Path(given)
     try:
-        if sys.platform == "darwin":
-            base = Path.home() / "Library" / "Caches"
-        else:
-            base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        return _os.cache_dir() / "material-packs"
     except RuntimeError:  # no home directory
         return None
-    return base / "orss" / "material-packs"
 
 
 @lru_cache(maxsize=1)
@@ -160,7 +157,7 @@ def _read(path: Path) -> MaterialPack | None:
 
 def _share_in(fd: int) -> float | None:
     with contextlib.suppress(OSError, ValueError):
-        share = float(os.pread(fd, 16, 0))
+        share = float(_os.pread(fd, 16, 0))
         if 0.0 <= share <= 1.0:
             return share
     return None
@@ -176,7 +173,7 @@ def _building_into(
             check()
         if fd is not None and share is not None:
             with contextlib.suppress(OSError):
-                os.pwrite(fd, f"{min(max(share, 0.0), 1.0):.4f}\n".encode(), 0)
+                _os.pwrite(fd, f"{min(max(share, 0.0), 1.0):.4f}\n".encode(), 0)
         if progress is not None:
             progress(share)
 

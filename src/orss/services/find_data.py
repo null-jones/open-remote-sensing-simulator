@@ -29,7 +29,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
-import stat
 import subprocess
 import sys
 import threading
@@ -40,6 +39,7 @@ from functools import partial
 from pathlib import Path
 
 import orss
+from orss import _os
 from orss.services import settling
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
 from orss.services.renderer_state import RendererState, check_renderer
@@ -455,17 +455,6 @@ def _gas(root: Path, environ: Mapping[str, str]) -> Finding:
     return replace(found, variable=GAS_VARIABLE)
 
 
-def _only_this_user_writes(path: Path) -> bool:
-    if sys.platform == "win32":
-        return False  # no owner and mode to judge by
-    try:
-        status = path.stat()
-    except OSError:
-        return False
-    others = stat.S_IWGRP | stat.S_IWOTH
-    return status.st_uid in (os.getuid(), 0) and not status.st_mode & others
-
-
 def _models(root: Path, environ: Mapping[str, str]) -> Finding:
     if ASSET_VARIABLE in environ:
         note = "set by" if environ[ASSET_VARIABLE] else "turned off by"
@@ -477,6 +466,6 @@ def _models(root: Path, environ: Mapping[str, str]) -> Finding:
     if _project_name(repository) != ASSET_PACKAGE:
         return Finding(ASSET_VARIABLE, note=f"{repository} is not the {ASSET_PACKAGE} repository")
     checked = (repository, library, repository / "pyproject.toml")
-    if not all(_only_this_user_writes(p) for p in checked):
+    if not all(_os.only_this_user_writes(p) for p in checked):
         return Finding(ASSET_VARIABLE, note=f"other users can write to {repository}")
     return Finding(ASSET_VARIABLE, library, note="beside the checkout")

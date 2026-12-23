@@ -423,7 +423,7 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         if out is None:
             typer.echo(render_openapi(), nl=False)
         else:
-            out.write_text(render_openapi(), encoding="utf-8")
+            out.write_text(render_openapi(), encoding="utf-8", newline="\n")
 
     @app.command()
     def mcp(
@@ -620,7 +620,7 @@ def _new_scene(
         if library is not None:
             install_assets(built.document, library, out.parent)
         try:
-            with out.open("x", encoding="utf-8") as stream:
+            with out.open("x", encoding="utf-8", newline="\n") as stream:
                 stream.write(built.text)
         except FileExistsError:  # made since it was looked for
             typer.echo(taken, err=True)

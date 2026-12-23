@@ -7,7 +7,6 @@ the fixture's teardown; nothing is signalled by name.
 
 import contextlib
 import errno
-import fcntl
 import os
 import signal
 import subprocess
@@ -21,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.jobs import _store as store_module
 from orss.services.jobs._layout import StateFile
@@ -50,7 +50,7 @@ def hold_lock(
 ) -> subprocess.Popen[bytes]:
     """Start a sleeping process that holds ``flock`` on ``path`` (as a job's worker does)."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    _os.lock(fd, blocking=True)
     proc = subprocess.Popen(
         [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
         pass_fds=(fd,),
@@ -72,7 +72,7 @@ def test_starting_is_written_before_the_supervisor_is_spawned(
         seen.append(JobStore(kwargs["cwd"].parent).read_state(job_id).state)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(store_module.subprocess, "Popen", spying)
+    monkeypatch.setattr(_os.subprocess, "Popen", spying)
     runner = make_runner()
     job = runner.submit("test.sleep_count", QUICK)
     assert seen == ["starting"]
@@ -85,7 +85,7 @@ def test_a_spawn_failure_ends_the_job_failed_and_never_leaves_it_starting(
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise OSError(errno.EAGAIN, "cannot fork")
 
-    monkeypatch.setattr(store_module.subprocess, "Popen", refuse)
+    monkeypatch.setattr(_os.subprocess, "Popen", refuse)
     runner = make_runner()
     job = runner.submit("test.sleep_count", QUICK)
     assert job.state == "failed"
@@ -455,7 +455,7 @@ def test_sigterm_ignored_escalates_to_sigkill(
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="running", grace_s=0.1)
     fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    _os.lock(fd, blocking=True)
     stubborn = subprocess.Popen(
         [
             sys.executable,

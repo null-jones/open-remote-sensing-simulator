@@ -3,7 +3,6 @@ job's lock, deadlines enforced without holding the directory lock, a stopped sup
 markers only in directories a job prepared, directory products, and the bounds of ``wait``."""
 
 import contextlib
-import fcntl
 import os
 import signal
 import subprocess
@@ -16,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import InvalidJobRequestError, UnsafeJobOutputError
 from orss.services.jobs import JobRunner, OutputDirectory
 from orss.services.jobs import _store as store_module
@@ -54,7 +54,7 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
 def hold(path: Path, procs: list[subprocess.Popen[bytes]]) -> subprocess.Popen[bytes]:
     """A sleeping session leader holding ``flock`` on ``path``, as a job's processes do."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    _os.lock(fd, blocking=True)
     proc = subprocess.Popen(
         [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
         pass_fds=(fd,),
@@ -235,7 +235,7 @@ def test_enforcing_a_deadline_never_sleeps_while_holding_the_directory_lock(
         start_new_session=True,
         stdout=subprocess.PIPE,
     )
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    _os.lock(fd, blocking=True)
     os.close(fd)
     spawned.append(stubborn)
     assert stubborn.stdout is not None
@@ -352,7 +352,7 @@ def test_a_worker_whose_supervisor_never_recorded_it_can_still_be_cancelled(
     )
     fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _os.lock(fd, blocking=True)
         command = [sys.executable, "-P", "-m", "orss.services.jobs._child"]
         worker = subprocess.Popen(
             [*command, str(runner.jobs_dir), "j1", str(fd)], pass_fds=(fd,), start_new_session=True
@@ -588,7 +588,7 @@ def test_the_supervisor_pid_is_recorded_by_the_submitter_when_it_writes_running(
             running_writes.append(state.supervisor_pid)
         real_write(self, job_id, state, record)
 
-    monkeypatch.setattr(store_module.subprocess, "Popen", spy_popen)
+    monkeypatch.setattr(_os.subprocess, "Popen", spy_popen)
     monkeypatch.setattr(store_module.JobStore, "write_state", spy_write)
     runner = make_runner()
     job = runner.submit("test.sleep_count", QUICK)

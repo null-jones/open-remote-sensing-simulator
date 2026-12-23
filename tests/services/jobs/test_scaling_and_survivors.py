@@ -9,6 +9,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from orss import _os
 from orss.errors import CorruptJobStateError, InvalidJobRequestError
 from orss.services.jobs import JobRunner, JobStatus, OperationSpec, _worker
 from orss.services.jobs._files import tail_lines
@@ -181,30 +183,33 @@ def test_both_commands_put_dash_p_before_dash_m(
     tmp_path: Path, prepare: Prepare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The runner's command is spied here, the supervisor's through an in-process supervise."""
-    import fcntl
-
-    from orss.services.jobs import _store
 
     seen: list[list[str]] = []
     real = subprocess.Popen
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    prepare(jobs, "j1", seq=1, parameters=QUICK)
+    # in the supervisor's place: take the lock it would hold, and end
+    stand_in = (
+        "import time; from pathlib import Path; from orss import _os; "
+        f"_os.adopt_lock(-1, Path({str(jobs / 'j1' / 'worker.lock')!r})); time.sleep(2)"
+    )
 
     def spy(args: list[str], *a: Any, **k: Any) -> Any:
         seen.append(list(args))
         if "_worker" in args[3]:
-            return real(["true"], *a, **k)  # do not start a real supervisor from here
+            return real(
+                [sys.executable, "-c", stand_in], *a, **k
+            )  # do not start a real supervisor from here
         return real(args, *a, **k)
 
-    monkeypatch.setattr(_store.subprocess, "Popen", spy)
-    monkeypatch.setattr(_worker.subprocess, "Popen", spy)
-    jobs = tmp_path / "jobs"
-    jobs.mkdir()
-    prepare(jobs, "j1", seq=1, parameters=QUICK)
+    monkeypatch.setattr(_os.subprocess, "Popen", spy)
     store = JobStore(jobs)
     with store.lock():
         assert store.maintain_locked(now=lambda: datetime.now(UTC)) == ["j1"]
     paths = prepare(jobs, "j2", state="running", seq=2, parameters=QUICK)
     fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    _os.lock(fd)
     try:
         _worker.supervise(str(jobs), "j2", fd)
     finally:

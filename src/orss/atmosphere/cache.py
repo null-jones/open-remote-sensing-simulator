@@ -97,6 +97,7 @@ from typing import IO, Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orss import _os
 from orss.atmosphere.model import (
     LINE_ARRAY_FIELDS,
     TABLE_ARRAY_FIELDS,
@@ -483,7 +484,7 @@ class TableCache:
                 _write_npz(handle, arrays)
                 handle.flush()
                 os.fsync(handle.fileno())
-            Path(tmp_name).replace(path)
+            _os.replace(tmp_name, path)
         except OSError as exc:
             self._discard(tmp_name)
             raise CacheStoreError(

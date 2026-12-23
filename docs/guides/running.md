@@ -101,7 +101,7 @@ These environment variables apply to it:
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
 | `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
-| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, `%LOCALAPPDATA%\ORSS\cache` on Windows, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
 | `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes in MB, a whole number, default 128 (an entry takes about five times the size of its text); 0 is off |
@@ -295,6 +295,22 @@ from orss.services.run import run_file
 report = run_file("examples/vehicles_uav.run.yaml", "outputs/vehicles", preview=True)
 print("\n".join(report.lines()))
 ```
+
+## Windows
+
+ORSS runs on Windows x64 without WSL: `orss run`, `serve` and `mcp` are the same commands, and
+the Python renderer makes the images (the Rust core is not built there yet). What differs:
+
+- A job's processes are held in a job object. Cancelling ends them at once, without first asking
+  them to end, and nothing a job started survives it. If the job's supervising process dies, the
+  job dies with it and is reported as crashed; on macOS and Linux it finishes.
+- The protection against a directory being swapped for a link while ORSS writes into it is
+  weaker. The path is checked before each use, but a swap made between the check and the use is
+  not caught. Only someone who can already write that directory can do it.
+- A file that another program has open cannot be replaced or removed at once, so ORSS tries for
+  about two seconds before it gives up. Close viewers of an output before `--overwrite`.
+- Data beside the checkout is used by itself only when it lies under your home directory: the
+  permissions of files elsewhere are not read. Set the variable for it otherwise.
 
 ## Limits
 

@@ -43,6 +43,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import BinaryIO
 
+from orss import _os
 from orss.errors import (
     InvalidProductError,
     LimitExceededError,
@@ -391,7 +392,7 @@ def _restore(backup: Path, target: Path, cause: BaseException, *, superseded_ok:
     as the only copy of the old product: it is kept and named in the error.
     """
     try:
-        backup.rename(target)
+        _os.replace(backup, target)
         return
     except OSError as exc:
         restore_error = exc
@@ -485,7 +486,7 @@ def atomic_file(
 def _commit_file(tmp: Path, target: Path, *, overwrite: bool) -> None:
     if overwrite:
         _check_existing(target, want_dir=False, overwrite=True)
-        tmp.replace(target)
+        _os.replace(tmp, target)
         return
     try:
         os.link(tmp, target)

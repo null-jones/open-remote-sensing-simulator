@@ -562,6 +562,30 @@ def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
     assert macos["steps"] == _check_job(workflow, "ubuntu")["steps"]
 
 
+def test_windows_workflow_runs_only_when_started(
+    all_workflows: dict[str, dict[Any, Any]], repo_root: Path
+) -> None:
+    """WP-2.14e: Windows x64 is tried by hand, in one job with a read-only token, to the end
+    however many tests fail. Runner minutes are scarce: nothing else starts it."""
+    workflow = all_workflows["windows.yml"]
+    triggers = _triggers(workflow)
+    assert set(triggers) == {"workflow_dispatch"}
+    chosen = triggers["workflow_dispatch"]["inputs"]["tests"]["default"].split()
+    assert "tests/test_os.py" in chosen
+    assert [path for path in chosen if not (repo_root / path).exists()] == []
+    (job,) = workflow["jobs"].values()
+    assert job["runs-on"] == "windows-2025"
+    assert job["timeout-minutes"] == 45
+    assert "strategy" not in job
+    assert job["permissions"] == {"contents": "read"}
+    setup, smoke, tests = _commands(job)
+    assert setup == "mise run setup"
+    assert smoke == "mise exec -- uv run --locked orss --help"
+    assert tests.splitlines()[-1].startswith("mise run test -- $TESTS ")
+    # the chosen tests reach the shell as a variable, never as part of the script
+    assert "${{" not in tests
+
+
 def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]) -> None:
     """WP-0.1 AC7: no continue-on-error, and no `if:` except those of the two macOS jobs
     (the check: manual dispatch; the wheel, WP-1.16b: dispatch or a change to the Rust core)."""

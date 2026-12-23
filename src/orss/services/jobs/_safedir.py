@@ -17,6 +17,7 @@ import os
 import secrets
 from pathlib import Path
 
+from orss import _os
 from orss.errors import UnsafeJobOutputError
 
 __all__ = [
@@ -27,7 +28,7 @@ __all__ = [
     "write_file_atomic_in",
 ]
 
-_OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_OPEN_DIR = os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW | _os.O_CLOEXEC
 
 
 def _parts(path: Path) -> tuple[str, ...]:
@@ -38,7 +39,7 @@ def _parts(path: Path) -> tuple[str, ...]:
 
 def _open_component(fd: int, part: str, path: Path) -> int:
     try:
-        return os.open(part, _OPEN_DIR, dir_fd=fd)
+        return _os.open(part, _OPEN_DIR, dir_fd=fd)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise UnsafeJobOutputError(
@@ -59,7 +60,7 @@ def open_chain(path: Path, *, create: bool = False) -> int:
         UnsafeJobOutputError: a component is a symbolic link or not a directory.
         FileNotFoundError: a component is missing and ``create`` is false.
     """
-    fd = os.open("/", _OPEN_DIR)
+    fd = _os.open_root(path, _OPEN_DIR)
     try:
         for part in _parts(path):
             try:
@@ -68,13 +69,13 @@ def open_chain(path: Path, *, create: bool = False) -> int:
                 if not create:
                     raise
                 with contextlib.suppress(FileExistsError):
-                    os.mkdir(part, 0o755, dir_fd=fd)
+                    _os.mkdir(part, 0o755, dir_fd=fd)
                 nxt = _open_component(fd, part, path)
-            os.close(fd)
+            _os.close(fd)
             fd = nxt
         return fd
     except BaseException:
-        os.close(fd)
+        _os.close(fd)
         raise
 
 
@@ -93,7 +94,7 @@ def open_subdirectory(parent_fd: int, name: str, *, create: bool = True) -> int:
         if not create:
             raise
     with contextlib.suppress(FileExistsError):
-        os.mkdir(name, 0o755, dir_fd=parent_fd)
+        _os.mkdir(name, 0o755, dir_fd=parent_fd)
     return _open_component(parent_fd, name, path)
 
 
@@ -104,15 +105,15 @@ def same_directory(path: Path, fd: int) -> bool:
     except (UnsafeJobOutputError, OSError):
         return False
     try:
-        a, b = os.fstat(probe), os.fstat(fd)
+        a, b = _os.fstat(probe), _os.fstat(fd)
         return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
     finally:
-        os.close(probe)
+        _os.close(probe)
 
 
 def directory_is_empty(fd: int) -> bool:
     """True if the directory open as ``fd`` has no entries."""
-    return not os.listdir(fd)
+    return not _os.listdir(fd)
 
 
 def write_file_atomic_in(dir_fd: int, name: str, text: str) -> None:
@@ -122,17 +123,17 @@ def write_file_atomic_in(dir_fd: int, name: str, text: str) -> None:
     symbolic link planted at ``name`` is replaced, not followed.
     """
     tmp = f".{name}.{secrets.token_hex(4)}.tmp"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
-    fd = os.open(tmp, flags, 0o644, dir_fd=dir_fd)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _os.O_NOFOLLOW | _os.O_CLOEXEC
+    fd = _os.open(tmp, flags, 0o644, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(text.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
-        os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        _os.rename_at(tmp, name, dir_fd=dir_fd)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp, dir_fd=dir_fd)
+            _os.unlink(tmp, dir_fd=dir_fd)
         raise
 
 

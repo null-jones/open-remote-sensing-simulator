@@ -211,7 +211,7 @@ def _tiff(
 
 
 def _json(path: Path, value: Any) -> None:
-    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n")
+    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", newline="\n")
 
 
 def draw_overlay(

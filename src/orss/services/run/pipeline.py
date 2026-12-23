@@ -15,7 +15,6 @@ import json
 import math
 import os
 import secrets
-import shutil
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -29,7 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from orss import __version__, rust_core
+from orss import __version__, _os, rust_core
 from orss.atmosphere.model import AtmosphereTables
 from orss.core import SpectralGrid
 from orss.errors import RenderError, RunResourceError
@@ -414,7 +413,8 @@ def _execute(
         made = _simulate(plan, scratch, clock, tell, check_cancelled, tile_order, live)
         tell(0.95, "writing")
         report = _write(plan, made, staging, output, clock)
-    shutil.rmtree(scratch)
+    del made  # its arrays are mapped from the scratch files
+    _os.remove_tree(scratch)
     return report
 
 
@@ -593,7 +593,7 @@ def _write(
         elevation=elevation,
     )
     if credit:
-        (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
+        (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8", newline="\n")
     warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     off_axis = made.view_angle
@@ -696,7 +696,7 @@ def _write(
     if intersector == "embree-instanced":
         summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
     )
     clock.lap("writing")
     clock.total()

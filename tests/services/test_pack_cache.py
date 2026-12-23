@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import errno
-import fcntl
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
+from orss import _os
 from orss.core import SpectralGrid
 from orss.materials import build_pack
 from orss.materials.pack import MaterialPack
@@ -135,11 +136,13 @@ def test_a_build_says_how_far_it_is(source: Path) -> None:
     assert [d for d, _ in said] == sorted(d for d, _ in said)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="needs flock")
+@pytest.mark.skipif(sys.platform == "win32", reason="flock is POSIX only")
 @pytest.mark.parametrize("code", [errno.ENOTSUP, errno.ENOLCK])
 def test_without_flock_it_builds_and_nobody_says_building(
     cache: Path, source: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
+    import fcntl
+
     def fails(*_: object) -> None:
         raise OSError(code, os.strerror(code))
 
@@ -159,7 +162,6 @@ def test_without_flock_it_builds_and_nobody_says_building(
     assert sum(1 for _ in Path("/dev/fd").iterdir()) == before
 
 
-@pytest.mark.skipif(os.name != "posix", reason="needs flock")
 def test_a_held_lock_is_not_waited_for_when_asked_not_to(
     cache: Path, source: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -169,7 +171,7 @@ def test_a_held_lock_is_not_waited_for_when_asked_not_to(
     (entry,) = _entries(cache)
     held = os.open(entry.with_suffix(".lock"), os.O_RDWR)
     try:
-        fcntl.flock(held, fcntl.LOCK_EX)
+        _os.lock(held, blocking=True)
         entry.unlink()
         assert build_share()[0]
         with pytest.raises(pack_cache.PackBeingBuilt):

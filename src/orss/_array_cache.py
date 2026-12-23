@@ -14,7 +14,6 @@ import contextlib
 import hashlib
 import os
 import re
-import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -23,6 +22,8 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+
+from orss import _os
 
 __all__ = ["Arrays", "cache_root", "cached_in", "limit_bytes"]
 
@@ -46,13 +47,9 @@ def cache_root(variable: str, folder: str) -> Path | None:
     if given:
         return Path(given)
     try:
-        if sys.platform == "darwin":
-            base = Path.home() / "Library" / "Caches"
-        else:
-            base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        return _os.cache_dir() / folder
     except RuntimeError:  # no home directory
         return None
-    return base / "orss" / folder
 
 
 def limit_bytes(variable: str, default_mb: int) -> int:
@@ -98,7 +95,7 @@ def _write(path: Path, arrays: Arrays) -> None:
     try:
         with os.fdopen(handle, "wb") as out:
             np.savez(out, **arrays, **{_DIGEST: _checksum(arrays)})  # type: ignore[arg-type]
-        Path(name).replace(path)
+        _os.replace(name, path)
     finally:
         with contextlib.suppress(OSError):
             Path(name).unlink()

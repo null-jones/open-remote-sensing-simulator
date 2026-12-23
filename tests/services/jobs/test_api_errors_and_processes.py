@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import (
     InvalidJobRequestError,
     JobError,
@@ -467,7 +468,6 @@ def test_an_unparsable_outcome_is_reported_as_unreadable(
 def test_worker_log_stays_bounded(
     tmp_path: Path, prepare: Prepare, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import fcntl
 
     limit = 64 * 1024
     monkeypatch.setattr(_worker, "MAX_WORKER_LOG_BYTES", limit)
@@ -481,7 +481,7 @@ def test_worker_log_stays_bounded(
         parameters={"mode": "noisy", "size_bytes": 1 << 20, "interval_s": 0.003},
     )
     fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    _os.lock(fd)
     try:
         assert _worker.supervise(str(jobs), "j1", fd, poll_interval_s=0.005) == 0
     finally:

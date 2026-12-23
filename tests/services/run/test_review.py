@@ -6,6 +6,7 @@ import dataclasses
 import inspect
 import json
 import math
+import shutil
 import signal
 import subprocess
 import sys
@@ -245,7 +246,7 @@ def test_a_run_that_does_not_fit_is_refused_before_anything_slow(
 ) -> None:
     run = _small(write_run)
     if short_of == "disk":
-        monkeypatch.setattr(pipeline.shutil, "disk_usage", lambda _: SimpleNamespace(free=10))
+        monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=10))
     else:
         monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.01")
     monkeypatch.setattr("orss.services.run.api.load_run", _never)

@@ -5,7 +5,6 @@
 the real command lines, in ``test_process_jobs.py``.
 """
 
-import fcntl
 import json
 import os
 import signal
@@ -18,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import InvalidProgressError, JobCancelledError
 from orss.services.jobs import JobRunner, OperationSpec, _child, _worker
 from orss.services.jobs._layout import OutcomeFile, StateFile
@@ -226,7 +226,7 @@ def lock_fd() -> Iterator[Callable[[Path], int]]:
 
     def open_lock(path: Path) -> int:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _os.lock(fd)
         fds.append(fd)
         return fd
 

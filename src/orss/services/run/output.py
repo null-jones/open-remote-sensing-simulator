@@ -10,22 +10,15 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import signal
-import subprocess
-import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
+from orss import _os
 from orss.errors import RunOutputError
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows: no locks, so no sweeping
-    fcntl = None  # type: ignore[assignment]
 
 __all__ = [
     "MARKER",
@@ -53,9 +46,18 @@ _IGNORED = frozenset({".DS_Store"})
 _MAX_SUMMARY_BYTES = 10_000_000
 _NAMED = 5
 # Waits for the run's end of the pipe to close, then removes what the run left behind.
+# Where a file of the run is still open for a moment after it ended (Windows), it tries again.
 _WATCHER = (
-    "import shutil, sys\nsys.stdin.buffer.read()\nshutil.rmtree(sys.argv[1], ignore_errors=True)\n"
+    "import os, shutil, sys, time\n"
+    "sys.stdin.buffer.read()\n"
+    "for _ in range(20):\n"
+    "    shutil.rmtree(sys.argv[1], ignore_errors=True)\n"
+    "    if not os.path.exists(sys.argv[1]):\n"
+    "        break\n"
+    "    time.sleep(0.25)\n"
 )
+#: The lock each staging directory of this process is held by.
+_HELD: dict[Path, int] = {}
 
 
 class Terminated(KeyboardInterrupt):
@@ -163,15 +165,15 @@ def replace_output(staging: Path, output: Path, token: str, overwrite: bool) -> 
     """
     check_output(output, overwrite)
     if not output.exists():
-        staging.replace(output)
+        _os.replace(staging, output)
         return None
     files = _manifest(output) or frozenset()
     old = output.parent / f".{output.name}.old-{token}"
-    output.replace(old)
+    _os.replace(output, old)
     try:
-        staging.replace(output)
+        _os.replace(staging, output)
     except OSError:
-        old.replace(output)
+        _os.replace(old, output)
         raise
     _remove_written(old, files)
     if old.exists():
@@ -183,17 +185,18 @@ def _locked(path: Path) -> int | None:
     """An open descriptor holding the lock of ``path``, or ``None`` if another process does."""
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if _os.lock(descriptor):
+            return descriptor
     except OSError:
-        os.close(descriptor)
-        return None
-    return descriptor
+        pass
+    os.close(descriptor)
+    return None
 
 
 def sweep_dead_runs(parent: Path, name: str) -> None:
     """Remove the staging directories of runs into ``parent/name`` whose process is gone.
     A live run holds its directory's lock and is left alone."""
-    if fcntl is None or not parent.is_dir():  # pragma: no cover - Windows
+    if not parent.is_dir():
         return
     for path in parent.iterdir():
         lock = path / _LOCK
@@ -203,41 +206,48 @@ def sweep_dead_runs(parent: Path, name: str) -> None:
             continue
         descriptor = _locked(lock)
         if descriptor is not None:
+            released = _os.release_for_move(descriptor)
             try:
-                shutil.rmtree(path, ignore_errors=True)
+                _os.remove_tree(path, ignore_errors=True)
             finally:
-                os.close(descriptor)
+                if not released:
+                    os.close(descriptor)
+
+
+def _unlock(staging: Path) -> None:
+    """Close the run's lock where an open file would stop the directory from being moved."""
+    descriptor = _HELD.get(staging)
+    if descriptor is not None and _os.release_for_move(descriptor):
+        del _HELD[staging]
 
 
 @contextmanager
 def staging_directory(staging: Path) -> Iterator[Path]:
     """Make ``staging``, keep it locked while the run lives, and remove what remains of it."""
     staging.mkdir()
-    descriptor = None
     watcher = None
     try:
-        if fcntl is not None:
-            descriptor = _locked(staging / _LOCK)
-        watcher = subprocess.Popen(  # noqa: S603 - our interpreter and a fixed program
-            [sys.executable, "-I", "-S", "-c", _WATCHER, str(staging)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        if (descriptor := _locked(staging / _LOCK)) is not None:
+            _HELD[staging] = descriptor
+        watcher = _os.spawn_watcher(_WATCHER, str(staging))
         yield staging
+    except BaseException as exc:
+        _os.release_frames(exc)
+        raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _unlock(staging)
+        _os.remove_tree(staging, ignore_errors=True)
         if watcher is not None:
             assert watcher.stdin is not None  # noqa: S101
             watcher.stdin.close()
             watcher.wait()
-        if descriptor is not None:
+        if (descriptor := _HELD.pop(staging, None)) is not None:
             os.close(descriptor)
 
 
 def release_lock(staging: Path) -> None:
     """Drop the lock file from a finished ``staging`` just before it becomes the output."""
+    _unlock(staging)
     (staging / _LOCK).unlink(missing_ok=True)
 
 
