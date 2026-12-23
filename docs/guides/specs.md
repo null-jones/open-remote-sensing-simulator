@@ -319,7 +319,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, seat, level_with, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, seat, plinth_material, level_with, dirt", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -348,7 +348,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
-An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with` and `dirt`.
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
 
 **Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
 
@@ -420,8 +420,32 @@ ground:
 | `lowest` | Upright on the lowest ground under its footprint | box, cylinder, extruded polygon |
 | `centre` | Upright on the ground under its position | mesh, sphere |
 | `tilt` | Turned to the plane fitted to the ground under it | plane |
+| `drape` | Base and top follow the ground, for kerbs, walls and hedges | never |
+| `plinth` | Upright, its floor at the median ground height under it, on a plinth down to the lowest ground (`plinth_material`, or else the walls') | buildings of the `car_park` and `lawn` recipes |
 
-`level_with: <object>` puts an object on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+`top_m` of a building counts from the lowest ground it meets, or from the floor on a `plinth`. `drape` takes an upright box or extruded polygon, not in a `group` or `level_with`; the `car_park` recipe sets it on kerbs and islands, and `tilt` on cars. Flat paint (tarmac, markings, tracks) belongs in [layered surfaces](#layered-surfaces), not in objects.
+
+`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+
+#### Levelled ground
+
+`ground.graded` lists areas cut and filled for what is built on them:
+
+```yaml
+ground:
+  type: terrain
+  # material, elevation ...
+  graded:
+    - outer_m: [[725, -192], [771, -192], [771, -164], [725, -164]]
+      max_slope_percent: 5     # 0-15; default 5
+      batter_percent: 50       # the bank back to the natural ground; default 50 (1 up in 2)
+```
+
+- Inside the outline the ground is one plane: the natural ground's best fit, no steeper than `max_slope_percent`, cutting about as much as it fills.
+- A level shoulder 3 m wide runs round it. A smooth mesh is split fine enough that a check and a run level the same ground; on a mesh that stays coarser (`surface: facets`, or `max_triangles` reached) the shoulder is a cell's diagonal wide, and both say so.
+- A bank at `batter_percent` returns to the natural ground. It is rounded and slightly irregular, so locally up to 1.2 times as steep.
+- A later area may not move the ground of an earlier one by more than 2 cm.
+- A bank that runs off the elevation file is refused. `check` states each area's largest cut and fill.
 
 In a run:
 

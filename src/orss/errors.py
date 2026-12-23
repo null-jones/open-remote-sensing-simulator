@@ -1664,6 +1664,10 @@ class TerrainError(GeoError):
     code = "terrain"
 
 
+class TerrainBankError(TerrainError):
+    """The bank of a graded area reaches the edge of the ground that was read."""
+
+
 class OutsideTerrainError(GeoError):
     """A point is not on the terrain mesh; heights are never extrapolated."""
 

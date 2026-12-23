@@ -63,7 +63,13 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     WeightedMaterial,
 )
-from orss.scene.spec.terrain import ElevationFile, Seat, TerrainGround
+from orss.scene.spec.terrain import (
+    ElevationFile,
+    GradedArea,
+    RigidSeat,
+    Seat,
+    TerrainGround,
+)
 from orss.specs.base import (
     FiniteFloat,
     Id,
@@ -106,6 +112,7 @@ __all__ = [
     "FlatGround",
     "GeodeticOrigin",
     "Geometry",
+    "GradedArea",
     "LambertianBrdf",
     "LibrarySpectrum",
     "Material",
@@ -775,7 +782,16 @@ class SceneObject(SpecModel):
         "upright, on the lowest ground under its footprint, so that no corner stands clear "
         "(default for box, cylinder and extruded_polygon). 'centre': upright, on the ground "
         "under its position (default for mesh and sphere). 'tilt': turned to the slope under "
-        "it, as a parked vehicle (default for plane).",
+        "it, as a parked vehicle (default for plane). 'drape': the base and top follow the "
+        "ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat "
+        "paint belongs in the layers of the ground's material instead). 'plinth': a building "
+        "on a slope, upright at the median ground height under it, with a plinth down to the "
+        "lowest ground (upright box or extruded_polygon only).",
+    )
+    plinth_material: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Material of the plinth of seat 'plinth' (a plain material, not a layered "
+        "surface); default: the object's material, or that of its walls.",
     )
     level_with: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
@@ -827,7 +843,7 @@ class ScatterChoice(SpecModel):
         "on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a "
         "plane or mesh).",
     )
-    seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(
+    seat: Annotated[RigidSeat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None, description="How each copy is put on terrain, as for an object."
     )
 
@@ -1180,7 +1196,11 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
                 k
                 for k, o in entries.items()
                 if isinstance(g := o.get("geometry"), Mapping)
-                and g.get("type") == "extruded_polygon"
+                # or a building box on its plinth, for the plant on its roof
+                and (
+                    g.get("type") == "extruded_polygon"
+                    or (g.get("type") == "box" and o.get("seat") == "plinth")
+                )
                 and o.get("level_with") is None
             )
         target = entries.get(name)
@@ -1213,6 +1233,87 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
             refuse(
                 "cannot be combined with 'group', which is already seated as one thing",
                 IssueCode.CONFLICTING_FIELDS,
+            )
+    return problems
+
+
+def _drape_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
+    """``seat: drape`` is for an upright solid with walls, on its own."""
+    problems: list[Problem] = []
+    levels = {o.get("level_with") for o in entries.values() if isinstance(o.get("level_with"), str)}
+    for key, obj in entries.items():
+        if obj.get("seat") != "drape" or len(problems) > limit:
+            continue
+
+        def refuse(
+            message: str, *path: str, code: IssueCode = IssueCode.CONFLICTING_FIELDS
+        ) -> None:
+            problems.append(Problem(("objects", key, *path), code, message))  # noqa: B023
+
+        geometry = obj.get("geometry")
+        kind = geometry.get("type") if isinstance(geometry, Mapping) else None
+        if kind not in (None, "box", "extruded_polygon"):
+            refuse(
+                "'drape' follows the ground with a solid's base and top: use it on a box or an "
+                "extruded_polygon. Flat paint belongs in the layers of the ground's material, "
+                "which lie on any ground",
+                "seat",
+                code=IssueCode.INVALID_VALUE,
+            )
+        transform = obj.get("transform")
+        turn = transform.get("rotation_deg") if isinstance(transform, Mapping) else None
+        if isinstance(turn, list | tuple) and any(turn[:2]):
+            refuse(
+                "a draped object stands upright: only the rotation about z may be non-zero",
+                "transform",
+                "rotation_deg",
+            )
+        if obj.get("group") is not None:
+            refuse("a draped object follows the ground by itself: omit group or seat", "group")
+        if obj.get("level_with") is not None or key in levels:
+            refuse("a draped object has no one level: omit level_with or seat", "seat")
+    return problems
+
+
+def _plinth_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
+    """``seat: plinth`` is for an upright solid with walls; ``plinth_material`` goes with it."""
+    problems: list[Problem] = []
+    # a plinth also serves the parts joined to it by level_with or group
+    plinths = {key for key, o in entries.items() if o.get("seat") == "plinth"}
+    groups = {entries[k].get("group") for k in plinths} - {None}
+    for key, obj in entries.items():
+        if len(problems) > limit:
+            break
+
+        def refuse(message: str, code: IssueCode, *path: str) -> None:
+            problems.append(Problem(("objects", key, *path), code, message))  # noqa: B023
+
+        joined = obj.get("level_with") in plinths or obj.get("group") in groups
+        if obj.get("plinth_material") is not None and key not in plinths and not joined:
+            refuse(
+                "applies only with seat: plinth (this object's, or that of the one it stands "
+                "level with); add it or remove plinth_material",
+                IssueCode.CONFLICTING_FIELDS,
+                "plinth_material",
+            )
+        if key not in plinths:
+            continue
+        geometry = obj.get("geometry")
+        kind = geometry.get("type") if isinstance(geometry, Mapping) else None
+        if kind not in (None, "box", "extruded_polygon"):
+            refuse(
+                "'plinth' is for buildings: use it on a box or an extruded_polygon",
+                IssueCode.INVALID_VALUE,
+                "seat",
+            )
+        transform = obj.get("transform")
+        turn = transform.get("rotation_deg") if isinstance(transform, Mapping) else None
+        if isinstance(turn, list | tuple) and any(turn[:2]):
+            refuse(
+                "an object on a plinth stands upright: only the rotation about z may be non-zero",
+                IssueCode.CONFLICTING_FIELDS,
+                "transform",
+                "rotation_deg",
             )
     return problems
 
@@ -1322,6 +1423,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         dirt = obj.get("dirt")
         if isinstance(dirt, Mapping):
             check_plain((*path, "dirt", "material"), dirt.get("material"))
+        if obj.get("plinth_material") is not None:
+            check_plain((*path, "plinth_material"), obj.get("plinth_material"))
         slots = obj.get("slots")
         if isinstance(slots, Mapping):
             for slot, name in slots.items():
@@ -1413,6 +1516,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     ]
     problems += _raw_scatter_problems(data, check_surface)
     problems += _level_problems(entries, limit - len(problems))
+    problems += _drape_problems(entries, limit - len(problems))
+    problems += _plinth_problems(entries, limit - len(problems))
     problems += _terrain_problems(data)
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:

@@ -92,6 +92,7 @@ DIMENSIONLESS = {
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)
     "_per_m2",
+    "_percent",
     "_deg",
     "_nm",
     "_m",

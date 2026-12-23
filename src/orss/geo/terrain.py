@@ -107,6 +107,9 @@ class TerrainSurface:
     source_sha256: str
     #: mesh cells a post spacing was split into (see :func:`refine_terrain`); 1: none
     subdivision: int = 1
+    #: ``(largest cut, largest fill)`` of each graded area, metres
+    #: (:func:`~orss.scene.grading.grade_terrain`)
+    earthworks_m: tuple[tuple[float, float], ...] = ()
 
     @cached_property
     def _bounds_m(self) -> tuple[FloatArray, FloatArray]:
@@ -906,3 +909,13 @@ def _choose_step(
             step, error = longer, found
     rows, cols = kept(step)
     return step, error, rows, cols
+
+
+def mesh_spacing_m(surface: TerrainSurface) -> tuple[float, float]:
+    """``(across, down)``: the distance between neighbouring posts of the mesh, metres, taken
+    along its first row and column. Times ``subdivision``, that of the elevation posts."""
+    v = surface.vertices_m
+    rows, cols = int(v.shape[0]), int(v.shape[1])
+    across = abs(float(v[0, -1, 0] - v[0, 0, 0])) / (cols - 1)
+    down = abs(float(v[0, 0, 1] - v[-1, 0, 1])) / (rows - 1)
+    return across, down

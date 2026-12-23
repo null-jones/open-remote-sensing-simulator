@@ -669,13 +669,14 @@ class Renderer:
                 notes.append(
                     f"{sky:.1%} of rays to the sky left the terrain at its sides below its "
                     "highest point: ground beyond it, which is not there, might hide sky or "
-                    "reflect; render a larger area"
+                    "reflect; take in more ground (ground.elevation.extent_m in a scene document)"
                 )
         elif max(sun, sky) > EDGE_SHARE_REPORTED:
             notes.append(
                 f"{sun:.1%} of rays to the sun and {sky:.1%} of rays to the sky left the "
                 "terrain at its sides below its highest point: ground beyond it, which is not "
-                "there, might shade or reflect; render a larger area"
+                "there, might shade or reflect; take in more ground "
+                "(ground.elevation.extent_m in a scene document)"
             )
         return notes
 
