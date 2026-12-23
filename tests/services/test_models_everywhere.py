@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 from mcp import Client
 from orss.cli.main import build_app
 from orss.errors import ModelsMissingError
+from orss.mcp import content
 from orss.mcp.server import build_server
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.model_index import ModelIndex
@@ -114,6 +115,13 @@ def test_a_language_model_sees_and_fetches_missing_models(
         assert missing["count"] >= 1
         assert missing["download_mb"] >= 0
         assert "fetch_models" in missing["next"]
+        for kind in ("sensor", "atmosphere", "run"):
+            text = content.example(kind, "full").replace("scenes/main.yaml", "scenes/park.yaml")
+            await _call(
+                client, "write_document", project="p", kind=kind, name="main", content=text
+            )
+        checked_first = await _call(client, "check_documents", project="p")
+        assert checked_first["missing_models"]["park"]["models"] == missing["models"]
         asked = await _call(client, "fetch_models", project="p", scene="park", dry_run=True)
         assert asked["missing_models"]["models"] == missing["models"]
         assert "job_id" not in asked
@@ -133,8 +141,7 @@ def test_a_language_model_sees_and_fetches_missing_models(
         for wrong in ({}, {"scene": "park"}, {"project": "p", "scene": "park", "models": ["x"]}):
             refused = await client.call_tool("fetch_models", wrong)
             assert refused.is_error
-        checked = await client.call_tool("check_documents", {"project": "p"})
-        assert checked.is_error  # no run yet
+        assert "missing_models" not in await _call(client, "check_documents", project="p")
 
     _mcp(tmp_path, work)
 

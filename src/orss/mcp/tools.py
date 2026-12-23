@@ -9,7 +9,7 @@ import io
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import anyio
@@ -573,9 +573,10 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
     checks = [_check_run(root, name, seen) for name in names]
     lacking: dict[str, Any] = {}
     for check in checks:
-        scene = str(check.get("uses", {}).get("scene", "")).split()
-        if scene and scene[0] not in lacking:
-            lacking[scene[0]] = _scene_missing(root, scene[0]).get("missing_models")
+        # "scenes/<name>.yaml r<n>", or nothing for a scene that is not a saved document
+        used = PurePosixPath(str(check.get("uses", {}).get("scene", "")).partition(" ")[0])
+        if used.parent.name == "scenes" and used.stem not in lacking:
+            lacking[used.stem] = _scene_missing(root, used.stem).get("missing_models")
     lacking = {k: v for k, v in lacking.items() if v}
     problems = _file_problems(root)
     if not checks and not problems:

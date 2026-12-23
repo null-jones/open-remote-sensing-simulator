@@ -35,12 +35,12 @@ def _hash(library: AssetLibrary, case: str) -> str:
     return hashlib.sha256(recipe_document(recipe, parameters, library).text.encode()).hexdigest()
 
 
-# the text each case had before libraries could mark categories
+# the text each case had before libraries could mark categories (recipes as of 661b9828)
 BEFORE: dict[str, str] = {
-    "rows": "f8d9567bd6b2bfb2bd991bbc62bf76fa0eef58fdc8e28a543598247d71dc6f8f",
-    "ring": "32b41e6db870195f1a31f5e1656b98a1f3995689d44147f170b7a2962940a93b",
-    "roadside": "52922dce0904c110c748f9d3d291af6e41e43f28fae2c8129f06216459c48bbe",
-    "lawn": "231a110f27fcd676c37f40ea3052d764d334190d138a52f4006fd8bddf21f4a7",
+    "rows": "2caa2ef537672afb16a4571ece33a83914f665035f0084f51580126914d900d1",
+    "ring": "360c7f77b1685771017a937225e550d022e86114aa9c2df2403fdf922787c954",
+    "roadside": "7404828f26c7aeb70277250afbd68d4a236cb3978ad700b0f2c3c808f342931b",
+    "lawn": "8f0dee31bd9b9e067a6bd974e6e62fea3163d0f595e8878ca2ff663238e2f130",
 }
 
 

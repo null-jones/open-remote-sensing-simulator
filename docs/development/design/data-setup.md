@@ -40,11 +40,11 @@ Today a run's provenance holds the checksums of the sun and the gas table, but `
 
 Measured on the local library, 122 models: zipped, L0 with maps, median 1.5 MB, nine in ten under 6.4 MB, largest 29 MB; everything 587 MB, without 172 MB of previews.
 
-1. The application carries an index (all manifests and attributions, 0.3 MB zipped), so a recipe can choose models before they are there.
+1. The application carries an index (all manifests and attributions, about 0.4 MB zipped), so a recipe can choose models before they are there.
 2. Simulate lists the models the scene lacks and their total size. One button gets them, smallest first; L1 only when the pixel is 0.15 m or finer.
 3. "Simple shapes" stays as the choice without a download.
 
-**Built (WP-2.14k):** 118 third-party models, 203 archives, 591 MB (asset library at `e19cc41`); the index is 0.1 MB. The four calibration targets of our own are in the asset repository only; no recipe uses them. L1 is also fetched for plants at any pixel size, because the recipes draw them with it.
+**Built (WP-2.14k):** 118 third-party models, 203 archives, 591 MB (asset library at `e19cc41`); the index is 0.36 MB. The four calibration targets of our own are in the asset repository only; no recipe uses them. L1 is also fetched for plants at any pixel size, because the recipes draw them with it.
 
 All 27 models that a car park can draw from come to 81 MB (L0) or 109 MB (L1); one scene needs some of them. Six plants make up 44 of the 81 MB, so lighter trees are the next saving.
 
