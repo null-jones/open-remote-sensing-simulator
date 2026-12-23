@@ -29,14 +29,15 @@ test('an empty workspace offers an example, and projects can be created and open
   await page.getByLabel('Name', { exact: true }).fill('Harbour survey');
   await expect(page.getByLabel('Folder name')).toHaveValue('harbour-survey');
   await page.getByRole('button', { name: 'Create project' }).click();
-  await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
+  await expect(page).toHaveURL(/\/p\/harbour-survey\/view3d$/);
+  await expect(page.getByRole('button', { name: 'Flat site' })).toBeVisible();
   await shot(page, '02-project-empty');
 
   await page.getByRole('link', { name: 'ORSS Studio' }).click();
   await expect(page.getByRole('link', { name: 'Harbour survey' })).toBeVisible();
   await shot(page, '03-projects');
   await page.getByRole('link', { name: 'Harbour survey' }).click();
-  await expect(page).toHaveURL(/\/p\/harbour-survey$/);
+  await expect(page).toHaveURL(/\/p\/harbour-survey\/view3d$/);
 });
 
 test('a project is created and a scene written by keyboard alone', async ({ page }) => {
@@ -58,6 +59,10 @@ test('a project is created and a scene written by keyboard alone', async ({ page
   await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.type('Keys only');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Flat site' })).toBeVisible();
+  // To write one's own scene instead: the Documents stage.
+  await tabTo('Documents');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
   await tabTo('New scene');
