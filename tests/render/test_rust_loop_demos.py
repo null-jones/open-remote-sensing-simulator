@@ -1,10 +1,13 @@
 """WP-1.16d2 on the demo scenes themselves: the same histories and truth from both loops.
 
-Needs the OpenSpecLib release (``ORSS_OPENSPECLIB_DIR``).
+Needs the OpenSpecLib release (``ORSS_OPENSPECLIB_DIR``); the worn car park also the asset
+library (``ORSS_ASSET_LIBRARY``).
 """
 
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -93,5 +96,24 @@ def check(monkeypatch: pytest.MonkeyPatch, work: Path) -> None:
 def test_the_lawn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     shutil.copy(EXAMPLES / "scenes" / "lawn_worn.yaml", tmp_path / "scene.yaml")
     (tmp_path / "sensor.yaml").write_text(SENSOR.format(pitch=30.0 / 48 / 400 * 5500))
+    (tmp_path / "run.yaml").write_text(RUN)
+    check(monkeypatch, tmp_path)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ORSS_ASSET_LIBRARY"), reason="ORSS_ASSET_LIBRARY is not set"
+)
+def test_the_worn_car_park(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Layered ground with maps, dirt under a map, library vehicles and trees."""
+    subprocess.run(
+        [
+            *(sys.executable, "-m", "orss", "scene", "new", "car-park", "--bays", "60"),
+            *("--condition", "0.6", "--seed", "3", "--set", "pixel_m=0.1"),
+            *("--out", str(tmp_path / "scene.yaml")),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    (tmp_path / "sensor.yaml").write_text(SENSOR.format(pitch=60.0 / 48 / 400 * 5500))
     (tmp_path / "run.yaml").write_text(RUN)
     check(monkeypatch, tmp_path)
