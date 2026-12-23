@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { Failure } from '../components/ui';
+import { infoQuery } from '../lib/info';
 import { Button, Dialog, IconButton, icons } from '../ui';
 
 /** The version, the licences and, when `orss studio` started the server, Quit. */
@@ -17,10 +18,7 @@ export function About({ onQuit }: { onQuit: () => void }) {
 }
 
 function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => void }) {
-  const info = useQuery({
-    queryKey: ['info'],
-    queryFn: () => unwrap(api.GET('/api/v1/info')),
-  }).data;
+  const info = useQuery(infoQuery).data;
   // The jobs in the way of quitting; null if the server cannot tell, undefined if not asked.
   const [running, setRunning] = useState<number | null>();
   const quit = useMutation({

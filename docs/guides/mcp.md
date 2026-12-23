@@ -121,7 +121,8 @@ issue's document, path and message). Failures set `isError` and carry
 
 **References** that cannot be checked or followed are named: `mesh_not_found` (no such file in the
 project), `unverified_reference` (a library spectrum id, with no material pack to check it) and an
-error for a material class that is not in the shipped taxonomy.
+error for a material class that is neither in the shipped taxonomy nor in the pack
+`ORSS_MATERIAL_PACK` names.
 
 **Hand edits** of `documents/*.yaml` are never overwritten: saving is refused until the edit is
 taken in or discarded ([projects.md](projects.md#hand-edits)).

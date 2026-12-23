@@ -313,13 +313,14 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
     app.add_typer(scene_app)
     new_app = typer.Typer(
         name="new",
-        help="Write a new scene from a few numbers (a car park or a lawn).",
+        help="Write a new scene: a car park, a lawn or a place from OpenStreetMap.",
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
     )
     scene_app.add_typer(new_app)
     _add_recipe_commands(new_app)
+    _add_osm_command(new_app)
 
     dataset_app = typer.Typer(
         name="dataset",
@@ -854,6 +855,71 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             return True
 
         _dataset_errors(work)
+
+
+def _add_osm_command(new_app: typer.Typer) -> None:
+    @new_app.command("osm")
+    def osm_command(
+        extract: Annotated[
+            Path, typer.Argument(help="An extract you saved: .osm, .osm.pbf or Overpass .json.")
+        ],
+        bbox: Annotated[
+            str,
+            typer.Option("--bbox", help="The box: south,west,north,east in degrees."),
+        ],
+        out: Annotated[
+            Path, typer.Option("--out", "-o", help="The scene to write: .yaml or .json.")
+        ],
+        seed: Annotated[int, typer.Option("--seed", help="Same seed, same scene.")] = 0,
+        overwrite: Annotated[
+            bool, typer.Option("--overwrite", help="Replace --out if it exists.")
+        ] = False,
+        allow_empty: Annotated[
+            bool,
+            typer.Option("--allow-empty", help="Write bare ground where nothing is mapped."),
+        ] = False,
+    ) -> None:
+        """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
+
+        Prints what was assumed. Exits 0 on success, 1 for a box, seed, extract or output that
+        is not usable, and 2 when a file cannot be read or written.
+        """
+        from orss.errors import InvalidGeoValueError, OrssError, OsmFileError
+        from orss.services.osm_file import write_osm_scene
+
+        try:
+            parts = bbox.split(",")
+            try:
+                south, west, north, east = (float(part) for part in parts)
+            except ValueError:
+                raise InvalidGeoValueError(
+                    "bbox",
+                    "takes four numbers, south,west,north,east, in degrees, separated by "
+                    f"commas; got {bbox[:80]!r}",
+                ) from None
+            made = write_osm_scene(
+                extract,
+                (south, west, north, east),
+                seed,
+                out,
+                overwrite=overwrite,
+                allow_empty=allow_empty,
+            )
+        except OsmFileError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
+        except OrssError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        except OSError as exc:
+            typer.echo(f"error: cannot write {out}: {exc.strerror}", err=True)
+            raise typer.Exit(code=2) from None
+        console = Console()
+        _print_plain(console, f"{made.objects} objects from {made.ways} ways")
+        for line in made.report:
+            _print_plain(console, line)
+        _print_plain(console, made.credit)
+        typer.echo(f"wrote {made.path}", err=True)
 
 
 def _add_recipe_commands(new_app: typer.Typer) -> None:

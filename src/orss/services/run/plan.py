@@ -42,6 +42,7 @@ from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_classes import class_catalog
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
@@ -340,10 +341,12 @@ def load_run(
     ):
         return bundle, None
     pack = open_materials(materials)
-    if pack is not None:
-        catalog = MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
-        bundle = load_run_bundle(path, catalog=catalog)
-    return bundle, pack
+    catalog = (
+        class_catalog()  # no pack: an unknown class is still the first thing to say
+        if pack is None
+        else MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+    )
+    return load_run_bundle(path, catalog=catalog), pack
 
 
 def _view(
@@ -423,7 +426,7 @@ def spectra_issues(
     if not needs_pack(bundle.expanded_scene, source):
         return ()
     try:
-        pack = _pack_to_hand()
+        pack = pack_to_hand()
     except (OrssError, OSError):
         return ()  # materials_problem, or the run, says what is wrong with it
     if pack is None:
@@ -440,7 +443,7 @@ def spectra_issues(
     return ()
 
 
-def _pack_to_hand() -> MaterialPack | None:
+def pack_to_hand() -> MaterialPack | None:
     """The configured pack if it can be read without building one, kept for the next check."""
     from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
     from orss.services.pack_cache import starter_pack_cached

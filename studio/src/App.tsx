@@ -12,6 +12,7 @@ import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
 import { About } from './frame/About';
 import { ThemeButton, useTheme } from './frame/theme';
 import { documentsQuery } from './lib/documents';
+import { infoQuery } from './lib/info';
 import { POLL, startPolling } from './lib/poll';
 import { followConnection } from './lib/reconnect';
 import { navigate, parseRoute, useLocation } from './lib/router';
@@ -126,10 +127,7 @@ export function App() {
   const theme = useTheme();
   const offline = useOffline();
   // Kept from while the server answered: it says which command started it.
-  const canQuit = useQuery({
-    queryKey: ['info'],
-    queryFn: () => unwrap(api.GET('/api/v1/info')),
-  }).data?.can_quit;
+  const canQuit = useQuery(infoQuery).data?.can_quit;
   useAskOnFocus();
   const client = useQueryClient();
   useEffect(() => startPolling(client), [client]);
