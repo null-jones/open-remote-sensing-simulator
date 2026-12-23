@@ -27,7 +27,11 @@ from orss.render.assembly import (
 from orss.render.camera import Camera
 from orss.render.transfer import TransferBlock
 from orss.render.view_assembly import ViewAssembler
-from orss.render.view_geometry import control_directions, pixel_geometry
+from orss.render.view_geometry import (
+    CONTROL_SPACING_DEG,
+    control_directions,
+    pixel_geometry,
+)
 
 PIXELS = 128
 REFLECTANCE = 0.2
@@ -108,7 +112,9 @@ def clear() -> _Frame:
 
 @pytest.fixture(scope="module")
 def gas() -> _Frame:
-    return _Frame(gas_backend(), GAS_GRID)
+    # lines strong enough that leaving out the change of the gas products with the view (q = 1
+    # in the module's terms) puts a pixel 2 percent off, four times the tolerance
+    return _Frame(gas_backend(strength=30.0), GAS_GRID)
 
 
 @pytest.mark.parametrize("name", ["clear", "gas"])
@@ -170,3 +176,36 @@ def test_tiles_give_the_same_radiance(clear: _Frame) -> None:
         block, _ = _uniform(clear.centre, rows, cols, row, col)
         parts[row : row + rows, col : col + cols] = clear.assembler.assemble(block)
     np.testing.assert_allclose(parts, clear.radiance, rtol=1e-13, atol=0)
+
+
+def test_control_points_are_at_most_one_degree_apart() -> None:
+    """ADR-0005: the blend between control points was measured at this spacing."""
+    assert CONTROL_SPACING_DEG == 1.0
+
+
+def test_a_pixel_takes_the_terms_at_its_centre(clear: _Frame) -> None:
+    """Control points at the corners of a 2 x 2 image, two views side by side: the centres of
+    the columns are a quarter and three quarters of the way, not at the pixels' edges."""
+    lines = np.array([0.0, 2.0])
+    views = [(10.0, 100.0), (40.0, 100.0)]
+
+    def assembler(left: tuple[float, float], right: tuple[float, float]) -> ViewAssembler:
+        zenith = np.array([[left[0], right[0]]] * 2)
+        azimuth = np.array([[left[1], right[1]]] * 2)
+        nodes: set[ViewNode] = set()
+        for z, a in (left, right):
+            nodes.update(n for n, _ in view_stencil(z, a - SUN_AZIMUTH_DEG))
+        lattice = clear.backend.compute_views(
+            STATE, _geometry(0.0, 0.0), clear.grid, sorted(nodes)
+        )
+        return ViewAssembler(
+            lattice, clear.centre, clear.environment, lines, lines, zenith, azimuth
+        )
+
+    block, _ = _uniform(clear.centre, 2, 2)
+    left, right = (assembler(view, view).assemble(block) for view in views)
+    both = assembler(views[0], views[1]).assemble(block)
+    for column, share in enumerate((0.25, 0.75)):
+        expected = (1.0 - share) * left[:, column] + share * right[:, column]
+        np.testing.assert_allclose(both[:, column], expected, rtol=1e-12, atol=0)
+    assert np.max(np.abs(right / left - 1.0)) > 1e-3  # the two views differ, far above the 1e-12
