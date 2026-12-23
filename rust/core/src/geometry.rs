@@ -45,6 +45,8 @@ pub struct Surface {
     pub material: u32,
     /// -1 for the ground.
     pub instance: i64,
+    /// The triangle of the instance's mesh, -1 for the ground.
+    pub face: i64,
 }
 
 impl Geometry {
@@ -128,6 +130,7 @@ impl Geometry {
     /// The surface at barycentric `(u, v)` of a face that exists ([`Geometry::contains`]).
     #[inline]
     pub fn surface(&self, instance: usize, face: usize, u: f32, v: f32) -> Surface {
+        let own_face = face as i64;
         let face = self.face_offset[self.mesh_of[instance] as usize] as usize + face;
         let (u, v) = (f64::from(u), f64::from(v));
         let (e1, e2) = (self.e1[face], self.e2[face]);
@@ -160,6 +163,7 @@ impl Geometry {
             uv,
             material,
             instance: instance as i64,
+            face: own_face,
         }
     }
 }
@@ -201,6 +205,7 @@ impl Ground {
             uv,
             material: self.material,
             instance: -1,
+            face: -1,
         }
     }
 }

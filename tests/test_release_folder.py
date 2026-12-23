@@ -33,6 +33,8 @@ import orss
 
 # the extras a download does not hold
 absent = {"mitsuba", "drjit", "hapi", "sasktran2"}
+# standard modules of the other system, imported behind a platform guard
+absent |= {"fcntl"} if sys.platform == "win32" else {"msvcrt", "winreg", "_winapi"}
 package = pathlib.Path(orss.__path__[0])
 names = {m.name for m in pkgutil.walk_packages([str(package)], "orss.")} - {"orss.__main__"}
 for source in package.rglob("*.py"):
