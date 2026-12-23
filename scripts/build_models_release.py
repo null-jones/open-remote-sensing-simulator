@@ -9,11 +9,14 @@ that no archive is passed on without its credit). Beside them ``models-index.jso
 with every credit and ``SHA256SUMS``. Previews stay out. The same input gives the same bytes
 (with the same zlib). Nothing is uploaded.
 
-A model is refused, and listed, if it lacks an author, a source link, a licence, a licence link
-or its ATTRIBUTION.md; has a licence other than CC0 and CC BY 4.0; has a file whose SHA-256 the
-manifest does not state or does not match; or holds private data (a local path, the name of
-this computer's user, an e-mail address) in a text, a glTF string or an image's metadata. The
-exit status is then 1; the other models are built.
+Only the categories of :data:`PUBLISHED_CATEGORIES` are published. A model is left out, and
+listed, if it is marked not to be published (``publish: false`` in its manifest, or a file
+``DO_NOT_PUBLISH`` in its folder, its category's or the library's); if it lacks an author, a
+source link, a licence, a licence link or its ATTRIBUTION.md; if its licence is not CC0 or
+CC BY 4.0, or the licence link is another licence's; if a file's SHA-256 is not stated by the
+manifest or does not match; or if it holds private data (a local or network path, the name of
+this computer's user, an e-mail address) in a text, a glTF or an image's metadata. The exit
+status is then 1; the other models are built.
 
 Give this script only a library whose models may all be published.
 """
@@ -44,9 +47,26 @@ LICENCES = {
     "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
     "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
 }
+SOURCE_LICENCE_PAGES = {"polyhaven.com/license": ("CC0-1.0", "https://polyhaven.com/")}
+"""Licence pages of a source that states one licence for all it offers, with that licence and
+where its models lie."""
+PUBLISHED_CATEGORIES = (
+    "aircraft",
+    "buildings",
+    "containers",
+    "infrastructure",
+    "military",
+    "ships",
+    "vegetation",
+    "vehicles",
+)
+"""What the owner has decided to publish (2026-12-23). A new category is added here by hand."""
+_MARK = "DO_NOT_PUBLISH"
+_NAME = re.compile(r"[a-z0-9_]{1,64}")
 _LINK = re.compile(r"https?://[^\s]{4,500}")
 _PRIVATE = (
-    ("a local path", re.compile(r"(?<![A-Za-z0-9._-])/(?:Users|home)/[^/\s\"'<>]+")),
+    ("a local path", re.compile(r"(?<![A-Za-z0-9._-])/(?:Users|home|Volumes)/[^/\s\"'<>]+")),
+    ("a network path", re.compile(r"(?<!\\)\\\\[A-Za-z0-9_.-]+\\[A-Za-z0-9_$.-]+")),
     ("a local path", re.compile(r"(?<![A-Za-z0-9._-])/(?:private/(?:tmp|var)|var/folders)/")),
     ("a local path", re.compile(r"file://", re.IGNORECASE)),
     ("a local path", re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\{1,2}(?=[A-Za-z0-9_])")),
@@ -54,6 +74,11 @@ _PRIVATE = (
     ("an e-mail address",
      re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")),
 )  # fmt: skip
+_IN_BINARY = re.compile(r"/(?:Users|home|Volumes)/[A-Za-z0-9._-]{2}|file://[/A-Za-z]")
+_PNG_CHUNKS = frozenset(
+    b"IHDR PLTE IDAT IEND tRNS cHRM gAMA iCCP sBIT sRGB cICP mDCV cLLI bKGD hIST pHYs sPLT "
+    b"tIME eXIf tEXt zTXt iTXt acTL fcTL fdAT".split()
+)
 _COMMON_USERS = {"root", "user", "admin", "runner", "ubuntu", "nobody"}
 
 
@@ -73,6 +98,10 @@ def check_private(text: str, where: str, names: Sequence[str]) -> None:
     for what, pattern in _PRIVATE:
         if found := pattern.search(text):
             raise Refused(f"{where} holds {what}: {found[0][:80]!r}")
+    check_names(text, where, names)
+
+
+def check_names(text: str, where: str, names: Sequence[str]) -> None:
     for name in names:
         if re.search(rf"(?<![A-Za-z]){re.escape(name)}(?![A-Za-z])", text, re.IGNORECASE):
             raise Refused(f"{where} holds the name of this computer's user")
@@ -84,6 +113,10 @@ def _png_texts(data: bytes) -> Iterator[str]:
         length, kind = struct.unpack(">I4s", data[at : at + 8])
         body = data[at + 8 : at + 8 + length]
         at += 12 + length
+        if kind not in _PNG_CHUNKS:
+            raise Refused(f"an image holds a chunk that cannot be checked ({kind!r})")
+        if kind == b"IEND" and at != len(data):
+            raise Refused("an image holds more bytes after its end")
         if kind in (b"tEXt", b"eXIf"):
             yield body.decode("latin-1")
         elif kind == b"zTXt":
@@ -165,20 +198,26 @@ def check_glb(data: bytes, where: str, names: Sequence[str]) -> None:
             if at + 8 + size != len(data):
                 raise Refused(f"{where} holds more than its two chunks")
         for text in _strings(document):
-            if text.startswith("data:"):
-                continue
+            if text.startswith("data:") and ";base64," in text[:200]:
+                continue  # bytes: the images among them are read below
             check_private(text, where, names)
+        pictures = bytearray(binary)
         for number, image in enumerate(document.get("images", [])):
             label = f"image {number} of {where}"
             if "bufferView" in image:
                 view = document["bufferViews"][image["bufferView"]]
                 start = view.get("byteOffset", 0)
                 check_image(binary[start : start + view["byteLength"]], label, names)
+                pictures[start : start + view["byteLength"]] = bytes(view["byteLength"])
             elif str(image.get("uri", "")).startswith("data:"):
                 encoded = image["uri"].partition(",")[2]
                 check_image(base64.b64decode(encoded, validate=True), label, names)
             else:
                 raise Refused(f"{label} is not inside the file")
+        rest = pictures.decode("latin-1")
+        if found := _IN_BINARY.search(rest):
+            raise Refused(f"the binary data of {where} holds a local path: {found[0][:80]!r}")
+        check_names(rest, f"the binary data of {where}", names)
     except (struct.error, ValueError, KeyError, IndexError, TypeError, binascii.Error):
         raise Refused(f"{where} is not a readable glTF binary") from None
 
@@ -219,11 +258,19 @@ def read_model(
     Raises:
         Refused: see the module docstring.
     """
+    model_id, category = directory.name, directory.parent.name
+    if not _NAME.fullmatch(model_id) or not _NAME.fullmatch(category):
+        raise Refused("the names of its folders must be of a-z, 0-9 and _, at most 64")
+    if any((folder / _MARK).exists() for folder in (directory, directory.parent, root)):
+        raise Refused(f"marked not to be published ({_MARK})")
+    if category not in PUBLISHED_CATEGORIES:
+        raise Refused(f"the category {category!r} is not one that is published")
     manifest_bytes = _read_file(root, directory, "asset.yaml")
     loaded = assets.load_manifest(manifest_bytes)
     if not isinstance(loaded, Mapping):
         raise Refused("asset.yaml is not a mapping")
-    model_id, category = directory.name, directory.parent.name
+    if loaded.get("publish", True) is not True:
+        raise Refused("marked not to be published (publish in asset.yaml)")
     if loaded.get("id") != model_id or loaded.get("category") != category:
         raise Refused("id and category must be the names of the model's folders")
     source = loaded.get("provenance")
@@ -241,6 +288,12 @@ def read_model(
         raise Refused(f"licence {licence[:40]!r} is not {' or '.join(LICENCES)}")
     if not _LINK.fullmatch(url) or not _LINK.fullmatch(licence_url):
         raise Refused("source_url and licence_url must be web addresses")
+    stated = licence_url.removeprefix("http://").removeprefix("https://").rstrip("/")
+    of_source = SOURCE_LICENCE_PAGES.get(stated)
+    if stated != LICENCES[licence].removeprefix("https://").rstrip("/") and not (
+        of_source and of_source[0] == licence and url.startswith(of_source[1])
+    ):
+        raise Refused(f"licence_url is not the page of {licence}")
     attribution = _read_file(root, directory, "ATTRIBUTION.md")
     text = attribution.decode("utf-8")
     absent = [

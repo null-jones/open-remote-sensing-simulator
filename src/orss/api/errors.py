@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from orss import _os
-from orss.errors import OrssError
+from orss.errors import AssetLibraryError, DataError, OrssError
 from orss.services._common import escape_text
 from orss.services.errors_info import FieldError, ServiceErrorInfo, error_info
 
@@ -273,6 +273,11 @@ def install_error_handlers(app: FastAPI, workspace_root: Path) -> None:
 
     async def orss_error(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, OrssError)  # noqa: S101 - registered for OrssError only
+        if isinstance(exc, AssetLibraryError | DataError):  # they name folders
+            # imported here: the recipes need numpy, which opening the server does not
+            from orss.services.recipes import path_free
+
+            exc = path_free(exc)
         info = error_info(exc)
         status = STATUS_BY_CODE.get(info.code, 500)
         if status >= 500:

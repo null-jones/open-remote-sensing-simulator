@@ -36,7 +36,7 @@ from orss.services.geometry import (
     with_disk_warning,
 )
 from orss.services.jobs import JobRunner, JobStatus
-from orss.services.model_jobs import ModelFetchParameters, start_model_fetch
+from orss.services.model_jobs import ModelFetchParameters, ModelId, start_model_fetch
 from orss.services.models import SceneModels, missing_in_scene, needed_models
 from orss.services.projects import (
     IssueInfo,
@@ -56,7 +56,7 @@ from orss.services.projects import (
 )
 from orss.services.recipes import (
     asset_library,
-    library_directories,
+    path_free,
     recipe_document,
     save_recipe,
 )
@@ -801,7 +801,7 @@ def _plan_dataset(context: Context, args: PlanDataset) -> types.CallToolResult:
     try:
         plan = plan_project_dataset(str(root), args.dataset)
     except AssetLibraryError as exc:
-        raise _without_paths(exc) from None
+        raise path_free(exc) from None
     data = plan.model_dump(mode="json")
     if plan.warnings:
         data["hint"] = (
@@ -937,24 +937,12 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
     return results.result(_saved(root, saved))
 
 
-def _without_paths(exc: AssetLibraryError) -> AssetLibraryError:
-    """The same error without where the server keeps its asset library."""
-    text = str(exc)
-    for directory in library_directories():
-        for form in (str(Path(directory).resolve()), directory):
-            text = text.replace(form, "<asset library>")
-    safe = type(exc).__new__(type(exc))  # the same code; the constructors differ
-    Exception.__init__(safe, text)
-    safe.__dict__.update(exc.__dict__)
-    return safe
-
-
 class FetchModels(_Args):
     project: str | None = Field(default=None, max_length=64, description="With scene.")
     scene: str | None = Field(
         default=None, max_length=64, description="A saved scene: what it needs is fetched."
     )
-    models: list[str] = Field(
+    models: list[ModelId] = Field(
         default_factory=list, max_length=200, description="Or ids of published models."
     )
     fine: StrictBool = Field(default=False, description="With models: their finer level too.")
@@ -977,6 +965,7 @@ def _missing(found: SceneModels) -> dict[str, Any]:
             }
             for m in found.models
         ],
+        **({"unknown_mesh_paths": list(found.unknown_paths)} if found.unknown_paths else {}),
     }
 
 
@@ -986,15 +975,22 @@ _FETCH_HINT = (
 )
 
 
+_UNKNOWN_HINT = (
+    "These mesh files are not here and no model ORSS knows has them: write the scene again, or "
+    "tell the user to configure the asset library it was made with."
+)
+
+
 def _scene_missing(root: Path, scene: str) -> dict[str, Any]:
     """``{"missing_models": ...}`` for a saved scene that lacks some, else nothing."""
     try:
         found = missing_in_scene(root, scene)
     except AssetLibraryError as exc:
-        raise _without_paths(exc) from None
-    if not found.models:
+        raise path_free(exc) from None
+    if not found.models and not found.unknown_paths:
         return {}
-    return {"missing_models": {**_missing(found), "next": _FETCH_HINT}}
+    hint = _FETCH_HINT if found.models else _UNKNOWN_HINT
+    return {"missing_models": {**_missing(found), "next": hint}}
 
 
 def _fetch_models(context: Context, args: FetchModels) -> types.CallToolResult:
@@ -1011,7 +1007,7 @@ def _fetch_models(context: Context, args: FetchModels) -> types.CallToolResult:
         else:
             found = needed_models(dict.fromkeys(args.models, args.fine))
     except AssetLibraryError as exc:
-        raise _without_paths(exc) from None
+        raise path_free(exc) from None
     if args.dry_run:
         return results.result({"missing_models": _missing(found)})
     status = start_model_fetch(context.runner, parameters, project=args.project, root=root)
@@ -1052,7 +1048,7 @@ def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
         is_new = args.dry_run and not _exists(root, "scene", args.name)
         text = recipe_document(args.recipe, args.parameters, library).text if args.dry_run else None
     except AssetLibraryError as exc:
-        raise _without_paths(exc) from None
+        raise path_free(exc) from None
     data = _saved(root, saved, text, is_new)
     if saved.valid and not args.dry_run:
         data.update(_scene_missing(root, args.name))

@@ -7,16 +7,20 @@ a path. With a scene, the models it names and lacks are fetched and copied besid
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import os
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from orss._fsutil import try_lock
 from orss.errors import (
+    AssetLibraryError,
     DataBusyError,
     DataCancelledError,
     DataError,
@@ -26,7 +30,7 @@ from orss.errors import (
 )
 from orss.services.data import DataProgress
 from orss.services.jobs.context import JobContext
-from orss.services.jobs.models import JobInput, JobStatus, OperationSpec
+from orss.services.jobs.models import CostEstimate, JobInput, JobStatus, OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
 from orss.services.jobs.runner import JobRunner
 from orss.services.projects import get_document
@@ -76,12 +80,45 @@ class ModelFetchResult(BaseModel):
 
     fetched: tuple[str, ...]
     files_installed: int
+    unknown_paths: tuple[str, ...] = ()
+    """Mesh files of the scene that are not there and that no model ORSS knows has."""
+
+
+@contextlib.contextmanager
+def _only_job() -> Iterator[None]:
+    """Be the only job that fetches models, also of those submitted as any other job."""
+    from orss.services import models
+
+    cache = models.models_cache()
+    if cache is None:  # the fetch says so
+        yield
+        return
+    cache.mkdir(parents=True, exist_ok=True)
+    lock = try_lock(cache / ".job.lock")
+    if lock is None:
+        raise DataBusyError("models are being fetched already; wait for it or cancel it")
+    try:
+        yield
+    finally:
+        os.close(lock)
+
+
+def admit_model_fetch(
+    parameters: ModelFetchParameters, estimate: CostEstimate | None, root: str | None
+) -> None:
+    """Refuse at submit an id that the index does not have."""
+    from orss.services import models
+
+    index = models.shipped_index()
+    for model_id in parameters.models:
+        if index.get(model_id) is None:
+            raise UnknownModelError(f"no published model {model_id!r}")
 
 
 def model_fetch_job(parameters: ModelFetchParameters, context: JobContext) -> ModelFetchResult:
     """Fetch what the parameters name and, for a scene, copy it beside the scene."""
     from orss.services import models
-    from orss.services.recipes import asset_library
+    from orss.services.recipes import path_free
 
     last_at, last_name = 0.0, ""
 
@@ -99,35 +136,41 @@ def model_fetch_job(parameters: ModelFetchParameters, context: JobContext) -> Mo
         )
 
     installed: list[str] = []
+    unknown: tuple[str, ...] = ()
     try:
-        if parameters.scene is None:
-            requests = dict.fromkeys(parameters.models, parameters.fine)
-            fetched = models.fetch_models(
-                requests, progress=report, cancelled=context.cancel.is_cancelled
-            )
-        else:
-            if context.output_dir is None:
-                raise InvalidJobRequestError("models.fetch of a scene needs a project")
-            root = context.output_dir.parent.parent
-            item = _pinned(context.inputs)
-            library = asset_library(published=True)
-            assert library is not None  # noqa: S101 - published, or published_assets failed
-            requests = models.scene_requests(root, item.name, library, revision=item.revision_id)
-            fetched = models.fetch_models(
-                requests, progress=report, cancelled=context.cancel.is_cancelled
-            )
-            installed = models.install_into_scene(
-                root, item.name, library, revision=item.revision_id
-            )
+        with _only_job():
+            if parameters.scene is None:
+                requests = dict.fromkeys(parameters.models, parameters.fine)
+                fetched = models.fetch_models(
+                    requests, progress=report, cancelled=context.cancel.is_cancelled
+                )
+            else:
+                if context.output_dir is None:
+                    raise InvalidJobRequestError("models.fetch of a scene needs a project")
+                root = context.output_dir.parent.parent
+                item = _pinned(context.inputs)
+                library = models.library_with_published()
+                requests = models.scene_requests(
+                    root, item.name, library, revision=item.revision_id
+                )
+                fetched = models.fetch_models(
+                    requests, progress=report, cancelled=context.cancel.is_cancelled
+                )
+                installed = models.install_into_scene(
+                    root, item.name, library, revision=item.revision_id
+                )
+                unknown = models.scene_models(root, item.name, library).unknown_paths
     except DataCancelledError:
         raise JobCancelledError("cancellation was requested for this job") from None
+    except (AssetLibraryError, DataError) as exc:  # the job's status is an answer to a client
+        raise path_free(exc) from None
     except OSError as exc:  # beside the scene, where _write_failed did not see it
         full = exc.errno in (errno.ENOSPC, errno.EDQUOT)
         raise DataError(
             f"the models could not be written: {exc.strerror or type(exc).__name__}",
             reason="disk_full" if full else "other",
         ) from None
-    return ModelFetchResult(fetched=fetched, files_installed=len(installed))
+    return ModelFetchResult(fetched=fetched, files_installed=len(installed), unknown_paths=unknown)
 
 
 def _pinned(inputs: Sequence[JobInput]) -> JobInput:
@@ -143,6 +186,7 @@ _SPEC = OperationSpec(
     parameters="orss.services.model_jobs:ModelFetchParameters",
     result="orss.services.model_jobs:ModelFetchResult",
     description="Fetch published 3D models a scene needs.",
+    admit="orss.services.model_jobs:admit_model_fetch",
 )
 
 _starting = threading.Lock()
@@ -169,12 +213,8 @@ def start_model_fetch(
         DataBusyError: a fetch of models is queued or running already.
         DocumentNotFoundError: and the other errors of the project store.
     """
-    from orss.services import models
 
-    index = models.shipped_index()
-    for model_id in parameters.models:
-        if index.get(model_id) is None:
-            raise UnknownModelError(f"no published model {model_id!r}")
+    admit_model_fetch(parameters, None, None)
     inputs: list[JobInput] = []
     if parameters.scene is not None:
         if root is None or project is None:

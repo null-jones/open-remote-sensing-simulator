@@ -5,6 +5,7 @@ The result is an ordinary scene document: it is validated like any other, and ca
 saved like any other.
 """
 
+import contextlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -13,7 +14,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from orss import _os
-from orss.errors import AssetLibraryError, InvalidRecipeParameterError, MaterialError
+from orss.errors import (
+    AssetLibraryError,
+    DataError,
+    InvalidRecipeParameterError,
+    MaterialError,
+    OrssError,
+)
 from orss.scene.catalog import ClassNames, MaterialCatalog
 from orss.scene.recipes import (
     CarParkParams,
@@ -23,7 +30,8 @@ from orss.scene.recipes import (
     container_terminal,
     lawn,
 )
-from orss.scene.recipes.assets import AssetLibrary, install_assets, used_assets
+from orss.scene.recipes.assets import AssetLibrary, install_assets, is_beside, used_assets
+from orss.services.data import data_root
 from orss.services.material_classes import class_catalog
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
 from orss.services.projects.documents import RevisionRef
@@ -91,11 +99,50 @@ def library_directories(
 
 def published_wanted() -> bool:
     """Whether the recipes choose from the published models: ``$ORSS_PUBLISHED_MODELS``
-    (``on`` or ``off``), else :data:`PUBLISHED_BY_DEFAULT`."""
+    (``on``, ``true`` or ``yes``; ``off``, ``false`` or ``no``), else
+    :data:`PUBLISHED_BY_DEFAULT`.
+
+    Raises:
+        AssetLibraryError: the variable holds anything else.
+    """
     value = os.environ.get(PUBLISHED_MODELS_ENV, "").strip().lower()
-    if value in ("on", "1"):
+    if not value:
+        return PUBLISHED_BY_DEFAULT
+    if value in ("on", "true", "yes"):
         return True
-    return PUBLISHED_BY_DEFAULT and value not in ("off", "0")
+    if value in ("off", "false", "no"):
+        return False
+    raise AssetLibraryError(
+        f"{PUBLISHED_MODELS_ENV} is {value[:40]!r}; write on, off, true, false, yes or no"
+    )
+
+
+def without_local_paths(text: str) -> str:
+    """``text`` for a client of a server, which is told no path of this computer: the asset
+    library's folders, the data folder and the home directory are replaced by names."""
+    found: list[tuple[str, str]] = []
+    folders = [(d, "<asset library>") for d in library_directories()]
+    with contextlib.suppress(DataError):
+        folders.append((str(data_root(None)), "<data folder>"))
+    with contextlib.suppress(RuntimeError):  # no home directory
+        folders.append((str(Path.home()), "~"))
+    for folder, name in folders:
+        with contextlib.suppress(OSError, RuntimeError):
+            found.append((str(Path(folder).resolve()), name))
+        found.append((folder, name))
+    # longest first, so that no path is left half replaced
+    for path, name in sorted(found, key=lambda f: len(f[0]), reverse=True):
+        if len(path) > 1:
+            text = _os.replace_path(text, path, name)
+    return text
+
+
+def path_free(exc: OrssError) -> OrssError:
+    """The same error, of the same class and code, without this computer's paths."""
+    safe = type(exc).__new__(type(exc))  # the constructors differ
+    Exception.__init__(safe, without_local_paths(str(exc)))
+    safe.__dict__.update(exc.__dict__)
+    return safe
 
 
 def asset_library(
@@ -303,21 +350,52 @@ def save_recipe(
     saved = save(False)
     absent = _not_fetched(built.document, library, folder)
     if absent:
-        note = (
-            f"{saved.message} Note: {len(absent)} published model(s) have to be fetched before "
-            "this scene can be simulated."
-        )
-        saved = saved.model_copy(update={"message": note})
+        saved = _say_once(saved, absent)
     return saved
 
 
-def _not_fetched(document: Mapping[str, object], library: AssetLibrary, folder: Path) -> set[str]:
-    """The ids of published models whose meshes are not beside the document."""
+def _not_fetched(
+    document: Mapping[str, object], library: AssetLibrary, folder: Path
+) -> dict[str, str]:
+    """``{mesh path: id}`` of the published models that are not whole beside the document."""
     return {
-        asset.id
+        relative: asset.id
         for relative, asset in used_assets(document, library).items()
-        if asset.published and not (folder / relative).is_file()
+        if asset.published and not is_beside(document, folder, relative, asset)
     }
+
+
+def _say_once(saved: SaveResult, absent: Mapping[str, str]) -> SaveResult:
+    """``saved`` with one ``missing_models`` warning instead of a ``mesh_not_found`` for each
+    object that draws a model still to be fetched."""
+    ids = sorted(set(absent.values()))
+    note = f"{len(ids)} published model(s) have to be fetched before this scene can be simulated"
+    missing = IssueInfo(
+        document="scene",
+        source="",
+        path="/objects",
+        line=None,
+        severity="warning",
+        code=IssueCode.MISSING_MODELS.value,
+        message=f"{note}: {', '.join(ids)}",
+        value=len(ids),
+    )
+
+    def once(issues: tuple[IssueInfo, ...]) -> tuple[IssueInfo, ...]:
+        kept = tuple(
+            i
+            for i in issues
+            if not (i.code == IssueCode.MESH_NOT_FOUND.value and i.value in absent)
+        )
+        return (*kept, missing) if kept != issues else issues
+
+    return saved.model_copy(
+        update={
+            "warnings": once(saved.warnings),
+            "issues": once(saved.issues),
+            "message": f"{saved.message} Note: {note}.",
+        }
+    )
 
 
 def _recipe(name: str) -> Recipe:

@@ -8,6 +8,7 @@ where the archives are is a constant of the code that fetches them.
 """
 
 import gzip
+import io
 import json
 import re
 from functools import cache
@@ -15,6 +16,8 @@ from importlib.resources import files
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from orss.errors import AssetLibraryError
 
 RELEASE = "models-v1"
 INDEX_NAME = "models_index.json.gz"
@@ -152,6 +155,28 @@ class ModelIndex(_Model):
 
 @cache
 def shipped_index() -> ModelIndex:
-    """The index that ships with ORSS."""
-    data = (files("orss.scene.recipes") / INDEX_NAME).read_bytes()
-    return ModelIndex.model_validate_json(gzip.decompress(data))
+    """The index that ships with ORSS.
+
+    Raises:
+        AssetLibraryError: as :func:`read_index`; the installation is damaged.
+    """
+    return read_index((files("orss.scene.recipes") / INDEX_NAME).read_bytes())
+
+
+def read_index(data: bytes) -> ModelIndex:
+    """A gzipped index of the release this code fetches from.
+
+    Raises:
+        AssetLibraryError: it unpacks to more than :data:`MAX_INDEX_BYTES`, or is of another
+            release than :data:`RELEASE`.
+    """
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+        text = stream.read(MAX_INDEX_BYTES + 1)
+    if len(text) > MAX_INDEX_BYTES:
+        raise AssetLibraryError(f"the model index is larger than {MAX_INDEX_BYTES} bytes")
+    index = ModelIndex.model_validate_json(text)
+    if index.release != RELEASE:
+        raise AssetLibraryError(
+            f"the model index is of the release {index.release[:40]!r} and ORSS fetches {RELEASE!r}"
+        )
+    return index

@@ -24,15 +24,14 @@ _Name = Annotated[str, Query(max_length=64)]
 def needed(context: ContextDep, project: _Name, scene: _Name) -> ModelsNeeded:
     """The published models the scene names and lacks, and what fetching them downloads."""
     # imported here: the recipes need numpy, which opening the server does not
-    from orss.services.models import scene_models
-    from orss.services.recipes import asset_library
+    from orss.services.models import library_with_published, scene_models
 
-    library = asset_library(published=True)
-    assert library is not None  # noqa: S101 - published, or there is no data folder
+    library = library_with_published()
     found = scene_models(context.project(project), scene, library)
     return ModelsNeeded(
         models=tuple(ModelNeeded.model_validate(m, from_attributes=True) for m in found.models),
         total_bytes=found.total_bytes,
+        unknown_paths=found.unknown_paths,
         job=running_model_fetch(context.runner),
     )
 

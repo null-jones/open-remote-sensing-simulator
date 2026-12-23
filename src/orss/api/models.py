@@ -15,6 +15,7 @@ from pydantic import (
 
 from orss.services.data import DataFile
 from orss.services.jobs import JobInput, JobStatus
+from orss.services.model_jobs import ModelId
 
 __all__ = [
     "DataItem",
@@ -232,6 +233,9 @@ class ModelNeeded(BaseModel):
 class ModelsNeeded(BaseModel):
     models: tuple[ModelNeeded, ...]
     total_bytes: int = Field(description="What fetching them downloads.")
+    unknown_paths: tuple[str, ...] = Field(
+        default=(), description="Mesh files that are not there and that no fetch can bring."
+    )
     job: JobStatus | None = Field(description="The fetch of models that is queued or running.")
 
 
@@ -240,7 +244,7 @@ class FetchModels(_Body):
 
     project: str | None = Field(default=None, max_length=64)
     scene: str | None = Field(default=None, max_length=64)
-    models: list[str] = Field(default_factory=list, max_length=200)
+    models: list[ModelId] = Field(default_factory=list, max_length=200)
     fine: bool = False
 
     @model_validator(mode="after")

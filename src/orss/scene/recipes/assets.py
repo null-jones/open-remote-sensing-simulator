@@ -243,6 +243,9 @@ class AssetLibrary:
     """The usable assets of the configured directories."""
 
     assets: Mapping[str, Asset]
+    shadowed: Mapping[str, Asset] = field(default_factory=dict)
+    """Published models under an id the user's own library has for another: no recipe draws
+    them, but a scene written without that library still names their meshes."""
 
     @classmethod
     def open(
@@ -289,7 +292,11 @@ class AssetLibrary:
 
     def over(self, published: "AssetLibrary") -> "AssetLibrary":
         """These assets, and those of ``published`` whose id they lack."""
-        return AssetLibrary({**published.assets, **self.assets})
+        both = self.assets.keys() & published.assets.keys()
+        return AssetLibrary(
+            {**published.assets, **self.assets},
+            {i: published.assets[i] for i in sorted(both)},
+        )
 
     def drawn(self, maps: bool, map_max_side: int | None = None) -> "AssetLibrary":
         """The library for a scene drawn with the assets' maps or without them: with maps,
@@ -297,13 +304,14 @@ class AssetLibrary:
         ``map_max_side`` scales its maps down, which was not rated."""
         if not maps:
             return self
-        return AssetLibrary(
-            {
+        return replace(
+            self,
+            assets={
                 asset_id: replace(a, finest_pixel_m=a.finest_pixel_maps_m)
                 if a.finest_pixel_maps_m is not None and not a.shrinks_maps(map_max_side)
                 else a
                 for asset_id, a in self.assets.items()
-            }
+            },
         )
 
     def get(self, asset_id: str, pixel_m: float) -> Asset | None:
@@ -620,10 +628,22 @@ def used_assets(document: Mapping[str, Any], library: AssetLibrary) -> dict[str,
         parts = path.split("/")
         if geometry.get("type") != "mesh" or len(parts) != 4 or parts[0] != PREFIX:
             continue
-        asset = library.assets.get(parts[2].partition(".")[0])
-        if asset is not None and path in (asset.mesh_path(n) for n in asset.levels):
-            out[path] = asset
+        model_id = parts[2].partition(".")[0]
+        for asset in (library.assets.get(model_id), library.shadowed.get(model_id)):
+            if asset is not None and path in (asset.mesh_path(n) for n in asset.levels):
+                out[path] = asset
+                break
     return dict(sorted(out.items()))
+
+
+def is_beside(document: Mapping[str, Any], directory: Path, relative: str, asset: Asset) -> bool:
+    """Whether the mesh ``relative`` of ``asset``, its manifest, its credit and the maps the
+    document names of it are all under ``directory``. A model counts as there only then, so
+    that no picture is made of one without its credit."""
+    folder = PurePosixPath(relative).parent
+    paths = [relative, str(folder / "asset.yaml"), str(folder / "ATTRIBUTION.md")]
+    paths += [p for p in _map_paths(document) if p.startswith(f"{asset.folder()}/maps/")]
+    return all((directory / p).is_file() for p in paths)
 
 
 def _map_paths(document: Mapping[str, Any]) -> list[str]:
@@ -740,7 +760,7 @@ def install_assets(
         folder = PurePosixPath(relative).parent
         paths = [p for p in _map_paths(document) if p.startswith(f"{asset.folder()}/maps/")]
         if asset.published and _sources(asset, level, paths) is not None:
-            if not all((base / p).is_file() for p in (relative, *paths)):
+            if not is_beside(document, base, relative, asset):
                 missing.append(asset.id)
             continue
         wanted[relative] = _source(asset, level)

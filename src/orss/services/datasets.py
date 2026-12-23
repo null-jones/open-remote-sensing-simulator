@@ -32,7 +32,12 @@ from pydantic import ValidationError
 
 from orss import _os, rust_core
 from orss._folders import cache_dir
-from orss.errors import ModelsMissingError, OrssError, SpecValidationError
+from orss.errors import (
+    AssetLibraryError,
+    ModelsMissingError,
+    OrssError,
+    SpecValidationError,
+)
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import (
     damaged_files,
@@ -534,10 +539,11 @@ def _move_into_place(staging: Path, target: Path) -> Path:
 
 
 def _ends_the_build(exc: BaseException | None) -> bool:
-    """A full disk, too little memory or a place that may not be written: not a fault of the
-    chip that met it."""
+    """A full disk, too little memory, a place that may not be written or a model that cannot
+    be used: not a fault of the chip that met it."""
     while exc is not None:
-        if isinstance(exc, MemoryError):
+        # a model that is missing or damaged: dropping its chips would bias the dataset
+        if isinstance(exc, (MemoryError, AssetLibraryError)):
             return True
         if isinstance(exc, OSError) and exc.errno in (
             errno.ENOSPC,

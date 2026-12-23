@@ -1,7 +1,7 @@
 """The four documents of a drawn scene: ordinary scene, sensor, atmosphere and run documents."""
 
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from orss.errors import AssetLibraryError
@@ -76,12 +76,13 @@ def library_for(spec: DatasetSpec, split: str, library: AssetLibrary) -> AssetLi
     ``test_assets`` and absent from every other split. Other assets are shared."""
     held = set(spec.held_out_assets)
     wanted = split == "test_assets"
-    return AssetLibrary(
-        {
+    return replace(
+        library,
+        assets={
             name: asset
             for name, asset in library.assets.items()
             if asset.draws_as != "vehicles" or (name in held) == wanted
-        }
+        },
     )
 
 

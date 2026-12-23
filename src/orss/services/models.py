@@ -43,8 +43,10 @@ from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.assets import (
     AIRBORNE_PIXEL_M,
     PREFIX,
+    Asset,
     AssetLibrary,
     install_assets,
+    is_beside,
     used_assets,
 )
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
@@ -73,6 +75,7 @@ __all__ = [
     "file_requests",
     "install_beside",
     "install_into_scene",
+    "library_with_published",
     "missing_in_scene",
     "missing_model_issues",
     "models_cache",
@@ -81,6 +84,7 @@ __all__ = [
     "scene_models",
     "scene_requests",
     "shipped_index",
+    "unknown_in_file",
 ]
 
 BASE_URL = (
@@ -116,6 +120,9 @@ class SceneModels:
     """What a scene still needs."""
 
     models: tuple[NeededModel, ...]
+    unknown_paths: tuple[str, ...] = ()
+    """Mesh paths under ``assets/`` that are not there and match neither a published model
+    nor one of the user's libraries, so that no fetch can bring them."""
 
     @property
     def total_bytes(self) -> int:
@@ -131,10 +138,35 @@ def models_cache() -> Path | None:
     return root / "models" / RELEASE
 
 
+# reading 100 manifests takes most of a second; the index and the library are both immutable
+_built: tuple[ModelIndex, Path, AssetLibrary] | None = None
+
+
 def published_assets() -> AssetLibrary | None:
     """The published models as a library, or ``None`` if there is nowhere to fetch them to."""
+    global _built
     cache = models_cache()
-    return None if cache is None else published_library(shipped_index(), cache)
+    if cache is None:
+        return None
+    index, built = shipped_index(), _built
+    if built is None or built[0] is not index or built[1] != cache:
+        built = _built = index, cache, published_library(index, cache)
+    return built[2]
+
+
+def library_with_published() -> AssetLibrary:
+    """The user's libraries with the published models under them.
+
+    Raises:
+        DataError: there is no data folder to fetch published models to.
+        AssetLibraryError, DuplicateModelError: see :meth:`AssetLibrary.open`.
+    """
+    from orss.services.recipes import asset_library
+
+    library = asset_library(published=True)
+    if library is None:
+        raise AssetLibraryError("no home directory is known, so there is nowhere for models")
+    return library
 
 
 def _cache(cache: Path | None) -> Path:
@@ -144,8 +176,11 @@ def _cache(cache: Path | None) -> Path:
     return found
 
 
-def _have(folder: Path, archive: Archive) -> bool:
-    """Whether every file of ``archive`` is in ``folder`` with its size."""
+def _have(
+    folder: Path, archive: Archive, *, hashed: bool = False, cancelled: Cancelled | None = None
+) -> bool:
+    """Whether every file of ``archive`` is in ``folder`` with its size and, if ``hashed``,
+    its SHA-256."""
     for member in archive.members:
         path = folder.joinpath(*member.path.split("/"))
         try:
@@ -154,6 +189,8 @@ def _have(folder: Path, archive: Archive) -> bool:
             return False
         if not stat.S_ISREG(found.st_mode) or found.st_size != member.bytes:
             return False
+        if hashed and data.file_sha256(path, cancelled) != member.sha256:
+            return False
     return True
 
 
@@ -161,9 +198,18 @@ def _wanted(entry: IndexedModel, fine: bool) -> list[Archive]:
     return [entry.base, *([entry.l1] if fine and entry.l1 else [])]
 
 
-def _missing(entry: IndexedModel, fine: bool, cache: Path) -> list[Archive]:
+def _missing(
+    entry: IndexedModel,
+    fine: bool,
+    cache: Path,
+    *,
+    hashed: bool = False,
+    cancelled: Cancelled | None = None,
+) -> list[Archive]:
     folder = cache / entry.category / entry.id
-    return [a for a in _wanted(entry, fine) if not _have(folder, a)]
+    return [
+        a for a in _wanted(entry, fine) if not _have(folder, a, hashed=hashed, cancelled=cancelled)
+    ]
 
 
 def _scene(
@@ -178,15 +224,34 @@ def _scene(
 def _lacking(
     document: Mapping[str, object], library: AssetLibrary, directory: Path
 ) -> dict[str, bool]:
-    """``{id: whether its L1 is named}`` of the published models ``document`` names whose
-    meshes are not under ``directory``."""
+    """``{id: whether its L1 is named}`` of the published models ``document`` names that are
+    not whole under ``directory``: mesh, manifest, credit and maps."""
     lacking: dict[str, bool] = {}
     for relative, asset in used_assets(document, library).items():
-        if not asset.published or (directory / relative).is_file():
+        if not asset.published or is_beside(document, directory, relative, asset):
             continue
         fine = PurePosixPath(relative).stem == "l1"
         lacking[asset.id] = lacking.get(asset.id, False) or fine
     return lacking
+
+
+def _unknown(
+    document: Mapping[str, object], library: AssetLibrary, directory: Path
+) -> tuple[str, ...]:
+    """The mesh paths under ``assets/`` that are not there and that no library has."""
+    known = used_assets(document, library)
+    objects = document.get("objects")
+    found = set()
+    for entry in objects.values() if isinstance(objects, Mapping) else ():
+        geometry = entry.get("geometry") if isinstance(entry, Mapping) else None
+        if not isinstance(geometry, Mapping) or geometry.get("type") != "mesh":
+            continue
+        path = str(geometry.get("path", ""))
+        parts = path.split("/")
+        ours = parts[0] == PREFIX and len(parts) == 4 and ".." not in parts
+        if ours and path not in known and not (directory / path).is_file():
+            found.add(path[:200])
+    return tuple(sorted(found))[:200]
 
 
 def scene_requests(
@@ -257,7 +322,10 @@ def scene_models(
         as :func:`scene_requests`.
     """
     requests = scene_requests(root, scene, library)
-    return needed_models(requests, index=index, cache=cache)
+    found = needed_models(requests, index=index, cache=cache)
+    directory = Path(root) / "documents" / "scenes"
+    unknown = _unknown(_scene(root, scene), library, directory)
+    return SceneModels(found.models, unknown)
 
 
 def _file_document(path: Path) -> Mapping[str, object]:
@@ -278,47 +346,43 @@ def missing_in_scene(root: str | os.PathLike[str], scene: str) -> SceneModels:
     Raises:
         as :func:`scene_requests`, for a project or scene that is not there.
     """
-    from orss.services.recipes import asset_library
-
     open_project(root)
-    if not isinstance(get_document(root, "scene", scene).data, dict):
+    if not isinstance(get_document(root, "scene", scene).data, dict) or models_cache() is None:
         return SceneModels(())
-    library = asset_library(published=True)
-    if library is None:
-        return SceneModels(())
-    return scene_models(root, scene, library)
+    return scene_models(root, scene, library_with_published())
 
 
 def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]:
-    """The issue ``missing_models`` if ``scene`` names meshes of published models that are not
-    under ``scene_dir``, with their ids and what fetching them downloads; else empty. Costs
-    nothing for a scene whose mesh files are all there."""
-    absent = {
-        o.geometry.path: {"geometry": {"type": "mesh", "path": o.geometry.path}}
-        for o in scene.objects.values()
-        if isinstance(o.geometry, Mesh)
-        and o.geometry.path.startswith(f"{PREFIX}/")
-        and not (scene_dir / o.geometry.path).is_file()
+    """The issue ``missing_models`` if ``scene`` names published models that are not whole
+    under ``scene_dir`` (mesh, manifest, credit and maps), with their ids and what fetching
+    them downloads; else empty. Costs a few looks at the disk for a scene that has them."""
+    meshes = {
+        name: o
+        for name, o in scene.objects.items()
+        if isinstance(o.geometry, Mesh) and o.geometry.path.startswith(f"{PREFIX}/")
     }
-    library = published_assets() if absent else None
+    library = published_assets() if meshes else None
     if library is None:
         return ()
-    requests: dict[str, bool] = {}
-    for relative, asset in used_assets({"objects": absent}, library).items():
-        fine = PurePosixPath(relative).stem == "l1"
-        requests[asset.id] = requests.get(asset.id, False) or fine
+    document = {
+        **scene.model_dump(mode="json", include={"details"}, exclude_none=True),
+        "objects": {
+            name: o.model_dump(mode="json", include={"geometry", "detail"}, exclude_none=True)
+            for name, o in meshes.items()
+        },
+    }
+    requests = _lacking(document, library, scene_dir)
     if not requests:
         return ()
     size = needed_models(requests).total_bytes
     ids = sorted(requests)
-    named = ", ".join(ids[:12]) + (f" and {len(ids) - 12} more" if len(ids) > 12 else "")
     what = f"{len(ids)} 3D models of this scene are" if len(ids) > 1 else "a 3D model is"
     return (
         Issue(
             "scene",
             "/objects",
             IssueCode.MISSING_MODELS,
-            f"{what} not here ({size / 1e6:.1f} MB to download): {named}",
+            f"{what} not here ({size / 1e6:.1f} MB to download): {', '.join(ids)}",
             size,
         ),
     )
@@ -333,9 +397,27 @@ def file_requests(path: str | os.PathLike[str], library: AssetLibrary) -> dict[s
     return _lacking(_file_document(Path(path)), library, Path(path).parent)
 
 
+def unknown_in_file(path: str | os.PathLike[str], library: AssetLibrary) -> tuple[str, ...]:
+    """The mesh paths under ``assets/`` that a scene file names, that are not beside it and
+    that no library has."""
+    return _unknown(_file_document(Path(path)), library, Path(path).parent)
+
+
 def install_beside(path: str | os.PathLike[str], library: AssetLibrary) -> list[str]:
     """Copy the fetched models a scene file names beside it (as :func:`install_into_scene`)."""
     return install_assets(_file_document(Path(path)), library, Path(path).parent)
+
+
+def _files(asset: Asset) -> list[Path]:
+    """The meshes and maps of an asset, where they are read from."""
+    maps = [
+        chosen.path
+        for slot in asset.slots
+        if slot.maps
+        for chosen in (slot.maps.mix, slot.maps.brightness)
+        if chosen is not None
+    ]
+    return [*(level.path for level in asset.levels.values()), *maps]
 
 
 def dataset_requests(
@@ -357,7 +439,7 @@ def dataset_requests(
     unfetched = {
         asset.id: "L1" in asset.levels
         for asset in library.assets.values()
-        if asset.published and not all(x.path.is_file() for x in asset.levels.values())
+        if asset.published and not all(p.is_file() for p in _files(asset))
     }
     found: dict[str, bool] = {}
     for number in range(spec.count if scenes is None else min(scenes, spec.count)):
@@ -374,7 +456,8 @@ def dataset_requests(
             continue
         for relative, asset in used_assets(document, library).items():
             level = PurePosixPath(relative).stem.upper()
-            if asset.published and not asset.levels[level].path.is_file():
+            maps = [p for p in _files(asset) if p.suffix == ".png"]
+            if asset.published and not all(p.is_file() for p in (asset.levels[level].path, *maps)):
                 found[asset.id] = found.get(asset.id, False) or level == "L1"
     return found
 
@@ -431,7 +514,9 @@ def fetch_models(
         entry = index.get(model_id)
         if entry is None:
             raise UnknownModelError(f"no published model {model_id[:64]!r}")
-        if archives := _missing(entry, fine, folder):
+        # by checksum here, so that a file damaged in the cache is fetched again
+        archives = _missing(entry, fine, folder, hashed=True, cancelled=cancelled)
+        if archives:
             entries.append((sum(a.bytes for a in archives), model_id, entry, archives))
     entries.sort(key=lambda e: e[:2])
     total = sum(e[0] for e in entries)
@@ -463,12 +548,12 @@ def fetch_models(
             done += size
             report(0, before=done)
     except OSError as exc:
-        raise data._write_failed(exc, folder) from None
+        raise data.write_failed(exc, folder) from None
     return tuple(e[1] for e in entries)
 
 
 def _stop(cancelled: Cancelled | None) -> None:
-    data._stop_if(cancelled)
+    data.stop_if_cancelled(cancelled)
 
 
 @contextlib.contextmanager
@@ -522,11 +607,11 @@ def _fetch_one(
             def part_report(have: int, before: int = done) -> None:
                 report(before + have)
 
-            data._download(
+            data.download_file(
                 catalogue, file, part,
                 report=part_report, cancelled=cancelled, timeout_s=timeout_s,
             )  # fmt: skip
-            if data._sha256(part, cancelled) != archive.sha256:
+            if data.file_sha256(part, cancelled) != archive.sha256:
                 _os.remove_file(part)
                 raise DataVerificationError(
                     f"{archive.file} has the wrong SHA-256 checksum (damaged or changed on the "
@@ -600,7 +685,8 @@ def _place(unpacked: Path, folder: Path) -> None:
     if not folder.exists():
         _os.rename(unpacked, folder)  # all at once
         return
-    for source in sorted(p for p in unpacked.rglob("*") if p.is_file()):
+    files = (p for p in unpacked.rglob("*") if p.is_file())
+    for source in sorted(files, key=lambda p: (p.suffix == ".glb", p)):
         target = folder / source.relative_to(unpacked)
         target.parent.mkdir(parents=True, exist_ok=True)
         if _os.is_link_path(target.parent) or _os.is_link_path(target):

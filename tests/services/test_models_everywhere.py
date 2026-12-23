@@ -117,9 +117,7 @@ def test_a_language_model_sees_and_fetches_missing_models(
         assert "fetch_models" in missing["next"]
         for kind in ("sensor", "atmosphere", "run"):
             text = content.example(kind, "full").replace("scenes/main.yaml", "scenes/park.yaml")
-            await _call(
-                client, "write_document", project="p", kind=kind, name="main", content=text
-            )
+            await _call(client, "write_document", project="p", kind=kind, name="main", content=text)
         checked_first = await _call(client, "check_documents", project="p")
         assert checked_first["missing_models"]["park"]["models"] == missing["models"]
         asked = await _call(client, "fetch_models", project="p", scene="park", dry_run=True)

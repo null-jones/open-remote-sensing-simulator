@@ -272,7 +272,6 @@ def _get_models(
     """Published models by id, or those a scene file names and lacks."""
     from orss.errors import UnknownModelError
     from orss.services import models
-    from orss.services.recipes import asset_library
 
     if (scene is None) == (not ids):
         typer.echo("error: give model ids, or --scene FILE", err=True)
@@ -285,9 +284,10 @@ def _get_models(
                 raise UnknownModelError(f"no published model {model_id!r}")
         requests = dict.fromkeys(ids, fine)
     else:
-        library = asset_library(published=True)
-        assert library is not None  # noqa: S101 - published, or published_assets failed
+        library = models.library_with_published()
         requests = models.file_requests(scene, library)
+        for path in models.unknown_in_file(scene, library):
+            typer.echo(f"warning: no model ORSS knows has {path}; it cannot be fetched", err=True)
     needed = models.needed_models(requests)
     todo = [m for m in needed.models if m.download_bytes]
     for model in todo:
