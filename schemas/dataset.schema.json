@@ -804,7 +804,7 @@
     },
     "Samples": {
       "additionalProperties": false,
-      "description": "Samples per pixel by recipe. More is less noise; docs/datasets.md gives the measured\nfigures. For a set to be published, car_park 160 and lawn 32.",
+      "description": "Samples per pixel by recipe. More is less noise; docs/guides/datasets.md gives the measured\nfigures. For a set to be published, car_park 160 and lawn 32.",
       "properties": {
         "car_park": {
           "default": 64,

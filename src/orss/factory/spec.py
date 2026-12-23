@@ -460,7 +460,7 @@ class ChipSensor(SpecModel):
 
 
 class Samples(SpecModel):
-    """Samples per pixel by recipe. More is less noise; docs/datasets.md gives the measured
+    """Samples per pixel by recipe. More is less noise; docs/guides/datasets.md gives the measured
     figures. For a set to be published, car_park 160 and lawn 32."""
 
     car_park: StrictInt = Field(

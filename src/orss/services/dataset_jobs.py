@@ -3,7 +3,7 @@
 A client names a project and a saved dataset document, never a path: the asset library and the
 material pack come from the server's environment, the chip cache is the project's
 ``cache/datasets``, the output is the job's ``outputs`` directory. Every report is of bounded
-size, whatever the number of chips (docs/design/dataset-adapters.md).
+size, whatever the number of chips (docs/development/design/dataset-adapters.md).
 """
 
 from __future__ import annotations

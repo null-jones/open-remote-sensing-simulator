@@ -297,7 +297,7 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
 
     dataset_app = typer.Typer(
         name="dataset",
-        help="Datasets of labelled chips: plan, build, check (docs/datasets.md).",
+        help="Datasets of labelled chips: plan, build, check (docs/guides/datasets.md).",
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,

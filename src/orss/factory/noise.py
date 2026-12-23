@@ -20,7 +20,8 @@ the four-group estimate itself is sound.
 
 **The table.** :data:`SAMPLES_NEEDED` was measured on 2026-12-22 (8 renders per sample count,
 128 pixels, one car park and one lawn scene, without sensor blur, which only lowers noise),
-and scaled from a ratio of 1 to :data:`NOISE_LIMIT`. See docs/datasets.md. Measure it again when
+and scaled from a ratio of 1 to :data:`NOISE_LIMIT`. See docs/guides/datasets.md. Measure it again
+when
 the renderer's noise changes.
 """
 

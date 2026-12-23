@@ -469,7 +469,7 @@ def card(
         "Val, test and test_assets car parks are not unseen layouts: the recipe builds every "
         "car park from the same grid of bays, so every val and test car park has all of its "
         "bays on bays of one training car park (test_assets: 98 % or more). See "
-        "docs/datasets.md.",
+        "docs/guides/datasets.md.",
         "",
         *_quality(records, report),
         "## Labels",

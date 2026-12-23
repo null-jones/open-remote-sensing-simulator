@@ -1,4 +1,4 @@
-"""Datasets: plan, build and check a dataset of labelled chips (docs/datasets.md).
+"""Datasets: plan, build and check a dataset of labelled chips (docs/guides/datasets.md).
 
 A build renders one scene per chip. Each finished chip is kept in a cache under a key of the
 dataset document, the ORSS sources and package versions, the asset library, the material and
