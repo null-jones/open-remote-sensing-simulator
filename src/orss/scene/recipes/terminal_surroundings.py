@@ -181,7 +181,7 @@ def surfaces(
                     scales=(7.0, 1.5),
                     cv=0.08,
                     label=label,
-                )  # fmt: skip
+                )
             )
     pavings = (
         use.tone("far_paving", "concrete", "asphalt_aged", 0.5),
