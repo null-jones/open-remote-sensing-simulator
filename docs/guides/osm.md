@@ -107,7 +107,7 @@ Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
 For the made-up hamlet it looks like this:
 
-![A simulated view from above: two small houses, a large flat building with a car park, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
 
 ## Credit OpenStreetMap
 
