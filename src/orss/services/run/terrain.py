@@ -24,7 +24,7 @@ from orss.errors import (
     OutsideTerrainError,
     TerrainError,
 )
-from orss.geo import TerrainSurface
+from orss.geo import TerrainSurface, mesh_spacing_m
 from orss.render.camera import Camera as RenderCamera
 from orss.render.renderer import frame_overhang
 from orss.render.terrain import TerrainMesh
@@ -92,6 +92,10 @@ _WIDE_M = 10_000.0
 _EARTH_RADIUS_M = 6_371_000.0
 #: points along each side of the image whose ground is looked at
 _SAMPLES = 129
+#: the run says so where ground outside the mesh hides more than this share of the sky
+_HIDDEN_SKY_SHARE = 0.02
+#: points of the view, posts and directions that the hidden sky is judged with
+_SKY_POINTS, _SKY_POSTS, _SKY_DIRECTIONS = 25, 200_000, 32
 
 
 @dataclass(frozen=True)
@@ -149,6 +153,8 @@ class RunGround:
     warnings: tuple[Issue, ...]
     #: what one atmosphere height costs the bands of this run, if more than 1 %
     height_note: str | None = None
+    #: largest share of the sky that ground outside the mesh hides over the view
+    hidden_sky: float = 0.0
 
     def with_height_note(self, bands_nm: Sequence[float], gas: bool) -> RunGround:
         """With the warning, if any, that one atmosphere height puts some band off by more
@@ -317,12 +323,8 @@ def shading_reach(
 
 
 def _cell_m(surface: TerrainSurface) -> float:
-    """The larger spacing of the posts, metres."""
-    v = surface.vertices_m
-    rows, cols = int(v.shape[0]), int(v.shape[1])
-    across = abs(float(v[0, -1, 0] - v[0, 0, 0])) / (cols - 1)
-    down = abs(float(v[0, 0, 1] - v[-1, 0, 1])) / (rows - 1)
-    return max(across, down)
+    """The larger spacing of the mesh's posts, metres."""
+    return max(mesh_spacing_m(surface))
 
 
 def ground_of(camera: RenderCamera, surface: TerrainSurface) -> FloatArray:
@@ -380,6 +382,35 @@ def _reached(
         room = (high[axis] - box[axis + 2]) if ahead else (low[axis] - box[axis])
         reach = min(reach, room / unit[axis])
     return max(reach, 0.0)
+
+
+def _hidden_sky(wide: TerrainSurface, mesh: TerrainSurface, points: FloatArray) -> float:
+    """The largest share of the sky (of its light on a level surface) over some of ``points``
+    that ground of ``wide`` outside ``mesh`` hides beyond what the mesh's own ground does.
+
+    In each of a number of directions the horizon is the steepest post: ``sin^2`` of its
+    elevation is the share of that sector's light below it. Ground that ``wide`` does not hold
+    is not counted.
+    """
+    stride = max(1, math.ceil(math.sqrt(wide.filled.size / _SKY_POSTS)))
+    posts = wide.vertices_m[::stride, ::stride].reshape(-1, 3)
+    own = mesh.vertices_m[..., :2].reshape(-1, 2)
+    inside = np.all((posts[:, :2] >= own.min(axis=0)) & (posts[:, :2] <= own.max(axis=0)), axis=1)
+    near = 1.5 * _cell_m(wide) * stride  # closer posts say little of a horizon
+    worst = 0.0
+    for point in points[:: max(1, len(points) // _SKY_POINTS)]:
+        east, north, up = (posts - point).T
+        away = np.hypot(east, north)
+        slope = np.clip(up, 0.0, None) / np.maximum(away, near)
+        below = np.where(away >= near, slope**2 / (1 + slope**2), 0.0)
+        turn = np.arctan2(east, north) / (2 * math.pi) % 1.0
+        sector = np.minimum((turn * _SKY_DIRECTIONS).astype(np.int64), _SKY_DIRECTIONS - 1)
+        everything = np.zeros(_SKY_DIRECTIONS)
+        np.maximum.at(everything, sector, below)
+        mine = np.zeros(_SKY_DIRECTIONS)
+        np.maximum.at(mine, sector[inside], below[inside])
+        worst = max(worst, float((everything - mine).mean()))
+    return worst
 
 
 def _camera_box(camera: Camera) -> tuple[float, float, float, float]:
@@ -513,6 +544,7 @@ def load_run_ground(
 
     # Look for ground that shades the view, as far as the file and the limits allow.
     shading = Shading(0.0, 0.0, 0.0)
+    far_ground: TerrainSurface | None = None
     for limit in (SHADOW_LIMIT_M, SHADOW_LIMIT_M / 2, SHADOW_LIMIT_M / 4, SHADOW_LIMIT_M / 8):
         try:
             wide = read(_union(frame_box, _toward_sun(in_view, azimuth, limit)))
@@ -520,6 +552,7 @@ def load_run_ground(
             continue  # too much to read at once, or holes out there: look less far
         searched = min(limit, _reached(wide, in_view, azimuth))  # less than 5 km: said
         shading = shading_reach(wide, in_view, low_z, zenith, azimuth, searched)
+        far_ground = wide
         break
     # the mesh the run uses: round what is seen, with the shadow margin, and as fine as the
     # pixel asks. The smaller it is, the finer: the point below an oblique camera is left out.
@@ -566,6 +599,7 @@ def load_run_ground(
         shading,
         elevation,
         (),
+        hidden_sky=0.0 if far_ground is None else _hidden_sky(far_ground, surface, seen),
     )
     return _with_warnings(run, camera)
 
@@ -617,6 +651,12 @@ def _with_warnings(ground: RunGround, camera: Camera) -> RunGround:
         )
     if ground.shadow_note is not None:
         found.append(ground.shadow_note.rstrip("."))
+    if ground.hidden_sky > _HIDDEN_SKY_SHARE:
+        found.append(
+            f"ground outside what the mesh holds hides up to {ground.hidden_sky:.0%} of the sky "
+            "from parts of the image: the light that ground reflects, and the sky it blocks, "
+            "are not in the image; set ground.elevation.extent_m to take it in"
+        )
     wide = surface.half_width_m
     if wide > _WIDE_M:
         drop = wide**2 / (2 * _EARTH_RADIUS_M)

@@ -457,7 +457,6 @@ TabulatedSpectrum.type
 TabulatedSpectrum.values
 TabulatedSpectrum.wavelength_nm
 TerrainGround.elevation
-TerrainGround.graded
 TerrainGround.material
 TerrainGround.semantic_class
 TerrainGround.type

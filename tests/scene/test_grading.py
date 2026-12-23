@@ -16,10 +16,12 @@ from tests.scene.test_placement import terrain_of
 from tests.scene.test_terrain_document import document, problems, write_dem
 
 from orss.errors import TerrainError
-from orss.geo import TerrainSurface
+from orss.geo import TerrainSurface, refine_terrain
+from orss.scene import grading
 from orss.scene.grading import grade_terrain, graded_extent
 from orss.scene.spec.models import GradedArea, SceneSpec
 from orss.scene.terrain import load_terrain
+from orss.specs.hashing import INPUT_HASH, hashed_form
 
 OUTLINE = ((-12.0, -10.0), (14.0, -10.0), (14.0, 8.0), (-12.0, 8.0))
 MIDDLE = (1.0, -1.0)
@@ -157,3 +159,73 @@ def test_the_toe_follows_the_scenes_seed() -> None:
     assert np.abs(one.vertices_m - other.vertices_m).max() > 0.05
     x, y = np.meshgrid(np.linspace(-11, 13, 25), np.linspace(-9, 7, 17))
     np.testing.assert_array_equal(one.height(x, y), other.height(x, y))  # the plane is the same
+
+
+@pytest.mark.parametrize("half", [30.0, 75.0])
+def test_b1_noise_does_not_make_banks_steeper_or_wavy_however_long(half: float) -> None:
+    """Review B1: on a 30 % hill the fill bank is tens of metres long. Noise that shortened the
+    distance by a share of itself grew with it (2.7 to 5.8 times the batter, rising outward)."""
+    before = terrain_of(lambda x, y: np.asarray(0.3 * x), step=2.0, half=500.0)
+    pad = GradedArea(outer_m=((-half, -half), (half, -half), (half, half), (-half, half)))
+    for seed in range(4):
+        z = grade_terrain(before, (pad,), seed).vertices_m[..., 2]
+        changed = np.abs(z - before.vertices_m[..., 2]) > 0.05
+        slope = np.hypot(np.gradient(z, 2.0, axis=1), np.gradient(z, 2.0, axis=0))
+        assert slope[changed].max() <= 1.3 * 0.5
+        x, y = before.vertices_m[..., 0], before.vertices_m[..., 1]
+        fill = (x < -half - 6) & (np.abs(y) < half - 6) & changed
+        rise_east = np.roll(z, -1, axis=1) - z
+        assert rise_east[fill].min() >= -1e-6  # downhill of the pad it only ever falls
+
+
+def _pads(*boxes: tuple[float, float, float, float]) -> tuple[GradedArea, ...]:
+    return tuple(GradedArea(outer_m=((a, b), (c, b), (c, d), (a, d))) for a, b, c, d in boxes)
+
+
+def test_s2_a_later_area_may_not_move_an_earlier_ones_ground() -> None:
+    ground = terrain_of(lambda x, y: np.asarray(0.14 * x), step=2.0, half=200.0)
+    for gap in (-10.0, 0.0, 2.0):  # overlapping, touching, a step apart: different levels
+        areas = _pads((-40, -15, 0, 15), (gap, -15, gap + 40, 15))
+        with pytest.raises(TerrainError, match=r"ground.graded.1.*ground.graded.0"):
+            grade_terrain(ground, areas)
+    # one above the other across the slope: the same plane, so they may share an edge
+    both = grade_terrain(ground, _pads((-20, -30, 20, 0), (-20, 0, 20, 30)))
+    x, y = np.meshgrid(np.linspace(-19, 19, 39), np.linspace(-29, 29, 59))
+    np.testing.assert_allclose(both.height(x, y), 0.05 * x, atol=0.02)
+
+
+def test_s3_the_shoulder_follows_the_posts_not_the_mesh() -> None:
+    coarse = terrain_of(lambda x, y: np.asarray(0.16 * x), step=8.0, half=160.0)
+    fine = refine_terrain(coarse, 4)
+    area = _pads((-20, -15, 20, 15))
+    a = grade_terrain(coarse, area, 3).vertices_m[..., 2]
+    b = grade_terrain(fine, area, 3).vertices_m[::4, ::4, 2]
+    np.testing.assert_allclose(a, b, atol=1e-5)
+
+
+def test_the_earthworks_are_recorded_and_near_ground_only_is_measured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = terrain_of(hill, step=2.0, half=200.0)
+    area = (GradedArea(outer_m=OUTLINE),)
+    after = grade_terrain(before, area, 5)
+    change = after.vertices_m[..., 2] - before.vertices_m[..., 2]
+    ((cut, fill),) = after.earthworks_m
+    assert cut == pytest.approx(-change.min(), abs=1e-12)
+    assert fill == pytest.approx(change.max(), abs=1e-12)
+    # leaving far posts out of the distances changes nothing: the same with every post measured
+    measure = grading._away
+
+    def every_post(points: np.ndarray, natural: np.ndarray, *rest: Any) -> np.ndarray:
+        return measure(points, natural + 1e9, *rest)  # nothing can be ruled out
+
+    monkeypatch.setattr(grading, "_away", every_post)
+    np.testing.assert_array_equal(grade_terrain(before, area, 5).vertices_m, after.vertices_m)
+
+
+def test_s5_and_s7_the_field_descriptions_and_hashes() -> None:
+    assert "1.2 times as steep" in str(GradedArea.model_fields["batter_percent"].description)
+    data = document()
+    data["ground"]["graded"] = []
+    ground = SceneSpec.model_validate(data).ground
+    assert "graded" not in hashed_form(ground, INPUT_HASH)

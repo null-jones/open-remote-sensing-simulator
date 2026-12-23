@@ -18,6 +18,7 @@ from orss.specs.base import (
     suffix_extension,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "CREDIT_NOTICES",
@@ -162,7 +163,8 @@ class GradedArea(SpecModel):
         le=200,
         allow_inf_nan=False,
         description="Slope of the bank between the graded plane and the natural ground, "
-        "percent: 50 is 1 up in 2 along.",
+        "percent: 50 is 1 up in 2 along. The shoulder and the toe are rounded, and the toe is "
+        "uneven, which makes the bank up to 1.2 times as steep here and there.",
     )
 
     @model_validator(mode="after")
@@ -189,7 +191,7 @@ class TerrainGround(SpecModel):
         default="ground", description="Label class written to the class mask for the ground."
     )
     elevation: ElevationFile = Field(description="The elevation file.")
-    graded: tuple[GradedArea, ...] = Field(
+    graded: Annotated[tuple[GradedArea, ...], Added(NEW_FIELD, neutral=())] = Field(
         default=(),
         max_length=MAX_GRADED_AREAS,
         description="Areas where the ground is levelled, applied in the order given.",

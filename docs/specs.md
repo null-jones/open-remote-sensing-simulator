@@ -273,13 +273,16 @@ ground:
 ```
 
 Inside the outline the ground is one plane: the natural ground's best fit, made no steeper than
-`max_slope_percent`, cutting about as much as it fills. It runs one mesh diagonal past the
-outline; from there a bank at `batter_percent` returns to the natural ground. Its shoulder and
-its toe are rounded over 1.5 m, and its reach is shortened here and there by up to a fifth
-(noise from the scene's `seed`), so that it does not end in a ruled line; locally it is up to
-about a third steeper than `batter_percent`. Areas are applied
-in order. A bank that runs off the terrain read is refused. The outline is kept to the mesh's
-resolution (at most two pixels unless the posts or `max_triangles` hold it coarser).
+`max_slope_percent`, cutting about as much as it fills. It runs past the outline by one diagonal
+of the elevation posts' spacing (14 m for 10 m posts), so that a check and a run level the same
+ground; from there a bank at `batter_percent` returns to the natural ground. Its shoulder and its
+toe are rounded over 1.5 m, and its reach is shortened here and there by up to 0.5 m (noise from
+the scene's `seed`), so that it does not end in a ruled line; locally it is up to 1.2 times as
+steep as `batter_percent`. Areas are applied in order, and a later one may not move the ground of
+an earlier one by more than 2 cm: put them apart, make one of them, or give them the same height
+where they meet. A bank longer than the ground read for the rest makes more be read; one that
+runs off the elevation file is refused. `check` states the largest cut and fill of each area.
+The outline is kept to the mesh's resolution.
 
 Limits: the origin must be in the elevation file and within 85 degrees of the equator; nothing
 in the scene is farther than 50 km from it in x or y; the file is beside the scene document or

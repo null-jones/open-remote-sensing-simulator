@@ -30,7 +30,7 @@
  },
  "recipe:car_park-default": {
   "content": "f79c3102d8052012ddf086ef557ee9d9859745a5ff0996e2b2cb4abf9fd4c827",
-  "input": "sha256:b4f85f2a3f0dd9d1db0d2d5984544eba9f396155907b30d1fbebf591519931ef",
+  "input": "sha256:82ed094d6ac6254ab75de6e2e270f136e26615501963231e37f25fc6b41f82b6",
   "layers": {
    "island_surface": [
     "name:soil"
@@ -196,7 +196,7 @@
  },
  "recipe:car_park-other": {
   "content": "4b1511c289b17b09c818b333669812e519e3065b15435a385e14d88aa17480d9",
-  "input": "sha256:e30233519a75f5594881b17eb46b48a8a583178737cf8d590b4c40f6eb645cd2",
+  "input": "sha256:efe80fdc50d2b7bc1e3fadc6df6334d249464581db96a3bad8e57a27309f4509",
   "layers": {
    "island_surface": [
     "name:soil"
@@ -362,7 +362,7 @@
  },
  "recipe:lawn-default": {
   "content": "a5654eabbb5eed5148150accbdffc514e79cbcbd42b649f343df8843f934b9a3",
-  "input": "sha256:1c7c97f4a5b34c6371eedc923675cb180cf241c768cc21b30a0433b7ad68f9c7",
+  "input": "sha256:1160955fe4adffd43a22c67ce0436c6e0d35ab174162d2fa10314b774fc58431",
   "layers": {
    "lawn": [
     "name:mowing",
@@ -382,7 +382,7 @@
  },
  "recipe:lawn-other": {
   "content": "d3dced773c0d3fed571e661625aaf3088cfa6d53a1ddb85939c32b5e9c58cada",
-  "input": "sha256:707f7d7a408bf828bfa64c107993271b2f66a92cc9578bc2c203ef5d07d0d9a5",
+  "input": "sha256:34d1b61773ca3c8a0624e9016ff8c294134fcd69bf5ff0608ab590a8edc8140a",
   "layers": {
    "lawn": [
     "name:mowing",

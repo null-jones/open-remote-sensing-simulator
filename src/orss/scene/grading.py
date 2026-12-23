@@ -11,17 +11,21 @@ graded plane:
 * ``p`` is the least-squares plane of ``n`` over the outline, its gradient shortened to
   ``max_slope_percent / 100`` and its height set to keep the mean of ``n`` there, so that about
   as much is cut as is filled;
-* within one mesh diagonal of the outline or inside it, the ground is ``p`` (every triangle
-  inside the outline is then exactly on the plane);
+* within one diagonal of the elevation posts' spacing of the outline, or inside it, the
+  ground is ``p`` (every triangle inside the outline is then exactly on the plane, however
+  finely the mesh is split between the posts, and a check and a run agree);
 * a distance ``d`` farther out it is ``n`` held within ``p +- e(d) batter_percent / 100``, a
   bank that ends where it meets the natural ground. ``e`` rounds the shoulder: ``d^2 / (2 L)``
   up to ``L`` = 1.5 m and ``d - L / 2`` beyond. Where the bank meets the ground (the toe of a
   fill, the top of a cut) the two are blended over the same length. Corners come out as cones;
 * only ground joined to the area is moved: a bank ends where it first meets the natural
   ground, and a hillside farther out that rises past the envelope is left as it is;
-* so that the toe is not a drawn line, ``d`` is shortened by up to a fifth by noise of 5 to
-  12 m, from the scene's seed: the bank is nowhere steeper than about 1.3 times
-  ``batter_percent``.
+* so that the toe is not a drawn line, ``d`` is shortened by up to a fifth, and by no more
+  than 0.5 m, by noise of 5 to 12 m from the scene's seed: the bank is nowhere steeper than
+  about 1.2 times ``batter_percent``.
+
+A later area may not move ground that belongs to an earlier one (by more than 2 cm), so two
+areas can only meet where they give the same height.
 
 Distances are horizontal, in metres. The outline is kept to the mesh's resolution.
 """
@@ -32,8 +36,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
 
-from orss.errors import TerrainError
-from orss.geo import TerrainSurface
+from orss.errors import TerrainBankError, TerrainError
+from orss.geo import TerrainSurface, mesh_spacing_m
 from orss.scene.footprints import Rings, contains
 from orss.scene.polygon import make_polygon
 from orss.scene.spec.models import GradedArea
@@ -47,6 +51,8 @@ _SAMPLES = 41  # a side of the grid the plane is fitted over
 _MOVED_M = 1e-3  # a change at the edge of the mesh that means the bank runs off it
 _ROUND_M = 1.5  # length over which the shoulder and the toe are rounded
 _UNEVEN = 0.2  # share of the distance from the shoulder that noise takes away, at most
+_UNEVEN_M = 0.5  # and the distance it takes away, at most
+_LEVEL_M = 0.02  # how far a later area may move the ground of an earlier one
 _UNEVEN_SCALES_M = (12.0, 5.0)
 _UNEVEN_STREAM = 0x70E  # of the scene's seed
 
@@ -98,32 +104,69 @@ def _smooth_min(a: FloatArray, b: FloatArray, width: FloatArray) -> FloatArray:
     return out
 
 
+def _run(away: FloatArray) -> FloatArray:
+    """The distance a bank has fallen over, ``away`` beyond the shoulder: rounded at first."""
+    out: FloatArray = np.where(away < _ROUND_M, away**2 / (2 * _ROUND_M), away - _ROUND_M / 2)
+    return out
+
+
 def _bank(natural: FloatArray, design: FloatArray, away: FloatArray, batter: float) -> FloatArray:
     """``natural`` held between the banks that leave ``design``, ``away`` metres beyond the
     shoulder, with rounded shoulder and toe."""
-    run = np.where(away < _ROUND_M, away**2 / (2 * _ROUND_M), away - _ROUND_M / 2)
-    half = batter * run
+    half = batter * _run(away)
     # never wider than the bank is high there, so that ground on the graded plane stays on it
     width = np.minimum(batter * _ROUND_M, half)
     low = _smooth_min(natural, design + half, width)
     return -_smooth_min(-low, half - design, width)
 
 
+def _away(
+    points: FloatArray,
+    natural: FloatArray,
+    design: FloatArray,
+    rings: Rings,
+    shoulder: float,
+    batter: float,
+    seed: int,
+) -> FloatArray:
+    """The distance of each point beyond the shoulder, with the toe's noise; infinite where the
+    ground cannot be moved, so that the exact distance is only worked out where it matters."""
+    low, high = rings.points.min(axis=0), rings.points.max(axis=0)
+    outside = np.maximum(np.maximum(low - points, points - high), 0.0)
+    # no nearer than this to the outline: the box round it is as near as it can be
+    nearest = np.maximum(np.hypot(outside[:, 0], outside[:, 1]) - shoulder - _UNEVEN_M, 0.0)
+    half = batter * _run(nearest)
+    width = np.minimum(batter * _ROUND_M, half)
+    near = (nearest == 0.0) | (np.abs(natural - design) > half - width)
+    some = points[near]
+    distance = np.where(contains(rings, some), 0.0, _distance(some, rings))
+    distance = np.maximum(distance - shoulder, 0.0)
+    noise = fractal_noise(some, seed, _UNEVEN_SCALES_M)
+    distance -= np.minimum(_UNEVEN * distance, _UNEVEN_M) * np.clip(0.5 + noise, 0.0, 1.0)
+    away: FloatArray = np.full(len(points), np.inf)
+    away[near] = distance
+    return away
+
+
 def grade_terrain(
     surface: TerrainSurface, areas: tuple[GradedArea, ...], seed: int = 0
 ) -> TerrainSurface:
-    """``surface`` with the areas levelled (see the module docstring).
+    """``surface`` with the areas levelled (see the module docstring), and the largest cut and
+    fill of each in :attr:`~orss.geo.TerrainSurface.earthworks_m`.
 
     Raises:
-        TerrainError: an outline or its bank reaches past the elevation file's ground.
+        TerrainBankError: a bank reaches the edge of the mesh.
+        TerrainError: an outline reaches past the elevation file's ground, or an area moves the
+            ground of an earlier one.
     """
     if not areas:
         return surface
     mesh = surface.vertices_m.copy(order="C")
     rows, cols = mesh.shape[:2]
-    spacing_x = abs(float(mesh[0, -1, 0] - mesh[0, 0, 0])) / (cols - 1)
-    spacing_y = abs(float(mesh[0, 0, 1] - mesh[-1, 0, 1])) / (rows - 1)
-    shoulder = float(np.hypot(spacing_x, spacing_y))
+    across, down = mesh_spacing_m(surface)
+    shoulder = float(np.hypot(across, down)) * surface.subdivision  # of the posts, not the mesh
+    owner = np.full((rows, cols), -1, np.int32)  # the area whose level a post is part of
+    earthworks: list[tuple[float, float]] = []
     graded = surface
     for number, area in enumerate(areas):
         where = f"ground.graded.{number}"
@@ -136,27 +179,37 @@ def grade_terrain(
         centre, (level, *gradient) = _plane(graded, rings, area.max_slope_percent / 100)
         # nothing farther than this can be moved: the bank has met the ground by then
         relief = float(np.ptp(mesh[..., 2]))
-        reach = shoulder + (relief / batter + _ROUND_M) / (1 - _UNEVEN)
+        reach = shoulder + relief / batter + _ROUND_M + _UNEVEN_M
         low, high = outline.min(axis=0) - reach, outline.max(axis=0) + reach
         x, y = mesh[..., 0], mesh[..., 1]
         column = np.flatnonzero((x.max(axis=0) >= low[0]) & (x.min(axis=0) <= high[0]))
         row = np.flatnonzero((y.max(axis=1) >= low[1]) & (y.min(axis=1) <= high[1]))
-        window = mesh[row[0] : row[-1] + 1, column[0] : column[-1] + 1]
+        frame = np.s_[row[0] : row[-1] + 1, column[0] : column[-1] + 1]
+        window = mesh[frame]
+        shape = window.shape[:2]
         points = window[..., :2].reshape(-1, 2)
         natural = window[..., 2].ravel()
         design = level + (points - centre) @ np.asarray(gradient)
-        away = np.where(contains(rings, points), 0.0, _distance(points, rings))
-        away = np.maximum(away - shoulder, 0.0)
-        noise = fractal_noise(points, derive_seed(seed, _UNEVEN_STREAM + number), _UNEVEN_SCALES_M)
-        away *= 1 - _UNEVEN * np.clip(0.5 + noise, 0.0, 1.0)
+        stream = derive_seed(seed, _UNEVEN_STREAM + number)
+        away = _away(points, natural, design, rings, shoulder, batter, stream)
         new = _bank(natural, design, away, batter)
-        shape = window.shape[:2]
         moved = (np.abs(new - natural) > _MOVED_M).reshape(shape)
         pad = (away == 0.0).reshape(shape)
         labels, _ = ndimage.label(moved | pad, structure=np.ones((3, 3)))
         joined = np.isin(labels, np.unique(labels[pad]))
         moved &= joined
         new = np.where(joined.ravel(), new, natural)
+        change = (new - natural).reshape(shape)
+        clash = (owner[frame] >= 0) & (np.abs(change) > _LEVEL_M)
+        if clash.any():
+            earlier = int(owner[frame][clash][0])
+            raise TerrainError(
+                where,
+                f"moves the ground of ground.graded.{earlier} by up to "
+                f"{np.abs(change[clash]).max():.2f} m: move the two apart, make one area of "
+                "them, or give them the same height where they meet",
+            )
+        owner[frame][pad & (owner[frame] < 0)] = number
         edges = [
             (row[0] == 0, moved[0]),
             (row[-1] == rows - 1, moved[-1]),
@@ -164,11 +217,12 @@ def grade_terrain(
             (column[-1] == cols - 1, moved[:, -1]),
         ]
         if any(at_edge and line.any() for at_edge, line in edges):
-            raise TerrainError(
+            raise TerrainBankError(
                 where,
-                "has a bank that runs off the terrain read: raise batter_percent, set a larger "
-                "ground.elevation.extent_m, or grade a smaller area",
+                "has a bank that runs off the terrain the elevation file holds: raise "
+                "batter_percent, grade a smaller area or use a larger file",
             )
-        window[..., 2] = new.reshape(window.shape[:2])
+        earthworks.append((float(max(-change.min(), 0.0)), float(max(change.max(), 0.0))))
+        window[..., 2] = new.reshape(shape)
         graded = replace(surface, vertices_m=mesh)
-    return graded
+    return replace(graded, earthworks_m=tuple(earthworks))

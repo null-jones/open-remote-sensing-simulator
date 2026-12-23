@@ -1748,7 +1748,7 @@
         },
         "batter_percent": {
           "default": 50.0,
-          "description": "Slope of the bank between the graded plane and the natural ground, percent: 50 is 1 up in 2 along.",
+          "description": "Slope of the bank between the graded plane and the natural ground, percent: 50 is 1 up in 2 along. The shoulder and the toe are rounded, and the toe is uneven, which makes the bank up to 1.2 times as steep here and there.",
           "maximum": 200,
           "minimum": 10,
           "title": "Batter percent",

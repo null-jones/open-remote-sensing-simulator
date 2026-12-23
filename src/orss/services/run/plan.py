@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -169,6 +170,17 @@ class RunPlan:
         )
 
 
+def _without_seating(scene: dict[str, Any]) -> None:
+    """Drop what only says how an object stands on terrain: flat ground is rendered the same
+    with and without it, so a flat scene hashes as it did before recipes wrote it."""
+    objects = list((scene.get("objects") or {}).values())
+    for entry in (scene.get("scatter") or {}).values():
+        objects += entry.get("choices") or []
+    for entry in objects:
+        for name in ("seat", "level_with", "plinth_material"):
+            entry.pop(name, None)
+
+
 def _input_hash(
     bundle: RunBundle,
     files: Mapping[str, str],
@@ -181,6 +193,8 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = hashed_form(spec, INPUT_HASH)
+        if spec is bundle.scene and bundle.scene.ground.type == "flat":
+            _without_seating(data)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
