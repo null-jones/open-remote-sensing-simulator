@@ -336,6 +336,7 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
     'Simulate',
     'Look',
     'Documents',
+    'Licences of third-party software',
     'Project Keys A',
     expect.stringMatching(/^Theme:/),
   ]);

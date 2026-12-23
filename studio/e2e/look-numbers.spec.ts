@@ -248,10 +248,12 @@ for (const scheme of ['dark', 'light'] as const) {
       .locator('.look-pin')
       .evaluateAll((marks) => marks.map((m) => getComputedStyle(m).backgroundColor));
     expect(new Set(colors).size).toBe(8);
-    const curves = await page
-      .locator('.look-curves svg path')
-      .evaluateAll((paths) => paths.map((p) => getComputedStyle(p).stroke));
-    for (const color of colors) expect(curves).toContain(color);
+    // The last pins' spectra may still be on their way.
+    const strokes = () =>
+      page
+        .locator('.look-curves svg path')
+        .evaluateAll((paths) => paths.map((p) => getComputedStyle(p).stroke));
+    for (const color of colors) await expect.poll(strokes).toContain(color);
     // Each pin's number stands on a label of its colour, drawn on the canvas.
     const painted = () =>
       page.locator('.stage canvas').evaluate((canvas: HTMLCanvasElement, wanted: string[]) => {
