@@ -61,7 +61,7 @@ def test_the_table_and_the_list_render_the_same_bytes(write_run: RunWriter, tmp_
             scene,
             sensor_document(pixels=16),
             name=name,
-            outputs=["radiance", "instance_id", "class_mask"],
+            outputs=["radiance", "instance_mask", "class_mask"],
         )
         (path.parent / "yard.csv").write_bytes(ROWS.encode())
         out = tmp_path / f"{name}-out"
@@ -75,7 +75,7 @@ def test_the_table_and_the_list_render_the_same_bytes(write_run: RunWriter, tmp_
     }
     assert outputs["listed"] == second
     assert hashes["listed"] != hashes["tabled"]
-    for layer in ("radiance", "instance_id", "class_mask"):
+    for layer in ("radiance", "instance_mask", "class_mask"):
         assert any(n.startswith(f"product.zarr/{layer}/c/") for n in second), layer
-    ids = zarr.open_group(tmp_path / "tabled-out" / "product.zarr", mode="r")["instance_id"]
+    ids = zarr.open_group(tmp_path / "tabled-out" / "product.zarr", mode="r")["instance_mask"]
     assert set(np.unique(np.asarray(ids))) == {0, 1, 2}  # the ground and both crates are seen
