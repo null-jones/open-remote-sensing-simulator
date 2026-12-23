@@ -902,7 +902,7 @@ def _glint_record(plan: RunPlan, made: _Simulated) -> dict[str, Any] | None:
     """What the run says about glint; None for a scene without glass or metal (or water
     in which no pixel mirrors the sun)."""
     clipped = made.clipped
-    if clipped is None or (not plan.scene.materials.has_specular and not clipped.pixels):
+    if clipped is None or (not clipped.pixels and not plan.scene.materials.has_specular):
         return None
     saturated = None  # of the pixels that glint: others may saturate for any reason
     if (mask := made.spectral.get("saturated")) is not None:

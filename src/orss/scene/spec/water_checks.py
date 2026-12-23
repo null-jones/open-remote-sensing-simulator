@@ -152,14 +152,12 @@ def water_errors(scene: "SceneSpec") -> list[Problem]:
 
 def water_warnings(scene: "SceneSpec") -> list[Problem]:
     """What is probably not meant."""
+    water = scene.water
+    if water is None or water.outline is None:
+        return []
     import numpy as np
 
-    water = scene.water
-    if water is None:
-        return []
     found: list[Problem] = []
-    if water.outline is None:
-        return found
     outline = _inside(water.outline.areas)
     for number, zone in enumerate(water.bottom.zones):
         points = _points(_box(zone.areas))

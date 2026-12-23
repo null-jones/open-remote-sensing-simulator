@@ -851,7 +851,7 @@
           "type": "string"
         },
         "depth_m": {
-          "description": "Depth of the bottom below the water level, m, above 0. A place with no water is ground: leave it out of the water's outline. Deeper than 40 m is rendered as 40 m.",
+          "description": "Depth of the bottom below the water level, m, above 0. A place with no water is ground: leave it out of the water's outline.",
           "exclusiveMinimum": 0,
           "maximum": 10000.0,
           "title": "Depth (m)",
