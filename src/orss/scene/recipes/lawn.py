@@ -42,6 +42,9 @@ _STRIPE_M = 1.5
 _SOIL_STRENGTH = 0.6
 """Most bare soil shows through turf this far; only a neglected lawn or a path is barer."""
 _SOIL_SCALES_M = [4.0, 1.4, 0.45, 0.15]
+_TONE_DRY = (0.4, 0.7)
+"""Share of the dry spectrum in the tones of the mower's passes and the streaks, on a new lawn
+and from condition 0.5: the drier the turf, the drier its tones."""
 _MOST_COVER = 0.98
 """A layer over the whole lawn stops short of covering it: a scene may not hold a layer that
 hides those below it completely."""
@@ -204,19 +207,23 @@ def _layers(
     stripes = params.stripes
     if stripes is None:
         stripes = round(curve(c, 0.25, 0.0, new=0.45), 4)  # a neglected lawn is not mown
+    # Passes and streaks differ from the turf in brightness, so their hand-drawn tones have
+    # about the colour of the whole mixture, dry blades included: green ones over dry turf show
+    # as a red-over-green contrast far above the photographed lawns'.
+    if use.measured:
+        pale, dark = use("grass_thin"), use("grass_lush")
+    else:
+        dried = round(curve(c, _TONE_DRY[1], _TONE_DRY[1], new=_TONE_DRY[0]), 4)
+        pale = use.tone("turf_pale", "grass_lush", "grass_dry", dried, 1.2)
+        dark = use.tone("turf_dark", "grass_lush", "grass_dry", dried, 0.8)
     if stripes > 0:
         layers.append(
-            {"type": "paths", "name": "mowing", "material": use("grass_thin"),
+            {"type": "paths", "name": "mowing", "material": pale,
              "polylines_m": _passes(params), "width_m": round(0.8 * _STRIPE_M, 3),
              "softness_m": 0.4, "strength": stripes, "patchiness": 0.3, "ragged_m": 0.08}
         )  # fmt: skip
     # Turf lies and grows in streaks along the way it is cut, mown or not: narrow ones, and
     # broad ones a few passes wide. They differ in brightness and not in hue.
-    if use.measured:
-        pale, dark = use("grass_thin"), use("grass_lush")
-    else:
-        pale = use.tone("turf_pale", "grass_lush", "grass_thin", 0.5, 1.2)
-        dark = use.tone("turf_dark", "grass_lush", "grass_thin", 0.5, 0.8)
     for name, material, wide in (
         ("streaks_pale", pale, 0.6),
         ("streaks_dark", dark, 0.6),

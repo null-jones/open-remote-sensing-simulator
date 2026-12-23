@@ -25,10 +25,13 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 from surface_contrast import BLUR_CM, GSD_M, JPEG, blocks, linear
 
+from orss.render.scene import draw_spectrum
 from orss.scene.layered import compile_scene
 from orss.scene.recipes.car_park import car_park
 from orss.scene.recipes.lawn import lawn
 from orss.scene.scatter import expand_scatter
+from orss.services.pack_cache import cached_starter_pack
+from orss.services.run.materials import RunSpectra
 from orss.services.specs.documents import check_text
 from orss.services.specs.serialization import dump_yaml
 
@@ -43,6 +46,8 @@ SITES = {
     "lawn_2": ((200, 720), (330, 560), (480, 450), (200, 880), (450, 600)),
 }
 CONDITIONS = (0.1, 0.3, 0.5, 0.9)
+SPECTRA = "natural"
+"""The recipes' default."""
 LAGS = {"0.1 m": 1, "0.2 m": 2, "0.5 m": 6, "1 m": 12, "2 m": 25, "5 m": 62, "10 m": 125}
 """Distances of ``differences``, in 8 cm pixels."""
 CENTRES_M = ((-10.0, 1.5), (7.0, 1.5))
@@ -91,14 +96,15 @@ def differences(window: Array) -> list[float]:
 
 
 def recipe_windows(condition: float, seed: int) -> list[Array]:
-    """The ground of a lawn without trees as linear RGB reflectance."""
-    document = lawn(condition=condition, seed=seed, trees=0, spectra="illustrative")
+    """The ground of a lawn without trees as linear RGB reflectance, and without the worn lines
+    people walk, which the photographed lawns do not have."""
+    document = lawn(condition=condition, seed=seed, trees=0, desire_cover=0.0, spectra=SPECTRA)
     return _windows(document, CENTRES_M, seed)
 
 
 def verge_windows(condition: float, seed: int) -> list[Array]:
     """The grass far outside a car park, which has the surroundings' layers and no kerb."""
-    document = car_park(condition=condition, seed=seed, ball_trees=False, spectra="illustrative")
+    document = car_park(condition=condition, seed=seed, ball_trees=False, spectra=SPECTRA)
     return _windows(document, ((150.0, 0.0), (-150.0, 60.0)), seed)
 
 
@@ -108,12 +114,14 @@ def _windows(document: Any, centres_m: tuple[tuple[float, float], ...], seed: in
         raise ValueError("the recipe's document is not a valid scene")
     compiled = compile_scene(expand_scatter(spec))
     surface = compiled.surface(0)
+    # measured classes are drawn as a run with this seed draws them (needs the starter pack)
+    grid = np.arange(400.0, 2501.0, 5.0)
+    spectra = RunSpectra(grid, cached_starter_pack(), [(405.0, 700.0)], lambda: None)
     values = []
     for i in surface.indices:
         material = compiled.materials[i]
-        table = document["materials"][material.material_id]["reflectance"]
-        rho = np.interp(RGB_NM, table["wavelength_nm"], table["values"])
-        values.append(rho * material.factor)
+        curve = draw_spectrum(material.material_id, material.spectrum, seed=seed, resolver=spectra)
+        values.append(np.interp(RGB_NM, curve.wavelength_nm, curve.values) * material.factor)
     matrix = np.asarray(values).T  # (3, materials)
     offsets = (np.arange(SIDE) + 0.5) * GSD_M - SIDE * GSD_M / 2
     out = []
