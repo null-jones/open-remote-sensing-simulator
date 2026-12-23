@@ -38,6 +38,8 @@ from orss.instrument import (
     SensorBlur,
     band_photon_radiance,
     band_radiance,
+    detector_pattern,
+    pattern_record,
     simulate_dn_block,
 )
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
@@ -750,6 +752,8 @@ def _describe(
         # only for a run written as its tiles came, and only for a blurred run, so that other
         # summaries are as before
         **({"streamed": True} if streamed else {}),
+        # only for a detector with a fixed pattern, so that other summaries are as before
+        **_fixed_pattern_record(plan),
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
@@ -968,6 +972,22 @@ def _assemble(
     return cubes
 
 
+def _fixed_pattern_record(plan: RunPlan) -> dict[str, Any]:
+    """The summary's ``fixed_pattern``: nothing for a run without a detector or with a uniform
+    one."""
+    record = {} if plan.detector is None else pattern_record(plan.detector)
+    if not record:
+        return {}
+    return {
+        "fixed_pattern": {
+            **record,
+            "in_digital_numbers": True,
+            "in_radiance_and_reflectance": False,
+            "in_sampling_noise": False,
+        }
+    }
+
+
 def _strip_cubes(
     plan: RunPlan,
     block: TransferBlock,
@@ -1011,6 +1031,13 @@ def _strip_cubes(
             dn_seed,
             row_start=block.row_offset,
             column_start=block.col_offset,
+            **detector_pattern(
+                plan.detector,
+                plan.camera.columns,
+                plan.band_set.n_bands,
+                column_start=block.col_offset,
+                width=radiance.shape[1],
+            ),
         )
         out["dn"], out["saturated"] = result.dn, result.saturated
     return out
