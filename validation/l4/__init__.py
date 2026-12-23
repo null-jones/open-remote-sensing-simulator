@@ -1,1 +1,1 @@
-"""L4: the instrument model (docs/DEVELOPMENT_PLAN.md, section 8)."""
+"""L4: the instrument model (docs/development/DEVELOPMENT_PLAN.md, section 8)."""

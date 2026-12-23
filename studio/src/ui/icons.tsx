@@ -15,6 +15,12 @@ export const InfoIcon = icon(
     <path d="M8 7v4.500M8 4.300v1.500" />
   </>,
 );
+export const LicenceIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="6.5" />
+    <path d="M10 6.200a2.600 2.600 0 1 0 0 3.600" />
+  </>,
+);
 export const CautionIcon = icon(<path d="M8 1.800L15 14H1zM8 6v4M8 11.500v1.200" />);
 export const StopIcon = icon(
   <path d="M5 1.500h6L14.500 5v6L11 14.500H5L1.500 11V5zM8 4.500v4.500M8 10.500v1.200" />,
@@ -23,6 +29,24 @@ export const TickIcon = icon(<path d="M2.500 8.500l3.500 3.500 7.500-8" />);
 export const CloseIcon = icon(<path d="M3.500 3.500l9 9M12.500 3.500l-9 9" />);
 export const DownIcon = icon(<path d="M3.500 6l4.500 4.500L12.500 6" />);
 export const PlusIcon = icon(<path d="M8 2.500v11M2.500 8h11" />);
+export const ThemeIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="5.500" />
+    <path fill="currentColor" d="M8 2.500a5.500 5.500 0 010 11z" />
+  </>,
+);
+export const SunIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="3" />
+    <path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.500 1.500M11.500 11.500L13 13M13 3l-1.500 1.500M4.500 11.500L3 13" />
+  </>,
+);
+export const PinIcon = icon(
+  <>
+    <path d="M8 14.500C5 11 3.500 8.500 3.500 6.300a4.500 4.500 0 019 0C12.500 8.500 11 11 8 14.500z" />
+    <circle cx="8" cy="6.300" r="1.500" />
+  </>,
+);
 export const PlayIcon = icon(<path fill="currentColor" stroke="none" d="M3.500 2l10 6-10 6z" />);
 export const SetUpIcon = icon(
   <>

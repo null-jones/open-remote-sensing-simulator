@@ -1,0 +1,32 @@
+Open Remote Sensing Simulator (ORSS)
+Copyright 2026 The ORSS contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This file lists third-party material that is in the repository or in what is built from it.
+Packages installed as dependencies keep their own licences and are not listed here: the
+notices of what a build holds are written by scripts/notices.py (mise run notices), their
+names and licences are in third_party/inventory.tsv, and the Web Studio shows its own.
+
+Font
+  studio/src/ui/fonts/orss-bench-sans.woff2, also embedded in docs/development/design/bench.html, is a
+  renamed Latin subset of Source Sans 3, Copyright 2023 Adobe, under the SIL Open Font
+  License 1.1. Its text is in studio/src/ui/fonts/OFL.txt.
+
+Sensor presets
+  The files in src/orss/instrument/spec/presets/ hold nominal figures. The Sentinel-2
+  presets take band centres and widths from ESA publications and the Landsat 8 preset from
+  Barsi et al. (2014); each file names its sources. The generic preset is invented by ORSS.
+  The presets are approximations and are not endorsed by the operators of those missions.
+
+Solar position
+  src/orss/atmosphere/sun.py implements the NREL Solar Position Algorithm of Reda and
+  Andreas, including its tables of periodic terms; the file cites the report.
+
+Rust crates
+  The compiled orss-core module is linked with third-party crates, listed with their
+  licences in rust/python/THIRD-PARTY-NOTICES.md.
+
+Pictures
+  The design pictures in docs/development/design/ show third-party 3D models, credited in
+  docs/development/design/README.md.

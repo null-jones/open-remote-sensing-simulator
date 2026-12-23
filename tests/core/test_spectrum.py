@@ -396,7 +396,7 @@ def test_integrate_propagates_nan() -> None:
 
 # ------------------------------------------------------------------ explicit-result methods
 
-PHYSICS_DOC = Path(__file__).parents[2] / "docs" / "physics" / "spectral.md"
+PHYSICS_DOC = Path(__file__).parents[2] / "docs" / "science" / "physics" / "spectral.md"
 
 
 def _literal_blocks(docstring: str) -> list[str]:
@@ -420,7 +420,7 @@ def _literal_blocks(docstring: str) -> list[str]:
 
 def test_docstring_and_doc_examples_run() -> None:
     """Every example in the with_quantity/multiply/divide/complement docstrings and the python
-    block in docs/physics/spectral.md section 1 executes, and gives the stated results."""
+    block in docs/science/physics/spectral.md section 1 executes, and gives the stated results."""
     namespace: dict[str, object] = {
         "math": math,
         "np": np,

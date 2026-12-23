@@ -112,7 +112,7 @@ def test_a_thousand_spheres_compile_and_too_many_triangles_name_objects(monkeypa
     compiled = compile_scene(scene(objects, {}))
     total = sum(len(compiled.meshes[i.mesh].faces) for i in compiled.instances)
     assert total < 2_000_000
-    monkeypatch.setattr("orss.render.scene.MAX_FLATTENED_TRIANGLES", 100_000)
+    monkeypatch.setattr("orss.render.intersect.MAX_STORED_TRIANGLES", 100_000)
     with pytest.raises(RenderError, match="triangles") as failure:
         compile_scene(scene(objects, {}))
     assert failure.value.pointer == "/objects"

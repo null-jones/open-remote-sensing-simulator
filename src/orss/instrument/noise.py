@@ -1,6 +1,7 @@
 """Detector noise, saturation, gain, bias and quantisation: mean electrons to digital numbers.
 
-Order of operations, one exposure (each step's reason is in ``docs/physics/instrument.md``; the
+Order of operations, one exposure (each step's reason is in ``docs/science/physics/instrument.md``;
+the
 split of dark variance into a Poisson part and an offset part follows EMVA 1288 Release 4.0
 Linear, section 3.1, ``sigma_d^2 = sigma_d0^2 + mu_I t``):
 
@@ -112,7 +113,8 @@ _STREAM_OF_KIND = {
 class DnResult:
     """Digital numbers beside the masks of valid and saturated elements.
 
-    Mapping onto an :mod:`orss.io` product (``docs/physics/instrument.md``, section 3c): ``dn``
+    Mapping onto an :mod:`orss.io` product (``docs/science/physics/instrument.md``, section 3c):
+    ``dn``
     is a ``LayerKind.DIGITAL_NUMBER`` layer with unit ``"DN"`` and ``nodata=0`` only when
     ``zero_reserved`` is True (otherwise a valid reading can be 0 and no value may be declared
     no-data); ``valid`` and ``saturated`` are ``LayerKind.MASK`` layers (``bool`` for Zarr,

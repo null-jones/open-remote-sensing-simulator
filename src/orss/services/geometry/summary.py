@@ -1,7 +1,9 @@
 """What a run will produce, said before anything is rendered."""
 
 import math
+from dataclasses import replace
 
+from orss.geo import TerrainSurface
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.models import (
     Band,
@@ -107,13 +109,14 @@ def _sun(bundle: RunBundle) -> SunSummary | None:
     )
 
 
-def summarise_run(bundle: RunBundle) -> RunSummary:
+def summarise_run(bundle: RunBundle, terrain: TerrainSurface | None = None) -> RunSummary:
     """The camera, pixels, footprint, bands, grids, sun and outputs of a loaded run.
 
     Lengths are metres and angles degrees, in the scene frame (x east, y north, z up).
-    Flat ground and the conventions of :class:`~orss.services.geometry.camera.Camera`.
+    The conventions of :class:`~orss.services.geometry.camera.Camera`, on flat ground or on
+    ``terrain``.
     """
-    camera = Camera.of(bundle.sensor, bundle.acquisition)
+    camera = replace(Camera.of(bundle.sensor, bundle.acquisition), terrain=terrain)
     run, grid = bundle.run, bundle.spectral_grid
     step = run.transfer_step_nm
     position = camera.position_m

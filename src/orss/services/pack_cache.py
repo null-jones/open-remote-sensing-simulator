@@ -29,6 +29,7 @@ from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
+from orss._folders import cache_dir
 from orss._fsutil import try_lock
 from orss.errors import MaterialError
 from orss.materials.pack import MaterialPack
@@ -73,14 +74,8 @@ def pack_cache_root() -> Path | None:
         return None
     if given:
         return Path(given)
-    try:
-        if sys.platform == "darwin":
-            base = Path.home() / "Library" / "Caches"
-        else:
-            base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    except RuntimeError:  # no home directory
-        return None
-    return base / "orss" / "material-packs"
+    base = cache_dir()
+    return None if base is None else base / "material-packs"
 
 
 @lru_cache(maxsize=1)

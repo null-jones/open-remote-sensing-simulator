@@ -6,12 +6,13 @@ the shape. An upright extruded polygon also keeps its footprint (``outlines``).
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import NDArray
 
 from orss.scene.footprints import Rings, to_world
+from orss.scene.placement import Placement
 from orss.scene.polygon import make_polygon
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import (
@@ -104,6 +105,22 @@ def _rotations(degrees: FloatArray) -> FloatArray:
     # Right angles give exact zeros, so that touching faces touch exactly.
     r[np.abs(r) < 1e-12] = 0.0
     return r
+
+
+def seated(items: Instances, seats: Mapping[str, Placement]) -> Instances:
+    """``items`` as they stand on terrain (see :func:`orss.scene.placement.seat_scene`)."""
+    center, rotation = items.center.copy(), items.rotation.copy()
+    extent, radius = items.extent.copy(), items.round_radius.copy()
+    for k, name in enumerate(items.names):
+        seat = seats[name]
+        px, py = seat.pivot[:2]
+        center[k] = seat.pivot + seat.rotation @ (items.center[k] - (px, py, 0.0))
+        rotation[k] = seat.rotation @ items.rotation[k]
+        if seat.seat == "tilt":
+            # the oriented box's own reach, not that of the box round its upright one
+            extent[k] = np.abs(rotation[k]) @ items.half[k]
+            radius[k] = np.nan
+    return replace(items, center=center, rotation=rotation, extent=extent, round_radius=radius)
 
 
 def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instances:

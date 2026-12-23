@@ -4,7 +4,7 @@
   coverage, and optional material-category and material-name filters.
 * :class:`ProcessingOptions`: missing-sample marking, gap filling, clipping, the coverage
   floor, the scale check and the interpolate-versus-rebin rule, with defaults justified in
-  ``docs/physics/materials.md`` section 4.
+  ``docs/science/physics/materials.md`` section 4.
 * :class:`ClassRule`: ordered rules that assign a spectrum to a material class; a spectrum
   no rule matches takes its ``material_category`` as its class.
 
@@ -387,7 +387,8 @@ _LEGACY_OPTIONS: Final[dict[str, Any]] = {
 class ProcessingOptions:
     """How each selected spectrum is checked, repaired and resampled.
 
-    The rules are in ``docs/physics/materials.md`` section 4; the defaults are justified there.
+    The rules are in ``docs/science/physics/materials.md`` section 4; the defaults are justified
+    there.
 
     Args:
         max_gap_nm: widest run of missing samples, measured between the two valid samples that
@@ -411,7 +412,8 @@ class ProcessingOptions:
             Default 2.
         min_measured_fraction: the share of the pack range, weighted by nanometres, that must
             have a finite pack value for a spectrum to be kept. Default 0.55 (GHISA CONUS spectra
-            measure 0.605 of 400 to 2500 nm; see ``docs/physics/materials.md`` section 4.6). When
+            measure 0.605 of 400 to 2500 nm; see ``docs/science/physics/materials.md`` section 4.6).
+            When
             the pack range extends beyond 400 to 2500 nm the share is taken over the part of the
             pack range inside 400 to 2500 nm.
         required_ranges_nm: ``(low_nm, high_nm)`` pairs that must be fully measured. Default
@@ -685,7 +687,7 @@ class RuleCriteria:
             must match, so use ``*moist*`` for "contains") on ``material_name``; any matches.
         subcategories: ``material_subcategory`` values (exact, case-insensitive), for example
             ``("Road asphalt",)`` (SLUM). The values of a release are in
-            ``docs/physics/materials.md`` section 5.1.
+            ``docs/science/physics/materials.md`` section 5.1.
         collections: collection ids (``"slum"``).
         description_patterns: globs on the whole ``sample_description`` (free text of the
             sample, for example SLUM's "... Status: Weathered. ...").

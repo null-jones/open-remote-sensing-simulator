@@ -502,9 +502,9 @@ def test_brdf_only_lambertian() -> None:
 
 
 def test_ground_type() -> None:
-    """WP-1.2 AC2: the ground is flat in v0; its type may be omitted."""
+    """WP-1.2 AC2: the ground is flat unless it says 'terrain'; its type may be omitted."""
     SceneSpec.model_validate(scene(ground={"type": "flat", "material": "soil"}))
-    assert found(scene(ground={"type": "terrain", "material": "soil"})) == [
+    assert found(scene(ground={"type": "hills", "material": "soil"})) == [
         ("/ground/type", IssueCode.INVALID_CHOICE)
     ]
 

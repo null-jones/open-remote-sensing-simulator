@@ -1,0 +1,402 @@
+/* The frame around the pages: rail, top bar, project menu, and the page without a project.
+   Colours, sizes and times come from ui/tokens.css. `#ui` matches nothing: as in ui/ui.css, it
+   ranks these rules above the parts' own. */
+.app {
+  display: flex;
+}
+.app > .frame-rail {
+  display: flex;
+  flex: none;
+}
+.app > .frame-column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.frame-rail:is(.ui, #ui) .ui-rail {
+  overflow: auto;
+}
+.frame-rail:is(.ui, #ui) .frame-home {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 2px;
+  border-radius: var(--ui-radius);
+  color: var(--ui-ink);
+}
+.frame-rail:is(.ui, #ui) .frame-documents {
+  display: grid;
+  justify-items: center;
+  gap: var(--ui-1);
+  width: 64px;
+  padding: 8px 0 7px;
+  border-radius: var(--ui-radius);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-s);
+  text-decoration: none;
+  transition:
+    background var(--ui-quick),
+    color var(--ui-quick);
+  & svg {
+    width: 26px;
+    height: 26px;
+    stroke-width: 1.6;
+  }
+  &:hover,
+  &[aria-current] {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+  &[aria-current] svg {
+    color: var(--ui-accent);
+  }
+}
+
+.frame-rail:is(.ui, #ui) .frame-licences {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 32px;
+  height: 32px;
+  margin-top: var(--ui-1);
+  border-radius: var(--ui-radius);
+  color: var(--ui-muted);
+  &:hover {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+}
+
+.frame-top:is(.ui, #ui) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--ui-3);
+  min-height: var(--ui-top);
+  padding: 0 var(--ui-3);
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  /* The rail shows the stage. The heading is where focus arrives and what a screen reader
+     reads there; it is never seen. */
+  & h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  & .frame-project {
+    min-width: 0;
+    border-color: transparent;
+    color: var(--ui-ink);
+    font-weight: 600;
+    & span {
+      overflow: hidden;
+      max-width: 220px;
+      text-overflow: ellipsis;
+    }
+  }
+  & .frame-end {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-2);
+    margin-left: auto;
+  }
+  & .ui-button[data-kind='main'] {
+    min-height: var(--ui-control);
+    font-size: var(--ui-text);
+  }
+  /* The button's own `inset` of a popover is replaced: the menu hangs under its button. */
+  & .frame-menu {
+    position: fixed;
+    inset: var(--ui-top) auto auto calc(var(--ui-rail) + var(--ui-1));
+    width: min(320px, calc(100vw - 16px));
+    max-height: calc(100vh - var(--ui-top) - var(--ui-4));
+    margin: 0;
+    padding: var(--ui-2);
+    overflow: auto;
+    border: 1px solid var(--ui-edge);
+    border-radius: var(--ui-radius);
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+    box-shadow: 0 8px 26px var(--ui-shade);
+    opacity: 0;
+    transform: translateY(-4px);
+    transition:
+      opacity var(--ui-quick) var(--ui-ease),
+      transform var(--ui-quick) var(--ui-ease);
+    &:popover-open {
+      opacity: 1;
+      transform: none;
+    }
+    @starting-style {
+      &:popover-open {
+        opacity: 0;
+        transform: translateY(-4px);
+      }
+    }
+    & section + section {
+      margin-top: var(--ui-2);
+      padding-top: var(--ui-2);
+      border-top: 1px solid var(--ui-line);
+    }
+    & .frame-head {
+      justify-content: space-between;
+    }
+    & h2 {
+      padding: 2px var(--ui-2);
+      color: var(--ui-muted);
+      font-weight: 400;
+    }
+    /* Many projects scroll in their own list, so that "New" stays in sight. */
+    & section[aria-label='Projects'] ul {
+      max-height: 32vh;
+      overflow: auto;
+    }
+    & input[type='search'] {
+      width: 100%;
+    }
+    & a {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: var(--ui-3);
+      min-height: var(--ui-control);
+      padding: 0 var(--ui-2);
+      border-radius: 4px;
+      color: inherit;
+      text-decoration: none;
+      &:hover {
+        background: var(--ui-chosen);
+      }
+      & span:first-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      & .ui-label {
+        flex: none;
+        font-size: var(--ui-text-s);
+      }
+    }
+    /* One line each, like the links above. */
+    & .frame-new .ui-button {
+      justify-content: flex-start;
+      width: 100%;
+      min-height: var(--ui-control);
+      padding: 0 var(--ui-2);
+      border: 0;
+      border-radius: 4px;
+      font-size: var(--ui-text);
+      &:hover {
+        background: var(--ui-chosen);
+      }
+    }
+    & a[aria-current] {
+      background: var(--ui-chosen);
+      box-shadow: inset 2px 0 var(--ui-accent);
+    }
+  }
+}
+
+.frame-form {
+  display: grid;
+  gap: var(--ui-3);
+  & label,
+  & > div {
+    display: grid;
+    gap: var(--ui-1);
+    justify-items: stretch;
+  }
+  & .ui-row {
+    justify-content: flex-start;
+  }
+  & input,
+  & textarea {
+    min-height: var(--ui-control);
+    padding: 3px 8px;
+    border: 1px solid var(--ui-edge);
+    border-radius: 4px;
+    background: var(--ui-well);
+    color: var(--ui-ink);
+    font: inherit;
+  }
+  & textarea {
+    resize: vertical;
+  }
+  & footer .ui-button[data-kind='main'] {
+    min-height: var(--ui-control);
+    font-size: var(--ui-text);
+  }
+}
+
+/* Without a project: what there is to open, and the two ways to start. */
+.start:is(.ui, #ui) {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: var(--ui-5);
+  min-height: 100%;
+  padding: 56px var(--ui-4) var(--ui-5);
+  background: var(--ui-bg);
+  & > * {
+    width: min(460px, 100%);
+    animation: ui-rise var(--ui-move) var(--ui-ease);
+  }
+  & .start-head {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: var(--ui-2);
+  }
+  & h1 {
+    font-size: var(--ui-text-l);
+  }
+  & .start-actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2);
+  }
+  /* The newest project: the likeliest thing to open. */
+  & .start-list a[data-newest] {
+    min-height: 56px;
+    margin-bottom: var(--ui-3);
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: var(--ui-accent);
+    color: var(--ui-on-accent);
+    font-size: var(--ui-text-main);
+    &:hover {
+      filter: brightness(1.08);
+    }
+    & .ui-label {
+      color: inherit;
+    }
+  }
+  & .start-list a {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--ui-3);
+    min-height: 44px;
+    padding: 0 var(--ui-3);
+    border-bottom: 1px solid var(--ui-line);
+    color: inherit;
+    text-decoration: none;
+    transition: background var(--ui-quick);
+    &:hover {
+      background: var(--ui-raised);
+    }
+    & span:first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    & .ui-label {
+      flex: none;
+    }
+  }
+}
+
+/* A phone: the stages at the bottom, Documents with them. */
+@media (max-width: 599px) {
+  .app {
+    flex-direction: column;
+  }
+  .app > .frame-column {
+    order: 0;
+  }
+  .app > .frame-rail {
+    display: block;
+    order: 1;
+  }
+  .frame-rail:is(.ui, #ui) .ui-rail {
+    position: static;
+    display: flex;
+    flex-direction: row;
+    padding: 5px var(--ui-2);
+    & ol {
+      flex: 3;
+      gap: var(--ui-1);
+    }
+    & .ui-rail-end {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      flex: 1;
+      margin: 0;
+    }
+    & .frame-licences {
+      margin: 0;
+    }
+    & li :is(a, button),
+    & .frame-documents {
+      display: grid;
+      grid-auto-flow: row;
+      gap: 0;
+      width: 100%;
+      min-height: 48px;
+      padding: 4px 0;
+      font-size: var(--ui-text-s);
+      & svg {
+        width: 20px;
+        height: 20px;
+      }
+    }
+    /* No room for the word beside the icon: a shape at its corner, a diamond for what needs
+       a look and a ring for what is under way. The word is still read out with the stage.
+       Borders, so that the shape stays in forced colours. */
+    & .ui-rail-mark {
+      position: absolute;
+      top: 4px;
+      left: calc(50% + 12px);
+      box-sizing: border-box;
+      width: 8px;
+      height: 8px;
+      margin: 0;
+      overflow: hidden;
+      border: 4px solid;
+      font-size: 0;
+      transform: rotate(45deg);
+      &[data-calm] {
+        border-width: 2px;
+        border-radius: 50%;
+      }
+    }
+  }
+  .frame-top:is(.ui, #ui) {
+    gap: var(--ui-2);
+    padding: 0 var(--ui-2);
+    & .frame-project span {
+      max-width: 150px;
+    }
+    & .frame-menu {
+      inset: var(--ui-top) var(--ui-2) auto;
+      width: auto;
+    }
+  }
+}
+
+/* A page that says a project is not there: its heading stands where a stage's would. */
+.empty h1 {
+  font-size: var(--ui-text-l);
+}
+
+/* Forced colours drop the background and the bar that mark the open project. */
+@media (forced-colors: active) {
+  .frame-top:is(.ui, #ui) .frame-menu a[aria-current] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* What the rail only announces must not hang a pixel below a narrow window. */
+.frame-rail:is(.ui, #ui) > .ui-sr {
+  top: 0;
+}

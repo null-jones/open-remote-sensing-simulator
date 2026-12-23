@@ -15,7 +15,7 @@ Every other ORSS subpackage builds on these types and conventions:
   resolve or that a grid end cuts off.
 
 The equations, quadrature rule, NaN rules and references are in
-``docs/physics/spectral.md``.
+``docs/science/physics/spectral.md``.
 """
 
 from orss.core.grid import SpectralGrid

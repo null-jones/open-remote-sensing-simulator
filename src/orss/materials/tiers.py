@@ -1,7 +1,8 @@
 """What a pack spectrum measures: its reflectance tier and its measurement scale.
 
 A pack value is used as a Lambertian reflectance. Whether that is a good model depends on how
-the spectrum was measured (``docs/physics/materials.md`` section 5.2). This module derives two
+the spectrum was measured (``docs/science/physics/materials.md`` section 5.2). This module derives
+two
 labels from the source row, with documented rules:
 
 * :func:`reflectance_tier`: ``"A"`` to ``"D"`` from the measurement geometry, with the expected
@@ -76,7 +77,7 @@ MAX_WATER_BAND_MISSING_FRACTION: Final = 0.30
 
 @dataclass(frozen=True, slots=True)
 class ReflectanceTier:
-    """One tier of the table in ``docs/physics/materials.md`` section 5.2.
+    """One tier of the table in ``docs/science/physics/materials.md`` section 5.2.
 
     Attributes:
         tier: ``"A"``, ``"B"``, ``"C"``, ``"D"`` or ``"unknown"``.
