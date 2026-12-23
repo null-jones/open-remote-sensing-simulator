@@ -10,7 +10,7 @@ from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
 
 from orss.errors import RunResourceError
 from orss.render import renderer
-from orss.services.run.estimate import estimate_run
+from orss.services.run.estimate import SKY_BASES, estimate_run
 from orss.services.run.pipeline import check_resources
 from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
@@ -36,6 +36,25 @@ def test_the_estimate_counts_the_tile_budget_of_the_machine(
         found[gib] = estimate_run(bundle).memory_bytes
     assert found[8] == found[16]
     assert found[8] - found[4] == 2**30
+
+
+def test_a_small_machine_is_told_of_one_tile_at_least(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a pretended 1 GiB machine the budget for tiles is 256 MiB, less than one tile of
+    128 px: the figure before planning counts the tile, as the plan does."""
+    bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=128)))
+    _pretend(monkeypatch, 1)
+    estimate = estimate_run(bundle)
+    one = renderer.tile_bytes(
+        renderer.RenderSettings(samples_per_pixel=bundle.run.samples_per_pixel, tile_size=128),
+        128,
+        128,
+        SKY_BASES,
+        10,
+    )
+    assert one > 256 * 2**20
+    assert estimate.memory_bytes - estimate.beside_bytes > one
 
 
 def test_a_run_of_which_one_tile_does_not_fit_is_refused(

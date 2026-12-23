@@ -10,7 +10,7 @@ materials directly, for what the document format cannot say yet (leaves, texture
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Protocol
@@ -33,6 +33,7 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
+from orss.render.load import HistoryLoad
 from orss.render.mapped import MappedSlots, mixed_curve
 from orss.render.materials import (
     BiLambertian,
@@ -142,6 +143,8 @@ class RenderScene:
     files: Mapping[str, str] = field(default_factory=dict)
     #: the ground the objects were seated on, instead of the plane z = 0
     terrain: TerrainSurface | None = None
+    #: what renders of this scene have found by piloting it (:meth:`Renderer.history_load`)
+    pilots: dict[Hashable, HistoryLoad] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         # a layer's material goes into surface_reflectance with its share alone, so a map on

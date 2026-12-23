@@ -21,7 +21,13 @@ from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
 from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import Curve
-from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render, pilot_load
+from orss.render.renderer import (
+    NoiseSamples,
+    RenderEstimate,
+    RenderSettings,
+    estimate_render,
+    pilot_load,
+)
 from orss.render.renderer import Renderer as PathRenderer
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
@@ -162,7 +168,7 @@ class RenderBackend(Protocol):
         """Ready to trace."""
         ...
 
-    def memory_bytes(
+    def trace_estimate(
         self,
         scene: RenderScene,
         camera: Camera,
@@ -173,9 +179,10 @@ class RenderBackend(Protocol):
         shadow_splits: int = 4,
         solar_zenith_deg: float = 30.0,
         solar_azimuth_deg: float = 180.0,
-    ) -> int:
-        """Peak bytes of tracing, without what the caller keeps of finished tiles. Traces a few
-        pixels of the scene, at the sun given, to see what its paths make."""
+    ) -> RenderEstimate:
+        """Peak bytes of tracing, without what the caller keeps of finished tiles, and the side
+        of the tiles. Traces a few pixels of the scene, at the sun given, to see what its paths
+        make; :meth:`prepare` on the same scene does not do so again."""
         ...
 
 
@@ -208,7 +215,7 @@ class PathHistoryBackend:
             terrain=terrain,
         )
 
-    def memory_bytes(
+    def trace_estimate(
         self,
         scene: RenderScene,
         camera: Camera,
@@ -219,13 +226,15 @@ class PathHistoryBackend:
         shadow_splits: int = 4,
         solar_zenith_deg: float = 30.0,
         solar_azimuth_deg: float = 180.0,
-    ) -> int:
+    ) -> RenderEstimate:
         settings = _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits)
         seen = render_camera(camera)
-        histories = pilot_load(scene, seen, solar_zenith_deg, solar_azimuth_deg, settings)
+        histories = pilot_load(
+            scene, seen, solar_zenith_deg, solar_azimuth_deg, settings, n_sky_bases
+        )
         return estimate_render(
             scene, seen, settings, n_sky_bases, n_wavelengths, histories=histories
-        ).peak_bytes
+        )
 
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
         return _PathHistories(scene, request)
@@ -311,6 +320,12 @@ class _PathHistories:
         other.renderer.settings = replace(
             _settings(samples_per_pixel, seed, (), shadow_splits=self.request.shadow_splits),
             tile_size=_VARIANT_TILE_PX,
+        )
+        # a tile of the variant with no more paths than one of the run's fits, as that one
+        # does, without a pilot of its own
+        side = self.renderer.tile_size(self.request.wavelength_nm.size)
+        other.renderer.piloted = (
+            _VARIANT_TILE_PX**2 * samples_per_pixel > side**2 * self.request.samples_per_pixel
         )
         other.renderer.start_counts()  # a preview's tiles count for nothing in the run's
         return other

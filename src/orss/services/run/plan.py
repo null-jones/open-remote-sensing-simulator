@@ -779,22 +779,24 @@ def plan_run(
         [a for p in packs if p is not None for a in p.metadata.get("attributions", ())],
         resolver.spectra,
     )
-    estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
-    traced = backend.memory_bytes(
+    traced = backend.trace_estimate(
         compiled,
         traced_image,
         samples,
-        SKY_BASES,
+        # as the atmosphere's tables will have, so that the renderer finds this pilot
+        1 if bundle.atmosphere.model.type == "none" else SKY_BASES,
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,
         solar_zenith_deg=atmosphere.geometry.solar_zenith_deg,
         solar_azimuth_deg=atmosphere.geometry.solar_azimuth_deg,
     )
+    # a split tile makes the blocks of a streamed run shorter
+    estimate = estimate_run(bundle, preview=preview, settings=settings, tile_side=traced.tile_px)
     estimate = replace(
         estimate,
-        memory_bytes=traced + estimate.beside_bytes,
+        memory_bytes=traced.peak_bytes + estimate.beside_bytes,
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

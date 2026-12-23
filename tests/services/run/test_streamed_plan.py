@@ -109,7 +109,7 @@ def test_the_plan_of_a_streamed_run_counts_what_it_holds(
     plan = plan_run(bundle, path.parent)
     beside = estimate_run(bundle).beside_bytes
     assert plan.estimate.beside_bytes == beside
-    traced = plan.backend.memory_bytes(
+    traced = plan.backend.trace_estimate(
         plan.scene,
         plan.traced_camera,
         plan.samples_per_pixel,
@@ -118,4 +118,4 @@ def test_the_plan_of_a_streamed_run_counts_what_it_holds(
         (560.0, 650.0),
         shadow_splits=bundle.run.shadow_splits,
     )
-    assert plan.estimate.memory_bytes >= traced + beside - 50_000_000
+    assert plan.estimate.memory_bytes >= traced.peak_bytes + beside - 50_000_000

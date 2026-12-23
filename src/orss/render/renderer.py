@@ -326,6 +326,8 @@ class RenderEstimate:
     peak_bytes: int
     seconds: float
     tiles_in_flight: int
+    tile_px: int
+    """Side of the tiles the renderer will trace, px."""
 
 
 def _split_spectra(scene: RenderScene) -> int:
@@ -359,10 +361,13 @@ def pilot_load(
     sun_zenith_deg: float,
     sun_azimuth_deg: float,
     settings: RenderSettings,
+    n_sky_bases: int,
 ) -> HistoryLoad | None:
     """:meth:`Renderer.history_load` of a scene before a renderer is made for it, for
     :func:`estimate_render`. ``None`` too where no renderer can be made: preparing the render
     says why."""
+    if settings.sky_sampling is None:  # as the renderer will, with its bases
+        settings = replace(settings, sky_sampling=n_sky_bases > 1)
     try:
         return Renderer(
             scene, camera, sun_zenith_deg, sun_azimuth_deg, settings=settings
@@ -425,10 +430,18 @@ def estimate_render(
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)
+    if rust_loop.would_trace(scene.materials, terrain is not None, settings.samples_per_pixel):
+        peak += rust_loop.scene_copy_bytes_of(
+            sum(len(m.faces) for m in scene.meshes),
+            len(scene.meshes),
+            len(scene.instances),
+            sum(len(i.materials) for i in scene.instances),
+            scene.materials.textures,
+        )
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
-    return RenderEstimate(int(peak), float(seconds), int(in_flight))
+    return RenderEstimate(int(peak), float(seconds), int(in_flight), side)
 
 
 _TIE_SHARE = 1e-6
@@ -660,7 +673,8 @@ class Renderer:
         self.required_nm = required_nm
         self.shadows_covered = shadows_covered
         self.start_counts(scene.issues)
-        self._load: tuple[tuple[RenderSettings, Camera], HistoryLoad] | None = None
+        #: False where the tiles are known to fit without looking (:meth:`history_load`)
+        self.piloted = True
         #: the side of the tiles last listed by :meth:`blocks`, px
         self._tiled: int | None = None
         self.terrain = terrain
@@ -831,22 +845,47 @@ class Renderer:
 
     def history_load(self) -> HistoryLoad | None:
         """What the scene's path histories take, from a pilot of up to 256 pixels
-        (:mod:`orss.render.load`), made once; ``None`` for tiles too small to need it."""
+        (:mod:`orss.render.load`); ``None`` for tiles too small to need it, and where
+        :attr:`piloted` is off.
+
+        The pilot is kept with the scene, by the view, the sun and the settings it traces with,
+        so planning a run and rendering it pilot once. It draws from a seed of its own and
+        samples an isotropic sky with the run's sun radius left out: what hardly changes the
+        number of histories is not taken from the run, so that planning, which has no sky
+        bases yet, and a process that computes it again get the same figures."""
         rows, cols, size = self.camera.rows, self.camera.cols, self.settings.tile_size
-        if min(size, rows) * min(size, cols) <= PILOT_ABOVE_PIXELS:
+        if not self.piloted or min(size, rows) * min(size, cols) <= PILOT_ABOVE_PIXELS:
             return None
-        wanted = (self.settings, self.camera)
-        if self._load is None or self._load[0] != wanted:
+        settings = replace(
+            self._trace_settings(),
+            noise_sub_nets=False,
+            surface_shares=False,
+            sun_radius_deg=glint.sun_angular_radius_deg(),
+        )
+        wanted = (self.camera, self.sun_zenith_deg, self.sun_azimuth_deg, settings)
+        load = self.scene.pilots.get(wanted)
+        if load is None:
+            key = int(np.random.SeedSequence(0).generate_state(1, np.uint64)[0])
             found = []
-            for block in patches(rows, cols, self.settings.samples_per_pixel):
-                result = self._trace(block, None)
+            for block in patches(rows, cols, settings.samples_per_pixel):
+                result = trace_block(
+                    self._trace_scene,
+                    self.camera,
+                    self.sun,
+                    self.sky_bases[:1],  # the isotropic one
+                    settings,
+                    key,
+                    block,
+                    None,
+                    self.check,
+                )
                 h = result.histories
                 width = h.symbols.shape[1]
                 found.append(
                     Patch(block[2] * block[3], h.n_records, h.n_pairs, h.key.copy(), width)
                 )
-            self._load = (wanted, history_load(found))
-        return self._load[1]
+            load = self.scene.pilots[wanted] = history_load(found)
+        return load
 
     def tile_memory(self, block: tuple[int, int, int, int], n_wavelengths: int = 0) -> int:
         """Estimated peak bytes of tracing ``block`` and shading it at ``n_wavelengths``."""

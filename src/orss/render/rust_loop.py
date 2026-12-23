@@ -74,17 +74,25 @@ def unsupported_features(
     scene: TraceScene, sky: Sequence[SkyBasis], settings: TraceSettings
 ) -> list[str]:
     """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
-    table = scene.materials
-    needed = (
-        scene.terrain is not None,
+    needed = _needed(
+        scene.materials, scene.terrain is not None, supported_sky(sky), settings.samples_per_pixel
+    )
+    return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
+
+
+def _needed(
+    table: MaterialTable, has_terrain: bool, sky_supported: bool, samples_per_pixel: int
+) -> tuple[bool, ...]:
+    """Which of :data:`UNSUPPORTED_FEATURES`, in their order."""
+    return (
+        has_terrain,
         bool((table.kind == GLOSS).any()),
         table.has_specular,
-        not supported_sky(sky),
-        settings.samples_per_pixel > 1 << 16,
+        not sky_supported,
+        samples_per_pixel > 1 << 16,
         # what is not named here or above is left to the Python tracer
         bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
     )
-    return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
 
 
 def supported_sky(bases: Sequence[SkyBasis]) -> bool:
@@ -210,16 +218,37 @@ def texture_rows(textures: Sequence[Texture]) -> tuple[list[np.ndarray], list[tu
     return images, rows
 
 
+def would_trace(table: MaterialTable, has_terrain: bool, samples_per_pixel: int) -> bool:
+    """Whether a render of such a scene, under a sky of isotropic and tabulated bases, is traced
+    by the core's loop: for the memory estimate, before there is a renderer."""
+    return (
+        rust_core.module() is not None
+        and rust_core.choice() in LOOP_CHOICES
+        and not any(_needed(table, has_terrain, True, samples_per_pixel))
+    )
+
+
 def scene_copy_bytes(geometry: Geometry, textures: Sequence[Texture]) -> int:
     """Bytes of the core's own copy of the geometry and the texture images of a scene
     (:func:`compile_scene`), held for the whole run beside Python's; the other tables are
     small. For the memory estimate of a render."""
-    faces, instances = len(geometry.v0), len(geometry.mesh_of)
+    return scene_copy_bytes_of(
+        len(geometry.v0),
+        len(geometry.face_offset),
+        len(geometry.mesh_of),
+        len(geometry.material_table),
+        textures,
+    )
+
+
+def scene_copy_bytes_of(
+    faces: int, meshes: int, instances: int, slots: int, textures: Sequence[Texture]
+) -> int:
+    """:func:`scene_copy_bytes` from the counts alone."""
     # per face: three points (72), three normals (72), smooth (1), uvs (48) and slot (4);
     # per mesh: its first face; per instance: two 3 x 3 matrices (144), translation (24), id
     # (8), mesh, slot offset and class (4 each); per instance and slot: the material
-    total = 197 * faces + 4 * len(geometry.face_offset) + 188 * instances
-    total += 4 * len(geometry.material_table)
+    total = 197 * faces + 4 * meshes + 188 * instances + 4 * slots
     images = {id(t.values): t.values.size * (4 if t.table is None else 1) for t in textures}
     # and each texture's values of the 256 levels
     return total + sum(images.values()) + sum(1024 for t in textures if t.table is not None)

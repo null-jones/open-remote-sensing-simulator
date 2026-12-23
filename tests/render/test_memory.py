@@ -16,11 +16,12 @@ from orss import rust_core
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
 from orss.render import renderer as renderer_module
+from orss.render import rust_loop
 from orss.render.camera import Camera
 from orss.render.geometry import box_mesh, plane_mesh, transform_matrix
 from orss.render.load import HistoryLoad, Patch, history_load, patches
 from orss.render.materials import BiLambertian, Lambertian
-from orss.render.renderer import Renderer, estimate_render, tile_bytes
+from orss.render.renderer import Renderer, estimate_render, pilot_load, tile_bytes
 from orss.render.scene import RenderScene
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -129,10 +130,8 @@ def test_tiles_split_to_fit_give_the_same_picture(
 
 def _heavy(renderer: Renderer) -> None:
     """Give ``renderer`` the load of leaves at many samples, without piloting it."""
-    renderer._load = (
-        (renderer.settings, renderer.camera),
-        HistoryLoad(2000.0, 800.0, 200_000, 256, 0.9, 40),
-    )
+    load = HistoryLoad(2000.0, 800.0, 200_000, 256, 0.9, 40)
+    renderer.history_load = lambda: load  # type: ignore[method-assign]
 
 
 def _pretend(monkeypatch: pytest.MonkeyPatch, gib: int) -> None:
@@ -187,8 +186,7 @@ def test_the_estimate_of_the_tiles_follows_the_renderer() -> None:
         settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
     )
     _heavy(renderer)
-    assert renderer._load is not None
-    load = renderer._load[1]
+    load = renderer.history_load()
     estimate = estimate_render(
         renderer.scene, renderer.camera, renderer.settings, 1, 200, histories=load
     )
@@ -245,3 +243,38 @@ def test_the_estimate_holds_against_the_measured_peak(name: str) -> None:
 @pytest.mark.parametrize("name", ["colours400", "bases9_noise3", "leaves64", "splits16"])
 def test_the_estimate_holds_for_large_tiles(name: str) -> None:
     _check(name)
+
+
+def test_a_pilot_is_the_same_wherever_it_is_made() -> None:
+    """Planning pilots without the sky's bases and with a seed of zero, a render with both: what
+    is kept with the scene must be what the render would have found by itself."""
+    camera = Camera(64, 64, 0.2)
+    planned = pilot_load(_leaves(), camera, 40.0, 150.0, settings(tile_size=64), 2)
+    rendered = Renderer(
+        _leaves(),
+        camera,
+        40.0,
+        150.0,
+        sky_bases=(IsotropicSky(), GRADED),
+        settings=settings(tile_size=64, seed=11, surface_reflectance=True),
+        sun_angular_radius_deg=0.27,
+    )
+    assert planned is not None
+    assert rendered.history_load() == planned
+
+
+@pytest.mark.parametrize("loop", ["python", "rust"])
+def test_the_estimate_counts_the_cores_copy_of_the_scene(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the Rust loop chosen the estimate is larger by :func:`rust_loop.scene_copy_bytes`."""
+    if rust_core.module() is None:
+        pytest.skip("the Rust core is not built")
+    scene, camera = _leaves(), Camera(32, 32, 0.2)
+    monkeypatch.setenv("ORSS_CORE", "python")
+    without = estimate_render(scene, camera, settings(), 1, 3).peak_bytes
+    monkeypatch.setenv("ORSS_CORE", loop)
+    found = estimate_render(scene, camera, settings(), 1, 3).peak_bytes
+    copy = rust_loop.scene_copy_bytes(scene.geometry(np.zeros(3)), scene.materials.textures)
+    assert copy > 0
+    assert found - without == (copy if loop == "rust" else 0)
