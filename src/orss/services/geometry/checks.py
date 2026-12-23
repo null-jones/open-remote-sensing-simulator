@@ -169,22 +169,36 @@ def _each(names: Sequence[str], words: str) -> list[tuple[str, tuple[str, ...]]]
 
 
 def _over_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
-    """Objects over the water, whose ground is the water's surface: what of them is below it is
-    said by the renderer (and refused if that is all of them)."""
+    """Objects with water under any of their footprint. Their ground is the water's surface,
+    at ``level_m``."""
     water = scene.water
     if water is None:
         return np.zeros(len(items), bool)
     if water.outline is None:
         return np.ones(len(items), bool)
+    # imported here: most checks have no water
+    from orss.render.water_document import over_water
+
     outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
-    inside: NDArray[np.bool_] = outline.evaluate(items.center[:, :2]) > 0
-    return inside
+    out = np.zeros(len(items), bool)
+    for k in range(len(items)):
+        footprint = footprint_of(items, k)
+        last = np.flatnonzero(footprint.following != np.arange(len(footprint.points)) + 1)
+        out[k] = over_water(np.split(footprint.points, last[:-1] + 1), outline)
+    return out
 
 
 def _below_ground(
-    items: Instances, z_of: Mapping[str, float], found: _Found, wet: NDArray[np.bool_]
+    items: Instances,
+    z_of: Mapping[str, float],
+    found: _Found,
+    wet: NDArray[np.bool_],
+    level_m: float,
 ) -> None:
-    low, high = items.low[:, 2], items.high[:, 2]
+    """``wet`` objects are over water at ``level_m``: the water is their ground."""
+    # heights above what is under each object
+    base = np.where(wet, level_m, 0.0)
+    low, high = items.low[:, 2] - base, items.high[:, 2] - base
     height = high - low
     patch = flat(items)
     coplanar = np.flatnonzero(patch & (np.abs(low) < COPLANAR_M) & (np.abs(high) < COPLANAR_M))
@@ -197,6 +211,21 @@ def _below_ground(
             [_label(items, k) for k in coplanar[:_EXAMPLES]],
             "Lift painted patches to translation_m z = 0.01",
             lines=_each(_things(items, coplanar), "lies in the ground's surface"),
+        )
+    sunk = np.flatnonzero(wet & (high <= 1e-6) & (low < -COPLANAR_M))
+    if len(sunk):
+        found.add(
+            "under_water",
+            f"{_plural(len(_things(items, sunk)))} wholly under the water (level "
+            f"{_n(level_m)} m), which a run refuses",
+            _things(items, sunk),
+            [
+                f"{_label(items, k)} at {_at(items.center[k])} reaches up to "
+                f"{_n(items.high[k, 2])} m"
+                for k in sunk[:_EXAMPLES]
+            ],
+            "Raise them above the water, move them outside its outline, or remove them",
+            lines=_each(_things(items, sunk), "is under the water"),
         )
     tolerance = np.maximum(BURIED_M, BURIED_FRACTION * height)
     wholly = (high <= BURIED_M) & (low < -BURIED_M) & ~wet
@@ -247,10 +276,18 @@ def _below_ground(
 
 
 def _floating(
-    items: Instances, i: NDArray[np.intp], j: NDArray[np.intp], found: _Found, touching: BoolArray
+    items: Instances,
+    i: NDArray[np.intp],
+    j: NDArray[np.intp],
+    found: _Found,
+    touching: BoolArray,
+    wet: NDArray[np.bool_],
+    level_m: float,
 ) -> None:
+    """``wet`` objects are over water at ``level_m``: they hang if they are clear of it."""
     count = len(items)
-    low, high = items.low[:, 2], items.high[:, 2]
+    base = np.where(wet, level_m, 0.0)
+    low, high = items.low[:, 2] - base, items.high[:, 2] - base
     height = high - low
     grounded = low <= np.maximum(FLOATING_M, FLOATING_FRACTION * height)
     graph = coo_matrix(
@@ -264,9 +301,10 @@ def _floating(
         return
     # What is under each object: the highest top below its bottom among those it stands over.
     under = np.zeros(count)
+    top = items.high[:, 2]
     for a, b in ((i, j), (j, i)):
-        below = high[b] <= low[a] + CONTACT_TOLERANCE_M
-        np.maximum.at(under, a[below], high[b[below]])
+        below = top[b] <= items.low[a, 2] + CONTACT_TOLERANCE_M
+        np.maximum.at(under, a[below], top[b[below]] - base[a[below]])
     gap = low - under
     exempt = (
         _kinds(items.classes, _AIRBORNE)
@@ -287,7 +325,8 @@ def _floating(
     sizes = np.bincount(group[members], minlength=count)
     examples = []
     for k in firsts[:_EXAMPLES]:
-        over = "the ground" if under[k] <= 0 else "what is under it"
+        bare = "the water" if wet[k] else "the ground"
+        over = bare if under[k] <= 0 else "what is under it"
         others = sizes[group[k]] - 1
         carried = f" (with {_plural(int(others), 'other object')} on it)" if others else ""
         examples.append(
@@ -771,6 +810,17 @@ def check_geometry(
                 lines=[("horizon in the image", ())],
             )
 
+    if camera is not None and scene.water is not None and scene.water.level_m != 0:
+        level = scene.water.level_m
+        above = camera.altitude_m - level
+        if above > 0:
+            notes.append(
+                f"pixel sizes and the footprint are those at z = 0; on the water, at level_m = "
+                f"{_n(level)} m, pixels at nadir are "
+                f"{_n(camera.nadir_gsd_m * above / camera.altitude_m)} m, not "
+                f"{_n(camera.nadir_gsd_m)} m"
+            )
+
     total = len(items)
     things = len(set(items.things))
     counts = ObjectCounts(total=things)
@@ -781,7 +831,9 @@ def check_geometry(
         low, high = items.low.min(axis=0), items.high.max(axis=0)
         extent = SceneExtent(min_m=tuple(low.tolist()), max_m=tuple(high.tolist()))
         z_of = {n: scene.objects[n].transform.translation_m[2] for n in items.names}
-        _below_ground(items, z_of, found, _over_water(items, scene))
+        wet = _over_water(items, scene)
+        level_m = 0.0 if scene.water is None else scene.water.level_m
+        _below_ground(items, z_of, found, wet, level_m)
         i, j, looked = near_pairs(items, CONTACT_TOLERANCE_M)
         if looked < total:
             notes.append(
@@ -796,7 +848,7 @@ def check_geometry(
                 f"outlines are piled so thickly or are so complex that {unjudged} pairs of "
                 "neighbouring objects were not checked for overlap: simplify the outlines"
             )
-        _floating(sub, i, j, found, reach >= -CONTACT_TOLERANCE_M)
+        _floating(sub, i, j, found, reach >= -CONTACT_TOLERANCE_M, wet[: len(sub)], level_m)
         _overlapping(sub, i, j, reach, shared, found)
         if camera is not None:
             if terrain is not None:
