@@ -63,6 +63,7 @@ from orss.services.run.notes import sun_override_warning
 from orss.services.run.product import product_issues, require_product
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.run.terrain import RunGround, load_run_ground
+from orss.services.run.views import frame_views
 from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
@@ -781,9 +782,7 @@ def plan_run(
         if ground is None
         else ground.surface.triangle_count * 200 + (SEATING_BYTES if compiled.instances else 0),
     )
-    if atmosphere.gas_table_sha256 is not None:
-        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
-    return RunPlan(
+    plan = RunPlan(
         bundle,
         base,
         scene_dir,
@@ -815,4 +814,11 @@ def plan_run(
         resolver.gap_fills,
         ground,
         None if ground is None else seen,
+    )
+    if atmosphere.gas_table_sha256 is None:
+        return plan
+    views, _ = frame_views(plan)
+    count = 0 if views is None else len(views.nodes)
+    return replace(
+        plan, estimate=with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm, count)
     )

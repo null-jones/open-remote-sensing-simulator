@@ -230,11 +230,22 @@ as the truth about materials, and `toa_reflectance` or `radiance` for what the s
 the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
 scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
-**One view angle.** The atmosphere is computed for the view angle at the image centre and used for
-every pixel. The run computes the atmosphere again for the view directions of the frame's corners
-and edges and records the largest error for a dark target (reflectance 0.05) near 450 nm in
-`summary.json` (`view_angle_error`); above 1 % it warns and says at which part of the image. Wide
-fields of view in haze are affected most, bright targets and long wavelengths least.
+**View angle over the frame.** A narrow frame (`span (1 + 3 tan z) <= 1`, `span` the largest angle
+in degrees between a pixel's view and the centre's, `z` the centre's view zenith) takes the
+atmosphere at the centre's view for every pixel. A wider one takes it at **each pixel's own view**:
+tables at control points at most 1 degree apart, interpolated from a lattice of views, and blended
+between them. Such a run solves the lattice once instead of the centre view, and writes the number
+of control points and views into the provenance (`view_geometry`). What is still taken at the
+centre's view for the whole frame: the sampling-noise layers, the surroundings' own light, and
+the live picture.
+
+A wide frame falls back to one view, and says so in its warnings, when the atmosphere backend
+computes one view at a time, the aerosol's asymmetry is above 0.85, part of the frame is seen
+beyond 70 degrees, or part of the frame or its blur margin misses the Earth. Where only the blur
+margin is beyond 70 degrees, the margin takes the view at 70. Where one view serves the frame the run
+computes the atmosphere again for the directions of the frame's corners and edges and records the
+largest error for a dark target (reflectance 0.05) near 450 nm in `summary.json`
+(`view_angle_error`); above 1 % it warns.
 
 **Leaves.** A leaf transmits light only if its spectrum is a `library` or `class` spectrum of a
 leaf (`vegetation.leaf_broadleaf`, `vegetation.leaf_grass`, `vegetation.leaf_needle`), it is on a
@@ -327,6 +338,8 @@ job's log. The extra camera samples are at most 1 % of the run's (the first pass
 up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
 pass would add a good part to it. `orss run` on the command line makes none. The pictures are
 without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
+They also use the atmosphere of the view at the frame's centre, so where the finished product gives
+each pixel its own view (a wide frame), the edges of the live picture differ from it.
 
 ## From Python
 

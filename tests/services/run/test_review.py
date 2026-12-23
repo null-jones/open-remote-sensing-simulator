@@ -645,16 +645,14 @@ def _view(write_run: RunWriter, out: Path, pixels: int, atmosphere: str) -> dict
     return _summary(out)
 
 
-def test_a_wide_view_in_haze_warns_of_the_one_view_angle(
+def test_only_a_frame_with_one_view_reports_the_one_view_angle(
     write_run: RunWriter, tmp_path: Path
 ) -> None:
-    """512 m seen from 600 m reaches 30 degrees off the centre line in the corners."""
+    """512 m seen from 600 m reaches 30 degrees off the centre line in the corners: each pixel
+    has its own view and there is no one-view error to report; 8 m from 500 m has one view."""
     wide = _view(write_run, tmp_path / "wide", 64, "midlatitude_summer_hazy")
-    found = wide["view_angle_error"]
-    assert abs(found["error"]) > 0.01
-    assert found["view_zenith_deg"] > 25
-    for text in (wide["warnings"], wide["key_warnings"]):
-        assert any("one view angle" in t.lower() for t in text)
+    assert wide["view_angle_error"] is None
+    assert not any("one view" in t.lower() for t in wide["warnings"])
     narrow = write_run(
         plate_scene(0.05),
         sensor_document(pixels=16),
