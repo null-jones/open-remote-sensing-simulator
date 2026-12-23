@@ -1,0 +1,220 @@
+"""WP-1.16g: the memory a run needs. The estimate against the measured peak, and tiles that
+would not fit traced as smaller ones, to the same picture."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from tests.render.render_helpers import WL, curve, settings
+from tests.render.test_layer_average import compiled, with_lobes
+
+from orss.atmosphere.model import IsotropicSky
+from orss.atmosphere.sky import TabulatedSky
+from orss.render import renderer as renderer_module
+from orss.render.camera import Camera
+from orss.render.geometry import box_mesh, plane_mesh, transform_matrix
+from orss.render.load import HistoryLoad, Patch, history_load, patches
+from orss.render.materials import BiLambertian, Lambertian
+from orss.render.renderer import Renderer, estimate_render, tile_bytes
+from orss.render.scene import RenderScene
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import tile_memory
+
+GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(36)]] * 13)
+
+
+def _leaves() -> RenderScene:
+    from tests.render.render_helpers import parts_scene
+
+    rng = np.random.default_rng(4)
+    placed = [
+        (
+            plane_mesh(),
+            transform_matrix(
+                tuple(rng.uniform([-4, -4, 0.2], [4, 4, 2])),
+                tuple(rng.uniform(0, 180, 3)),
+                (1.2, 1.2, 1),
+            ),
+            [i % 3],
+        )
+        for i in range(120)
+    ]
+    placed.append((box_mesh(), transform_matrix((0, 1, 0.5), (0, 0, 0), (1, 1, 1)), [3]))
+    leaves = [
+        BiLambertian(curve(f"r{i}", 0.4, 0.3, 0.2 + 0.1 * i), curve(f"t{i}", 0.3, 0.4, 0.3))
+        for i in range(3)
+    ]
+    materials = [*leaves, Lambertian(curve("b", 0.5, 0.5, 0.5))]
+    return parts_scene(placed, materials, Lambertian(curve("g", 0.2, 0.3, 0.4)))
+
+
+def _traced(scene: RenderScene, budget: int) -> tuple[Renderer, dict[str, np.ndarray]]:
+    renderer = Renderer(
+        scene,
+        Camera(48, 56, 0.15, view_zenith_deg=15.0, view_azimuth_deg=180.0),
+        40.0,
+        150.0,
+        sky_bases=[IsotropicSky(), GRADED],
+        settings=settings(
+            seed=9,
+            samples_per_pixel=16,
+            shadow_splits=4,
+            tile_size=48,
+            workers=1,
+            noise_wavelength_nm=(550.0,),
+            surface_reflectance=True,
+            memory_budget_bytes=budget,
+        ),
+    )
+    shape = (48, 56)
+    out = {
+        "dir": np.zeros((*shape, 3), np.float32),
+        "sky": np.zeros((2, *shape, 3), np.float32),
+        "surface": np.zeros((*shape, 3), np.float32),
+        "noise_dir": np.zeros((4, *shape, 1), np.float32),
+        "noise_sky": np.zeros((4, 2, *shape, 1), np.float32),
+        "shadow": np.zeros(shape, np.float32),
+    }
+    for tile in renderer.tiles():
+        block, truth = tile.transfer(WL), tile.truth
+        r, c = block.row_offset, block.col_offset
+        h, w = block.shape
+        at = (slice(r, r + h), slice(c, c + w))
+        out["dir"][at] = block.k_dir
+        out["sky"][(slice(None), *at)] = block.k_sky
+        out["surface"][at] = tile.surface_reflectance(WL)
+        assert tile.noise is not None
+        out["noise_dir"][(slice(None), *at)] = tile.noise.k_dir
+        out["noise_sky"][(slice(None), slice(None), *at)] = tile.noise.k_sky
+        out["shadow"][at] = truth.shadow_fraction
+    return renderer, out
+
+
+@pytest.mark.parametrize("scene", [_leaves, lambda: with_lobes(compiled(wall=True))])
+def test_tiles_split_to_fit_give_the_same_picture(scene: Any) -> None:
+    """Leaves, and a layered ground with a gloss, a leaf and a mixture: a tile too large for the
+    budget is traced as tiles of 16 px. Surface reflectance, noise estimate and truth are the same
+    to the last bit; the transfer to a few units in the last place of float32, because a
+    history's spectra are multiplied in the order of the first path that met them, which depends
+    on the tile."""
+    built = scene()
+    whole, one = _traced(built, 2**40)
+    split, other = _traced(built, 1)
+    assert whole.tile_size() == 48
+    assert split.tile_size() == 16
+    assert len(split.blocks()) == 12
+    for name, values in one.items():
+        if name in ("dir", "sky"):  # 6e-8 is half a unit in the last place; 1.2e-7 was seen
+            np.testing.assert_allclose(other[name], values, rtol=5e-7, atol=0, err_msg=name)
+        else:
+            assert np.array_equal(values, other[name], equal_nan=True), name
+
+
+def _heavy(renderer: Renderer) -> None:
+    """Give ``renderer`` the load of leaves at many samples, without piloting it."""
+    renderer._load = (
+        (renderer.settings, renderer.camera),
+        HistoryLoad(2000.0, 800.0, 200_000, 256, 0.9, 40),
+    )
+
+
+@pytest.mark.parametrize("physical_gb", [8, 16])
+def test_no_more_tiles_at_once_than_fit_in_a_pretended_memory(
+    physical_gb: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages = physical_gb * 2**30 // 4096
+    monkeypatch.setattr(
+        renderer_module.os, "sysconf", lambda name: {"SC_PHYS_PAGES": pages}.get(name, 4096)
+    )
+    for load in (True, False):
+        renderer = Renderer(
+            _leaves(),
+            Camera(512, 512, 0.02),
+            40.0,
+            150.0,
+            settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
+        )
+        if load:
+            _heavy(renderer)
+        budget = renderer_module.memory_budget(renderer.settings)
+        side = renderer.tile_size(200)
+        block = (0, 0, side, side)
+        in_flight = renderer.tiles_in_flight(200)
+        assert budget <= physical_gb * 2**30 // 4
+        assert in_flight * renderer.tile_memory(block, 200) <= budget
+        assert all(max(b[2], b[3]) <= side for b in renderer.blocks(200))
+        assert (side < 128) == load
+
+
+def test_the_estimate_of_the_tiles_follows_the_renderer() -> None:
+    renderer = Renderer(
+        _leaves(),
+        Camera(256, 256, 0.04),
+        40.0,
+        150.0,
+        settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
+    )
+    _heavy(renderer)
+    assert renderer._load is not None
+    load = renderer._load[1]
+    estimate = estimate_render(
+        renderer.scene, renderer.camera, renderer.settings, 1, 200, histories=load
+    )
+    side = renderer.tile_size(200)
+    in_flight = renderer.tiles_in_flight(200)
+    assert estimate.tiles_in_flight == in_flight
+    assert estimate.peak_bytes >= in_flight * renderer.tile_memory((0, 0, side, side), 200)
+
+
+def test_a_small_tile_is_not_piloted() -> None:
+    renderer = Renderer(_leaves(), Camera(32, 32, 0.2), 40.0, 150.0, settings=settings())
+    assert renderer.history_load() is None
+    assert renderer.tile_memory((0, 0, 32, 32), 3) == tile_bytes(renderer.settings, 32, 32, 1, 3)
+
+
+def test_the_pilot_takes_the_densest_patches_and_extrapolates_histories() -> None:
+    """16 patches of 16 pixels, eight of them dense: per-pixel figures are the dense ones, and
+    histories that double with the pixels grow as their power one."""
+    found = [
+        Patch(
+            16,
+            1600 if i < 8 else 160,
+            800 if i < 8 else 80,
+            np.arange(10 * i, 10 * i + 10, dtype=np.uint64),
+            5,
+        )
+        for i in range(16)
+    ]
+    load = history_load(found)
+    assert load.pairs_per_pixel == 50.0
+    assert load.records_per_pixel == 100.0
+    assert (load.histories, load.pilot_pixels, load.width) == (160, 256, 5)
+    assert load.growth == pytest.approx(1.0, abs=1e-12)
+    assert len(patches(512, 512, 64)) == 16
+    assert patches(512, 512, 1024)[0][2:] == (2, 2)
+    assert patches(3, 3, 64) == [(0, 0, 3, 3)]
+
+
+def _check(name: str) -> None:
+    """``name``'s estimate is at least 0.9 of its measured peak. The upper bound is loose: the
+    allocators of macOS, where the model was fitted, and Linux differ, and these tiles are
+    small."""
+    found = tile_memory.measured(name)
+    assert found["estimate"] >= 0.9 * found["peak"], found
+    assert found["estimate"] <= 3.5 * found["peak"], found
+
+
+@pytest.mark.parametrize("name", ["small_colours", "small_leaves", "small_splits"])
+def test_the_estimate_holds_against_the_measured_peak(name: str) -> None:
+    _check(name)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["colours400", "bases9_noise3", "leaves64", "splits16"])
+def test_the_estimate_holds_for_large_tiles(name: str) -> None:
+    _check(name)

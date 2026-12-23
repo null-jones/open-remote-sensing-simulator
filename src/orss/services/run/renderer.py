@@ -17,6 +17,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.errors import RenderError
 from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
 from orss.render.glint import sun_angular_radius_deg
@@ -171,8 +172,11 @@ class RenderBackend(Protocol):
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
+        solar_zenith_deg: float = 30.0,
+        solar_azimuth_deg: float = 180.0,
     ) -> int:
-        """Peak bytes of tracing, without what the caller keeps of finished tiles."""
+        """Peak bytes of tracing, without what the caller keeps of finished tiles. Traces a few
+        pixels of the scene, at the sun given, to see what its paths make."""
         ...
 
 
@@ -214,13 +218,19 @@ class PathHistoryBackend:
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
+        solar_zenith_deg: float = 30.0,
+        solar_azimuth_deg: float = 180.0,
     ) -> int:
+        settings = _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits)
+        seen = render_camera(camera)
+        try:
+            histories = PathRenderer(
+                scene, seen, solar_zenith_deg, solar_azimuth_deg, settings=settings
+            ).history_load()
+        except RenderError:
+            histories = None  # preparing the render says what is wrong
         return estimate_render(
-            scene,
-            render_camera(camera),
-            _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits),
-            n_sky_bases,
-            n_wavelengths,
+            scene, seen, settings, n_sky_bases, n_wavelengths, histories=histories
         ).peak_bytes
 
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
@@ -312,7 +322,8 @@ class _PathHistories:
         return other
 
     def windows(self) -> list[Window]:
-        return [Window(*block) for block in self.renderer.blocks()]
+        blocks = self.renderer.blocks(self.request.wavelength_nm.size)
+        return [Window(*block) for block in blocks]
 
     def provenance(self) -> dict[str, Any]:
         record = self.renderer.provenance()

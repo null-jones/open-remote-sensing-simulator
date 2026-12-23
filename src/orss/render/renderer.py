@@ -6,9 +6,9 @@
         block = tile.transfer(wavelength_nm)      # a TransferBlock for radiance assembly
         truth = tile.truth                        # labels from the same camera samples
 
-Each tile's random numbers come from (seed, first row, first column), so results do not depend
-on the order or number of workers. Tile size, samples per batch and buffer limit change the
-noise; together with :class:`RenderSettings` they are recorded by :meth:`Renderer.provenance`.
+Every random number belongs to its pixel and sample, so results do not depend on the tiles, the
+order or number of workers (tiles move the last bit at most). A tile that would not fit the memory budget is traced as smaller ones
+(:meth:`Renderer.blocks`). The settings are recorded by :meth:`Renderer.provenance`.
 A tile keeps its histories, so new spectra need only shading.
 """
 
@@ -18,7 +18,7 @@ import math
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -32,13 +32,21 @@ from orss.render import embree_c, glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector, plan_storage
+from orss.render.load import PILOT_ABOVE_PIXELS, HistoryLoad, Patch, history_load, patches
 from orss.render.materials import SPECULAR, Specular
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
 from orss.render.streams import MAX_BOUNCES
 from orss.render.terrain import TerrainMesh
-from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
+from orss.render.tracer import (
+    NOISE_GROUPS,
+    SurfaceShares,
+    TraceResult,
+    TraceScene,
+    TraceSettings,
+    trace_block,
+)
 from orss.render.transfer import TransferBlock
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
@@ -274,6 +282,7 @@ def tile_bytes(
     n_wavelengths: int,
     spectra_per_hit: int = 0,
     specular: bool = False,
+    histories: HistoryLoad | None = None,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
@@ -293,7 +302,17 @@ def tile_bytes(
     paths = min(settings.samples_per_pixel, settings.samples_per_batch) * settings.shadow_splits
     trace = max(_TRACE_BYTES_PER_PIXEL, _TRACE_BYTES_PER_PATH * paths)
     trace += _NET_BUILD_BYTES * points  # one net is built at a time
-    return pixels * (trace + sampler + split + values)
+    if histories is None:
+        return pixels * (trace + sampler + split + values)
+    measured = histories.bytes(
+        pixels,
+        1 + n_sky_bases,
+        paths,
+        -(-settings.samples_per_pixel // settings.samples_per_batch),
+        settings.buffer_limit,
+    )
+    noise = 2 * 8 * NOISE_GROUPS * (1 + n_sky_bases) * len(settings.noise_wavelength_nm)
+    return int(measured + pixels * (_NET_BUILD_BYTES * points + sampler + values + noise))
 
 
 @dataclass(frozen=True)
@@ -310,6 +329,24 @@ def _split_spectra(scene: RenderScene) -> int:
     return 0 if layered is None else spectra_per_hit(scene.materials, layered)
 
 
+#: a tile is not split below this, pixels a side
+_SMALLEST_TILE_PX = 16
+
+
+def fitting_tile_size(
+    settings: RenderSettings, tile: Callable[[int], int], histories: HistoryLoad | None
+) -> int:
+    """``settings.tile_size``, halved until a tile (``tile(side)`` bytes) fits the memory
+    budget; unchanged where no pilot was needed."""
+    side = settings.tile_size
+    if histories is None:
+        return side
+    budget = memory_budget(settings)
+    while side > _SMALLEST_TILE_PX and tile(side) > budget:
+        side = max(side // 2, _SMALLEST_TILE_PX)
+    return side
+
+
 def estimate_render(
     scene: RenderScene,
     camera: Camera,
@@ -317,22 +354,30 @@ def estimate_render(
     n_sky_bases: int,
     n_wavelengths: int,
     terrain: TerrainSurface | None = None,
+    histories: HistoryLoad | None = None,
 ) -> RenderEstimate:
     """Peak memory and rough time, before anything is traced.
 
     ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
-    does not cover what the caller keeps of the finished blocks.
+    does not cover what the caller keeps of the finished blocks. ``histories`` is a renderer's
+    :meth:`~Renderer.history_load`; with it the tiles are those the renderer will trace.
     """
-    each = tile_bytes(
-        settings,
-        camera.rows,
-        camera.cols,
-        n_sky_bases,
-        n_wavelengths,
-        _split_spectra(scene),
-        scene.materials.has_specular,
-    )
-    tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
+
+    def tile(side: int) -> int:
+        return tile_bytes(
+            replace(settings, tile_size=side),
+            camera.rows,
+            camera.cols,
+            n_sky_bases,
+            n_wavelengths,
+            _split_spectra(scene),
+            scene.materials.has_specular,
+            histories,
+        )
+
+    side = fitting_tile_size(settings, tile, histories)
+    each = tile(side)
+    tiles = -(-camera.rows // side) * -(-camera.cols // side)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
     plan = plan_storage(
@@ -591,6 +636,7 @@ class Renderer:
         self.required_nm = required_nm
         self.shadows_covered = shadows_covered
         self.start_counts(scene.issues)
+        self._load: tuple[tuple[RenderSettings, Camera], HistoryLoad] | None = None
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
@@ -706,18 +752,63 @@ class Renderer:
         """(rows, cols)."""
         return self.camera.rows, self.camera.cols
 
-    def blocks(self) -> list[tuple[int, int, int, int]]:
+    def history_load(self) -> HistoryLoad | None:
+        """What the scene's path histories take, from a pilot of up to 256 pixels
+        (:mod:`orss.render.load`), made once; ``None`` for tiles too small to need it."""
+        rows, cols, size = self.camera.rows, self.camera.cols, self.settings.tile_size
+        if min(size, rows) * min(size, cols) <= PILOT_ABOVE_PIXELS:
+            return None
+        wanted = (self.settings, self.camera)
+        if self._load is None or self._load[0] != wanted:
+            found = []
+            for block in patches(rows, cols, self.settings.samples_per_pixel):
+                result = self._trace(block, None)
+                h = result.histories
+                width = h.symbols.shape[1]
+                found.append(
+                    Patch(block[2] * block[3], h.n_records, h.n_pairs, h.key.copy(), width)
+                )
+            self._load = (wanted, history_load(found))
+        return self._load[1]
+
+    def tile_memory(self, block: tuple[int, int, int, int], n_wavelengths: int = 0) -> int:
+        """Estimated peak bytes of tracing ``block`` and shading it at ``n_wavelengths``."""
+        return self._tile_bytes(max(block[2], block[3]), block[2], block[3], n_wavelengths)
+
+    def _tile_bytes(self, side: int, rows: int, cols: int, n_wavelengths: int) -> int:
+        return tile_bytes(
+            replace(self.settings, tile_size=side),
+            rows,
+            cols,
+            len(self.sky_bases),
+            n_wavelengths,
+            _split_spectra(self.scene),
+            self.scene.materials.has_specular,
+            self.history_load(),
+        )
+
+    def tile_size(self, n_wavelengths: int = 0) -> int:
+        """``settings.tile_size``, or a half, quarter... of it (16 px at least) where a tile of
+        that size would not fit the memory budget. The image is the same either way, the transfer
+        to the last bit or so of float32."""
+
+        def tile(side: int) -> int:
+            return self._tile_bytes(side, self.camera.rows, self.camera.cols, n_wavelengths)
+
+        return fitting_tile_size(self.settings, tile, self.history_load())
+
+    def blocks(self, n_wavelengths: int = 0) -> list[tuple[int, int, int, int]]:
         """(row, col, rows, cols) of the tiles, row by row."""
-        size = self.settings.tile_size
+        size = self.tile_size(n_wavelengths)
         return [
             (r, c, min(size, self.camera.rows - r), min(size, self.camera.cols - c))
             for r in range(0, self.camera.rows, size)
             for c in range(0, self.camera.cols, size)
         ]
 
-    def trace_tile(self, block: tuple[int, int, int, int]) -> Tile:
-        """Trace one block."""
-        row, col, rows, cols = block
+    def _trace(
+        self, block: tuple[int, int, int, int], noise_spectra: np.ndarray | None
+    ) -> TraceResult:
         s = self.settings
         # one key for the whole image: every number is drawn for its pixel and sample
         key = int(np.random.SeedSequence(s.seed).generate_state(1, np.uint64)[0])
@@ -736,11 +827,7 @@ class Renderer:
             sun_radius_deg=self.sun_angular_radius_deg,
             caustic_roughening=s.caustic_roughening,
         )
-        wavelengths = np.array(s.noise_wavelength_nm, np.float64)
-        noise_spectra = None
-        if wavelengths.size:
-            noise_spectra = self.scene.materials.spectra(wavelengths)
-        result = trace_block(
+        return trace_block(
             self._trace_scene,
             self.camera,
             self.sun,
@@ -751,6 +838,15 @@ class Renderer:
             noise_spectra,
             self.check,
         )
+
+    def trace_tile(self, block: tuple[int, int, int, int]) -> Tile:
+        """Trace one block."""
+        row, col, rows, cols = block
+        wavelengths = np.array(self.settings.noise_wavelength_nm, np.float64)
+        noise_spectra = None
+        if wavelengths.size:
+            noise_spectra = self.scene.materials.spectra(wavelengths)
+        result = self._trace(block, noise_spectra)
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         if result.edge_rays is not None:
             self._edge[(row, col)] = result.edge_rays
@@ -805,15 +901,8 @@ class Renderer:
         safe = ground is None or ground.intersector.thread_safe
         if not (self.intersector.thread_safe and safe):
             return 1
-        each = tile_bytes(
-            self.settings,
-            self.camera.rows,
-            self.camera.cols,
-            len(self.sky_bases),
-            n_wavelengths,
-            _split_spectra(self.scene),
-            self.scene.materials.has_specular,
-        )
+        side = self.tile_size(n_wavelengths)
+        each = self._tile_bytes(side, self.camera.rows, self.camera.cols, n_wavelengths)
         return max(1, min(workers, memory_budget(self.settings) // each))
 
     def tiles(self) -> Iterator[Tile]:

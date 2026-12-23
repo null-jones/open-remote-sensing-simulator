@@ -167,13 +167,25 @@ fewest used.
 ## Memory
 
 `settings.memory_budget_bytes` (default: a quarter of the machine's memory, at most 2 GiB) limits
-the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile costs about
-`pixels * (3 kB + 20 B * (1 + sky bases) * wavelengths)` on top of about 0.8 GiB for the process and is never split, so one tile can
-exceed a small budget. `estimate_render(...)` gives peak bytes and an order of magnitude for the
-time before tracing. The image does not depend on the budget.
-It counts 550 bytes for each triangle of an ordinary mesh, instances expanded: 526 measured as
-the peak of building the geometry and Embree's scene for 1 002 528 triangles (macOS arm64,
-2026-12-22).
+the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's tracing state and path
+histories depend on the scene far more than on anything known beforehand (from 24 (pixel,
+history) pairs a pixel on a worn car park to 760 among leaves at 256 samples), so a pilot traces
+up to 256 pixels in 16 patches spread over the image, with the run's samples, depth and splits:
+about 1.6 % of one tile of 128 px, and seconds at most. Tiles of 1024 pixels or fewer are not
+piloted. `orss.render.load` holds the model that turns the pilot into bytes. Against the measured
+peak of the tile at the centre of the image the estimate was FIGURES
+(`uv run python scripts/tile_memory.py`; macOS arm64, 2026-12-23, Python tracer). It was not
+fitted or checked on Linux.
+
+A tile that would not fit the budget is traced as tiles of a half, a quarter or an eighth of the
+side (16 px at least). Every random number belongs to its pixel and sample, so the paths are the
+same: truth, noise estimate and surface reflectance to the bit, the transfer to the last bit of
+float32 (1.2e-7 relative measured), since a history's spectra are multiplied in the order of the
+first path that met them. Tiles that fit are traced as before. `estimate_render(..., histories=renderer.history_load())`
+gives the peak and the tiles in flight before tracing; `orss run` and `orss check` allow for the
+process, the tile budget and the run's own arrays. It counts 550 bytes for each triangle of an
+ordinary mesh, instances expanded: 526 measured as the peak of building the geometry and Embree's
+scene for 1 002 528 triangles (macOS arm64, 2026-12-22).
 
 ## Noise
 

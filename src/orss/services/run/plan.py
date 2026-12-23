@@ -780,6 +780,8 @@ def plan_run(
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,
+        solar_zenith_deg=atmosphere.geometry.solar_zenith_deg,
+        solar_azimuth_deg=atmosphere.geometry.solar_azimuth_deg,
     )
     estimate = replace(
         estimate,

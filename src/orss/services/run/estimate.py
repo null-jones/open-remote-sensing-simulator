@@ -17,6 +17,7 @@ from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
 from orss.render.detail import MAX_SCENE_TEXELS
+from orss.render.renderer import RenderSettings, memory_budget
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import Mesh, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
@@ -98,7 +99,6 @@ _PROCESS_BYTES = 600_000_000
 _METADATA_BYTES = 1_000_000
 #: a terrain triangle while traced, bytes (orss.render.renderer)
 _TERRAIN_BYTES = 200
-_TILE_BYTES = 250_000_000
 
 
 @dataclass(frozen=True)
@@ -363,7 +363,10 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    # the tiles in flight, whatever the scene holds: the renderer traces tiles that would not fit
+    # this budget as smaller ones (orss.render.renderer.Renderer.tile_size)
+    tiles = memory_budget(RenderSettings())
+    memory = _PROCESS_BYTES + tiles + memory_beside_renderer(pixels)
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
