@@ -1119,12 +1119,6 @@ class InvalidArgumentError(InvalidProjectError):
     code = "invalid_argument"
 
 
-class InvalidCursorError(InvalidArgumentError):
-    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
-
-    code = "invalid_cursor"
-
-
 class DocumentEditedError(ProjectError):
     """A file under ``documents/`` was edited by hand, so saving would overwrite the edit.
     Nothing was saved. Take the edit in (``take_in_edits``) or discard it
@@ -1375,6 +1369,12 @@ class InvalidJobRequestError(JobError, ValueError):
     directory, a label, a timeout, a job-state name, a job id that already exists)."""
 
     code = "invalid_request"
+
+
+class InvalidCursorError(InvalidArgumentError, JobError):
+    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
+
+    code = "invalid_cursor"
 
 
 class UnknownJobError(JobError):
