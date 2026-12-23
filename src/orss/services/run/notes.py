@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from orss.atmosphere.sun import solar_position
 from orss.render.assembly import MAX_TRANSFER_VALUE
@@ -28,6 +29,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "ILLUSTRATIVE",
+    "Caveat",
     "assumed_heights_note",
     "brief_notes",
     "key_notes",
@@ -73,6 +75,15 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
     return found
 
 
+@dataclass(frozen=True)
+class Caveat:
+    """One thing that limits a picture: ``code`` says which, for a viewer to title it."""
+
+    code: str
+    text: str
+    severity: Literal["note", "caution"] = "note"
+
+
 def key_notes(
     materials: dict[str, str],
     *,
@@ -82,29 +93,41 @@ def key_notes(
     image_surroundings: bool,
     preview: bool,
     gas_absent: tuple[str, ...] = (),
-) -> tuple[str, ...]:
+) -> tuple[Caveat, ...]:
     """The few things that most limit what the picture and the cube can be used for."""
-    notes = []
+    notes: list[Caveat] = []
+
+    def add(code: str, text: str, severity: Literal["note", "caution"] = "note") -> None:
+        notes.append(Caveat(code, text, severity))
+
     if preview:
-        notes.append("Preview: coarse pixels, few samples; not for measurements.")
+        add("preview", "Preview: coarse pixels, few samples; not for measurements.", "caution")
     illustrative = [n for n, text in materials.items() if text.startswith(ILLUSTRATIVE)]
     if illustrative:
-        notes.append(
-            f"Illustrative spectra, not measurements, for: {', '.join(sorted(illustrative))}."
-        )
+        names = ", ".join(sorted(illustrative))
+        add("typed_spectra", f"Illustrative spectra, not measurements, for: {names}.", "caution")
     if no_gas_absorption:
-        notes.append("No gas absorption: water vapour, oxygen and ozone features are missing.")
+        add(
+            "no_gas_absorption",
+            "No gas absorption: water vapour, oxygen and ozone features are missing.",
+            "caution",
+        )
     if gas_absent:
-        notes.append(f"The gas table lacks: {'; '.join(gas_absent)}.")
+        add("gas_table_gaps", f"The gas table lacks: {'; '.join(gas_absent)}.")
     if synthetic_sun:
-        notes.append("The solar spectrum is synthetic (a black body), not measured.")
+        add(
+            "synthetic_sun",
+            "The solar spectrum is synthetic (a black body), not measured.",
+            "caution",
+        )
     if image_surroundings:
-        notes.append(
+        add(
+            "surroundings",
             "The image's own mean stands in for the surroundings; set run:/surroundings if "
-            "they differ."
+            "they differ.",
         )
     if sun_override:
-        notes.append(f"{sun_override[0].upper()}{sun_override[1:]}.")
+        add("sun_from_run", f"{sun_override[0].upper()}{sun_override[1:]}.")
     return tuple(notes)
 
 

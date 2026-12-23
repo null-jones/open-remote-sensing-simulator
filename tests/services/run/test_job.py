@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from orss.errors import (
     RunRequestError,
     SpecValidationError,
 )
+from orss.io import read_zarr
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import JobInput
@@ -134,6 +136,22 @@ def test_a_submitted_job_runs_and_returns_its_files(
     assert result["rows"] == result["columns"] == 16
     assert result["warning_count"] >= len(result["warnings"])
     assert any("Illustrative" in note for note in result["key_warnings"])
+    assert [c["text"] for c in result["key_caveats"]] == result["key_warnings"]
+    typed_note = next(c for c in result["key_caveats"] if c["code"] == "typed_spectra")
+    assert typed_note["severity"] == "caution"
+    with read_zarr(output / result["product"]) as product:
+        assert product.provenance is not None
+        made_with = product.provenance.extra["settings"]
+    assert made_with["typed_materials"]
+    # each name under its own key: the documents' names
+    for key, kind, name in (("sensor", "sensor", "main"), ("air", "atmosphere", "none")):
+        document = yaml.safe_load(get_document(workspace.path("yard"), kind, name).text)
+        assert made_with[key] == (document.get("metadata") or {}).get("name", name)
+    assert made_with["sensor"] != made_with["air"]
+    # every class that wears a typed-in spectrum says which
+    assert made_with["typed_classes"]
+    typed = set(made_with["typed_materials"])
+    assert all(names and set(names) <= typed for names in made_with["typed_classes"].values())
     assert not list(output.glob(".partial-*"))
     assert runner.status(job.job_id).progress.fraction == 1.0
 
@@ -169,6 +187,41 @@ def test_a_job_that_cannot_run_fails_with_the_reason(
     error = runner.result(job.job_id).error
     assert error is not None
     assert "material pack" in error.message
+    # what is wrong where, for an interface to take a person to the document
+    assert [(f.path, f.code) for f in error.field_errors] == [
+        ("scene:/materials", "missing_dependency")
+    ]
+    assert "material pack" in error.field_errors[0].message
+
+
+def test_a_missing_mesh_file_is_reported_on_the_scene(workspace: Workspace) -> None:
+    """The document saves (a warning), the job fails and says where and why."""
+    scene = plate_scene()
+    scene["objects"] = {
+        "shed": {
+            "geometry": {"type": "mesh", "path": "meshes/shed.obj"},
+            "material": "grey",
+            "semantic_class": "building",
+            "instance_id": 1,
+        }
+    }
+    save_document(
+        workspace.path("yard"),
+        "scene",
+        "main",
+        scene,
+        base_revision=get_document(workspace.path("yard"), "scene", "main").revision.revision_id,
+    )
+    registry = OperationRegistry()
+    register_run_operation(registry)
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
+    assert _finish(runner, job.job_id) == "failed"
+    error = runner.result(job.job_id).error
+    assert error is not None
+    assert [(f.path, f.code) for f in error.field_errors] == [
+        ("scene:/objects/shed/geometry/path", "reference_not_found")
+    ]
 
 
 def test_clients_cannot_name_a_file_unless_it_was_allowed(
@@ -267,14 +320,72 @@ def test_the_job_says_it_is_building_the_material_library(
     output = workspace.path("yard") / "outputs" / "job-1"
     render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
     building = "Building the material library (only the first time)"
-    assert events.stages[1:4] == [
-        (0.0, building),
-        (0.0, f"{building}: 0%"),
-        (0.2, f"{building}: 40%"),
+    assert [stage for _, stage in events.stages[1:4]] == [
+        building,
+        f"{building}: 0%",
+        f"{building}: 40%",
     ]
+    share = events.stages[3][0] / 0.4  # the library's share of the bar
+    assert 0.0 < share <= 0.6
+    assert [fraction for fraction, _ in events.stages[1:4]] == pytest.approx(
+        [0.0, 0.0, 0.4 * share]
+    )
     fractions = [fraction for fraction, _ in events.stages]
     assert fractions == sorted(fractions)
-    assert fractions[4] >= 0.5
+    assert fractions[4] >= share
+
+
+def test_a_cached_library_takes_none_of_the_bar(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    # A pack that is there reports no share (see pack_cache.cached_pack).
+    monkeypatch.setattr("orss.services.run.plan.open_materials", lambda *_, **__: None)
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    assert events.stages[1][0] == 0.0
+    fractions = [fraction for fraction, _ in events.stages]
+    assert fractions == sorted(fractions)
+
+
+def test_the_bar_never_runs_backwards_while_another_process_builds(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def waited(_: object, *, progress: Callable[[float | None], None], **__: object) -> None:
+        for share in (0.8, None, 0.1):
+            progress(share)
+
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    monkeypatch.setattr("orss.services.run.plan.open_materials", waited)
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    fractions = [fraction for fraction, _ in events.stages]
+    assert fractions == sorted(fractions)
+    assert fractions[1] > 0.0
+    assert fractions[2] == fractions[3] == fractions[1], "a lower share does not move the bar back"
+
+
+@pytest.mark.parametrize(("modelled_s", "share"), [(0.0, 0.6), (10.0, 0.5), (190.0, 0.05)])
+def test_the_librarys_share_of_the_bar_is_its_share_of_the_time(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch, modelled_s: float, share: float
+) -> None:
+    from orss.services.run import estimate
+
+    real = estimate.estimate_run
+    monkeypatch.setattr(
+        estimate, "estimate_run", lambda *a, **k: replace(real(*a, **k), time_s=modelled_s)
+    )
+    monkeypatch.setattr("orss.services.run.materials.needs_pack", lambda *_: True)
+    monkeypatch.setattr(
+        "orss.services.run.plan.open_materials",
+        lambda *_, progress, **__: progress(1.0),
+    )
+    events = _Progress()
+    output = workspace.path("yard") / "outputs" / "job-1"
+    render_run(RenderRunParameters(), _context(output, events, _pinned(workspace)))
+    assert events.stages[1][0] == pytest.approx(share)
 
 
 def test_what_the_studio_shows_of_the_parameters_names_no_address() -> None:

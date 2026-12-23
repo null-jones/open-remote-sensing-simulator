@@ -12,7 +12,7 @@ const legend = {
 
 describe('single values', () => {
   it('names a class, and says when there is none', () => {
-    expect(classText(4, legend)).toBe('4 water');
+    expect(classText(4, legend)).toBe('Water');
     expect(classText(5, legend)).toBe('5');
     expect(classText(-1, legend)).toBe('no data');
   });

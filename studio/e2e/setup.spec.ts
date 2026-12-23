@@ -206,7 +206,9 @@ test('Simulate is quick until there is a picture, then keeps the last choice', a
   };
   expect(await submitted()).toContain('at 8 samples');
   await expect(page).toHaveURL(/\/runs\/.+/);
-  await expect(page.getByRole('link', { name: 'Open image' })).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('.simulate-bar').getByRole('link', { name: 'Look' })).toBeVisible({
+    timeout: 120_000,
+  });
   await page.goto(`${server.url}/p/su-runs`);
   await choose(page, 'Full');
   await expect(full).toBeChecked();
@@ -675,6 +677,36 @@ function sunHeight(dayOfYear: number, hourUtc: number, latitude: number, longitu
     Math.cos(latitude * rad) * Math.cos(declination * rad) * Math.cos(angle);
   return Math.asin(sine) / rad;
 }
+
+test('values typed at the same instant are all saved', async ({ page, request }) => {
+  await timed(request, 'su-both', '2024-06-21T10:30:00Z');
+  await page.goto('/p/su-both');
+  await expect(page.getByRole('textbox', { name: 'Latitude' })).toBeEnabled();
+  // All in one turn of the page: nothing is drawn again between one value and the next.
+  await page.evaluate(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    const type = (label: string, value: string) => {
+      const input = window.document.querySelector<HTMLInputElement>(
+        `input[aria-label="${label}"]`,
+      )!;
+      input.focus();
+      set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      input.blur();
+    };
+    type('Latitude', '-33.87');
+    type('Longitude', '-75');
+    type('Date', '2024-03-05');
+    type('Time (UTC)', '16:45');
+  });
+  await expect
+    .poll(async () => (await document(request, 'su-both', 'run', RUN)).data.acquisition)
+    .toMatchObject({
+      place: { latitude_deg: -33.87, longitude_deg: -75 },
+      time_utc: '2024-03-05T16:45:00Z',
+    });
+});
 
 test('a place in each quadrant is saved and lit as it is (B4)', async ({ page, request }) => {
   await timed(request, 'su-globe', '2024-06-21T10:30:00Z');
