@@ -320,7 +320,8 @@ export function useFetching(): Fetching {
       setSimplified({ ...at, ...done });
     },
     onError: () => setShapesFailure('The scene was not changed.'),
-    onSettled: () => client.invalidateQueries(),
+    // Not waited for: the mutation must not stay pending while everything is read again.
+    onSettled: () => void client.invalidateQueries(),
   });
   const undo = useMutation({
     mutationFn: ({ project, scene, revision, previous }: Simplified) =>
@@ -333,7 +334,7 @@ export function useFetching(): Fetching {
     onError: () => setShapesFailure('The scene has changed since; it was not undone.'),
     onSettled: () => {
       setSimplified(null);
-      return client.invalidateQueries();
+      void client.invalidateQueries();
     },
   });
 
