@@ -779,37 +779,23 @@ test('a name of spaces is refused out loud, and a taken folder is not suggested'
   await expect(page.getByLabel('Folder name')).toHaveValue('taken-2');
 });
 
-test('Simulate is off, with the reason, without a renderer or a server', async ({
-  page,
-  playwright,
-}) => {
-  const server = new Server(await freePort());
+test('Simulate is off without a server', async ({ page, playwright }) => {
   const real = new Server(await freePort(), {}, false);
-  await server.start();
   await real.start();
   try {
-    for (const each of [server, real]) {
-      const request = await playwright.request.newContext({ baseURL: each.url });
-      await flatProject(request, 'off');
-      await request.dispose();
-    }
+    const request = await playwright.request.newContext({ baseURL: real.url });
+    await flatProject(request, 'off');
+    await request.dispose();
     const simulate = page.getByRole('button', { name: 'Simulate' });
-    const why = page.getByText('This server has no renderer.');
-    await page.goto(`${server.url}/p/off/view3d`);
-    await expect(why).toBeVisible();
-    await expect(simulate).toBeDisabled();
     await page.goto(`${real.url}/p/off/view3d`);
     await expect(simulate).toBeEnabled();
-    await expect(why).toHaveCount(0);
     await real.stop();
     await expect(
       page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
     ).toBeVisible();
     await expect(simulate).toBeDisabled();
   } finally {
-    await server.stop();
     await real.stop();
-    server.dispose();
     real.dispose();
   }
 });

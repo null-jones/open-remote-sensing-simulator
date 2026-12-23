@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { api, ApiFailure, unwrap, type Schema } from '../api/client';
+import { RendererNotice } from '../components/RendererNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
 import { stageHref } from '../frame/stages';
+import { useMissingRenderer } from '../lib/info';
 import { jobOf, jobsQuery } from '../lib/jobs';
 import { POLL } from '../lib/poll';
 import { ACTIVE } from '../lib/states';
@@ -115,6 +117,7 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
         <div className="simulate-stage">
           <div className="simulate-none">
             <p>{gone ? 'That run is no longer there.' : 'Nothing simulated yet.'}</p>
+            <NoRenderer />
             <Link to={stageHref(slug, 'setup')} className="ui-button" button="main">
               Set up
             </Link>
@@ -142,6 +145,12 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
 
 function Page({ children }: { children: ReactNode }) {
   return <div className="ui simulate">{children}</div>;
+}
+
+/** What has been made can still be seen; this says why nothing new can be started. */
+function NoRenderer() {
+  const renderer = useMissingRenderer();
+  return renderer ? <RendererNotice renderer={renderer} /> : null;
 }
 
 function Run(props: {
@@ -201,6 +210,7 @@ function Run(props: {
       {props.history}
       <div className="simulate-bar" data-phase={phase}>
         <Facts job={job} phase={phase} picture={picture} line={line} />
+        <NoRenderer />
         {mine && stop.error && <Failure title="Not stopped." error={stop.error} />}
         {props.troubled && (
           <p className="simulate-trouble" role="alert">

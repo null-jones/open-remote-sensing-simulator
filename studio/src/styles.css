@@ -266,6 +266,10 @@ input[type='radio'] {
 .notice p {
   white-space: pre-wrap;
 }
+.notice .command code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 .notice.error {
   border-left-color: var(--bad);
 }

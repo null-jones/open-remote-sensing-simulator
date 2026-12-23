@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import { useSimulate } from '../checks/useSimulate';
 import { Failure } from '../components/ui';
+import { useMissingRenderer } from '../lib/info';
 import { useTimes } from '../setup/quality';
 import { Button, Info } from '../ui';
 import { timeRange } from './state';
@@ -16,6 +17,8 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
   const times = useTimes(props.slug, props.run, props.stamp).data?.full;
   const note = useId();
   const { report } = full;
+  // The page says why; the button only goes quiet.
+  const off = !!useMissingRenderer() || full.disabled;
   // A run that can no longer be checked (its file is gone) offers nothing.
   if (full.unchecked) return null;
   const quality = report?.qualities.full;
@@ -29,11 +32,11 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
     <>
       {full.error && <Failure title="Not started." error={full.error} />}
       <Button
-        kind={props.main && !refused ? 'main' : undefined}
-        aria-disabled={full.disabled || undefined}
+        kind={props.main && !refused && !off ? 'main' : undefined}
+        aria-disabled={off || undefined}
         aria-describedby={refused ? note : undefined}
         onClick={() => {
-          if (!full.disabled) full.start();
+          if (!off) full.start();
         }}
       >
         <span>Full quality</span> {cost && <span className="simulate-cost">{cost}</span>}

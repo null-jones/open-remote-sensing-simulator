@@ -7,11 +7,13 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { useMissingRenderer } from '../lib/info';
 import { POLL } from '../lib/poll';
 import { api, ApiFailure, unwrap, type Kind, type Schema } from '../api/client';
 import { describe, Dialog, Failure, Loading, projectHref, when } from '../components/ui';
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
 import { RunChecks } from '../checks/RunChecks';
+import { RendererNotice } from '../components/RendererNotice';
 import { useSimulate } from '../checks/useSimulate';
 import { Info } from '../ui';
 import { navigate } from '../lib/router';
@@ -103,6 +105,7 @@ export function DocumentEditor(props: {
     dirty,
     kind === 'run',
   );
+  const renderer = useMissingRenderer(kind === 'run');
   const saveKey = ['save', props.project, kind, name];
   // A save keeps going when its page is left, and its outcome is not somebody else's change.
   const saving = useIsMutating({ mutationKey: saveKey }) > 0;
@@ -410,13 +413,14 @@ export function DocumentEditor(props: {
             type="button"
             className={dirty ? '' : 'primary'}
             title="Start a preview simulation of the saved run"
-            disabled={simulate.disabled}
+            disabled={simulate.disabled || !!renderer}
             onClick={simulate.start}
           >
             Simulate
           </button>
         )}
       </div>
+      {renderer && <RendererNotice renderer={renderer} />}
 
       {simulate.error && <Failure title="Not started." error={simulate.error} />}
       {abandoned.map(left)}
