@@ -272,6 +272,7 @@ message: codes do not change once released.
 | `pack_version` | `PackVersionError` | A pack file declares a format version this reader does not read. |
 | `pack_write` | `PackWriteError` | Saving a material pack failed in the file system (missing directory, a directory where the file should go, permissions, a full disk). The operating-system error is `__cause__`; nothing is left behind. |
 | `sampling` | `SamplingError` | Class sampling cannot be done as asked: invalid options or weights, or a class with no usable spectrum. |
+| `starter_pack_data` | `StarterPackDataError` | The OpenSpecLib files the starter pack is built from are missing or not the release it was defined against; the message says where to get them. |
 | `unknown_material_class` | `UnknownMaterialClassError` | A material pack has no class of the requested name. |
 | `unknown_spectrum` | `UnknownSpectrumError` | A material pack holds no spectrum with the requested id. |
 | `unsupported_format_version` | `UnsupportedFormatVersionError` | A collection file declares a `format_version` whose major version is not 1. |

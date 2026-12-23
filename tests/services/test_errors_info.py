@@ -65,6 +65,8 @@ def _make(cls: type[OrssError]) -> OrssError:
     for known, build in _CONSTRUCTORS.items():
         if cls is known:
             return build(cls)  # type: ignore[no-any-return]
+    if issubclass(cls, errors.GeoError):
+        return cls("latitude_deg", "must be from -90 to 90")
     return cls(f"an example {cls.__name__}")
 
 
@@ -102,6 +104,8 @@ def test_job_error_codes_are_unchanged() -> None:
         "IdempotencyConflictError": "idempotency_conflict",
         "UnsafeJobOutputError": "unsafe_job_output",
         "PreviewNotAvailableError": "preview_not_available",
+        # also a project error: every listing raises it
+        "InvalidCursorError": "invalid_cursor",
     }
     assert JobError.code == "job_error"
 
@@ -459,3 +463,16 @@ def test_a_hostile_container_in_details_is_shown_as_its_type() -> None:
     details = error_info(OddDetailsError("x")).details
     assert details["bad"] == "<Bad>"
     assert details["set"] == ["a", "b"]
+
+
+def test_every_error_class_is_exported() -> None:
+    """A class left out of ``__all__`` is one no loop over it checks."""
+    defined = {
+        name
+        for name, value in vars(errors).items()
+        if inspect.isclass(value)
+        and issubclass(value, BaseException)
+        and value.__module__ == errors.__name__
+    }
+    assert defined - set(errors.__all__) == set()
+    assert list(errors.__all__) == sorted(set(errors.__all__))

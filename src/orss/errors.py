@@ -41,11 +41,18 @@ __all__ = [
     "CorruptJobStateError",
     "CorruptProductError",
     "CorruptRevisionError",
+    "DocumentEditedError",
     "DocumentNotFoundError",
+    "DraftNotFoundError",
     "DuplicateCollectionError",
+    "ElevationFileError",
+    "ElevationHashError",
+    "ElevationLimitError",
+    "FrameOutsideTerrainError",
     "GasBuildError",
     "GasError",
     "GasFitError",
+    "GeoError",
     "GridMismatchError",
     "HandEditNotDiscardableError",
     "IdempotencyConflictError",
@@ -54,13 +61,16 @@ __all__ = [
     "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
     "InvalidAnalyticArgumentError",
+    "InvalidArgumentError",
     "InvalidAtmosphereStateError",
     "InvalidBuildRequestError",
+    "InvalidCursorError",
     "InvalidDeltaTError",
     "InvalidDocumentNameError",
     "InvalidGasArgumentError",
     "InvalidGasProfileError",
     "InvalidGasTableError",
+    "InvalidGeoValueError",
     "InvalidGeometryError",
     "InvalidGridError",
     "InvalidHeightError",
@@ -112,6 +122,8 @@ __all__ = [
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
     "OutsideGasTableError",
+    "OutsideProjectionError",
+    "OutsideTerrainError",
     "PackExistsError",
     "PackIntegrityError",
     "PackLicenceError",
@@ -161,6 +173,7 @@ __all__ = [
     "SpecValidationError",
     "SpectralError",
     "SpectrumShapeError",
+    "StarterPackDataError",
     "StoreChangedError",
     "StudioError",
     "SurfaceError",
@@ -168,6 +181,8 @@ __all__ = [
     "TableShapeError",
     "TableValueError",
     "TargetExistsError",
+    "TerrainError",
+    "TerrainUnsupportedError",
     "TruncatedDataError",
     "UnknownExampleError",
     "UnknownJobError",
@@ -650,6 +665,8 @@ class PackExistsError(MaterialError, FileExistsError):
 class StarterPackDataError(MaterialError, FileNotFoundError):
     """The OpenSpecLib files the starter pack is built from are missing or not the release it
     was defined against; the message says where to get them."""
+
+    code = "starter_pack_data"
 
 
 class PackNotFoundError(MaterialError, FileNotFoundError):

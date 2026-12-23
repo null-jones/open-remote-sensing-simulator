@@ -158,6 +158,7 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "invalid_signal",
         "instrument_output_too_large",
         "material_error",
+        "starter_pack_data",
         "collection_format",
         "unsupported_format_version",
         "duplicate_collection",

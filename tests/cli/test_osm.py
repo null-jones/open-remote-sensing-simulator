@@ -29,7 +29,7 @@ def osm(*arguments: str) -> Result:
 
 @pytest.mark.parametrize("name", ["scene.yaml", "scene.yml", "scene.json"])
 def test_it_writes_the_scene_of_the_service_and_says_what_was_assumed(name: str) -> None:
-    result = osm("area.osm", "--bbox", BBOX, "--seed", "7", "-o", name)
+    result = osm("area.osm", "--bbox", BBOX, "--seed", "7", "-o", name, "-v")
     assert result.exit_code == 0, result.output
     expected = scene_from_extract(
         read_osm("area.osm"), (44.9993, -30.0012, 45.0007, -29.9988), seed=7
@@ -160,3 +160,27 @@ def test_a_scene_too_large_for_a_document_is_not_written(monkeypatch: pytest.Mon
     assert result.exit_code == 1
     assert "write a .json file (smaller) or use a smaller bbox" in result.stderr
     assert not Path("scene.yaml").exists()
+
+
+def test_the_report_is_short_unless_all_of_it_is_asked_for() -> None:
+    whole = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml", "--verbose").stdout.splitlines()
+    short = osm("area.osm", "--bbox", BBOX, "-o", "b.yaml").stdout.splitlines()
+    assert len(short) <= 8 < len(whole)
+    assert short[0] == whole[0]
+    assert short[1].startswith("the bbox reaches past the extract's data")
+    assert short[2].startswith("assumed for buildings: ")
+    assert short[-1] == whole[-1]
+    assert short[-1].startswith("Credit ")
+    assert short[-2] == f"-v lists all {len(whole) - 2} lines"
+
+
+def test_the_short_report_says_how_much_is_not_drawn() -> None:
+    trees = "".join(
+        f'<node id="{9000 + i}" lat="45.0" lon="-30.0"><tag k="natural" v="tree"/></node>'
+        for i in range(30)
+    )
+    text = Path("area.osm").read_text("utf-8")
+    Path("area.osm").write_text(text.replace("</osm>", trees + "</osm>"), "utf-8")
+    short = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml").stdout.splitlines()
+    assert "not drawn: 30 mapped things (30 trees)" in short
+    assert len(short) <= 8
