@@ -8,6 +8,8 @@ import io
 import itertools
 import json
 import os
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Sequence
@@ -418,3 +420,31 @@ def test_a_run_that_cannot_be_streamed_is_refused(write_run: RunWriter, tmp_path
     with pytest.raises(RenderError, match="does not write radiance"):
         execute_run(forced, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_the_streamed_path_is_not_imported_by_what_it_is_built_from() -> None:
+    """Each in a fresh interpreter: the pieces both ways share load without the streamed path,
+    which only the module that chooses the way imports."""
+    for module in ("pipeline", "tiles"):
+        code = (
+            f"import sys, orss.services.run.{module}; "
+            "assert 'orss.services.run.streamed' not in sys.modules"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_the_band_mean_of_a_strip_is_computed_once(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    band_mean = pipeline._band_mean
+
+    def counted(spectrum: Any, plan: Any) -> Any:
+        calls.append(len(spectrum))
+        return band_mean(spectrum, plan)
+
+    monkeypatch.setattr(pipeline, "_band_mean", counted)
+    path = write_run(plate_scene(), sensor_document(), outputs=["radiance", "toa_reflectance"])
+    run_file(path, tmp_path / "out")
+    # 32 rows are one strip: radiance and apparent reflectance are made from one mean
+    assert calls == [32]
