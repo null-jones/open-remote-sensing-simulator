@@ -1,0 +1,65 @@
+# Water: what it can do today
+
+A scene may hold one body of level, clear water. This page says what that is and what it is not.
+
+```bash
+orss scene new pool --out pool.yaml
+orss run examples/pool.run.yaml
+```
+
+The second command simulates the shipped example, "Pool over sand": a 12 m square of water over
+sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera.
+
+## Writing water
+
+```yaml
+water:
+  preset: pure_water        # the only one so far
+  level_m: 0.0              # with an outline, the ground's height
+  outline:                  # leave out for water everywhere
+    areas:
+      - outer_m: [[-6, -6], [6, -6], [6, 6], [-6, 6]]
+  bottom:
+    depth: 10.0             # m, everywhere no zone says otherwise
+    material: sand          # default: the ground's material
+    zones:                  # other depths, or bottoms, in named areas
+      - depth_m: 1.0
+        areas:
+          - outer_m: [[-6, -6], [-2, -6], [-2, 6], [-6, 6]]
+```
+
+A bottom material is any material of the scene that is matt: a constant, a table, a class or a
+name of the material pack, or a layered material. A zone deeper than the rest, zones that
+overlap or lie outside the outline, and a depth of 0 or less are refused with the field's path.
+
+## What is modelled
+
+- A flat surface that reflects and refracts (Fresnel), so that the bottom looks shallower and
+  moves with the viewing angle, and the sun is mirrored in it.
+- Water that absorbs light on the way down and back up. Red goes first: at a metre it has already
+  lost about half; at 750 nm and longer the water is nearly black.
+- Objects in or above the water.
+
+## What is not there yet
+
+Asked for, each of these is refused with "not there yet" and is never silently ignored:
+
+- **Scattering.** Water does not glow blue or green of its own; deep water is dark.
+- **Waves, wind, ripples.** The surface is a mirror.
+- **Turbidity, sediment, algae, chlorophyll, salinity, tides.**
+- **Sloping or gridded bottoms.** A bottom is flat, stepped by zones; there are no walls down the
+  step, so a step shows no side.
+- **Water on terrain**, and glass or bare metal on the bottom.
+- **Objects wholly under water** are refused: the renderer would not show them.
+
+The absorption below 700 nm is **illustrative**: it is not measured. From 700 nm, and the
+refractive index, are Segelstein's (1981). A run says so in its notes and its `ATTRIBUTION.md`.
+
+## Truth
+
+With water in the scene a run can write `water_depth` (depth in metres where the ray from the
+camera, refracted at the surface, meets the bottom) and `water_depth_below` (depth straight below
+the point where the view meets the surface). Both are NaN outside water. Under a slanted view
+they differ beside a step. Water pixels have the class `water` in `class_mask`; their height is
+the water's level and they have no `surface_reflectance`. `shadow_fraction` on water is the
+shadow on the **water's surface**, not on the bottom seen through it.

@@ -10,6 +10,7 @@ Start with [getting started](getting-started.md): from a fresh clone to a pictur
 | Describe my own sensor, scene, air or run | [Spec documents](specs.md), and [working examples](../../examples/README.md) |
 | See what ships as a sensor, and what in each is assumed | [Sensor presets](sensors.md) |
 | Make a car park or a lawn from a few numbers | [Recipes](recipes.md) |
+| Put water in a scene, and what it cannot do yet | [Water](water.md) |
 | Simulate a place from an OpenStreetMap extract | [A scene from OpenStreetMap](osm.md) |
 | Simulate a place on its real terrain | [A scene on real terrain](terrain.md) |
 | Make labelled images for machine learning | [Datasets and image chips](datasets.md) |
