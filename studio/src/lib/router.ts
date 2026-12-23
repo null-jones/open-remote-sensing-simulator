@@ -23,7 +23,8 @@ export function useLocation(): string {
 
 export type Route =
   | { page: 'projects' }
-  | { page: 'documents'; slug: string; kind?: string; name?: string; line?: number }
+  /** `bare`: the address names the project only, which stage to open is still open. */
+  | { page: 'documents'; slug: string; kind?: string; name?: string; line?: number; bare?: boolean }
   | { page: 'runs'; slug: string; job?: string }
   | { page: 'images'; slug: string; product?: string }
   | { page: 'view3d'; slug: string; kind?: string; name?: string }
@@ -50,6 +51,7 @@ export function parseRoute(location: string): Route {
       kind: a,
       name: b,
       line: Number(new URLSearchParams(query).get('line')) || undefined,
+      bare: section === undefined,
     };
   return { page: 'missing' };
 }

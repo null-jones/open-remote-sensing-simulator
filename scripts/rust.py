@@ -9,7 +9,7 @@ Only the standard library. The pin is ``ORSS_RUST_VERSION`` in mise.toml. A tool
 for in the main checkout's ``data/toolchains``, which every git worktree shares (or in the folder
 ``ORSS_RUST_TOOLCHAINS`` names), then on PATH; it is used only if its compiler is the pinned
 version. Nothing but ``install`` downloads a toolchain. Without one, ``build`` and ``check`` say
-so in one line and succeed, unless ``ORSS_REQUIRE_RUST`` is 1 (as in CI). docs/rust.md.
+so in one line and succeed, unless ``ORSS_REQUIRE_RUST`` is 1 (as in CI). docs/development/rust.md.
 """
 
 import os
@@ -106,7 +106,7 @@ def _say(text: str) -> None:
 def _toolchain_or_skip(what: str, environ: Mapping[str, str]) -> dict[str, str] | None:
     env = find_toolchain(ROOT, environ)
     if env is None:
-        message = f"no Rust {pinned_version()} toolchain, {what} (docs/rust.md)"
+        message = f"no Rust {pinned_version()} toolchain, {what} (docs/development/rust.md)"
         if environ.get("ORSS_REQUIRE_RUST") == "1":
             raise SystemExit(f"rust: {message}; ORSS_REQUIRE_RUST is 1")
         _say(message)
@@ -120,8 +120,34 @@ def build(environ: Mapping[str, str]) -> None:
     if env is None:
         return
     # uv builds the wheel again only when the sources changed (rust/python/pyproject.toml).
-    _run(["uv", "sync", "--locked", "--extra", "core"], env)
+    _run(["uv", "sync", "--locked", "--inexact", "--extra", "core"], env)
     _say("orss-core is installed")
+
+
+def _missing_component(name: str, env: dict[str, str]) -> str | None:
+    """How to add the component behind ``cargo <name>``, if that is what is missing."""
+    cargo = shutil.which("cargo", path=env.get("PATH"))
+    assert cargo is not None  # noqa: S101 - the toolchain was found
+    probe = subprocess.run(  # noqa: S603
+        [cargo, name, "--version"], env=env, capture_output=True, text=True, check=False
+    )
+    if probe.returncode == 0 or "not installed" not in probe.stderr:
+        return None
+    home = f"RUSTUP_HOME={env['RUSTUP_HOME']} " if "RUSTUP_HOME" in env else ""
+    toolchain = env.get("RUSTUP_TOOLCHAIN", pinned_version())
+    component = {"fmt": "rustfmt", "clippy": "clippy"}[name]
+    return f"{home}rustup component add --toolchain {toolchain} {component}"
+
+
+def _run_component(name: str, arguments: list[str], env: dict[str, str]) -> None:
+    try:
+        _run(["cargo", name, *arguments], env)
+    except SystemExit:
+        if command := _missing_component(name, env):
+            raise SystemExit(
+                f"rust: cargo {name} is not installed; add it with: {command}"
+            ) from None
+        raise
 
 
 def check(environ: Mapping[str, str]) -> None:
@@ -129,9 +155,9 @@ def check(environ: Mapping[str, str]) -> None:
     if env is None:
         return
     manifest = ["--manifest-path", str(CRATES / "Cargo.toml")]
-    _run(["cargo", "fmt", *manifest, "--all", "--check"], env)
+    _run_component("fmt", [*manifest, "--all", "--check"], env)
     flags = ["--locked", "--workspace", "--all-targets", "--", "-D", "warnings"]
-    _run(["cargo", "clippy", *manifest, *flags], env)
+    _run_component("clippy", [*manifest, *flags], env)
     # The boundary crate is tested from Python: it links to no interpreter here.
     _run(["cargo", "test", *manifest, "--locked", "--package", "orss-kernel"], env)
 
@@ -144,7 +170,7 @@ def install(environ: Mapping[str, str]) -> None:
         options = ["--profile", "minimal", "--component", "rustfmt,clippy"]
         _run(["rustup", "toolchain", "install", pinned_version(), *options], env)
         return
-    raise SystemExit("rust: no rustup found; see docs/rust.md")
+    raise SystemExit("rust: no rustup found; see docs/development/rust.md")
 
 
 def missing_notices(wheel: Path) -> list[str]:

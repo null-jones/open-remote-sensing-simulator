@@ -16,16 +16,18 @@ from validation.l1.radiometry import lobe_sky
 from orss.atmosphere.model import IsotropicSky
 from orss.errors import RenderError
 from orss.render.geometry import (
+    AlphaMask,
     Geometry,
     Instance,
+    TriangleMesh,
     box_mesh,
     cylinder_mesh,
     plane_mesh,
     sphere_mesh,
     transform_matrix,
 )
-from orss.render.intersect import available_backends, make_intersector
-from orss.render.materials import Lambertian
+from orss.render.intersect import MaskedIntersector, available_backends, make_intersector
+from orss.render.materials import Lambertian, Texture
 from orss.render.renderer import Renderer
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
@@ -161,3 +163,67 @@ def lobe_sky_basis():
     from validation.l1.path_histories import _Basis
 
     return _Basis(lobe_sky(40, 200), "lobe")
+
+
+def _masked_geometry() -> Geometry:
+    """Cards with holes among solid meshes, some stacked, so that a ray meets several layers."""
+    rng = np.random.default_rng(11)
+    holes = AlphaMask(Texture(rng.integers(0, 2, (8, 8)).astype(np.float64)), 0.5)
+    flat = plane_mesh()
+    card = TriangleMesh(
+        flat.vertices, flat.faces, uvs=flat.uvs, masks=(holes,), face_mask=np.zeros(2, int)
+    )
+    instances = []
+    for k in range(60):
+        at = (*rng.uniform(-3, 3, 2), rng.uniform(-2, 2))
+        matrix = transform_matrix(at, rng.uniform(0, 360, 3), rng.uniform(0.5, 2.5, 3))
+        instances.append(Instance(0 if k % 3 else 1, matrix, (k,)))
+    return Geometry([card, box_mesh()], instances)
+
+
+class _Counted:
+    """An intersector that counts the rays given to each of its two queries."""
+
+    def __init__(self, inner) -> None:
+        self.inner, self.name, self.thread_safe = inner, inner.name, inner.thread_safe
+        self.closest = self.any_hit = 0
+
+    def intersect(self, origin, direction):
+        self.closest += len(origin)
+        return self.inner.intersect(origin, direction)
+
+    def occluded(self, origin, direction):
+        self.any_hit += len(origin)
+        return self.inner.occluded(origin, direction)
+
+
+def test_masked_occlusion_walks_only_the_blocked_rays():
+    masked = make_intersector(_masked_geometry(), "embree")
+    assert isinstance(masked, MaskedIntersector)
+    counted = _Counted(masked.inner)
+    masked.inner = counted
+    origin, direction = _rays()
+
+    # the oracle: the walk of closest hits over every ray, which is what occluded() was
+    expected = np.zeros(len(origin), bool)
+    expected[masked.intersect(origin, direction).index] = True
+    of_every_ray, counted.closest = counted.closest, 0
+
+    found = masked.occluded(origin, direction)
+    assert np.array_equal(found, expected)
+    assert counted.any_hit == len(origin)
+    # most rays meet nothing; those are not walked (a margin, not a rounding)
+    assert counted.closest < 0.8 * of_every_ray
+    # both answers occur, and some ray went through every hole it met
+    met = counted.inner.occluded(origin, direction)
+    assert expected.any()
+    assert (met & ~expected).any()
+    assert (~met).any()
+
+
+def test_masked_occlusion_of_rays_that_meet_nothing():
+    masked = make_intersector(_masked_geometry(), "embree")
+    origin = np.tile(np.array((0, 0, 50), np.float32), (3, 1))
+    up = np.tile(np.array((0, 0, 1), np.float32), (3, 1))
+    assert masked.occluded(origin, up).tolist() == [False] * 3
+    assert masked.occluded(origin[:0], up[:0]).tolist() == []

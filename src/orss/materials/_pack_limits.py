@@ -53,7 +53,7 @@ class PackLimits:
 
 
 #: Bounds for packs you built yourself. Each is the largest real pack's figure times a margin
-#: (``docs/physics/materials.md`` section 6.5 gives the measurements).
+#: (``docs/science/physics/materials.md`` section 6.5 gives the measurements).
 DEFAULT_PACK_LIMITS: Final = PackLimits()
 
 #: Bounds for a file from a source you do not control: a pack of up to 5,000 spectra on at most

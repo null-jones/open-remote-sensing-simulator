@@ -160,7 +160,7 @@ def test_build_syncs_the_core_extra_with_the_toolchain(script: ModuleType, tmp_p
     _program(bin_dir / "uv", f'echo "uv $* home=$CARGO_HOME" >> "{log}"')
     script.build(_environ(tmp_path, tmp_path / "shared"))
     assert log.read_text(encoding="utf-8").splitlines() == [
-        f"uv sync --locked --extra core home={tmp_path / 'shared' / 'cargo'}"
+        f"uv sync --locked --inexact --extra core home={tmp_path / 'shared' / 'cargo'}"
     ]
 
 
@@ -296,7 +296,7 @@ def test_no_task_but_setup_can_remove_the_core(repo_root: Path) -> None:
     syncing = {name for name, task in tasks.items() if "uv sync" in str(task.get("run"))}
     assert syncing == {"setup"}
     steps = tasks["setup"]["run"]
-    assert steps.index("uv sync --locked") < steps.index("python scripts/rust.py build")
+    assert steps.index("uv sync --locked --inexact") < steps.index("python scripts/rust.py build")
 
 
 def test_the_wheel_is_installed_into_the_project_environment(
@@ -319,3 +319,16 @@ def test_the_wheel_is_installed_into_the_project_environment(
     script.wheel({"CONDA_PREFIX": "/somewhere/else"})
     (install,) = [c for c in commands if c[:3] == ["uv", "pip", "install"]]
     assert install[install.index("--python") + 1] == str(tmp_path / ".venv")
+
+
+def test_a_missing_component_says_which_command_adds_it(script: ModuleType, tmp_path: Path) -> None:
+    """WP-1.16c1: a toolchain without rustfmt names the command, rather than failing bare."""
+    bin_dir = _toolchain(tmp_path / "shared", script.pinned_version(), tmp_path / "log")
+    _program(bin_dir / "cargo", "echo \"error: 'cargo-$1' is not installed\" >&2; exit 1")
+    with pytest.raises(SystemExit, match=r"rustup component add --toolchain .* rustfmt"):
+        script.check(_environ(tmp_path, tmp_path / "shared"))
+
+
+def test_mise_stops_rustup_from_downloading_a_toolchain(repo_root: Path) -> None:
+    config = tomllib.loads((repo_root / "mise.toml").read_text(encoding="utf-8"))
+    assert config["env"]["RUSTUP_AUTO_INSTALL"] == "0"

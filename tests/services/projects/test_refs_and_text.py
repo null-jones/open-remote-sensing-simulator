@@ -279,7 +279,8 @@ def test_a_prefix_that_matches_nothing_names_the_current_revision(three: Path) -
 
 
 def test_saving_the_head_content_without_a_base_is_a_conflict(root: Path, scene_text: str) -> None:
-    """Item 5: docs/projects.md says saving an existing document without ``base_revision`` is a
+    """Item 5: docs/guides/projects.md says saving an existing document without ``base_revision`` is
+    a
     conflict, never an overwrite; that holds even when the content equals the head."""
     save_document(root, "scene", "flat", scene_text)
     with pytest.raises(RevisionConflictError) as info:

@@ -1,6 +1,6 @@
 """What a sensor document's blur means for one image: a model, a kernel and a block per band.
 
-See ``docs/design/sensor-blur.md``.
+See ``docs/development/design/sensor-blur.md``.
 """
 
 from __future__ import annotations

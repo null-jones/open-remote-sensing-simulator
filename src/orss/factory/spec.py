@@ -2,7 +2,8 @@
 
 A dataset is ``count`` scenes numbered from 0, one chip each. Everything drawn for scene ``i``
 depends on ``seed``, ``i`` and this document only (:mod:`orss.factory.draws`). The defaults are
-the choices of the mini dataset (docs/datasets.md); none of the distributions is a measurement
+the choices of the mini dataset (docs/guides/datasets.md); none of the distributions is a
+measurement
 of real car parks, lawns or weather.
 """
 

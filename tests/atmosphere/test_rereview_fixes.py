@@ -829,9 +829,9 @@ def test_item7_the_registration_rule_is_documented() -> None:
     assert "worker" in " ".join((register_sky_basis.__doc__ or "").split())
 
 
-PHYSICS_DOC = (Path(__file__).parents[2] / "docs" / "physics" / "atmosphere.md").read_text(
-    encoding="utf-8"
-)
+PHYSICS_DOC = (
+    Path(__file__).parents[2] / "docs" / "science" / "physics" / "atmosphere.md"
+).read_text(encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------- item 8

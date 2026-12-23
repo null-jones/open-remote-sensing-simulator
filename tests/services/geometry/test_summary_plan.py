@@ -1,5 +1,6 @@
 """The run summary by hand, the plan's content, the project route and the command line."""
 
+import dataclasses
 import io
 import json
 import math
@@ -76,7 +77,7 @@ def test_summary_off_nadir_with_a_timed_sun_and_many_bands() -> None:
 def test_text_says_when_the_horizon_is_in_view_and_the_sun_unknown() -> None:
     result = check_run_file(EXAMPLES / "vehicles_uav.run.yaml")
     footless = result.summary.model_copy(update={"footprint": None, "sun": None})
-    text = render_check(type(result)(footless, result.geometry, (), result.bundle, {}))
+    text = render_check(dataclasses.replace(result, summary=footless, warnings=()))
     assert "footprint: unbounded" in text
     assert "sun: unknown" in text
 

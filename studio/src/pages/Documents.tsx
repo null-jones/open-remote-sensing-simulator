@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
+import { documentsQuery } from '../lib/documents';
+import { POLL } from '../lib/poll';
 import { api, KINDS, unwrap, type Kind } from '../api/client';
 import { Dialog, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { drafts, useDraftList } from '../editor/drafts';
@@ -15,17 +17,9 @@ const PLURAL: Record<Kind, string> = {
   dataset: 'Datasets',
 };
 
-export function useDocuments(slug: string) {
-  return useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-    refetchInterval: 4_000,
-  });
+/** `watch` joins the list to the poll loop (lib/poll.ts), as the rail of a project also does. */
+export function useDocuments(slug: string, watch = false) {
+  return useQuery({ ...documentsQuery(slug), meta: watch ? POLL : undefined });
 }
 
 export function Documents(props: {
@@ -37,7 +31,7 @@ export function Documents(props: {
   line?: number;
 }) {
   const { slug, project, kind, name } = props;
-  const documents = useDocuments(slug);
+  const documents = useDocuments(slug, true);
   const unsaved = useDraftList(project);
   const [creating, setCreating] = useState<Kind>();
   const [filter, setFilter] = useState('');

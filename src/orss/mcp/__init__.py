@@ -5,5 +5,5 @@
 * :mod:`orss.mcp.content`: the guide, examples, resources and prompts.
 * :mod:`orss.mcp.results`: result shaping, errors and image content.
 
-Behaviour lives in the services; see ``docs/mcp.md``. This ``__init__`` imports nothing.
+Behaviour lives in the services; see ``docs/guides/mcp.md``. This ``__init__`` imports nothing.
 """

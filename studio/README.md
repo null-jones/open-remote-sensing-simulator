@@ -1,7 +1,7 @@
 # ORSS Web Studio
 
 The browser interface of ORSS: projects, documents, runs and an image viewer. It only talks to
-the HTTP API (`docs/http-api.md`); all behaviour lives in `orss.services`.
+the HTTP API (`docs/guides/http-api.md`); all behaviour lives in `orss.services`.
 
 ## Use it
 
@@ -18,17 +18,17 @@ mise exec -- uv run python studio/scripts/make_sample_products.py ~/orss-workspa
 ```
 
 `--test-operations` on `orss serve` adds jobs that count and fail on purpose, for trying the
-Runs page.
+Simulate stage.
 
 ## 3D view
 
-The **3D view** tab draws a saved scene, or a run with its sensor's camera and sun, so that you
+The 3D view (the **Set up** stage) draws a saved scene, or a run with its sensor's camera and sun, so that you
 can check by eye that things are where, how big, which way up and what colour you meant. It is a
 quick preview (sun and soft sky light, no atmosphere or sensor), not a simulated image. Click an
 object, or choose it in the list, for its details and a link into the document; **3D view** in
 the editor selects the object the cursor is in. Exposure 0 shows a level surface of reflectance 1
 in full sun as white. It updates when a document is saved.
-Measured materials need the server's material pack ([running.md](../docs/running.md));
+Measured materials need the server's material pack ([running.md](../docs/guides/running.md));
 without one they are placeholder greys, marked "Colours missing". Explanations are behind the
 information buttons (hover, focus or tap; Escape closes). The first use of a release folder
 builds the material library, which the page says while it lasts. A scene with more triangles than
@@ -69,6 +69,6 @@ changes its own draft. A draft left by a closed tab is offered on its document.
 ## Layout
 
 `src/api` typed client, `src/editor` YAML editor, completion, merge and history, `src/viewer`
-canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the four pages, `src/ui` the design
-system (rules in `docs/design/README.md`; `pnpm dev` shows every part at `/ui`), `e2e` Playwright
+canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the pages of the stages, `src/frame` the rail, project menu and theme around them, `src/ui` the design
+system (rules in `docs/development/design/README.md`; `pnpm dev` shows every part at `/ui`), `e2e` Playwright
 journeys.

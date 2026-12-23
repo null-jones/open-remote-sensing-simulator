@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -274,3 +275,11 @@ def test_the_job_says_it_is_building_the_material_library(
     fractions = [fraction for fraction, _ in events.stages]
     assert fractions == sorted(fractions)
     assert fractions[4] >= 0.5
+
+
+def test_what_the_studio_shows_of_the_parameters_names_no_address() -> None:
+    """A description is shown to a person behind an information icon: no API paths in it."""
+    for name, field in RenderRunParameters.model_fields.items():
+        text = field.description or ""
+        assert text, name
+        assert not re.search(r"\b(GET|POST|PUT|DELETE)\b|/projects|/api\b", text), name

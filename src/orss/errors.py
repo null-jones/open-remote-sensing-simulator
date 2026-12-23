@@ -198,7 +198,7 @@ class OrssError(Exception):
     """Base class for all errors raised by ORSS.
 
     Every subclass has a stable machine-readable ``code`` (snake_case; the table is in
-    ``docs/projects.md``) and may carry structured data in :attr:`details`;
+    ``docs/guides/projects.md``) and may carry structured data in :attr:`details`;
     :func:`orss.services.errors_info.error_info` turns any of them into a serialisable model.
     """
 
@@ -1633,6 +1633,18 @@ class OutsideTerrainError(GeoError):
     """A point is not on the terrain mesh; heights are never extrapolated."""
 
     code = "outside_terrain"
+
+
+class FrameOutsideTerrainError(GeoError):
+    """The camera's frame sees past the ground the elevation file holds."""
+
+    code = "frame_past_terrain"
+
+
+class TerrainUnsupportedError(GeoError):
+    """A terrain scene was given to something that only handles flat ground so far."""
+
+    code = "terrain_unsupported"
 
 
 class OsmError(OrssError, ValueError):
