@@ -70,6 +70,8 @@ library versions, so a changed one of these builds anew; a damaged entry is buil
 One process builds it at a time (server, simulation or command line); the others wait and then
 read what it saved.
 
+### Options of `orss run`
+
 | Option | Meaning |
 |---|---|
 | `--output`, `-o` | Output directory; default `outputs/<run name>` (`-preview` added for a preview) |
@@ -303,8 +305,9 @@ print("\n".join(report.lines()))
 - Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.
-- Lambertian surfaces and leaves only; layered surfaces (wear, patches, damage) can be written in
-  a scene but are refused. One surroundings reflectance for the whole image.
+- Surfaces in a scene are Lambertian, and leaves also transmit. Layered surfaces (wear, patches,
+  damage) are rendered. Gloss, glass and bare metal cannot yet be written in a scene.
+- One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([specs.md](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared

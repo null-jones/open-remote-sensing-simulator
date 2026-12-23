@@ -65,7 +65,8 @@ degrades (sec θ is 2% from a spherical shell at 80 degrees and 7.6% at 85). Azi
 **clockwise from north**: 0 north, 90 east, 180 south, 270 west. Solar azimuth is the direction
 from the scene to the sun; view azimuth is the direction from the scene to the sensor. The
 sensor's `altitude_m` with `view_zenith_deg` places the camera: its distance is that on a
-spherical Earth where a flat one would be more than 0.1 % longer. The ground is a flat plane.
+spherical Earth where a flat one would be more than 0.1 % longer. The Earth's curve changes only that distance: the ground stays in the local
+frame, a flat plane or [terrain](#terrain).
 
 **Numbers** must be finite: NaN and infinity are rejected everywhere. A number is never
 accepted as a string (`"1.5"`), and `true`/`false` are never numbers. Integer fields
@@ -85,7 +86,7 @@ maps are not hashable.
 
 ## Scene
 
-A flat ground (z = 0) with one material, any number of objects, a table of materials, and the
+A ground (the flat plane z = 0, or [terrain](#terrain)) with a material, any number of objects, a table of materials, and the
 sun. Based on [`examples/scenes/vehicles.yaml`](../../examples/scenes/vehicles.yaml):
 
 ```yaml
@@ -99,7 +100,7 @@ sun:                          # either angles ...
   solar_azimuth_deg: 220      # 0 (inclusive) to 360 (exclusive), clockwise from north
   earth_sun_distance_au: 1.0  # 0.97 to 1.03; default 1.0; irradiance scales as 1/d^2
 ground:
-  type: flat                  # the default and only ground in v0
+  type: flat                  # the default; or terrain, see below
   material: asphalt           # an id from the materials table below
   semantic_class: road        # default "ground"; the ground's instance id is always 0
 objects:                      # keyed by object id
