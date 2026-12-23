@@ -56,7 +56,7 @@
 
 .frame-quit:is(.ui, #ui) {
   display: grid;
-  flex: 1;
+  min-height: 100vh;
   align-content: center;
   justify-items: center;
   text-align: center;
