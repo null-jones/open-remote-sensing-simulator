@@ -1,0 +1,32 @@
+# Building the release folder
+
+A download of ORSS will be a folder with its own Python and the locked packages, so that its user needs nothing installed ([ADR-0008](adr/0008-releases.md)). **No download is published.** This page is for building the folder yourself.
+
+```bash
+mise run studio-setup
+mise run release-folder
+```
+
+The result is in `build/release/`: the folder `orss/` and the archive `ORSS-<system>.tar.gz`. It runs where it is put: `orss/orss run …`, `orss/orss serve`. It can be moved, renamed or made read-only.
+
+| | |
+|---|---|
+| Systems | macOS on Apple silicon (14 or later), Linux x86_64 (glibc 2.28 or later). It is built for the system the command runs on. Windows waits for its port (WP-2.14e) |
+| Needs | the pinned [Rust toolchain](rust.md), a network for the first build |
+| Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
+| Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
+| Left out | Tk, pip, the C headers, the standard library's tests, and pyarrow's Flight, Substrait and S3 parts. Whole files only: no binary is changed |
+| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, or with a licence that is not allowed, stops the build. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
+| Limits | the build fails if the folder or the archive grows past the sizes in `scripts/build_release.py` |
+
+The archive has fixed times, owners and modes: two builds of one commit on one computer differ only if a tool or a package does. A tag, signing and publishing are later packages (WP-2.14f, g).
+
+**Updating the private Python.** Change `PYTHON_VERSION` (with `mise.toml`) and `PYTHON_RELEASE`, and copy the SHA-256 of each archive from the release's `SHA256SUMS`.
+
+**Test.** `tests/test_release_folder.py` builds the folder, unpacks it at another path and uses it with an empty environment. It takes some minutes:
+
+```bash
+mise exec -- uv run pytest -m external --no-cov tests/test_release_folder.py
+```
+
+**Linux.** `orss-core` is built for `manylinux_2_28`, which the build of a wheel refuses on a system with a newer C library: build in a `manylinux_2_28` container. No Linux build has been run yet.
