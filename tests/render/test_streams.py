@@ -9,6 +9,7 @@ import pytest
 from tests.render.render_helpers import WL, curve, parts_scene, plane, settings, small_camera
 
 from orss.atmosphere.model import IsotropicSky
+from orss.render import streams
 from orss.render.materials import Gloss, Lambertian, Mixture
 from orss.render.renderer import Renderer
 from orss.render.sampling import ScrambledNet, link_blocks
@@ -99,3 +100,27 @@ def test_linked_nets_put_a_block_of_positions_on_a_block_of_every_net(samples: i
     # which block goes with which is drawn for each pixel
     first = np.take_along_axis(other.order, np.argsort(position.order, axis=1), axis=1)
     assert len(np.unique(first[:, 0] // quarter)) == 4
+
+
+def test_the_dimensions_are_those_of_the_specification() -> None:
+    """The first dimension and the count of each purpose, as written in "Random numbers and
+    nets" of docs/science/physics/rendering.md, which another implementation builds from: no two
+    overlap, and all lie in the 64 dimensions of a bounce."""
+    specified = {
+        "JITTER": (0, 2),
+        "PICK": (2, 1),
+        "SKY": (3, 2),
+        "MIXTURE": (5, 1),
+        "BSDF": (6, 3),
+        "GLOSS": (9, 1),
+        "SPECULAR": (10, 3),
+        "ROULETTE": (13, 1),
+        "SUN": (14, 2),
+    }
+    assert {name: getattr(streams, name) for name in specified} == {
+        name: first for name, (first, _) in specified.items()
+    }
+    assert sorted(specified) == sorted(n for n in streams.__all__ if n.isupper())
+    used = [first + i for first, count in specified.values() for i in range(count)]
+    assert len(used) == len(set(used))
+    assert max(used) < 64
