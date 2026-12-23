@@ -22,8 +22,17 @@ Bounds = tuple[float, float, float, float]
 
 ROAD_X_M = 156.0
 """x of the road that leaves the gate northwards."""
-MAX_TREES = 350
+MAX_TREES = 260
+MAX_CLUMPS = 700
+MAX_YARD_ITEMS = 300
 WOOD_STRIP_M = 9.0
+TRAMLINE_SPACING_M = 24.0
+FURROW_SPACING_M = 2.4
+WINDROW_SPACING_M = 8.0
+_CARS = ("hatchback_compact", "saloon_compact", "estate_midsize", "suv_compact", "mpv_large")
+_VANS = ("truck_box_cabover", "van_full_size", "van_panel_large")
+_PAINTS = ("white", "white", "silver", "grey", "blue", "red", "black")
+_BOXES = ("red/faded", "blue/fresh", "brown/rusty", "green/faded", "grey/fresh", "white/faded")
 QUAY_RUN_M = 40.0
 """How far the quay runs on straight to the west before the shore begins to bend."""
 #: (metres beyond the terminal's side, y) through which the shore is drawn, west then east.
@@ -84,6 +93,29 @@ class Building:
     y: float
     heading_deg: float
     roof: int
+
+
+@dataclass(frozen=True)
+class Item:
+    """Something standing in a yard: a library asset, a label and a paint."""
+
+    asset: str
+    x: float
+    y: float
+    heading_deg: float
+    label: str
+    z: float = 0.0
+    paint: str | None = None
+
+
+@dataclass(frozen=True)
+class Hedge:
+    """A part of a hedge: a solid of ragged outline, in metres about ``(x, y)``."""
+
+    x: float
+    y: float
+    outline: Polygon
+    top_m: float
 
 
 @dataclass(frozen=True)
@@ -161,18 +193,20 @@ def _split(rng: np.random.Generator, outline: Polygon, fields: list[Polygon],
 
 def _coast(rng: np.random.Generator, shape: tuple[tuple[int, int], ...], from_x: float,
            side: float, reach: float) -> list[Point]:  # fmt: skip
-    """The shore from the terminal's side outwards, a smoothed line with small irregularity."""
+    """The shore from the terminal's side outwards: a smoothed line, stretched and scaled by
+    the seed, with small irregularity."""
+    stretch, swing = float(rng.uniform(0.75, 1.3)), float(rng.uniform(0.6, 1.2))
     out = np.arange(0.0, reach + 20.0, 20.0, dtype=np.float64)
-    y = np.interp(out, [p[0] for p in shape], [p[1] for p in shape])
+    at = [p[0] if p[0] <= QUAY_RUN_M else QUAY_RUN_M + (p[0] - QUAY_RUN_M) * stretch
+          for p in shape]  # fmt: skip
+    y = -105.0 + swing * (np.interp(out, at, [p[1] for p in shape]) + 105.0)
     kernel = np.ones(3) / 3
     y = np.convolve(np.pad(y, 1, mode="edge"), kernel, mode="valid")
     ragged = np.convolve(rng.normal(0.0, 16.0, len(out) + 2), np.ones(3) / 3, mode="valid")
     ragged[out < QUAY_RUN_M + 20] = 0.0
     y = np.where(out <= QUAY_RUN_M, -105.0, y + ragged)
-    return [
-        (round(from_x + side * float(d), 1), round(float(v), 1))
-        for d, v in zip(out, y, strict=True)
-    ]
+    return [(round(from_x + side * float(d), 1), round(float(v), 1))
+            for d, v in zip(out, y, strict=True)]  # fmt: skip
 
 
 def shore_y(coast: tuple[Point, ...], x: float) -> float:
@@ -217,6 +251,40 @@ def _curve(*points: Point) -> tuple[Point, ...]:
         out += [(round(float(x), 2), round(float(y), 2)) for x, y in span]
     out.append(points[-1])
     return tuple(out)
+
+
+def _clip_line(line: tuple[Point, ...], box: Bounds) -> list[tuple[Point, ...]]:
+    """The runs of a line inside a box."""
+    west, south, east, north = box
+    runs: list[list[Point]] = [[]]
+    for a, b in itertools.pairwise(line):
+        lo, hi = 0.0, 1.0
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        for p, q in (
+            (-dx, a[0] - west),
+            (dx, east - a[0]),
+            (-dy, a[1] - south),
+            (dy, north - a[1]),
+        ):
+            if p == 0:
+                if q < 0:
+                    hi = -1.0
+            elif p < 0:
+                lo = max(lo, q / p)
+            else:
+                hi = min(hi, q / p)
+        if lo >= hi:
+            runs.append([])
+            continue
+        start = (round(a[0] + lo * dx, 2), round(a[1] + lo * dy, 2))
+        end = (round(a[0] + hi * dx, 2), round(a[1] + hi * dy, 2))
+        if runs[-1] and runs[-1][-1] != start:
+            runs.append([])
+        if not runs[-1]:
+            runs[-1].append(start)
+        if end != runs[-1][-1]:
+            runs[-1].append(end)
+    return [tuple(run) for run in runs if len(run) >= 2]
 
 
 def _works(rng: np.random.Generator, half_m: float, road_north_m: float, top_m: float,
@@ -300,18 +368,24 @@ def land_plan(
         (-wide, north + 8.0, wide, max(top, north + 8.5)),
     )
     lane = north + 278.0
+
+    def moved(x: float, y: float) -> Point:
+        return (x + float(rng.uniform(-35, 35)), y + float(rng.uniform(-30, 30)))
+
+    north_end = (ROAD_X_M + 420, max(top, lane + 330) - 5)
     # fmt: off
-    roads = [
+    drawn = [
         ((ROAD_X_M, fence_m), (ROAD_X_M, north)),
-        _curve((ROAD_X_M, north), (ROAD_X_M + 3, north + 130), (ROAD_X_M + 45, lane - 30),
-               (ROAD_X_M + 170, lane + 110), (ROAD_X_M + 250, lane + 260),
-               (ROAD_X_M + 420, max(top, lane + 330) - 5)),
-        _curve((-wide + 5, lane + 45), (-half_m - 180, lane - 4), (-60, lane + 6),
-               (ROAD_X_M + 45, lane - 30), (half_m + 190, lane - 85), (wide - 5, lane - 40)),
-        _curve((-half_m - 25, north + 6), (-half_m - 70, 75), (-half_m - 170, 42),
-               (-half_m - 320, 30), (-wide + 5, 55)),
+        _curve((ROAD_X_M, north), moved(ROAD_X_M + 3, north + 130), moved(ROAD_X_M + 45, lane - 30),
+               moved(ROAD_X_M + 170, lane + 110), moved(ROAD_X_M + 250, lane + 260), north_end),
+        _curve((-wide, lane + 45), moved(-half_m - 180, lane - 4), moved(-60, lane + 6),
+               moved(ROAD_X_M + 45, lane - 30), moved(half_m + 190, lane - 85), (wide, lane - 40)),
+        _curve((-half_m - 25, north + 6), moved(-half_m - 70, 75), moved(-half_m - 170, 42),
+               moved(-half_m - 320, 30), (-wide, 55)),
     ]
     # fmt: on
+    area = (-wide + 6.0, south, wide - 6.0, top - 6.0)
+    roads = [drawn[0], *(run for road in drawn[1:] for run in _clip_line(road, area))]
     plots, buildings = _works(rng, half_m, north, top, wide, roads)
     outlines: list[Polygon] = []
     cuts: list[tuple[Point, Point]] = []
@@ -381,6 +455,9 @@ def trees(seed: int, land: Land, room: int) -> list[tuple[float, float, float, f
         low = max(shore_y(land.west_coast, x), shore_y(land.east_coast, x))
         if y < max(low + 30, -80.0):
             return False
+        tracks = (b for b in land.borders if b.kind == "track")
+        if any(_segment_distance((x, y), b.start, b.end) < 6.0 for b in tracks):
+            return False
         crown = (x - 4.0, y - 4.0, x + 4.0, y + 4.0)
         if any(overlaps(crown, p) for p in land.plots) or _near_road(land.roads, crown, 3.0):
             return False
@@ -398,7 +475,7 @@ def trees(seed: int, land: Land, room: int) -> list[tuple[float, float, float, f
                 at = (float(x + rng.normal(0, 2.5)), float(y + rng.normal(0, 2.5)))
                 if grown < 85 and _inside(at, wood):
                     grown += plant(at[0], at[1], float(rng.uniform(1.0, 1.35)), 6.0)
-    hedges = list(land.borders)
+    hedges = [b for b in land.borders if b.kind == "hedge"]
     for k in rng.permutation(len(hedges)):
         if len(found) >= wanted - 60:
             break
@@ -424,6 +501,169 @@ def trees(seed: int, land: Land, room: int) -> list[tuple[float, float, float, f
     return found
 
 
+def hedge_runs(land: Land) -> list[tuple[Point, Point]]:
+    """The stretches of the hedge borders that can stand: ends left open as gateways, and
+    nothing where a road, a track, a plot or the sea is."""
+    runs: list[tuple[Point, Point]] = []
+    tracks = [(b.start, b.end) for b in land.borders if b.kind == "track"]
+
+    def blocked(p: Point) -> bool:
+        x, y = p
+        low = max(shore_y(land.west_coast, x), shore_y(land.east_coast, x))
+        if y < max(low + 14, -80.0) or not any(
+            r[0] < x < r[2] and r[1] < y < r[3] - 3 for r in land.regions
+        ):
+            return True
+        if any(q[0] - 3 < x < q[2] + 3 and q[1] - 3 < y < q[3] + 3 for q in land.plots):
+            return True
+        if any(_segment_distance(p, a, b) < 8.0 for a, b in tracks):
+            return True
+        return _near_road(land.roads, (x - 2, y - 2, x + 2, y + 2), 6.0)
+
+    for border in land.borders:
+        if border.kind != "hedge":
+            continue
+        length = math.dist(border.start, border.end)
+        if length < 24.0:
+            continue
+        ux = (border.end[0] - border.start[0]) / length
+        uy = (border.end[1] - border.start[1]) / length
+        first: Point | None = None
+        last: Point | None = None
+        for d in [*np.arange(5.0, length - 5.0, 4.0), None]:
+            p = (
+                None
+                if d is None
+                else (border.start[0] + float(d) * ux, border.start[1] + float(d) * uy)
+            )
+            if p is not None and not blocked(p):
+                first, last = first or p, p
+                continue
+            if first is not None and last is not None and math.dist(first, last) >= 8.0:
+                runs.append((first, last))
+            first = None
+    return runs
+
+
+def hedges(seed: int, runs: list[tuple[Point, Point]], room: int) -> list[Hedge]:
+    """A low ragged skirt along each run, and rounded clumps of different heights on it; the
+    clumps are spaced more widely if ``room`` or :data:`MAX_CLUMPS` asks for it."""
+    rng = stream(seed, "hedges")
+    found: list[Hedge] = []
+    total = sum(math.dist(a, b) for a, b in runs)
+    keep = max(0, min(room - len(runs), MAX_CLUMPS))
+    spacing = max(3.5, total / max(1, keep - len(runs)))
+    clumps: list[Hedge] = []
+    for a, b in runs:
+        length = math.dist(a, b)
+        ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+        steps = max(2, int(length / 3.5))
+        mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        left, right = [], []
+        for i in range(steps + 1):
+            along = length * (i / steps - 0.5)
+            one, other = 1.1 + rng.uniform(-0.5, 0.5, 2)
+            left.append((round(float(along * ux - one * uy), 2),
+                         round(float(along * uy + one * ux), 2)))  # fmt: skip
+            right.append((round(float(along * ux + other * uy), 2),
+                          round(float(along * uy - other * ux), 2)))  # fmt: skip
+        height = round(float(rng.uniform(0.7, 1.0)), 2)
+        found.append(Hedge(round(mid[0], 2), round(mid[1], 2), (*left, *right[::-1]), height))
+        for d in np.arange(1.5, length - 1.0, spacing):
+            along, across = float(rng.uniform(1.3, 2.4)), float(rng.uniform(0.8, 1.7))
+            radii = rng.uniform(0.7, 1.15, 8)
+            outline = []
+            for k, r in enumerate(radii):
+                u = along * float(r) * math.cos(math.tau * k / 8)
+                v = across * float(r) * math.sin(math.tau * k / 8)
+                outline.append((round(u * ux - v * uy, 2), round(u * uy + v * ux, 2)))
+            at = float(d + rng.normal(0.0, 0.5))
+            clumps.append(
+                Hedge(
+                    round(a[0] + at * ux, 2),
+                    round(a[1] + at * uy, 2),
+                    tuple(outline),
+                    round(float(rng.uniform(1.1, 2.6)), 2),
+                )
+            )
+    return [*found, *clumps][: max(0, room)]
+
+
+def footprint_of(building: Building) -> Bounds:
+    """The ground a building covers."""
+    length, width = next((b[1], b[2]) for b in _BUILDINGS if b[0] == building.asset)
+    if building.heading_deg % 180.0:
+        length, width = width, length
+    x, y = building.x, building.y
+    return (x - length / 2, y - width / 2, x + length / 2, y + width / 2)
+
+
+def _group(rng: np.random.Generator, x: float, y: float, turned: bool) -> tuple[Bounds, list[Item]]:
+    """A row of cars or vans, a stack of containers or one of pallets, from its corner."""
+    kind = int(rng.choice(4, p=(0.5, 0.2, 0.22, 0.08)))
+    found: list[Item] = []
+
+    def put(u: float, v: float, asset: str, heading: float, label: str, z: float = 0.0,
+            paint: str | None = None) -> None:  # fmt: skip
+        px, py = (x + v, y + u) if turned else (x + u, y + v)
+        turn = (heading + (90.0 if turned else 0.0)) % 360.0
+        found.append(Item(asset, round(px, 2), round(py, 2), round(turn, 2), label, z, paint))
+
+    if kind in (0, 1):
+        pitch, deep, names = (2.7, 5.0, _CARS) if kind == 0 else (3.6, 7.0, _VANS)
+        count = int(rng.integers(4, 10) if kind == 0 else rng.integers(2, 5))
+        for n in range(count):
+            put(pitch * (n + 0.5), deep / 2, str(rng.choice(names)),
+                90.0 + 180.0 * int(rng.integers(2)), "vehicle",
+                paint=f"car_{rng.choice(_PAINTS)}")  # fmt: skip
+        u, v = pitch * count, deep
+    elif kind == 2:
+        long = bool(rng.random() < 0.6)
+        size = 12.19 if long else 6.06
+        count = int(rng.integers(2, 6))
+        for n in range(count):
+            paint = str(rng.choice(_BOXES))
+            for tier in range(int(rng.integers(1, 3))):
+                put(size / 2, 2.7 * (n + 0.5), f"iso_container_{'40' if long else '20'}ft", 0.0,
+                    "container", round(2.591 * tier, 3), paint)  # fmt: skip
+        u, v = size, 2.7 * count
+    else:
+        for i in range(3):
+            for j in range(2):
+                for tier in range(int(rng.integers(0, 3))):
+                    put(1.5 * (i + 0.5), 1.5 * (j + 0.5), "wooden_pallet", float(rng.normal(0, 3)),
+                        "pallet", round(0.1385 * tier, 4))  # fmt: skip
+        u, v = 4.5, 3.0
+    wide, deep = (v, u) if turned else (u, v)
+    return (x, y, x + wide, y + deep), found
+
+
+def yard_items(seed: int, land: Land, room: int) -> list[Item]:
+    """What stands in the yards, clear of the buildings, the roads and each other."""
+    rng = stream(seed, "yards")
+    keep = max(0, min(room, MAX_YARD_ITEMS))
+    taken = [footprint_of(b) for b in land.buildings]
+    found: list[Item] = []
+    for _attempt in range(400):
+        if not land.plots or len(found) >= keep:
+            break
+        plot = land.plots[int(rng.integers(len(land.plots)))]
+        box, items = _group(
+            rng,
+            float(rng.uniform(plot[0] + 2, plot[2] - 2)),
+            float(rng.uniform(plot[1] + 2, plot[3] - 2)),
+            bool(rng.random() < 0.4),
+        )
+        inside = box[2] <= plot[2] - 2 and box[3] <= plot[3] - 2
+        grown = (box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2)
+        fits = inside and items and len(found) + len(items) <= keep
+        clear = fits and not any(overlaps(grown, t) for t in taken)
+        if clear and not _near_road(land.roads, box, 8.0):
+            taken.append(box)
+            found += items
+    return found
+
+
 def roof_material(use: Materials, roof: int) -> str:
     """One of five roof finishes, so that the works do not look all alike."""
     role, other, share, factor = (
@@ -434,20 +674,45 @@ def roof_material(use: Materials, roof: int) -> str:
     return use.tone(f"far_roof_{roof}", role, other, share, factor)
 
 
-def _strips(outline: Polygon, step_m: float) -> list[tuple[Point, ...]]:
-    """Parallel east-west lines ``step_m`` apart across a convex or nearly convex outline."""
-    ys = [p[1] for p in outline]
+def lines_across(
+    outline: Polygon, angle_rad: float, step_m: float, inset_m: float = 0.0, shift_m: float = 0.0
+) -> list[tuple[Point, ...]]:
+    """Parallel lines ``step_m`` apart at ``angle_rad`` across a convex or nearly convex outline,
+    stopping ``inset_m`` short of its edges."""
+    c, s = math.cos(angle_rad), math.sin(angle_rad)
+    turned = [(x * c + y * s, y * c - x * s) for x, y in outline]
+    vs = [p[1] for p in turned]
     lines: list[tuple[Point, ...]] = []
-    for y in np.arange(min(ys) + step_m / 2, max(ys), step_m):
+    for v in np.arange(min(vs) + step_m / 2 + shift_m, max(vs), step_m):
         crossings = [
-            a[0] + (float(y) - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
-            for a, b in zip(outline, (*outline[1:], outline[0]), strict=True)
-            if (a[1] > y) != (b[1] > y)
+            a[0] + (float(v) - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+            for a, b in zip(turned, (*turned[1:], turned[0]), strict=True)
+            if (a[1] > v) != (b[1] > v)
         ]
-        if len(crossings) >= 2:
-            row = round(float(y), 1)
-            lines.append(((round(min(crossings), 1), row), (round(max(crossings), 1), row)))
+        if len(crossings) >= 2 and max(crossings) - min(crossings) > 2 * inset_m + 1:
+            ends = (min(crossings) + inset_m, max(crossings) - inset_m)
+            start, end = (
+                (round(u * c - float(v) * s, 2), round(u * s + float(v) * c, 2)) for u in ends
+            )
+            lines.append((start, end))
     return lines
+
+
+def _along(outline: Polygon) -> float:
+    """The direction of the longest edge, radians: fields are worked along it."""
+    edges = zip(outline, (*outline[1:], outline[0]), strict=True)
+    a, b = max(edges, key=lambda e: math.dist(*e))
+    return math.atan2(b[1] - a[1], b[0] - a[0])
+
+
+def _strokes(
+    name: str, material: str, lines: list[tuple[Point, ...]], width_m: float, label: str
+) -> list[Document]:
+    """Marking layers of the lines, as many as the stroke limit needs."""
+    return [
+        _lines(f"{name}_{n}", material, lines[i : i + 1000], width_m, label)
+        for n, i in enumerate(range(0, len(lines), 1000))
+    ]
 
 
 def _box(box: Bounds) -> Polygon:
@@ -458,7 +723,7 @@ def _box(box: Bounds) -> Polygon:
 def _bank(coast: tuple[Point, ...], start_m: float) -> Polygon:
     """A strip of 8 to 13 m along the shore, from ``start_m`` of the middle outwards."""
     shore = sorted(p for p in coast if abs(p[0]) >= start_m)
-    back = [(x, y + 8.0 + 5.0 * math.sin(x / 37.0) ** 2) for x, y in reversed(shore)]
+    back = [(x, y + 11.0) for x, y in reversed(shore)]
     return (*shore, *back)
 
 
@@ -498,13 +763,26 @@ def _lines(name: str, material: str, lines: list[tuple[Point, ...]], width_m: fl
 
 
 def surfaces(
-    land: Land, use: Materials, far_m: float, half_m: float, quay_m: float
+    land: Land,
+    use: Materials,
+    far_m: float,
+    half_m: float,
+    quay_m: float,
+    measured: bool = True,
 ) -> list[Document]:
-    """The ground layers around the terminal, to lie under the terminal's own."""
-    wide = half_m + far_m
+    """The ground layers around the terminal, to lie under the terminal's own. The sea is
+    separate (:func:`sea_outlines`)."""
     crops = {name: f"far_{name}_field" for name in SPECTRA}
     for name, spectrum in SPECTRA.items():
-        use.table[crops[name]] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum]}}
+        if measured:
+            use.table[crops[name]] = {
+                "reflectance": {"type": "library", "spectrum_ids": [spectrum]}
+            }
+        else:
+            crops[name] = use(
+                {"pasture": "grass_thin", "lush": "grass_lush", "stubble": "thatch",
+                 "ploughed": "soil"}[name]
+            )  # fmt: skip
     layers: list[Document] = []
     for name, _, label in _CROPS:
         outlines = [f.outline for f in land.fields if f.crop == name]
@@ -513,46 +791,66 @@ def surfaces(
             layers.append(
                 _noise(f"far_{name}", crops[name], polygons(outlines), cv=cv, label=label)
             )
-    hedge = use.tone("hedge", "leaves", "soil", 0.1, 0.85)
+    # tramlines in the standing crops, furrows where ploughed, straw rows on the stubble
+    ruts: list[tuple[Point, ...]] = []
+    straw: list[tuple[Point, ...]] = []
+    for field in land.fields:
+        angle = _along(field.outline)
+        if field.crop == "lush":
+            for shift in (0.0, 1.9):
+                ruts += lines_across(field.outline, angle, TRAMLINE_SPACING_M, 4.0, shift)
+        if field.crop == "ploughed":
+            ruts += lines_across(field.outline, angle, FURROW_SPACING_M, 3.0)
+        if field.crop == "stubble":
+            straw += lines_across(field.outline, angle, WINDROW_SPACING_M, 5.0)
+    floor = [strip for wood in land.woods for strip in lines_across(wood, 0.0, WOOD_STRIP_M)]
+    # tramlines and furrows, and the floor of the woods, are all shaded soil
+    rut = use.tone("rut", "dirt", "soil", 0.5, 0.75)
+    ruts_layers = _strokes("far_ruts", rut, ruts, 0.5, "soil")
+    if floor:
+        wood_strokes = _lines("floor", rut, floor, WOOD_STRIP_M + 1.0)["strokes"]
+        if not ruts_layers or len(ruts_layers[-1]["strokes"]) + len(wood_strokes) > 1000:
+            ruts_layers.append(_lines("far_woods", rut, floor, WOOD_STRIP_M + 1.0, "soil"))
+        else:
+            ruts_layers[-1]["strokes"] += wood_strokes
+    layers += ruts_layers
+    # farm tracks and straw rows are both pale
     tracks: list[tuple[Point, ...]] = [(b.start, b.end) for b in land.borders if b.kind == "track"]
+    pale = use.tone("straw", "thatch", "concrete", 0.25, 1.05)
+    straw_layers = _strokes("far_straw", pale, straw, 1.0, "vegetation")
     if tracks:
-        track = use.tone("farm_track", "dirt", "concrete", 0.55)
-        layers.append(_lines("far_tracks", track, tracks, 6.0, "ground"))
-    # hedges, and in the same layer the floor of the woods: strips side by side
-    hedges: list[tuple[Point, ...]] = [(b.start, b.end) for b in land.borders if b.kind == "hedge"]
-    floor: list[tuple[Point, ...]] = [
-        strip for wood in land.woods for strip in _strips(wood, WOOD_STRIP_M)
-    ]
-    if hedges or floor:
-        layer = _lines("far_hedges", hedge, hedges, 9.0, "vegetation")
-        layer["strokes"] += _lines("floor", hedge, floor, WOOD_STRIP_M + 1.0)["strokes"]
-        layers.append(layer)
-    # paved yards; the quay runs on a little to the west among them
+        track = _lines("far_tracks", pale, tracks, 4.0, "ground")
+        if straw_layers and len(straw_layers[-1]["strokes"]) + len(track["strokes"]) <= 1000:
+            straw_layers[-1]["strokes"] += track["strokes"]
+        else:
+            straw_layers.append(track)
+    layers += straw_layers
+    # paved yards, the quay running on a little to the west and the rock beyond it
     paving = use.tone("far_paving", "asphalt_aged", "asphalt_dark", 0.3)
     quay = (-half_m - QUAY_RUN_M, quay_m, -half_m, quay_m + 22.0)
-    yards = rectangles([quay, *land.plots[0::2]])
-    layers.append(_noise("far_yards", paving, yards, cv=0.14, label="ground"))
+    yards = [_box(b) for b in (quay, *land.plots[0::2])]
+    bank = _bank(land.west_coast, half_m + QUAY_RUN_M)
+    yards += [bank] if len(bank) >= 3 else []
+    layers.append(_noise("far_yards", paving, polygons(yards), cv=0.14, label="ground"))
     # gravel yards, and sand along the eastern shore
     gravel = use.tone("far_gravel", "concrete", "dirt", 0.2, 0.9)
-    soft = [_box(b) for b in land.plots[1::2]] + [_bank(land.east_coast, half_m)]
-    layers.append(_noise("far_gravel", gravel, polygons(soft), cv=0.18, label="ground"))
-    layers.append(
-        _lines(
-            "far_roads",
-            use.tone("far_road", "concrete", "asphalt_aged", 0.35, 1.25),
-            list(land.roads),
-            11.0,
-            "road",
-        )
-    )
-    rock = use.tone("riprap", "concrete", "asphalt_dark", 0.5)
-    bank = polygons([_bank(land.west_coast, half_m + QUAY_RUN_M)])
-    layers.append(_noise("far_rock", rock, bank, label="ground"))
-    seas = []
-    for coast, edge in ((land.west_coast, -wide), (land.east_coast, wide)):
-        shore = sorted(coast)
-        outer = (edge, land.south_m - 20.0)
-        inner = (shore[-1][0] if edge < 0 else shore[0][0], land.south_m - 20.0)
-        seas.append((*shore, inner, outer) if edge < 0 else (*shore, outer, inner))
-    layers.append(_noise("far_sea", "illustrative_water", polygons(seas), cv=0.04, label="water"))
+    soft = [_box(b) for b in land.plots[1::2]]
+    beach = _bank(land.east_coast, half_m)
+    soft += [beach] if len(beach) >= 3 else []
+    if soft:
+        layers.append(_noise("far_gravel", gravel, polygons(soft), label="ground"))
+    layers.append(_lines("far_roads", use.tone("far_road", "concrete", "asphalt_aged", 0.45, 1.0),
+                         list(land.roads), 11.0, "road"))  # fmt: skip
     return layers
+
+
+def sea_outlines(land: Land, half_m: float, far_m: float, south_m: float) -> list[Polygon]:
+    """The sea west and east of the terminal, from the shore to the south edge."""
+    wide = half_m + far_m
+    seas: list[Polygon] = []
+    for coast, edge in ((land.west_coast, -wide - 10.0), (land.east_coast, wide + 10.0)):
+        shore = sorted(coast)
+        outer = (edge, south_m)
+        inner = (shore[-1][0] if edge < 0 else shore[0][0], south_m)
+        seas.append((*shore, inner, outer) if edge < 0 else (*shore, outer, inner))
+    return seas

@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from orss.scene.recipes._common import (
     Document,
@@ -39,17 +39,22 @@ from orss.scene.recipes._place import (
     matching,
     mesh_object,
     metadata,
-    role_of,
     shapes_note,
     stretch_note,
 )
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.terminal_surroundings import (
+    MAX_TREES,
     QUAY_RUN_M,
     ROAD_X_M,
+    hedge_runs,
+    hedges,
     land_plan,
+    polygons,
     roof_material,
+    sea_outlines,
     trees,
+    yard_items,
 )
 from orss.scene.recipes.terminal_surroundings import surfaces as far_surfaces
 
@@ -140,14 +145,6 @@ _SIZES: Mapping[str, tuple[float, float, float]] = {
     **dict.fromkeys(_CARS, (4.6, 1.9, 1.5)),
     **dict.fromkeys(_TRUCKS, (6.2, 2.6, 2.9)),
 }
-#: Material classes of these assets that the shared class table does not place.
-_CLASS_ROLES = {
-    "roof.metal_sheet": "roof_metal",
-    "wall.concrete": "concrete",
-    "wall.timber_cladding": "wall_timber",
-    "paint.marine_hull": "car_red",
-    "glass.window": "glass",
-}
 
 
 class ContainerTerminalParams(RecipeParams):
@@ -163,9 +160,10 @@ class ContainerTerminalParams(RecipeParams):
     surroundings_m: float = Field(
         default=0.0,
         ge=0,
-        le=2000,
+        le=700,
         description="How far shore, fields, works, roads and trees reach beyond the terminal "
-        "on each side; 600 fills the frame of a 5 m satellite sensor. 0: the terminal alone.",
+        "on each side: 0 (the terminal alone) or 200 to 700; 600 fills the frame of a 5 m "
+        "satellite sensor. Fields have tramlines and furrows seen from about 0.5 m.",
     )
     pixel_m: float = Field(
         default=0.2,
@@ -174,6 +172,13 @@ class ContainerTerminalParams(RecipeParams):
         description="The ground pixel the scene is meant for; up to 0.15 m the library's finer "
         "level of detail is used, which makes larger files.",
     )
+
+    @field_validator("surroundings_m")
+    @classmethod
+    def _wide_enough(cls, value: float) -> float:
+        if 0 < value < 200:
+            raise ValueError("give 0 (no surroundings) or 200 to 700")
+        return value
 
 
 @dataclass(frozen=True)
@@ -587,7 +592,7 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     wide = half + far
     if far > 0:
         land = land_plan(params.seed, far, half, QUAY_EDGE_M, FENCE_NORTH_M, PUBLIC_ROAD_M)
-        layers += far_surfaces(land, use, far, half, QUAY_EDGE_M)
+        layers += far_surfaces(land, use, far, half, QUAY_EDGE_M, params.spectra != "illustrative")
 
     def area(name: str, material: str, box: Document, coverage: float = 1.0,
              scales: tuple[float, ...] = (1.0,), brightness: float = 0.0,
@@ -735,9 +740,11 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     layers.append({"type": "markings", "name": "public_road_lines", "material": white,
                    "strokes": road, "semantic_class": "road_marking"})  # fmt: skip
     west = -half - (QUAY_RUN_M if far else 0.0)  # where the quay ends
-    sea_south = min(WATER_SOUTH_M - 10, QUAY_EDGE_M - far)
-    area("water", water, _rectangle(-half, sea_south, half, QUAY_EDGE_M),
-         label="water")  # fmt: skip
+    sea_south = -152.0 - far  # the south edge of the ground
+    sea = _rectangle(-half, sea_south, half, QUAY_EDGE_M)
+    if far > 0:  # one layer for all the water, so that it looks alike
+        sea["areas"] += polygons(sea_outlines(land, half, far, sea_south))["areas"]
+    area("water", water, sea, brightness=0.03 if far > 0 else 0.0, label="water")
     if far > 0:  # the road from the gate crosses the verge
         area("gate_road", use("asphalt_dark"),
              _rectangle(ROAD_X_M - 7.0, FENCE_NORTH_M, ROAD_X_M + 7.0, south),
@@ -795,10 +802,8 @@ def _object(
             entry["slots"][slot.name] = paint
         elif roof is not None and slot.material_class == "roof.metal_sheet":
             entry["slots"][slot.name] = roof
-        elif slot.material_class in _CLASS_ROLES:
-            entry["slots"][slot.name] = use(_CLASS_ROLES[slot.material_class])
-        else:
-            entry["slots"][slot.name] = use(role_of(slot.material_class))
+        elif slot.material_class == "paint.marine_hull":
+            entry["slots"][slot.name] = use("car_red")
     return entry
 
 
@@ -810,17 +815,23 @@ _STAND_IN = {
 }  # fmt: skip
 
 
-def _plant(
+def _surround(
     objects: dict[str, Document],
     params: ContainerTerminalParams,
     library: AssetLibrary | None,
     use: Materials,
 ) -> None:
-    """Add the works' buildings and the trees of the surroundings."""
+    """Add what stands in the surroundings: works, yard contents, hedges and trees."""
     land = land_plan(
         params.seed, params.surroundings_m, WIDTH_M / 2 + 8.0, QUAY_EDGE_M, FENCE_NORTH_M,
         PUBLIC_ROAD_M,
     )  # fmt: skip
+    room = 4950
+
+    def add(name: str, entry: Document) -> None:
+        entry["instance_id"] = len(objects) + 1
+        objects[name] = entry
+
     for n, building in enumerate(land.buildings, 1):
         asset = None if library is None else library.assets.get(building.asset)
         if asset is None:  # no model, no building: a box would not pass for one
@@ -832,13 +843,34 @@ def _plant(
         for slot in asset.slots:
             if slot.material_class.startswith("roof."):
                 entry["slots"][slot.name] = roof_material(use, building.roof)
-            elif slot.material_class in _CLASS_ROLES:
-                entry["slots"][slot.name] = use(_CLASS_ROLES[slot.material_class])
-        entry["instance_id"] = len(objects) + 1
-        objects[f"works_{n:03d}"] = entry
-    species = matching(library, TREE_PIXEL_M, "vegetation", "tree", "conifer")
+        add(f"works_{n:03d}", entry)
+    for n, item in enumerate(yard_items(params.seed, land, room - len(objects)), 1):
+        place = Placement(item.asset, item.x, item.y, item.heading_deg, item.label, item.z,
+                          item.paint)  # fmt: skip
+        add(f"yard_{n:03d}", _object(place, library, params.pixel_m, use))
+    runs = hedge_runs(land)
+    leaves = (
+        use.tone("hedge", "leaves", "soil", 0.1, 0.85),
+        use.tone("hedge_light", "leaves", "grass_thin", 0.4, 1.1),
+    )
+    # trees come after the hedges: leave them their room
+    for n, hedge in enumerate(hedges(params.seed, runs, room - len(objects) - MAX_TREES), 1):
+        add(
+            f"hedge_{n:03d}",
+            {
+                "geometry": {
+                    "type": "extruded_polygon",
+                    "outer_m": [[x, y] for x, y in hedge.outline],
+                    "top_m": hedge.top_m,
+                },
+                "transform": {"translation_m": [hedge.x, hedge.y, 0.0]},
+                "material": leaves[n % 2],
+                "semantic_class": "vegetation",
+            },
+        )
     pick = stream(params.seed, "tree_species")
-    for n, (x, y, turn, scale) in enumerate(trees(params.seed, land, 4950 - len(objects)), 1):
+    species = matching(library, TREE_PIXEL_M, "vegetation", "tree", "conifer")
+    for n, (x, y, turn, scale) in enumerate(trees(params.seed, land, room - len(objects)), 1):
         if species:
             tree = species[int(pick.integers(len(species)))]
             # the coarse level: these stand far from the terminal and keep the memory small
@@ -851,8 +883,7 @@ def _plant(
                 "material": use("leaves"),
                 "semantic_class": "tree",
             }
-        entry["instance_id"] = len(objects) + 1
-        objects[f"tree_{n:03d}"] = entry
+        add(f"tree_{n:03d}", entry)
 
 
 def build_container_terminal(
@@ -860,6 +891,7 @@ def build_container_terminal(
 ) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
     use = Materials(params)
+    library = None if library is None else library.drawn(params.maps, params.map_max_side)
     have = frozenset() if library is None else frozenset(library.assets)
     yard = terminal_layout(params, ship=SHIP in have, trailers=TRAILER in have)
     objects: dict[str, Document] = {}
@@ -868,7 +900,7 @@ def build_container_terminal(
         entry["instance_id"] = number
         objects[f"{place.label}_{number:04d}"] = entry
     if params.surroundings_m > 0:
-        _plant(objects, params, library, use)
+        _surround(objects, params, library, use)
     ground = _ground(params, yard, use)
     boxes = sum(p.label == "container" for p in yard.placements)
     text = description(
@@ -900,6 +932,7 @@ def build_container_terminal(
         "sun": {"type": "angles", "solar_zenith_deg": 48.0, "solar_azimuth_deg": 130.0},
         "ground": {"material": "terminal_ground", "semantic_class": "ground"},
         "materials": {**use.table, "terminal_ground": ground},
+        **({"details": use.details} if use.details else {}),
         "objects": objects,
     }
 

@@ -263,9 +263,10 @@ layouts yet.
 
 ## Container terminal
 
-`container_terminal` writes a small port about 420 m by 250 m: a quay with two mobile cranes, a
+`container_terminal` writes a small port about 420 m by 260 m: a quay with two mobile cranes, a
 yard of 20 and 40 ft containers stacked up to four high with driving aisles, a perimeter road, a
-gate with a queue, a warehouse, offices, staff parking and a fence. About 2,700 objects, 3,300 with the ship.
+gate with a queue, a warehouse, offices, staff parking and a fence. About 2,200 to 2,700 objects,
+2,750 to 3,350 with the ship.
 
 ```bash
 orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
@@ -278,12 +279,18 @@ buildings are real models; without one they are boxes. The layout is chosen, not
 A library with `ship_container_panamax` moors that ship at the quay with containers on its
 hatches, and one with `trailer_semi_reefer` parks trailers east of the gate; neither moves
 anything else, and without them the places stay empty. There are no terminal tractors or reach
-stackers, for want of models. The water is an opaque surface.
+stackers, for want of models. The water is an opaque surface with a drawn spectrum, level with
+the quay: no quay wall stands above it, and depth, glint and the bed are not simulated.
 
-`--set surroundings_m=600` continues the scene far enough to fill the frame of a 5 m satellite
-sensor: a shore that bends, fields that share their borders with tracks and hedges between them,
-works in paved plots behind the road, roads that leave the picture, two small woods and up to 350
-trees. The buildings come from the asset library; without it the plots are bare. The place is
+`--set surroundings_m=600` (0, or 200 to 700) continues the scene far enough to fill the frame of
+a 5 m satellite sensor: a shore that bends, fields that share their borders with tracks and
+hedges between them, works in paved yards behind the road, roads that leave the picture, two
+small woods and up to 260 trees. The shore, fields, works and roads differ with the seed. Hedges
+are low solids of uneven height; lush fields have tramlines every 24 m, ploughed ones furrows and
+stubble straw rows, which show from about 0.5 m pixels; at 0.3 m the yards' cars, containers
+and pallets show too. Field spectra are single measured samples (dry grass lacks 925 to 950 nm,
+which a run estimates and reports; `strict_spectra` refuses it). Buildings come from the asset
+library (without it the yards have no buildings, and the other things are boxes). The place is
 invented.
 
 ## Limits

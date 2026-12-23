@@ -10,18 +10,18 @@ The best pictures go to the README and the site (WP-2.13g).
   models, no overlaps (tested), wear that varies over the site.
 - Library models, no stand-in boxes for things that the library has. No company names, logos,
   lettering or national marks. Military content only as generic classes without markings.
-- Judged against aerial photographs seen on public web pages (none saved), then by the
-  orchestrator. A picture that only an expert would forgive does not ship.
+- Judged against aerial photographs seen on public web pages (none saved), then reviewed.
+  A picture that only an expert would forgive does not ship.
 
 ## The six scenes
 
 "Placed" counts every copy; "stored" is what the instanced tracer holds (each mesh once, one
-per copy; limit 20 million). Object limit on main: 5,000 (large-scenes work raises it).
+per copy; limit 20 million). Object limit: 5,000 (large-scenes work raises it).
 
-| # | Scene | Ground size | Objects | Triangles placed / stored | On main today |
+| # | Scene | Ground size | Objects | Triangles placed / stored | State |
 |---|---|---|---|---|---|
-| 1 | Container terminal with quay | 424 x 262 m | 2,700 to 3,300 | 400 M / 1.2 M | **built** |
-| 2 | Airfield apron and hangars | 420 x 300 m | about 250 | 5 M / 1 M | no: aircraft not imported |
+| 1 | Container terminal with quay | 424 x 262 m (1.8 x 1.8 km with surroundings) | 2,200 to 3,350 (up to about 4,900 with surroundings) | 540 M / 2.7 M with surroundings | **built** |
+| 2 | Airfield apron and hangars | 420 x 300 m | about 250 | 5 M / 1 M | not written |
 | 3 | Town quarter from map-like streets on hills | 500 x 500 m | about 3,000 | 300 M / 5 M | no |
 | 4 | Industrial site | 320 x 240 m | about 900 | 20 M / 2 M | partly |
 | 5 | Farmland, village, forest edge | 800 x 600 m | about 5,000 (more with 1.17) | 1,000 M / 3 M | no |
@@ -39,7 +39,7 @@ a warehouse, a staff car park.
 - Have: `iso_container_20ft`, `iso_container_40ft`, `harbour_crane_mobile`,
   `portal_crane_yard`, `forklift_counterbalance`, trucks, vans, cars, `street_lamp_two_arm`,
   `fence_chainlink_*`, `road_barrier_concrete`, `office_cabin_portable`, warehouses, boats.
-- With the ship and trailer of WP-A8d in the library, a 228 x 32 m container ship lies at
+- With the library's ship and trailer, a 228 x 32 m container ship lies at
   the quay with about 600 boxes on its hatches and trailers stand in the trailer park. The
   geometry check reports the ship and its cargo as overlapping, since it judges meshes by
   their boxes; the meshes themselves were checked and do not cut each other.
@@ -52,10 +52,9 @@ Concrete apron with joints, stains and taxi lines; hangars; parked light aircraf
 airliners at stands; catering trucks, service vehicles, ground equipment; fence and lamps.
 
 - Have: `hangar_open_industrial`, `truck_airport_catering`, service trucks, vans, fences.
-- To come: a light aircraft and an A320-class airliner (being imported, WP-A8d). A wide-body
-  is downloaded but on hold until its authorship is cleared.
+- In the library: a light aircraft and a narrow-body airliner.
 - Missing: tugs, stairs, fuel bowsers, ground power units.
-- Needs: WP-A8d, 1.13h, 1.15d.
+- Needs: a recipe.
 
 ### 3. Town quarter
 
@@ -122,14 +121,23 @@ So hero pictures are drone frames up to about 1280 x 960, or a grid of them; a w
 8 cm in one frame is not practical. Each scene's figures are replaced by measured ones when it
 is run.
 
-## Models
+## Measured runs of scene 1
 
-Ships and aircraft were already approved and downloaded in the asset repository (its second
-shortlist) and are being imported (WP-A8d). Still wanted, and put to the owner separately: a
-terminal tractor or trailer, a reach stacker and a farm tractor.
+With surroundings (600 m), on a busy 8-core machine; time and peak memory of `orss run`:
+
+| Sensor | Frame | Time | Memory |
+|---|---|---|---|
+| Dragonette, 16 samples | 256 x 256 | 20 to 50 s | 1.9 to 3.6 GB |
+| 5 band camera at 0.3 m, 10 samples | 1280 x 900 | 4 min | 4 to 7 GB |
+| SEEING 230 | | 28 s | 2.6 GB |
+| WorldView Legion | | 37 s | 3.1 GB |
+| Sentinel-2A | | 47 s | 5.4 GB |
+
+Labels for training sets of this scene (the classes of water, containers, ships and cranes) are
+not made yet; that is the next step.
 
 ## Order
 
-1. Scene 1 now (`container_terminal` recipe); the ship appears once WP-A8d is in the library.
-2. Scene 6 when 1.13h and 1.13j are on main, then 4.
-3. Scenes 3 and 5 after 2.10b and 1.13m; scene 2 after WP-A8d.
+1. Scene 1 is built (`container_terminal` recipe).
+2. Then scene 6 and scene 4.
+3. Then scenes 3, 5 and 2.
