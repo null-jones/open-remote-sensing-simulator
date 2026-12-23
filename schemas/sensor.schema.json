@@ -131,7 +131,7 @@
           "type": "array"
         },
         "relative_response": {
-          "description": "Response at each wavelength, dimensionless, 0 or more, not all 0.",
+          "description": "Response at each wavelength, dimensionless, 0 to 1e6, not all 0.",
           "items": {
             "type": "number"
           },
