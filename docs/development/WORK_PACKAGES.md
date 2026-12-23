@@ -399,15 +399,17 @@ Every package in this phase is verified by using the running app or, for the MCP
 
 ## Later phases (outline)
 
+In the order of work; the numbers are names and stay as they are.
+
 | Phase | Content | Milestone |
 |---|---|---|
 | 3 | Instrument spatial and geometric model: PSF and MTF, smile, keystone, pushbroom with per-line pose, orbits and flight lines, RPC output; L4 suite | M3 |
 | 4 | Scenes and truth: OpenUSD contract and schema, mesh import, geodata scene builder, target library, BRDF models, vegetation, truth layers; L3 (RAMI/ROMC) | M4 |
 | 5 | Dataset factory: randomisation, batch runs, ML dataset writers, STAC; L5 real-data comparison; L6 train-on-synthetic pilot | M5 (optical v1.0) |
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
+| 9 | Water and bathymetry (owner's request of 2026-12-21; since 2026-12-23 before thermal and the active sensors): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
 | 7 | Thermal infrared, 3 to 14 µm: WP-6.1 to WP-6.17, listed in [ADR-0007, section 9](adr/0007-thermal.md#9-packages) | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
-| 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
 
 ## Backlog
 
