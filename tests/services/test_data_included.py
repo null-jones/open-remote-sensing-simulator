@@ -85,10 +85,11 @@ def test_only_data_v1_is_needed(places: tuple[Path, Path, Path]) -> None:
 
 
 def test_what_came_with_the_application_is_included_and_used(
-    places: tuple[Path, Path, Path],
+    places: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """WP-2.14n2 AC2: the four places; the included files need nothing fetched."""
     package, _, included = places
+    monkeypatch.setattr(data, "gas_table_rejected", lambda _: False)  # the stub is no table
     for entry in map(load_catalogue().get, NEEDED):
         for file in entry.files:
             path = included / entry.folder / file.file

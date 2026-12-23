@@ -76,7 +76,9 @@ def test_a_run_with_table_and_sun_names_both(
     out = tmp_path / "out"
     _run(write_run, out)
     found_sun, found_gas = _records(out)
-    assert set(found_sun) == {"name", "version", "sha256", "citation", "licence", "changes"}
+    assert set(found_sun) == {
+        "name", "version", "sha256", "sha256_of", "citation", "licence", "changes",
+    }  # fmt: skip
     assert found_sun["version"] == found_gas["version"] == "data-v1"
     assert found_sun["sha256"] == _sha(sun)
     assert "10.1029/2022EA002637" in found_sun["citation"]
