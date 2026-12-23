@@ -38,6 +38,7 @@ from orss.scene.recipes.parking.build import STREET_SIDE_M, pieces
 from orss.scene.recipes.parking.geometry import (
     Polygon,
     add,
+    contains_point,
     left_of,
     overlaps,
     segment_box,
@@ -367,6 +368,10 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     return layers
 
 
+_MOST_LEAVES = 4000
+"""Dead leaves named in one scene; a layer takes 5000 places."""
+
+
 def tree_litter(
     params: CarParkParams, site: Site, use: Materials, crowns: list[tuple[Point, float]]
 ) -> list[Document]:
@@ -381,6 +386,9 @@ def tree_litter(
     out: list[Document] = []
     leaves: list[list[float]] = []
     rng = stream(params.seed, "tree_leaves")
+    grown = [c for c in crowns if not contains_point(site.outline, c[0])]  # in the grass
+    wanted = sum(round(3.0 * math.pi * (0.85 * r) ** 2) for _, r in grown)
+    per_m2 = 3.0 * min(1.0, _MOST_LEAVES / max(wanted, 1))
     for number, (_, group) in enumerate(sorted(sizes.items()), start=1):
         reach = mm(0.85 * min(radius for _, radius in group))
         near = near_footprints(
@@ -397,9 +405,11 @@ def tree_litter(
             _grass.noise(f"tree_soil_{number}", use("soil"), 0.05, [0.5, 0.2], softness=0.6,
                          masks=masks)
         )  # fmt: skip
-        for (x, y), _ in group:
+        for (x, y), radius in group:
+            if ((x, y), radius) not in grown:
+                continue
             # radii drawn so that the leaves per area thin out linearly from the trunk
-            r = reach * rng.beta(2.0, 2.0, round(3.0 * math.pi * reach**2))
+            r = reach * rng.beta(2.0, 2.0, round(per_m2 * math.pi * reach**2))
             a = rng.uniform(0.0, 2 * math.pi, len(r))
             leaves += [xy(x + u, y + v) for u, v in zip(r * np.cos(a), r * np.sin(a), strict=True)]
     if leaves:  # at named places: a density would count leaves over the whole scene
