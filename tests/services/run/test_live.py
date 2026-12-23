@@ -12,7 +12,7 @@ import json
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -76,6 +76,15 @@ class Sink:
     def __init__(self) -> None:
         self.pictures: list[tuple[bytes, LiveState]] = []
         self.lines: list[str] = []
+        self.withdrawn = 0
+        #: seconds since somebody asked for the picture; 0 is being watched
+        self.asked_age_s: float | None = 0.0
+
+    def preview_asked_age_s(self) -> float | None:
+        return self.asked_age_s
+
+    def withdraw_preview(self) -> None:
+        self.withdrawn += 1
 
     def publish_preview(self, image: bytes, state: str) -> None:
         self.pictures.append((image, LiveState.model_validate_json(state)))
@@ -436,6 +445,7 @@ def test_c7_a_failing_preview_changes_nothing_and_says_so_once(
     assert files_of(tmp_path / "on") == files_of(tmp_path / "off")
     assert len(sink.lines) == 1
     assert "live preview stopped" in sink.lines[0]
+    assert sink.withdrawn == 1, "figures that no longer move are taken back"
 
 
 def test_c6_cancelling_during_the_coarse_pass_stops_the_run(
@@ -461,12 +471,38 @@ def test_c6_cancelling_during_the_coarse_pass_stops_the_run(
     assert not (tmp_path / "out").exists()
 
 
-def test_a_quick_preview_run_makes_no_pictures(small_path: Path, tmp_path: Path) -> None:
-    bundle, pack = load_run(small_path, None)
+def test_a_quick_run_has_pictures_and_the_same_product(
+    run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A preview run too: a coarse picture before any tile, at most 3 % extra camera samples,
+    and the product files are those of the run without pictures."""
+    monkeypatch.setattr(live, "COARSE_SHARE", 0.1)  # as shipped; it is not what a quick run uses
+    bundle, pack = load_run(run_path, None)
+    plan = plan_run(bundle, run_path.parent, pack=pack, preview=True)
     sink = Sink()
+    execute_run(plan, tmp_path / "with", live=sink)
+    execute_run(plan, tmp_path / "without", live=None)
+    first = sink.pictures[0][1]
+    assert first.stage == "coarse"
+    assert first.tiles_done == 0
+    total = plan.camera.rows * plan.camera.columns * plan.samples_per_pixel
+    assert 0 < sink.pictures[-1][1].preview_samples <= live.QUICK_SHARE * total
+    assert sink.pictures[-1][1].preview_samples == first.preview_samples, "no refinement"
+    assert not sink.lines
+    assert files_of(tmp_path / "with") == files_of(tmp_path / "without")
+
+
+def test_a_quick_run_too_small_to_show_gets_no_pictures(
+    small_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(live, "QUICK_SHARE", 0.01)
+    bundle, pack = load_run(small_path, None)
     plan = plan_run(bundle, small_path.parent, pack=pack, preview=True)
+    sink = Sink()
+    # 140 pixels at 4 samples: 1 % of it is a picture under 32 pixels a side
     execute_run(plan, tmp_path / "quick", live=sink)
     assert not sink.pictures
+    assert not sink.lines
 
 
 def test_orss_run_makes_no_live_preview(
@@ -595,7 +631,16 @@ def test_c5_the_noise_figure_and_the_time_left(
     assert state.noise.relative_standard_error == pytest.approx(
         (0.02 * 128 * 128 + 0.2 * 44 * 44) / done, rel=1e-9, abs=0
     )
-    assert state.seconds_left == pytest.approx(100.0 * (90000 - done) / done, rel=0.02)
+    # the finishing (assembly, blur, noise, writing) is still to come after the last pixel
+    grid = found.plan.grid.wavelength_nm.size
+    finishing = 90000 * grid / live.FINISH_POINTS_PER_S
+    assert finishing > 1.0
+    assert state.seconds_left == pytest.approx(
+        100.0 * (90000 - done) / done + finishing, abs=0.5, rel=0
+    )
+    assert state.samples_done == done * 8, "of the finished pixels only"
+    assert state.samples_total == 90000 * 8
+    assert state.quick is False
     found._tiles += ["coarse"] * 12  # 2 of 21: less than a tenth
     found._publish()
     assert sink.pictures[-1][1].seconds_left is None
@@ -655,6 +700,46 @@ def test_c2_the_last_tiles_are_shown_and_pictures_are_paced(
             found._abort.set()
         found.close(abort=abort)
         assert len(sink.pictures) == expected
+    assert not found.failed
+
+
+@pytest.mark.parametrize("age_s", [None, live.WATCHED_S + 1.0])
+def test_a_picture_nobody_asks_for_is_made_rarely_and_not_refined(
+    run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_s: float | None
+) -> None:
+    found = _finished(run_path, tmp_path / "out", monkeypatch)
+    monkeypatch.setattr(live, "MIN_INTERVAL_S", 0.0)
+    monkeypatch.setattr(live, "_COST_MULTIPLE", 0.0)
+    monkeypatch.setattr(live, "IDLE_INTERVAL_S", 1e9)
+    monkeypatch.setattr(live, "_REFINE_OVER_S", 0.01)
+    refined: list[None] = []
+
+    def steps() -> Iterator[None]:
+        while True:
+            refined.append(None)
+            yield None
+
+    found.sink = sink = Sink()
+    sink.asked_age_s = age_s
+    found._tiles = ["coarse"] * 9
+    found._queue = queue.Queue()
+    found._refinement = steps()
+    found._extra_budget = 1.0
+    found._abort.clear()
+    found._thread = threading.Thread(target=found._loop)
+    found._thread.start()
+    while not sink.pictures:
+        time.sleep(0.01)
+    found._queue.put(_tile_of(0, 0, 0.02))
+    time.sleep(0.5)
+    assert len(sink.pictures) == 1
+    assert not refined
+    sink.asked_age_s = 0.0  # somebody opens the page
+    deadline = time.monotonic() + 30.0
+    while not (len(sink.pictures) > 1 and refined):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    found.close(abort=True)
     assert not found.failed
 
 
@@ -785,6 +870,9 @@ def test_c6_live_preview_off_makes_no_picture(ample_path: Path, tmp_path: Path) 
 
         def publish_preview(self, image: bytes, state: str) -> None:
             self.pictures += 1
+
+        def preview_asked_age_s(self) -> float | None:
+            return None
 
     for on in (False, True):
         progress, out = Progress(), tmp_path / f"out-{on}"

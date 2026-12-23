@@ -74,14 +74,14 @@ test('a slow save keeps what is typed meanwhile and makes no conflict of itself'
   page,
   request,
 }) => {
-  await project(request, 'slow');
+  await project(request, 'sluggish');
   await page.route('**/documents/scene/flat', async (route) => {
     const sent = route.request();
     if (sent.method() === 'PUT' && sent.postDataJSON().dry_run === false)
       await new Promise((r) => setTimeout(r, 2_000));
     await route.continue();
   });
-  await open(page, 'slow');
+  await open(page, 'sluggish');
   await endOfLine(page, NAME);
   await page.keyboard.type(' one');
   await page.getByRole('button', { name: 'Save' }).click();

@@ -19,6 +19,7 @@ from orss.specs.base import SpecModel
 # Numeric fields whose quantity has no unit. Everything else numeric must end in a unit suffix.
 DIMENSIONLESS = {
     "value",  # fraction 0-1
+    "roughness",  # GGX alpha (WP-1.15d)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
@@ -27,6 +28,7 @@ DIMENSIONLESS = {
     "order",  # super-Gaussian exponent
     "relative_response",  # relative, peak 1 by convention
     "bit_depth",
+    "shadow_splits",  # a count of ways
     "max_triangles",  # count
     "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
@@ -90,6 +92,7 @@ DIMENSIONLESS = {
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)
     "_per_m2",
+    "_percent",
     "_deg",
     "_nm",
     "_m",

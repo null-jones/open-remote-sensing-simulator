@@ -32,10 +32,11 @@ from orss.render import embree_c, glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector, plan_storage
-from orss.render.materials import SPECULAR
+from orss.render.materials import SPECULAR, Specular
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
+from orss.render.streams import MAX_BOUNCES
 from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
@@ -43,6 +44,10 @@ from orss.render.transfer import TransferBlock
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
 
 FloatArray = NDArray[np.float64]
+
+
+#: the numbers of ways a shadowed camera hit can be followed
+SHADOW_SPLITS = (1, 2, 4, 8, 16)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,6 +65,9 @@ class RenderSettings:
         stratify_pixels: place each pixel's samples on a scrambled net (less noise at edges).
             Off: independent uniform positions, so that the error of a sliver of a pixel is
             binomial, which some statistical tests assume.
+        shadow_splits: a camera hit that gets no direct sun (it faces away or something is in
+            the way) is followed this many times, each with its share of the weight: less noise
+            in shadow for more rays there, none elsewhere. 1, 2, 4, 8 or 16; 1: not at all.
         sky_sampling: next-event estimation towards the bright parts of the sky, weighted
             against surface sampling; one more ray per vertex. ``None``: on when the sky has
             more than the isotropic basis.
@@ -90,6 +98,8 @@ class RenderSettings:
     noise_sub_nets: bool = False
     #: keep what :meth:`Tile.surface_reflectance` needs; the image is the same bytes without
     surface_reflectance: bool = False
+    #: a camera hit that gets no direct sun is followed this many times
+    shadow_splits: int = 4
     #: trace glass and bare metal no smoother than ``alpha`` 0.1 after a diffuse bounce, which
     #: blurs their caustics and takes away their fireflies; biased
     #: (docs/science/physics/rendering.md)
@@ -107,6 +117,13 @@ class RenderSettings:
         ):
             if getattr(self, name) < 1:
                 raise RenderError(f"{name} must be at least 1, got {getattr(self, name)}")
+        if self.max_depth >= MAX_BOUNCES:
+            raise RenderError(
+                f"max_depth must be below {MAX_BOUNCES}, the bounces the random numbers of a "
+                f"sample have room for: {self.max_depth}"
+            )
+        if self.shadow_splits not in SHADOW_SPLITS:
+            raise RenderError(f"shadow_splits must be one of {SHADOW_SPLITS}: {self.shadow_splits}")
         if min(self.seed, self.roulette_from, self.workers) < 0:
             raise RenderError("seed, roulette_from and workers must not be negative")
         if not 0 < self.roulette_survival <= 1:
@@ -137,6 +154,10 @@ _FRAME_POINTS = 257
 _PROCESS_BYTES = 800 * 2**20
 #: tracing state of one tile per pixel of it, bytes
 _TRACE_BYTES_PER_PIXEL = 3_000
+#: ... and per pixel, sample of a batch and way a camera hit is followed, if every hit is split
+_TRACE_BYTES_PER_PATH = 640
+#: the most that building a net takes while it is built, per pixel and point
+_NET_BUILD_BYTES = 70
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
@@ -262,11 +283,17 @@ def tile_bytes(
     (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    # the random permutations of the three nets; glass or metal adds a fourth
-    sampler = (8 if specular else 6) * settings.samples_per_pixel
+    points = 1 << max(settings.samples_per_pixel - 1, 0).bit_length()
+    # two bytes a point for the order of each net: three, one more for glass or metal and one
+    # for layered ground
+    sampler = 2 * (3 + specular + bool(spectra_per_hit)) * points
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
-    return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
+    # as if every camera hit of a batch were in shadow and so followed ``shadow_splits`` ways
+    paths = min(settings.samples_per_pixel, settings.samples_per_batch) * settings.shadow_splits
+    trace = max(_TRACE_BYTES_PER_PIXEL, _TRACE_BYTES_PER_PATH * paths)
+    trace += _NET_BUILD_BYTES * points  # one net is built at a time
+    return pixels * (trace + sampler + split + values)
 
 
 @dataclass(frozen=True)
@@ -395,7 +422,7 @@ class NoiseSamples:
 def relative_standard_error(
     noise: NoiseSamples, *, sun: ArrayLike, sky: ArrayLike, offset: ArrayLike = 0.0
 ) -> NDArray[np.float32]:
-    """An upper estimate of the standard error of each pixel's radiance over the radiance.
+    """An estimate of the standard error of each pixel's radiance over the radiance.
 
     Radiance is ``L = sun k_dir + sum_j sky[j] k_sky[j] + offset`` with ``sun`` ``(K,)`` and
     ``sky`` ``(bases, K)`` the factors of the assembly at ``noise.wavelength_nm`` and ``offset``
@@ -403,10 +430,11 @@ def relative_standard_error(
     ``L_g``: ``std(L_g) / sqrt(g) / mean(L_g)``, ``(rows, cols, K)``; NaN where ``L`` is 0 or
     missing.
 
-    It overstates the error because the scatter of parts of a sample set cannot see all that
-    stratification gains (factors in ``docs/science/physics/rendering.md``); with
-    ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four groups one
-    pixel's value is itself uncertain by some 40 per cent: summarise over many pixels.
+    Its root mean square over a region read 1.2 to 1.9 times the true noise in calibration
+    (``docs/science/physics/rendering.md``), but it is no upper bound pixel by pixel: where few
+    paths carry the noise, most pixels' groups see none and the median reads as little as 0.3 of
+    it. With ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four
+    groups one pixel's value is itself uncertain by some 40 per cent or more.
     """
     radiance = noise.k_dir * np.asarray(sun, np.float64) + np.einsum(
         "gbrck,bk->grck", noise.k_sky, np.asarray(sky, np.float64)
@@ -641,13 +669,14 @@ class Renderer:
                 notes.append(
                     f"{sky:.1%} of rays to the sky left the terrain at its sides below its "
                     "highest point: ground beyond it, which is not there, might hide sky or "
-                    "reflect; render a larger area"
+                    "reflect; take in more ground (ground.elevation.extent_m in a scene document)"
                 )
         elif max(sun, sky) > EDGE_SHARE_REPORTED:
             notes.append(
                 f"{sun:.1%} of rays to the sun and {sky:.1%} of rays to the sky left the "
                 "terrain at its sides below its highest point: ground beyond it, which is not "
-                "there, might shade or reflect; render a larger area"
+                "there, might shade or reflect; take in more ground "
+                "(ground.elevation.extent_m in a scene document)"
             )
         return notes
 
@@ -688,7 +717,8 @@ class Renderer:
         """Trace one block."""
         row, col, rows, cols = block
         s = self.settings
-        rng = np.random.default_rng(np.random.SeedSequence([s.seed, row, col]))
+        # one key for the whole image: every number is drawn for its pixel and sample
+        key = int(np.random.SeedSequence(s.seed).generate_state(1, np.uint64)[0])
         trace_settings = TraceSettings(
             samples_per_pixel=s.samples_per_pixel,
             max_depth=s.max_depth,
@@ -700,6 +730,7 @@ class Renderer:
             buffer_limit=s.buffer_limit,
             noise_sub_nets=s.noise_sub_nets,
             surface_shares=s.surface_reflectance,
+            shadow_splits=s.shadow_splits,
             sun_radius_deg=self.sun_angular_radius_deg,
             caustic_roughening=s.caustic_roughening,
         )
@@ -713,7 +744,7 @@ class Renderer:
             self.sun,
             self.sky_bases,
             trace_settings,
-            rng,
+            key,
             block,
             noise_spectra,
             self.check,
@@ -858,8 +889,12 @@ class Renderer:
         if not table.has_specular:
             return {}
         sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
+        specular = [isinstance(m, Specular) for m in table.materials]
+        glass = any(isinstance(m, Specular) and m.interior is not None for m in table.materials)
         return {
             "glint": {
+                # glass beside matt surfaces, which it can throw sunlight onto
+                "glass_by_diffuse": glass and not all(specular),
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
                 "limb_darkening": "none",
                 "caustic_alpha": CAUSTIC_ALPHA

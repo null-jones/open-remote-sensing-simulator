@@ -87,7 +87,8 @@ _SURFACE_OF = {
     "roof": ("roof",),
     "other": ("aluminium", "bark", "car_black", "car_blue", "car_brown", "car_dirt",
               "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
-              "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber"),
+              "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber",
+              "side_window", "windscreen"),
 }  # fmt: skip
 _SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
 _SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance

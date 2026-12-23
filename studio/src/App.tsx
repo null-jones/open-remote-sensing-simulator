@@ -9,8 +9,10 @@ import { ProjectMenu } from './frame/ProjectMenu';
 import { Rail } from './frame/Rail';
 import { focusTaken } from './frame/arrival';
 import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
+import { About } from './frame/About';
 import { ThemeButton, useTheme } from './frame/theme';
 import { documentsQuery } from './lib/documents';
+import { infoQuery } from './lib/info';
 import { POLL, startPolling } from './lib/poll';
 import { followConnection } from './lib/reconnect';
 import { navigate, parseRoute, useLocation } from './lib/router';
@@ -23,6 +25,18 @@ const Documents = lazy(() => import('./pages/Documents').then((m) => ({ default:
 const Images = lazy(() => import('./pages/Images').then((m) => ({ default: m.Images })));
 const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
 const SetUp = lazy(() => import('./setup/SetUp').then((m) => ({ default: m.SetUp })));
+
+/** A renderer is installed from a terminal: coming back to the window asks the server again.
+ * (The query library only hears a tab being hidden and shown.) */
+function useAskOnFocus() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const ask = () =>
+      void client.refetchQueries({ queryKey: ['info'], type: 'active' }, { cancelRefetch: false });
+    window.addEventListener('focus', ask);
+    return () => window.removeEventListener('focus', ask);
+  }, [client]);
+}
 
 /** True while the server cannot be reached; asks again until it can, then refreshes. */
 function useOffline() {
@@ -93,11 +107,28 @@ function useArrival(stage: string, within: string, ready: boolean) {
   }, [stage, within, ready]);
 }
 
+/** What to do about a server that is gone, by the command that started it, if known. */
+function StartAgain({ studio }: { studio: boolean | undefined }) {
+  if (studio === undefined) return <>Start it again.</>;
+  return studio ? (
+    <>
+      Run <code>orss studio</code> again.
+    </>
+  ) : (
+    <>
+      Start <code>orss serve</code> again.
+    </>
+  );
+}
+
 export function App() {
   const location = useLocation();
   const route = parseRoute(location);
   const theme = useTheme();
   const offline = useOffline();
+  // Kept from while the server answered: it says which command started it.
+  const canQuit = useQuery(infoQuery).data?.can_quit;
+  useAskOnFocus();
   const client = useQueryClient();
   useEffect(() => startPolling(client), [client]);
   const slug = 'slug' in route ? route.slug : undefined;
@@ -122,7 +153,22 @@ export function App() {
     'name' in route ? String(route.name) : '',
     !deciding || gone,
   );
-  const themeButton = <ThemeButton {...theme} />;
+  const [quit, setQuit] = useState(false);
+  const corner = (
+    <>
+      <About onQuit={() => setQuit(true)} />
+      <ThemeButton {...theme} />
+    </>
+  );
+
+  if (quit) {
+    return (
+      <main className="ui frame-quit" role="status">
+        <h1>ORSS has quit.</h1>
+        <p>You can close this tab.</p>
+      </main>
+    );
+  }
 
   return (
     <div className="app">
@@ -132,16 +178,16 @@ export function App() {
       {framed && <Rail slug={slug} current={stage} />}
       <div className="frame-column">
         {framed ? (
-          <Stage key={slug} slug={slug} name={name!} stage={stage} theme={themeButton} />
+          <Stage key={slug} slug={slug} name={name!} stage={stage} corner={corner} />
         ) : (
           <header className="ui frame-top">
-            <div className="frame-end">{themeButton}</div>
+            <div className="frame-end">{corner}</div>
           </header>
         )}
         {offline && (
           <div className="offline" role="alert">
-            <strong>Server not reachable.</strong> Your unsaved edits are kept in this browser.
-            Retrying… (is <code>orss serve</code> running?)
+            <strong>ORSS isn’t answering.</strong> <StartAgain studio={canQuit} /> Your unsaved
+            edits are kept in this browser. Retrying…
           </div>
         )}
         <main id="main" tabIndex={-1}>
@@ -219,7 +265,7 @@ function Stage(props: {
   slug: string;
   name: string;
   stage: StageId | undefined;
-  theme: React.ReactNode;
+  corner: React.ReactNode;
 }) {
   const { slug, stage } = props;
   return (
@@ -230,7 +276,7 @@ function Stage(props: {
           {STAGE_NAMES[stage]}
         </h1>
       )}
-      <div className="frame-end">{props.theme}</div>
+      <div className="frame-end">{props.corner}</div>
     </header>
   );
 }

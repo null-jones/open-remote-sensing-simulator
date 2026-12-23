@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -42,6 +43,7 @@ from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_classes import class_catalog
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
@@ -65,6 +67,7 @@ from orss.services.run.views import frame_views
 from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
+from orss.services.specs.files import FileProblem
 from orss.services.specs.optical_range import thermal_issues
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.hashing import INPUT_HASH, hashed_form
@@ -80,6 +83,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_needs_spectra",
     "spectra_issues",
 ]
 
@@ -178,6 +182,17 @@ class RunPlan:
         return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
 
 
+def _without_seating(scene: dict[str, Any]) -> None:
+    """Drop what only says how an object stands on terrain: flat ground is rendered the same
+    with and without it, so a flat scene hashes as it did before recipes wrote it."""
+    objects = list((scene.get("objects") or {}).values())
+    for entry in (scene.get("scatter") or {}).values():
+        objects += entry.get("choices") or []
+    for entry in objects:
+        for name in ("seat", "level_with", "plinth_material"):
+            entry.pop(name, None)
+
+
 def _input_hash(
     bundle: RunBundle,
     files: Mapping[str, str],
@@ -190,6 +205,8 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = hashed_form(spec, INPUT_HASH)
+        if spec is bundle.scene and bundle.scene.ground.type == "flat":
+            _without_seating(data)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -235,6 +252,19 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     return pointer
 
 
+def run_needs_spectra(run_path: str | os.PathLike[str]) -> bool:
+    """Whether the run takes spectra from a material pack; ``False`` for documents that are
+    not valid, which the run itself reports."""
+    try:
+        bundle = load_run_bundle(Path(run_path))
+    except (OrssError, OSError):
+        return False
+    surroundings = bundle.run.surroundings
+    return needs_pack(
+        bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
+    )
+
+
 def materials_problem() -> str | None:
     """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
 
@@ -257,7 +287,7 @@ def materials_problem() -> str | None:
         return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up"
+        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
     if not Path(folder).is_dir():
         return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
     try:
@@ -340,10 +370,12 @@ def load_run(
     ):
         return bundle, None
     pack = open_materials(materials)
-    if pack is not None:
-        catalog = MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
-        bundle = load_run_bundle(path, catalog=catalog)
-    return bundle, pack
+    catalog = (
+        class_catalog()  # no pack: an unknown class is still the first thing to say
+        if pack is None
+        else MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+    )
+    return load_run_bundle(path, catalog=catalog), pack
 
 
 def _view(
@@ -409,21 +441,25 @@ def _run_spectra(
 
 
 def spectra_issues(
-    bundle: RunBundle, *, preview: bool = False, preview_settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    preview_settings: PreviewSettings | None = None,
+    pack: MaterialPack | None = None,
 ) -> tuple[Issue, ...]:
     """Why :func:`plan_run` would refuse this run for its spectra; empty if it would not.
 
     The same calls the run makes, without the renderer: the surroundings, then every material of
-    the scene, against the configured pack. Says nothing where there is no pack to hand (a run
-    without one is refused for that, see :func:`materials_problem`, and a starter pack that is
-    not built yet is not built here). Spectra of leaf transmittance are not looked at.
+    the scene, against ``pack``, else the configured one. Says nothing where there is no pack to
+    hand (a run without one is refused for that, see :func:`materials_problem`, and a starter
+    pack that is not built yet is not built here). Spectra of leaf transmittance are not looked at.
     """
     surroundings = bundle.run.surroundings
     source = None if surroundings is None else surroundings.reflectance
     if not needs_pack(bundle.expanded_scene, source):
         return ()
     try:
-        pack = _pack_to_hand()
+        pack = pack or pack_to_hand()
     except (OrssError, OSError):
         return ()  # materials_problem, or the run, says what is wrong with it
     if pack is None:
@@ -440,7 +476,7 @@ def spectra_issues(
     return ()
 
 
-def _pack_to_hand() -> MaterialPack | None:
+def pack_to_hand() -> MaterialPack | None:
     """The configured pack if it can be read without building one, kept for the next check."""
     from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
     from orss.services.pack_cache import starter_pack_cached
@@ -483,9 +519,18 @@ def _compile(
     except RenderError as exc:
         message = str(exc)
         where = _object_path(bundle.scene, exc.pointer, message)
-        raise SpecValidationError(
-            [Issue("scene", where, IssueCode.UNSUPPORTED_BY_BACKEND, message)]
-        ) from exc
+        raise SpecValidationError([Issue("scene", where, _refusal_code(exc), message)]) from exc
+
+
+def _refusal_code(exc: BaseException) -> IssueCode:
+    """Why the backend refused: the code of a file it could not read (a mesh that is not there
+    is ``reference_not_found``), else that it does not support what was asked."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, FileProblem):
+            return cause.code
+        cause = cause.__cause__
+    return IssueCode.UNSUPPORTED_BY_BACKEND
 
 
 #: A band with more than this share of its response beyond the gas table is named.
@@ -721,7 +766,13 @@ def plan_run(
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
     traced = backend.memory_bytes(
-        compiled, traced_image, samples, SKY_BASES, transfer_nm.size, noise_nm
+        compiled,
+        traced_image,
+        samples,
+        SKY_BASES,
+        transfer_nm.size,
+        noise_nm,
+        shadow_splits=run.shadow_splits,
     )
     estimate = replace(
         estimate,

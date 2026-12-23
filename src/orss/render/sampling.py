@@ -17,8 +17,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.render.streams import GOLDEN, mix, sample_streams
 
-__all__ = ["ScrambledNet", "SkyImportance", "owen_scramble"]
+__all__ = ["ScrambledNet", "SkyImportance", "link_blocks", "nested_points", "owen_scramble"]
 
 
 @lru_cache(maxsize=8)
@@ -56,36 +57,113 @@ def owen_scramble(x: NDArray[np.uint32], seed: NDArray[np.uint32]) -> NDArray[np
     return _reverse_bits(y)
 
 
-class ScrambledNet:
-    """One independently scrambled and shuffled net for each of ``n_pixels``."""
+#: the sample numbers from which the nets take their streams: above any run's samples
+_NET_STREAM = 1 << 32
+#: ... and from which the links between them take theirs
+_LINK_STREAM = 1 << 33
 
-    def __init__(self, rng: np.random.Generator, n_pixels: int, samples: int) -> None:
+
+def _shuffled(ranked: NDArray[np.uint64]) -> NDArray[np.int64]:
+    """Each row's column numbers in the order of its random keys ``(rows, n)``, ties by
+    column (``n`` at most 65 536)."""
+    low = np.uint64(0xFFFF)
+    keyed = (ranked & ~low) | np.arange(ranked.shape[1], dtype=np.uint64)
+    keyed.sort(axis=1)
+    return (keyed & low).astype(np.int64)
+
+
+class ScrambledNet:
+    """One independently scrambled and shuffled net for each pixel of ``pixels``.
+
+    A pixel's scrambles and order depend on the run's ``key``, its number in the image and
+    ``net`` alone, not on which pixels are traced with it.
+    """
+
+    def __init__(self, key: int, pixels: np.ndarray, samples: int, net: int) -> None:
         self.size = 1 << max(samples - 1, 0).bit_length()
-        self.scramble = rng.integers(0, 2**32, size=(n_pixels, 2), dtype=np.uint32)
+        base = sample_streams(key, pixels, np.full(len(pixels), _NET_STREAM + net))
+        seeds = mix(base + GOLDEN)
+        self.scramble = np.stack(
+            [seeds & np.uint64(0xFFFFFFFF), seeds >> np.uint64(32)], axis=1
+        ).astype(np.uint32)
         # an unrestricted random permutation for each pixel: nets whose indices are linked
         # (an XOR, or even a nested scramble) pair their points less like independent ones
-        order = np.arange(self.size, dtype=np.uint16 if self.size <= 2**16 else np.uint32)
-        self.order = rng.permuted(np.tile(order, (n_pixels, 1)), axis=1)
+        ranked = mix(base[:, None] + GOLDEN * np.arange(2, self.size + 2, dtype=np.uint64))
+        # two bytes a sample (at most 65 536): what a tile holds of each net
+        self.order = _shuffled(ranked).astype(np.uint16)
 
     def points(self, pixel: np.ndarray, sample: np.ndarray) -> NDArray[np.float32]:
         """``(n, 2)`` points in [0, 1) for sample number ``sample`` of ``pixel``."""
-        first, second = _sobol(self.size)
-        index = self.order[pixel, sample]
-        out = np.empty((len(pixel), 2), np.float32)
-        for k, values in enumerate((first, second)):
-            bits = owen_scramble(values[index], self.scramble[pixel, k])
-            # 24 bits: exact in float32 and below 1
-            out[:, k] = (bits >> np.uint32(8)).astype(np.float32) * np.float32(2.0**-24)
-        return out
+        return _scrambled(self, pixel, self.order[pixel, sample], self.size)
+
+
+def link_blocks(
+    key: int,
+    pixels: np.ndarray,
+    position: ScrambledNet,
+    others: Sequence[tuple[int, ScrambledNet]],
+    blocks: int,
+) -> None:
+    """Make every aligned block of ``size / blocks`` points of ``position`` an aligned block of
+    each of the ``others`` too (given with their net numbers), by reordering them.
+
+    For each pixel and net the samples are ranked by (their block in ``position``, a random
+    number) and the sample of rank ``r`` gets point ``pi[r // q] * q + r % q``, ``q`` the block's
+    size and ``pi`` a random permutation of the blocks. A sample's points stay uniform and
+    independent between nets (each net has its own scramble and no order looks at one), so
+    every estimate keeps its expectation; only which samples' points are stratified together
+    changes, and the groups of the noise estimate then show what stratification gains.
+    """
+    size = position.size
+    each = size // blocks
+    block = (position.order // each).astype(np.uint64)
+    place = np.arange(size, dtype=np.uint64)
+    for net, other in others:
+        base = sample_streams(key, pixels, np.full(len(pixels), _LINK_STREAM + net))
+        ranked = mix(base[:, None] + GOLDEN * np.arange(2, size + 2, dtype=np.uint64))
+        samples = _shuffled((block << np.uint64(62)) | (ranked >> np.uint64(2)))
+        permutation = _shuffled(mix(base[:, None] + GOLDEN * np.arange(
+            size + 2, size + 2 + blocks, dtype=np.uint64
+        )))  # fmt: skip
+        points = permutation[:, place.astype(np.int64) // each] * each
+        points += np.arange(size) % each
+        np.put_along_axis(other.order, samples, points.astype(other.order.dtype), axis=1)
+
+
+def nested_points(
+    net: ScrambledNet,
+    pixel: np.ndarray,
+    sample: np.ndarray,
+    replicate: np.ndarray,
+    replicates: int,
+) -> NDArray[np.float32]:
+    """The points of a split sample's replicates: number ``replicate * size + order`` of the
+    same scrambled sequence, so that replicate 0 is :meth:`ScrambledNet.points` and all
+    ``replicates`` (a power of two) of all samples together are a net of ``replicates * size``
+    points."""
+    index = replicate * net.size + net.order[pixel, sample]
+    return _scrambled(net, pixel, index, net.size * replicates)
+
+
+def _scrambled(
+    net: ScrambledNet, pixel: np.ndarray, index: np.ndarray, count: int
+) -> NDArray[np.float32]:
+    out = np.empty((len(pixel), 2), np.float32)
+    for k, values in enumerate(_sobol(count)):
+        bits = owen_scramble(values[index], net.scramble[pixel, k])
+        # 24 bits: exact in float32 and below 1
+        out[:, k] = (bits >> np.uint32(8)).astype(np.float32) * np.float32(2.0**-24)
+    return out
 
 
 class SkyImportance:
     """Where to look for the sky: a wavelength-independent density built from the bases.
 
     A histogram over bins of equal solid angle (uniform in cos(zenith) and azimuth) of the sum of
-    the basis shapes, each normalised to a mean of 1, plus a uniform floor so that no direction
-    is out of reach. It steers next-event estimation only; the estimate is unbiased whatever it
-    holds.
+    the basis shapes, each normalised to a mean of 1, times the cosine of the zenith angle at the
+    bin's centre (most of what is lit looks up, and a horizontal surface weighs the sky so), plus
+    a uniform floor so that no direction is out of reach. It steers next-event estimation only;
+    the estimate is unbiased whatever it holds.
     """
 
     def __init__(
@@ -109,6 +187,7 @@ class SkyImportance:
             binned = value.reshape(n_mu, 3, n_azimuth, 3).mean(axis=(1, 3))
             if binned.mean() > 0:
                 total += binned / binned.mean()
+        total *= ((np.arange(n_mu) + 0.5) / n_mu)[:, None]
         probability = (1 - floor) * total.ravel() / total.sum() + floor / total.size
         self.probability = probability / probability.sum()
         # the marginal of the rows and the distribution of azimuth within each row

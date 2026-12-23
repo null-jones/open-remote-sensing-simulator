@@ -115,7 +115,9 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
         "next_cursor": None,
     }
     assert api.get(url, params={"cursor": "2"}).json()["chip_ids"] == ["00002", "00003"]
-    assert api.get(url, params={"cursor": "x"}).status_code == 422
+    for bad in ("x", "-1", "1_0", " 2"):
+        refused = api.get(url, params={"cursor": bad})
+        assert (refused.status_code, refused.json()["code"]) == (422, "invalid_cursor"), bad
     for picture in (f"{url}/contact-sheet.png", f"{url}/chips/00001/overlay.png"):
         response = api.get(picture)
         assert response.status_code == 200, response.text

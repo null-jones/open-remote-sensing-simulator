@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, unwrap } from '../api/client';
 import { createExample, EXAMPLES } from '../lib/example';
+import { infoQuery } from '../lib/info';
 import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
 import { projectHref } from './ui';
@@ -24,6 +24,4 @@ export function useExample(taken: string[] = []) {
 }
 
 /** Why the server can use no material spectra, or null. */
-export const useServerMaterials = () =>
-  useQuery({ queryKey: ['info'], queryFn: () => unwrap(api.GET('/api/v1/info')) }).data
-    ?.materials_problem ?? null;
+export const useServerMaterials = () => useQuery(infoQuery).data?.materials_problem ?? null;

@@ -156,6 +156,14 @@ GaussianShape.type
 GeodeticOrigin.height_m
 GeodeticOrigin.latitude_deg
 GeodeticOrigin.longitude_deg
+GlassMaterial.glass
+GlassMaterial.interior
+GlassMaterial.roughness
+GlassMaterial.thickness_mm
+GlassMaterial.type
+GradedArea.batter_percent
+GradedArea.max_slope_percent
+GradedArea.outer_m
 GsdCamera.along_track_m
 GsdCamera.gsd_m
 GsdCamera.swath_m
@@ -197,6 +205,9 @@ Mesh.type
 Metadata.description
 Metadata.name
 Metadata.references
+MetalMaterial.metal
+MetalMaterial.roughness
+MetalMaterial.type
 MtfBlur.across_track
 MtfBlur.along_track
 MtfBlur.bands

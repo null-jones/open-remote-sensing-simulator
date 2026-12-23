@@ -6,7 +6,6 @@ from typing import Any
 WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2600.0)
 
 CLASSES: dict[str, str] = {
-    "asphalt": "pavement.asphalt_aged",
     "concrete": "pavement.concrete",
     "brick_paver": "pavement.brick_paver",
     "lawn": "surface.lawn",
@@ -18,6 +17,7 @@ CLASSES: dict[str, str] = {
     "loam": "soil.dry.loam",
     "sand": "sand.dry",
     "cobble": "rock.granite",
+    "aggregate": "rock.granite",
     "timber": "timber.weathered",
     "brick_wall": "wall.brick",
     "concrete_wall": "pavement.concrete",
@@ -29,23 +29,34 @@ CLASSES: dict[str, str] = {
 
 # Named spectra where a class holds colours that do not fit: the paver class includes a yellow
 # block, and the painted metal class dark and blue paint.
+# Asphalt: the aged-asphalt spectra of the pack are all brownish; slum:A008 is the most neutral.
+# Worn asphalt is painted as it with its stone showing (ground.ASPHALT_MIX): both are measured.
+# Aggregate is the most neutral granite, not the whole class.
 SPECTRA: dict[str, tuple[str, ...]] = {
+    # one colour of tile for a row of houses
+    "clay_tile_r002": ("slum:R002_sw",),
+    "clay_tile_r007": ("slum:R007_sw",),
+    "clay_tile_r010": ("slum:R010_sw",),
+    "clay_tile_r012": ("slum:R012_sw",),
+    "concrete_tile_r006": ("slum:R006_sw",),
+    "asphalt": ("slum:A008_sw",),
+    "aggregate": ("ecostress:rock.igneous.felsic.solid.vswir.ward13.jpl.perkin",),
     "concrete_paver": (
         "slum:C008_sw",
         "slum:C002_sw",
     ),
     "metal_light": ("usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF",),
-    "membrane": ("usgs_splib07:splib07a_Plastic_PVC_GDS338_White_ASDFRa_AREF",),
 }
 
-# Drawn by hand, not measured: water, loose stone, crack shade, sealant, oil, moss.
+# Drawn by hand, not measured: turbid green-brown water, loose stone, cracks, sealant, oil, moss.
 DRAWN: dict[str, tuple[float, ...]] = {
-    "water": (0.03, 0.045, 0.040, 0.025, 0.012, 0.005, 0.004, 0.004),
+    "water": (0.018, 0.025, 0.045, 0.035, 0.012, 0.006, 0.005, 0.004),
     "gravel": (0.10, 0.14, 0.18, 0.21, 0.25, 0.30, 0.27, 0.24),
     "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
     "oil": (0.035, 0.038, 0.042, 0.048, 0.062, 0.095, 0.090, 0.080),
     "moss": (0.03, 0.045, 0.085, 0.060, 0.30, 0.22, 0.12, 0.08),
+    "paint": (0.24, 0.38, 0.43, 0.45, 0.47, 0.43, 0.34, 0.28),
     "grime": (0.050, 0.065, 0.082, 0.100, 0.135, 0.185, 0.170, 0.150),
 }
 

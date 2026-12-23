@@ -57,17 +57,6 @@ export function Rail({ slug, current }: { slug: string; current?: StageId }) {
           <icons.DocumentsIcon />
           <span>{STAGE_NAMES.documents}</span>
         </Link>
-        {/* written by the build (scripts/notices.py); not a page of the app */}
-        <a
-          className="frame-licences"
-          href="/THIRD-PARTY-NOTICES.txt"
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Licences of third-party software"
-          title="Licences"
-        >
-          <icons.LicenceIcon />
-        </a>
       </StageRail>
       <News key={slug} jobs={work.listed} />
     </div>
