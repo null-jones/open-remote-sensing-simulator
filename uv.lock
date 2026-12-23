@@ -1642,6 +1642,7 @@ numpy = [
 name = "orss"
 source = { editable = "." }
 dependencies = [
+    { name = "embreex", marker = "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'arm64' and sys_platform == 'darwin')" },
     { name = "fastapi" },
     { name = "mcp" },
     { name = "numpy" },
@@ -1667,7 +1668,6 @@ gas-table = [
     { name = "sasktran2" },
 ]
 render = [
-    { name = "embreex" },
     { name = "mitsuba" },
 ]
 solar = [
@@ -1676,7 +1676,6 @@ solar = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "embreex" },
     { name = "h5py" },
     { name = "hatchling" },
     { name = "httpx" },
@@ -1698,7 +1697,7 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "embreex", marker = "extra == 'render'", specifier = ">=4.4.0.post1" },
+    { name = "embreex", marker = "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'arm64' and sys_platform == 'darwin')", specifier = ">=4.4.0.post1" },
     { name = "fastapi", specifier = ">=0.168.4" },
     { name = "h5py", marker = "extra == 'solar'", specifier = ">=3.16.0" },
     { name = "hitran-api", marker = "extra == 'gas-table'", specifier = ">=1.3.0.0" },
@@ -1723,7 +1722,6 @@ provides-extras = ["core", "gas-table", "render", "solar"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "embreex", specifier = ">=4.4" },
     { name = "h5py", specifier = ">=3.16.0" },
     { name = "hatchling", specifier = ">=1.27" },
     { name = "httpx", specifier = ">=0.29.0" },

@@ -8,13 +8,12 @@ import { Empty, Failure, Link, Loading } from './components/ui';
 import { ProjectMenu } from './frame/ProjectMenu';
 import { Rail } from './frame/Rail';
 import { focusTaken } from './frame/arrival';
-import { Refusal, SimulateButton, useSetUpRun, useShownRun } from './frame/SetUpRun';
 import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
 import { ThemeButton, useTheme } from './frame/theme';
 import { documentsQuery } from './lib/documents';
 import { POLL, startPolling } from './lib/poll';
 import { followConnection } from './lib/reconnect';
-import { navigate, parseRoute, useLocation, type Route } from './lib/router';
+import { navigate, parseRoute, useLocation } from './lib/router';
 import { Projects } from './pages/Projects';
 import './ui';
 import './frame/frame.css';
@@ -23,8 +22,7 @@ import './frame/frame.css';
 const Documents = lazy(() => import('./pages/Documents').then((m) => ({ default: m.Documents })));
 const Images = lazy(() => import('./pages/Images').then((m) => ({ default: m.Images })));
 const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
-// three.js comes with this chunk, so it is loaded only when the 3D page is opened.
-const View3D = lazy(() => import('./scene3d/View3D').then((m) => ({ default: m.View3D })));
+const SetUp = lazy(() => import('./setup/SetUp').then((m) => ({ default: m.SetUp })));
 
 /** True while the server cannot be reached; asks again until it can, then refreshes. */
 function useOffline() {
@@ -67,12 +65,14 @@ function useBareAddress(slug: string | null) {
   const [stayed, setStayed] = useState<string | null>(null);
   if (stayed !== null && stayed !== slug) setStayed(null);
   const known = !!slug && documents.isFetchedAfterMount && !documents.isError;
-  const run = !!documents.data?.documents.some((d) => d.kind === 'run');
+  // With a run there is something to set up, and an empty project is offered scenes there.
+  const found = documents.data?.documents;
+  const setUp = !!found && (found.length === 0 || found.some((d) => d.kind === 'run'));
   useEffect(() => {
     if (!slug || stayed === slug || !known) return;
-    if (run) navigate(stageHref(slug, 'setup'), { replace: true });
+    if (setUp) navigate(stageHref(slug, 'setup'), { replace: true });
     else setStayed(slug);
-  }, [slug, stayed, known, run]);
+  }, [slug, stayed, known, setUp]);
   return !!slug && stayed !== slug && !documents.isError;
 }
 
@@ -132,14 +132,7 @@ export function App() {
       {framed && <Rail slug={slug} current={stage} />}
       <div className="frame-column">
         {framed ? (
-          <Stage
-            key={slug}
-            slug={slug}
-            name={name!}
-            stage={stage}
-            route={route}
-            theme={themeButton}
-          />
+          <Stage key={slug} slug={slug} name={name!} stage={stage} theme={themeButton} />
         ) : (
           <header className="ui frame-top">
             <div className="frame-end">{themeButton}</div>
@@ -199,8 +192,14 @@ export function App() {
               {route.page === 'images' && !gone && (
                 <Images key={route.slug} slug={route.slug} product={route.product} />
               )}
-              {route.page === 'view3d' && !gone && (
-                <View3D key={route.slug} slug={route.slug} kind={route.kind} name={route.name} />
+              {route.page === 'view3d' && !gone && projectId && (
+                <SetUp
+                  key={route.slug}
+                  slug={route.slug}
+                  project={projectId}
+                  kind={route.kind}
+                  name={route.name}
+                />
               )}
               {route.page === 'missing' && (
                 <Empty title="There is nothing at this address">
@@ -215,34 +214,23 @@ export function App() {
   );
 }
 
-/** The top bar of a project: its menu, the stage's heading, and on Set up the next step. */
+/** The top bar of a project: its menu and the stage's heading. */
 function Stage(props: {
   slug: string;
   name: string;
   stage: StageId | undefined;
-  route: Route;
   theme: React.ReactNode;
 }) {
-  const { slug, stage, route } = props;
-  const view = route.page === 'view3d' ? route : undefined;
-  const shown = useShownRun(slug, view?.kind, view?.name);
-  const run = stage === 'setup' ? shown : undefined;
-  const next = useSetUpRun(slug, run);
+  const { slug, stage } = props;
   return (
-    <>
-      <header className="ui frame-top">
-        <ProjectMenu slug={slug} name={props.name} />
-        {stage && (
-          <h1 data-stage-heading tabIndex={-1}>
-            {STAGE_NAMES[stage]}
-          </h1>
-        )}
-        <div className="frame-end">
-          {run && <SimulateButton run={next} />}
-          {props.theme}
-        </div>
-      </header>
-      {run && <Refusal run={next} />}
-    </>
+    <header className="ui frame-top">
+      <ProjectMenu slug={slug} name={props.name} />
+      {stage && (
+        <h1 data-stage-heading tabIndex={-1}>
+          {STAGE_NAMES[stage]}
+        </h1>
+      )}
+      <div className="frame-end">{props.theme}</div>
+    </header>
   );
 }

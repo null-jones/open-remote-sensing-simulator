@@ -4,7 +4,9 @@ Copyright 2026 The ORSS contributors
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This file lists third-party material that is in the repository or in what is built from it.
-Packages installed as dependencies keep their own licences and are not listed here.
+Packages installed as dependencies keep their own licences and are not listed here: the
+notices of what a build holds are written by scripts/notices.py (mise run notices), their
+names and licences are in third_party/inventory.tsv, and the Web Studio shows its own.
 
 Font
   studio/src/ui/fonts/orss-bench-sans.woff2, also embedded in docs/development/design/bench.html, is a
