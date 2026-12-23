@@ -278,3 +278,26 @@ def test_info_says_whether_a_simulation_can_start(
         "message": state.message,
         "command": state.command,
     }
+
+
+def test_a_huge_tabulated_response_is_an_issue(client: httpx.Client, project: str) -> None:
+    """WP-2.13e: values near the largest float are refused with a message, not a failure."""
+    response = client.put(
+        f"/projects/{project}/documents/sensor/huge",
+        json={"content": HUGE_RESPONSE, "base_revision": None},
+    )
+    assert response.status_code < 500, response.text
+    assert "at most 1e+06" in response.text
+
+
+HUGE_RESPONSE = """\
+kind: sensor
+schema_version: 0
+bands:
+  type: list
+  items:
+    - {id: b, center_nm: 550, fwhm_nm: 50, response: {wavelength_nm: [500, 550, 600],
+       relative_response: [0.0, 1.0e+308, 0.0]}}
+camera: {type: gsd, gsd_m: 5, swath_m: 100}
+platform: {altitude_m: 500000}
+"""

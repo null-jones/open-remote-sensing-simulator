@@ -115,6 +115,9 @@ MAX_TOTAL_MESH_BYTES = 256 * 1024 * 1024
 """Most mesh bytes read for one scene."""
 DERIVED_MAX_STEP_NM = 1.0
 """Largest step of a derived spectral grid."""
+MIN_COVERAGE = 0.999
+"""``orss.core.response.DEFAULT_MIN_COVERAGE``, repeated because importing it loads NumPy, which
+opening a document must not. A test holds the two together."""
 
 
 LOW_SENSOR_ALTITUDE_M = 3000.0
@@ -217,7 +220,13 @@ def _band_issues(
         core, full = band.support_nm(CORE_SUPPORT_LOG2), band.support_nm(FULL_SUPPORT_LOG2)
         if beyond_simulated_range(full[1]):
             continue  # refused by thermal_issues; a wider grid would not help
-        if not _covers(grid, core):
+        short = (
+            band.response is not None
+            and band.response.coverage(grid.start_nm, grid.stop_nm) < MIN_COVERAGE
+        )
+        if short:
+            severity = Severity.ERROR  # the run's band averages refuse it
+        elif not _covers(grid, core):
             severity = Severity.ERROR
         elif not _covers(grid, full):
             severity = Severity.WARNING
@@ -231,6 +240,11 @@ def _band_issues(
         if len(issues) > MAX_ISSUES:
             break  # more than can be shown; the caller's cap says so
         level = CORE_SUPPORT_LOG2 if severity is Severity.ERROR else FULL_SUPPORT_LOG2
+        share = (
+            None if band.response is None else band.response.coverage(grid.start_nm, grid.stop_nm)
+        )
+        if share is not None and share < MIN_COVERAGE:
+            level = FULL_SUPPORT_LOG2
         low, high = band.support_nm(level)
         needed_low, needed_high = min(needed_low, low), max(needed_high, high)
         what = "must" if severity is Severity.ERROR else "should"
@@ -238,6 +252,12 @@ def _band_issues(
             subject = f"the generated band {band.id!r}"
         else:
             subject = f"band {band.id!r}"
+        detail = f"response down to 2^-{level:g}"
+        if share is not None and share < MIN_COVERAGE:
+            detail = (
+                f"the grid must hold {MIN_COVERAGE:g} of its response and holds "
+                f"{math.floor(share * 1e5) / 1e5:g}"
+            )
         issues.append(
             Issue(
                 "sensor",
@@ -245,7 +265,7 @@ def _band_issues(
                 IssueCode.BAND_OUTSIDE_GRID,
                 f"{subject} (centre {_near(band.center_nm)} nm, "
                 f"FWHM {_near(band.fwhm_nm)} nm) {what} be "
-                f"covered from {_down(low)} to {_up(high)} nm (response down to 2^-{level:g}), but "
+                f"covered from {_down(low)} to {_up(high)} nm ({detail}), but "
                 f"{covered}; {hint}",
                 band.id,
                 severity=severity,
@@ -342,7 +362,8 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
             f"/outputs/{index}",
             IssueCode.MISSING_DEPENDENCY,
             "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
-            "add it to the sensor or remove 'dn' (the real-sensor presets have none)",
+            "add it to the sensor or remove 'dn' (the Sentinel-2, Landsat and WorldView presets "
+            "have none)",
             "dn",
         )
     ]

@@ -1,26 +1,58 @@
 # Projects, documents and revisions
 
-A **project** is a directory that holds the scene, sensor, atmosphere and run documents of one piece
-of work, every version of each, and the products that jobs write. It is managed by
-`orss.services.projects`; the CLI, HTTP API, MCP server and Studio are adapters over the same
-functions. Every function returns a frozen pydantic model that serialises to JSON, and every error
-is a specific `orss.errors` class (with a stable `code`, see [Error codes](#error-codes)) whose
-message names the field or path and says what would be valid or what to do next. A public function
-raises an `OrssError` for anything a caller or the file system can cause: an `OSError` becomes
-`ProjectIOError` (naming the file, never its directory), hostile nesting is refused where it is
-parsed (`InvalidProjectError`, `InvalidPatchError` or `CorruptRevisionError`), an unreadable
-record is `ProjectIOError` or `CorruptRevisionError`. **Programming errors are not converted**: a
-`TypeError`, `ValueError`, pydantic `ValidationError` or `RecursionError` from the library's own
-code propagates, and an adapter maps any non-`OrssError` to an internal error. Messages and
-results never contain an absolute server path: they name documents, project-relative paths and
-slugs.
+A project keeps the documents of one piece of work, with every earlier version of each.
 
-**Flags are booleans.** Every boolean argument (`force`, `dry_run`, `repair_views`, `filled`,
-`create`) must be exactly `True` or `False`; anything else (the string `"false"` is truthy) is an
-`InvalidProjectError` naming the argument.
+## Do this first
 
-**Adapters must address projects through a [workspace](#workspaces), never by raw path.** A path
-typed by a client is an arbitrary place on the machine; a slug inside a configured root is not.
+<!-- run -->
+```python
+from orss.services.projects import Workspace, document_history, get_document, save_document
+
+ws = Workspace("projects", create=True)
+ws.create("survey-1", "Survey 1")
+root = ws.path("survey-1")
+
+sensor = """\
+kind: sensor
+schema_version: 0
+bands: {type: regular, start_nm: 450, stop_nm: 900, step_nm: 10, fwhm_nm: 10}
+camera: {type: framing, focal_length_mm: 5.5, pixel_pitch_um: 3.75, columns: 640, rows: 480}
+platform: {altitude_m: 120}
+"""
+saved = save_document(root, "sensor", "uav", sensor)
+print(saved.valid, saved.revision.number)
+print(get_document(root, "sensor", "uav").data["platform"])
+
+again = save_document(
+    root, "sensor", "uav", sensor.replace("120", "-5"), base_revision=saved.revision.revision_id
+)
+print(again.valid, again.issues[0].path, again.issues[0].message.split(". ")[0])
+
+save_document(
+    root, "sensor", "uav", sensor.replace("120", "150"), base_revision=saved.revision.revision_id
+)
+print([r.number for r in document_history(root, "sensor", "uav").revisions])
+```
+
+It prints:
+
+<!-- output -->
+```text
+True 1
+{'type': 'fixed', 'altitude_m': 120.0, 'view_zenith_deg': 0.0, 'view_azimuth_deg': 0.0}
+False /platform/altitude_m must be between 0.1 and 40000000 m; got -5
+[2, 1]
+```
+
+A bad document is a result, not an exception: nothing is saved and `issues` says why. The second save that worked is revision 2. Run it in an empty folder; `ws.create` refuses a project that exists.
+
+## Details
+
+`orss.services.projects` manages projects; the command line, HTTP API, MCP server and Studio use the same functions. Every function returns a frozen pydantic model, and every error is an `orss.errors` class with a stable `code` ([Error codes](#error-codes)) and a message that says what to do next. An `OSError` becomes `ProjectIOError`; messages never contain an absolute server path. Programming errors (`TypeError`, `ValueError`, pydantic `ValidationError`, `RecursionError` from the library itself) are not converted.
+
+**Flags are booleans.** `force`, `dry_run`, `repair_views`, `filled` and `create` must be exactly `True` or `False`.
+
+**Interfaces address projects through a [workspace](#workspaces), never by a path a client typed.**
 
 ## Layout
 
@@ -481,16 +513,9 @@ revision (`created=False` / `saved=False, changed=False`). `snapshot_run` raises
 `SpecValidationError` when the pinned set is inconsistent (it applies the same cross-document
 rules as saving a run) and `RevisionConflictError` if the documents keep changing.
 
-## Adapter import surface
-
-An adapter needs only `orss.services` (names load lazily and are cached; importing it imports
-nothing heavy): `Workspace`, `check_slug`, `resolve_in_project`, `check_document_name`, the
-functions above, every result model (`SaveResult`, `PatchResult`, `DocumentList`, `ProjectList`,
-`HistoryResult`, `DeleteResult`, `RunSnapshot`, ...), `Problem`, `error_info`, `ServiceErrorInfo`
-and `FieldError`. `orss.errors` holds the exceptions. The cursor, flag and text helpers
-(`encode_cursor`, `decode_cursor`, `check_flag`, `escape_text`) live in `orss.services._common`.
-
 ## Functions
+
+An interface needs only `orss.services` for these, and `orss.errors` for the exceptions.
 
 | function | returns |
 |---|---|
@@ -768,16 +793,3 @@ changed once released) and may carry structured data in `details`.
 | `unknown_spectrum` | `UnknownSpectrumError` | A material pack holds no spectrum with the requested id. |
 | `unsupported_format_version` | `UnsupportedFormatVersionError` | A collection file declares a `format_version` whose major version is not 1. |
 | `unusable_axis` | `UnusableAxisError` | A spectrum's wavelength axis is not strictly monotonic, is too short, or does not match its values (`orss.materials.processing.axis_to_nm`). |
-
-## Shared file helpers
-
-`orss._fsutil` (standard library plus `orss.errors`; no numpy, zarr or pydantic) holds the atomic
-write (`atomic_file`, `atomic_write`: hidden temporary sibling, fsync, directory fsync, rename or
-exclusive hard link), `check_hard_links`, and bounded readers (`read_untrusted`). The project store
-uses it, so `import orss.services.projects` does not import `orss.io` (numpy and zarr). The job
-runner uses it for every file it writes and reads in the jobs directory: `durable=False` skips the
-fsyncs (progress reports only) and `allow_hidden=True` accepts a name with one leading dot
-(`.config.json`, `.seq`).
-
-`orss.services.projects` itself loads its names on first use (PEP 562), so a job worker that needs
-only `resolve_in_project` does not import the document store or the spec models.

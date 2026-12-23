@@ -123,6 +123,11 @@ def _sensor(spec: DatasetSpec, draw: SceneDraw) -> dict[str, Any]:
         "optics": {
             "aperture_diameter_mm": round(focal_mm / sensor.f_number, 6),
             "transmission": sensor.transmission,
+            **(
+                {}
+                if sensor.blur is None
+                else {"blur": sensor.blur.model_dump(mode="json", exclude_defaults=True)}
+            ),
         },
     }
 
@@ -164,6 +169,7 @@ def scene_documents(
             "sensor": {"path": "sensor.yaml"},
             "atmosphere": {"path": "atmosphere.yaml"},
             "seed": draw.render_seed,
+            "noise_independent": True,  # the noise layers then measure, for the release rule
             "samples_per_pixel": draw.samples_per_pixel,
             "acquisition": {
                 "view_zenith_deg": draw.view.off_nadir_deg,

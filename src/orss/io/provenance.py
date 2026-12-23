@@ -39,7 +39,7 @@ from orss.io._json import (
     thaw_json,
 )
 
-__all__ = ["PROVENANCE_SCHEMA_VERSION", "Provenance", "SpectrumSource"]
+__all__ = ["PROVENANCE_SCHEMA_VERSION", "Provenance", "SpectrumSource", "group_sources"]
 
 PROVENANCE_SCHEMA_VERSION = 2
 """Version of the provenance block's JSON layout written by this code."""
@@ -92,6 +92,17 @@ class SpectrumSource:
 
     def to_dict(self) -> dict[str, str]:
         return {"citation": self.citation, "id": self.id, "license": self.license}
+
+
+def group_sources(
+    spectra: Iterable[SpectrumSource],
+) -> list[tuple[str, str, tuple[str, ...]]]:
+    """``(citation, licence, ids)`` of each publication among ``spectra``, sorted, each id once:
+    a credit list names a publication once, with the spectra taken from it."""
+    found: dict[tuple[str, str], set[str]] = {}
+    for spectrum in spectra:
+        found.setdefault((spectrum.citation, spectrum.license), set()).add(spectrum.id)
+    return [(c, licence, tuple(sorted(ids))) for (c, licence), ids in sorted(found.items())]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, eq=False)
