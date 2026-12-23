@@ -1,4 +1,4 @@
-/** The Studio's design system. docs/design/README.md has the rules. Put what uses it inside an
+/** The Studio's design system. docs/development/design/README.md has the rules. Put what uses it inside an
  * element with the class `ui`; /ui shows every part in development (`pnpm dev`). */
 import './tokens.css';
 import './ui.css';

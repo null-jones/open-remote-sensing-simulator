@@ -46,6 +46,7 @@ from orss.scene.spec.models import (
 )
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, rectangle_corners
 from orss.scene.spec.surfaces import LayeredMaterial
+from orss.scene.terrain import refuse_terrain
 from orss.services._common import escape_text
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
@@ -89,7 +90,7 @@ MAX_TRIANGLES = 15_000_000
 """Most triangles drawn, every copy counted: what the time of a frame follows."""
 MAX_STORED_TRIANGLES = 6_000_000
 """Most triangles held, a model drawn many times counted once: what memory and loading follow.
-Both were measured on an Apple M2 (see docs/http-api.md)."""
+Both were measured on an Apple M2 (see docs/guides/http-api.md)."""
 MAX_GLB_BYTES = 96 * 1024 * 1024
 MAX_TEXTURE_PX = 2048
 """Longest side of the ground texture."""
@@ -796,6 +797,7 @@ def view_of(
     """
     if scene.scatter:
         raise ValueError("expand the scene's scatter first")
+    refuse_terrain(scene, "the 3D view")
     texture_px = min(max(texture_px, 64), MAX_TEXTURE_PX)
     items = instances_of(scene, mesh_bounds)
     index_of = {n: i for i, n in enumerate(items.names)}
@@ -1081,7 +1083,7 @@ def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
         f"Measured materials ({listed}) are shown in placeholder greys, not their real "
         f"colours: {why}. To see them, set ORSS_MATERIAL_PACK to a saved pack, or "
         "ORSS_OPENSPECLIB_DIR to an OpenSpecLib release, where `orss serve` runs, and start "
-        "it again (docs/running.md)."
+        "it again (docs/guides/running.md)."
     )
 
 
@@ -1138,7 +1140,7 @@ def _bake_objects(
                 continue
             placed = _placed(name, i, obj, kind, items, writer.origin)
             positions = _world(kind.mesh, placed) + writer.origin
-            surface = writer.compiled.surface(obj.instance_id, slot)
+            surface = writer.compiled.surface(obj.instance_id, slot, object_id=name)
             writer.bake_ahead(placed, number, surface, material, positions)
 
 
@@ -1198,7 +1200,7 @@ def _fit_bytes(
                 once((name, number), arrays(found, True) + min(image, texels + 1024))
                 size += _MATERIAL_JSON
                 continue
-            surface = writer.compiled.surface(obj.instance_id, slot)
+            surface = writer.compiled.surface(obj.instance_id, slot, object_id=name)
             colours = [] if material is None else writer.surface_colours(surface, obj.instance_id)
             missing = not colours or any(c.rgb is None for c in colours)
             textured = cut is not None or missing
@@ -1333,7 +1335,7 @@ def _place(writer: _Writer, key: str, kind: _Kind, placed: _Placed) -> tuple[_Co
     for number, (slot, mask, faces) in enumerate(parts):
         name = (obj.slots or {}).get(slot) if slot is not None else None
         name = name or obj.material
-        surface = writer.compiled.surface(obj.instance_id, slot)
+        surface = writer.compiled.surface(obj.instance_id, slot, object_id=placed.name)
         cut = None if mask < 0 else mesh.masks[mask]
         if name is None:
             colour = _Colour(None, f"no material for slot {slot!r}")

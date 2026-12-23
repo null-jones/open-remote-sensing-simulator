@@ -44,6 +44,8 @@ from orss.instrument import (
 )
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.render.assembly import (
+    DIFFUSE_LIMIT_SR,
+    ClippedTransfer,
     Environment,
     EnvironmentAccumulator,
     ReflectanceBackground,
@@ -99,6 +101,7 @@ from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
     assumed_heights_note,
     brief_notes,
+    glint_notes,
     key_notes,
     material_sources,
     opaque_vegetation,
@@ -120,6 +123,7 @@ from orss.services.run.plan import RunPlan
 from orss.services.run.product import free_disk_bytes
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
+from orss.services.run.terrain import credit_notice
 from orss.services.run.views import FrameViews, frame_views
 
 __all__ = [
@@ -219,6 +223,7 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
         raise RunResourceError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
             f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB)"
+            f"{_lighter_scene(estimate, budget)}"
         )
     free = free_disk_bytes(output)
     if estimate.disk_bytes > free:
@@ -226,6 +231,41 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
             f"the run needs about {estimate.disk_bytes / 1e9:.1f} GB of disk while it works and "
             f"{free / 1e9:.1f} GB is free where its output goes"
         )
+
+
+#: a written-out copy of a triangle while traced, and a mesh's triangle as read, bytes
+#: (orss.render.renderer)
+_TRIANGLE_BYTES, _MESH_TRIANGLE_BYTES = 200, 350
+
+
+def _lighter_scene(estimate: RunEstimate, budget: int) -> str:
+    """What to lower in the scene document, and by about how much, where its terrain or its
+    objects are what is big; empty otherwise. Starts with a semicolon, to follow the figures."""
+    ground = ""
+    if estimate.terrain_bytes > 0.2 * estimate.memory_bytes:
+        ground = (
+            f"the terrain takes up to {estimate.terrain_bytes / 1e9:.1f} GB: set "
+            "ground.elevation.surface to facets or lower its max_triangles"
+        )
+    ground = f"; {ground}" if ground else ""
+    if estimate.heaviest is None:
+        return ground
+    name, copies, triangles = estimate.heaviest
+    held = triangles * _TRIANGLE_BYTES + triangles // copies * _MESH_TRIANGLE_BYTES
+    if held < 0.2 * estimate.memory_bytes:
+        return ground
+    a_copy = triangles / copies * _TRIANGLE_BYTES
+    fewer = math.ceil((estimate.memory_bytes - budget) / a_copy)
+    what = ground + (
+        f"; '{name}' is the largest part of the scene ({copies} copies, "
+        f"{triangles / 1e6:.1f} million triangles, {held / 1e9:.1f} GB): "
+    )
+    if fewer < copies:
+        return (
+            what + f"lower its number (a recipe's trees or bays) by about {fewer} of {copies} "
+            f"({100 * fewer / copies:.0f} %)"
+        )
+    return f"{what}removing it alone is not enough; use a model with fewer triangles too"
 
 
 class _Clock:
@@ -332,6 +372,7 @@ _TRUTH_LAYERS = {
     "abundance": ("abundance", np.float32, LayerKind.TRUTH, "1", None),
     "shadow_fraction": ("shadow_fraction", np.float32, LayerKind.TRUTH, "1", None),
     "height": ("height_m", np.float32, LayerKind.TRUTH, "m", None),
+    "ground_elevation": ("ground_elevation_m", np.float32, LayerKind.TRUTH, "m", None),
 }
 
 
@@ -353,6 +394,8 @@ class _Simulated:
     noise: NDArray[np.float32] | None
     noise_nm: tuple[float, ...]
     shadow_fraction: NDArray[np.float32] | None
+    #: what the adjacency mean left out of glints; None for a scene without glass or metal
+    clipped: ClippedTransfer | None = None
 
 
 def _execute(
@@ -401,7 +444,7 @@ def _simulate(
         tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
         view_angle = _interruptible(
             lambda: view_angle_error(
-                plan.bundle,
+                plan.atmosphere_bundle or plan.bundle,
                 plan.solar_1au,
                 render_camera(plan.camera),
                 [b.center_nm for b in plan.bundle.sensor.band_table()],
@@ -431,6 +474,8 @@ def _simulate(
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
+            earth_sun_distance_au=geometry.earth_sun_distance_au,
+            shadows_covered=plan.ground is not None and plan.ground.shadows_covered,
             check_cancelled=check_cancelled,
         ),
     )
@@ -491,6 +536,7 @@ def _simulate(
         noise,
         noise_nm,
         None if samples is None else samples.shadow_fraction,
+        accumulator.clipped(),
     )
 
 
@@ -549,7 +595,13 @@ def _atmosphere_stage(plan: RunPlan, views: FrameViews | None) -> str:
 
 
 def _outputs(plan: RunPlan) -> set[str]:
-    return {"instance_mask" if o == "instance_id" else o for o in plan.bundle.run.outputs}
+    outputs: set[str] = {
+        "instance_mask" if o == "instance_id" else o for o in plan.bundle.run.outputs
+    }
+    # on terrain the height layer is above the ground, so the ground's own goes with it
+    if plan.ground is not None and "height" in outputs:
+        outputs.add("ground_elevation")
+    return outputs
 
 
 def _write(
@@ -557,16 +609,28 @@ def _write(
 ) -> RunReport:
     """The picture, the product and, last, the summary."""
     environment = made.environment
-    stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"])
+    glinting = None if made.clipped is None else made.clipped.glinting
+    stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"], glinting)
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
     provenance = _provenance(plan, made, labels, stretch)
+    glint = _glint_record(plan, made)
+    if glint is not None:
+        provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made)
+    georeference = None if plan.ground is None else plan.ground.georeference(plan.camera)
     layers += _view_layers(plan, made, staging / "scratch")
-    write_zarr(Product(layers, provenance), staging, PRODUCT_NAME)
+    write_zarr(Product(layers, provenance, georeference), staging, PRODUCT_NAME)
+    elevation = None
+    if plan.ground is not None and (notice := credit_notice(plan.ground.credit)) is not None:
+        elevation = (notice, plan.ground.surface.source_sha256)
     credit = attribution_text(
-        plan.credits, plan.spectra, plan.attributions, plan.bundle.scene.provenance
+        plan.credits,
+        plan.spectra,
+        plan.attributions,
+        data=plan.bundle.scene.provenance,
+        elevation=elevation,
     )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
@@ -630,8 +694,17 @@ def _write(
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
         notes = (*notes, f"Sharpness: {sharper}.")
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
+    if glint is not None:
+        full, short = glint_notes(glint)
+        notes, brief = (*notes, full), (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
+    # shadows that may be missing are said where the user looks first
+    if plan.ground is not None:
+        for said in (plan.ground.shadow_note, plan.ground.height_note):
+            if said is not None:
+                notes = (*notes, said)
+                brief = (*brief, said)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
         "kind": MARKER,
@@ -653,11 +726,19 @@ def _write(
         "layer_notes": layer_notes,
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         "sampling_noise": sampling_noise,
+        **({} if glint is None else {"glint": glint}),
         # only for a blurred run, so that an unblurred summary is as before
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
     }
+    if plan.ground is not None:
+        summary["terrain"] = plan.ground.record()
+        summary["georeference"] = georeference
+    # said only when it is not the flattened one, so that other summaries stay as they were
+    intersector = made.renderer.provenance().get("intersector")
+    if intersector == "embree-instanced":
+        summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
@@ -700,7 +781,9 @@ def _render(
     materials = len(plan.scene.labels.materials)
     truth: dict[str, NDArray[Any]] = {}
     # the view layers are measured to the surface each pixel sees
-    needed = outputs | ({"height"} if outputs & set(VIEW_LAYERS) else set())
+    needed = set(outputs)
+    if outputs & set(VIEW_LAYERS):
+        needed |= {"height"} if plan.ground is None else {"height", "ground_elevation"}
     for name in sorted(needed & set(_TRUTH_LAYERS)):
         _, dtype, *_ = _TRUTH_LAYERS[name]
         shape = (rows, columns, materials) if name == "abundance" else (rows, columns)
@@ -709,7 +792,7 @@ def _render(
         truth["surface_reflectance"] = _memmap(
             scratch / "surface.npy", np.float32, (rows, columns, nodes)
         )
-    accumulator = EnvironmentAccumulator((rows, columns))
+    accumulator = EnvironmentAccumulator((rows, columns), diffuse_limit=plan.diffuse_limit)
     noise: _NoiseScratch | None = None
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
@@ -759,6 +842,36 @@ def _render(
     finally:
         pool.shutdown(cancel_futures=True)
     return transfer, truth, accumulator, noise
+
+
+def _glint_record(plan: RunPlan, made: _Simulated) -> dict[str, Any] | None:
+    """What the run says about glint; None for a scene without glass or metal."""
+    clipped = made.clipped
+    if clipped is None:
+        return None
+    saturated = None  # of the pixels that glint: others may saturate for any reason
+    if (mask := made.spectral.get("saturated")) is not None:
+        saturated = sum(
+            int((mask[row].any(axis=-1) & clipped.glinting[row]).sum()) for row in range(len(mask))
+        )
+    adjacency = None
+    if plan.surroundings is None:  # otherwise the image's mean is not used
+        worst = int(np.argmax(clipped.removed_share))
+        adjacency = {
+            "limit_sr": DIFFUSE_LIMIT_SR,
+            "largest_removed_share": float(clipped.removed_share[worst]),
+            "removed_k_dir_sr": float(clipped.removed_k_dir[worst]),
+            "wavelength_nm": float(clipped.wavelength_nm[worst]),
+            # pixels brighter than the mean can sum: the two figures above are then low
+            "beyond_sum_pixels": clipped.beyond,
+        }
+    return {
+        "pixels": clipped.pixels,
+        "of_pixels": plan.camera.rows * plan.camera.columns,
+        "saturated_pixels": saturated,
+        "adjacency": adjacency,
+        **made.renderer.provenance().get("glint", {}),
+    }
 
 
 def _environment(
@@ -1031,8 +1144,12 @@ def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer,
     step = max(1, STRIP_BYTES // (camera.cols * 512))
     for start in range(0, camera.rows, step):
         strip = slice(start, start + step)
+        height = made.truth["height"][strip]
+        if plan.ground is not None:  # there "height" is above the ground, not above z = 0
+            ground_m = made.truth["ground_elevation"][strip] - plan.ground.surface.reference_m
+            height = height + ground_m
         # a pixel that sees nothing is measured at the height of the target
-        height = np.nan_to_num(made.truth["height"][strip], nan=camera.target_m[2])
+        height = np.nan_to_num(height, nan=camera.target_m[2])
         seen = pixel_geometry(
             camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
         )
@@ -1186,14 +1303,20 @@ def _scene_data(scene: SceneSpec) -> dict[str, Any]:
 
 
 def _quicklook(
-    plan: RunPlan, tables: AtmosphereTables, radiance: NDArray[Any]
+    plan: RunPlan,
+    tables: AtmosphereTables,
+    radiance: NDArray[Any],
+    glinting: NDArray[np.bool_] | None = None,
 ) -> tuple[dict[str, Any], NDArray[np.uint8]]:
-    """True colour: apparent reflectance, one linear stretch for all three, gamma."""
+    """True colour: apparent reflectance, one linear stretch for all three, gamma. Pixels
+    that glint do not set the stretch: a few per cent of them would darken everything else."""
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
     chosen = quicklook_bands(plan)
     factor = irradiance_factor(plan, tables)[chosen]
     image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
-    white = white_level(image)
+    # the pixels that set the stretch: all of them if every one glints
+    kept = None if glinting is None or glinting.all() or not glinting.any() else ~glinting
+    white = white_level(image if kept is None else image[kept])
     pixels = to_pixels(image, white)
     shown = zip(chosen, TRUE_COLOUR_NM, strict=True)
     true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in shown)
@@ -1202,7 +1325,8 @@ def _quicklook(
             f"{'true' if true_colour else 'false'} colour: apparent reflectance at "
             f"{', '.join(f'{centres[i]:g}' for i in chosen)} nm (red, green, blue), 0 to "
             f"{white:.3f} (the 99th percentile of the three together, at least "
-            f"{LOWEST_WHITE:g}) shown with gamma {GAMMA}; "
+            f"{LOWEST_WHITE:g}{', without the glinting pixels' if kept is not None else ''}) "
+            f"shown with gamma {GAMMA}; "
             "no atmospheric correction; magenta marks values that are missing"
         ),
         "white": round(white, 6),
@@ -1327,6 +1451,7 @@ def _provenance(
         "preview": plan.preview,
         "samples_per_pixel": plan.samples_per_pixel,
         "transfer_step_nm": float(plan.transfer_nm[1] - plan.transfer_nm[0]),
+        **({} if plan.ground is None else {"terrain": plan.ground.record()}),
         "camera": {
             "rows": plan.camera.rows,
             "columns": plan.camera.columns,

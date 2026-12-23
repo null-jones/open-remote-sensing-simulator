@@ -657,7 +657,7 @@ def test_energy_is_conserved_up_to_the_doubly_scattered_remainder() -> None:
 def test_the_doubly_scattered_remainder_is_a_large_fraction_at_the_validity_limit() -> None:
     """The remainder as a fraction of the first-order scattered flux E0 mu0 (1 - exp(-tau/mu0))
     is about 20 % at tau = 0.2 and 55 % at tau = 1 (overhead sun): single scattering
-    under-represents the sky there. Documented in docs/physics/atmosphere.md."""
+    under-represents the sky there. Documented in docs/science/physics/atmosphere.md."""
     thin = energy_residual(0.2, 0.0) / (1.0 - math.exp(-0.2))
     limit = energy_residual(1.0, 0.0) / (1.0 - math.exp(-1.0))
     assert thin == pytest.approx(0.20, abs=0.02, rel=0)

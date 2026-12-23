@@ -26,7 +26,8 @@ from orss.errors import InvalidSurfaceParameterError, RenderError
 from orss.scene.surface import noise
 from orss.scene.surface.noise import Warp, fractal_noise, uniform_noise, warp_points
 
-#: The promise (docs/running.md): the two cores agree to 1e-12. Coordinates far from the origin
+#: The promise (docs/guides/running.md): the two cores agree to 1e-12. Coordinates far from the
+#: origin
 #: have larger rounding steps than that, so warped positions also get two of their own steps.
 TOLERANCE = 1e-12
 
@@ -406,3 +407,12 @@ def test_the_wheel_carries_the_notices_of_every_linked_crate(repo_root: Path) ->
     assert (folder / "LICENSE").read_bytes() == (repo_root / "LICENSE").read_bytes()
     declared = _toml(folder / "pyproject.toml")["project"]["license-files"]
     assert declared == ["LICENSE", "THIRD-PARTY-NOTICES.md"]
+
+
+@pytest.mark.parametrize("ratios", [(1.0, 0.333333), (1.0, 0.25, 0.076923, 0.025), (1.0, 1e-6)])
+def test_the_quantile_tables_measured_by_both_cores_agree(
+    both: Callable[..., Any], ratios: tuple[float, ...]
+) -> None:
+    """The measurement behind every uniform noise (WP-1.16c1, step 0), not read from a cache."""
+    amplitudes = tuple(float(a) for a in noise._amplitudes(ratios, None))
+    _assert_same(*both(lambda: noise._measure_quantiles(ratios, amplitudes)))

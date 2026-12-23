@@ -1,7 +1,7 @@
 """Tests for orss.materials.build (WP-1.3c): the builder's decisions and its known bug.
 
 Oracles are the values written into the synthetic collection files and the specification of
-the rules in ``docs/physics/materials.md``; nothing is compared with the builder's earlier
+the rules in ``docs/science/physics/materials.md``; nothing is compared with the builder's earlier
 output.
 """
 

@@ -1,7 +1,8 @@
 """Read a measured solar spectrum from a NetCDF-4 (HDF5) file: the TSIS-1 HSRS.
 
 The file is not part of ORSS. Only two variables are read, ``Vacuum Wavelength`` (nm) and
-``SSI`` (W m^-2 nm^-1 at 1 AU); ORSS wavelengths are vacuum ones (``docs/physics/spectral.md``),
+``SSI`` (W m^-2 nm^-1 at 1 AU); ORSS wavelengths are vacuum ones
+(``docs/science/physics/spectral.md``),
 so nothing is converted. The file is treated as untrusted: its size is bounded, only datasets
 stored in the file itself under hard links are read, with their type, shape, units and filters
 checked before any value is, and HDF5 filter plugins are never needed.

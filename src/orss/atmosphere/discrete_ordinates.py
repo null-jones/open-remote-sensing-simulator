@@ -4,7 +4,8 @@ Plane-parallel layers of molecules (Rayleigh) and aerosol (Angstrom law, Henyey-
 with the same column optical properties as :mod:`orss.atmosphere.analytic`, solved scalar
 (polarisation is ignored) over a black surface, **without gas absorption**. Rayleigh optical
 depth is distributed by the pressure of the US Standard Atmosphere 1976, aerosol exponentially
-with a scale height. ``docs/physics/atmosphere.md`` derives the quantities and states the errors.
+with a scale height. ``docs/science/physics/atmosphere.md`` derives the quantities and states the
+errors.
 
 Solver conventions (verified against the single-scattering formula in the tests): ``mu > 0``
 travels up; ``phi`` is the azimuth of propagation, the sunlight propagating at ``phi0 = 0``;

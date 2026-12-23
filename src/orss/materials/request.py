@@ -177,7 +177,7 @@ _DEFAULT_PROCESSING: Final = ProcessingOptions()
 
 class ProcessingRequest(_Model):
     """Thresholds of the processing rules (see :class:`orss.materials.ProcessingOptions`; the
-    defaults are justified in docs/physics/materials.md section 4)."""
+    defaults are justified in docs/science/physics/materials.md section 4)."""
 
     max_gap_nm: float = Field(
         default=10.0,
@@ -230,7 +230,8 @@ class ProcessingRequest(_Model):
     sunlit_water_bands_nm: list[Annotated[list[float], Field(min_length=2, max_length=2)]] = Field(
         default_factory=lambda: [list(b) for b in _DEFAULT_PROCESSING.sunlit_water_bands_nm],
         description="[low_nm, high_nm] water-vapour bands marked missing in spectra measured "
-        "under sunlight (a convention; see docs/physics/materials.md). [] turns the rule off.",
+        "under sunlight (a convention; see docs/science/physics/materials.md). [] turns the rule "
+        "off.",
     )
     bridge_max_residual: float = Field(
         default=_DEFAULT_PROCESSING.bridge_max_residual,

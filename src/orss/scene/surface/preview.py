@@ -130,7 +130,8 @@ def save_png(image: npt.NDArray[np.uint8], path: Path) -> None:
 def car_park_demo() -> tuple[PreviewBase, list[PreviewLayer], tuple[float, float]]:
     """A 40 m by 31.6 m car park: a row of bays, an aisle, a double row, an aisle, a row.
 
-    UK sizes (docs/research/surface-variation.md): bays 2.4 m by 4.8 m, aisles 6 m, lines 0.1 m.
+    UK sizes (docs/science/research/surface-variation.md): bays 2.4 m by 4.8 m, aisles 6 m, lines
+    0.1 m.
     """
     width, depth = 40.0, 31.6
     bay_w, bay_l = 2.4, 4.8

@@ -16,7 +16,8 @@ from rich.text import Text
 
 from orss import __version__
 from orss.cli.progress import ProgressLine
-from orss.services.environment import EnvironmentReport, collect_report
+from orss.services.environment import EnvironmentReport
+from orss.services.find_data import doctor_report, use_found_data
 
 if TYPE_CHECKING:
     from orss.services.run.estimate import RunEstimate
@@ -80,7 +81,7 @@ def _print_version(value: bool) -> None:
         raise typer.Exit
 
 
-def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
+def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
     """Build the ``orss`` Typer application.
 
     ``collect`` produces the environment report for ``orss doctor``; tests pass
@@ -369,6 +370,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
         from orss.services.material_library import warm_material_library
+        from orss.services.renderer_state import start_renderer_check
         from orss.services.run.job import register_run_operation
 
         token = None
@@ -390,6 +392,8 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             token=token,
         )
         register_run_operation()
+        # Only here: what a source checkout has beside it, unless the environment says.
+        use_found_data(lambda line: typer.echo(line, err=True))
         try:
             application = create_app(settings)
         except OrssError as exc:
@@ -406,6 +410,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         else:
             typer.echo(f"Web Studio: http://{host}:{port}/", err=True)
         warm_material_library()
+        start_renderer_check()
         server.serve(application, host=host, port=port)
 
     @app.command()
@@ -599,6 +604,9 @@ def _new_scene(
         built = recipe_document(recipe, parameters, library)
         for issue in built.issues:
             typer.echo(f"{issue.path}: {issue.message}", err=True)
+        if any(issue.severity == "error" for issue in built.issues):
+            typer.echo("error: the recipe's scene is not valid; nothing was written", err=True)
+            raise typer.Exit(code=1)
         if out is None:
             typer.echo(built.text, nl=False)
             if library is not None:

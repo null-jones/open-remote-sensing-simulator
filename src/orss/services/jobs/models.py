@@ -189,6 +189,8 @@ class CostEstimate(_Model):
     """
 
     time_s: float | None = Field(default=None, ge=0)
+    time_max_s: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    """The upper end of the time, where the operation gives a range: ``time_s`` is the lower."""
     disk_bytes: int | None = Field(default=None, ge=0)
     confidence: Literal["low", "medium", "high"]
     basis: str = Field(max_length=2000)

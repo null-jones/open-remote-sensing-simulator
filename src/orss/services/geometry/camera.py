@@ -12,7 +12,8 @@ The conventions are the ones the renderer is tested against (``validation/l1/geo
   ``nadir_gsd_m``: the GSD at nadir is altitude x pixel pitch / focal length.
 * Pixel ``(row, column)`` covers ``row <= v <= row + 1``, ``column <= u <= column + 1``.
 
-Flat ground, as in ``docs/specs.md``; the camera's distance is that of a spherical Earth where
+Flat ground, as in ``docs/guides/specs.md``; the camera's distance is that of a spherical Earth
+where
 it differs (:func:`orss.render.view_geometry.slant_range_m`).
 """
 
@@ -22,9 +23,11 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from orss.geo import TerrainSurface
 from orss.instrument.spec.models import FramingCamera, SensorSpec
 from orss.render.camera import project_points
 from orss.render.view_geometry import slant_range_m
+from orss.scene.terrain import first_hit
 from orss.services.specs.acquisition import EffectiveAcquisition
 
 __all__ = ["Camera", "azimuth_deg", "direction"]
@@ -68,6 +71,8 @@ class Camera:
     view_azimuth_deg: float = 0.0
     target_m: tuple[float, float] = (0.0, 0.0)
     image_top_azimuth_deg: float = 0.0
+    #: the ground, instead of the plane z = 0; the altitude is then above it at the target
+    terrain: TerrainSurface | None = None
 
     @classmethod
     def of(cls, sensor: SensorSpec, acquisition: EffectiveAcquisition) -> "Camera":
@@ -104,7 +109,8 @@ class Camera:
     @property
     def position_m(self) -> FloatArray:
         """Camera position ``[east, north, up]``."""
-        target = np.array([*self.target_m, 0.0])
+        height = 0.0 if self.terrain is None else float(self.terrain.height(*self.target_m))
+        target = np.array([*self.target_m, height])
         return np.asarray(target + self.slant_range_m * self.to_sensor, dtype=np.float64)
 
     @property
@@ -132,7 +138,7 @@ class Camera:
 
     def ground(self, u: float, v: float) -> tuple[float, float] | None:
         """The ground point ``[east, north]`` seen at image point ``(u, v)``, or ``None`` if
-        the ray points at or above the horizon."""
+        the ray points at or above the horizon, or passes the edge of the terrain."""
         right, up, forward = self.axes
         ray = (
             forward * self.altitude_m
@@ -143,6 +149,9 @@ class Camera:
         if ray[2] >= _HORIZON_Z:
             return None
         position = self.position_m
+        if self.terrain is not None:
+            found = first_hit(self.terrain, position, ray)
+            return None if found is None else (float(found[0]), float(found[1]))
         hit = position - position[2] / ray[2] * ray
         return float(hit[0]), float(hit[1])
 

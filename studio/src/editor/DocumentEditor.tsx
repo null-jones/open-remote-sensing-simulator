@@ -7,11 +7,13 @@ import {
 } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { POLL } from '../lib/poll';
 import { api, ApiFailure, unwrap, type Kind, type Schema } from '../api/client';
 import { describe, Dialog, Failure, Loading, projectHref, when } from '../components/ui';
 import { CodeEditor, type EditorHandle, type Problem } from './CodeEditor';
 import { RunChecks } from '../checks/RunChecks';
 import { useSimulate } from '../checks/useSimulate';
+import { Info } from '../ui';
 import { navigate } from '../lib/router';
 import { Conflict } from './Conflict';
 import { useObjectInAddress, View3DButton } from '../scene3d/EditorLink';
@@ -61,7 +63,7 @@ export function DocumentEditor(props: {
         throw error;
       }
     },
-    refetchInterval: 2_500,
+    meta: POLL,
   });
   const headId = head.data?.revision_id;
 
@@ -362,9 +364,9 @@ export function DocumentEditor(props: {
   return (
     <div className="editor">
       <div className="toolbar">
-        <h1>
+        <h2 className="editor-title">
           <span className="muted">{kind} /</span> {name}
-        </h1>
+        </h2>
         <span className={dirty ? 'state dirty' : 'state'} role="status">
           {state}
           {head.data && !dirty && (
@@ -475,21 +477,25 @@ export function DocumentEditor(props: {
             extra={extra}
           />
           <section className="problems" aria-label="Problems">
-            <h2>
-              {check.error
-                ? 'Not checked'
-                : !check.data || (!checked && !errors)
-                  ? 'Checking…'
-                  : errors
-                    ? `${errors} problem${errors > 1 ? 's' : ''}`
-                    : problems.length
-                      ? `${problems.length} warning${problems.length > 1 ? 's' : ''}`
-                      : 'No problems'}
-              <span className="muted">
-                {' '}
-                · Ctrl+Space completes · Esc, then Tab leaves the editor
+            <div className="problems-head">
+              <h2>
+                {check.error
+                  ? 'Not checked'
+                  : !check.data || (!checked && !errors)
+                    ? 'Checking…'
+                    : errors
+                      ? `${errors} problem${errors > 1 ? 's' : ''}`
+                      : problems.length
+                        ? `${problems.length} warning${problems.length > 1 ? 's' : ''}`
+                        : 'No problems'}
+              </h2>
+              <span className="ui">
+                <Info title="Editor keys">
+                  <p>Ctrl+Space completes.</p>
+                  <p>Esc, then Tab leaves the editor.</p>
+                </Info>
               </span>
-            </h2>
+            </div>
             {check.error && (
               <p className="muted">
                 {check.error instanceof ApiFailure && check.error.info.code === 'document_edited'

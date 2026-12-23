@@ -86,8 +86,9 @@ def test_invalid_fixture_reports_exact_issues(path: Path) -> None:
 
 
 def test_documentation_examples_are_valid() -> None:
-    """WP-1.2: the first YAML example under each document heading in docs/specs.md validates."""
-    text = (REPO / "docs" / "specs.md").read_text("utf-8")
+    """WP-1.2: the first YAML example under each document heading in docs/guides/specs.md
+    validates."""
+    text = (REPO / "docs" / "guides" / "specs.md").read_text("utf-8")
     checked = 0
     for heading in ("## Scene", "## Sensor", "## Atmosphere", "## Run"):
         section = text.split(f"\n{heading}\n", 1)[1]
@@ -99,10 +100,11 @@ def test_documentation_examples_are_valid() -> None:
 
 
 def test_documented_issue_output_is_current() -> None:
-    """WP-1.2 AC6: the issue JSON shown in docs/specs.md is what ORSS produces for its example."""
+    """WP-1.2 AC6: the issue JSON shown in docs/guides/specs.md is what ORSS produces for its
+    example."""
     import json
 
-    text = (REPO / "docs" / "specs.md").read_text("utf-8")
+    text = (REPO / "docs" / "guides" / "specs.md").read_text("utf-8")
     section = text.split("A scene with four mistakes:\n\n```yaml\n", 1)[1]
     document, rest = section.split("```", 1)
     shown = rest.split("```json\n", 1)[1].split("```", 1)[0].strip().splitlines()

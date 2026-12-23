@@ -4,7 +4,7 @@ A run references its other documents by relative path (resolved against the run
 document's directory) or, for sensors and atmospheres, by preset id. The checks
 that need the referenced documents live in :mod:`orss.services.specs.crosscheck`.
 
-Spectral sampling follows ADR-0001 (docs/adr/0001-render-decomposition.md):
+Spectral sampling follows ADR-0001 (docs/development/adr/0001-render-decomposition.md):
 the renderer computes scene transfer (``K_dir``, ``K_sky``) on a coarse
 *transfer grid* (``transfer_step_nm``), and the at-sensor signal is assembled
 and integrated against the band responses on the finer *spectral grid*
@@ -47,6 +47,7 @@ from orss.specs.base import (
     safe_count,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "MAX_GRID_POINTS",
@@ -288,7 +289,7 @@ class RunSpec(SpecModel):
     samples_per_pixel: StrictInt = Field(
         default=64, ge=1, le=65_536, description="Monte Carlo samples per pixel."
     )
-    strict_spectra: Annotated[bool, Strict()] = Field(
+    strict_spectra: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
         default=False,
         description="Refuse a library spectrum that is not measured over every wavelength the "
         "run needs. By default a gap of up to 50 nm, or an end of up to 100 nm (green "

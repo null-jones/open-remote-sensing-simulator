@@ -1,109 +1,79 @@
-# Open Remote Sensing Simulator (ORSS)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/logo-dark.svg">
+    <img src="docs/assets/brand/logo-light.svg" width="290" alt="ORSS">
+  </picture>
+  <br>
+  Open Remote Sensing Simulator
+</h1>
 
-A physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled spectral imagery: hyperspectral and multispectral radiance cubes with per-pixel truth, for sensor design studies and machine-learning training data.
+<p align="center">ORSS simulates the spectral images that an airborne or satellite camera would record of a 3D scene, with per-pixel labels.</p>
 
-> **Status: pre-alpha.** The design is settled and development has started. `orss run` simulates images from example scenes ([docs/running.md](docs/running.md)); they are not yet validated against measurements, the atmosphere has no gas absorption and surfaces are uniform and Lambertian. See [docs/STATUS.md](docs/STATUS.md) for what works today.
+<p align="center">
+  <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/windows.svg" width="260" alt="Download for Windows"></a>
+  <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/macos.svg" width="260" alt="Download for macOS"></a>
+  <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/linux.svg" width="260" alt="Download for Linux"></a>
+</p>
 
-## What it will do
+<p align="center">There is no release yet: <a href="#run-it-from-source">run it from source</a>.</p>
 
-- **Simulate passive optical sensors** from 400 to 2500 nm: framing and pushbroom, multispectral and hyperspectral, satellite and airborne. Thermal, LiDAR and SAR are later phases.
-- **Treat a sensor as a data file**, so one scene can be imaged by many designs: band sets, ground sample distance, MTF, noise, orbit.
-- **Build scenes** from real-world geodata, procedurally, or interactively.
-- **Use measured spectra.** Materials come from [OpenSpecLib](https://github.com/null-jones/openspeclib), and every output records which spectra it used and under which licence.
-- **Emit ML-ready datasets** with truth layers that real imagery cannot give you: sub-pixel material abundances, instance masks, shadow fraction, atmospheric terms.
-- **Work for LLMs as well as people.** One service layer is exposed as a CLI, an HTTP API, an MCP server and a browser-based Studio, so an assistant can build and manage scenes with the same validated operations a person uses.
-- **Show its working.** Every release carries a validation report: closed-form radiometry, cross-renderer agreement, community benchmarks, instrument tests and comparison with real measurements.
+![A car park seen from above, simulated by ORSS: parked box-shaped cars, worn asphalt, grass, trees and shadows](docs/images/car-park-simulated.png)
 
-## How it is put together
+*Simulated by ORSS from a car park that it generates. The cars are simple shapes.*
 
-```mermaid
-flowchart LR
-  subgraph Interfaces
-    CLI[CLI]
-    MCP[MCP server]
-    API[HTTP API]
-    ST[Web Studio]
-  end
-  CLI --> SVC[Service layer]
-  MCP --> SVC
-  API --> SVC
-  ST --> API
-  SVC --> SPEC[Scene, sensor, atmosphere specs]
-  LIB[(OpenSpecLib spectra)] --> MAT[Material packs]
-  SPEC --> R[Spectral renderer]
-  MAT --> R
-  ATM[Atmosphere model] --> R
-  R --> RAD[At-aperture spectral radiance]
-  RAD --> INST[Instrument model<br/>SRF, PSF, noise, ADC]
-  INST --> OUT[(Products + truth layers)]
-```
+<!-- Showcase picture: change only the file name, alt text and caption above. If it shows CC BY models, add one credit line here:
+<sub>3D models: TITLE by AUTHOR, CC BY 4.0.</sub>
+-->
 
-No game engine renders spectrally, so the radiometric core is independent of any engine. The reference renderer is [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) in spectral mode. The reasoning, the survey of existing simulators and the full design are in the [development plan](docs/DEVELOPMENT_PLAN.md).
+**Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 
-## Getting started
+## What it does
+
+- **Takes a sensor, a scene and an atmosphere as YAML files.** Sensors have your own bands between 400 and 2500 nm, with optical blur and detector noise; presets cover Sentinel-2A, 2B, 2C, Landsat 8 and a 10 nm spectrometer. Scenes are shapes and meshes on flat ground or terrain, with worn and patched surfaces.
+- **Writes spectral radiance, digital numbers and reflectance**, with labels such as class, instance, material abundance, shadow and height.
+- **Works from** a browser Studio, the command line, an HTTP API, and an MCP server for language models.
+
+It does not yet do: pushbroom cameras, thermal, LiDAR, SAR, glossy surfaces or GPU rendering, and there is no single command that builds a training dataset. Gas absorption and a measured solar spectrum need data that you fetch yourself. [What is computed, and what is validated](docs/science/README.md).
+
+## Run it from source
+
+You need git and [mise](https://mise.jdx.dev); mise installs the rest (Python, uv, ruff, Node, pnpm). It is developed on macOS and tested on Ubuntu in CI.
 
 <!-- getting-started:begin -->
-You need [mise](https://mise.jdx.dev) and git. mise installs the pinned Python, [uv](https://docs.astral.sh/uv/) and [ruff](https://docs.astral.sh/ruff/) for you; no system Python is needed.
-
 ```bash
 git clone https://github.com/null-jones/open-remote-sensing-simulator.git
 cd open-remote-sensing-simulator
-mise trust          # allow this repository's mise.toml (once per clone)
-mise run setup      # install pinned tools and the locked environment into .venv
-mise run check      # lint, format check, type check and tests
-mise run doctor     # Python, platform and optional components
-```
-
-`orss doctor` exits 0 when everything required is present. Mitsuba 3, libRadtran (`uvspec`) and an NVIDIA CUDA device are optional: they are reported when found and never cause a failure when absent.
-
-Tool versions (Python, uv, ruff) are pinned by mise, so run ad hoc commands through it:
-
-```bash
-mise exec -- uv run orss --version
-mise exec -- uv run orss doctor --json   # the doctor report for scripts
-```
-
-or [activate mise](https://mise.jdx.dev/getting-started.html#activate-mise) in your shell once, after which plain `uv run ...` uses the pinned versions.
-
-Day-to-day tasks are `mise run fmt`, `lint`, `typecheck`, `test`, `check`, `doctor` and `clean`; `mise tasks` lists them. Tests run in parallel. Those marked `slow`, `gpu`, `network`, `external` or `exhaustive` are skipped by default; run them with, for example, `mise exec -- uv run pytest -m slow`. Run `mise run test-release` before merging a change to `orss.materials`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
-<!-- getting-started:end -->
-
-### Check the renderer
-
-```bash
-mise run validate   # a few minutes; writes out/validation/report.html
-```
-
-It renders scenes whose answers are known and reports how far the renderer is from each, what it could not have seen, and what it does not test. A committed copy is in [docs/validation/l1-report.md](docs/validation/l1-report.md); see [validation/README.md](validation/README.md).
-
-### Open the Web Studio
-
-In the checkout, after `mise run setup`:
-
-```bash
+mise trust          # allow this repository's mise.toml, once per clone
+mise run setup
 mise run studio-setup
 mise run studio-build
+```
+
+The car park example needs measured material spectra, about 150 MB that are not part of this repository. Put [these five files](docs/guides/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/`, then:
+
+```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
-Then open <http://127.0.0.1:8000/>. More in [docs/studio.md](docs/studio.md).
+Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**. The server finds the spectra by itself, and the asset library if its repository is checked out beside this one, and says what it found ([details](docs/guides/running.md#data-orss-serve-finds-by-itself)).
 
-## Documentation
+`mise run doctor` reports what is installed, `mise run check` runs the tests, and `mise exec -- uv run orss --help` lists the commands.
+<!-- getting-started:end -->
 
-| Document | What it covers |
-|---|---|
-| [Development plan](docs/DEVELOPMENT_PLAN.md) | Goals, prior art, architecture, technology choices, data sources, verification and validation, roadmap, risks |
-| [Work packages](docs/WORK_PACKAGES.md) | The backlog, with testable acceptance criteria for each package |
-| [Asset library](docs/ASSET_LIBRARY.md) | Summary of the asset library, which lives in its own repository, [open-remote-sensing-assets](https://github.com/null-jones/open-remote-sensing-assets) |
-| [Running a simulation](docs/running.md) | `orss run`: options, outputs, the `render.run` job and limits |
-| [Status](docs/STATUS.md) | What is built, in review, queued or unverified |
-| [Orchestration](docs/ORCHESTRATION.md) | How work is assigned, built and reviewed |
-| [CLAUDE.md](CLAUDE.md) | Conventions for agents and contributors: units, determinism, tests, licences |
+The [getting-started page](docs/guides/getting-started.md) walks from here to a picture and a spectrum, in the Studio and on the command line.
 
-## How this project is developed
+## Links
 
-ORSS is built by AI development agents working on tightly scoped work packages. Each package is reviewed independently for scientific accuracy, code quality and robustness before it merges, and the project owner verifies each milestone. The process is described in [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md).
+- [Getting started](docs/guides/getting-started.md): a picture with a spectrum, step by step
+- [Guides](docs/guides/README.md): sensors and scenes, datasets, language models, APIs
+- [Science](docs/science/README.md): how an image is computed
+- [Development](docs/development/README.md): how the project is run
+- [Contributing](CONTRIBUTING.md)
 
-## Licence
+## Licence and data
 
-Code is licensed under [Apache-2.0](LICENSE). Spectral data, geodata and 3D assets keep their sources' licences; ORSS records them in every output and does not redistribute restricted data.
+The code is under [Apache-2.0](LICENSE). Data keeps its source's licence, and every output records the spectra it used and their licences.
+
+- **Spectra** come from [OpenSpecLib](https://github.com/null-jones/openspeclib), which you download. The material packs ORSS builds from it include spectra under the ECOSTRESS Spectral Library's own terms of use, which ask for a citation, and SLUM spectra under MPL-2.0. A pack records both notices; keep them if you pass a pack on. A pack that holds SLUM spectra is itself a file covered by MPL-2.0. See [materials](docs/science/physics/materials.md).
+- **ORSS bundles no HITRAN lines and no TSIS-1 HSRS solar spectrum.** Each user fetches those.
+- **3D models** are in a separate [asset library](docs/development/ASSET_LIBRARY.md), not public yet. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.
