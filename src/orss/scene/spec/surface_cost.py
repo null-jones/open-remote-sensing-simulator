@@ -1,7 +1,7 @@
 """What a layered ground is charged: seconds per million evaluated points, one core.
 
 1. Every layer costs :data:`PER_LAYER` for being there, and the base what its spectra cost.
-2. A layer costs its work (:data:`LAYER_WORK`, and its masks) only where its masks can be.
+2. A layer costs its work (:data:`LAYER_WORK`, and its masks) only where it can be.
 3. Where they can be is read from the boxes of their outlines and lines, never by evaluating.
 4. The charge is that of the dearest place: the cell of a grid where the work adds up most.
 5. A surface is refused only if this and the older flat sum are both above the limit.
