@@ -10,7 +10,7 @@ export function MaterialsNotice({ problem }: { problem: string }) {
   const example = useExample();
   const gettable = wanted(useData().items, ['spectra']).length > 0;
   return (
-    <div className="notice row" role="note" aria-label="Material spectra">
+    <div className="notice row materials-notice" role="note" aria-label="Material spectra">
       <span>This scene needs material spectra.</span>
       <span className="ui ui-row data-actions">
         <GetData kinds={['spectra']} />

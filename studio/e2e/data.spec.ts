@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import type { Page } from '@playwright/test';
 
-import { expect, freePort, Server, shot, test as base } from './server';
+import { expect, freePort, Server, shot, test as base, homeEnv } from './server';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const PYTHON = path.join(ROOT, '.venv/bin/python');
@@ -48,7 +48,6 @@ interface Options {
 
 class DataServer extends Server {
   private web: ChildProcess | undefined;
-  readonly home = mkdtempSync(path.join(tmpdir(), 'orss-e2e-home-'));
 
   constructor(
     port: number,
@@ -150,7 +149,7 @@ class DataServer extends Server {
     return spawn(PYTHON, ['studio/e2e/data_server.py', this.written, ...this.args()], {
       cwd: ROOT,
       stdio: process.env['ORSS_E2E_LOG'] ? 'inherit' : 'ignore',
-      env: { ...env, HOME: this.home, PYTHONPATH: ROOT },
+      env: { ...env, ...homeEnv(this.home), PYTHONPATH: ROOT },
     });
   }
 
@@ -164,7 +163,6 @@ class DataServer extends Server {
   override async stop() {
     this.web?.kill();
     await super.stop();
-    rmSync(this.home, { recursive: true, force: true });
   }
 }
 
@@ -312,10 +310,14 @@ base('what is missing has the button where it is missing', async ({ page }) => {
     ).toBeVisible({ timeout: 15_000 });
     const models = page.getByRole('note', { name: 'Vehicle models' });
     await expect(models).toHaveText('Cars here are simple shapes.');
-    // The 3D view's mark has it too.
+    // One button at a time: the 3D view keeps its mark and leaves the button to the notice.
     const view = page.locator('.view3d .toolbar').first();
     await expect(view.getByText('Colours missing')).toBeVisible({ timeout: 60_000 });
-    await expect(view.getByRole('button', { name: /^Get data · / })).toBeVisible();
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(getData(page).filter({ visible: true })).toHaveCount(1);
+      await expect(view.getByRole('button', { name: 'About the missing colours' })).toBeVisible();
+    }
     await looks(page, 'd2-setup');
     await spectraNote(page).getByRole('button', { name: 'About Data' }).click();
     await looks(page, 'd2-setup-info');
@@ -364,6 +366,23 @@ base('About lists the data, with size, licence and source behind the mark', asyn
     await looks(page, 'd4-about-info');
     await page.keyboard.press('Escape');
     await expect(about).toBeVisible();
+
+    // The same button under the list.
+    server.control = { '*': { rate: 2_000_000 } };
+    const get = about.getByRole('button', { name: /^Get data · / });
+    await get.focus();
+    await page.keyboard.press('Enter');
+    await expect(about).toContainText('Getting data…');
+    // The focus stays in the dialog, where the button was.
+    await expect(about.locator(':focus')).toContainText('Getting data…');
+    await expect(about.getByRole('listitem').first()).toHaveText('Material spectra', {
+      timeout: 60_000,
+    });
+    await expect(get).toHaveCount(0);
+    await looks(page, 'd4-about-got');
+    // The next Tab goes on in the dialog.
+    await page.keyboard.press('Tab');
+    await expect(about.locator(':focus')).toHaveCount(1);
   });
 });
 

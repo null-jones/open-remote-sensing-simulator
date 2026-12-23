@@ -25,6 +25,19 @@ export const NO_DATA = {
   ORSS_GAS_TABLE: '',
 };
 
+/** A home directory's variables on macOS, Windows and Linux, so that a server finds no data,
+ * settings or caches of this computer (orss/_folders.py). */
+export const homeEnv = (home: string) => ({
+  HOME: home,
+  USERPROFILE: home,
+  APPDATA: path.join(home, 'AppData', 'Roaming'),
+  LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+  XDG_DATA_HOME: path.join(home, '.local', 'share'),
+  XDG_CACHE_HOME: path.join(home, '.cache'),
+  XDG_STATE_HOME: path.join(home, '.local', 'state'),
+  XDG_CONFIG_HOME: path.join(home, '.config'),
+});
+
 export const freePort = () =>
   new Promise<number>((resolve) => {
     const server = createServer().listen(0, '127.0.0.1', () => {
@@ -36,6 +49,8 @@ export const freePort = () =>
 export class Server {
   protected child: ChildProcess | undefined;
   readonly workspace = mkdtempSync(path.join(tmpdir(), 'orss-e2e-'));
+  /** Its own, and empty: what a server has is what the test names. */
+  readonly home = mkdtempSync(path.join(tmpdir(), 'orss-e2e-home-'));
 
   constructor(
     readonly port: number,
@@ -61,7 +76,7 @@ export class Server {
     return spawn(path.join(ROOT, '.venv/bin/orss'), this.args(), {
       cwd: ROOT,
       stdio: 'ignore',
-      env: { ...process.env, ...NO_DATA, ...this.env },
+      env: { ...process.env, ...homeEnv(this.home), ...NO_DATA, ...this.env },
     });
   }
 
@@ -91,6 +106,7 @@ export class Server {
 
   dispose() {
     rmSync(this.workspace, { recursive: true, force: true });
+    rmSync(this.home, { recursive: true, force: true });
   }
 
   /** Delete a project from under the running server, as another program might. */

@@ -15,12 +15,8 @@ const CAN_RENDER_FLAT =
 /** The car park also needs the OpenSpecLib release: CI has neither. */
 const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 
-/** Nothing: not the shell's, nor what a checkout has beside it (which unset would find), nor
- * what this computer's data folder holds. */
-const EMPTY_HOME = mkdtempSync(path.join(tmpdir(), 'orss-e2e-home-'));
-process.on('exit', () => rmSync(EMPTY_HOME, { recursive: true, force: true }));
+/** Nothing: not the shell's, nor what a checkout has beside it (which unset would find). */
 const NO_PACK = {
-  HOME: EMPTY_HOME,
   ORSS_ASSET_LIBRARY: '',
   ORSS_SOLAR_SPECTRUM: 'synthetic',
   ORSS_GAS_TABLE: '',

@@ -385,7 +385,7 @@ function Scene3D({
                 <p>{data.material_notice}</p>
               </About>
             </span>
-            <span className="ui">
+            <span className="ui view3d-get">
               <GetData kinds={['spectra']} />
             </span>
           </>

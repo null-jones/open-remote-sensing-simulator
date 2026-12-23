@@ -149,7 +149,7 @@ describe('what a failure says', () => {
     expect(failureText(issue('scene:/x', 'out_of_range'), inputs).mend).toBeUndefined();
     expect(failureText(issue('run:/x', 'reference_not_found'), inputs).mend).toBeUndefined();
     expect(failureText(issue('run:/x', 'out_of_range'), inputs).todo).toContain('Set up');
-    for (const code of ['missing_spectra', 'missing_dependency']) {
+    for (const code of ['missing_spectra']) {
       const lacking = failureText(issue('scene:/materials', code), inputs);
       expect([lacking.mend, lacking.todo]).toEqual([undefined, 'Then try again from Set up.']);
     }

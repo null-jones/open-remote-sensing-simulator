@@ -37,3 +37,21 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* One button for one thing: where the notice that the way is blocked has it, the 3D view's own
+   goes. */
+:root:has(.materials-notice) .view3d-get {
+  display: none;
+}
+/* About: the version, the data and the licences, each a group. */
+.about {
+  display: grid;
+  gap: var(--ui-4);
+}
+.about-data {
+  display: grid;
+  gap: var(--ui-2);
+}
+/* Nothing left to get: no empty box, though it had the focus. */
+.about-data > div:empty {
+  display: none;
+}

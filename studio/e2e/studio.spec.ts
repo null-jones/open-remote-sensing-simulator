@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { chromium, type Page } from '@playwright/test';
 
-import { expect, NO_DATA, shot, test } from './server';
+import { expect, NO_DATA, shot, test, homeEnv } from './server';
 
 const BIN = path.resolve(import.meta.dirname, '../../.venv/bin');
 const ORSS = path.join(BIN, 'orss');
@@ -22,7 +22,7 @@ class Studio {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !/^(XDG_|ORSS_WORKSPACE$)/.test(name)),
     );
-    return { ...env, ...NO_DATA, HOME: this.home, ...extra };
+    return { ...env, ...NO_DATA, ...homeEnv(this.home), ...extra };
   }
 
   private run(options: string[], env: Record<string, string>) {
