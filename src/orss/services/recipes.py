@@ -30,6 +30,10 @@ class Recipe:
 
 
 ASSET_LIBRARY_ENV = "ORSS_ASSET_LIBRARY"
+PUBLISHED_MODELS_ENV = "ORSS_PUBLISHED_MODELS"
+PUBLISHED_BY_DEFAULT = False
+"""Whether the recipes choose from the published models unasked. Off until the release
+``models-v1`` is there and the Studio offers to fetch them (chosen, WP-2.14k)."""
 SPECTRA_NOTE = (
     "some materials name measured spectra of the starter pack by id; without a material pack "
     "they are not looked up here, but when the scene is run"
@@ -75,16 +79,43 @@ def library_directories(
     return [p for p in os.environ.get(ASSET_LIBRARY_ENV, "").split(os.pathsep) if p]
 
 
+def published_wanted() -> bool:
+    """Whether the recipes choose from the published models: ``$ORSS_PUBLISHED_MODELS``
+    (``on`` or ``off``), else :data:`PUBLISHED_BY_DEFAULT`."""
+    value = os.environ.get(PUBLISHED_MODELS_ENV, "").strip().lower()
+    if value in ("on", "1"):
+        return True
+    return PUBLISHED_BY_DEFAULT and value not in ("off", "0")
+
+
 def asset_library(
     directories: Sequence[str | os.PathLike[str]] | None = None,
+    *,
+    published: bool | None = None,
 ) -> AssetLibrary | None:
-    """The library of ``directories``, or of ``$ORSS_ASSET_LIBRARY`` (directories joined by the
-    path separator) when none are given; ``None`` when neither names one.
+    """The library the recipes choose from; ``None`` when there is none.
 
-    Only the user configures this: a client of a server never passes a path.
+    It holds the models of ``directories``, or of ``$ORSS_ASSET_LIBRARY`` (directories joined
+    by the path separator) when none are given: any number of them, for example private ones;
+    an id they give to two different models is refused. With ``published``
+    (default :func:`published_wanted`) it also holds the published models that the user's
+    folders do not have, whether they have been fetched or not, so that the same seed gives the
+    same scene before and after fetching.
+
+    Only the user configures the folders: a client of a server never passes a path.
+
+    Raises:
+        AssetLibraryError, DuplicateModelError: see :meth:`AssetLibrary.open`.
     """
     chosen = library_directories(directories)
-    return AssetLibrary.open(chosen) if chosen else None
+    public = None
+    if published_wanted() if published is None else published:
+        from orss.services.models import published_assets
+
+        public = published_assets()
+    if public is None:
+        return AssetLibrary.open(chosen) if chosen else None
+    return AssetLibrary.open(chosen, required=False).over(public) if chosen else public
 
 
 def recipe_document(
@@ -258,8 +289,27 @@ def save_recipe(
         folder = folder / part
         if folder.is_symlink():
             raise AssetLibraryError(f"documents/scenes: {part!r} is a link; nothing is written")
-    install_assets(built.document, library, folder)
-    return save(False)
+    install_assets(built.document, library, folder, skip_missing=True)
+    saved = save(False)
+    absent = _not_fetched(built.document, library, folder)
+    if absent:
+        note = (
+            f"{saved.message} Note: {len(absent)} published model(s) have to be fetched before "
+            "this scene can be simulated (POST /models/fetch)."
+        )
+        saved = saved.model_copy(update={"message": note})
+    return saved
+
+
+def _not_fetched(
+    document: Mapping[str, object], library: AssetLibrary, folder: Path
+) -> set[str]:
+    """The ids of published models whose meshes are not beside the document."""
+    return {
+        asset.id
+        for relative, asset in used_assets(document, library).items()
+        if asset.published and not (folder / relative).is_file()
+    }
 
 
 def _recipe(name: str) -> Recipe:

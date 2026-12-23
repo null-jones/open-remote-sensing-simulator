@@ -1,12 +1,11 @@
 """Placing a library's assets in a recipe's scene."""
 
-import hashlib
 from collections.abc import Mapping
 from typing import Any, Literal
 
 import numpy as np
 
-from orss.errors import InvalidRecipeParameterError, RenderError
+from orss.errors import InvalidRecipeParameterError, ModelsMissingError, RenderError
 from orss.scene.recipes._common import FOLIAGE, Document, Materials, mm, stream
 from orss.scene.recipes._roofs import roof_areas, roof_surface
 from orss.scene.recipes.assets import Asset, AssetLibrary, MapFile, used_assets
@@ -82,6 +81,9 @@ def roof_materials(
     if not wanted:
         return {}
     path = asset.levels[asset.level_for(pixel_m)].path
+    if asset.published and not path.is_file():
+        # without maps the roof's surfaces are drawn from the mesh itself
+        raise ModelsMissingError([asset.id], "to write this scene without maps")
     try:
         mesh = load_mesh(path.read_bytes(), path.name)
     except (OSError, RenderError):
@@ -157,8 +159,8 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
         return use.details[asset.id]
 
     def _named_map(chosen: MapFile) -> Document:
-        data, path = asset.map_bytes(chosen, use.map_max_side)
-        return {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
+        digest, path = asset.map_reference(chosen, use.map_max_side)
+        return {"path": path, "sha256": digest}
 
     found: Document = {}
     for slot in asset.slots:

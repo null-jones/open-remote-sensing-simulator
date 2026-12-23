@@ -16,7 +16,7 @@ exception escape.
 Material packs (:mod:`orss.materials`) raise subclasses of :class:`MaterialError`.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -51,6 +51,7 @@ __all__ = [
     "DocumentNotFoundError",
     "DraftNotFoundError",
     "DuplicateCollectionError",
+    "DuplicateModelError",
     "ElevationFileError",
     "ElevationHashError",
     "ElevationLimitError",
@@ -115,6 +116,8 @@ __all__ = [
     "MissingDataError",
     "MissingProvenanceError",
     "MixedScaleError",
+    "ModelArchiveError",
+    "ModelsMissingError",
     "NaiveDatetimeError",
     "NonFiniteInputError",
     "NonUtcTimezoneError",
@@ -196,6 +199,7 @@ __all__ = [
     "UnknownJobError",
     "UnknownMaterialClassError",
     "UnknownMetadataKeyError",
+    "UnknownModelError",
     "UnknownOperationError",
     "UnknownPresetError",
     "UnknownSchemaError",
@@ -1615,6 +1619,38 @@ class AssetLibraryError(SurfaceError):
     code = "asset_library_error"
 
 
+class DuplicateModelError(AssetLibraryError):
+    """Two folders of the asset library give one id to different models. The message names
+    both; rename one of the models or take one folder out of the list."""
+
+    code = "duplicate_model"
+
+    def __init__(self, model_id: str, first: object, second: object) -> None:
+        super().__init__(
+            f"two different models are named {model_id!r}: {first} and {second}; rename one of "
+            "them or take one folder out of the asset library"
+        )
+
+
+class ModelsMissingError(AssetLibraryError):
+    """Published models that are needed have not been fetched. Fetch them (``POST
+    /models/fetch``), then try again."""
+
+    code = "models_missing"
+
+    def __init__(self, models: Sequence[str], purpose: str = "") -> None:
+        self.models = tuple(sorted(set(models)))
+        named = ", ".join(self.models[:20]) + (" and more" if len(self.models) > 20 else "")
+        super().__init__(
+            f"these published models have to be fetched {purpose or 'first'}: {named}; fetch "
+            "them (POST /models/fetch) and try again"
+        )
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"models": list(self.models)}
+
+
 class GeoError(OrssError):
     """A georeferencing request cannot be carried out (:mod:`orss.geo`)."""
 
@@ -1763,3 +1799,16 @@ class DataCancelledError(DataError):
     """The caller stopped the work; what was downloaded is kept."""
 
     code = "data_cancelled"
+
+
+class UnknownModelError(DataError):
+    """There is no published model of that id."""
+
+    code = "unknown_model"
+
+
+class ModelArchiveError(DataVerificationError):
+    """A model archive holds other files than the index states: another name, a link, a path
+    out of the folder, a different size or content, or more files. Nothing of it is used."""
+
+    code = "model_archive_refused"

@@ -926,7 +926,10 @@ def _without_paths(exc: AssetLibraryError) -> AssetLibraryError:
     for directory in library_directories():
         for form in (str(Path(directory).resolve()), directory):
             text = text.replace(form, "<asset library>")
-    return AssetLibraryError(text)
+    safe = type(exc).__new__(type(exc))  # the same code; the constructors differ
+    Exception.__init__(safe, text)
+    safe.__dict__.update(exc.__dict__)
+    return safe
 
 
 def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
