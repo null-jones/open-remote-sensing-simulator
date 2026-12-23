@@ -536,9 +536,7 @@ def build_app(
             run_studio(
                 workspace,
                 say=lambda line: typer.echo(line, err=True),
-                ask=(lambda question: typer.confirm(question, err=True))
-                if sys.stdin.isatty()
-                else None,
+                ask=_ask if _os.person_to_ask() else None,
                 port=port,
                 browse=browser,
                 print_address=print_address,
@@ -1094,7 +1092,33 @@ def _new_scene(
 app = build_app()
 
 
+def _ask(question: str) -> bool:
+    """Ask a yes-or-no question. The end of the input is a "no"; Ctrl+C still stops."""
+    try:
+        return typer.confirm(question, err=True)
+    except typer.Abort as exc:  # raised for both: the cause tells them apart
+        if isinstance(exc.__context__, KeyboardInterrupt):
+            raise exc.__context__ from None
+        typer.echo("", err=True)
+        return False
+
+
+def _open_standard_streams() -> None:
+    """Give a process started without standard input or output (``pythonw``, a service,
+    ``>&-``) the null device: writing to none would fail, and a file opened next would be
+    given the free descriptor and receive what is meant for the terminal."""
+    for descriptor in (0, 1, 2):
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)  # takes the lowest free descriptor: this one
+    for name, mode in (("stdin", "r"), ("stdout", "w"), ("stderr", "w")):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, mode, encoding="utf-8"))  # noqa: PTH123, SIM115
+
+
 def main() -> None:
     """Console-script entry point."""
+    _open_standard_streams()
     _os.utf8_output()
     app()

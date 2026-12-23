@@ -71,6 +71,7 @@ __all__ = [
     "open_append",
     "open_root",
     "others_can_read",
+    "person_to_ask",
     "physical_memory_bytes",
     "pread",
     "process_alive",
@@ -432,6 +433,10 @@ if sys.platform != "win32":
     def utf8_output() -> None:
         """Nothing to do: output is written in the locale's encoding, UTF-8 as a rule."""
 
+    def person_to_ask() -> bool:
+        """Whether standard input is a terminal, where a question reaches someone."""
+        return sys.stdin is not None and sys.stdin.isatty()
+
     def physical_memory_bytes() -> int:
         """The machine's memory.
 
@@ -686,6 +691,7 @@ else:  # pragma: no cover - measured by the Windows CI job only
     _set_job = _function("SetInformationJobObject", _BOOL, _HANDLE, ctypes.c_int, _LPVOID, _DWORD)
     _assign = _function("AssignProcessToJobObject", _BOOL, _HANDLE, _HANDLE)
     _terminate_job = _function("TerminateJobObject", _BOOL, _HANDLE, wintypes.UINT)
+    _console_mode = _function("GetConsoleMode", _BOOL, _HANDLE, ctypes.POINTER(_DWORD))
     _snapshot = _function("CreateToolhelp32Snapshot", _HANDLE, _DWORD, _DWORD)
     _first_thread = _function("Thread32First", _BOOL, _HANDLE, _entry)
     _next_thread = _function("Thread32Next", _BOOL, _HANDLE, _entry)
@@ -1037,6 +1043,17 @@ else:  # pragma: no cover - measured by the Windows CI job only
         for stream in (sys.stdout, sys.stderr):
             if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
                 stream.reconfigure(encoding="utf-8", errors=stream.errors)
+
+    def person_to_ask() -> bool:
+        """Whether standard input is a console, where a question reaches someone. ``isatty``
+        will not do: it says yes to ``NUL``, which a service or a scheduled task is given."""
+        if sys.stdin is None:
+            return False
+        try:
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        except (OSError, ValueError):
+            return False
+        return bool(_console_mode(handle, ctypes.byref(_DWORD())))
 
     def physical_memory_bytes() -> int:
         """The machine's memory.

@@ -97,6 +97,7 @@ class _Kernel:
         self.error = 0
         self.jobs: list[int] = []
         self.broken = False
+        self.consoles: set[int] = set()
 
     def __getitem__(self, name: str) -> Callable[..., Any]:
         behaviour = getattr(self, name)
@@ -168,6 +169,9 @@ class _Kernel:
         for pid in self.jobs:
             os.kill(pid, 9)
         return 1
+
+    def GetConsoleMode(self, handle: int, _mode: Any) -> int:  # noqa: N802
+        return int(handle in self.consoles)
 
     def CreateToolhelp32Snapshot(self, *_: Any) -> int:  # noqa: N802
         return 88
@@ -535,6 +539,21 @@ def test_a_job_that_cannot_be_resumed_is_an_error_not_a_job_that_never_ends(
     (pid,) = windows.kernel.jobs
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+def test_only_a_console_has_a_person_to_ask(
+    windows: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``isatty`` says yes to NUL there."""
+    with (tmp_path / "nul").open("w+") as stream:
+        monkeypatch.setattr(stream, "isatty", lambda: True, raising=False)
+        monkeypatch.setattr(sys, "stdin", stream)
+        assert not windows.person_to_ask()
+        windows.kernel.consoles.add(stream.fileno())
+        assert windows.person_to_ask()
+    assert not windows.person_to_ask()  # closed
+    monkeypatch.setattr(sys, "stdin", None)
+    assert not windows.person_to_ask()
 
 
 def test_a_junction_is_a_link(windows: Any) -> None:

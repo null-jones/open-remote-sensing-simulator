@@ -290,7 +290,12 @@ class Home:
 
     def again(self, *options: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            self.command(*options), env=self.env, capture_output=True, text=True, timeout=60
+            self.command(*options),
+            env=self.env,
+            stdin=subprocess.DEVNULL,  # as a service starts it: nobody to ask
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
 
     def urls(self, count: int) -> list[str]:
