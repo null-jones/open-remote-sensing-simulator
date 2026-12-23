@@ -11,6 +11,7 @@ from pathlib import Path
 
 import orss.errors as errors
 from orss.scene.polygon import PolygonError
+from orss.services.studio import StudioError
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "guides" / "error-codes.md"
 
@@ -72,7 +73,7 @@ def _plain(doc: str) -> str:
 
 
 #: modules besides ``orss.errors`` that define an error with a code of its own
-_ELSEWHERE: tuple[type[errors.OrssError], ...] = (PolygonError,)
+_ELSEWHERE: tuple[type[errors.OrssError], ...] = (PolygonError, StudioError)
 
 
 def classes() -> list[type[errors.OrssError]]:

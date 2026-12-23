@@ -30,6 +30,7 @@ message: codes do not change once released.
 | `polygon_invalid` | `PolygonError` | A ring that does not make a solid. `ring` is 0 for the outline and `k + 1` for hole `k`; `point` is the index of the point (or of the edge starting there), or `None`. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
+| `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
 | `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
@@ -272,6 +273,7 @@ message: codes do not change once released.
 | `pack_version` | `PackVersionError` | A pack file declares a format version this reader does not read. |
 | `pack_write` | `PackWriteError` | Saving a material pack failed in the file system (missing directory, a directory where the file should go, permissions, a full disk). The operating-system error is `__cause__`; nothing is left behind. |
 | `sampling` | `SamplingError` | Class sampling cannot be done as asked: invalid options or weights, or a class with no usable spectrum. |
+| `starter_pack_data` | `StarterPackDataError` | The OpenSpecLib files the starter pack is built from are missing or not the release it was defined against; the message says where to get them. |
 | `unknown_material_class` | `UnknownMaterialClassError` | A material pack has no class of the requested name. |
 | `unknown_spectrum` | `UnknownSpectrumError` | A material pack holds no spectrum with the requested id. |
 | `unsupported_format_version` | `UnsupportedFormatVersionError` | A collection file declares a `format_version` whose major version is not 1. |
