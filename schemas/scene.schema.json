@@ -3896,7 +3896,29 @@
     },
     "Scatter": {
       "additionalProperties": false,
-      "description": "Many copies of a few objects, placed in a region. Its id is its key.",
+      "description": "Many copies of a few objects, placed in a region or by a table. Its id is its key.",
+      "else": {
+        "required": [
+          "region"
+        ]
+      },
+      "if": {
+        "properties": {
+          "layout": {
+            "properties": {
+              "type": {
+                "const": "table"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "required": [
+          "layout"
+        ]
+      },
       "not": {
         "required": [
           "count",
@@ -3915,33 +3937,42 @@
           "type": "array"
         },
         "region": {
-          "description": "Where the copies' origins may be.",
-          "discriminator": {
-            "mapping": {
-              "polygon": "#/$defs/PolygonRegion",
-              "rectangle": "#/$defs/RectangleRegion"
-            },
-            "propertyName": "type"
-          },
-          "oneOf": [
+          "anyOf": [
             {
-              "$ref": "#/$defs/RectangleRegion"
+              "discriminator": {
+                "mapping": {
+                  "polygon": "#/$defs/PolygonRegion",
+                  "rectangle": "#/$defs/RectangleRegion"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/RectangleRegion"
+                },
+                {
+                  "$ref": "#/$defs/PolygonRegion"
+                }
+              ]
             },
             {
-              "$ref": "#/$defs/PolygonRegion"
+              "type": "null"
             }
           ],
+          "default": null,
+          "description": "Where the copies' origins may be. Required for the random and rows layouts; a table gives its own places.",
           "title": "Region"
         },
         "layout": {
           "default": {
             "type": "random"
           },
-          "description": "'random' (default) or 'rows' for ordered places.",
+          "description": "'random' (default), 'rows' for ordered places or 'table' for places listed in a file.",
           "discriminator": {
             "mapping": {
               "random": "#/$defs/RandomLayout",
-              "rows": "#/$defs/RowsLayout"
+              "rows": "#/$defs/RowsLayout",
+              "table": "#/$defs/TableLayout"
             },
             "propertyName": "type"
           },
@@ -3951,6 +3982,9 @@
             },
             {
               "$ref": "#/$defs/RowsLayout"
+            },
+            {
+              "$ref": "#/$defs/TableLayout"
             }
           ],
           "title": "Layout"
@@ -3958,7 +3992,7 @@
         "count": {
           "anyOf": [
             {
-              "maximum": 5000,
+              "maximum": 20000,
               "minimum": 1,
               "type": "integer"
             },
@@ -4060,8 +4094,7 @@
         }
       },
       "required": [
-        "choices",
-        "region"
+        "choices"
       ],
       "title": "Scatter",
       "type": "object"
@@ -4087,6 +4120,22 @@
       ],
       "description": "One kind of object a scatter can place.",
       "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What a table calls this choice in its 'choice' column: required in a table layout, where no two choices of an entry have the same one.",
+          "title": "Name"
+        },
         "geometry": {
           "description": "The object's shape.",
           "discriminator": {
@@ -5094,6 +5143,38 @@
         "time_utc"
       ],
       "title": "SunFromTime",
+      "type": "object"
+    },
+    "TableLayout": {
+      "additionalProperties": false,
+      "description": "Copies where a table (CSV file) beside the scene document lists them, one a row.\n\nThe header is ``id,choice,x_m,y_m,heading_deg``. Copies are named ``<entry>-<id>``, in the\norder of the rows. The file is never edited in place: ``orss scene import-table`` writes it\nunder a name that holds its hash, and a new table is a new file.",
+      "properties": {
+        "type": {
+          "const": "table",
+          "description": "Selects a table of places.",
+          "title": "Type",
+          "type": "string"
+        },
+        "path": {
+          "description": "Relative POSIX path to a .csv file, resolved against the scene document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file, 64 lowercase hex digits. The file is checked against it before it is read.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "path",
+        "sha256"
+      ],
+      "title": "TableLayout",
       "type": "object"
     },
     "TabulatedSpectrum": {
