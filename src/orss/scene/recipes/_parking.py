@@ -10,6 +10,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from orss.scene.recipes import _grass
 from orss.scene.recipes._common import (
     Document,
     Materials,
@@ -220,6 +221,51 @@ def asphalt_surface(use: Materials, ageing: float) -> str:
 def patch_asphalt(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
     return asphalt_tone(use, "asphalt_patch", ageing, 0.85)
+
+
+def dirt_layers(
+    params: CarParkParams,
+    use: Materials,
+    kerb_lines: list[list[list[float]]],
+    off: list[Document] | None = None,
+) -> list[Document]:
+    """Dirt, weeds and litter of a lot: along ``kerb_lines`` (polylines in metres) and over the
+    ground, the field dirt kept off where the masks ``off`` do not hold. Every car park layout
+    uses these; their noise has only the scales that can be seen, for the scene checker charges
+    each."""
+    c = params.condition
+    layers: list[Document] = []
+
+    def near_kerb(distance: float, fade: float) -> list[Document]:
+        return [{"type": "near_polyline", "polylines_m": kerb_lines, "distance_m": distance,
+                 "fade_m": fade}]  # fmt: skip
+
+    edge = pick(params.kerb_dirt, c, 0.30, 0.70)
+    if edge > 0:
+        layers.append(
+            _grass.noise("kerb_dirt", use("dirt"), edge, [2.0, 0.4, 0.08],
+                   masks=near_kerb(0.6, 0.4))
+        )  # fmt: skip
+    field = pick(params.dirt, c, 0.02, 0.08)
+    if field > 0:
+        layers.append(
+            {**_grass.noise("dirt", use("grime"), min(field, 0.98), [3.0, 0.6], masks=off),
+             "spread": 1.5, "modulation": {"scale_m": 11.0, "contrast": 1.0}}
+        )  # fmt: skip
+    weeds = pick(params.weeds, c, 0.08, 0.35)
+    if weeds > 0:
+        layers.append(
+            _grass.noise("weeds", use("weeds"), weeds, [1.0, 0.15], softness=0.3,
+                   masks=near_kerb(0.3, 0.1))
+        )  # fmt: skip
+    litter = pick(params.litter_per_100m2, c, 0.2, 1.0)
+    if litter > 0:
+        layers.append(
+            {"type": "spots", "name": "litter", "material": use("litter"),
+             "density_per_m2": round(litter / 100.0, 6), "diameter_m": [0.06, 0.25],
+             "strength": [0.7, 1.0], "softness": 0.1, "irregularity": 1.4, "core": 0.0}
+        )  # fmt: skip
+    return layers
 
 
 def crack_fill(use: Materials, ageing: float) -> str:

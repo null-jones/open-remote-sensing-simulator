@@ -47,6 +47,7 @@ from orss.scene.recipes._parking import (
     LINE_M,
     CarParkParams,
     accessible_bays,
+    dirt_layers,
 )
 from orss.scene.recipes._parking import VEHICLE_WORDS as _MODELS
 from orss.scene.recipes._parking import Standard as _Standard
@@ -523,43 +524,6 @@ def _marking_layers(params: CarParkParams, plan: Layout, use: Materials) -> list
     ]  # fmt: skip
 
 
-def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
-    c = params.condition
-    kerb = [_closed(plan.paved)]
-    layers: list[Document] = []
-
-    def near_kerb(distance: float, fade: float) -> list[Document]:
-        return [{"type": "near_polyline", "polylines_m": kerb, "distance_m": distance,
-                 "fade_m": fade}]  # fmt: skip
-
-    edge = pick(params.kerb_dirt, c, 0.30, 0.70)
-    if edge > 0:
-        layers.append(
-            _grass.noise("kerb_dirt", use("dirt"), edge, [2.0, 0.4, 0.08],
-                   masks=near_kerb(0.6, 0.4))
-        )  # fmt: skip
-    field = pick(params.dirt, c, 0.02, 0.08)
-    if field > 0:
-        layers.append(
-            {**_grass.noise("dirt", use("grime"), min(field, 0.98), [3.0, 0.6]),
-             "spread": 1.5, "modulation": {"scale_m": 11.0, "contrast": 1.0}}
-        )  # fmt: skip
-    weeds = pick(params.weeds, c, 0.08, 0.35)
-    if weeds > 0:
-        layers.append(
-            _grass.noise("weeds", use("weeds"), weeds, [1.0, 0.15], softness=0.3,
-                   masks=near_kerb(0.3, 0.1))
-        )  # fmt: skip
-    litter = pick(params.litter_per_100m2, c, 0.2, 1.0)
-    if litter > 0:
-        layers.append(
-            {"type": "spots", "name": "litter", "material": use("litter"),
-             "density_per_m2": round(litter / 100.0, 6), "diameter_m": [0.06, 0.25],
-             "strength": [0.7, 1.0], "softness": 0.1, "irregularity": 1.4, "core": 0.0}
-        )  # fmt: skip
-    return layers
-
-
 def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     """Grass outside the paved area, over everything above, and the strip walked through it."""
     c = params.condition
@@ -969,7 +933,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
     layers += _oil_layers(params, use, _stains(params, plan))
     layers += _concrete_layers(params, plan, use)
     layers += _marking_layers(params, plan, use)
-    layers += _dirt_layers(params, plan, use)
+    layers += dirt_layers(params, use, [_closed(plan.paved)])
     layers += _verge_layers(params, plan, use)
 
     cars, car_surfaces = _cars(params, plan, use, library)

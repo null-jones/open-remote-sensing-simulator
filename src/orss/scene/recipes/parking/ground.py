@@ -20,6 +20,7 @@ from orss.scene.recipes._common import (
 from orss.scene.recipes._parking import (
     CarParkParams,
     crack_fill,
+    dirt_layers,
     paint_segment,
     patch_asphalt,
     wear_ageing,
@@ -259,8 +260,8 @@ def slab_joints(site: Site, slabs: list[Document]) -> tuple[list[Document], list
     return whole, joints
 
 
-def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
-    c = params.condition
+def site_dirt(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """The dirt of a site: along its outline but for the road mouths, and not on the slabs."""
     mouths = [
         segment_box(w.a, w.b, w.width_m + 0.4)
         for w in (*site.roads, *([site.street] if site.street else []))
@@ -270,41 +271,9 @@ def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
         for p, q in itertools.pairwise((*site.outline, site.outline[0]))
         for a, b in pieces(p, q, mouths, 0.25)
     ]
-    layers: list[Document] = []
-
-    def near_kerb(distance: float, fade: float) -> list[Document]:
-        return [{"type": "near_polyline", "polylines_m": kerb, "distance_m": distance,
-                 "fade_m": fade}]  # fmt: skip
-
-    edge = pick(params.kerb_dirt, c, 0.30, 0.70)
-    if edge > 0:
-        layers.append(
-            _grass.noise("kerb_dirt", use("dirt"), edge, [3.0, 0.8, 0.2, 0.05],
-                   masks=near_kerb(0.6, 0.4))
-        )  # fmt: skip
-    field = pick(params.dirt, c, 0.02, 0.08)
-    if field > 0:
-        slabs = slab_footprints(site, params.seed)
-        off = [near_footprints(slabs, invert=True)] if slabs else None
-        layers.append(
-            _grass.noise("dirt", use("grime"), min(field, 0.98), [2.5, 0.6, 0.2, 0.07],
-                   softness=1.0,
-                   warp=(0.3, 1.0), masks=off)
-        )  # fmt: skip
-    weeds = pick(params.weeds, c, 0.08, 0.35)
-    if weeds > 0:
-        layers.append(
-            _grass.noise("weeds", use("weeds"), weeds, [1.5, 0.3, 0.08], softness=0.3,
-                   masks=near_kerb(0.3, 0.1))
-        )  # fmt: skip
-    litter = pick(params.litter_per_100m2, c, 0.2, 1.0)
-    if litter > 0:
-        layers.append(
-            {"type": "spots", "name": "litter", "material": use("litter"),
-             "density_per_m2": round(litter / 100.0, 6), "diameter_m": [0.06, 0.25],
-             "strength": [0.7, 1.0], "softness": 0.1, "irregularity": 1.4, "core": 0.0}
-        )  # fmt: skip
-    return layers
+    slabs = slab_footprints(site, params.seed)
+    off = [near_footprints(slabs, invert=True)] if slabs else None
+    return dirt_layers(params, use, kerb, off)
 
 
 def off_paving(params: CarParkParams, site: Site) -> list[Document]:

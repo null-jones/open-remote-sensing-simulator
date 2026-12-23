@@ -4,11 +4,11 @@ recipe can write."""
 from pathlib import Path
 
 import pytest
+from tests.scene.recipes.fake_library import make_library
 
 from orss.factory.labels import SURFACES, surface_index
 from orss.scene.recipes import _common, car_park, lawn
 from orss.scene.recipes.assets import AssetLibrary
-from tests.scene.recipes.fake_library import make_library
 
 LAYOUTS = ("blocks", "angled", "l_shape", "ring", "strip", "roadside")
 

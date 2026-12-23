@@ -27,8 +27,8 @@ from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
 from orss.scene.recipes.parking.cars import place_cars
 from orss.scene.recipes.parking.ground import (
-    dirt_layers,
     footways,
+    site_dirt,
     tree_litter,
     verge_layers,
     wear_layers,
@@ -114,7 +114,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     layers += oil_drips(params, use, stains)
     layers += footways(params, site, use)
     layers += paint_layers(params, site, use)
-    layers += dirt_layers(params, site, use)
+    layers += site_dirt(params, site, use)
     layers += verge_layers(params, site, use)
 
     # a site with drives has houses (from the library, or none), else flat-roofed buildings
