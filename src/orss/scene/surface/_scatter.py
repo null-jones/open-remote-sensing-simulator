@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
+from scipy.spatial import cKDTree
 
 from orss.scene.surface._common import FloatArray, IntArray
 from orss.scene.surface.noise import U64, derive_seed, lattice_hash, uniform_from_hash
@@ -97,8 +98,12 @@ TILE_M = 16.0
 """Side of a world tile whose shapes are kept."""
 _TILE_POINTS = 64
 _THIN_TILES = 256
+_SEEN_TILES = 100_000
+"""Most tiles remembered as visited by one field."""
 _GROUP_POINTS = 256
-"""Points whose shapes are built together when no tile is kept for them."""
+"""Least points whose shapes are built together when no tile is kept for them."""
+_MOST_GROUP_POINTS = 4096
+"""Most of them: where shapes are few, building them for more points costs little more."""
 _TILE_ITEMS = 50_000
 """Expected items of a tile above which tiles are not built at all."""
 CACHE_BYTES = 256_000_000
@@ -155,10 +160,10 @@ class TileCache[T]:
 
     Points spread thinly over many tiles not kept yet (rays that reach far away) are not worth
     it, nor are tiles that would hold very many items: those points are done in groups of
-    :data:`_GROUP_POINTS` neighbours, with ``build(items, None, None)`` of only the items that
-    can reach one of them. Either way the value at a point is the same, and the memory in use
-    is bounded however far the points spread. Safe to use from several threads: two that build
-    one tile at once get equal results. (Its owner leaves it out when pickled.)
+    neighbours, with ``build(items, None, None)`` of only the items that can reach one of them.
+    Either way the value at a point is the same, and the memory in use is bounded however far
+    the points spread. Safe to use from several threads: two that build one tile at once get
+    equal results. (Its owner leaves it out when pickled.)
 
     Args:
         extent: how far each item can reach from its centre, metres; at most ``reach_m``.
@@ -180,6 +185,12 @@ class TileCache[T]:
         self._whole_tiles = per_tile <= _TILE_ITEMS
         # fewer points than this are not worth building a tile of so many items for
         self._worth = max(_TILE_POINTS, int(per_tile / 64.0))
+        self._seen: set[tuple[int, int]] = set()
+        # a group looks at the 3 by 3 cells about each point: no more of them than a tile may hold
+        per_point = 9.0 * density_per_m2 * _cell_side(density_per_m2, reach_m) ** 2
+        self._group_points = max(
+            _GROUP_POINTS, min(_MOST_GROUP_POINTS, int(_TILE_ITEMS / max(per_point, 1.0)))
+        )
 
     def _tile(self, ix: int, iy: int) -> T:
         found = STORE.get((self._serial, ix, iy))
@@ -193,17 +204,27 @@ class TileCache[T]:
             STORE.put((self._serial, ix, iy), found)
         return found  # type: ignore[return-value]
 
+    def _thin(self, count: int, where: tuple[int, int]) -> bool:
+        """Whether ``count`` points are too few to build the tile ``where`` for. Up to twice
+        the least worth it, only a second visit does: a field evaluated once over points
+        spread thinly is done in groups, one evaluated again and again keeps its tiles."""
+        if count < self._worth:
+            return True
+        if count >= 2 * self._worth or where in self._seen:
+            return False
+        if len(self._seen) >= _SEEN_TILES:
+            self._seen.clear()
+        self._seen.add(where)
+        return True
+
     def _group(self, points: FloatArray) -> T:
         """What is built of the items that can reach one of ``points``."""
         items = scatter_near(points, *self._process)
-        reach = self._extent(items) ** 2
-        near = np.zeros(len(reach), dtype=bool)
-        x, y = items.centres_m[:, 0], items.centres_m[:, 1]
-        for start in range(0, len(reach), 4096):
-            part = slice(start, start + 4096)
-            dx = x[part, None] - points[None, :, 0]
-            dy = y[part, None] - points[None, :, 1]
-            near[part] = (dx * dx + dy * dy).min(axis=1) <= reach[part]
+        reach = self._extent(items)
+        # an item can reach a point exactly if it can reach the point nearest to it
+        _, nearest = cKDTree(points).query(items.centres_m)
+        away = items.centres_m - points[nearest]
+        near = away[:, 0] ** 2 + away[:, 1] ** 2 <= reach**2
         return self._build(_take(items, near), None, None)
 
     def groups(self, points: FloatArray) -> Iterator[tuple[IntArray | slice, T]]:
@@ -222,7 +243,7 @@ class TileCache[T]:
             where = (int(tiles[at[0], 0]), int(tiles[at[0], 1]))
             if not self._whole_tiles:
                 rest.append(at)
-            elif len(at) < self._worth and STORE.get((self._serial, *where)) is None:
+            elif STORE.get((self._serial, *where)) is None and self._thin(len(at), where):
                 thin.append((at, where))
             else:
                 yield at, self._tile(*where)
@@ -233,8 +254,8 @@ class TileCache[T]:
             rest += [at for at, _ in thin]
         if rest:
             every = np.concatenate(rest)
-            for start in range(0, len(every), _GROUP_POINTS):
-                at = every[start : start + _GROUP_POINTS]
+            for start in range(0, len(every), self._group_points):
+                at = every[start : start + self._group_points]
                 yield at, self._group(points[at])
 
 

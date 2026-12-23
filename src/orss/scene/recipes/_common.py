@@ -2,7 +2,7 @@
 
 Every amount follows ``condition``, from 0 (new) through 0.5 (worn) to 1 (neglected), as a
 straight line between those three anchors. The anchors come from the presets of
-``docs/research/surface-variation.md`` (section 4) unless a recipe says "chosen"; at 0 every
+``docs/science/research/surface-variation.md`` (section 4) unless a recipe says "chosen"; at 0 every
 degradation is exactly zero (chosen: the report's "new" column keeps a little dirt and oil).
 """
 
@@ -116,7 +116,7 @@ def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
 
 _DRAWN: dict[str, tuple[float, ...]] = {
     # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
-    # 450-2200 nm in docs/research/surface-variation.md, section 1. Not measurements.
+    # 450-2200 nm in docs/science/research/surface-variation.md, section 1. Not measurements.
     "asphalt_dark": (0.055, 0.069, 0.083, 0.096, 0.110, 0.134, 0.128, 0.11),
     "asphalt_aged": (0.14, 0.172, 0.213, 0.238, 0.250, 0.255, 0.226, 0.20),
     "concrete": (0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.30, 0.27),
@@ -231,7 +231,7 @@ NATURAL = (
 
 # Roughness is GGX alpha. Glass 0.01 is the sharpest the renderer takes beside a mirror: float
 # glass is flat to about 1 mrad, far sharper still. No published alpha was found for weathered or
-# hot-dip galvanised steel; 0.35 is a choice that keeps it from mirroring (docs/recipes.md).
+# hot-dip galvanised steel; 0.35 is a choice that keeps it from mirroring (docs/guides/recipes.md).
 _METAL_ROUGHNESS = 0.35
 
 

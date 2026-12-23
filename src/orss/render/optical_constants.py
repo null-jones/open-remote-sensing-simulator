@@ -5,7 +5,7 @@ Data 11, 94, 2024; CC0 1.0): blocks of ``tabulated nk``, ``tabulated n``, ``tabu
 ``formula 5``, wavelengths in micrometres. The file is untrusted: it is size-limited, only
 strings, lists and mappings are built from it, and nothing in it is evaluated. The package
 holds unchanged copies of nine entries, which :func:`named_constants` reads
-(``optical_data/README.md``, ``docs/physics/optics.md``).
+(``optical_data/README.md``, ``docs/science/physics/optics.md``).
 """
 
 from __future__ import annotations

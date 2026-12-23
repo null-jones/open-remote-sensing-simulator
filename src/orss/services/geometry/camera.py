@@ -12,7 +12,8 @@ The conventions are the ones the renderer is tested against (``validation/l1/geo
   ``nadir_gsd_m``: the GSD at nadir is altitude x pixel pitch / focal length.
 * Pixel ``(row, column)`` covers ``row <= v <= row + 1``, ``column <= u <= column + 1``.
 
-Flat ground, as in ``docs/specs.md``; the camera's distance is that of a spherical Earth where
+Flat ground, as in ``docs/guides/specs.md``; the camera's distance is that of a spherical Earth
+where
 it differs (:func:`orss.render.view_geometry.slant_range_m`).
 """
 

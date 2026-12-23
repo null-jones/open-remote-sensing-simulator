@@ -310,7 +310,7 @@ def write_envi(
     (the product's other layers are not), the product's georeference has no ENVI field and is
     refused unless ``drop_georeference=True``, and layers ENVI cannot hold (2-D, bool or a
     dtype other than the six above, a non-ASCII description) are refused. See the table in
-    ``docs/products.md``.
+    ``docs/guides/products.md``.
 
     Args:
         product: must have provenance.

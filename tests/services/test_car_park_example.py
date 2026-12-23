@@ -15,7 +15,7 @@ from orss.services.catalog import get_example
 from orss.services.geometry import check_project_run, check_run_file
 from orss.services.geometry.report import run_report
 from orss.services.jobs import JobRunner, OperationRegistry
-from orss.services.projects import create_project, get_document
+from orss.services.projects import create_project, get_document, list_documents, save_document
 from orss.services.run.job import register_run_operation
 from orss.services.run.notes import sun_override_warning
 from orss.services.run.plan import open_materials, plan_run
@@ -188,3 +188,18 @@ def test_no_example_scene_has_a_table_that_stops_short_of_the_reflective_range(
                 if wavelength[0] > 400 or wavelength[-1] < 2500:
                     short.append(f"{file.name}: {name}")
     assert not short
+
+
+def test_the_scene_alone_leaves_the_sensor_and_run_of_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(ASSETS, raising=False)
+    root = tmp_path / "project"
+    create_project(root, "Example")
+    save_document(root, "sensor", SENSOR, get_example("sensor", SENSOR).text, author="test")
+
+    save_car_park_example(root, author="test", scene_only=True)
+
+    assert _objects(root)
+    found = {(d.kind, d.name) for d in list_documents(root).documents}
+    assert found == {("sensor", SENSOR), ("scene", "car_park")}

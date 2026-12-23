@@ -1309,7 +1309,7 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
     Problems are listed, not raised: damaged records, files and views, and entries of the
     revision store that cannot be documents (a symbolic link, a stray file). With
     ``repair_views`` an out-of-date or missing ``documents/`` file is rewritten from the
-    current revision (revision data is never changed). See ``docs/projects.md`` for what a
+    current revision (revision data is never changed). See ``docs/guides/projects.md`` for what a
     passing check does and does not prove.
     """
     check_flag(repair_views, "repair_views")

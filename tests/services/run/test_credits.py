@@ -103,7 +103,7 @@ def test_spectra_are_cited_once_each_and_notices_kept() -> None:
     notices = [{"notice": "Keep this.", "citations": ["Other, 2009."]}, 3]
     text = attribution_text([], spectra, notices)
     assert text.count("Someone, 2020.") == 1
-    assert "Spectra used: 3." in text
+    assert "Spectra: s0, s1, s2." in text
     assert "Keep this." in text
     assert "- Other, 2009." in text
     assert attribution_text([], [], []) == ""

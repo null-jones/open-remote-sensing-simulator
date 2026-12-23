@@ -157,7 +157,7 @@ def test_end_to_end_as_a_user_would_write_it(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------- documentation page
 
-DOCUMENT = Path(__file__).resolve().parents[2] / "docs" / "physics" / "materials.md"
+DOCUMENT = Path(__file__).resolve().parents[2] / "docs" / "science" / "physics" / "materials.md"
 
 
 def python_blocks(text: str) -> list[str]:
@@ -166,7 +166,8 @@ def python_blocks(text: str) -> list[str]:
 
 
 def test_every_python_example_in_the_materials_page_runs(tmp_path: Path) -> None:
-    """WP-1.3 docs: every fenced python block of ``docs/physics/materials.md`` runs, in order,
+    """WP-1.3 docs: every fenced python block of ``docs/science/physics/materials.md`` runs, in
+    order,
     in one namespace, against two small synthetic collections; so the page cannot drift from
     the code."""
     footer = make_footer(id="soils")

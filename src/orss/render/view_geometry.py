@@ -54,7 +54,7 @@ EARTH_RADIUS_M = 6_371_008.8
 CONTROL_SPACING_DEG = 1.0
 """Most that neighbouring control points of a frame's tables differ in view direction, degrees.
 Blending tables bilinearly in such a cell differs from interpolating them at the same direction by
-at most 0.12 % to view zenith 70 (0.47 % at 2 degrees; ``docs/physics/atmosphere.md``)."""
+at most 0.12 % to view zenith 70 (0.47 % at 2 degrees; ``docs/science/physics/atmosphere.md``)."""
 #: The spherical range is used where the flat one is longer by more than this fraction.
 _FLAT_EXCESS = 1e-3
 

@@ -1,6 +1,6 @@
 """Gas absorption at run time: profiles, representative-point tables, lookup and band averages.
 
-See ``docs/physics/gas-absorption.md``. A radiative-transfer solver needs only
+See ``docs/science/physics/gas-absorption.md``. A radiative-transfer solver needs only
 :func:`layer_optical_depth`, which returns a :class:`GasOpticalDepth`: vertical gas optical
 depth per layer (top of the atmosphere first) at each representative wavelength of a table.
 The solver runs once per point and averages its *results* (never transmittances of parts of

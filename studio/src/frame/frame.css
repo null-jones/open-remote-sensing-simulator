@@ -54,6 +54,21 @@
   }
 }
 
+.frame-rail:is(.ui, #ui) .frame-licences {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 32px;
+  height: 32px;
+  margin-top: var(--ui-1);
+  border-radius: var(--ui-radius);
+  color: var(--ui-muted);
+  &:hover {
+    background: var(--ui-raised);
+    color: var(--ui-ink);
+  }
+}
+
 .frame-top:is(.ui, #ui) {
   display: flex;
   flex: none;
@@ -312,7 +327,12 @@
     }
     & .ui-rail-end {
       display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
       flex: 1;
+      margin: 0;
+    }
+    & .frame-licences {
       margin: 0;
     }
     & li :is(a, button),
@@ -374,4 +394,9 @@
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
+}
+
+/* What the rail only announces must not hang a pixel below a narrow window. */
+.frame-rail:is(.ui, #ui) > .ui-sr {
+  top: 0;
 }

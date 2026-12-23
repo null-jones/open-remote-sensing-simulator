@@ -12,7 +12,8 @@ version other than 1 raises
 :class:`~orss.errors.UnsupportedFormatVersionError`. Every row is checked, whether or not it
 is later selected, so the verdict on a file does not depend on the selection.
 
-Resource limits (section "Limits" of ``docs/physics/materials.md``) are checked before data is
+Resource limits (section "Limits" of ``docs/science/physics/materials.md``) are checked before data
+is
 expanded: from the Parquet metadata when the file is opened, and from list offsets and string
 lengths of each decoded batch before any value reaches Python or NumPy.
 
