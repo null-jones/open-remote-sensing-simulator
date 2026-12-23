@@ -89,26 +89,6 @@ datasets:
         sha256: 8144a4ea02f9d54ae9091ec767bb1812f9153b1c82ed0f972a29ca8e6e6c87e9
         licence: "CC BY 4.0"
         citation: "Coddington, O. M. et al., 2023, Earth and Space Science 10, e2022EA002637, https://doi.org/10.1029/2022EA002637"
-  - name: gas-table
-    provides: gas
-    title: gas absorption table, calculated from HITRAN lines
-    purpose: gas absorption bands; without it runs have none and say so
-    folder: data-v1/hitran
-    page: https://github.com/null-jones/open-remote-sensing-simulator/releases/tag/data-v1
-    licence: "derived from HITRAN line lists and collision files; the table's notice states its terms"
-    files:
-      - file: gas_table.npz
-        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/gas_table.npz
-        bytes: 18839951
-        sha256: ea812b1955ccf94a7c3429755d99095630633f9abd8e51719f3ae8c4d5b91d5d
-        licence: "see the notice: HITRAN states no terms for calculated products; the ozone part is CC BY 4.0"
-        citation: "HITRAN2024 (Gordon et al. 2026), https://doi.org/10.1016/j.jqsrt.2026.109807; the full list is in gas_table.NOTICE.txt"
-      - file: gas_table.NOTICE.txt
-        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/gas_table.NOTICE.txt
-        bytes: 2884
-        sha256: 1098181fd16f139d32579ff5258d634a4c1a9695383b7af3de536f6c6b5adf8b
-        licence: "see the notice: HITRAN states no terms for calculated products; the ozone part is CC BY 4.0"
-        citation: "HITRAN2024 (Gordon et al. 2026), https://doi.org/10.1016/j.jqsrt.2026.109807; the full list is in gas_table.NOTICE.txt"
   - name: openspeclib
     provides: spectra
     optional: true
@@ -162,20 +142,34 @@ datasets:
         licence: "CC BY 4.0"
         citation: "Serdyuchenko, A., Gorshelev, V., Weber, M. and Burrows, J. P., Zenodo, https://doi.org/10.5281/zenodo.5793207; Gorshelev et al. 2014, https://doi.org/10.5194/amt-7-609-2014"
 built:
-  - name: own-gas-table
+  - name: gas-table
     provides: gas
-    title: a gas absorption table of your own, built from HITRAN lines
-    purpose: only if you want to rebuild the table; needs your own HITRAN account
+    title: gas absorption table, calculated from HITRAN lines
+    purpose: gas absorption bands; without it runs have none and say so
     folder: hitran
     file: gas_table.npz
     page: https://hitran.org
     licence: >-
-      derived from HITRAN line lists and collision files; the table's own notice states its
-      terms
+      derived from HITRAN line lists and collision files; the table's notice states its terms
     needs: [ozone]
     # measured from the line lists and collision files of 2026-12-21; HITRAN states no size
     download_bytes: 141000000
     minutes: 30
-    # A file may list `fallback` addresses (the publisher's, say), tried if `url` fails.
-    # Building it is for `orss data get own-gas-table` on the command line only.
-    ready: null
+    # The ready-made table of data release data-v1 comes with the application and is what is
+    # fetched where it did not, into ready_folder with its notice. `orss data get gas-table
+    # --build` builds one with your own HITRAN key instead, into `folder`.
+    ready_folder: data-v1/hitran
+    ready:
+      file: gas_table.npz
+      url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/gas_table.npz
+      bytes: 18839951
+      sha256: ea812b1955ccf94a7c3429755d99095630633f9abd8e51719f3ae8c4d5b91d5d
+      licence: "see the notice: HITRAN states no terms for calculated products; the ozone part is CC BY 4.0"
+      citation: "HITRAN2024 (Gordon et al. 2026), https://doi.org/10.1016/j.jqsrt.2026.109807; the full list is in gas_table.NOTICE.txt"
+    ready_notice:
+      file: gas_table.NOTICE.txt
+      url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/gas_table.NOTICE.txt
+      bytes: 2884
+      sha256: 1098181fd16f139d32579ff5258d634a4c1a9695383b7af3de536f6c6b5adf8b
+      licence: "see the notice: HITRAN states no terms for calculated products; the ozone part is CC BY 4.0"
+      citation: "HITRAN2024 (Gordon et al. 2026), https://doi.org/10.1016/j.jqsrt.2026.109807; the full list is in gas_table.NOTICE.txt"

@@ -171,9 +171,18 @@ class BuiltData(_Model):
     download_bytes: int = Field(gt=0)
     minutes: int = Field(gt=0)
     ready: DataFile | None = None
+    ready_folder: str | None = None
+    """Where ``ready`` goes, if not ``folder``: a download must not sit where one builds."""
+    ready_notice: DataFile | None = None
+    """The notice that goes beside ``ready``."""
     provides: Provides | None = None
 
     _folder = field_validator("folder")(_inside)
+
+    @field_validator("ready_folder")
+    @classmethod
+    def _ready_folder(cls, value: str | None) -> str | None:
+        return None if value is None else _inside(value)
 
     @field_validator("file")
     @classmethod
@@ -196,10 +205,10 @@ class BuiltData(_Model):
             name=self.name,
             title=self.title,
             purpose=self.purpose,
-            folder=self.folder,
+            folder=self.ready_folder or self.folder,
             page=self.page,
             licence=self.ready.licence,
-            files=[self.ready],
+            files=[self.ready, *([self.ready_notice] if self.ready_notice else [])],
             provides=self.provides,
         )
 
@@ -269,7 +278,7 @@ def load_catalogue() -> Catalogue:
         raise ValueError("data_catalogue.yaml cannot set schemes")
     catalogue = Catalogue.model_validate(raw)
     listed = [f for d in catalogue.datasets for f in d.files]
-    listed += [b.ready for b in catalogue.built if b.ready is not None]
+    listed += [f for b in catalogue.built for f in (b.ready, b.ready_notice) if f is not None]
     refused = [u for f in listed for u in f.addresses if not catalogue.allows(u)]
     if refused:
         raise ValueError(f"data_catalogue.yaml: addresses outside its hosts: {refused}")
@@ -477,7 +486,6 @@ _KINDS = {
     "openspeclib": "spectra",
     "solar": "sun",
     "gas-table": "gas",
-    "own-gas-table": "gas",
 }
 
 
@@ -514,9 +522,7 @@ def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
         in_use = by_name[dataset.name].in_use
         if in_use is None or dataset.optional or by_name[dataset.name].state == "installed":
             continue
-        if dataset.name == "gas-table":
-            needed[dataset.name] = gas_table_rejected(Path(in_use))
-        elif dataset.name == "spectra" and Path(in_use).parts[-2:] == Path(dataset.folder).parts:
+        if dataset.name == "spectra" and Path(in_use).parts[-2:] == Path(dataset.folder).parts:
             # the folder of data files in use, which may lack one that was taken out
             needed[dataset.name] = any(not (Path(in_use) / f.file).is_file() for f in dataset.files)
     for built in catalogue.built:

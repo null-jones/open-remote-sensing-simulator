@@ -270,17 +270,21 @@ def included_files(catalogue: Mapping[str, Any]) -> list[DataFile]:
     Raises:
         ReleaseError: there is none, or a data file is listed without its notice.
     """
+    sets = [(entry["folder"], entry["files"]) for entry in catalogue["datasets"]]
+    for entry in catalogue.get("built", []):
+        if ready := [entry[key] for key in ("ready", "ready_notice") if entry.get(key)]:
+            sets.append((entry.get("ready_folder") or entry["folder"], ready))
     found = [
         DataFile(
-            entry["folder"],
+            folder,
             file["file"],
             (file["url"], *file.get("fallback", ())),
             file["bytes"],
             file["sha256"],
         )
-        for entry in catalogue["datasets"]
-        if entry["folder"].startswith(f"{DATA_VERSION}/")
-        for file in entry["files"]
+        for folder, listed_files in sets
+        if folder.startswith(f"{DATA_VERSION}/")
+        for file in listed_files
     ]
     if not found:
         raise ReleaseError(f"the catalogue lists no data in {DATA_VERSION}/")

@@ -65,9 +65,7 @@ KEY_HELP = (
     "\nSave it in ~/.config/orss/hitran_api_key and run: chmod 600 ~/.config/orss/hitran_api_key"
 )
 _NO_BUILDER = "the gas table builder is not installed (the 'gas-table' extra of ORSS)"
-_NOT_INCLUDED = (
-    "Not included and not downloaded: optional, built on the command line with your own HITRAN key."
-)
+_NOT_INCLUDED = "Not included in this copy of ORSS, and there is no download for it."
 _BUILD_SPACE_BYTES = 400_000_000
 _BUILD_PROCESSES = 2
 #: a build takes far longer than its downloads; its share of the overall progress
@@ -174,13 +172,16 @@ def plan_setup(
     """What :func:`fetch_data` would get, in order. ``names`` none or empty: everything needed;
     else those, and what their builds need that is missing. Nothing is read from the network.
 
-    ``build`` allows names whose data is built here (the command line only).
+    ``build`` builds the named data here, also where there is a download of it (the command line
+    only).
 
     Raises:
         UnknownDataError: a name the catalogue does not have, or one that can only be built
             and ``build`` is not set.
     """
     catalogue = catalogue or load_catalogue()
+    if build:
+        catalogue = _building(catalogue, names or ())
     listed = {s.name: s for s in data_listing(catalogue, root=root)}
     if names:
         wanted = set(names)
@@ -197,6 +198,13 @@ def plan_setup(
     else:
         wanted = {s.name for s in listed.values() if s.needed}
     return tuple(listed[n] for n in catalogue.names() if n in wanted)
+
+
+def _building(catalogue: Catalogue, names: Sequence[str]) -> Catalogue:
+    """``catalogue`` with no ready-made file for ``names``, so that they are built."""
+    without = {"ready": None, "ready_folder": None, "ready_notice": None}
+    built = [b.model_copy(update=without) if b.name in names else b for b in catalogue.built]
+    return catalogue.model_copy(update={"built": built})
 
 
 def _gas_builder(directory: Path, report: Callable[[float, str], None],
@@ -289,7 +297,7 @@ def fetch_data(
         progress: called as the work goes on.
         cancelled: ``True`` stops; what was downloaded and computed is kept.
         builder: makes the gas table; default the HITRAN build (tests give a stand-in).
-        build: allow ``names`` that are built here from HITRAN with the user's own key.
+        build: build ``names`` here from HITRAN with the user's own key, not download them.
 
     Raises:
         UnknownDataError: as :func:`plan_setup` (before anything is done).
@@ -301,6 +309,8 @@ def fetch_data(
     found = root or data_dir()
     if found is None:
         raise DataError("no home directory is known, so there is no data folder to use")
+    if build:
+        catalogue = _building(catalogue, names or ())
     plan = plan_setup(names, catalogue, root=found, build=build)
     found.mkdir(parents=True, exist_ok=True)
     lock = try_lock(found / ".fetch.lock")

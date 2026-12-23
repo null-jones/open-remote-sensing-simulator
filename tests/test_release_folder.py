@@ -359,12 +359,11 @@ def test_data_list_names_the_users_data_folder(
         if sys.platform == "darwin"
         else home / ".local" / "share" / "orss"
     )
-    # every path it names is in the user's data folder; the catalogue's own text of the ozone
-    # data still says that a gas table is built in a checkout, which is so
-    paths = re.findall(r"(?:data folder|put it at|in use): (.+)", listed)
-    assert "data folder: " in listed, listed
-    assert "put it at: " in listed, listed
+    # every data folder it names is the user's; what is in use came in the folder
+    paths = re.findall(r"data folder: (.+)", listed)
+    assert paths, listed
     assert all(Path(path).is_relative_to(data) for path in paths), listed
+    assert listed.count("included with ORSS") >= 3, listed
     assert str(_ROOT) not in listed
     assert _snapshot(moved) == before
 

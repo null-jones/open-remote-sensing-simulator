@@ -53,13 +53,13 @@ def test_the_catalogue_pins_the_files_of_data_v1_with_their_notices() -> None:
     """WP-2.14n2 AC2: the sets that are needed are data-v1, each file with its notice, from the
     release; the notices are those the package holds."""
     catalogue = load_catalogue()
-    sets = {d.name: d for d in catalogue.datasets}
+    sets = {name: catalogue.get(name) for name in NEEDED}
     address = "https://github.com/null-jones/open-remote-sensing-simulator/releases/download/"
     listed: list[str] = []
     for name in NEEDED:
         entry = sets[name]
         assert entry.folder.startswith(f"{data_files.DATA_VERSION}/")
-        assert not entry.optional
+        assert not getattr(entry, "optional", False)
         for file in entry.files:
             assert file.url == f"{address}{data_files.DATA_VERSION}/{file.file}"
             listed.append(file.file)
@@ -89,8 +89,8 @@ def test_what_came_with_the_application_is_included_and_used(
 ) -> None:
     """WP-2.14n2 AC2: the four places; the included files need nothing fetched."""
     package, _, included = places
-    for entry in load_catalogue().datasets:
-        for file in entry.files if not entry.optional and entry.name != "ozone" else ():
+    for entry in map(load_catalogue().get, NEEDED):
+        for file in entry.files:
             path = included / entry.folder / file.file
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("wb") as handle:
