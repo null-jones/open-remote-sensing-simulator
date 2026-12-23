@@ -928,6 +928,7 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             bool,
             typer.Option("--verbose", "-v", help="Every line of what was assumed and left out."),
         ] = False,
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
 
@@ -936,6 +937,7 @@ def _add_osm_command(new_app: typer.Typer) -> None:
         """
         from orss.errors import InvalidGeoValueError, OrssError, OsmFileError
         from orss.services.osm_file import write_osm_scene
+        from orss.services.recipes import asset_library
 
         try:
             parts = bbox.split(",")
@@ -954,6 +956,7 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 out,
                 overwrite=overwrite,
                 allow_empty=allow_empty,
+                library=asset_library(assets),
             )
         except OsmFileError as exc:
             typer.echo(f"error: {exc}", err=True)

@@ -5,10 +5,12 @@ import shutil
 from pathlib import Path
 
 import pytest
+from tests.scene.recipes.fake_library import make_library
 from typer.testing import CliRunner, Result
 
 from orss.cli.main import app
 from orss.osm import read_osm
+from orss.scene.recipes.assets import AssetLibrary
 from orss.services.osm_scene import scene_from_extract
 from orss.services.specs.documents import check_file
 
@@ -37,8 +39,10 @@ def test_it_writes_the_scene_of_the_service_and_says_what_was_assumed(name: str)
     found = check_file(Path(name), "scene")
     assert found.ok, found.errors
     if name.endswith(".json"):
-        assert json.loads(Path(name).read_text("utf-8")) == expected.document
-    assert result.stdout.startswith("3 objects from 8 ways\n")
+        assert json.loads(Path(name).read_text("utf-8")) == json.loads(
+            json.dumps(expected.document)
+        )
+    assert result.stdout.startswith("32 objects from 8 ways\n")
     for line in expected.report:
         assert line in result.stdout
     assert "Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/" in (
@@ -182,5 +186,27 @@ def test_the_short_report_says_how_much_is_not_drawn() -> None:
     text = Path("area.osm").read_text("utf-8")
     Path("area.osm").write_text(text.replace("</osm>", trees + "</osm>"), "utf-8")
     short = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml").stdout.splitlines()
+    # they stand on the road: none is drawn
     assert "not drawn: 30 mapped things (30 trees)" in short
     assert len(short) <= 8
+
+
+def test_an_asset_library_gives_the_scene_of_python_with_the_same_library(here: Path) -> None:
+    root = make_library(here / "library")
+    result = osm("area.osm", "--bbox", BBOX, "--seed", "7", "-o", "out/scene.json", "--assets",
+                 str(root))  # fmt: skip
+    assert result.exit_code == 0, result.output
+    bbox = (44.9993, -30.0012, 45.0007, -29.9988)
+    expected = scene_from_extract(
+        read_osm("area.osm"), bbox, seed=7, library=AssetLibrary.open([root])
+    )
+    written = json.loads(Path("out/scene.json").read_text("utf-8"))
+    assert written == json.loads(json.dumps(expected.document))
+    meshes = {
+        o["geometry"]["path"]
+        for o in written["objects"].values()
+        if o["geometry"]["type"] == "mesh"
+    }
+    assert meshes
+    assert all(Path("out", path).is_file() for path in meshes)
+    assert check_file(Path("out/scene.json"), "scene").ok

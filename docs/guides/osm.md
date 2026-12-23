@@ -1,6 +1,6 @@
 # A scene from OpenStreetMap
 
-You bring an OpenStreetMap extract of a place; you get a scene of its ground, roads and buildings, and a spectral image of it.
+You bring an OpenStreetMap extract of a place; you get a scene of its ground, roads, buildings, trees and car parks, and a spectral image of it.
 
 ## Do this first
 
@@ -14,12 +14,12 @@ orss scene new osm area.osm --bbox 44.9993,-30.0012,45.0007,-29.9988 --seed 7 -o
 
 <!-- output -->
 ```text
-3 objects from 8 ways
+32 objects from 8 ways
 the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
-assumed for buildings: level height (1 of 1), roof material (3 of 3), wall material (3 of 3)
-assumed elsewhere: leisure areas surface (1 of 1), parking areas surface (1 of 1), roads and paths surface (2 of 2), roads and paths width (1 of 2)
-unmapped ground within 15 m of 2 parking area(s) and commercial building(s) is assumed paved
--v lists all 9 lines
+assumed for buildings: level height (1 of 1), roof material (3 of 3), roof pitch (1 of 1), roof shape (3 of 3) and 1 more
+assumed elsewhere: car parks bay positions (1 of 1), car parks cars (1 of 1), leisure areas surface (1 of 1), parking areas surface (1 of 1) and 2 more
+unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
+-v lists all 20 lines
 Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
 ```
 
@@ -60,14 +60,18 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   sun: zenith 40, azimuth 160; shadows fall towards azimuth 340, 0.839 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
-Objects: 3 (3 in view, 0 partly, 0 out of view)
-  extent: east -60.097 to 62.108, north 12.002 to 33.996, up 0 to 7 m
+Objects: 29 (29 in view, 0 partly, 0 out of view)
+  extent: east -67.599 to 62.108, north 8.34 to 59.0006, up 0 to 7.03979 m
 No geometry problems.
-Document warnings (1):
+Document warnings (5):
+  [unverified_reference] scene/materials/aggregate/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/asphalt/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
   [unverified_reference] scene/materials/concrete_paver/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/concrete_tile_r006/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/metal_light/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
 ```
 
-The warning goes away when the spectra are there.
+These warnings go away when the spectra are there.
 
 5. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
 
@@ -79,7 +83,7 @@ Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
 For the made-up hamlet it looks like this:
 
-![A simulated view from above: two small houses, a large flat building with a car park, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
 
 ## Credit OpenStreetMap
 
@@ -87,11 +91,31 @@ The data is © OpenStreetMap contributors, under the [Open Database License 1.0]
 
 ## What is built, and what is not
 
-- The ground is flat and painted: land use, parks, paved and green areas, water, pavements, paths and roads with wear.
-- Buildings are flat-roofed solids. Where the map gives no height, level count or material, one is assumed and reported; `BuilderOptions` changes widths and heights.
-- Trees, hedges, walls, fences, standing things and car parks are read but not built yet. Tunnels are left out.
-- No Studio button, HTTP route or MCP tool builds the scene yet; the command does.
-- About 3 500 plain houses fit one scene. A larger box gives up detail and says so, or is refused.
+Everything the map does not say is assumed, and the report names it (`services/osm_scene/assumptions.py` holds each value with its basis).
+
+**From the map**
+
+- The flat ground, painted: land use, parks, paved and green areas, water, pavements, paths and roads.
+- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat.
+- Hedges, mapped trees, tree rows and street lamps.
+- Parking areas, with bays limited by `capacity` and turned by `orientation`.
+
+**Invented**
+
+- Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
+- Trees in woods and gardens.
+- Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
+- Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle models come from the asset library given to the builder, else boxes.
+- With `assume_planting`, a strip between rows of bays that touch back to back.
+
+**Not built yet**
+
+- Walls, fences and other standing things, which are counted. Tunnels are left out.
+- A Studio button, HTTP route or MCP tool: the command and Python build the scene.
+
+A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
+
+**Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then all the assumed trees at once, the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
 
 ## Reading extracts
 

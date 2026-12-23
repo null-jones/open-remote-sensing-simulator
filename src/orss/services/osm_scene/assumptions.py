@@ -19,10 +19,15 @@ _AISLE = "docs/science/research/surface-variation.md, section 3"
 LANE_WIDTH_M = Assumed(3.0, _LANE)
 LEVEL_HEIGHT_M = Assumed(3.0, _LEVELS)
 PAVEMENT_WIDTH_M = Assumed(1.8, _A)
-APRON_M = Assumed(
-    15.0, "assumed: unmapped ground this near a parking area or a commercial building is paved"
+GAP_M = Assumed(
+    15.0, "assumed: a narrower gap between paving and a building takes the paving beside it"
 )
+YARD_M = Assumed(15.0, "assumed: unmapped ground this near a commercial building is a yard")
+GARDEN_M = Assumed(12.0, "assumed: unmapped ground this near another building is a garden")
+SMALL_M2 = Assumed(40.0, "assumed: a smaller plain building=yes with no height is a shed")
 LARGE_ROOF_M2 = Assumed(1000.0, "assumed: a larger flat roof of a commercial building is light")
+SEAM_SPACING_M = Assumed(1.0, "assumed: the cover width of profiled metal roof sheets")
+SEAM_WIDTH_M = 0.1
 SLAB_M = 0.25
 """Thickness of a carport or open roof."""
 MIN_LINE_M = 0.2
@@ -95,8 +100,11 @@ DEFAULT_SURFACE: dict[str, str] = {
 ROOF_MIX: dict[str, tuple[tuple[str, float], ...]] = {
     "house": (("clay_tile", 0.7), ("concrete_tile", 0.3)),
     "flat_stock": (("bitumen", 0.8), ("concrete_tile", 0.2)),
-    "large_commercial": (("metal_light", 0.5), ("membrane", 0.5)),
+    "large_commercial": (("metal_light", 1.0),),
+    "plain_flat": (("bitumen", 0.6), ("gravel", 0.4)),
 }
+METAL_ROOF_VALUES = frozenset(["retail", "industrial", "commercial", "warehouse", "supermarket"])
+"""Buildings with a light metal roof; so are those in commercial or industrial land use."""
 COMMERCIAL = frozenset(["retail", "industrial", "commercial", "warehouse", "supermarket"])
 """Building values taken as commercial use; so is ``yes`` on a roof over LARGE_ROOF_M2."""
 FLAT_STOCK = frozenset(

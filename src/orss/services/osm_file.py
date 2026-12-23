@@ -16,6 +16,7 @@ from orss.errors import (
     TargetExistsError,
 )
 from orss.osm import OsmExtract, read_osm
+from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.osm_scene import BuilderOptions, scene_from_extract
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, dump_yaml
 
@@ -81,10 +82,12 @@ def write_osm_scene(
     *,
     overwrite: bool = False,
     allow_empty: bool = False,
+    library: AssetLibrary | None = None,
 ) -> OsmSceneFile:
     """Build the scene of ``bbox`` ``(south, west, north, east)``, degrees, and write it to
     ``out`` as YAML or JSON, by its suffix. An existing file is replaced only with
-    ``overwrite``, and the extract never.
+    ``overwrite``, and the extract never. With a ``library``, cars and plants are its models,
+    copied beside ``out``.
 
     Raises:
         InvalidArgumentError: ``out`` has another suffix or is the extract.
@@ -93,6 +96,7 @@ def write_osm_scene(
         InvalidGeoValueError: a box or seed that is not one.
         SceneEmptyError: nothing is mapped in the box; the message says what the extract covers.
         SceneTooLargeError, SceneBuildError: the scene is beyond the limits or fails a check.
+        AssetLibraryError: a model cannot be read or copied.
         OSError: the file cannot be written.
     """
     target = Path(out)
@@ -111,7 +115,7 @@ def write_osm_scene(
     if extent is not None and not allow_empty and _outside(bbox, extent):
         raise SceneEmptyError(f"bbox lies outside the extract; {_covered(extent)}. {remedy}")
     try:
-        built = scene_from_extract(extract, bbox, seed, options)
+        built = scene_from_extract(extract, bbox, seed, options, library)
     except SceneEmptyError:
         raise SceneEmptyError(
             f"bbox holds nothing of the extract; {_covered(extent)}. {remedy}"
@@ -128,6 +132,8 @@ def write_osm_scene(
             "use a smaller bbox"
         )
     target.parent.mkdir(parents=True, exist_ok=True)
+    if library is not None:
+        install_assets(built.document, library, target.parent)
     try:
         with target.open("wb" if overwrite else "xb") as stream:
             stream.write(data)

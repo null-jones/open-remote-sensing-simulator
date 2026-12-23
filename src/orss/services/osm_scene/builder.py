@@ -4,16 +4,17 @@ A pure function of its arguments: no file, network or clock is read, and the sam
 rectangle, seed and options give the same document.
 
 A scene must pass the same checks as any other. When it does not for its size or cost, the
-builder gives up detail and reports each step. Too costly to evaluate: the roads' wear first.
-Too large: the element ids of the provenance first. Then, either way, corners of outlines and
-lines (within 0.1 m, then 0.3 m; corners that two shapes share stay). If it still does not
-pass, the request is refused. Any other failed check is not a matter of size: it raises
-:class:`~orss.errors.SceneBuildError` naming the element.
+builder gives up detail and reports each step. Too costly to evaluate: corners of outlines and
+lines (within 0.1 m, then 0.3 m; corners that two shapes share stay), then the roads' wear.
+Too large: the assumed trees, then the element ids of the provenance, then the corners. If it
+still does not pass, the request is refused. Any other failed check is not a matter of size:
+it raises :class:`~orss.errors.SceneBuildError` naming the element.
 """
 
 import copy
 import dataclasses
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +23,9 @@ from orss.errors import InvalidGeoValueError, SceneBuildError, SceneEmptyError, 
 from orss.geo.frames import LocalFrame
 from orss.osm.features import Features, Source, features_from_extract
 from orss.osm.model import OsmExtract
+from orss.scene.recipes._common import Materials as RecipeMaterials
+from orss.scene.recipes._common import RecipeParams
+from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.spec.common import MAX_SEED
 from orss.scene.spec.models import MAX_OBJECTS
 from orss.services.osm_scene import assumptions, geometry
@@ -30,11 +34,20 @@ from orss.services.osm_scene.buildings import (
     Solid,
     build_objects,
     prepare_buildings,
+    rows_of,
     terraces_of,
 )
-from orss.services.osm_scene.ground import build_ground, road_width, shared_corners
+from orss.services.osm_scene.footprints import Footprints
+from orss.services.osm_scene.ground import (
+    build_ground,
+    drawn_footprints,
+    road_width,
+    shared_corners,
+)
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
+from orss.services.osm_scene.parking import CarPark, bays_in, car_parks, furnish
+from orss.services.osm_scene.planting import plant
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
 from orss.specs.codes import IssueCode
@@ -60,20 +73,43 @@ class _Detail:
     tolerance_m: float = 0.0
     ids: bool = True
     wear: bool = True
+    underlay: bool = True
+    patches: bool = True
+    kerbs: bool = True
+    scatter: bool = True
+    pitched: bool = True
 
     def less(self, costly: bool, worn: bool) -> "tuple[_Detail, str] | None":
         """The next step down, with what it gives up; ``None`` at the end."""
-        if costly and self.wear and worn:
-            return dataclasses.replace(self, wear=False), "the roads' wear is left out"
-        if not costly and self.ids:
+        finer = [t for t in _TOLERANCES_M if t > self.tolerance_m]
+        if costly:  # plants and ids cost the ground nothing; simpler edges are hardly seen
+            if finer:
+                return self._simpler(finer[0])
+            if self.underlay:
+                return (
+                    dataclasses.replace(self, underlay=False),
+                    "built land uses under the assumed ground are not painted",
+                )
+            if self.patches and worn:
+                return dataclasses.replace(self, patches=False), "the roads' patches are left out"
+            if self.kerbs:
+                return dataclasses.replace(self, kerbs=False), "kerbs by grass are left out"
+            if self.wear and worn:
+                return dataclasses.replace(self, wear=False), "the roads' wear is left out"
+            return None
+        if self.scatter:
+            return dataclasses.replace(self, scatter=False), "the assumed trees are left out"
+        if self.pitched:
+            return dataclasses.replace(self, pitched=False), "pitched roofs are built flat"
+        if self.ids:
             return dataclasses.replace(
                 self, ids=False
             ), "element ids are left out of the provenance"
-        finer = [t for t in _TOLERANCES_M if t > self.tolerance_m]
-        if finer:
-            text = f"outlines and lines are simplified by up to {finer[0]:g} m"
-            return dataclasses.replace(self, tolerance_m=finer[0]), text
-        return None
+        return self._simpler(finer[0]) if finer else None
+
+    def _simpler(self, tolerance_m: float) -> "tuple[_Detail, str]":
+        text = f"outlines and lines are simplified by up to {tolerance_m:g} m"
+        return dataclasses.replace(self, tolerance_m=tolerance_m), text
 
 
 @dataclass(frozen=True)
@@ -98,6 +134,7 @@ def _provenance(
     layers: Mapping[str, list[Source]],
     layer_assumed: Mapping[str, set[str]],
     ids: bool,
+    object_assumed: Mapping[str, set[str]],
 ) -> dict[str, Any]:
     def entry(sources: list[Source], assumed: set[str]) -> dict[str, Any]:
         found: dict[str, Any] = {"assumed": sorted(assumed)}
@@ -117,8 +154,13 @@ def _provenance(
             "longitude_deg": features.origin_longitude_deg,
         },
         "objects": {
-            name: entry([s], report.assumed_of.get((s.kind, s.id), set()))
-            for name, s in objects.items()
+            name: entry(
+                [objects[name]] if name in objects else [],
+                object_assumed[name]
+                if name in object_assumed
+                else report.assumed_of.get((objects[name].kind, objects[name].id), set()),
+            )
+            for name in dict.fromkeys([*objects, *object_assumed])
         },
         "layers": {
             name: entry(layers.get(name, []), layer_assumed.get(name, set()))
@@ -137,21 +179,14 @@ def _counted(values: Sequence[str]) -> str:
 
 def _not_built(features: Features, report: BuildReport) -> None:
     """What is mapped and not built yet, counted by kind."""
-    report.lost("trees", len(features.trees))
-    report.lost("tree rows", len(features.tree_rows))
-    report.lost("hedges, walls and fences", len(features.barriers))
-    report.lost("standing things", len(features.standing))
-    if features.trees:
-        report.note(f"{len(features.trees)} mapped tree(s) not built yet")
-    if features.tree_rows:
-        report.note(f"{len(features.tree_rows)} mapped tree row(s) not built yet")
-    if features.barriers:
-        values = [b.value for b in features.barriers]
-        report.note(f"{len(values)} hedge(s), wall(s) and fence(s) not built yet: "
-                    f"{_counted(values)}")  # fmt: skip
-    if features.standing:
-        values = [s.value for s in features.standing]
-        report.note(f"{len(values)} standing thing(s) not built yet: {_counted(values)}")
+    walls = [b.value for b in features.barriers if b.kind != "hedge"]
+    if walls:
+        report.lost("walls and fences", len(walls))
+        report.note(f"{len(walls)} wall(s) and fence(s) not built yet: {_counted(walls)}")
+    standing = [s.value for s in features.standing if s.value != "street_lamp"]
+    if standing:
+        report.lost("standing things", len(standing))
+        report.note(f"{len(standing)} standing thing(s) not built yet: {_counted(standing)}")
 
 
 def _build(
@@ -162,14 +197,58 @@ def _build(
     seed: int,
     options: BuilderOptions,
     detail: _Detail,
+    parks: Sequence[CarPark],
+    library: AssetLibrary | None,
+    drawn: Footprints,
 ) -> BuiltScene:
     report = copy.deepcopy(prepared)
     use = Materials()
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
-    ground, layer_sources, layer_assumed = build_ground(
-        features, rect_m, options, use, report, detail.tolerance_m, shared
-    )
+    ground, layer_sources, layer_assumed, gardens = build_ground(
+        features, rect_m, options, use, report, detail.tolerance_m, shared,
+        underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches,
+    )  # fmt: skip
+    if not detail.pitched:
+        solids = [
+            dataclasses.replace(s, gable=None, top_m=s.flat_top_m) if s.gable else s for s in solids
+        ]
     objects, object_sources = build_objects(solids, seed, use, report, detail.tolerance_m, shared)
+    recipe = RecipeMaterials(
+        RecipeParams(seed=seed, condition=options.wear, pixel_m=options.pixel_m)
+    )
+    added = furnish(
+        parks, seed, options.occupancy, options.wear, options.pixel_m, library, use, recipe,
+        report, rect_m,
+    )  # fmt: skip
+    planted, dropped = plant(
+        features, rect_m, seed, library, options.pixel_m, recipe, parks, gardens, added.objects,
+        len(objects), detail.scatter, options.assume_planting, report, drawn, use,
+    )  # fmt: skip
+    if dropped:
+        where = "a building, water, a way or a hedge"
+        report.note(f"{len(dropped)} car(s) left out: they would reach into {where}")
+    for key, value in recipe.table.items():  # ours win where a role has one id in both
+        use.table.setdefault(key, value)
+    standing = {n: e for n, e in added.objects.items() if n not in dropped}
+    last = max((e["instance_id"] for e in objects.values()), default=0)
+    labels: dict[str, int] = {}
+    for name, entry in [*standing.items(), *planted.objects.items()]:
+        group = entry.get("group", name)
+        if group not in labels:
+            last += 1
+            labels[group] = last
+        objects[name] = {**entry, "instance_id": labels[group]}
+    object_sources = {
+        **object_sources,
+        **{name: added.sources[name] for name in standing},
+        **planted.sources,
+    }
+    ground["layers"] += added.layers
+    for layer in added.layers:
+        name = layer["name"]
+        layer_sources[name] = [park.source for park in parks]
+        stains = name == "oil_stains" or name.startswith("drip_lines")
+        layer_assumed[name] = {"cars"} if stains else {"bay positions"}
     _not_built(features, report)
     report.extend(features.report())
     report.lost("with unusable geometry", len(features.skipped))
@@ -178,6 +257,14 @@ def _build(
         "A scene built from OpenStreetMap data.",
         f"{features.attribution}, {features.licence} ({features.licence_url}).",
     ]
+    if parks:
+        lines.append("Parking bays, their lines and the cars are invented, not mapped.")
+    if planted.objects:
+        lines.append(
+            "Species and sizes of plants are assumed, as are trees in woods and gardens that "
+            "are not mapped one by one."
+        )
+    lines.append("Rooflights and roof plant are not mapped: none are drawn.")
     if use.illustrative:
         lines.append(
             "Spectra of materials whose id starts with 'illustrative_' were drawn by hand: they "
@@ -188,7 +275,13 @@ def _build(
         "schema_version": 0,
         "metadata": {"name": "openstreetmap-scene", "description": "\n".join(lines)},
         "provenance": _provenance(
-            features, report, object_sources, layer_sources, layer_assumed, detail.ids
+            features,
+            report,
+            object_sources,
+            layer_sources,
+            layer_assumed,
+            detail.ids,
+            planted.assumed,
         ),
         "origin": {
             "latitude_deg": features.origin_latitude_deg,
@@ -228,7 +321,9 @@ def build_scene(
     rect_m: tuple[float, float, float, float],
     seed: int,
     options: BuilderOptions | None = None,
+    library: AssetLibrary | None = None,
     terraces: Mapping[ElementKey, ElementKey] | None = None,
+    rows: Mapping[ElementKey, ElementKey] | None = None,
 ) -> BuiltScene:
     """The scene of ``features`` over ``rect_m`` ``(min_x, min_y, max_x, max_y)``, metres.
 
@@ -245,17 +340,27 @@ def build_scene(
         raise InvalidGeoValueError("rect_m", "must be (min_x, min_y, max_x, max_y), not empty")
     options = options or BuilderOptions()
     prepared = BuildReport()
-    solids = prepare_buildings(features, seed, options, prepared, terraces)
-    if len(solids) > MAX_OBJECTS:
+    solids = prepare_buildings(features, seed, options, prepared, terraces, rows)
+    drawn = drawn_footprints(features, options)
+    for solid in solids:
+        drawn.area("building", solid.outline, solid.holes)
+    parks = car_parks(features, drawn, prepared) if options.car_parks else []
+    cars = round(options.occupancy * bays_in(parks, rect_m))
+    if len(solids) + cars > MAX_OBJECTS:
         raise SceneTooLargeError(
-            f"{len(solids)} buildings are above the limit of {MAX_OBJECTS} objects a scene: use "
-            "a smaller bbox"
+            f"{len(solids)} buildings and {cars} cars are above the limit of {MAX_OBJECTS} "
+            "objects a scene: use a smaller bbox"
         )
     detail = _Detail()
     given_up: list[str] = []
+    if len(solids) + cars + 3 * sum(s.gable is not None for s in solids) > MAX_OBJECTS:
+        detail = dataclasses.replace(detail, pitched=False)
+        given_up.append("pitched roofs are built flat to fit the limits")
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
-        built = _build(features, solids, prepared, rect_m, seed, chosen, detail)
+        built = _build(
+            features, solids, prepared, rect_m, seed, chosen, detail, parks, library, drawn
+        )
         issues = check_data(built.document, "scene").issues
         errors = [i for i in issues if i.severity == "error"]
         if not errors:
@@ -280,6 +385,15 @@ def build_scene(
 
 
 def _check_bbox(bbox: tuple[float, float, float, float]) -> None:
+    given: object = bbox  # a caller may pass anything
+    if not (
+        isinstance(given, tuple | list)
+        and len(given) == 4
+        and all(isinstance(v, numbers.Real) and not isinstance(v, bool) for v in given)
+    ):
+        raise InvalidGeoValueError(
+            "bbox", "must be four numbers (south, west, north, east), in degrees"
+        )
     south, west, north, east = bbox
     if not all(map(math.isfinite, bbox)):
         raise InvalidGeoValueError("bbox", "must be four finite numbers, south west north east")
@@ -345,6 +459,7 @@ def scene_from_extract(
     bbox: tuple[float, float, float, float],
     seed: int,
     options: BuilderOptions | None = None,
+    library: AssetLibrary | None = None,
 ) -> BuiltScene:
     """The scene of the part of ``extract`` in ``bbox`` ``(south, west, north, east)``, degrees.
 
@@ -371,6 +486,12 @@ def scene_from_extract(
     notes = []
     if not any(getattr(features, name) for name in _CATEGORIES):
         if not options.allow_empty:
+            left_out = features.report()[:3]
+            if left_out:
+                raise SceneEmptyError(
+                    "nothing in the bbox can be built (or set allow_empty); left out: "
+                    + "; ".join(left_out)
+                )
             raise SceneEmptyError(
                 "nothing in the extract touches the bbox: check the box, or set allow_empty"
             )
@@ -383,7 +504,9 @@ def scene_from_extract(
             "the bbox reaches past the extract's data, "
             f"{data[0]:.5f} {data[1]:.5f} {data[2]:.5f} {data[3]:.5f} (south west north east)"
         )
-    built = build_scene(features, rect, seed, options, terraces_of(extract))
+    built = build_scene(
+        features, rect, seed, options, library, terraces_of(extract), rows_of(extract)
+    )
     return dataclasses.replace(
         built, report=(*notes, *built.report), summary=(*notes, *built.summary)
     )
