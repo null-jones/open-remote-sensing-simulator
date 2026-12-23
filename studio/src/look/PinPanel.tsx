@@ -36,6 +36,9 @@ export function PinPanel(props: {
                 <Value value={m.share * 100} digits={0} unit="%" />,
               ] as const,
           ),
+          ...(facts.depth_m === undefined
+            ? []
+            : [['Depth', <Value value={facts.depth_m} digits={1} unit="m" />] as const]),
           ...(facts.shadow === undefined
             ? []
             : [['Shadow', <Value value={facts.shadow * 100} digits={0} unit="%" />] as const]),
