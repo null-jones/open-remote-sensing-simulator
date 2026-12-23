@@ -166,6 +166,7 @@ def test_a_mapped_hedge_wins_over_the_invented_cars(seed: int) -> None:
     built = made.build(seed=seed, options=BuilderOptions(occupancy=1.0))
     assert _hedge_length(built) == pytest.approx(48, abs=0.5)
     assert cars(built)
+    assert any("not laid out where mapped hedges stand" in line for line in built.report)
     for entry in cars(built).values():
         assert not any(
             geometry.inside(p, hedge["geometry"]["outer_m"])

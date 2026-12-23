@@ -9,7 +9,7 @@ import functools
 import itertools
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from typing import Any
 
@@ -130,13 +130,14 @@ def _place(
     holes: Sequence[Sequence[geometry.Point]],
     trees: Sequence[geometry.Point],
     accessible: int,
+    ignore: Set[str] = frozenset(),
 ) -> list[Bay]:
     """The bays that fit, clear of all that is drawn, of holes and of mapped trees."""
     found = fill(outline, aisles, runs, DIMS[STANDARD], door, accessible=accessible)
     return [
         bay
         for bay in found.bays
-        if drawn.free(bay.polygon)
+        if drawn.free(bay.polygon, ignore)
         and not _touches(bay, holes)
         and not any(geometry.inside(tree, bay.polygon) for tree in trees)
     ]
@@ -175,6 +176,12 @@ def car_parks(features: Features, drawn: Footprints, report: BuildReport) -> lis
                 continue
             place = functools.partial(_place, outline, aisles, runs, door, drawn, holes, trees)
             count = len(place(0))
+            lost = len(place(0, frozenset(["hedge"]))) - count
+            if lost > 0:
+                report.note(
+                    f"{source.kind} {source.id}: {lost} parking bay(s) not laid out where "
+                    "mapped hedges stand"
+                )
             bays = place(accessible_bays(count)) if count else []
             limited = capacity is not None and capacity < len(bays)
             if limited:
