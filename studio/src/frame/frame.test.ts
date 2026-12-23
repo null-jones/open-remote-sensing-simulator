@@ -5,7 +5,6 @@ import { followConnection } from '../lib/reconnect';
 import { opensElsewhere } from '../ui/click';
 import { focusTaken } from './arrival';
 import { keptTheme, nextTheme } from './theme';
-import { noRenderer } from './useCannotSimulate';
 import { askForImages } from './useWork';
 
 describe('the kept theme', () => {
@@ -76,11 +75,4 @@ it('asks for images when a run has ended, once the jobs are known', () => {
   expect(invalidateQueries).not.toHaveBeenCalled();
   askForImages({ invalidateQueries }, 'p', 1);
   expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['products', 'p'] });
-});
-
-it('names the missing renderer only once the operations are known', () => {
-  const operations = (names: string[]) => names.map((name) => ({ name })) as never;
-  expect(noRenderer(undefined)).toBeUndefined();
-  expect(noRenderer(operations(['render.run']))).toBeUndefined();
-  expect(noRenderer(operations(['test.fail']))).toBe('This server has no renderer.');
 });

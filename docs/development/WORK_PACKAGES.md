@@ -81,6 +81,7 @@ A critical review of the whole project ([docs/development/reviews/2026-12-21-cri
 | WP-1.4k Gas and scattering in runs | `orss run` uses the scattering atmosphere with the gas table; absorption bands agree with a hand calculation for a satellite and a drone; results cached safely | 1.4j, 1.9b, 1.10a | A |
 | WP-1.9c Measured sun | Runs can use the measured solar spectrum (TSIS-1 HSRS, fetched by each user, never bundled); wavelengths converted from vacuum to air where the rest of the simulator uses air; Fraunhofer lines appear at the right place and depth for a 1 nm and a 5 nm sensor | 1.4k | A |
 | WP-1.15 Glass and bare metal | Windows, windscreens and bare metal reflect the sky and the sun by Fresnel's equations with a roughness, checked against closed forms | 1.5b | A |
+| WP-1.15e Glass in use | Windows and car glass on library objects, L1 cases, pictures for the owner. **Before `glossy` becomes the default:** from diffuse hits, sample the sun's mirrored lobe too and combine it with the cosine sampling by multiple importance sampling (one or two more rays per diffuse hit), so that the rare bright pixels glass throws go and the noise estimate is right; no clamp, and no lobe wider than 0.1 | 1.15d | A |
 | WP-1.7d Optical blur of the sensor | A run applies the sensor's point spread function (diffraction, aberrations, motion, jitter; the detector footprint only once) to the radiance of each band before noise; a slanted edge reproduces the configured MTF within 3% at Nyquist; energy conserved; independent of tiles; labels stay the geometric truth. Brought forward from phase 3 because dataset images and comparisons with photographs need it | 1.10a | A |
 | WP-1.14 View angle over the frame | Atmosphere and sensor geometry vary over a wide image instead of one angle per frame; pushbroom lines have their own position | 1.10a, 1.4k | A |
 
@@ -401,5 +402,4 @@ Every package in this phase is verified by using the running app or, for the MCP
 
 ## Backlog
 
-- The server says whether a renderer is installed (the Studio now learns it from a refused run).
 - On Simulate, Start run is off while the server is down (for the Simulate developer).

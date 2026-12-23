@@ -78,6 +78,11 @@ class RecipeParams(BaseModel):
         "measured. 'measured': material classes and ids of the material pack where one "
         "exists; the rest stays illustrative.",
     )
+    glossy: bool = Field(
+        default=False,
+        description="Glass windows that reflect sun and sky, from tables of optical constants. "
+        "Slower; off, they are matte.",
+    )
     classes: dict[str, str] | None = Field(
         default=None,
         description="With spectra='measured': bind a role to another material class "
@@ -231,6 +236,27 @@ NATURAL = (
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
 
+# Roughness is GGX alpha. Glass 0.01 is the sharpest the renderer takes beside a mirror: float
+# glass is flat to about 1 mrad, far sharper still.
+def _glass(tint: str, thickness_mm: float) -> Document:
+    return {"type": "glass", "glass": tint, "thickness_mm": thickness_mm, "roughness": 0.01}
+
+
+GLOSSY: dict[str, Document] = {
+    # thicknesses are assumptions: 4 mm for windows, 5 mm (laminated) for windscreens; the
+    # tint of car side windows (green) is the common one, not a measurement of a model
+    "glass": _glass("clear", 4.0),
+    "windscreen": _glass("clear", 5.0),
+    "side_window": _glass("green", 4.0),
+}
+"""The roles that are glass with ``glossy``, unless ``classes`` names a class. No role is a
+bare metal: galvanised, coated or weathered metal scatters diffusely through its oxide layer
+and keeps its spectrum. Bare metal is used only where a document asks for it."""
+
+_MATTE = {"windscreen": "glass", "side_window": "glass"}
+"""Roles told apart only for ``glossy``: the matte role each is without it."""
+
+
 class Materials:
     """The materials table of a document, filled as roles are used."""
 
@@ -241,13 +267,14 @@ class Materials:
         self._classes = params.classes or {}
         if params.classes and params.spectra == "illustrative":
             raise InvalidRecipeParameterError("classes", "needs spectra='natural' or 'measured'")
-        unknown = sorted(set(self._classes) - set(_ILLUSTRATIVE))
+        roles = {*_ILLUSTRATIVE, *_MATTE}
+        unknown = sorted(set(self._classes) - roles)
         if unknown:
             raise InvalidRecipeParameterError(
                 "classes",
-                f"has no role {unknown[0][:40]!r}; the roles are "
-                f"{', '.join(sorted(_ILLUSTRATIVE))}",
+                f"has no role {unknown[0][:40]!r}; the roles are {', '.join(sorted(roles))}",
             )
+        self._glossy = params.glossy
         self._measured = params.spectra == "measured"
         self._roles = {
             "measured": {**MEASURED, **_PICKED},
@@ -283,9 +310,15 @@ class Materials:
 
     def __call__(self, role: str) -> str:
         """The id of the material of a role, adding it to the table."""
+        if not self._glossy and role not in self._classes:
+            role = _MATTE.get(role, role)
         if role in self._ids:
             return self._ids[role]
         source = self._classes.get(role, self._roles.get(role))
+        if self._glossy and role in GLOSSY and role not in self._classes:
+            self.table[role] = dict(GLOSSY[role])
+            self._ids[role] = role
+            return role
         if source is None:
             name = f"illustrative_{role}"
             self.illustrative.append(name)

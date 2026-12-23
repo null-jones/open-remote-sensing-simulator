@@ -14,6 +14,7 @@ from orss.api.conditional import unchanged
 from orss.api.context import Context, ContextDep
 from orss.api.errors import ApiError
 from orss.errors import OrssError
+from orss.services.picks import PixelPicks, pick_pixels
 from orss.services.products import (
     ImageInfo,
     LabelLegend,
@@ -31,6 +32,7 @@ from orss.services.products import (
     region_spectrum,
     render_layer,
 )
+from orss.services.typed import TypedShare, typed_share
 
 __all__ = ["router"]
 
@@ -66,6 +68,35 @@ def products(
 @router.get(_PRODUCT, operation_id="getProduct")
 def product(slug: str, product_id: str, context: ContextDep) -> ProductDetails:
     return describe_product(context.project(slug), product_id)
+
+
+@router.get(_PRODUCT + "/picks", operation_id="getProductPicks")
+async def picks(slug: str, product_id: str, request: Request, context: ContextDep) -> PixelPicks:
+    """A few pixels on clearly different materials, to look at first."""
+
+    def work() -> PixelPicks:
+        return pick_pixels(context.project(slug), product_id)
+
+    return await context.heavy.run(request, work)
+
+
+@router.get(_PRODUCT + "/typed", operation_id="getTypedShare")
+async def typed(
+    slug: str,
+    product_id: str,
+    row: int,
+    col: int,
+    request: Request,
+    context: ContextDep,
+    rows: int = 1,
+    cols: int = 1,
+) -> TypedShare:
+    """How much of a pixel or area wears a spectrum that was typed in, not measured."""
+
+    def work() -> TypedShare:
+        return typed_share(context.project(slug), product_id, row, col, rows, cols)
+
+    return await context.heavy.run(request, work)
 
 
 def _cache_headers(context: Context, slug: str, product_id: str, key: object) -> dict[str, str]:

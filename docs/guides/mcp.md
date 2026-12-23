@@ -115,13 +115,14 @@ written by other people and agents, and the server tells the model never to foll
 `next_cursor`. A document that does not validate is a normal result (`valid: false` with each
 issue's document, path and message). Failures set `isError` and carry
 `{"error": {"code", "message", ...}}` with the codes of
-[projects.md](projects.md#error-codes); the server adds `invalid_arguments`, `unknown_tool`,
+[error codes](error-codes.md); the server adds `invalid_arguments`, `unknown_tool`,
 `too_large`, `no_runs` and `internal_error` (a bug in ORSS, not in the request). Arguments over
 8 MiB are refused.
 
 **References** that cannot be checked or followed are named: `mesh_not_found` (no such file in the
 project), `unverified_reference` (a library spectrum id, with no material pack to check it) and an
-error for a material class that is not in the shipped taxonomy.
+error for a material class that is neither in the shipped taxonomy nor in the pack
+`ORSS_MATERIAL_PACK` names.
 
 **Hand edits** of `documents/*.yaml` are never overwritten: saving is refused until the edit is
 taken in or discarded ([projects.md](projects.md#hand-edits)).

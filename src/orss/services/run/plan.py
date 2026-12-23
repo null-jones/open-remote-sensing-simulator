@@ -42,6 +42,7 @@ from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_classes import class_catalog
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
@@ -64,6 +65,7 @@ from orss.services.run.terrain import RunGround, load_run_ground
 from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
+from orss.services.specs.files import FileProblem
 from orss.services.specs.optical_range import thermal_issues
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.hashing import INPUT_HASH, hashed_form
@@ -339,10 +341,12 @@ def load_run(
     ):
         return bundle, None
     pack = open_materials(materials)
-    if pack is not None:
-        catalog = MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
-        bundle = load_run_bundle(path, catalog=catalog)
-    return bundle, pack
+    catalog = (
+        class_catalog()  # no pack: an unknown class is still the first thing to say
+        if pack is None
+        else MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+    )
+    return load_run_bundle(path, catalog=catalog), pack
 
 
 def _view(
@@ -422,7 +426,7 @@ def spectra_issues(
     if not needs_pack(bundle.expanded_scene, source):
         return ()
     try:
-        pack = _pack_to_hand()
+        pack = pack_to_hand()
     except (OrssError, OSError):
         return ()  # materials_problem, or the run, says what is wrong with it
     if pack is None:
@@ -439,7 +443,7 @@ def spectra_issues(
     return ()
 
 
-def _pack_to_hand() -> MaterialPack | None:
+def pack_to_hand() -> MaterialPack | None:
     """The configured pack if it can be read without building one, kept for the next check."""
     from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
     from orss.services.pack_cache import starter_pack_cached
@@ -482,9 +486,18 @@ def _compile(
     except RenderError as exc:
         message = str(exc)
         where = _object_path(bundle.scene, exc.pointer, message)
-        raise SpecValidationError(
-            [Issue("scene", where, IssueCode.UNSUPPORTED_BY_BACKEND, message)]
-        ) from exc
+        raise SpecValidationError([Issue("scene", where, _refusal_code(exc), message)]) from exc
+
+
+def _refusal_code(exc: BaseException) -> IssueCode:
+    """Why the backend refused: the code of a file it could not read (a mesh that is not there
+    is ``reference_not_found``), else that it does not support what was asked."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, FileProblem):
+            return cause.code
+        cause = cause.__cause__
+    return IssueCode.UNSUPPORTED_BY_BACKEND
 
 
 #: A band with more than this share of its response beyond the gas table is named.

@@ -190,3 +190,14 @@ def test_large_cube_timings(client: httpx.Client, server: Server, project: str) 
     assert client.get(requests["pixel"]).json()["values"][7] == float(cube[731, 402, 7])
     # "Well under a second" for a click; the measured value is about a tenth of this bound.
     assert timings["pixel"] < 0.8
+
+
+def test_the_pixels_to_look_at_first(client: httpx.Client, outputs: Path) -> None:
+    found = client.get(f"{URL}/picks").json()
+    assert found["label_layer"] == "class_mask"
+    picks = found["picks"]
+    # one on each of the three surfaces of the mask, and the same every time
+    assert sorted(p["value"] for p in picks) == [0, 1, 2]
+    assert all(LABELS[p["row"], p["col"]] == p["value"] for p in picks)
+    assert client.get(f"{URL}/picks").json() == found
+    assert client.get("/projects/survey/products/job-9~none.zarr/picks").status_code == 404
