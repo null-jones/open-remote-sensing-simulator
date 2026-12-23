@@ -88,8 +88,6 @@ _O_BINARY = getattr(os, "O_BINARY", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)  # opening a FIFO must not wait for a writer
 _COMMIT_ATTEMPTS = 16
 _EXISTS_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY, errno.EISDIR, errno.ENOTDIR)
-_OCCUPIED_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY)
-"""``rename`` onto a non-empty directory: at that instant a directory with content was there."""
 
 
 def check_path_arg(value: object, argument: str) -> str:
@@ -396,7 +394,7 @@ def _restore(backup: Path, target: Path, cause: BaseException, *, superseded_ok:
         return
     except OSError as exc:
         restore_error = exc
-    if superseded_ok and restore_error.errno in _OCCUPIED_ERRNOS:
+    if superseded_ok and _os.directory_in_the_way(restore_error, target):
         _remove_backup(backup, target)
         return
     raise ProductWriteError(
@@ -432,7 +430,7 @@ def _commit_directory(
         try:
             _os.rename(tmp, target)
         except OSError as exc:
-            if exc.errno in _OCCUPIED_ERRNOS:
+            if _os.directory_in_the_way(exc, target):
                 # A non-empty directory was at the target when we tried: another writer
                 # committed first. Our backup is the old product we were about to delete, and
                 # the target holds data, so nothing is lost. Do not look at the target again

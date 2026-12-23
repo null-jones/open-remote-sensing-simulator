@@ -223,6 +223,20 @@ def read_manifest(root: Path) -> ProjectManifest:
         raise InvalidProjectError(f"cannot read {MANIFEST_NAME}: {exc}") from None
 
 
+def _by_its_name(given: Path) -> Path:
+    """The project's path by the name it was given, its parents resolved.
+
+    Never by the directory's current name: Windows reads that from an open handle, and a delete
+    that renames the project away between the open and the reading would hand a save the hidden
+    name. The save would write there, find it still present and be reported as done. Built from
+    the given name, the path is gone once the project is renamed, so
+    :func:`check_still_present` sees it. A link is followed (the caller named the link).
+    """
+    if given.name in ("", "..") or given.is_symlink() or given.is_junction():
+        return given.resolve()
+    return given.parent.resolve() / given.name
+
+
 def open_layout(root: object) -> Layout:
     """Open the project at ``root``: resolve it, read the manifest, check the layout.
 
@@ -236,7 +250,7 @@ def open_layout(root: object) -> Layout:
         text = check_path_arg(root, "project root")
     except InvalidProductError as exc:
         raise InvalidProjectError(str(exc)) from None
-    path = Path(text).resolve()
+    path = _by_its_name(Path(text))
     if not path.is_dir():
         raise ProjectNotFoundError("the path is not a directory, so it holds no project")
     manifest = read_manifest(path)

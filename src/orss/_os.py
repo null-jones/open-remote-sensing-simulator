@@ -51,6 +51,7 @@ __all__ = [
     "adopt_lock",
     "clone_or_copy",
     "close",
+    "directory_in_the_way",
     "ended_by",
     "entry_stat",
     "forget",
@@ -86,6 +87,7 @@ __all__ = [
     "spawn_watcher",
     "spawn_with_lock",
     "take_lock",
+    "touch",
     "unlink",
     "utf8_output",
 ]
@@ -193,6 +195,20 @@ if sys.platform != "win32":
     def ended_by(code: int) -> str | None:
         """What ended a process with this exit code, or ``None`` if it ended by itself."""
         return signal.Signals(-code).name if code < 0 else None
+
+    def touch(path: Path) -> None:
+        """Set the time of change of ``path`` to now, creating it, never through a link."""
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.utime(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def directory_in_the_way(error: OSError, target: Path) -> bool:
+        """Whether renaming a directory onto ``target`` failed because a directory with
+        something in it is there. The error says so, and no look at ``target`` is taken: with
+        concurrent writers it comes and goes."""
+        return error.errno in (errno.ENOTEMPTY, errno.EEXIST)
 
     def entry_stat(entry: "os.DirEntry[str]") -> os.stat_result:
         """The status of a directory entry, not following a link."""
@@ -891,6 +907,29 @@ else:  # pragma: no cover - measured by the Windows CI job only
         a crash shows (an NTSTATUS error code); a process ended from outside looks like one
         that exited."""
         return f"exit code 0x{code:08X}" if code >= 0xC000_0000 else None
+
+    def touch(path: Path) -> None:
+        """Set the time of change of ``path`` to now, creating it; a link is refused."""
+        with contextlib.suppress(FileNotFoundError):
+            if _is_link(os.lstat(path)):
+                raise OSError(errno.ELOOP, "a symbolic link or junction", str(path))
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
+        os.utime(path)  # Windows cannot set a time by descriptor
+
+    def directory_in_the_way(error: OSError, target: Path) -> bool:
+        """Whether renaming a directory onto ``target`` failed because a directory with
+        something in it is there. Windows gives the same error whatever holds the name, a file
+        included, so ``target`` is looked at; anything unclear answers no, which keeps the
+        caller's backup."""
+        if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            return False
+        try:
+            info = os.lstat(target)
+            if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+                return False
+            return any(target.iterdir())
+        except OSError:
+            return False
 
     def entry_stat(entry: "os.DirEntry[str]") -> os.stat_result:
         """The status of a directory entry, not following a link. By its path: Windows'

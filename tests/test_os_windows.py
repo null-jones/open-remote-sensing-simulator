@@ -22,6 +22,8 @@ from typing import Any
 import pytest
 
 from orss import _fsutil, _os
+from orss.errors import ProductWriteError
+from orss.io import _fs as fs
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="stands in for Windows")
 
@@ -452,3 +454,62 @@ def test_paths_in_messages(windows: Any) -> None:
         assert "<jobs>" in windows.replace_path(said, path, "<jobs>"), said
         assert "Users" not in windows.replace_path(said, path, "<jobs>")
     assert _os.shown(Path("/a")) == "'/a'"
+
+
+@pytest.mark.parametrize("obstruct", ["file", "link", "empty directory"])
+def test_the_old_product_survives_what_appears_between_the_renames(
+    windows: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, obstruct: str
+) -> None:
+    """Windows says "exists" whatever holds the name: the backup must not be taken for
+    superseded."""
+    with fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=_any) as tmp:
+        (tmp / "who").write_text("OLD")
+    target = tmp_path / "t"
+    real_rename = Path.rename
+
+    def rename(self: Path, to: Path) -> Path:
+        if os.path.lexists(to):
+            raise FileExistsError(errno.EEXIST, "exists", str(to))
+        result = real_rename(self, to)
+        if str(to).endswith(".old"):  # just moved the old one aside
+            if obstruct == "file":
+                target.write_text("x")
+            elif obstruct == "link":
+                target.symlink_to(tmp_path)
+            else:
+                target.mkdir()
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename)
+    monkeypatch.setattr(fs._os, "directory_in_the_way", windows.directory_in_the_way)
+    with (
+        pytest.raises(ProductWriteError, match="kept at"),
+        fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=_any) as tmp,
+    ):
+        (tmp / "who").write_text("NEW")
+    monkeypatch.undo()
+    (backup,) = tmp_path.glob(".t.*.old")
+    assert (backup / "who").read_text() == "OLD"
+
+
+def test_touching_a_marker(windows: Any, tmp_path: Path) -> None:
+    marker = tmp_path / "asked"
+    windows.touch(marker)
+    os.utime(marker, (0, 0))
+    windows.touch(marker)
+    assert marker.stat().st_mtime > 0
+    (tmp_path / "link").symlink_to(marker)
+    with pytest.raises(OSError, match="link"):
+        windows.touch(tmp_path / "link")
+
+
+def test_a_directory_in_the_way(windows: Any, tmp_path: Path) -> None:
+    exists = FileExistsError(errno.EEXIST, "exists")
+    (tmp_path / "full" / "inner").mkdir(parents=True)
+    assert windows.directory_in_the_way(exists, tmp_path / "full")
+    assert not windows.directory_in_the_way(exists, tmp_path / "missing")
+    assert not windows.directory_in_the_way(PermissionError(errno.EACCES, "no"), tmp_path / "full")
+
+
+def _any(_path: Path) -> str | None:
+    return None

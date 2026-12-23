@@ -4,6 +4,7 @@ import errno
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -251,7 +252,36 @@ def _open_descriptors() -> int:
     return sum(1 for _ in Path("/dev/fd").iterdir())
 
 
+_HOLD = """
+import sys, time
+from pathlib import Path
+from orss import _fsutil
+assert _fsutil.try_lock(Path(sys.argv[1])) is not None
+print("held", flush=True)
+time.sleep(120)
+"""
+
+
 class TestTryLock:
+    def test_another_process_is_refused_and_a_killed_holder_frees_it(self, tmp_path: Path) -> None:
+        """WP-2.14e: a real lock on every platform (``flock``, ``LockFileEx``)."""
+        path = tmp_path / "lock"
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _HOLD, str(path)], stdout=subprocess.PIPE, text=True
+        )
+        try:
+            assert holder.stdout is not None
+            assert holder.stdout.readline() == "held\n"
+            assert _fsutil.try_lock(path) is None
+        finally:
+            holder.kill()
+            holder.communicate()
+        deadline = time.monotonic() + 30  # Windows frees a dead process's locks soon after
+        while (held := _fsutil.try_lock(path)) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert held is not None
+        os.close(held)
+
     def test_a_held_lock_is_none_until_it_is_let_go(self, tmp_path: Path) -> None:
         held = _fsutil.try_lock(tmp_path / "lock")
         assert held is not None

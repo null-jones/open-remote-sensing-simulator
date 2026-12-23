@@ -148,6 +148,54 @@ def test_a_save_into_a_project_that_is_deleted_mid_save_fails_cleanly(
     assert list(ws.root.iterdir()) == []
 
 
+def test_a_save_never_follows_the_project_to_the_name_a_delete_gives_it(
+    ws: Workspace, scene_text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14e: Windows resolves a path by opening it and reading the name the handle has
+    then. A delete renaming the project away in between must not hand the save the hidden name:
+    what it wrote there would be removed although it was reported as saved."""
+    ws.create("alpha", "Alpha")
+    directory = ws.path("alpha")
+    trash = ws.root / ".deleting-alpha-0"
+    real = Path.resolve
+
+    def renamed_while_resolving(self: Path, strict: bool = False) -> Path:
+        if self == directory and directory.exists():
+            directory.rename(trash)
+            return trash
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", renamed_while_resolving)
+    save_document(directory, "scene", "flat", scene_text)
+    monkeypatch.undo()
+    shutil.rmtree(trash, ignore_errors=True)  # the delete goes on: it had counted nothing
+    assert get_document(directory, "scene", "flat").revision.number == 1
+
+
+def test_a_project_path_is_built_from_the_name_given(
+    ws: Workspace, scene_text: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14e: with the project renamed away just before its path is resolved, the save says
+    so instead of writing under the hidden name."""
+    ws.create("alpha", "Alpha")
+    directory = ws.path("alpha")
+    trash = ws.root / ".deleting-alpha-0"
+    real = Path.resolve
+
+    def renamed_first(self: Path, strict: bool = False) -> Path:
+        if self == directory.parent and directory.exists():
+            directory.rename(trash)
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", renamed_first)
+    with pytest.raises(ProjectNotFoundError):
+        save_document(directory, "scene", "flat", scene_text)
+    monkeypatch.undo()
+    assert [p.name for p in ws.root.iterdir()] == [trash.name]
+    assert not list(trash.rglob("*.json.tmp"))
+    assert not list((trash / "revisions" / "scenes").iterdir())
+
+
 TRIALS = 120
 
 

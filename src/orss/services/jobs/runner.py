@@ -324,11 +324,7 @@ def _touch(marker: Path) -> None:
     """Set ``marker``'s time of change to now, creating it; best effort, and never through a
     link."""
     with contextlib.suppress(OSError):
-        descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            os.utime(descriptor)
-        finally:
-            os.close(descriptor)
+        _os.touch(marker)
 
 
 def _admit(

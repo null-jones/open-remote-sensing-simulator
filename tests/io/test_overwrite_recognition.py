@@ -156,35 +156,17 @@ def test_deletion_never_crosses_a_device_boundary(
     (old / "mnt").mkdir()
     (old / "mnt" / "data").write_text("belongs to another file system")
     before = tree_bytes(old)
-    real_scandir = os.scandir
+    real_stat = fs._os.entry_stat
 
-    class Entry:
-        def __init__(self, inner: os.DirEntry[str]) -> None:
-            self.inner = inner
-            self.name, self.path = inner.name, inner.path
+    def entry_stat(entry: os.DirEntry[str]) -> os.stat_result:
+        info = real_stat(entry)
+        if entry.name != "mnt":
+            return info
+        values = list(info)
+        values[2] += 1  # st_dev
+        return os.stat_result(values)
 
-        def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
-            info = self.inner.stat(follow_symlinks=follow_symlinks)
-            if self.name != "mnt":
-                return info
-            values = list(info)
-            values[2] += 1  # st_dev
-            return os.stat_result(values)
-
-    class Scan:
-        def __init__(self, path: Any) -> None:
-            self.scan = real_scandir(path)
-
-        def __enter__(self) -> Scan:
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            self.scan.close()
-
-        def __iter__(self) -> Any:
-            return (Entry(e) for e in self.scan)
-
-    monkeypatch.setattr(fs.os, "scandir", Scan)
+    monkeypatch.setattr(fs._os, "entry_stat", entry_stat)
     with (
         pytest.raises(UnreplaceableTargetError, match=r"another file system"),
         fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=accepts_marked),
