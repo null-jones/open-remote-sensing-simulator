@@ -17,7 +17,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
+from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import Curve
 from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
@@ -65,8 +67,9 @@ class RenderTile:
     """Transfer and truth of one window; truth arrays are ``(rows, columns[, k])``.
 
     Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int, -1 for nothing seen),
-    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (NaN where nothing is
-    seen) and, if asked for, ``surface_reflectance`` on the transfer grid.
+    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (above the ground,
+    NaN where nothing is seen), on terrain ``ground_elevation_m``, and, if asked for,
+    ``surface_reflectance`` on the transfer grid.
     """
 
     transfer: TransferBlock
@@ -89,10 +92,16 @@ class RenderRequest:
     surface_reflectance: bool
     #: wavelengths to estimate the sampling noise at, nm; empty: none
     noise_wavelength_nm: tuple[float, ...]
+    #: for the size of the sun's disc, which glass and bare metal see
+    earth_sun_distance_au: float = 1.0
+    #: no ground beyond the terrain can shade the image at this sun
+    shadows_covered: bool = False
     #: called while tiles are traced, from the tracing threads; raising stops them
     check_cancelled: Callable[[], None] | None = None
     #: how many ways a camera hit without direct sun is followed (render settings)
     shadow_splits: int = 4
+    #: the noise groups are independent renders (run document ``noise_independent``)
+    noise_independent: bool = False
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -144,6 +153,7 @@ class RenderBackend(Protocol):
         seed: int,
         assets_dir: Path,
         gsd_m: float,
+        terrain: TerrainSurface | None = None,
     ) -> RenderScene:
         """Read meshes and draw materials; everything that can be refused is refused here."""
         ...
@@ -184,9 +194,15 @@ class PathHistoryBackend:
         seed: int,
         assets_dir: Path,
         gsd_m: float,
+        terrain: TerrainSurface | None = None,
     ) -> RenderScene:
         return compile_scene(
-            scene, seed=seed, resolver=resolver, assets_dir=assets_dir, gsd_m=gsd_m
+            scene,
+            seed=seed,
+            resolver=resolver,
+            assets_dir=assets_dir,
+            gsd_m=gsd_m,
+            terrain=terrain,
         )
 
     def memory_bytes(
@@ -212,6 +228,8 @@ class PathHistoryBackend:
 
 
 def render_camera(camera: Camera) -> RenderCamera:
+    """The renderer's camera; on terrain its target is on the ground there."""
+    height = 0.0 if camera.terrain is None else float(camera.terrain.height(*camera.target_m))
     return RenderCamera(
         camera.rows,
         camera.columns,
@@ -220,7 +238,7 @@ def render_camera(camera: Camera) -> RenderCamera:
         camera.view_zenith_deg,
         camera.view_azimuth_deg,
         heading_deg=camera.image_top_azimuth_deg,
-        target_m=(camera.target_m[0], camera.target_m[1], 0.0),
+        target_m=(camera.target_m[0], camera.target_m[1], height),
         projection="perspective",
     )
 
@@ -231,9 +249,11 @@ def _settings(
     noise_wavelength_nm: tuple[float, ...],
     surface_reflectance: bool = False,
     shadow_splits: int = 4,
+    noise_independent: bool = False,
 ) -> RenderSettings:
     return RenderSettings(
         shadow_splits=shadow_splits,
+        noise_sub_nets=noise_independent and bool(noise_wavelength_nm),
         surface_reflectance=surface_reflectance,
         noise_wavelength_nm=noise_wavelength_nm,
         samples_per_pixel=samples_per_pixel,
@@ -258,8 +278,11 @@ class _PathHistories:
                 request.noise_wavelength_nm,
                 surface_reflectance=request.surface_reflectance,
                 shadow_splits=request.shadow_splits,
+                noise_independent=request.noise_independent,
             ),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
+            sun_angular_radius_deg=sun_angular_radius_deg(request.earth_sun_distance_au),
+            shadows_covered=request.shadows_covered,
         )
         self.renderer.check = request.check_cancelled
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
@@ -285,8 +308,7 @@ class _PathHistories:
             _settings(samples_per_pixel, seed, (), shadow_splits=self.request.shadow_splits),
             tile_size=_VARIANT_TILE_PX,
         )
-        other.renderer._truncated = {}
-        other.renderer._notes = []
+        other.renderer.start_counts()  # a preview's tiles count for nothing in the run's
         return other
 
     def windows(self) -> list[Window]:
@@ -308,6 +330,8 @@ class _PathHistories:
             "shadow_fraction": t.shadow_fraction,
             "height_m": t.height_m,
         }
+        if t.ground_elevation_m is not None:
+            truth["ground_elevation_m"] = t.ground_elevation_m
         if self.request.surface_reflectance:
             truth["surface_reflectance"] = tile.surface_reflectance(self.request.wavelength_nm)
         return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)

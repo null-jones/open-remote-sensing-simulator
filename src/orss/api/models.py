@@ -116,11 +116,34 @@ class JobSubmit(EstimateRequest):
     )
 
 
+class RendererInfo(BaseModel):
+    """Whether a simulation can start on this server."""
+
+    can_simulate: bool | None = Field(
+        description="Null while the server is still trying the renderer: ask again."
+    )
+    code: str | None = Field(
+        default=None, description="'renderer_missing' or 'renderer_broken', when it cannot."
+    )
+    message: str | None = Field(default=None, description="What is wrong and what to do.")
+    command: str | None = Field(default=None, description="The command that puts it right.")
+
+
 class Info(BaseModel):
     orss_version: str
     api_version: str
     materials_problem: str | None = Field(
         default=None, description="Why no material spectra can be used, or null."
+    )
+    renderer: RendererInfo
+
+
+class CarParkExample(BaseModel):
+    """What the car park example wrote into a project."""
+
+    run: str = Field(description="The name of its run document.")
+    vehicle_models: bool = Field(
+        description="Real vehicle models from the server's asset library, not simple shapes."
     )
 
 

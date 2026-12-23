@@ -3,7 +3,7 @@
 Spectra that are complete from 400 to 2500 nm (outside the water-vapour bands) are cut, the cut
 is filled by the library's own ``bridge_row`` and compared with what was measured. The result is
 ``src/orss/materials/catalog/fill_errors.yaml``, which runs quote, and the tables of
-``docs/physics/gap-filling.md``.
+``docs/science/physics/gap-filling.md``.
 
     mise exec -- uv run python validation/gap_filling/measure.py $ORSS_OPENSPECLIB_DIR [--write]
 

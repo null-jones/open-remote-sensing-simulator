@@ -99,7 +99,8 @@ def test_check_task_runs_lint_format_check_typecheck_and_test(mise: dict[str, An
     tasks = mise["tasks"]
     steps = _run_lines(tasks["check"])
     assert all(isinstance(step, dict) and set(step) == {"task"} for step in steps), steps
-    assert [step["task"] for step in steps] == ["lint", "fmt-check", "typecheck", "test"]
+    names = [step["task"] for step in steps]
+    assert names == ["lint", "fmt-check", "typecheck", "test", "rust-check"]
     lint = _single_command(tasks["lint"])
     assert lint[:2] == ["ruff", "check"]
     assert "--fix" not in lint
@@ -163,8 +164,12 @@ def test_doctor_task(mise: dict[str, Any]) -> None:
 def test_setup_installs_tools_and_locked_environment(mise: dict[str, Any]) -> None:
     """WP-0.1 AC1/AC2: `setup` installs mise tools and syncs exactly what uv.lock records."""
     lines = _run_lines(mise["tasks"]["setup"])
-    assert "mise install" in lines
-    assert "uv sync --locked" in lines
+    # --inexact (WP-2.0i): extras somebody added stay
+    assert lines == [
+        "mise install",
+        "uv sync --locked --inexact",
+        "python scripts/rust.py build",
+    ]
 
 
 def test_tasks_use_the_lockfile(mise: dict[str, Any]) -> None:
@@ -457,13 +462,22 @@ def _jobs_on(workflow: dict[Any, Any], runner_prefix: str) -> list[dict[str, Any
     ]
 
 
-MACOS_CONDITION = "github.event_name == 'workflow_dispatch'"
+MACOS_CONDITION = "github.event_name == 'workflow_dispatch' && inputs.macos"
+WHEEL_CONDITION = (
+    "inputs.macos || "
+    "(github.event_name == 'pull_request' && needs.rust-changes.outputs.changed == 'true')"
+)
 
 
-def test_ci_runs_on_push_to_main_and_every_pull_request(workflow: dict[Any, Any]) -> None:
-    """WP-0.1 AC7: CI triggers on push to main, on every pull request, and on manual dispatch."""
+def test_ci_runs_on_pull_requests_and_by_hand_never_on_a_push(
+    workflow: dict[Any, Any], all_workflows: dict[str, dict[Any, Any]]
+) -> None:
+    """WP-0.1 AC7, changed by the owner on 2026-12-22: runs on every push used up the Actions
+    minutes. CI runs on pull requests and when started; macOS only when asked for."""
+    assert not any("push" in _triggers(w) for w in all_workflows.values())
     triggers = _triggers(workflow)
-    assert triggers["push"] == {"branches": ["main"]}
+    macos = triggers["workflow_dispatch"]["inputs"]["macos"]
+    assert (macos["type"], macos["default"]) == ("boolean", False)
     pull_request = triggers["pull_request"]
     filters = {"types", "branches", "branches-ignore", "paths", "paths-ignore"}
     assert pull_request is None or not filters & set(pull_request), pull_request
@@ -510,7 +524,12 @@ def test_ci_ubuntu_job_runs_check_on_every_event(workflow: dict[Any, Any]) -> No
     assert "if" not in job
     assert "needs" not in job, "a skipped or failed dependency would skip a required check"
     commands = _commands(job)
-    assert commands == ["mise run setup", CHECK_SCRIPT]
+    assert commands == [
+        "mise run rust-install",
+        "mise run setup",
+        CHECK_SCRIPT,
+        "mise run rust-wheel",
+    ]
     assert _step(job, "Check")["env"] == CHANGE_ENV
 
 
@@ -539,38 +558,47 @@ def test_ci_render_job_installs_llvm_and_renders(
     assert words[-1] == "tests/render"
     assert mise["tasks"]["test-render"]["env"] == {"ORSS_REQUIRE_RENDER": "1"}
     assert pyproject["project"]["optional-dependencies"]["render"] == [
-        "embreex>=4.4.0.post1",
         "mitsuba==3.9.1",
     ]
+    assert any(d.startswith("embreex>=4.4.0.post1;") for d in pyproject["project"]["dependencies"])
 
 
 def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
-    """WP-0.1 AC7: the macOS job runs only on workflow_dispatch, with the same steps as Ubuntu."""
-    macos = _jobs_on(workflow, "macos")
-    assert len(macos) == 1
-    assert macos[0]["if"].replace(" ", "") == MACOS_CONDITION.replace(" ", "")
-    assert macos[0]["steps"] == _check_job(workflow, "ubuntu")["steps"]
+    """WP-0.1 AC7: macOS runs only when asked for in a manual run, with Ubuntu's steps."""
+    macos = _check_job(workflow, "macos")
+    assert macos["if"].replace(" ", "") == MACOS_CONDITION.replace(" ", "")
+    assert macos["steps"] == _check_job(workflow, "ubuntu")["steps"]
 
 
 def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]) -> None:
-    """WP-0.1 AC7: no continue-on-error, and no `if:` except the macOS dispatch condition."""
+    """WP-0.1 AC7: no continue-on-error, and no `if:` except those of the two macOS jobs
+    (the check: asked for; the wheel, WP-1.16b: asked for, or a pull request that changes the
+    Rust core)."""
     for name, workflow in all_workflows.items():
         entries = _walk(workflow)
         assert not [path for path, key, _ in entries if key == "continue-on-error"]
         conditions = [(path, value) for path, key, value in entries if key == "if"]
+        if name == "site.yml":  # WP-2.13b: only publishing is conditional, never the build
+            assert [path for path, _ in conditions] == ["/jobs/deploy"]
+            continue
         if name != "ci.yml":
             assert conditions == []
             continue
-        assert len(conditions) == 1, conditions
-        path, value = conditions[0]
-        (macos,) = _jobs_on(workflow, "macos")
-        macos_id = next(key for key, job in workflow["jobs"].items() if job is macos)
-        assert path == f"/jobs/{macos_id}"
-        assert value.replace(" ", "") == MACOS_CONDITION.replace(" ", "")
+        assert {path: value.replace(" ", "") for path, value in conditions} == {
+            "/jobs/check-macos": MACOS_CONDITION.replace(" ", ""),
+            "/jobs/wheel-macos": WHEEL_CONDITION.replace(" ", ""),
+        }
 
 
 def _jobs(all_workflows: dict[str, dict[Any, Any]]) -> list[dict[str, Any]]:
-    return [job for workflow in all_workflows.values() for job in workflow["jobs"].values()]
+    """Every job that runs the repository's code. The Pages deployment does not: it checks out
+    nothing and only publishes what the site's build job made (see the site tests below)."""
+    return [
+        job
+        for name, workflow in all_workflows.items()
+        for key, job in workflow["jobs"].items()
+        if (name, key) != ("site.yml", "deploy")
+    ]
 
 
 def test_ci_uses_the_official_mise_action_with_install(
@@ -622,8 +650,29 @@ def test_ci_has_read_only_token(all_workflows: dict[str, dict[Any, Any]]) -> Non
         assert set(permissions.values()) <= {"read", "none"}, permissions
 
 
+def test_only_the_pages_deployment_may_write(all_workflows: dict[str, dict[Any, Any]]) -> None:
+    """WP-2.13b: one job publishes the site. It has the two rights GitHub Pages needs and no
+    other, runs one pinned action and no code, and only for main of a public repository."""
+    site = all_workflows["site.yml"]
+    deploy = site["jobs"]["deploy"]
+    assert deploy["permissions"] == {"pages": "write", "id-token": "write"}
+    (step,) = deploy["steps"]
+    assert step["uses"].startswith("actions/deploy-pages@")
+    assert set(step) == {"id", "uses"}
+    assert deploy["needs"] == "build"
+    condition = " ".join(deploy["if"].split())
+    assert condition == (
+        "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
+        "!github.event.repository.private && github.event.repository.has_pages"
+    )
+    assert _commands(site["jobs"]["build"]) == ["mise run site"]
+    triggers = _triggers(site)
+    assert set(triggers) == {"pull_request", "workflow_dispatch"}
+    assert "docs/**" in triggers["pull_request"]["paths"]
+
+
 def test_ci_cancels_superseded_runs_only_on_pull_requests(workflow: dict[Any, Any]) -> None:
-    """WP-0.1 AC7: pushes to main always finish; only superseded PR runs are cancelled."""
+    """WP-0.1 AC7: runs started by hand always finish; only superseded PR runs are cancelled."""
     cancel = workflow["concurrency"]["cancel-in-progress"]
     assert str(cancel).replace(" ", "") == "${{github.event_name=='pull_request'}}"
     # A shared group on main would also drop runs that are still waiting: one group per commit.
@@ -638,7 +687,7 @@ def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any,
     assert set(triggers) == {"workflow_dispatch"}
     assert not any("schedule" in _triggers(workflow) for workflow in all_workflows.values())
     (job,) = full["jobs"].values()
-    assert _commands(job) == ["mise run setup", "mise run test-all"]
+    assert _commands(job) == ["mise run rust-install", "mise run setup", "mise run test-all"]
 
 
 # --------------------------------------------------------------------- WP-0.5 changed files
@@ -670,7 +719,7 @@ def _changes(mise: dict[str, Any], repo: Path, event: str, base: str, env: dict[
     ("paths", "expected"),
     [
         (["README.md"], "docs"),
-        (["docs/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
+        (["docs/science/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
         (["src/orss/core/grid.py"], "code"),
         (["README.md", "src/orss/core/grid.py"], "code"),
         (["tests/fixtures/readme.md"], "code"),

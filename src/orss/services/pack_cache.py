@@ -1,5 +1,5 @@
 """The cache of the starter material packs that runs build from the OpenSpecLib release:
-building them takes some 45 CPU seconds, reading a saved one a fraction of a second.
+building them takes some 5 CPU seconds, reading a saved one a fraction of a second.
 
 An entry's name is a digest of everything a pack is made from: the bytes of the release files
 read, the code and catalogues under ``orss.materials`` and ``orss.core`` (which hold the pack
@@ -29,6 +29,7 @@ from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
+from orss._folders import cache_dir
 from orss._fsutil import try_lock
 from orss.errors import MaterialError
 from orss.materials.pack import MaterialPack
@@ -73,14 +74,8 @@ def pack_cache_root() -> Path | None:
         return None
     if given:
         return Path(given)
-    try:
-        if sys.platform == "darwin":
-            base = Path.home() / "Library" / "Caches"
-        else:
-            base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    except RuntimeError:  # no home directory
-        return None
-    return base / "orss" / "material-packs"
+    base = cache_dir()
+    return None if base is None else base / "material-packs"
 
 
 @lru_cache(maxsize=1)

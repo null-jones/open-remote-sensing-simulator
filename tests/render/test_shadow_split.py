@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 from tests.render.render_helpers import WL, curve, parts_scene, plane, settings, small_camera
+from tests.render.test_specular import metal, white
 
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
@@ -183,3 +184,44 @@ def test_the_setting_is_checked_and_counted() -> None:
     few, many = RenderSettings(shadow_splits=4), RenderSettings(shadow_splits=16)
     assert tile_bytes(many, 64, 64, 8, 100) > tile_bytes(few, 64, 64, 8, 100)
     assert RenderSettings().shadow_splits == 4
+
+
+def _metalled(splits: int, seed: int, **kw: Any) -> Renderer:
+    """The wall with rough metal in its shadow and in the sun, and a mirror-smooth sheet."""
+    built = parts_scene(
+        [
+            (box_mesh(), transform_matrix((0.0, -2.0, 1.0), (0, 0, 0), (12.0, 0.4, 2.0)), [0]),
+            (*plane(1.6, 0.8, at=(-1.2, -0.4)), [1]),
+            (*plane(1.6, 0.2, at=(1.2, 1.2)), [2]),
+        ],
+        [Lambertian(curve("w", 0.7, 0.6, 0.5)), metal("steel-like", 0.3), white(0.0)],
+        Lambertian(curve("g", 0.2, 0.3, 0.4)),
+    )
+    return Renderer(
+        built,
+        small_camera(12, 12, 0.35),
+        50.0,
+        180.0,
+        settings=settings(seed=seed, samples_per_pixel=16, shadow_splits=splits, **kw),
+    )
+
+
+def test_glass_and_metal_keep_their_mean_and_do_not_depend_on_tiles() -> None:
+    """With Fresnel surfaces (whose sun is a disc with its own numbers) in shadow and in the
+    sun: |z| < 5 of each region's mean against no split, over 24 renders each, and the same
+    image from small tiles (the last bits may differ)."""
+    whole = _render(_metalled(4, 3))
+    tiled = _render(_metalled(4, 3, tile_size=5, samples_per_batch=3))
+    for name in ("dir", "sky"):
+        assert tiled[name] == pytest.approx(whole[name], rel=1e-5, abs=1e-6), name
+    shadow = whole["shadow_fraction"]
+    mine = [_render(_metalled(4, int(s))) for s in np.random.SeedSequence(41).generate_state(24)]
+    plain = [_render(_metalled(1, int(s))) for s in np.random.SeedSequence(42).generate_state(24)]
+    for mask in (shadow == 0, shadow == 1, (whole["instance_id"] == 2)):
+        assert mask.sum() >= 4
+        for values in ("dir", "sky"):
+            a = np.array([np.moveaxis(f[values], (-3, -2), (0, 1))[mask].mean(0) for f in mine])
+            b = np.array([np.moveaxis(f[values], (-3, -2), (0, 1))[mask].mean(0) for f in plain])
+            error = np.sqrt((a.var(0, ddof=1) + b.var(0, ddof=1)) / len(a))
+            z = (a.mean(0) - b.mean(0)) / np.maximum(error, 1e-9 + 1e-4 * np.abs(b.mean(0)))
+            assert np.abs(z).max() < 5, (values, z)

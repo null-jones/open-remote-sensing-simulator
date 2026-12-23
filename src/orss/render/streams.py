@@ -11,11 +11,11 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-__all__ = ["BSDF", "GLOSS", "JITTER", "MIXTURE", "PICK", "ROULETTE", "SKY", "SPECULAR"]
+__all__ = ["BSDF", "GLOSS", "JITTER", "MIXTURE", "PICK", "ROULETTE", "SKY", "SPECULAR", "SUN"]
 __all__ += ["mix", "replicate_streams", "sample_streams", "uniform"]
 
 #: the purposes: the first of the dimensions each one draws from
-JITTER, PICK, SKY, MIXTURE, BSDF, GLOSS, SPECULAR, ROULETTE = 0, 2, 3, 5, 6, 9, 10, 13
+JITTER, PICK, SKY, MIXTURE, BSDF, GLOSS, SPECULAR, ROULETTE, SUN = 0, 2, 3, 5, 6, 9, 10, 13, 14
 #: dimensions of a bounce, and bounces of a replicate, in the counter
 _DIMENSIONS, _BOUNCES = 64, 1024
 #: 2^64 over the golden ratio: the increment of SplitMix64

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cached_property
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -104,6 +105,32 @@ class TerrainSurface:
     thinning: Thinning
     filled_posts: int
     source_sha256: str
+    #: mesh cells a post spacing was split into (see :func:`refine_terrain`); 1: none
+    subdivision: int = 1
+
+    @cached_property
+    def _bounds_m(self) -> tuple[FloatArray, FloatArray]:
+        """The posts' least and greatest ``(x, y)``; looked at on every height asked for."""
+        xy = self.vertices_m[..., :2]
+        return xy.min(axis=(0, 1)), xy.max(axis=(0, 1))
+
+    @cached_property
+    def column_span_m(self) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """Least, greatest and mean ``x`` of each column of posts, kept: a footprint is looked
+        up without a pass over the mesh."""
+        x = self.vertices_m[..., 0]
+        return x.min(axis=0), x.max(axis=0), x.mean(axis=0)
+
+    @cached_property
+    def row_span_m(self) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """As :attr:`column_span_m`, ``y`` of each row."""
+        y = self.vertices_m[..., 1]
+        return y.min(axis=1), y.max(axis=1), y.mean(axis=1)
+
+    @cached_property
+    def memo(self) -> dict[object, object]:
+        """What was worked out from this surface and may be asked for again (object seats)."""
+        return {}
 
     @property
     def triangle_count(self) -> int:
@@ -192,8 +219,7 @@ class TerrainSurface:
         normal = np.empty((x.size, 3))
         filled = np.empty(x.size, dtype=bool)
         rows, cols = self.filled.shape
-        low = self.vertices_m[..., :2].min(axis=(0, 1))
-        high = self.vertices_m[..., :2].max(axis=(0, 1))
+        low, high = self._bounds_m
         for part in _chunks(x.size):
             px, py = x[part], y[part]
             # far points never reach the projections, which have limits of their own
@@ -378,7 +404,11 @@ def build_terrain(
     try:
         reference = float(full.height(0.0, 0.0))
     except OutsideTerrainError as exc:
-        raise TerrainError("extent_m", "the terrain does not cover the scene origin") from exc
+        raise TerrainError(
+            "origin",
+            f"({frame.origin_latitude_deg:g}, {frame.origin_longitude_deg:g}) is not on the "
+            "terrain: move the scene's origin into the elevation file",
+        ) from exc
     vertices[..., 2] -= reference
     step, error, kept_rows, kept_cols = _choose_step(vertices, max_triangles, max_error_m)
     if step > 1:
@@ -400,6 +430,96 @@ def build_terrain(
         filled_posts=full.filled_posts,
         source_sha256=grid.sha256,
     )
+
+
+MAX_SUBDIVISION = 32
+"""Most mesh cells a post spacing is split into along each side."""
+
+
+def refine_terrain(surface: TerrainSurface, subdivision: int) -> TerrainSurface:
+    """``surface`` with every cell split ``subdivision`` times along each side, on a smooth
+    surface through the posts.
+
+    The new vertices lie on the tensor product of Keys' cubic convolution (``a = -1/2``,
+    Catmull-Rom) of the posts over their row and column numbers: it passes through every post,
+    has a continuous slope, and is exact for a quadratic. Beyond each edge a post is
+    extrapolated as ``3 c0 - 3 c1 + c2``, which keeps that at the edges. For heights with
+    third and fourth derivatives at most ``M3`` and ``M4``, posts ``d`` apart, the error along
+    one axis is at most ``d^3 M3 / 24 + d^4 M4 / 384`` and that of the second derivative
+    ``d M3 + d^2 M4 / 12`` (in the outermost cells, where a slope rests on the extrapolated
+    post, up to twice the first term of each). It adds no detail that was measured. Reference:
+    R. G. Keys, IEEE Trans. Acoust. Speech Signal Process. 29 (1981) 1153.
+
+    Raises:
+        InvalidGeoValueError: ``subdivision`` out of range.
+        TerrainError: the surface was thinned or refined, so its posts are not evenly spaced.
+    """
+    if not 1 <= subdivision <= MAX_SUBDIVISION:
+        raise InvalidGeoValueError("subdivision", f"must be 1 to {MAX_SUBDIVISION}")
+    if subdivision == 1:
+        return surface
+    if surface.thinning.step != 1 or surface.subdivision != 1:
+        raise TerrainError("subdivision", "needs the posts as they were read")
+    n = subdivision
+    vertices = _cubic(_cubic(surface.vertices_m, n, 0), n, 1)
+    column_x = np.interp(
+        np.arange((surface.column_x.size - 1) * n + 1) / n,
+        np.arange(surface.column_x.size),
+        surface.column_x,
+    )
+    row_y = np.interp(
+        np.arange((surface.row_y.size - 1) * n + 1) / n,
+        np.arange(surface.row_y.size),
+        surface.row_y,
+    )
+    filled = _spread(_spread(surface.filled, n, 0), n, 1)
+    # in row order: heights are looked up through flat views, which would copy otherwise
+    vertices, filled = np.ascontiguousarray(vertices), np.ascontiguousarray(filled)
+    for array in (vertices, filled, column_x, row_y):
+        array.setflags(write=False)
+    return replace(
+        surface,
+        vertices_m=vertices,
+        filled=filled,
+        column_x=column_x,
+        row_y=row_y,
+        subdivision=n,
+    )
+
+
+def _cubic(posts: FloatArray, n: int, axis: int) -> FloatArray:
+    """:func:`refine_terrain`'s interpolation of ``posts`` along one axis."""
+    c = np.moveaxis(posts, axis, 0)
+    if len(c) > 2:
+        before, after = 3 * c[0] - 3 * c[1] + c[2], 3 * c[-1] - 3 * c[-2] + c[-3]
+    else:
+        before, after = 2 * c[0] - c[1], 2 * c[-1] - c[-2]
+    padded = np.concatenate([before[None], c, after[None]])
+    out = np.empty(((len(c) - 1) * n + 1, *c.shape[1:]))
+    out[::n] = c
+    for k in range(1, n):
+        t = k / n
+        weights = (
+            (-(t**3) + 2 * t**2 - t) / 2,
+            (3 * t**3 - 5 * t**2 + 2) / 2,
+            (-3 * t**3 + 4 * t**2 + t) / 2,
+            (t**3 - t**2) / 2,
+        )
+        part = out[k::n]
+        part[:] = 0.0
+        for j, weight in enumerate(weights):
+            part += weight * padded[j : j + len(c) - 1]
+    return np.moveaxis(out, 0, axis)
+
+
+def _spread(flags: NDArray[np.bool_], n: int, axis: int) -> NDArray[np.bool_]:
+    """A new vertex is marked if either post beside it is."""
+    f = np.moveaxis(flags, axis, 0)
+    out = np.zeros(((len(f) - 1) * n + 1, *f.shape[1:]), bool)
+    out[::n] = f
+    for k in range(1, n):
+        out[k::n] = f[:-1] | f[1:]
+    return np.moveaxis(out, 0, axis)
 
 
 def _within_limit(what: str, xy_m: FloatArray) -> None:

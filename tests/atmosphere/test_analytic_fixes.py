@@ -7,7 +7,7 @@ derived by hand in the test. None of it calls the code under test.
 
 Brute-force integrals are run with ``epsrel`` of 1e-8 or tighter and every test tolerance below
 is at least ten times larger than the measured disagreement of the implementation with the
-oracle (the measurements are tabulated in ``docs/physics/atmosphere.md``).
+oracle (the measurements are tabulated in ``docs/science/physics/atmosphere.md``).
 """
 
 from __future__ import annotations
@@ -1128,11 +1128,13 @@ def test_the_class_docstring_states_the_measured_accuracy_and_the_nature_of_the_
 
 
 def test_the_physics_document_states_the_same_numbers() -> None:
-    """Finding 7: the same statement in docs/physics/atmosphere.md."""
+    """Finding 7: the same statement in docs/science/physics/atmosphere.md."""
     from pathlib import Path
 
     text = " ".join(
-        (Path(__file__).parents[2] / "docs" / "physics" / "atmosphere.md").read_text().split()
+        (Path(__file__).parents[2] / "docs" / "science" / "physics" / "atmosphere.md")
+        .read_text()
+        .split()
     )
     for needle in (
         "review of 2026-12-20",

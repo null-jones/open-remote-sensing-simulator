@@ -7,7 +7,7 @@ The atmosphere is one homogeneous, plane-parallel layer that contains molecules 
 scattering) and aerosol (Angstrom extinction law, Henyey-Greenstein phase function) and
 scatters but does not otherwise absorb light, except for the aerosol's own absorption. Light is
 scattered at most once. The model is meant for tests, previews and the first validation suite;
-``docs/physics/atmosphere.md`` derives every equation and lists what it leaves out (gas
+``docs/science/physics/atmosphere.md`` derives every equation and lists what it leaves out (gas
 absorption, multiple scattering, polarisation, sky anisotropy, adjacency, refraction,
 sphericity).
 
@@ -85,11 +85,12 @@ REFERENCE_PRESSURE_HPA = 1013.25
 #: Largest slant optical depth ``tau / cos(zenith)`` the backend accepts, at any wavelength.
 MAX_SLANT_OPTICAL_DEPTH = 1.0
 #: Largest solar or view zenith angle the backend accepts, degrees (plane-parallel air mass
-#: ``sec z`` exceeds a spherical-shell value by about 1 % there; see docs/physics/atmosphere.md).
+#: ``sec z`` exceeds a spherical-shell value by about 1 % there; see
+#: docs/science/physics/atmosphere.md).
 MAX_ZENITH_DEG = 70.0
 #: Largest magnitude of the aerosol asymmetry parameter the angular quadratures are verified
 #: for (spherical albedo and diffuse irradiance agree with brute-force integration to better
-#: than 1e-7 relative for every ``|g| <= 0.999``; see docs/physics/atmosphere.md). The data
+#: than 1e-7 relative for every ``|g| <= 0.999``; see docs/science/physics/atmosphere.md). The data
 #: model allows any ``g`` in (-1, 1); the backend refuses the rest.
 MAX_ABS_ASYMMETRY = 0.999
 #: Wavelength range accepted by the backend, nm. The Rayleigh fit is stated for 250-1000 nm
@@ -118,7 +119,8 @@ _RAYLEIGH_B = 7.5 * RAYLEIGH_SECOND_MOMENT
 
 # Estimated shortfall of the single-scattering path radiance against a scalar multiple-scattering
 # solver, (slant optical depth, percent low), for the accuracy note of the tables. An envelope of
-# the reference cases in docs/physics/atmosphere.md section 5, linear in between; not a bound.
+# the reference cases in docs/science/physics/atmosphere.md section 5, linear in between; not a
+# bound.
 _PATH_BIAS_SLANT = (0.0, 0.03, 0.08, 0.23, 0.34, 0.69, 0.98)
 _PATH_BIAS_PERCENT = (0.0, 6.0, 11.0, 21.0, 31.0, 52.0, 64.0)
 
@@ -537,7 +539,7 @@ def path_radiance(
 ) -> FloatArray:
     """Single-scattered radiance leaving the top of the layer towards a sensor (no surface).
 
-    Equation (derived in docs/physics/atmosphere.md; Grainger, Eq. 6.65)::
+    Equation (derived in docs/science/physics/atmosphere.md; Grainger, Eq. 6.65)::
 
         L_path = (E0 / 4 pi) * omega * P(Theta) * mu0 / (mu0 + mu)
                  * [1 - exp(-tau (1 / mu0 + 1 / mu))]
@@ -612,7 +614,7 @@ def diffuse_radiance_downward(
 ) -> FloatArray:
     """Single-scattered radiance arriving at the bottom of the layer from one direction.
 
-    Equation (derived in docs/physics/atmosphere.md; Grainger, Eqs. 6.73 and 6.76)::
+    Equation (derived in docs/science/physics/atmosphere.md; Grainger, Eqs. 6.73 and 6.76)::
 
         I_down = (E0 / 4 pi) * omega * P(Theta_d) * mu0 / (mu0 - mu_d)
                  * [exp(-tau / mu0) - exp(-tau / mu_d)]            (mu_d != mu0)
@@ -751,7 +753,7 @@ def diffuse_horizontal_irradiance(
     Gauss-Legendre panels graded towards ``mu_d = 0`` (where the kernel varies on the scale
     ``tau``) and towards ``mu_d = mu0`` (the forward peak).
     Accuracy of the default nodes, measured against a brute-force ``scipy.integrate.quad``
-    integral of the phase function itself (docs/physics/atmosphere.md): relative error below
+    integral of the phase function itself (docs/science/physics/atmosphere.md): relative error below
     1e-11 for ``|g| <= 0.99`` and below 2e-9 for ``|g| <= 0.999``, at solar zenith angles 0, 45
     and 70 degrees and ``tau`` from 1e-4 to 0.3 (the integral is not oscillatory; the error
     comes from resolving the forward peak).
@@ -803,7 +805,7 @@ def diffuse_upward_transmittance(
     direction and reaches the top of the layer, so that the environment contributes
     ``t_d * <L_surface>`` to the radiance at the sensor.
 
-    Equation (derived in docs/physics/atmosphere.md)::
+    Equation (derived in docs/science/physics/atmosphere.md)::
 
         t_d = (omega / (2 mu)) integral_0^1 dmu_u  mu_u  P_bar(mu_u) K(mu_u; mu)
 
@@ -949,7 +951,7 @@ def spherical_albedo(
 
     Definition used: for radiance ``L0`` incident isotropically on the bottom of the layer from
     the surface (flux ``pi L0``), ``s`` is the fraction of that flux that, scattered once in the
-    layer, returns to the bottom boundary. Derivation (docs/physics/atmosphere.md)::
+    layer, returns to the bottom boundary. Derivation (docs/science/physics/atmosphere.md)::
 
         s = omega * integral_0^1 dmu_u integral_0^1 dmu_d  P_bar(mu_u, mu_d)
             * mu_u mu_d / (mu_u + mu_d) * [1 - exp(-tau (1 / mu_u + 1 / mu_d))]
@@ -972,7 +974,7 @@ def spherical_albedo(
 
     Accuracy of the default quadrature, against a brute-force ``scipy.integrate.quad`` integral
     over both cosines and the azimuth of the phase function itself (table in
-    docs/physics/atmosphere.md): relative error below 1e-7 for ``|g| <= 0.999`` and ``tau``
+    docs/science/physics/atmosphere.md): relative error below 1e-7 for ``|g| <= 0.999`` and ``tau``
     from 1e-4 to 1.
 
     Args:
@@ -1034,7 +1036,7 @@ def _accuracy_note(slant_optical_depth: float) -> str:
     return (
         f"single-scattering; estimated accuracy (not a bound): path radiance about {percent:.0f}% "
         f"low at slant optical depth {slant_optical_depth:.2f}, the largest on this grid "
-        "(docs/physics/atmosphere.md section 5)"
+        "(docs/science/physics/atmosphere.md section 5)"
     )
 
 
@@ -1061,13 +1063,13 @@ class AnalyticBackend:
     - the isotropic sky misstates the diffuse irradiance on a 30 degree slope by 20 to 65 %
       and in shadow by a factor of 2 to 4.
 
-    The table of cases is in ``docs/physics/atmosphere.md`` section 5. The returned tables'
+    The table of cases is in ``docs/science/physics/atmosphere.md`` section 5. The returned tables'
     ``approximation`` text carries an estimate of the path radiance error for their own slant
     optical depth.
 
     Single scattering omits multiple scattering (largest in the blue and for thick layers),
     gas absorption, polarisation, sphericity and refraction; the isotropic sky discards the
-    angular distribution of the sky. ``docs/physics/atmosphere.md`` lists the cases.
+    angular distribution of the sky. ``docs/science/physics/atmosphere.md`` lists the cases.
 
     Implements :class:`~orss.atmosphere.model.Backend`. The tables are built with
     :meth:`AtmosphereTables.from_simple_products` (there is no line structure, so the

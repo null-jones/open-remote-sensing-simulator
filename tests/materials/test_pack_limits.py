@@ -29,7 +29,7 @@ from orss.materials import MaterialPack, build_pack
 from orss.materials.pack import DEFAULT_PACK_LIMITS, TIGHT_PACK_LIMITS, PackLimits
 
 PROBE = Path(__file__).parent / "loadprobe.py"
-DOCS = Path(__file__).parents[2] / "docs" / "physics" / "materials.md"
+DOCS = Path(__file__).parents[2] / "docs" / "science" / "physics" / "materials.md"
 
 #: A grid of 20,001 points (twice the default limit of 10,000): the reviewer's attack used
 #: 200,000 points and 1,000 rows (10.7 GB); this is a tenth of the points and a third of the rows.

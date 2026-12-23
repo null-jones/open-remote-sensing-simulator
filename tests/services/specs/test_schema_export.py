@@ -54,6 +54,7 @@ def test_export_is_deterministic(tmp_path: Path) -> None:
         "sensor.schema.json",
         "atmosphere.schema.json",
         "run.schema.json",
+        "dataset.schema.json",
         "material_pack_build_request.schema.json",
     }
     assert all(text.endswith(b"\n") for text in first.values())

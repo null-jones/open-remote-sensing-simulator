@@ -3,23 +3,29 @@
 # The two check jobs must keep identical steps (tests/test_tooling.py checks this).
 # A documentation-only change runs `check-docs`; the jobs themselves always run, so a required
 # check always reports. `mise run changes` decides, and prints 'code' whenever unsure.
+#
+# Not on every push to main: that used up the owner's Actions minutes in two days (2026-12-22).
+# Each merge is checked on the maintainer's machine first; this workflow is started by hand for a
+# batch of merges and before a release: `gh workflow run ci.yml`.
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also check and build the wheel on macOS (its minutes count ten times)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per pull request, and one per commit elsewhere. With one group for all of main, GitHub
-  # drops a waiting run when a newer push arrives, and a documentation push could then hide code
-  # that was never checked (it happened on 2026-12-22).
+  # One group per pull request, and one per commit elsewhere, so that a run started for one commit
+  # never drops a waiting run for another.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  # Cancel superseded runs on pull requests only; every push to main runs to completion.
+  # Cancel superseded runs on pull requests only; a run started by hand always finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -30,6 +36,8 @@ jobs:
     name: check (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 45  # 22 to 31 minutes on two cores, depending on the machine
+    env:
+      ORSS_REQUIRE_RUST: "1"  # a missing toolchain or core is a failure here, never a skip
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +48,16 @@ jobs:
           version: 2026.12.4
           install: true
           cache: true
+      - name: Cache the Rust build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-${{ hashFiles('rust/**/*.rs', 'rust/**/*.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-
+      - name: Rust toolchain
+        run: mise run rust-install
       - name: Setup
         run: mise run setup
       - name: Check
@@ -52,13 +70,18 @@ jobs:
           else
             mise run check
           fi
+      # The wheel is built from what `setup` compiled, so this costs little.
+      - name: Wheel
+        run: mise run rust-wheel
 
-  # macOS minutes are expensive on private repositories: manual dispatch only.
+  # macOS runner minutes are the costly ones: only when asked for in a manual run.
   check-macos:
     name: check (macos)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      ORSS_REQUIRE_RUST: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +92,16 @@ jobs:
           version: 2026.12.4
           install: true
           cache: true
+      - name: Cache the Rust build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-${{ hashFiles('rust/**/*.rs', 'rust/**/*.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-
+      - name: Rust toolchain
+        run: mise run rust-install
       - name: Setup
         run: mise run setup
       - name: Check
@@ -81,6 +114,67 @@ jobs:
           else
             mise run check
           fi
+      # The wheel is built from what `setup` compiled, so this costs little.
+      - name: Wheel
+        run: mise run rust-wheel
+
+  # macOS runner minutes are the costly ones, so the macOS wheel is built only when
+  # a pull request changes the Rust sources, the pin or this workflow, or when asked for in a manual
+  # run. The Linux wheel is built and tested by check-ubuntu in every run.
+  rust-changes:
+    name: rust changes (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Find changes to the Rust core
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: echo "changed=$(mise run rust-changes)" >> "$GITHUB_OUTPUT"
+
+  wheel-macos:
+    name: wheel (macos arm64)
+    needs: rust-changes
+    if: inputs.macos || (github.event_name == 'pull_request' && needs.rust-changes.outputs.changed == 'true')
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      ORSS_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Cache the Rust build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-${{ hashFiles('rust/**/*.rs', 'rust/**/*.toml') }}
+          restore-keys: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'rust/Cargo.lock') }}-
+      - name: Rust toolchain
+        run: mise run rust-install
+      - name: Setup
+        run: mise run setup
+      - name: Wheel
+        run: mise run rust-wheel
 
   # The optional Mitsuba renderer on the LLVM backend.
   render-ubuntu:
@@ -140,7 +234,7 @@ jobs:
         run: |
           # Check whenever unsure: no base (manual run, new branch) or a base we do not have.
           if [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA...HEAD" -- \
-              studio docs/openapi.json schemas mise.toml .github/workflows/ci.yml; then
+              studio docs/openapi.json schemas scripts/notices.py mise.toml .github/workflows/ci.yml; then
             echo "Neither the Studio nor the API changed: nothing to check."
           else
             mise run studio-setup

@@ -1,0 +1,21 @@
+# The Rust rendering core (ADR-0006). `core` is plain Rust, `python` is the boundary.
+# How to build and test it: docs/development/rust.md.
+[workspace]
+resolver = "3"
+members = ["core", "python"]
+
+[workspace.package]
+# The same version as `orss` (src/orss/__init__.py), written the way Cargo writes it.
+version = "0.1.0-dev.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+pyo3 = "=0.30.1"
+
+[profile.release]
+# The integer hashes wrap by name; anything else that overflows is a fault.
+overflow-checks = true
+# A panic must unwind, so that the boundary can turn it into a Python exception.
+panic = "unwind"

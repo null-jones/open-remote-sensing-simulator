@@ -7,7 +7,7 @@ only ever compared with the known ones; nothing is resolved as a path from a cal
 
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict
 
@@ -44,6 +44,8 @@ class PresetInfo(_Model):
 
 class PresetText(PresetInfo):
     text: str
+    nadir_gsd_m: float | None = None
+    """For a sensor: the ground length of a pixel seen straight down from its own platform."""
 
 
 class ExampleSummary(_Model):
@@ -54,10 +56,32 @@ class ExampleSummary(_Model):
 
 class Example(ExampleSummary):
     text: str
+    nadir_gsd_m: float | None = None
+    """For a sensor: the ground length of a pixel seen straight down from its own platform."""
 
 
 def _shown(value: object) -> str:
     return escape_text(repr(value), 100)
+
+
+def _nadir_gsd_m(text: str, source: str) -> float:
+    """A sensor's GSD at nadir: ``gsd_m`` itself, or for a frame camera altitude (m) x pixel
+    pitch / focal length, as in :mod:`orss.services.geometry.camera`."""
+    # Imported here: the models are heavy and listing presets or examples does not need them.
+    from orss.instrument.spec.models import FramingCamera, SensorSpec
+    from orss.services.specs.documents import load_text
+
+    spec = load_text(text.encode("utf-8"), kind="sensor", source=source)
+    sensor = cast(SensorSpec, spec)
+    camera = sensor.camera
+    if isinstance(camera, FramingCamera):
+        return (
+            sensor.platform.altitude_m
+            * camera.pixel_pitch_um
+            * 1e-6
+            / (camera.focal_length_mm * 1e-3)
+        )
+    return camera.gsd_m
 
 
 def schema_kinds() -> tuple[str, ...]:
@@ -98,7 +122,8 @@ def get_preset(kind: str, preset_id: str) -> PresetText:
     for info in list_all_presets():
         if (info.kind, info.id) == (kind, preset_id):
             text = preset_file(info.kind, info.id).read_text(encoding="utf-8")
-            return PresetText(kind=info.kind, id=info.id, text=text)
+            gsd = _nadir_gsd_m(text, f"preset:{info.id}") if info.kind == "sensor" else None
+            return PresetText(kind=info.kind, id=info.id, text=text, nadir_gsd_m=gsd)
     known = ", ".join(f"{i.kind}/{i.id}" for i in list_all_presets())
     raise UnknownPresetError(f"no preset {_shown(kind)}/{_shown(preset_id)}; presets are {known}")
 
@@ -135,6 +160,8 @@ def get_example(kind: str, name: str) -> Example:
     """
     for summary, path in _examples():
         if (summary.kind, summary.name) == (kind, name):
-            return Example(**summary.model_dump(), text=path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            gsd = _nadir_gsd_m(text, f"example:{name}") if kind == "sensor" else None
+            return Example(**summary.model_dump(), text=text, nadir_gsd_m=gsd)
     known = ", ".join(f"{s.kind}/{s.name}" for s in list_examples())
     raise UnknownExampleError(f"no example {_shown(kind)}/{_shown(name)}; examples are {known}")

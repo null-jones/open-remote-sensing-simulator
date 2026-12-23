@@ -1,0 +1,193 @@
+/* The Studio's look (studio/src/ui/tokens.css): neutral greys, one lime accent. */
+@font-face {
+  font-family: 'ORSS Bench Sans';
+  font-weight: 200 900;
+  font-display: swap;
+  src: url('fonts/orss-bench-sans.woff2') format('woff2');
+}
+
+:root {
+  --md-text-font: 'ORSS Bench Sans', 'Segoe UI', system-ui, sans-serif;
+  --md-code-font: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-family: var(--md-text-font);
+}
+
+[data-md-color-scheme='default'] {
+  --orss-bg: #f6f6f6;
+  --orss-panel: #ffffff;
+  --orss-line: #d2d2d2;
+  --orss-ink: #1a1a1a;
+  --orss-muted: #595959;
+  --orss-accent: #4d6b00;
+  --orss-on-accent: #ffffff;
+}
+
+[data-md-color-scheme='slate'] {
+  --orss-bg: #171717;
+  --orss-panel: #1f1f1f;
+  --orss-line: #363636;
+  --orss-ink: #ececec;
+  --orss-muted: #a8a8a8;
+  --orss-accent: #b9d65c;
+  --orss-on-accent: #161a08;
+}
+
+[data-md-color-scheme] {
+  --md-default-bg-color: var(--orss-bg);
+  --md-default-fg-color: var(--orss-ink);
+  --md-default-fg-color--light: var(--orss-muted);
+  --md-default-fg-color--lighter: var(--orss-line);
+  --md-default-fg-color--lightest: var(--orss-line);
+  --md-typeset-color: var(--orss-ink);
+  --md-typeset-a-color: var(--orss-accent);
+  --md-primary-fg-color: var(--orss-panel);
+  --md-primary-bg-color: var(--orss-ink);
+  --md-primary-bg-color--light: var(--orss-muted);
+  --md-accent-fg-color: var(--orss-accent);
+  --md-accent-bg-color: var(--orss-on-accent);
+  --md-accent-fg-color--transparent: color-mix(in srgb, var(--orss-accent) 14%, transparent);
+  --md-typeset-mark-color: color-mix(in srgb, var(--orss-accent) 30%, transparent);
+  --md-code-bg-color: var(--orss-panel);
+  --md-code-fg-color: var(--orss-ink);
+  --md-footer-bg-color: var(--orss-panel);
+  --md-footer-bg-color--dark: var(--orss-panel);
+  --md-footer-fg-color: var(--orss-ink);
+  --md-footer-fg-color--light: var(--orss-muted);
+  --md-footer-fg-color--lighter: var(--orss-muted);
+}
+
+/* One of each pair of pictures, by the theme chosen on the page. */
+[data-md-color-scheme='default'] .only-dark,
+[data-md-color-scheme='slate'] .only-light {
+  display: none !important;
+}
+
+.md-typeset a {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.md-typeset .headerlink,
+.md-typeset .md-button {
+  text-decoration: none;
+}
+:focus-visible {
+  outline: 2px solid var(--orss-ink);
+  outline-offset: 2px;
+}
+.md-typeset .md-button {
+  border: 1px solid var(--orss-muted);
+  border-radius: 6px;
+  color: var(--orss-ink);
+}
+.md-typeset .md-button:not(.md-button--primary) {
+  background: transparent;
+  color: var(--orss-ink);
+}
+.md-typeset .md-button--primary {
+  background: var(--orss-accent);
+  border-color: var(--orss-accent);
+  color: var(--orss-on-accent);
+}
+.md-typeset .downloads .md-button:hover,
+.md-typeset .downloads .md-button:focus-visible,
+.md-typeset .home-hero .md-button:not(.md-button--primary):hover {
+  background: var(--orss-ink);
+  border-color: var(--orss-ink);
+  color: var(--orss-bg);
+}
+
+/* A name of code in a table stays one word; the table scrolls if it must. */
+.md-typeset table code {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+/* Home. */
+.home-hero {
+  text-align: center;
+  padding-block: 1.6rem 0.8rem;
+}
+.home-hero img {
+  margin-inline: auto;
+}
+.md-typeset .home-hero h1 {
+  max-width: 30ch;
+  margin: 1.2rem auto 0.6rem;
+  font-size: clamp(1.6rem, 1rem + 2.4vw, 2.4rem);
+  font-weight: 600;
+  color: var(--orss-ink);
+  text-wrap: balance;
+}
+.home-lead {
+  max-width: 56ch;
+  margin-inline: auto;
+  font-size: 0.95rem;
+}
+.downloads {
+  margin-top: 1.4rem;
+}
+@media (max-width: 599px) {
+  .md-typeset .downloads .md-button {
+    flex-basis: 100%;
+  }
+}
+.downloads p {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+}
+.md-typeset .home-hero .headerlink {
+  display: none;
+}
+.md-typeset .downloads .md-button {
+  flex: 0 1 12rem;
+  text-align: center;
+  padding: 0.75rem 1.2rem;
+  font-size: 0.9rem;
+}
+.home-note {
+  max-width: 52ch;
+  margin-inline: auto;
+  color: var(--orss-muted);
+}
+.md-typeset figure.home-picture,
+.md-typeset .home-gallery figure {
+  display: block;
+  width: 100%;
+  margin: 1.2rem 0;
+}
+/* The picture is 560 px wide: shown much larger it only gets soft. */
+.md-typeset figure.home-picture {
+  max-width: 40rem;
+  margin-inline: auto;
+}
+.md-typeset figure img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--orss-line);
+  border-radius: 6px;
+}
+.md-typeset figure figcaption {
+  max-width: none;
+  margin: 0.5rem 0;
+  color: var(--orss-muted);
+  font-style: normal;
+}
+.home-gallery,
+.home-ways {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  align-items: start;
+}
+.home-ways > div {
+  height: 100%;
+  padding: 0 1rem;
+  background: var(--orss-panel);
+  border: 1px solid var(--orss-line);
+  border-radius: 6px;
+}
+.md-typeset .home-ways h3 {
+  margin-top: 1rem;
+}
