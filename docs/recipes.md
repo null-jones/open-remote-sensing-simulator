@@ -36,6 +36,9 @@ published and go unconverted on the models' needle-shaped triangles. There is no
 A mobile home's roof and walls are one of a few measured light or neutral paints and plastics;
 dark green has a 1 in 20 share.
 
+In the car park layouts other than `rows`, a broadleaf tree is four times as likely as a conifer,
+and dead leaves and twigs lie in the grass below the trees.
+
 ## Real vehicles and plants
 
 With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
