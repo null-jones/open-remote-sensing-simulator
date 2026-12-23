@@ -4,14 +4,18 @@ A running Studio holds a lock and keeps a record, both in a folder only its user
 port it listens on and its access token. A second start trusts neither the port nor whoever
 answers on it. It sends a fresh nonce and accepts only an answer keyed with the token from the
 record (:func:`answers`), so the token itself is never sent; then it opens the browser with a
-one-time stand-in for the token (:func:`opening_url`), so that the token is not in the
-command line of the browser, which other users of the machine can read.
+one-time stand-in for the token (:func:`opening_url`). A command line can be read by other
+users of the machine, who could use even that stand-in before the browser does, so where the
+browser is given its address as an argument it gets a private file that forwards to it
+(:meth:`Instance.forwarding_page`).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
+import html
 import http.client
 import json
 import os
@@ -26,13 +30,15 @@ from typing import Literal
 
 from orss._folders import data_dir
 from orss._fsutil import try_lock
-from orss.errors import JobError, OrssError
+from orss.errors import OrssError
 from orss.services.jobs import JobRunner
 
 __all__ = [
     "HELLO_PATH",
     "HOST",
     "PREFERRED_PORT",
+    "PRINTED_TICKET_S",
+    "QUIT_PATH",
     "Claim",
     "Instance",
     "Record",
@@ -41,6 +47,7 @@ __all__ = [
     "answers",
     "listening_socket",
     "opening_url",
+    "quit_running",
     "running_jobs",
     "stop_jobs",
 ]
@@ -48,11 +55,15 @@ __all__ = [
 HOST = "127.0.0.1"
 PREFERRED_PORT = 8000
 HELLO_PATH = "/api/v1/studio/hello"
+QUIT_PATH = "/api/v1/studio/quit"
 
 _TICKET_S = 120.0
 """How long a browser has to use the address it was opened with."""
 PRINTED_TICKET_S = 3600.0
 """How long an address printed for a person to open stays good."""
+
+_WAIT_SAID_S = 3.0
+"""A second start that has waited this long says what it waits for."""
 
 _UNFINISHED: tuple[Literal["queued", "starting", "running"], ...] = (
     "queued",
@@ -73,6 +84,8 @@ class Record:
 
     port: int
     token: str
+    version: str = ""
+    """The ORSS version that runs; empty if it did not say."""
 
 
 @dataclass(frozen=True)
@@ -89,11 +102,13 @@ class Instance:
     """The lock and record of the Studio of one workspace.
 
     Args:
-        workspace: the workspace served; two workspaces have two Studios.
+        workspace: the workspace served, made if it is missing; two workspaces have two
+            Studios. It is told apart by its folder on disk, not by how it was typed.
         folder: where to keep the files; by default in the user's data folder.
 
     Raises:
         StudioError: no folder is given and there is no home directory.
+        OSError: the workspace cannot be made.
     """
 
     def __init__(self, workspace: Path, *, folder: Path | None = None) -> None:
@@ -102,7 +117,10 @@ class Instance:
             if base is None:
                 raise StudioError("There is no home directory to keep the running ORSS in.")
             folder = base / "studio"
-        key = hashlib.sha256(os.fsencode(os.path.realpath(workspace))).hexdigest()[:16]
+        workspace.mkdir(parents=True, exist_ok=True)
+        found = workspace.stat()
+        key = hashlib.sha256(f"{found.st_dev}:{found.st_ino}".encode()).hexdigest()[:16]
+        self._key = key
         self.folder = folder
         self.lock_path = folder / f"{key}.lock"
         self.record_path = folder / f"{key}.json"
@@ -113,29 +131,75 @@ class Instance:
         wait_s: float = 60.0,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
+        waiting: Callable[[str], None] = lambda line: None,
     ) -> Claim | Record:
         """The lock, if no Studio holds it; else the record of the one that does, once it has
-        proved itself. One that is still starting or quitting is waited for.
+        proved itself. One that is still starting or quitting is waited for, and ``waiting`` is
+        told once if that takes a while.
 
         Raises:
             StudioError: the holder did not answer within ``wait_s``.
         """
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.folder.chmod(0o700)
-        deadline = monotonic() + wait_s
+        start = monotonic()
+        said = False
         while True:
             descriptor = try_lock(self.lock_path)
             if descriptor is not None:
+                os.ftruncate(descriptor, 0)
+                os.write(descriptor, str(os.getpid()).encode())
                 self.forget()  # left by a Studio that was killed
+                self.sweep(every=True)
                 return Claim(descriptor)
             record = self.read()
             if record is not None and answers(record):
                 return record
-            if monotonic() >= deadline:
+            waited = monotonic() - start
+            if waited >= wait_s:
                 raise StudioError(
-                    "ORSS is already running but does not answer. End its process and try again."
+                    f"ORSS is already running ({self._holder()}) but does not answer. End that "
+                    "process and try again."
                 )
+            if waited >= _WAIT_SAID_S and not said:
+                said = True
+                waiting(f"Waiting for ORSS, which is already running ({self._holder()}) …")
             sleep(0.2)
+
+    def _holder(self) -> str:
+        try:
+            text = self.lock_path.read_text(encoding="ascii").strip()
+        except (OSError, ValueError):
+            text = ""
+        return f"process {text}" if text.isdigit() else "its process id is unknown"
+
+    def forwarding_page(self, url: str) -> Path:
+        """A file only its user can read that sends a browser to ``url``, an address of
+        :func:`opening_url`. It is removed when the ticket in the address is used or expires.
+        """
+        expires, nonce = url.partition("token=")[2].split(".")[:2]
+        path = self.folder / f"{self._key}.open-{expires}-{nonce}.html"
+        address = html.escape(url, quote=True)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(
+                '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+                f'<meta http-equiv="refresh" content="0;url={address}"><title>ORSS</title>'
+                f'<a href="{address}">Open ORSS Studio</a>\n'
+            )
+        return path
+
+    def sweep(
+        self, *, used: str | None = None, every: bool = False, now: float | None = None
+    ) -> None:
+        """Remove forwarding pages: those of expired tickets, the one of the ticket ``used``
+        and, with ``every``, all of them."""
+        now = time.time() if now is None else now
+        for path in self.folder.glob(f"{self._key}.open-*.html"):
+            expires, _, nonce = path.stem.partition(".open-")[2].partition("-")
+            if every or nonce == used or not expires.isdigit() or int(expires) < now:
+                with contextlib.suppress(OSError):
+                    path.unlink()
 
     def write(self, record: Record) -> None:
         """Keep the record, readable by its user only (call with the lock held)."""
@@ -143,7 +207,9 @@ class Instance:
         part.unlink(missing_ok=True)
         descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            json.dump({"port": record.port, "token": record.token}, stream)
+            json.dump(
+                {"port": record.port, "token": record.token, "version": record.version}, stream
+            )
         part.replace(self.record_path)
 
     def read(self) -> Record | None:
@@ -151,11 +217,12 @@ class Instance:
         try:
             data = json.loads(self.record_path.read_text(encoding="utf-8"))
             port, token = data["port"], data["token"]
+            version = str(data.get("version", ""))
         except (OSError, ValueError, KeyError, TypeError):
             return None
         if not (isinstance(port, int) and 0 < port < 65536 and isinstance(token, str) and token):
             return None
-        return Record(port, token)
+        return Record(port, token, version)
 
     def forget(self) -> None:
         self.record_path.unlink(missing_ok=True)
@@ -207,6 +274,8 @@ class StudioSession:
         self.record = record
         self.on_quit: Callable[[], None] = lambda: None
         """Ends the server; set by whoever runs it."""
+        self.on_redeemed: Callable[[str], None] = lambda nonce: None
+        """Told the nonce of each ticket that was used."""
         self._clock = clock
         self._used: set[str] = set()
         self._lock = threading.Lock()
@@ -227,6 +296,7 @@ class StudioSession:
             if int(expires) < self._clock() or nonce in self._used:
                 return False
             self._used.add(nonce)
+        self.on_redeemed(nonce)
         return True
 
 
@@ -261,17 +331,46 @@ def _unfinished(runner: JobRunner, state: Literal["queued", "starting", "running
             return ids
 
 
-def running_jobs(runner: JobRunner) -> int:
-    """The jobs that have not ended: queued, starting or running."""
-    return sum(len(_unfinished(runner, state)) for state in _UNFINISHED)
+def running_jobs(runner: JobRunner) -> int | None:
+    """The jobs that have not ended: queued, starting or running. ``None`` if that cannot be
+    told, for example because the workspace was removed or is read-only."""
+    try:
+        return sum(len(_unfinished(runner, state)) for state in _UNFINISHED)
+    except (OrssError, OSError):
+        return None
 
 
 def stop_jobs(runner: JobRunner) -> None:
     """Cancel every job that has not ended, the waiting ones first so that none starts in the
-    place of a stopped one. A running job stops in its own process, also after the server."""
+    place of a stopped one. A running job stops in its own process, also after the server.
+    Jobs that cannot be read or cancelled are left: they must not keep ORSS from quitting."""
     for state in _UNFINISHED:
-        for job_id in _unfinished(runner, state):
-            try:
+        try:
+            ids = _unfinished(runner, state)
+        except (OrssError, OSError):
+            continue
+        for job_id in ids:
+            with contextlib.suppress(OrssError, OSError):
                 runner.cancel(job_id)
-            except JobError:
-                continue  # an unreadable job must not keep ORSS from quitting
+
+
+def quit_running(record: Record, *, timeout_s: float = 30.0) -> bool:
+    """Ask a running Studio to quit and leave its jobs running. The token is sent, so only call
+    this for a record that has just proved itself (:func:`answers`, :meth:`Instance.claim`)."""
+    connection = http.client.HTTPConnection(HOST, record.port, timeout=timeout_s)
+    try:
+        connection.request(
+            "POST",
+            QUIT_PATH,
+            body=json.dumps({"jobs": "keep"}),
+            headers={
+                "Authorization": f"Bearer {record.token}",
+                "Content-Type": "application/json",
+            },
+        )
+        response = connection.getresponse()
+        return response.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()

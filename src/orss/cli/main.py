@@ -477,6 +477,13 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         browser: Annotated[
             bool, typer.Option(help="Open the browser; otherwise print the address.")
         ] = True,
+        print_address: Annotated[
+            bool,
+            typer.Option(
+                "--print-address",
+                help="Only print a fresh one-time address of the running ORSS.",
+            ),
+        ] = False,
         studio_dir: Annotated[
             Path | None, typer.Option("--studio", help="Directory of the built Web Studio.")
         ] = None,
@@ -498,8 +505,12 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
             run_studio(
                 workspace,
                 say=lambda line: typer.echo(line, err=True),
+                ask=(lambda question: typer.confirm(question, err=True))
+                if sys.stdin.isatty()
+                else None,
                 port=port,
                 browse=browser,
+                print_address=print_address,
                 studio_dir=studio_dir,
                 test_operations=test_operations,
             )

@@ -152,5 +152,10 @@ def create_app(settings: ServerSettings) -> FastAPI:
         cookie_name="orss_token" if session is None else f"orss_token_{session.record.port}",
         redeem=None if session is None else session.redeem,
         open_paths=() if session is None else (HELLO_PATH,),
+        **(
+            {}
+            if session is None
+            else {"unauthorized": "Run `orss studio` again to open a signed-in page."}
+        ),
     )
     return app

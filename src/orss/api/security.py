@@ -8,13 +8,16 @@ no CORS headers, requires JSON bodies (which a cross-site form cannot send) and 
 size.
 """
 
+import base64
+import hashlib
 import hmac
+import json
 from collections.abc import Callable, Collection
 from urllib.parse import parse_qsl, quote, urlencode
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import cookie_parser
-from starlette.responses import RedirectResponse
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from orss.api.errors import error_response
@@ -32,6 +35,32 @@ CONTENT_SECURITY_POLICY = (
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MAX_BODY_BYTES = 8 * 1024 * 1024
 """A document is at most 4 MiB; JSON escaping makes its request somewhat larger."""
+
+
+_SIGN_IN_HINT = (
+    "Open the address with ?token= that the server printed when it started, or "
+    "send Authorization: Bearer <token>."
+)
+
+
+def _forwarding_page(target: str) -> HTMLResponse:
+    """A page of this server that goes on to ``target``, replacing its own address in the
+    history. A redirect would not do: a ticket may arrive by a navigation that a local file
+    started, and a ``SameSite=Strict`` cookie is then not sent along the redirect."""
+    script = f"location.replace({json.dumps(target)})"
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    return HTMLResponse(
+        f'<!doctype html><meta charset="utf-8"><title>ORSS</title><script>{script}</script>',
+        headers={
+            "Content-Security-Policy": (
+                f"default-src 'none'; script-src 'sha256-{digest}'; base-uri 'none'; "
+                "frame-ancestors 'none'"
+            ),
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 def _hostname(host: str) -> str:
@@ -52,6 +81,7 @@ class SecurityMiddleware:
         cookie_name: str = _TOKEN_COOKIE,
         redeem: Callable[[str], bool] | None = None,
         open_paths: Collection[str] = (),
+        unauthorized: str = _SIGN_IN_HINT,
     ) -> None:
         """``redeem`` accepts a one-time stand-in for the token in ``?token=``; ``open_paths``
         are served without a token (they are still subject to the Host and Origin rules)."""
@@ -59,6 +89,7 @@ class SecurityMiddleware:
         self.cookie_name = cookie_name
         self.redeem = redeem
         self.open_paths = frozenset(open_paths)
+        self.unauthorized = unauthorized
         self.token = None if token is None else token.encode()
         self.hosts = LOOPBACK_HOSTS | {h.lower() for h in allowed_hosts}
         self.origins = {o.rstrip("/").lower() for o in allowed_origins}
@@ -84,8 +115,8 @@ class SecurityMiddleware:
             presented.encode("utf-8", "replace"), self.token
         )
 
-    def _authenticate(self, scope: Scope, headers: Headers) -> tuple[bool, RedirectResponse | None]:
-        """Whether the request may go on, or the redirect that swaps ``?token=`` for a cookie.
+    def _authenticate(self, scope: Scope, headers: Headers) -> tuple[bool, Response | None]:
+        """Whether the request may go on, or the answer that swaps ``?token=`` for a cookie.
         The token is removed from the scope first, so that no log or route ever sees it."""
         assert self.token is not None  # noqa: S101 - only asked with a token
         pairs = parse_qsl(scope["query_string"].decode("latin-1"), keep_blank_values=True)
@@ -93,21 +124,25 @@ class SecurityMiddleware:
         rest = urlencode([(k, v) for k, v in pairs if k != "token"])
         if offered:
             scope["query_string"] = rest.encode("ascii")
-            if scope["method"] == "GET" and (
-                self._matches(offered[0]) or (self.redeem is not None and self.redeem(offered[0]))
-            ):
+            if scope["method"] == "GET":
                 # One leading slash: "//host" would send the browser elsewhere.
                 target = "/" + quote(scope["path"].lstrip("/"))
-                response = RedirectResponse(target + (f"?{rest}" if rest else ""), 303)
-                response.set_cookie(
-                    self.cookie_name,
-                    self.token.decode(),
-                    httponly=True,
-                    samesite="strict",
-                    path="/",
-                )
-                response.headers["Referrer-Policy"] = "no-referrer"
-                return False, response
+                target += f"?{rest}" if rest else ""
+                response: Response | None = None
+                if self._matches(offered[0]):
+                    response = RedirectResponse(target, 303)
+                    response.headers["Referrer-Policy"] = "no-referrer"
+                elif self.redeem is not None and self.redeem(offered[0]):
+                    response = _forwarding_page(target)
+                if response is not None:
+                    response.set_cookie(
+                        self.cookie_name,
+                        self.token.decode(),
+                        httponly=True,
+                        samesite="strict",
+                        path="/",
+                    )
+                    return False, response
         scheme, _, bearer = headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer" and self._matches(bearer.strip()):
             return True, None
@@ -133,17 +168,12 @@ class SecurityMiddleware:
             await refuse(*refusal)
             return
         if self.token is not None and scope["path"] not in self.open_paths:
-            allowed, redirect = self._authenticate(scope, headers)
-            if redirect is not None:
-                await redirect(scope, receive, send)
+            allowed, answer = self._authenticate(scope, headers)
+            if answer is not None:
+                await answer(scope, receive, send)
                 return
             if not allowed:
-                await refuse(
-                    401,
-                    "unauthorized",
-                    "Open the address with ?token= that the server printed when it started, or "
-                    "send Authorization: Bearer <token>.",
-                )
+                await refuse(401, "unauthorized", self.unauthorized)
                 return
 
         too_large = f"The request body is over {self.max_body_bytes} bytes."

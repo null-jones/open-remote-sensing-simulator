@@ -32,12 +32,12 @@ def hello(context: ContextDep, nonce: Annotated[str, Query(pattern=r"^[0-9a-f]{3
 
 @router.post("/studio/quit", operation_id="quitStudio")
 def quit_studio(context: ContextDep, request: QuitRequest) -> QuitResult:
-    """End the server. With jobs that have not ended and no choice of what becomes of them,
-    nothing is done and their number is returned."""
+    """End the server. With jobs that have not ended, or that cannot be read, and no choice of
+    what becomes of them, nothing is done and their number is returned."""
     session = _session(context)
     jobs: Literal["stop", "keep"] | None = request.jobs
     count = running_jobs(context.runner)
-    if count and jobs is None:
+    if count != 0 and jobs is None:
         return QuitResult(quit=False, running_jobs=count)
     if jobs == "stop":
         stop_jobs(context.runner)

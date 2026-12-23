@@ -938,8 +938,8 @@ export interface paths {
         put?: never;
         /**
          * Quit Studio
-         * @description End the server. With jobs that have not ended and no choice of what becomes of them,
-         *     nothing is done and their number is returned.
+         * @description End the server. With jobs that have not ended, or that cannot be read, and no choice of
+         *     what becomes of them, nothing is done and their number is returned.
          */
         post: operations["quitStudio"];
         delete?: never;
@@ -2781,9 +2781,9 @@ export interface components {
             quit: boolean;
             /**
              * Running Jobs
-             * @description Jobs that had not ended when asked.
+             * @description Jobs that had not ended when asked; null if that could not be told.
              */
-            running_jobs: number;
+            running_jobs: number | null;
         };
         /** RegionSpectrum */
         RegionSpectrum: {

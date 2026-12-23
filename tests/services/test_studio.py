@@ -1,6 +1,7 @@
 """``orss studio``: the one running Studio of a workspace, its port, proof and tickets."""
 
 import http.server
+import json
 import os
 import socket
 import stat
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.studio import (
     Claim,
     Instance,
@@ -20,6 +22,8 @@ from orss.services.studio import (
     answers,
     listening_socket,
     opening_url,
+    running_jobs,
+    stop_jobs,
 )
 
 TOKEN = "a-token-that-must-not-be-sent"  # noqa: S105
@@ -182,3 +186,129 @@ def test_a_port_another_program_listens_on_everywhere_counts_as_taken() -> None:
         taken = other.getsockname()[1]
         with listening_socket(taken) as ours:
             assert ours.getsockname()[1] != taken
+
+
+def test_a_state_folder_others_could_read_is_tightened(tmp_path: Path) -> None:
+    folder = tmp_path / "state"
+    folder.mkdir()
+    folder.chmod(0o755)
+    claim = Instance(tmp_path / "w", folder=folder).claim()
+    assert isinstance(claim, Claim)
+    if os.name == "posix":
+        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    claim.release()
+
+
+def test_a_workspace_is_one_however_it_is_written(tmp_path: Path) -> None:
+    folder = tmp_path / "state"
+    first = Instance(tmp_path / "MyWork", folder=folder)  # makes it
+    (tmp_path / "link").symlink_to(tmp_path / "MyWork", target_is_directory=True)
+    assert Instance(tmp_path / "link", folder=folder).lock_path == first.lock_path
+    other_case = tmp_path / "mywork"
+    if not other_case.exists():
+        pytest.skip("this file system tells the two spellings apart")
+    assert Instance(other_case, folder=folder).lock_path == first.lock_path
+
+
+class _Proving(http.server.BaseHTTPRequestHandler):
+    session: StudioSession
+
+    def do_GET(self) -> None:
+        nonce = self.path.partition("nonce=")[2]
+        body = json.dumps({"proof": self.session.proof(nonce)}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_a_second_start_waits_for_one_that_is_still_starting(tmp_path: Path) -> None:
+    """The first holds the lock and writes its record, and answers, only after a while."""
+    first = Instance(tmp_path / "w", folder=tmp_path / "state")
+    held = first.claim()
+    assert isinstance(held, Claim)
+    now = [0.0]
+    said: list[str] = []
+    with http.server.HTTPServer(("127.0.0.1", 0), _Proving) as server:
+        record = Record(server.server_address[1], TOKEN)
+        _Proving.session = StudioSession(record)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+
+        def sleep(seconds: float) -> None:
+            now[0] += 1.0
+            if now[0] == 10:
+                first.write(record)
+
+        try:
+            found = first.claim(sleep=sleep, monotonic=lambda: now[0], waiting=said.append)
+        finally:
+            server.shutdown()
+    held.release()
+    assert found == record
+    assert len(said) == 1
+    assert f"process {os.getpid()}" in said[0]
+
+
+def test_a_holder_that_never_answers_is_named(tmp_path: Path) -> None:
+    instance = Instance(tmp_path / "w", folder=tmp_path / "state")
+    held = instance.claim()
+    assert isinstance(held, Claim)
+    now = [0.0]
+    said: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        now[0] += 0.5
+
+    with pytest.raises(StudioError, match=f"process {os.getpid()}"):
+        instance.claim(
+            wait_s=10,
+            sleep=sleep,
+            monotonic=lambda: now[0],
+            waiting=lambda line: said.append(now[0]),
+        )
+    assert said == [3.0]
+    held.release()
+
+
+def test_forwarding_pages_are_private_and_go_when_used_or_expired(tmp_path: Path) -> None:
+    instance = Instance(tmp_path / "w", folder=tmp_path / "state")
+    claim = instance.claim()
+    assert isinstance(claim, Claim)
+    record = Record(8000, TOKEN)
+    session = StudioSession(record)
+    session.on_redeemed = lambda nonce: instance.sweep(used=nonce)
+    used_url = opening_url(record)
+    used = instance.forwarding_page(used_url)
+    waiting = instance.forwarding_page(opening_url(record))
+    expired = instance.forwarding_page(opening_url(record, good_for_s=-1))
+    if os.name == "posix":
+        assert stat.S_IMODE(used.stat().st_mode) == 0o600
+    assert used_url in used.read_text()
+    assert TOKEN not in used.read_text()
+    instance.sweep()
+    assert (used.exists(), waiting.exists(), expired.exists()) == (True, True, False)
+    assert session.redeem(used_url.partition("token=")[2])
+    assert (used.exists(), waiting.exists()) == (False, True)
+    claim.release()
+    again = instance.claim()  # a new run drops what the last one left
+    assert isinstance(again, Claim)
+    assert not waiting.exists()
+    again.release()
+
+
+def test_stopping_cancels_the_waiting_jobs_too(tmp_path: Path) -> None:
+    runner = JobRunner(
+        tmp_path / "jobs", max_concurrent=1, registry=OperationRegistry.with_builtins()
+    )
+    ids = [
+        runner.submit("test.sleep_count", {"steps": 600, "step_interval_s": 0.1}).job_id
+        for _ in range(3)
+    ]
+    assert running_jobs(runner) == 3
+    stop_jobs(runner)
+    states = [runner.wait(job, timeout_s=60).status.state for job in ids]
+    assert states == ["cancelled"] * 3
+    assert running_jobs(runner) == 0

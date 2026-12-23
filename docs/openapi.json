@@ -3927,9 +3927,16 @@
             "type": "boolean"
           },
           "running_jobs": {
-            "description": "Jobs that had not ended when asked.",
-            "title": "Running Jobs",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Jobs that had not ended when asked; null if that could not be told.",
+            "title": "Running Jobs"
           }
         },
         "required": [
@@ -10079,7 +10086,7 @@
     },
     "/api/v1/studio/quit": {
       "post": {
-        "description": "End the server. With jobs that have not ended and no choice of what becomes of them,\nnothing is done and their number is returned.",
+        "description": "End the server. With jobs that have not ended, or that cannot be read, and no choice of\nwhat becomes of them, nothing is done and their number is returned.",
         "operationId": "quitStudio",
         "requestBody": {
           "content": {

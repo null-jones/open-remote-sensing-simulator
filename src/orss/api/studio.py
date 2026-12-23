@@ -1,6 +1,7 @@
 """Starting ``orss studio``, or opening the one that runs: the server around
 :mod:`orss.services.studio`."""
 
+import contextlib
 import logging
 import secrets
 import socket
@@ -11,6 +12,7 @@ import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 
+import orss
 from orss._folders import log_dir
 from orss.api import server
 from orss.api.app import ServerSettings, create_app
@@ -30,36 +32,67 @@ from orss.services.studio import (
     answers,
     listening_socket,
     opening_url,
+    quit_running,
 )
 
-__all__ = ["open_browser", "run_studio"]
+__all__ = ["run_studio"]
 
 _TEXT_BROWSERS = frozenset({"elinks", "links", "lynx", "w3m", "www-browser"})
 """They would take over the terminal the server logs to."""
+_PRIVATE_CONTROLLERS = frozenset({"MacOSXOSAScript", "WindowsDefault"})
+"""They do not put the address in a command line: macOS is told it on standard input, and on
+Windows other users cannot read command lines. Every other one gets a forwarding page."""
 _MAX_LOG_BYTES = 1 << 20
+_QUIT_S = 30.0
 
 Say = Callable[[str], None]
+Ask = Callable[[str], bool]
 
 
-def open_browser(url: str) -> bool:
-    """Open ``url`` in the person's browser; False if there is none to open it in."""
+def _browser() -> webbrowser.BaseBrowser | None:
+    """The person's browser; ``None`` if there is none that leaves the terminal alone."""
     try:
         controller = webbrowser.get()
-        if getattr(controller, "name", "") in _TEXT_BROWSERS:
-            return False
-        return controller.open(url)
     except webbrowser.Error:
+        return None
+    return None if getattr(controller, "name", "") in _TEXT_BROWSERS else controller
+
+
+def _open(instance: Instance, record: Record, say: Say) -> bool:
+    """Open the Studio of ``record`` in a browser; False if it cannot be done."""
+    controller = _browser()
+    if controller is None:
         return False
+    url = opening_url(record)
+    private = type(controller).__name__ in _PRIVATE_CONTROLLERS
+    page = None
+    try:
+        if not private:
+            page = instance.forwarding_page(url)
+        opened = controller.open(url if page is None else page.as_uri())
+    except (OSError, webbrowser.Error):
+        opened = False
+    if not opened:
+        if page is not None:
+            page.unlink(missing_ok=True)
+        return False
+    say(f"ORSS Studio is open in your browser, at http://{HOST}:{record.port}/")
+    if not private:
+        say("If the browser cannot open it, run `orss studio --print-address`.")
+    return True
 
 
-def _show(record: Record, browse: bool, say: Say) -> None:
-    if browse and open_browser(opening_url(record)):
-        say(f"ORSS Studio is open in your browser, at http://{HOST}:{record.port}/")
-        return
+def _print_address(record: Record, say: Say) -> None:
     say(f"Open ORSS Studio at\n  {opening_url(record, good_for_s=PRINTED_TICKET_S)}")
 
 
+def _show(instance: Instance, record: Record, browse: bool, say: Say) -> None:
+    if not (browse and _open(instance, record, say)):
+        _print_address(record, say)
+
+
 def _log_file() -> Path | None:
+    """The log, or ``None`` if none can be written."""
     directory = log_dir()
     if directory is None:
         return None
@@ -69,6 +102,8 @@ def _log_file() -> Path | None:
         if path.is_file() and path.stat().st_size > _MAX_LOG_BYTES:
             path.replace(path.with_suffix(".log.old"))
         path.touch(mode=0o600)
+        with path.open("a", encoding="utf-8"):
+            pass
     except OSError:
         return None
     return path
@@ -96,8 +131,9 @@ def _serve(
     log: Path | None,
     say: Say,
 ) -> None:
-    record = Record(sock.getsockname()[1], secrets.token_urlsafe(32))
+    record = Record(sock.getsockname()[1], secrets.token_urlsafe(32), orss.__version__)
     session = StudioSession(record)
+    session.on_redeemed = lambda nonce: instance.sweep(used=nonce)
     register_run_operation()
     use_found_data(say)
     application = create_app(
@@ -116,11 +152,13 @@ def _serve(
         runner.should_exit = True
 
     def show_when_up() -> None:
+        shown = False
         while not runner.should_exit:
-            if answers(record):
-                _show(record, browse, say)
-                return
-            time.sleep(0.1)
+            if not shown and answers(record):
+                _show(instance, record, browse, say)
+                shown = True
+            instance.sweep()  # forwarding pages whose tickets expired unused
+            time.sleep(1.0 if shown else 0.1)
 
     session.on_quit = quit_server
     warm_material_library()
@@ -132,22 +170,61 @@ def _serve(
         runner.run(sockets=[sock])
     finally:
         instance.forget()
+        instance.sweep(every=True)
         if handler is not None:
             for name in ("uvicorn", "orss"):
                 logging.getLogger(name).removeHandler(handler)
             handler.close()
 
 
+def _replace(instance: Instance, record: Record, *, say: Say, ask: Ask | None) -> Claim | Record:
+    """For a running Studio of another version: say so, offer to quit it and then take its
+    place. Returns the claim if it quit, else its record."""
+    if record.version == orss.__version__:
+        return record
+    say(
+        f"ORSS {record.version or 'of an older version'} is still running; this is "
+        f"{orss.__version__}."
+    )
+    if ask is None:
+        say("To use this one, quit that one under About in the Studio and start ORSS again.")
+        return record
+    if not ask("Quit it and start this one? Its running jobs go on."):
+        return record
+    if quit_running(record):
+        # It still answers for a moment while it shuts down.
+        deadline = time.monotonic() + _QUIT_S
+        while time.monotonic() < deadline:
+            found = instance.claim(waiting=say)
+            if found != record:
+                return found
+            time.sleep(0.2)
+    say("It did not quit.")
+    return record
+
+
 def run_studio(
     workspace: Path,
     *,
     say: Say,
+    ask: Ask | None = None,
     port: int = PREFERRED_PORT,
     browse: bool = True,
+    print_address: bool = False,
     studio_dir: Path | None = None,
     test_operations: bool = False,
 ) -> None:
     """Open the Studio that runs for ``workspace``, or serve it until it is told to quit.
+
+    Args:
+        workspace: the workspace.
+        say: tells the person a line, on their terminal.
+        ask: asks them a yes-or-no question; ``None`` if nobody can answer.
+        port: the preferred port.
+        browse: open a browser, else print the address.
+        print_address: only print a fresh one-time address of the Studio that runs.
+        studio_dir: the built Web Studio; found by itself if ``None``.
+        test_operations: offer the ``test.*`` job operations.
 
     Raises:
         StudioError: neither could be done; the message gives the reason and the log's path.
@@ -155,9 +232,18 @@ def run_studio(
     log = _log_file()
     try:
         instance = Instance(workspace)
-        found = instance.claim()
-        if not isinstance(found, Claim):
-            _show(found, browse, say)
+        found = instance.claim(waiting=say)
+        if print_address:
+            if isinstance(found, Claim):
+                found.release()
+                say("ORSS is not running. Start it with `orss studio`.")
+            else:
+                _print_address(found, say)
+            return
+        if isinstance(found, Record):
+            found = _replace(instance, found, say=say, ask=ask)
+        if isinstance(found, Record):
+            _show(instance, found, browse, say)
             return
         try:
             with listening_socket(port) as sock:
@@ -176,7 +262,8 @@ def run_studio(
     except Exception as error:
         where = ""
         if log is not None:
-            with log.open("a", encoding="utf-8") as stream:
-                traceback.print_exc(file=stream)
-            where = f"\nThe log is {log}"
+            with contextlib.suppress(OSError):
+                with log.open("a", encoding="utf-8") as stream:
+                    traceback.print_exc(file=stream)
+                where = f"\nThe log is {log}"
         raise StudioError(f"ORSS Studio did not start: {error}{where}") from error

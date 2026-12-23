@@ -156,7 +156,9 @@ class QuitRequest(BaseModel):
 
 class QuitResult(BaseModel):
     quit: bool = Field(description="False: nothing was done, because jobs need a choice.")
-    running_jobs: int = Field(description="Jobs that had not ended when asked.")
+    running_jobs: int | None = Field(
+        description="Jobs that had not ended when asked; null if that could not be told."
+    )
 
 
 class CarParkExample(BaseModel):

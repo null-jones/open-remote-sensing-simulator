@@ -1,14 +1,15 @@
 // WP-2.14b: Quit and About on the real `orss studio`.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import type { Page } from '@playwright/test';
+import { chromium, type Page } from '@playwright/test';
 
 import { expect, NO_DATA, shot, test } from './server';
 
-const ORSS = path.resolve(import.meta.dirname, '../../.venv/bin/orss');
+const BIN = path.resolve(import.meta.dirname, '../../.venv/bin');
+const ORSS = path.join(BIN, 'orss');
 
 /** `orss studio` in a home directory of its own, so that no other ORSS is found. */
 class Studio {
@@ -16,17 +17,26 @@ class Studio {
   private children: ChildProcess[] = [];
   private exited: Promise<number | null> = Promise.resolve(null);
 
-  /** Start it, or find the running one, and give the address it prints. */
-  async start() {
+  private environment(extra: Record<string, string> = {}) {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !/^(XDG_|ORSS_WORKSPACE$)/.test(name)),
     );
-    const child = spawn(ORSS, ['studio', '--no-browser', '--port', '0', '--test-operations'], {
-      env: { ...env, ...NO_DATA, HOME: this.home },
+    return { ...env, ...NO_DATA, HOME: this.home, ...extra };
+  }
+
+  private run(options: string[], env: Record<string, string>) {
+    const child = spawn(ORSS, ['studio', '--port', '0', '--test-operations', ...options], {
+      env: this.environment(env),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     this.children.push(child);
     this.exited = new Promise((resolve) => child.once('exit', resolve));
+    return child;
+  }
+
+  /** Start it, or find the running one, and give the address it prints. */
+  async start() {
+    const child = this.run(['--no-browser'], {});
     let said = '';
     return new Promise<string>((resolve, reject) => {
       child.stderr!.on('data', (data: Buffer) => {
@@ -36,6 +46,27 @@ class Studio {
       });
       child.once('exit', () => reject(new Error(`orss studio ended:\n${said}`)));
     });
+  }
+
+  /** Start it with `BROWSER` set and give what that program was started with. */
+  async startWithBrowser() {
+    const given = path.join(this.home, 'given');
+    const browser = path.join(this.home, 'browser.py');
+    writeFileSync(
+      browser,
+      `import sys\nopen(${JSON.stringify(given)}, 'w').write('\\n'.join(sys.argv[1:]))\n`,
+    );
+    const child = this.run([], { BROWSER: `${BIN}/python ${browser} %s` });
+    child.stderr!.resume();
+    await expect.poll(() => existsSync(given), { timeout: 60_000 }).toBe(true);
+    return readFileSync(given, 'utf8');
+  }
+
+  /** The files this run left for browsers. */
+  forwardingPages() {
+    return readdirSync(this.home, { recursive: true, encoding: 'utf8' }).filter((name) =>
+      /\.open-.*\.html$/.test(name),
+    );
   }
 
   /** The exit code of the server started last. */
@@ -60,6 +91,40 @@ const about = async (page: Page) => {
   return page.getByRole('dialog', { name: 'ORSS Studio' });
 };
 const quitPage = (page: Page) => page.getByRole('heading', { name: 'ORSS has quit.' });
+
+test('a browser started with the file it is handed gets in, and keeps no ticket', async () => {
+  const given = await studio.startWithBrowser();
+  expect(given).toMatch(/^file:\S+\.html$/);
+  expect(given).not.toContain('token');
+  expect(studio.forwardingPages()).toHaveLength(1);
+
+  // Chrome started with that argument, as the operating system would start it.
+  const profile = path.join(studio.home, 'chrome');
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: process.env['ORSS_CHROMIUM'] === 'bundled' ? undefined : 'chrome',
+    args: [given],
+  });
+  try {
+    const signedIn = () =>
+      context.pages().find((p) => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(p.url()));
+    await expect
+      .poll(() => signedIn()?.url() ?? context.pages().map((p) => p.url()))
+      .toContain('http://127.0.0.1');
+    const page = signedIn()!;
+    await expect(page.getByRole('button', { name: 'About ORSS' })).toBeVisible();
+    await expect(page.getByText('No projects yet')).toBeVisible();
+    const devtools = await context.newCDPSession(page);
+    const { entries } = await devtools.send('Page.getNavigationHistory');
+    expect(entries.map((entry) => entry.url).filter((url) => url.includes('token'))).toEqual([]);
+    const cookies = await context.cookies();
+    expect(cookies.map((cookie) => cookie.sameSite)).toEqual(['Strict']);
+    // The used ticket's page is gone.
+    await expect.poll(() => studio.forwardingPages()).toEqual([]);
+    await shot(page, 'studio-from-file');
+  } finally {
+    await context.close();
+  }
+});
 
 test('Quit ORSS ends the server and says so', async ({ page }) => {
   await page.goto(await studio.start());

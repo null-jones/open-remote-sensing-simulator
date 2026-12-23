@@ -21,7 +21,8 @@ function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => v
     queryKey: ['info'],
     queryFn: () => unwrap(api.GET('/api/v1/info')),
   }).data;
-  const [running, setRunning] = useState(0);
+  // The jobs in the way of quitting; null if the server cannot tell, undefined if not asked.
+  const [running, setRunning] = useState<number | null>();
   const quit = useMutation({
     mutationFn: (jobs: 'stop' | 'keep' | null) =>
       unwrap(api.POST('/api/v1/studio/quit', { body: { jobs } })),
@@ -29,13 +30,19 @@ function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => v
   });
   const failed = quit.error && <Failure error={quit.error} />;
 
-  if (running > 0) {
+  if (running !== undefined) {
     const one = running === 1;
+    const title =
+      running === null
+        ? 'Stop any running jobs too?'
+        : one
+          ? 'Stop the running job too?'
+          : `Stop the ${running} running jobs too?`;
     return (
       // Its own key, so that it opens anew and the focus goes to the safe answer.
       <Dialog
         key="jobs"
-        title={one ? 'Stop the running job too?' : `Stop the ${running} running jobs too?`}
+        title={title}
         onClose={onClose}
         actions={
           <>

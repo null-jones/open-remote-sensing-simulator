@@ -44,6 +44,14 @@ ORSS that is already running. It keeps projects in `~/ORSS` (or `ORSS_WORKSPACE`
 not, and always asks for an access token, which the address it opens carries in a form that
 works once. Without a browser (or with `--no-browser`) it prints that address.
 
+Except on macOS and Windows, or when `BROWSER` is set, the browser is not given the address
+itself, which other users of the machine could read in its command line, but a file only you can
+read that forwards to it. A browser installed as a Snap or Flatpak may not be allowed to open
+that file: then run `orss studio --print-address` and open the address it prints.
+
+After an upgrade, a start that finds the older version still running says so and offers to quit
+it (its running jobs go on).
+
 To stop it, open **About** (the ⓘ at the top) and choose **Quit ORSS**, or press Ctrl+C. With a
 job still running, Quit asks whether to stop it or to let it finish; a job left running goes on
 without the server. If ORSS does not start, it says why and where its log is.
