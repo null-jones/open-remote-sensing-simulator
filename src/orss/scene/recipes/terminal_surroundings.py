@@ -183,15 +183,13 @@ def surfaces(
                     label=label,
                 )  # fmt: skip
             )
-    for n, material in enumerate(("concrete", "asphalt_pale")):
+    pavings = (
+        use.tone("far_paving", "concrete", "asphalt_aged", 0.5),
+        use.tone("far_tarmac", "asphalt_aged", "asphalt_dark", 0.35),
+    )
+    for n, material in enumerate(pavings):
         boxes = land.yards[n::2]
-        if not boxes:
-            continue
-        role = (
-            use("concrete")
-            if material == "concrete"
-            else use.tone("asphalt_pale", "asphalt_aged", "concrete", 0.45)
-        )
-        layers.append(noise(f"far_yards_{n}", role, boxes, cv=0.1, label="ground"))
+        if boxes:
+            layers.append(noise(f"far_yards_{n}", material, boxes, cv=0.12, label="ground"))
     layers.append(noise("far_roads", use("asphalt_dark"), land.roads, cv=0.05, label="road"))
     return layers
