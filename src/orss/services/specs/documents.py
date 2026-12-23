@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, get_args
 
+import yaml
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec
@@ -38,6 +39,7 @@ from orss.scene.catalog import MaterialCatalog, catalog_problems, surroundings_p
 from orss.scene.scatter import scatter_problems
 from orss.scene.spec.models import SceneSpec
 from orss.services.specs import scene_cache, serialization
+from orss.services.specs.entry_marks import Marks, entry_marks
 from orss.services.specs.files import FileProblem, read_regular_file
 from orss.services.specs.migrations import migrate
 from orss.services.specs.run import RunSpec
@@ -47,6 +49,7 @@ from orss.services.specs.serialization import (
     check_structure,
     dump_json,
     dump_yaml,
+    dump_yaml_by_entry,
     parse_json,
     parse_yaml,
     to_plain,
@@ -387,22 +390,80 @@ def check_text(
     limit = scene_cache.limit_bytes()
     if limit == 0 or kind not in (None, "scene"):
         return _read_and_check(text, text_format, kind, source, catalog)
-    limits = (serialization.MAX_DOCUMENT_BYTES, serialization.MAX_DEPTH, serialization.MAX_NODES)
-    key = scene_cache.text_key(text, text_format, limits)
+    key = _scene_key(text, text_format)
     cache = scene_cache.SCENES
     with cache.working_on(key):
         found = cache.get(key)
         if found is None:
             keep: list[_ValidScene] = []
-            result = _read_and_check(text, text_format, kind, source, catalog, keep)
+            marks: list[Marks] = []
+            result = _read_and_check(text, text_format, kind, source, catalog, keep, marks)
             if keep:
                 # Without the memory to keep it, the result is still the caller's.
                 with contextlib.suppress(MemoryError):
                     cache.put(key, pickle.dumps(keep[0], pickle.HIGHEST_PROTOCOL), limit)
+                    # Marks count characters of the text as read, which a BOM would shift.
+                    if marks and isinstance(text, str):
+                        remember_marks(text, marks[0])
             return result
     # Only bytes this process pickled from validated objects are ever unpickled here.
     valid = pickle.loads(found)  # noqa: S301
     return _finish_scene(valid, IssueSink(MAX_ISSUES), catalog, source)
+
+
+def _scene_key(text: str | bytes, text_format: str) -> scene_cache.Key:
+    limits = (serialization.MAX_DOCUMENT_BYTES, serialization.MAX_DEPTH, serialization.MAX_NODES)
+    return scene_cache.text_key(text, text_format, limits)
+
+
+def remember_marks(text: str, marks: Marks) -> None:
+    """Keep where the entries of the scene ``text`` stand in it."""
+    limit = scene_cache.limit_bytes()
+    if limit:
+        key = scene_cache.text_key(text, "marks", ())
+        scene_cache.SCENES.put(key, pickle.dumps(marks, pickle.HIGHEST_PROTOCOL), limit)
+
+
+@dataclass(frozen=True, slots=True)
+class KnownScene:
+    """A valid scene already read from a text: a copy of its own for each caller."""
+
+    spec: SceneSpec
+    data: Mapping[str, object]
+    lines: Mapping[str, int]
+    marks: Marks
+
+
+def known_scene(text: str) -> KnownScene | None:
+    """What is remembered of the YAML scene ``text``, if both its reading and its marks are."""
+    if scene_cache.limit_bytes() == 0:
+        return None
+    found = scene_cache.SCENES.get(_scene_key(text, "yaml"))
+    marks = scene_cache.SCENES.get(scene_cache.text_key(text, "marks", ()))
+    if found is None or marks is None:
+        return None
+    # Only bytes this process pickled from validated objects are ever unpickled here.
+    valid = pickle.loads(found)  # noqa: S301
+    return KnownScene(valid.spec, valid.data, valid.lines, pickle.loads(marks))  # noqa: S301
+
+
+def check_known_data(
+    text: str, data: Mapping[str, object], lines: Mapping[str, int], marks: Marks
+) -> SceneSpec | None:
+    """Validate ``data`` as the scene that ``text`` says, which the caller has established,
+    and remember it under that text. ``None``, and nothing kept, if it has any error."""
+    limit = scene_cache.limit_bytes()
+    if limit == 0 or check_structure(data, document="scene"):
+        return None
+    keep: list[_ValidScene] = []
+    result = _check_read(data, "scene", lines, "", None, keep)
+    if not keep or not result.ok:
+        return None
+    scene_cache.SCENES.put(
+        _scene_key(text, "yaml"), pickle.dumps(keep[0], pickle.HIGHEST_PROTOCOL), limit
+    )
+    remember_marks(text, marks)
+    return keep[0].spec
 
 
 def _read_and_check(
@@ -412,9 +473,18 @@ def _read_and_check(
     source: str,
     catalog: MaterialCatalog | None,
     keep: list[_ValidScene] | None = None,
+    marks: list[Marks] | None = None,
 ) -> CheckResult:
+    def composed(read: str, root: yaml.Node) -> None:
+        found = entry_marks(read, root)
+        if found is not None and marks is not None:
+            marks.append(found)
+
     try:
-        parsed = parse_text(text, text_format, kind)
+        if text_format == "yaml" and marks is not None:
+            parsed = parse_yaml(text, document=kind or "", composed=composed)
+        else:
+            parsed = parse_text(text, text_format, kind)
     except SpecLoadError as exc:
         return CheckResult(None, tuple(with_source(exc.issues, source)))
     return _check_read(parsed.data, kind, parsed.lines, source, catalog, keep)
@@ -509,6 +579,13 @@ def dump_text(spec: AnySpec, text_format: TextFormat = "yaml") -> str:
     """Write a spec in canonical YAML or JSON (see :mod:`.serialization`)."""
     plain = to_plain(spec)
     if text_format == "yaml":
+        if isinstance(spec, SceneSpec) and scene_cache.limit_bytes():
+            return dump_yaml_by_entry(
+                plain,
+                ("materials", "objects", "scatter"),
+                scene_cache.written_entry,
+                scene_cache.keep_entry,
+            )
         return dump_yaml(plain)
     if text_format == "json":
         return dump_json(plain)
