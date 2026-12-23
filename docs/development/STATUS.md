@@ -115,6 +115,8 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | ID | Title | State | Reviews | Notes |
 |---|---|---|---|---|
 | WP-A1 | Manifest, GLB reader, validator | **Merged** to the asset repository's `main` (`509d5fd`) on 2026-12-21 | Code review; three adversarial rounds (5 blockers, then 1, then 1 major; all closed and re-checked by the orchestrator) | 930 tests. Reader memory and time bounded within its limits (worst seen about 1 s); single-open file access; content scan is a lint (brands, services and insignia are errors; types and ambiguous words warn; place names such as Toyota City need a recorded exemption) |
+| WP-2.13a | Documentation for a public project: front page, guides, science and development pages; 88 files moved by a script that rewrites every link | **Merged** 2026-12-22 | merged | Read by the orchestrator; no broken link; outdated statements in the guides corrected |
+| WP-2.13d | Audit before going public, and its fixes: credits, notice, security page, sources for statements about other products, no install hint for a package name the project does not own | **Merged** 2026-12-22 | merged | Audit of the whole history: no secrets, private data or unlicensed data |
 
 ## Unverified or deferred
 
