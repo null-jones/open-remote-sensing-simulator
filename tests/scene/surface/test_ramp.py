@@ -366,3 +366,15 @@ def test_the_cost_check_counts_scales_and_areas() -> None:
         scene({"material": "soil"}, [{**RAMP, "areas": areas, "scales_m": [5.0]}])
     ).materials["lot"]
     assert 0.35 < estimate_seconds_per_million(with_areas) < 0.6
+
+
+def test_brightness_of_a_stop_does_not_move_the_pattern_of_an_unnamed_layer() -> None:
+    """WP-1.13p-1 review M1. The lush weight of an unnamed ramp layer before and after the
+    thin stop gets a brightness is the same pattern (it was uncorrelated)."""
+    at = points(4000, 100.0, 5)
+    ground = {"material": "soil"}
+    plain = compiled(scene(ground, [RAMP])).surface(0)
+    brighter = stops()
+    brighter[1]["brightness"] = {"cv": 0.1}
+    other = compiled(scene(ground, [{**RAMP, "stops": brighter}])).surface(0)
+    assert other.weights(at)[1] == pytest.approx(plain.weights(at)[1], abs=1e-12)

@@ -347,8 +347,11 @@ def _identity(layer: Layer) -> dict[str, object]:
     # Fields added after the first format are left out while they say what a layer without them
     # said (orss.specs.hashing), so the pattern of an unnamed layer of an older document stays.
     form = hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
-    for stop in form.get("stops", ()):  # a label does not move a ramp's pattern
+    # neither a label nor a variation of brightness moves a ramp's pattern, as for a layer; the
+    # parts of a blend stay as they were hashed, so that old documents keep their patterns
+    for stop in form.get("stops", ()):
         stop.pop("semantic_class", None)
+        stop.pop("brightness", None)
     return form
 
 
