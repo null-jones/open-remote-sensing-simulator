@@ -404,6 +404,13 @@ def test_instance_bounds() -> None:
     top = cars()
     top["objects"] = {"a": {**CAR, "instance_id": 2**31 - 2}}
     assert errors(top) == [("/scatter", IssueCode.OUT_OF_RANGE)]
+    # Only the copies there are need ids: three fit above 2**31 - 4, and four do not.
+    fits = cars(count=3)
+    fits["objects"] = {"a": {**CAR, "instance_id": 2**31 - 4}}
+    ids = [o.instance_id for o in expand_scatter(valid(fits)).objects.values()]
+    assert ids == [2**31 - 4, 2**31 - 3, 2**31 - 2, 2**31 - 1]
+    fits["scatter"]["cars"]["count"] = 4
+    assert errors(fits) == [("/scatter", IssueCode.OUT_OF_RANGE)]
 
 
 def test_scatter_name_and_reference_checks() -> None:

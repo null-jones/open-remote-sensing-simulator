@@ -5552,6 +5552,7 @@
         },
         "sha256": {
           "description": "SHA-256 of the file, 64 lowercase hex digits. The file is checked against it before it is read.",
+          "maxLength": 64,
           "pattern": "^[0-9a-f]{64}$",
           "title": "Sha256",
           "type": "string"

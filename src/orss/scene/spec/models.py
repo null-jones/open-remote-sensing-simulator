@@ -1113,6 +1113,7 @@ class TableLayout(SpecModel):
         "document's directory. Not read during validation."
     )
     sha256: str = Field(
+        max_length=64,  # the pattern's "$" would take a newline after them
         pattern=r"^[0-9a-f]{64}$",
         description="SHA-256 of the file, 64 lowercase hex digits. The file is checked "
         "against it before it is read.",

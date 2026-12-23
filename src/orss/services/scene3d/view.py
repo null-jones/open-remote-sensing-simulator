@@ -824,7 +824,9 @@ def view_of(
     items = instances_of(scene, mesh_bounds)
     index_of = {n: i for i, n in enumerate(items.names)}
     said = list(notes)
-    report = geometry or check_geometry(scene, mesh_bounds=mesh_bounds, scatter_ids=scatter_ids)
+    report = geometry or check_geometry(
+        scene, mesh_bounds=mesh_bounds, scatter_ids=scatter_ids, table_ids=table_ids
+    )
 
     # Mesh files and primitives, and the triangle count before anything large is made.
     counts = Counter(_shape(o)[0] for o in scene.objects.values())

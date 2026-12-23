@@ -8,13 +8,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 
 from orss.errors import SpecValidationError, TargetExistsError, UnsafePathError
 from orss.scene.spec.models import MAX_SCENE_OBJECTS, SceneSpec
 from orss.services.geometry.checks import check_geometry
 from orss.services.projects import create_project, get_document, save_document
-from orss.services.scene3d.service import build_view
+from orss.services.run.plan import _heaviest, _object_path
+from orss.services.scene3d.service import build_view, view_revision
 from orss.services.specs import tables as tables_service
 from orss.services.specs.crosscheck import expand_scene
 from orss.services.specs.documents import check_data, check_text, dump_text
@@ -447,3 +449,79 @@ def test_the_project_names_a_missing_table_and_the_view_marks_copies(tmp_path: P
         "fleet-c_3": "fleet",
         "fleet-w2": "fleet",
     }
+
+
+def _clash() -> dict[str, Any]:
+    """An entry ``car`` whose row ``10x`` is named ``car-10x``, beside an entry ``car-1``."""
+    other = copy.deepcopy(POSTS)
+    other["count"] = 2
+    return {"car-1": other}
+
+
+def test_a_copy_is_traced_to_its_own_entry(tmp_path: Path) -> None:
+    entry = write(tmp_path, PLACES.replace("a1,", "10x,"))
+    document = model(scene(scatter={"car": entry, **_clash()}))
+    expanded = expand_scene(document, tmp_path)
+    assert "car-10x" in expanded.objects
+    assert _object_path(document, expanded, "/objects/car-10x", "") == "/scatter/car"
+    mesh = SimpleNamespace(faces=np.zeros((4, 3)))
+    names = {1: "car-10x", 2: "car-w2", 3: "car-c_3"}
+    rendered = SimpleNamespace(
+        meshes=[mesh],
+        instances=[SimpleNamespace(mesh=0, instance_id=i, matrix=np.eye(3, 4)) for i in names],
+        labels=SimpleNamespace(instances=names),
+    )
+    assert _heaviest(rendered, document) == ("car", 3, 12)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("expanded_first", [False, True])
+def test_the_advice_for_table_copies_names_the_table_column(
+    tmp_path: Path, expanded_first: bool
+) -> None:
+    text = "id,choice,x_m,y_m,heading_deg\na,van,0,0,0\nb,van,1,0.5,0\n"
+    document = model(scene(scatter={"fleet": write(tmp_path, text)}))
+    if expanded_first:  # as the 3D view does
+        report = check_geometry(
+            expand_scene(document, tmp_path), scatter_ids=("fleet",), table_ids=("fleet",)
+        )
+    else:
+        report = check_geometry(document, tables=read_tables(document, tmp_path)[0])
+    said = " ".join(p.message for p in report.problems if p.code == "objects_overlap")
+    assert "(y_m " in said or "(x_m " in said
+    assert "in its table)" in said
+    assert "translation_m" not in said
+
+
+def test_a_hash_with_a_newline_is_refused_by_the_document(tmp_path: Path) -> None:
+    entry = write(tmp_path)
+    entry["layout"]["sha256"] += "\n"
+    result = check_data(scene(scatter={"fleet": entry}), "scene")
+    assert [e.path for e in result.errors] == ["/scatter/fleet/layout/sha256"]
+
+
+def _project_with_table(tmp_path: Path) -> tuple[Path, Path, dict[str, Any]]:
+    project = tmp_path / "project"
+    create_project(project, "yard")
+    scenes = project / "documents" / "scenes"
+    source = tmp_path / "places.csv"
+    source.write_text(PLACES, encoding="utf-8")
+    table = import_table(source, scenes)
+    data = scene(scatter={"fleet": fleet(table.path, table.sha256)})
+    save_document(project, "scene", "yard", dump_text(model(data)))
+    return project, scenes / table.path, data
+
+
+def test_the_view_revision_follows_the_table_file(tmp_path: Path) -> None:
+    project, path, _ = _project_with_table(tmp_path)
+    before = view_revision(project, scene="yard")
+    path.write_text(PLACES + "z,van,1,1,0\n", encoding="utf-8")
+    assert view_revision(project, scene="yard") != before
+
+
+def test_saving_warns_of_a_table_behind_a_link(tmp_path: Path) -> None:
+    project, path, data = _project_with_table(tmp_path)
+    outside = tmp_path / "outside.csv"
+    path.rename(outside)
+    path.symlink_to(outside)
+    saved = save_document(project, "scene", "yard", dump_text(model(data)), base_revision=1)
+    assert [w.code for w in saved.warnings] == ["reference_not_found"]

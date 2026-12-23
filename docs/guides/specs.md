@@ -715,6 +715,9 @@ yard-v2 2 van
 
 - `count`, `density_per_ha`, `min_spacing_m`, `rotation_deg`, `scale` and `weight` do not apply.
 - Rows are placed as written and may overlap; random and `rows` entries keep clear of them.
+- Instance ids follow the order of the rows: reordering the file renumbers the instance mask.
+- The scene's input hash covers the path and the SHA-256, so renaming the file or changing its
+  line ends changes the hash, though not the pixels.
 - A table is never edited in place: change a copy and import it again. It gets a new name, so old
   revisions of the scene still find their table. No file is ever overwritten.
 - The file is read when a run is checked or loaded, as meshes are. It is refused if missing,

@@ -557,7 +557,6 @@ class _Job:
     area: _Area
     spacing: float
     rng: "np.random.Generator"
-    next_id: int
     meshes: MeshBounds
     scene_seed: int
 
@@ -595,7 +594,7 @@ def _random(job: _Job, placer: _Placer, count: int, attempts: int) -> tuple[list
         if point is None:
             break
         placer.add(*point, job.spacing)
-        copy = _copy(choice, *point, heading, scale, job.next_id + len(copies))
+        copy = _copy(choice, *point, heading, scale, 1)
         copies.append(_numbered(job, choice, len(copies) + 1, copy))
     return copies, attempts
 
@@ -664,7 +663,7 @@ def _rows(
         if not (placer.apart(x, y, job.spacing) and placer.clear(shape)):
             continue
         taken.append((x, y))
-        copy = _copy(choice, x, y, heading, scale, job.next_id + len(copies))
+        copy = _copy(choice, x, y, heading, scale, 1)
         copies.append(_numbered(job, choice, len(copies) + 1, copy))
     # Added afterwards: within one entry the rows themselves set the spacing.
     for x, y in taken:
@@ -755,17 +754,6 @@ def _place(
     if any(p.severity is Severity.ERROR for p in problems):
         return {}, problems
 
-    first_id = 1 + max((o.instance_id for o in scene.objects.values()), default=0)
-    if first_id + MAX_SCENE_OBJECTS - 1 > MAX_INSTANCE_ID:
-        problems.append(
-            Problem(
-                ("scatter",),
-                IssueCode.OUT_OF_RANGE,
-                "copies get instance ids above the largest in objects; keep every instance_id "
-                f"in objects at most {MAX_INSTANCE_ID - MAX_SCENE_OBJECTS} when using scatter",
-            )
-        )
-        return {}, problems
     from_tables = {} if tables is None else _from_tables(scene, tables)
     placer = _Placer(1.0, {}, [], MAX_CHECKS)
     if rules:
@@ -788,8 +776,7 @@ def _place(
         if isinstance(entry.layout, TableLayout):
             if tables is not None:
                 for row, copy in zip(tables[name], from_tables[name], strict=True):
-                    number = first_id + len(placed)
-                    placed[f"{name}-{row.id}"] = copy.model_copy(update={"instance_id": number})
+                    placed[f"{name}-{row.id}"] = copy
             continue
         rng = np.random.default_rng(np.random.SeedSequence([entry.seed, *name.encode("ascii")]))
         job = _Job(
@@ -798,7 +785,6 @@ def _place(
             areas[name],
             spacings[name],
             rng,
-            first_id + len(placed),
             meshes,
             scene.seed,
         )
@@ -828,7 +814,30 @@ def _place(
         of_rules += len(copies)
         for index, copy in enumerate(copies):
             placed[f"{name}-{index + 1:04d}"] = copy
-    return placed, problems
+    return _with_instance_ids(scene, placed, problems)
+
+
+def _with_instance_ids(
+    scene: SceneSpec, placed: dict[str, SceneObject], problems: list[Problem]
+) -> tuple[dict[str, SceneObject], list[Problem]]:
+    """The copies numbered in order, above the largest instance id in ``objects``."""
+    first = 1 + max((o.instance_id for o in scene.objects.values()), default=0)
+    if placed and first + len(placed) - 1 > MAX_INSTANCE_ID:
+        problems.append(
+            Problem(
+                ("scatter",),
+                IssueCode.OUT_OF_RANGE,
+                "copies get instance ids above the largest in objects; keep every instance_id "
+                f"in objects at most {MAX_INSTANCE_ID - len(placed)} for these {len(placed)} "
+                "copies",
+            )
+        )
+        return {}, problems
+    numbered = {
+        name: copy.model_copy(update={"instance_id": number})
+        for number, (name, copy) in enumerate(placed.items(), first)
+    }
+    return numbered, problems
 
 
 def _rows_full(name: str, filled: int, wanted: int | None, places: int, placer: _Placer) -> Problem:
