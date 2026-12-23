@@ -5,6 +5,7 @@ allowed gradient and the slope's height at the outline's middle, and beyond the 
 bank may not leave that plane faster than the batter.
 """
 
+import hashlib
 import math
 from dataclasses import replace
 from typing import Any
@@ -12,15 +13,16 @@ from typing import Any
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from tests.geo.tiff_writer import GeoTiff
 from tests.scene.test_placement import terrain_of
-from tests.scene.test_terrain_document import document, problems, write_dem
+from tests.scene.test_terrain_document import LAT, LON, document, problems, write_dem
 
 from orss.errors import TerrainError
-from orss.geo import TerrainSurface, refine_terrain
+from orss.geo import TerrainSurface, mesh_spacing_m
 from orss.scene import grading
 from orss.scene.grading import grade_terrain, graded_extent
 from orss.scene.spec.models import GradedArea, SceneSpec
-from orss.scene.terrain import load_terrain
+from orss.scene.terrain import coarse_shoulder, load_terrain
 from orss.specs.hashing import INPUT_HASH, hashed_form
 
 OUTLINE = ((-12.0, -10.0), (14.0, -10.0), (14.0, 8.0), (-12.0, 8.0))
@@ -62,7 +64,7 @@ def test_far_off_is_untouched_and_the_bank_is_no_steeper_than_asked() -> None:
     north = np.maximum(np.maximum(-10 - y, y - 8), 0)
     away = np.hypot(east, north)
     # the ground differs from the graded plane by about (13 % - 5 %) of the distance from the
-    # middle, under 2 m here, which a 1 in 2 bank closes within 9 m beyond the 2.8 m shoulder,
+    # middle, under 2 m here, which a 1 in 2 bank closes within 9 m beyond the 3 m shoulder,
     # counting the rounded shoulder and toe and the fifth that noise may take off the distance
     np.testing.assert_array_equal(moved[away > 12], 0.0)
     assert moved.max() > 0.5  # filled below
@@ -194,13 +196,33 @@ def test_s2_a_later_area_may_not_move_an_earlier_ones_ground() -> None:
     np.testing.assert_allclose(both.height(x, y), 0.05 * x, atol=0.02)
 
 
-def test_s3_the_shoulder_follows_the_posts_not_the_mesh() -> None:
-    coarse = terrain_of(lambda x, y: np.asarray(0.16 * x), step=8.0, half=160.0)
-    fine = refine_terrain(coarse, 4)
-    area = _pads((-20, -15, 20, 15))
-    a = grade_terrain(coarse, area, 3).vertices_m[..., 2]
-    b = grade_terrain(fine, area, 3).vertices_m[::4, ::4, 2]
-    np.testing.assert_allclose(a, b, atol=1e-5)
+def test_s3_a_check_and_a_run_seat_a_building_beside_a_pad_alike(tmp_path: Any) -> None:
+    # posts 10 m apart on a 15 % slope; a pad, and a building's footprint on its bank
+    values = (100.0 + 1.5 * np.arange(41)[None, :] + np.zeros((41, 1))).astype(np.float32)
+    step_lat = 10 / 111_200
+    step_lon = step_lat / math.cos(math.radians(LAT))
+    origin = (LON - 20 * step_lon, LAT + 20 * step_lat)
+    data = GeoTiff(values, scale=(step_lon, step_lat), origin=origin, raster_type=2).bytes()
+    (tmp_path / "dem.tif").write_bytes(data)
+    scene = document(hashlib.sha256(data).hexdigest())
+    scene["ground"]["graded"] = [{"outer_m": list(OUTLINE), "max_slope_percent": 0}]
+    spec = SceneSpec.model_validate(scene)
+    x, y = np.meshgrid(np.linspace(18, 26, 33), np.linspace(-6, 4, 41))
+    # as a check of coarse pixels, a run of fine ones and a read for shadows would
+    meshes = [load_terrain(spec, tmp_path, pixel_m=pixel) for pixel in (4.0, 0.4, None)]
+    for surface in meshes:
+        assert math.hypot(*mesh_spacing_m(surface)) <= 3.0
+        assert coarse_shoulder(surface) is None
+    seats = [float(surface.height(x, y).min()) for surface in meshes]
+    assert max(seats) - min(seats) < 0.05
+    # the pad is level out to its 3 m shoulder, and 6 m further the bank has left it
+    fine = meshes[1]
+    assert abs(float(fine.height(16.9, -1.0) - fine.height(1.0, -1.0))) < 0.01
+    assert abs(float(fine.height(23.0, -1.0) - fine.height(1.0, -1.0))) > 0.5
+    facets = dict(scene["ground"]["elevation"], surface="facets")
+    scene["ground"]["elevation"] = facets
+    coarse = load_terrain(SceneSpec.model_validate(scene), tmp_path, pixel_m=0.4)
+    assert "14.2 m across" in str(coarse_shoulder(coarse))
 
 
 def test_the_earthworks_are_recorded_and_near_ground_only_is_measured(

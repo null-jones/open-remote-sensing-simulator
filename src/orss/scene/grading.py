@@ -11,9 +11,10 @@ graded plane:
 * ``p`` is the least-squares plane of ``n`` over the outline, its gradient shortened to
   ``max_slope_percent / 100`` and its height set to keep the mean of ``n`` there, so that about
   as much is cut as is filled;
-* within one diagonal of the elevation posts' spacing of the outline, or inside it, the
-  ground is ``p`` (every triangle inside the outline is then exactly on the plane, however
-  finely the mesh is split between the posts, and a check and a run agree);
+* inside the outline and on a shoulder round it, 3 m wide or one diagonal of the mesh's cells
+  where that is more, the ground is ``p``: every triangle inside the outline is then exactly on
+  the plane. :func:`~orss.scene.terrain.load_terrain` splits the cells of a smooth mesh until
+  the diagonal is 3 m or less, so that a check and a run agree;
 * a distance ``d`` farther out it is ``n`` held within ``p +- e(d) batter_percent / 100``, a
   bank that ends where it meets the natural ground. ``e`` rounds the shoulder: ``d^2 / (2 L)``
   up to ``L`` = 1.5 m and ``d - L / 2`` beyond. Where the bank meets the ground (the toe of a
@@ -43,10 +44,12 @@ from orss.scene.polygon import make_polygon
 from orss.scene.spec.models import GradedArea
 from orss.scene.surface.noise import derive_seed, fractal_noise
 
-__all__ = ["grade_terrain", "graded_extent"]
+__all__ = ["SHOULDER_M", "grade_terrain", "graded_extent"]
 
 FloatArray = NDArray[np.float64]
 
+SHOULDER_M = 3.0
+"""The level apron round a graded area, metres, where the mesh's cells are fine enough."""
 _SAMPLES = 41  # a side of the grid the plane is fitted over
 _MOVED_M = 1e-3  # a change at the edge of the mesh that means the bank runs off it
 _ROUND_M = 1.5  # length over which the shoulder and the toe are rounded
@@ -163,8 +166,7 @@ def grade_terrain(
         return surface
     mesh = surface.vertices_m.copy(order="C")
     rows, cols = mesh.shape[:2]
-    across, down = mesh_spacing_m(surface)
-    shoulder = float(np.hypot(across, down)) * surface.subdivision  # of the posts, not the mesh
+    shoulder = max(SHOULDER_M, float(np.hypot(*mesh_spacing_m(surface))))
     owner = np.full((rows, cols), -1, np.int32)  # the area whose level a post is part of
     earthworks: list[tuple[float, float]] = []
     graded = surface

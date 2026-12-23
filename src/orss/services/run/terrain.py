@@ -31,7 +31,7 @@ from orss.render.terrain import TerrainMesh
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.spec.terrain import CREDIT_NOTICES
-from orss.scene.terrain import load_terrain, post_spacing_m
+from orss.scene.terrain import coarse_shoulder, load_terrain, post_spacing_m
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import PAST_TERRAIN_REMEDY, past_terrain_message
 from orss.specs.codes import IssueCode, Severity
@@ -642,6 +642,8 @@ def _with_warnings(ground: RunGround, camera: Camera) -> RunGround:
             f"max_triangles; it differs from the file by up to "
             f"{surface.thinning.max_error_m:.2f} m"
         )
+    if (shoulder := coarse_shoulder(surface)) is not None:
+        found.append(shoulder)
     if surface.filled_posts:
         found.append(f"{surface.filled_posts} missing posts of the elevation file were filled in")
     if surface.crs.datum != "WGS 84":

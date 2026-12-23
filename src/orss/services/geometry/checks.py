@@ -22,7 +22,7 @@ from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec, TerrainGround
-from orss.scene.terrain import post_spacing_m
+from orss.scene.terrain import coarse_shoulder, post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
     CYLINDER,
@@ -933,6 +933,8 @@ def _camera_over(
             count=0,
         )
         return None
+    if (shoulder := coarse_shoulder(terrain)) is not None:
+        notes.append(shoulder)
     cell = post_spacing_m(terrain)
     if terrain.subdivision > 1:
         notes.append(

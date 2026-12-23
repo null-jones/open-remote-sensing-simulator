@@ -345,9 +345,11 @@ ground:
 ```
 
 Inside the outline the ground is one plane: the natural ground's best fit, made no steeper than
-`max_slope_percent`, cutting about as much as it fills. It runs past the outline by one diagonal
-of the elevation posts' spacing (14 m for 10 m posts), so that a check and a run level the same
-ground; from there a bank at `batter_percent` returns to the natural ground. Its shoulder and its
+`max_slope_percent`, cutting about as much as it fills. It runs past the outline by a level shoulder 3 m wide, and a smooth mesh is split
+fine enough near it that a check and a run level the same ground; on a mesh that stays coarser
+(`surface: facets`, or `max_triangles` reached) the shoulder is as wide as a cell's diagonal, and
+`check` and the run say so. From there a bank at `batter_percent` returns to the natural ground.
+Its shoulder and its
 toe are rounded over 1.5 m, and its reach is shortened here and there by up to 0.5 m (noise from
 the scene's `seed`), so that it does not end in a ruled line; locally it is up to 1.2 times as
 steep as `batter_percent`. Areas are applied in order, and a later one may not move the ground of
