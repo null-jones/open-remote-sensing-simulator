@@ -100,12 +100,24 @@ def _expected(
     def fill(points: NDArray[np.float64], value: int) -> None:
         draw.polygon([(float(x) * scale, float(y) * scale) for x, y in points], fill=value)
 
+    def stroke(line: Mapping[str, Any], value: int) -> None:
+        path = line.get("points_m") or [line["start_m"], line["end_m"]]
+        ring = camera.project(np.array([[x, y, 0.0] for x, y in path]))[0] * scale
+        width = max(1, round(line["width_m"] / camera.gsd_m * scale))
+        # a narrow line is mixed with what it crosses: certain only where it is wide
+        wide = line["width_m"] >= 3 * camera.gsd_m
+        points = [(float(x), float(y)) for x, y in ring]
+        draw.line(points, fill=value if wide else _SKIP, width=width, joint="curve")
+
     ground = document["materials"][document["ground"]["material"]]
     for layer in ground["layers"]:
         name = layer.get("semantic_class")
         if name is None:
             continue
         value = CLASSES.index(name) if layer.get("coverage", 1.0) >= 1.0 else _SKIP
+        for line in layer.get("strokes", []):
+            if line["type"] in ("segment", "polyline"):
+                stroke(line, value)
         for mask in layer.get("masks", []):
             for area in mask.get("areas", []):
                 ring = np.array([[x, y, 0.0] for x, y in area["outer_m"]])
@@ -197,15 +209,14 @@ def test_wp213k_class_map_agrees_with_the_scene_and_instances_with_what_is_visib
         chosen = rng.choice(len(points), POINTS, replace=False)
         checked[name] = len(points)
         wrong[name] = sum(not points[i][1] for i in chosen)
+    share = {n: round(float(np.mean([ok for _, ok in found[n]])), 4) for n in checked}
     print(  # noqa: T201 - reported with pytest -s
         "certain pixels by class", checked
     )
-    print(  # noqa: T201 - reported with pytest -s
-        "agreeing share of all certain pixels", {
-        n: round(float(np.mean([ok for _, ok in found[n]])), 4) for n in checked})  # fmt: skip
+    print("agreeing share of all certain pixels", share)  # noqa: T201
     assert {"water", "ground", "road", "container", "ship", "crane", "truck", "vehicle",
             "building"} <= set(checked)  # fmt: skip
-    assert wrong == dict.fromkeys(wrong, 0)
+    assert wrong == dict.fromkeys(wrong, 0), share
 
 
 def test_wp213k_the_same_request_gives_the_same_values(tmp_path: Path) -> None:
