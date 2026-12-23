@@ -27,9 +27,11 @@ Nothing is published yet. The folder is **not signed or notarised**, so on a Mac
 | Needs | the pinned [Rust toolchain](rust.md), a network for the first build |
 | Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
 | Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
-| Left out | Tk, pip, the C headers, the standard library's tests, and pyarrow's Flight and S3 parts. Its Substrait part stays, because pyarrow's core links it. Whole files only: no binary is changed |
-| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, with a licence that is not allowed, or with a bundled library that no text names stops the build, except for the known gaps listed in `scripts/notices.py`. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
+| Left out | Tk, pip, the C headers, the standard library's tests, pyarrow's Flight and S3 parts, and, on Windows, the parts of pywin32 that nothing imports: `adodbapi` (which is LGPL-2.1: the build fails if it is there), `pythonwin`, `isapi`, `win32comext` and `pythonservice.exe`. pyarrow's Substrait part stays, because its core links it. Whole files only: no binary is changed |
+| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, with a licence that is not allowed, or with a bundled library that no text names stops the build, except for the known gaps listed in `scripts/notices.py` ([below](#open-licence-points)). The text of libaec, which h5py's Linux wheel does not ship, is added from `third_party/licences/`. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
 | Limits | the build fails if the folder or the archive grows past the sizes in `scripts/build_release.py` |
+
+`COMMIT.txt` in the folder names the commit it was built from, and says if the checkout had changes. A file of the folder that names the checkout or the output folder stops the build, and so does one that names the home folder. On GitHub's machines only our own files are searched for the home folder, because wheels from PyPI name the same one.
 
 The archive has fixed times, owners and modes: two builds of one commit on one computer differ only if a tool or a package does. Signing and the installers are later packages (WP-2.14g to i).
 
@@ -47,7 +49,7 @@ With `ORSS_RELEASE_ARCHIVE` set to the path of an archive, it tests that file an
 
 ## The release workflow
 
-`.github/workflows/release.yml` is **started by hand**, never by a push or a tag ([ADR-0008, 6.1](adr/0008-releases.md#61-the-workflow)). It asks for the version, which must equal `__version__` in `src/orss/__init__.py`, and has two switches, both on: `dry_run`, and `windows`.
+`.github/workflows/release.yml` is **started by hand**, never by a push or a tag ([ADR-0008, 6.1](adr/0008-releases.md#61-the-workflow)). It asks for the version, which must equal `__version__` in `src/orss/__init__.py`, and has two switches, both on: `dry_run`, and `windows`. A change to any workflow is checked with `mise run lint-workflows` (actionlint, without shellcheck).
 
 ```bash
 gh workflow run release.yml -f version=0.1.0.dev0                  # rehearsal: builds and tests, creates nothing
@@ -56,7 +58,7 @@ gh workflow run release.yml -f version=0.1.0 -f dry_run=false      # a draft rel
 
 With `windows` on, a failure of the Windows build or smoke test means no draft. With `-f windows=false` the two Windows jobs are skipped, the release has two downloads, and its text says that there is no Windows file.
 
-A release that is drafted also needs a version without `.dev` and an entry `## 0.1.0` in `CHANGELOG.md` (rename `Unreleased` then), which becomes the text of the release page. The workflow creates a **draft**; publishing is a click by the owner. Leave "Set as the latest release" ticked then.
+A release that is drafted also needs a version without `.dev`, an entry `## 0.1.0` in `CHANGELOG.md` (rename `Unreleased` then), which becomes the text of the release page, no [open licence point](#open-licence-points), and no tag, release or draft of that version. The workflow creates a **draft**; publishing is a click by the owner. Leave "Set as the latest release" ticked then.
 
 | Job | What it does | Limit (min) | Guess (min) |
 |---|---|---|---|
@@ -64,12 +66,12 @@ A release that is drafted also needs a version without `.dev` and an entry `## 0
 | check | `mise run check`, as CI | 45 | 25 to 31 |
 | build, one each for macOS arm64, Linux x64 (in `manylinux_2_28`), Windows x64 | the Studio, `orss-core`, the folder, the archive and its `.sha256` | 30, 30, 40 | 8 to 12, 8 to 12, 12 to 18 |
 | smoke, one for each | [the smoke test](#the-smoke-test) on a machine that built nothing (`macos-15`, `ubuntu-22.04`, `windows-2025`) | 15 | 3 to 6 |
-| assemble | the three sums, `SHA256SUMS`, a CycloneDX list of the Python packages, the text of the page | 10 | 2 |
-| draft release | only with `dry_run` off, from main: sums compared again, attestation, draft | 10 | 1 |
+| assemble | a CycloneDX list of the Python packages; each archive against the sum its build stated; `SHA256SUMS` of the archives and the list; the text of the page | 10 | 2 |
+| draft release | only with `dry_run` off, from main, in the environment `release`: sums compared again, the version still free, attestation, draft | 10 | 1 |
 
 A rehearsal is about **30 to 40 minutes** from start to end (the check and the builds run side by side; runners may queue) and **about 75 runner minutes**. These are guesses from the steps; no run has been made. On a public repository GitHub's standard runners cost nothing. In a private one Windows minutes count twice and macOS minutes ten times.
 
-**What it may do.** It reads the repository; only the draft job may write (contents, and the two permissions an attestation needs), and that job checks out nothing and runs none of the repository's code. No secrets. No cache is read or written, so a pull request cannot put anything into a download. The inputs reach shell lines only as environment variables. Actions are pinned by commit, the Linux image by digest, `rustup-init` and the private Python by SHA-256.
+**What it may do.** It reads the repository; only the draft job may write (contents, and the two permissions an attestation needs), and that job checks out nothing and runs none of the repository's code. No secrets. Each build states the SHA-256 of its archive as a job output, and the smoke test, the assembling and the draft compare with it, so a file exchanged between jobs is noticed. The uploaded files are kept for one day. No cache is read or written, so a pull request cannot put anything into a download. The inputs reach shell lines only as environment variables. Actions are pinned by commit, the Linux image by digest, `rustup-init` and the private Python by SHA-256.
 
 ### The smoke test
 
@@ -77,13 +79,36 @@ A rehearsal is about **30 to 40 minutes** from start to end (the check and the b
 python scripts/smoke_release.py build/release/ORSS-macos-arm64.tar.gz --expect-version 0.1.0.dev0
 ```
 
-It compares the archive with its `.sha256`, unpacks it into a path with spaces and an accent, checks that `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt` are there, cuts the network, and then, with an empty home and the folder read-only (macOS and Linux): `orss --version`; a preview of the car park, with the data of the folder, its mean radiance in each band against `scripts/smoke_reference.json`; `orss studio`, its page, and a quit. Nothing in the folder may have changed.
+It needs Python 3.10 or later (the system's Python of macOS is older). It compares the archive with its `.sha256` (and, in the workflow, the sum of the build), unpacks it into a path with spaces and an accent, refuses links that leave the folder, and checks that `LICENSE`, `NOTICE`, `COMMIT.txt` and `THIRD-PARTY-NOTICES.txt` are there and that the last one names every installed package. Then it cuts the network, and with an empty home and the folder read-only (macOS and Linux): `orss --version`; a preview of the car park, with the data of the folder, its mean radiance in each band against `scripts/smoke_reference.json`; `orss-studio`, its page, and a quit. Nothing in the folder may have changed. The run has `ORSS_CORE=rust`, so a folder whose compiled core does not load fails instead of falling back to Python. A program that takes longer than 300 s is ended with everything it started. The largest offset of each band is printed every time.
 
-**The network** is cut by `sandbox-exec` (macOS), a network namespace (Linux, needs `sudo`) or a firewall rule for the folder's `python.exe` (Windows, needs an administrator), and a probe checks that nothing outside is reached. `--isolate none` leaves it as it is.
+**The network** is cut by `sandbox-exec` (macOS), a network namespace (Linux, needs `sudo`) or a firewall rule for the folder's `python.exe` (Windows, needs an administrator). A probe first reaches an outside address without the isolation, so that a machine that reaches nothing cannot pass, and then fails to reach it inside. `--isolate none` leaves the network as it is.
 
 **The tolerance is 1 % of each band.** The seed of the run is fixed, and a second run, also with the Python core instead of the Rust one, gave the same bits on macOS. Other systems may round differently; by how much is not yet measured. A different random stream moves these means by 7 to 11 % (standard deviation over 8 seeds, which also draw other cars), so 1 % allows rounding and catches a changed stream, missing data or a wrong unit. The reference is what ORSS itself computed: it is a regression test, not a validation. When the physics or the data change on purpose, build the folder and write it again with `--write-reference`.
 
+A glibc newer than the build's is not the oldest one the folder claims: the Linux smoke test runs on `ubuntu-22.04`, whose runners GitHub is expected to remove in April 2027 (from a third party's notice, not checked with GitHub). The next step then is to run it in a container with glibc 2.28.
+
 It does not try: cancelling a job, a browser, `orss doctor`, a second system version (`macos-26`, Windows on ARM, Rocky 8) or removing the download ([ADR-0008, 6.2](adr/0008-releases.md#62-the-smoke-test) lists these).
+
+## What the owner sets up before the first draft
+
+Two settings of the repository that the workflow relies on and cannot set itself (**neither is set yet**):
+
+| Setting | What to set |
+|---|---|
+| Settings, Environments | an environment named `release`, with the owner as required reviewer and deployment restricted to `main`. GitHub **creates a missing environment without any protection** when a run names it, so set it before the first run with `dry_run` off |
+| Settings, Rules, Rulesets | a tag ruleset for `v*` that lets only the owner create, move or delete such tags |
+
+The text of each release page says how to check a download: `gh attestation verify ORSS-… --repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/release.yml --source-ref refs/heads/main`.
+
+## Open licence points
+
+No release is drafted while `KNOWN_GAPS` of `scripts/notices.py` has an entry. A rehearsal is not affected. Each needs the owner's decision:
+
+| Where | What is missing |
+|---|---|
+| numpy, pyarrow and embreex on Windows | Microsoft's C++ runtime (`msvcp140*.dll`), with no text of its terms. The private Python's own `vcruntime140*.dll` is Microsoft's too |
+| scipy on Linux | the LGPL's text and source for `libquadmath` (not downloaded) |
+| google-crc32c | the licence text of `libcrc32c` |
 
 ## Open points of ADR-0008
 
