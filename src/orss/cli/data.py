@@ -173,12 +173,13 @@ def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: b
         data_listing,
         fetch_data,
         hitran_key_problem,
+        is_built,
         plan_setup,
     )
 
     catalogue = catalogue or load_catalogue()
     names = None if name is None else [name]
-    builds = {b.name: b.file for b in catalogue.built if b.ready is None}
+    builds = {b.name for b in catalogue.built if b.ready is None}
     plan = plan_setup(names, catalogue, build=name is not None)
     listed = data_listing(catalogue)
     # a gas table that is not here is not built unasked
@@ -188,8 +189,7 @@ def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: b
     for status in plan:
         replaces: tuple[str, ...] = ()
         if status.name in builds:
-            table = Path(status.path or "") / builds[status.name]
-            if status.state == "installed" and not _rejected(table):
+            if is_built(status.name, catalogue):
                 continue
         else:
             found = plan_install(status.name, catalogue)
@@ -256,13 +256,6 @@ def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: b
     if failed:
         typer.echo("Run the same command again to go on with what failed.", err=True)
         raise typer.Exit(code=2)
-
-
-def _rejected(table: Path) -> bool:
-    """Whether a table that is there would not be used, so that building it again is meant."""
-    from orss.services.find_data import gas_table_problem
-
-    return gas_table_problem(table) is not None
 
 
 def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> None:

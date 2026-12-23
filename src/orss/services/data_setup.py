@@ -57,6 +57,7 @@ __all__ = [
     "data_overview",
     "fetch_data",
     "hitran_key_problem",
+    "is_built",
     "plan_setup",
 ]
 
@@ -120,6 +121,13 @@ def hitran_key_problem() -> str | None:
     except GasBuildError as exc:
         return str(exc)
     return None
+
+
+def is_built(name: str, catalogue: Catalogue, *, root: Path | None = None) -> bool:
+    """Whether the data folder holds a table of the built entry ``name`` that would be used."""
+    built = next(b for b in catalogue.built if b.name == name)
+    table = data_root(root) / built.folder / built.file
+    return table.is_file() and gas_table_problem(table) is None
 
 
 def _builder_installed() -> bool:

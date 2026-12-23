@@ -26,6 +26,7 @@ from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
+    data_absence,
     doctor_report,
     in_checkout,
     use_data,
@@ -110,6 +111,9 @@ def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: b
     lines = use_data()
     if not say:
         return
+    gas_refused = any(line.startswith("Data: no gas table") for line in lines) and (
+        data_absence("gas") == "rejected"
+    )
     spectra = say_spectra
     if spectra and run_path is not None:
         from orss.services.run.plan import run_needs_spectra
@@ -122,6 +126,18 @@ def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: b
             or (line.startswith(("Data: gas table", "Data: no gas table")))
         ):
             typer.echo(line, err=True)
+    if gas_refused:
+        typer.echo(_data_hint("gas", "rejected"), err=True)
+
+
+def _data_hint(kind: str, state: str) -> str:
+    """How this command line gets a measured sun or a gas table that a run is without."""
+    if state == "off":
+        variable = "ORSS_SOLAR_SPECTRUM" if kind == "sun" else "ORSS_GAS_TABLE"
+        return f"it is switched off by {variable}; unset that to use it"
+    name = "solar" if kind == "sun" else "gas-table"
+    again = " again" if state == "rejected" else ""
+    return f"`orss data get {name}` gets it{again}"
 
 
 def _spectra_hint(exc: Exception) -> None:
@@ -693,6 +709,7 @@ def _dataset_errors(work: Callable[[], bool]) -> None:
             fine = work()
     except OrssError as exc:
         typer.echo(f"error: {exc}", err=True)
+        _spectra_hint(exc)
         raise typer.Exit(code=1) from None
     except (OSError, MemoryError) as exc:
         typer.echo(f"error: {exc or type(exc).__name__}", err=True)
@@ -760,9 +777,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         """Say what a build would make, without rendering."""
 
         def work() -> bool:
-            from orss.services.datasets import input_warnings, load_dataset, plan_dataset
+            from orss.services.datasets import input_gaps, load_dataset, plan_dataset
             from orss.services.recipes import asset_library
 
+            _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
             found = plan_dataset(spec, asset_library(assets))
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
@@ -772,8 +790,8 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
-            for warning in input_warnings():
-                typer.echo(f"warning: {warning}", err=True)
+            for kind, state, warning in input_gaps():
+                typer.echo(f"warning: {warning}; {_data_hint(kind, state)}", err=True)
             return True
 
         _dataset_errors(work)
@@ -853,6 +871,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 typer.echo(f"not for release: {report.held_back} (check.json)", err=True)
             if report.warnings:
                 typer.echo("not for release: the inputs of every chip are limited", err=True)
+                from orss.services.datasets import input_gaps
+
+                for kind, state, _ in input_gaps():
+                    typer.echo(_data_hint(kind, state), err=True)
             if report.stopped:
                 typer.echo(f"the build stopped: {report.stopped}", err=True)
             if not report.complete:

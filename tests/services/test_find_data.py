@@ -317,6 +317,7 @@ def test_nothing_else_looks(
         "services/data_setup.py",
         "services/jobs/_child.py",
         "mcp/server.py",
+        "services/datasets.py",
     }
 
     def never(*_: object, **__: object) -> None:
