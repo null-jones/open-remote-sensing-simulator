@@ -79,6 +79,7 @@ def test_a_narrow_frame_never_asks_for_view_tables(
     monkeypatch.setattr(AtmosphereSetup, "compute_view_tables", refuse)
     _, provenance, _, _ = _run(write_run, tmp_path / "out", _narrow())
     assert provenance.extra["view_geometry"]["atmosphere_path"] == "one view for the whole frame"
+    assert "taken_at_the_centre_view" not in provenance.extra["view_geometry"]
 
 
 def _against_each_pixels_own_view(
@@ -134,6 +135,10 @@ def test_each_pixel_of_a_wide_run_has_its_own_view(write_run: RunWriter, tmp_pat
         write_run, tmp_path / "out", _drone(8, 12.0), samples_per_pixel=512, surroundings=around
     )
     assert provenance.extra["view_geometry"]["atmosphere_path"].startswith("each pixel")
+    assert list(provenance.extra["view_geometry"]["taken_at_the_centre_view"]) == [
+        "the sampling-noise layers",
+        "the light of the surroundings",
+    ]
     _against_each_pixels_own_view(radiance, run, [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)], 1e-2)
 
 

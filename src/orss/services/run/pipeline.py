@@ -1431,10 +1431,15 @@ def _view_record(plan: RunPlan, made: _Simulated) -> dict[str, Any]:
     span, zenith = frame_span_deg(camera)
     known = math.isfinite(span) and math.isfinite(zenith)
     path = "one view for the whole frame"
+    of_each_pixel: dict[str, Any] = {}
     if made.views is not None:
         v, u = made.views.zenith_deg.shape
         path = f"each pixel: {u} x {v} control points from {len(made.views.nodes)} lattice views"
-    return {
+        of_each_pixel["taken_at_the_centre_view"] = [
+            "the sampling-noise layers",
+            "the light of the surroundings",
+        ]
+    return of_each_pixel | {
         "atmosphere_path": path,
         "one_view_suffices": one_view_suffices(span, zenith) if known else False,
         "frame_span_deg": span if known else None,

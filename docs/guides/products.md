@@ -84,7 +84,9 @@ sensor has blur (the radiance beside them is blurred). On terrain they are measu
 ground and the objects at their height on it (not to the plane z = 0). The provenance block
 records `view_geometry` for every run: the
 zenith angle at the ground, the camera's off-nadir angle and the distance at the image centre,
-and whether the atmosphere used one view for the whole frame or each pixel's own.
+and whether the atmosphere used one view for the whole frame or each pixel's own. In the second
+case `taken_at_the_centre_view` names what still uses the centre's view: the sampling-noise layers
+and the light of the surroundings.
 
 North in the two azimuth layers is the scene's grid north (+y). It differs from true north, and
 from the geodetic north of agency angle bands, by about `x tan(latitude) / R` radians for a point

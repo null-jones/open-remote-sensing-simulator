@@ -133,6 +133,7 @@ Where these differ from the text above, these hold.
 - Amended in WP-1.14c: control points are at most 1° apart, not 2°. At 2° the blend differs from interpolation by up to 0.47 % (above the 0.05 % expected here), at 1° by up to 0.12 %. Satellite ranges differ from the flat ones by 1.7 % at 30° off nadir (33° at the ground) from 600 km.
 - Amended after the review of WP-1.14c: the 1° is measured between the view directions at the ground, each from its own vertical, not at the camera; from 35 786 km the two differ ninefold.
 - Built in WP-1.14d: a wide frame solves the lattice only; what has one view (environment, sky bases, noise) takes tables interpolated at the centre's. The assembly scales, per pixel, the light leaving it (formed once, with the centre's tables) by `T_up` times the change of the direct two-way ratio, and adds the path and surroundings' light: exact without gas lines, and two spectra to blend per pixel instead of twelve. The one-view error estimate (`view_angle_error`) is made only for frames with one view.
+- **Release note (WP-1.14d).** A frame too wide for one view now gives each pixel the atmosphere of its own view, so its radiance differs from that of earlier versions, by some percent towards the edges; narrow frames are unchanged. Sampling-noise layers, the light of the surroundings and the live picture still use the centre's view.
 
 ## Testing
 
