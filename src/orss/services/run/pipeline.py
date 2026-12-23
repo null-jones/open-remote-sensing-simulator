@@ -32,7 +32,7 @@ from orss import __version__, _os, rust_core
 from orss.atmosphere.model import AtmosphereTables
 from orss.atmosphere.views import ViewNode, interpolate_tables
 from orss.core import SpectralGrid
-from orss.errors import RenderError, RunResourceError
+from orss.errors import RenderError, RunOutputError, RunResourceError
 from orss.instrument import (
     NO_DATA_DN,
     DetectorParameters,
@@ -117,6 +117,8 @@ from orss.services.run.output import (
     QUICKLOOK_NAME,
     SUMMARY_NAME,
     check_output,
+    move_results,
+    recover_output,
     release_lock,
     replace_output,
     staging_directory,
@@ -318,8 +320,15 @@ def execute_run(
         RunOutputError: the output directory is in use, or there is not enough disk or memory.
     """
     output = Path(output_dir).resolve()
+    recovered: list[str] = []
     if not into_existing:
-        check_output(output, overwrite)
+        recovered = recover_output(output)
+        try:
+            check_output(output, overwrite)
+        except RunOutputError as exc:
+            if not recovered:
+                raise
+            raise RunOutputError(f"{exc} ({'; '.join(recovered)})") from exc
         sweep_dead_runs(output.parent, output.name)
     check_resources(plan.estimate, output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -329,14 +338,14 @@ def execute_run(
     with staging_directory(place / f"{stem}.partial-{token}") as staging:
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order, live)
         release_lock(staging)
+        late = list(recovered)
         if into_existing:
-            for name in (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME):
-                if (staging / name).exists():
-                    (staging / name).replace(output / name)
-        else:
-            kept = replace_output(staging, output, token, overwrite)
-            if kept:
-                report = replace(report, warnings=(*report.warnings, kept), late_warnings=(kept,))
+            names = (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME)
+            move_results(staging, output, token, names)
+        elif kept := replace_output(staging, output, token, overwrite):
+            late.append(kept)
+        if late:
+            report = replace(report, warnings=(*report.warnings, *late), late_warnings=tuple(late))
     if progress:
         progress(1.0, "done")
     return report

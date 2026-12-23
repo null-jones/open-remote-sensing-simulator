@@ -4,6 +4,11 @@ A run is assembled in a staging directory and moved into place when complete. ``
 lists every file the run wrote; only those are ever removed again. The staging directory is
 removed when the run ends in any way: by the run itself, by a small watcher process if the run
 is killed, and by a later run if both died.
+
+A *finished* run is never removed. It first takes a name that nothing here deletes,
+``.<output>.finished-<token>``, then moves into place; where that fails it stays and the error
+names it. A run killed while it was replacing an earlier one leaves that one under
+``.<output>.old-<token>``; the next run into the same place puts it back.
 """
 
 from __future__ import annotations
@@ -12,7 +17,7 @@ import json
 import os
 import signal
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
@@ -27,6 +32,8 @@ __all__ = [
     "SUMMARY_NAME",
     "Terminated",
     "check_output",
+    "move_results",
+    "recover_output",
     "release_lock",
     "replace_output",
     "staging_directory",
@@ -58,6 +65,8 @@ _WATCHER = (
 )
 #: The lock each staging directory of this process is held by.
 _HELD: dict[Path, int] = {}
+#: Finished staging directories that could not be renamed: not to be removed.
+_KEPT: set[Path] = set()
 
 
 class Terminated(KeyboardInterrupt):
@@ -159,28 +168,116 @@ def _remove_written(directory: Path, files: frozenset[str]) -> None:
         directory.rmdir()
 
 
+def _set_apart(staging: Path, finished: Path) -> None:
+    """Rename a finished run to a name that no cleanup removes."""
+    try:
+        _os.replace(staging, finished)
+    except OSError as exc:
+        _KEPT.add(staging)
+        raise RunOutputError(
+            f"the run finished, but its results could not be moved; they are kept in {staging} "
+            f"({exc.strerror or exc})"
+        ) from exc
+
+
+def _kept_in(finished: Path, why: object) -> RunOutputError:
+    return RunOutputError(
+        f"the run finished, but could not be put in place; its results are kept in "
+        f"{finished} ({why})"
+    )
+
+
 def replace_output(staging: Path, output: Path, token: str, overwrite: bool) -> str | None:
     """Move the finished ``staging`` directory to ``output``, replacing an earlier run.
 
     Returns:
-        A warning if something appeared in the earlier run's directory meanwhile and was kept.
+        A warning if part of the earlier run's directory was kept.
+
+    Raises:
+        RunOutputError: the run could not be put in place; it names where the results are.
     """
-    check_output(output, overwrite)
-    if not output.exists():
-        _os.replace(staging, output)
-        return None
-    files = _manifest(output) or frozenset()
+    finished = output.parent / f".{output.name}.finished-{token}"
+    _set_apart(staging, finished)
     old = output.parent / f".{output.name}.old-{token}"
-    _os.replace(output, old)
     try:
-        _os.replace(staging, output)
-    except OSError:
-        _os.replace(old, output)
-        raise
-    _remove_written(old, files)
+        check_output(output, overwrite)
+        if not output.exists():
+            _os.replace(finished, output)
+            return None
+        files = _manifest(output) or frozenset()
+        try:
+            _os.replace(output, old)
+            _os.replace(finished, output)
+        except BaseException:
+            if not os.path.lexists(output) and old.exists():
+                _os.replace(old, output)
+            raise
+    except OSError as exc:
+        raise _kept_in(finished, exc.strerror or exc) from exc
+    except RunOutputError as exc:
+        raise _kept_in(finished, exc) from exc
+    try:
+        _remove_written(old, files)
+    except OSError as exc:
+        return f"the earlier output could not be removed completely; the rest is in {old} ({exc})"
     if old.exists():
         return f"files added to the earlier output while the run finished are kept in {old}"
     return None
+
+
+def move_results(staging: Path, output: Path, token: str, names: Iterable[str]) -> None:
+    """Move the files ``names`` of the finished ``staging`` into the directory ``output``,
+    in the order given.
+
+    Raises:
+        RunOutputError: a file could not be moved; it names where the results are.
+    """
+    finished = output / f".finished-{token}"
+    _set_apart(staging, finished)
+    try:
+        for name in names:
+            if (finished / name).exists():
+                _os.replace(finished / name, output / name)
+    except OSError as exc:
+        raise _kept_in(finished, exc.strerror or exc) from exc
+    _os.remove_tree(finished, ignore_errors=True)
+
+
+def recover_output(output: Path) -> list[str]:
+    """Put back the earlier run that an interrupted replacement left aside, if ``output`` is
+    missing.
+
+    Only a whole run is put back: its summary and every file that lists.
+
+    Returns:
+        What to tell the user: what was put back, and where finished results lie.
+    """
+    if os.path.lexists(output) or not output.parent.is_dir():
+        return []
+
+    def whole(old: Path) -> bool:
+        if _os.is_link_path(old) or not old.is_dir():
+            return False
+        files = _manifest(old)
+        return bool(files) and all((old / name).is_file() for name in files or ())
+
+    prefix = f".{output.name}."
+    found = [p for p in output.parent.iterdir() if p.name.startswith(prefix)]
+    olds = [p for p in found if p.name.startswith(f"{prefix}old-") and whole(p)]
+    if not olds:
+        return []
+    newest = max(olds, key=lambda p: p.stat().st_mtime_ns)
+    try:
+        _os.replace(newest, output)
+    except OSError as exc:
+        return [f"an earlier run was left in {newest} and could not be put back ({exc})"]
+    notes = [f"put back the earlier run that an interrupted replacement left in {newest}"]
+    notes += [
+        f"the run that was to replace it is kept in {p}"
+        for p in found
+        if p.name.startswith(f"{prefix}finished-")
+    ]
+    return notes
 
 
 def _locked(path: Path) -> int | None:
@@ -238,7 +335,12 @@ def staging_directory(staging: Path) -> Iterator[Path]:
         raise
     finally:
         _unlock(staging)
-        _os.remove_tree(staging, ignore_errors=True)
+        if staging in _KEPT:
+            _KEPT.discard(staging)
+            if watcher is not None:
+                watcher.kill()  # it would remove what has to stay
+        else:
+            _os.remove_tree(staging, ignore_errors=True)
         if watcher is not None:
             assert watcher.stdin is not None  # noqa: S101
             watcher.stdin.close()

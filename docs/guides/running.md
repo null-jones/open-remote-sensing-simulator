@@ -212,8 +212,11 @@ material pack.
 The output appears only when the run is complete: it is assembled in a hidden directory beside it
 and renamed. An interrupted or failed run leaves the directory as it was, and the hidden
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
-run into the same place. The same documents,
-seed and pack give identical files.
+run into the same place. A finished run is never removed: if it cannot be put in place (on
+Windows, a viewer holding the earlier output open), it is kept in a hidden directory
+(`.<name>.finished-<token>`) that the error names. A run killed while it replaces an earlier one
+can leave that one as `.<name>.old-<token>`; the next run into the same place puts it back and
+says so. The same documents, seed and pack give identical files.
 
 ### The same bytes
 

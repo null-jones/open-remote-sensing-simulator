@@ -27,6 +27,7 @@ from tests.services.run.conftest import RunWriter, files_of, plate_scene, sensor
 from tests.services.run.test_chain import DETECTOR, EVERYTHING, busy_scene, labels_of, layers
 from typer.testing import CliRunner
 
+from orss import _os
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.cli.main import app
 from orss.core import SpectralGrid
@@ -449,14 +450,14 @@ def test_a_job_moves_the_summary_last(
 ) -> None:
     run = _small(write_run)
     moved: list[str] = []
-    replace = Path.replace
+    replace = _os.replace
 
-    def record(self: Path, target: Path) -> Path:
-        if Path(target).parent == tmp_path / "job":
+    def record(source: Path, target: Path) -> None:
+        if Path(target).parent == tmp_path / "job" and not Path(target).name.startswith("."):
             moved.append(Path(target).name)
-        return replace(self, target)
+        replace(source, target)
 
-    monkeypatch.setattr(Path, "replace", record)
+    monkeypatch.setattr(_os, "replace", record)
     (tmp_path / "job").mkdir()
     run_file(run, tmp_path / "job", into_existing=True)
     assert moved == ["product.zarr", "quicklook.png", "summary.json"]
