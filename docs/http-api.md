@@ -56,8 +56,8 @@ and `renderer`: whether a simulation can start. Ask it before offering to run on
 ```json
 {"orss_version": "0.1.0.dev0", "api_version": "1", "materials_problem": null,
  "renderer": {"can_simulate": false, "code": "renderer_missing",
-  "message": "No renderer is installed, so no simulation can run. Install it with: pip install 'orss[render]'",
-  "command": "pip install 'orss[render]'"}}
+  "message": "No renderer is installed, so no simulation can run. Install it with: pip install 'embreex>=4.4.0.post1'",
+  "command": "pip install 'embreex>=4.4.0.post1'"}}
 ```
 
 `renderer_missing` is what an ORSS installed without the `render` extra answers: a checkout has Embree
