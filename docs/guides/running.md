@@ -163,9 +163,12 @@ that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` 
 more disk than is free is refused before anything is loaded or rendered.
 
 A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
-states its `surroundings`, has no sensor blur and writes `radiance`, tiles are assembled in
-blocks and go straight into the product: no scratch files, the same values (to 1 part in a
-million) and digital numbers. It needs the disk the product takes and memory that grows by
+has no sensor blur and writes `radiance`, tiles are assembled in blocks and go straight into the
+product, with no scratch files. A run that states its `surroundings` gives the same values (to
+1 part in a million) and digital numbers. One that does not is lit by a first, smaller pass
+over the frame (at full size for a scene with glass or metal): its radiance differs from the
+whole-image way by less than 1 part in 1000, the same way everywhere, and `summary.json`
+states the most it can be off (`surroundings_first_pass`). It needs the disk the product takes and memory that grows by
 8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
 2048 x 1024 pixels and 2.0 GB for 2048 x 4096. Every other run keeps the whole image in scratch files until it is assembled.
 

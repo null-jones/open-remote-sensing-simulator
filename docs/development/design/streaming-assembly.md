@@ -1,6 +1,6 @@
 # Large pictures without a scratch file for the whole image (WP-1.17): plan
 
-Status: proposal, 2026-12-22, against main 3e5207f. Steps 1 to 4 are built.
+Status: proposal, 2026-12-22, against main 3e5207f. Steps 1 to 5 are built.
 
 **What changed while building steps 2 to 4** (against main 1092a831; sections below are as
 proposed):
@@ -19,6 +19,33 @@ proposed):
   strip is; a whole block at once peaked near 3.7 GB.
 - **Step 5**: the environment must exist before the first block, because the view assembler and
   the noise factors are made from it. The first pass returns a named set of means (ADR-0007).
+  It covers the frame only, and `surroundings` is no longer needed to stream.
+
+**The frozen first pass, checked before building** (384 x 384 pixels, run at 16 samples; largest
+`|dL/L|` over every third pixel each way and 3 bands against today's assembly; one first pass
+each; scenes: a dark ground with a bright slab and an elevation file ending inside the frame, so
+that 38 % of the pixels are missing; glass on 150 patches of 0.6 m and on 12 of 4 m, sun
+overhead):
+
+| First pass | missing pixels | small glass | large glass |
+|---|---|---|---|
+| 48 px x 16 (37 k samples) | 3.9e-5 | 6.6e-3 | 4.0e-3 |
+| 112 px x 16 (201 k) | 3.0e-6 | 2.9e-3 | 1.2e-3 |
+| full frame x 4 (590 k) | 1.3e-5 | 1.5e-4 | 2.0e-5 |
+
+Missing pixels do no harm (and a run refuses a frame that reaches past its elevation file, so
+they are rare). Glass does: `K_dir` is clipped at 1/pi pixel by pixel, and a coarse pixel that
+holds some glass is clipped more than the fine pixels it stands for, so less is removed. So a
+scene with glass or metal gets its **first pass at full size and 4 samples** (small glass
+against a 64-sample run: 1.7e-4), every other scene the reduced pass of section 3. The bound
+of section 3 was never below what was observed, and 3 to 4 times it.
+
+**The reported bound** is the larger of the differences at `K_iso = 0` and `K_iso = k`, where
+`k` is the largest isotropic-sky transfer of any pixel (at least 1), taken wavelength by
+wavelength before the band mean, at the corners and centre of a frame with per-pixel views. It
+is in `summary.json` (`surroundings_first_pass`) and the provenance, and becomes a warning
+above 1e-3 of a band's mean radiance. It bounds the radiance before the noise; a digital number
+can differ by one where the two radiances round apart.
 
 ## 1. Today
 

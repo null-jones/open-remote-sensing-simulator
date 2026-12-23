@@ -212,7 +212,7 @@ def test_cancelling_a_streamed_run_leaves_nothing(
     assert not list(tmp_path.glob(".out.partial-*"))
 
 
-def test_only_large_runs_with_stated_surroundings_and_radiance_are_streamed(
+def test_only_large_runs_without_blur_and_with_radiance_are_streamed(
     write_run: RunWriter,
 ) -> None:
     assert estimate_module.STREAM_ABOVE_BYTES == 8_000_000_000
@@ -221,11 +221,10 @@ def test_only_large_runs_with_stated_surroundings_and_radiance_are_streamed(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
         assert estimate_run(load_run_bundle(path)).streamed
-        assert not estimate_run(load_run_bundle(path), preview=False).scratch_bytes
         without = _case(write_run, name="without", outputs=["dn"])
         assert not estimate_run(load_run_bundle(without)).streamed
         mean = write_run(plate_scene(), sensor_document(), name="mean")
-        assert not estimate_run(load_run_bundle(mean)).streamed
+        assert estimate_run(load_run_bundle(mean)).streamed
 
 
 def test_the_live_picture_and_cancelling_are_as_for_the_whole_image(

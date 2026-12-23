@@ -691,6 +691,7 @@ def _describe(
     saturated_glinting: int | None,
     noise_split: dict[str, dict[str, Any]] | None,
     write_product: Callable[[Provenance, dict[str, Any] | None], None],
+    first_pass: tuple[dict[str, Any], str | None] | None = None,
 ) -> RunReport:
     """The picture, the product (by ``write_product``) and, last, the summary."""
     environment = made.environment
@@ -701,6 +702,14 @@ def _describe(
     glint = _glint_record(plan, made, saturated_glinting)
     if glint is not None:
         provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
+    # a streamed run lit by a first pass: what it was and how far off it can be
+    surroundings_note = None
+    if first_pass is not None:
+        record_of_pass, surroundings_note = first_pass
+        provenance = replace(
+            provenance,
+            extra={**provenance.extra, "surroundings_first_pass": record_of_pass},
+        )
     georeference = None if plan.ground is None else plan.ground.georeference(plan.camera)
     write_product(provenance, georeference)
     elevation = None
@@ -742,6 +751,9 @@ def _describe(
         text = opaque_vegetation_text(opaque)
         caveats = (*caveats, Caveat("opaque_leaves", text, "caution"))
         warnings.append(opaque_vegetation_text(opaque))
+    if surroundings_note is not None:
+        caveats = (*caveats, Caveat("surroundings_first_pass", surroundings_note, "caution"))
+        warnings.append(surroundings_note)
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         angle = view_angle_text(off_axis).capitalize() + "."
         caveats = (*caveats, Caveat("one_view_angle", angle))
@@ -792,6 +804,8 @@ def _describe(
             if said is not None:
                 caveats = (*caveats, Caveat(code, said, "caution"))
                 brief = (*brief, said)
+    if surroundings_note is not None:
+        brief = (*brief, surroundings_note)
     notes = tuple(c.text for c in caveats)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
@@ -815,6 +829,7 @@ def _describe(
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         "sampling_noise": sampling_noise,
         **({} if glint is None else {"glint": glint}),
+        **({} if first_pass is None else {"surroundings_first_pass": first_pass[0]}),
         # only for a blurred run, so that an unblurred summary is as before
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove

@@ -1,8 +1,10 @@
 """A large run assembled and written as its tiles come, with no scratch file for the image.
 
-For a run with stated ``surroundings`` whose scratch files would pass
-:data:`~orss.services.run.estimate.STREAM_ABOVE_BYTES`: the light of the surroundings is known
-before the first tile is traced, so nothing waits for the whole image. Tiles are gathered into
+For a run whose scratch files would pass
+:data:`~orss.services.run.estimate.STREAM_ABOVE_BYTES`. The light of the surroundings is
+known before the first tile is traced, so nothing waits for the whole image: it is stated in
+the run, or taken from a first pass (:mod:`~orss.services.run.first_pass`). Tiles are
+gathered into
 blocks of a tile's rows and one column group of the detector (256 columns, so that its noise
 is drawn as for the whole image), assembled with the same functions as a small run's strips
 and given to :func:`~orss.io.open_zarr_writer`. The picture and the noise summary are then
@@ -26,7 +28,7 @@ from numpy.typing import NDArray
 
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io import Layer, Provenance, ZarrWriter, open_zarr_writer
-from orss.render.assembly import ClippedTransfer, Environment, EnvironmentAccumulator
+from orss.render.assembly import Environment, EnvironmentAccumulator
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
 from orss.render.view_assembly import ViewAssembler
@@ -35,6 +37,7 @@ from orss.services.run.accuracy import SHADOWED, SUNLIT, assembly_factors, noise
 from orss.services.run.by_rows import noise_summary_by_rows, picture_by_rows
 from orss.services.run.colour import irradiance_factor, quicklook_bands
 from orss.services.run.estimate import STRIP_BYTES, VIEW_LAYERS
+from orss.services.run.first_pass import FirstPass, error_bound, run_first_pass
 from orss.services.run.live import PreviewSink, live_preview
 from orss.services.run.plan import RunPlan
 from orss.services.run.renderer import RenderTile, Window
@@ -90,6 +93,8 @@ class _Run:
             self.noise_factors = assembly_factors(
                 made.tables, environment, plan.transfer_nm, made.noise_nm
             )
+        #: largest isotropic-sky transfer of any pixel, at least 1
+        self.k_iso_max = 1.0
         #: bit 0 set where a pixel is sunlit, bit 1 where it is shadowed
         self.category = np.zeros((self.rows, self.columns), np.uint8)
         self.views_wanted = [name for name in VIEW_LAYERS if name in made.outputs]
@@ -267,6 +272,8 @@ def _render_and_write(
             for window, future in zip(group, pending, strict=True):
                 tile = future.result()
                 accumulator.add(tile.transfer)
+                largest = np.fmax.reduce(tile.transfer.k_sky[0], axis=None, initial=1.0)
+                run.k_iso_max = max(run.k_iso_max, float(largest))
                 last_row = window.row + window.rows - 1
                 last_column = window.column + window.columns - 1
                 for i in range(window.row // height, last_row // height + 1):
@@ -303,8 +310,13 @@ def execute_streamed(
         accumulator = EnvironmentAccumulator(
             (plan.camera.rows, plan.camera.columns), diffuse_limit=plan.diffuse_limit
         )
-        # stated surroundings: nothing is taken from the accumulator
-        environment = run_pipeline._environment(plan, made.tables, accumulator)
+        first = None
+        if plan.surroundings is None:
+            tell(0.08, "first pass: the light of the surroundings")
+            first = run_first_pass(plan, made, check_cancelled)
+            environment = first.environment
+        else:  # stated: nothing is taken from the accumulator
+            environment = run_pipeline._environment(plan, made.tables, accumulator)
         run = _Run(plan, made, environment, max(w.rows for w in renderer.windows()))
         layers = run.layers()
         names = tuple(layer.name for layer in layers)
@@ -335,10 +347,67 @@ def execute_streamed(
                 writer.finish(provenance, georeference)
                 store.close()
 
-            report = _finish(
-                run, writer, staging, output, clock, names, accumulator.clipped(), commit
-            )
+            report = _finish(run, writer, staging, output, clock, names, accumulator, first, commit)
     return report
+
+
+#: Above this share of a band's mean radiance the first pass's error is said as a warning.
+_SURROUNDINGS_WARNING = 1e-3
+
+
+def _first_pass_record(
+    run: _Run,
+    writer: ZarrWriter,
+    accumulator: EnvironmentAccumulator,
+    first: FirstPass,
+    step: int,
+) -> tuple[dict[str, Any], str | None]:
+    """What the first pass was and how far off it can have left the radiance, and the warning
+    if that is much."""
+    plan, made = run.plan, run.made
+    true = accumulator.finalize(made.tables, image_extent_m=plan.image_extent_m)
+    assembler = None
+    if made.views is not None:
+        views = made.views
+        assembler = ViewAssembler(
+            made.nodes,
+            made.tables,
+            true,
+            views.u,
+            views.v,
+            views.zenith_deg,
+            views.azimuth_deg,
+        )
+    bound = error_bound(
+        plan,
+        made.tables,
+        (run.environment, run.assembler),
+        (true, assembler),
+        run.k_iso_max,
+    )
+    total = np.zeros(plan.band_set.n_bands)
+    for start in range(0, run.rows, step):
+        found = writer.read_block("radiance", slice(start, start + step))
+        total += found.sum(axis=(0, 1), dtype=np.float64)
+    mean = total / (run.rows * run.columns)
+    share = bound / np.where(mean > 0, mean, np.inf)
+    largest = float(share.max())
+    record = {
+        "rows": first.rows,
+        "columns": first.columns,
+        "samples_per_pixel": first.samples_per_pixel,
+        "radiance_error_bound_w_m2_sr_nm": [float(v) for v in bound],
+        "of_band_mean_radiance": [float(v) for v in share],
+        "largest_of_band_mean_radiance": largest,
+    }
+    note = None
+    if largest > _SURROUNDINGS_WARNING:
+        note = (
+            "Surroundings: this large picture was lit by the mean of a smaller first pass; "
+            f"its radiance may be off by up to {largest:.2%} of a band's mean, the same way "
+            "everywhere. State `surroundings` in the run to avoid it."
+        )
+    return record, note
 
 
 def _finish(
@@ -348,12 +417,14 @@ def _finish(
     output: Path,
     clock: run_pipeline._Clock,
     names: tuple[str, ...],
-    clipped: ClippedTransfer | None,
+    accumulator: EnvironmentAccumulator,
+    first: FirstPass | None,
     commit: Callable[[Provenance, dict[str, Any] | None], None],
 ) -> run_pipeline.RunReport:
     """What needs the whole image, read back from the store a few rows at a time."""
     plan, made = run.plan, run.made
     rows, columns = run.rows, run.columns
+    clipped = accumulator.clipped()
     step = max(1, STRIP_BYTES // (columns * plan.band_set.n_bands * 4))
     chosen = quicklook_bands(plan)
     factor = run.factor[chosen]
@@ -401,6 +472,7 @@ def _finish(
         None,
         clipped,
     )
+    record = None if first is None else _first_pass_record(run, writer, accumulator, first, step)
     return run_pipeline._describe(
         plan,
         described,
@@ -413,4 +485,5 @@ def _finish(
         saturated,
         split,
         commit,
+        record,
     )

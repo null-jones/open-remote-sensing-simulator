@@ -36,6 +36,7 @@ __all__ = [
     "PreviewSettings",
     "RunEstimate",
     "estimate_run",
+    "first_pass_size",
     "memory_budget_bytes",
     "mesh_memory_bytes",
     "run_blur",
@@ -76,6 +77,28 @@ STREAM_ABOVE_BYTES = 8_000_000_000
 _STREAM_PIXEL_BYTES = 8
 #: Most pixels of one block that a streamed run assembles: a tile's rows and a column group.
 _STREAM_BLOCK_PIXELS = 128 * 256
+#: The first pass of a streamed run without stated surroundings (:mod:`.first_pass`): this
+#: share of the run's camera samples, within these limits, at this many per pixel at most.
+_FIRST_PASS_SHARE = 0.02
+_FIRST_PASS_SAMPLES = (200_000, 4_000_000)
+_FIRST_PASS_SPP = 16
+#: Samples per pixel of the first pass of a scene with glass or metal, which is made at full
+#: size: a glint is clipped pixel by pixel, so coarser pixels would clip too little.
+_FIRST_PASS_GLINT_SPP = 4
+
+
+def first_pass_size(rows: int, columns: int, spp: int, glint: bool) -> tuple[int, int, int]:
+    """``(rows, columns, samples per pixel)`` of the first pass of a ``rows`` x ``columns``
+    run at ``spp`` samples per pixel; ``glint``: the scene has glass or metal."""
+    if glint:
+        return rows, columns, min(spp, _FIRST_PASS_GLINT_SPP)
+    fewest, most = _FIRST_PASS_SAMPLES
+    budget = min(most, max(fewest, _FIRST_PASS_SHARE * rows * columns * spp))
+    each = min(spp, _FIRST_PASS_SPP)
+    shrink = min(1.0, math.sqrt(budget / (each * rows * columns)))
+    return max(1, round(rows * shrink)), max(1, round(columns * shrink)), each
+
+
 #: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
 SKY_BASES = 9
 
@@ -376,13 +399,11 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    streamed = (
-        run.surroundings is not None
-        and blur.is_identity
-        and "radiance" in outputs
-        and pixels * scratch > STREAM_ABOVE_BYTES
-    )
+    streamed = blur.is_identity and "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
     beside = memory_beside_renderer(pixels)
+    if streamed and run.surroundings is None:  # a glint pass at full size is not counted
+        small = first_pass_size(camera.rows, camera.columns, samples, False)
+        seconds += small[0] * small[1] * small[2] / _SAMPLES_PER_S
     if streamed:
         # the blocks in work and, at most, one row of unfinished chunks of every layer
         block = min(pixels, _STREAM_BLOCK_PIXELS) * scratch
