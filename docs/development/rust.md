@@ -3,7 +3,7 @@
 `rust/` holds the compiled part of the rendering core ([ADR-0006](adr/0006-rust-rendering-core.md)).
 It is optional: without it `orss` runs its Python version, which stays the reference. Today it
 holds the noise (the fractal sum, `uniform_noise` and the domain warps) and the tracing loop of
-plain scenes.
+scenes without terrain, gloss, glass or metal.
 
 | Folder | Crate or package | What it is |
 |---|---|---|
@@ -23,7 +23,7 @@ version; a package of another version is not used.
 
 A run records the choice in its provenance (`extra.core`). It is not part of the input hash.
 
-## The tracing loop (WP-1.16d1)
+## The tracing loop (WP-1.16d1 and d2)
 
 For now the loop runs only under `ORSS_CORE=rust`; `auto` covers the noise alone.
 `LOOP_CHOICES` in `src/orss/render/rust_loop.py` is the one line that changes this. Rays are still
@@ -39,7 +39,8 @@ any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES
 - more than 65,536 samples per pixel
 
 Layered surfaces are traced by the loop, but their area fractions and picks are asked of Python
-(`rust_loop.answer_layers`, one call a bounce of a batch) until WP-1.16c.
+(`rust_loop.answer_layers`, one call a bounce of a batch) until WP-1.16c. It answers the picks
+65,536 at a time, and an answer whose fractions do not add up to 1 at every hit is refused.
 
 Which demo scenes run entirely in the loop (checked on 2026-12-23; car parks with 60 bays,
 condition 0.6, seed 3):
@@ -65,8 +66,13 @@ images within noise (`tests/render/test_rust_loop.py`).
 The loop counts what a tile reserves, and what taking it back will copy, against the tile's share of
 the memory budget (at least 4 GiB among the tiles in flight). A tile that would hold more is given
 up and traced by the Python tracer, which merges its records as it goes and so needs less: a run
-that renders in Python is not refused because the faster loop was chosen. The log says so, and the
-provenance counts such tiles (`tiles_left_to_python_for_memory`).
+that renders in Python is not refused because the faster loop was chosen. A tile for whose layers
+Python has no memory is given up the same way. The log says so, and the provenance counts such
+tiles (`tiles_left_to_python_for_memory`). For layered surfaces the count includes what Python
+holds while it answers: the area fractions, which are wider the more materials a surface has.
+
+The core's own copy of the geometry and the texture images is held for the whole run and is not
+part of a tile: `rust_loop.scene_copy_bytes` gives its size.
 
 ## Setting up
 
