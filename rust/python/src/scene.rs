@@ -3,11 +3,14 @@
 use std::sync::Arc;
 
 use orss_kernel::geometry::{self, Geometry, Ground, Hits};
+use orss_kernel::trace;
+use orss_kernel::truth::Names;
 use orss_kernel::vec::{D3, F3};
 use pyo3::buffer::{Element, PyBuffer};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
+use crate::tracing::{BasisRow, ImportanceRow, MaterialRow, bases_of, importance_of, material_of};
 use crate::{copy_in, core_error, detached, input_error, zeros};
 
 /// The named array of `tables`, copied.
@@ -39,15 +42,21 @@ fn finite(values: &[f64], name: &str) -> PyResult<()> {
     }
 }
 
-pub(crate) struct SceneData {
-    pub geometry: Geometry,
-    pub ground: Ground,
-}
-
 /// The tables of one scene, shared by its tiles.
 #[pyclass(frozen)]
 pub(crate) struct Scene {
-    pub data: Arc<SceneData>,
+    pub data: Arc<trace::Scene>,
+}
+
+pub(crate) fn hits_of(found: &Bound<'_, PyDict>) -> PyResult<Hits> {
+    Ok(Hits {
+        index: array(found, "index")?,
+        t: array(found, "t")?,
+        instance: array(found, "instance")?,
+        face: array(found, "face")?,
+        u: array(found, "u")?,
+        v: array(found, "v")?,
+    })
 }
 
 fn triples(tables: &Bound<'_, PyDict>, name: &str) -> PyResult<Vec<D3>> {
@@ -81,31 +90,48 @@ fn geometry_of(tables: &Bound<'_, PyDict>) -> PyResult<Geometry> {
 
 #[pymethods]
 impl Scene {
+    /// `tables` holds the geometry and per material row the names of its components.
     #[new]
-    #[pyo3(signature = (tables, *, ground_material, ground_class, ground_origin_m, n_materials,
-                        n_classes))]
+    #[pyo3(signature = (tables, *, ground_material, ground_class, ground_origin_m, materials,
+                        n_names, n_classes, keys, sky, importance))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         tables: &Bound<'_, PyDict>,
         ground_material: u32,
         ground_class: u32,
         ground_origin_m: [f64; 2],
-        n_materials: usize,
+        materials: Vec<MaterialRow>,
+        n_names: usize,
         n_classes: usize,
+        keys: Vec<u64>,
+        sky: Vec<BasisRow>,
+        importance: Option<ImportanceRow>,
     ) -> PyResult<Self> {
-        let geometry = geometry_of(tables)?;
-        geometry
-            .check(n_materials, n_classes)
-            .map_err(core_error)?;
-        if ground_material as usize >= n_materials || ground_class as usize >= n_classes {
-            return Err(input_error("ground", "has an index outside its table"));
-        }
-        let ground = Ground {
-            material: ground_material,
-            class: ground_class,
-            origin_m: ground_origin_m,
+        let scene = trace::Scene {
+            geometry: geometry_of(tables)?,
+            ground: Ground {
+                material: ground_material,
+                class: ground_class,
+                origin_m: ground_origin_m,
+            },
+            materials: materials
+                .into_iter()
+                .map(material_of)
+                .collect::<PyResult<_>>()?,
+            names: Names {
+                first: array(tables, "material_name")?,
+                second: array(tables, "second_name")?,
+                n_materials: n_names,
+                n_classes,
+                n_symbols: keys.len().max(1),
+            },
+            keys,
+            sky: bases_of(sky)?,
+            importance: importance.map(importance_of).transpose()?,
         };
+        scene.check().map_err(core_error)?;
         Ok(Self {
-            data: Arc::new(SceneData { geometry, ground }),
+            data: Arc::new(scene),
         })
     }
 
@@ -129,14 +155,7 @@ impl Scene {
         if origin.len() != direction.len() {
             return Err(input_error("direction", "has the wrong length"));
         }
-        let hits = Hits {
-            index: array(found, "index")?,
-            t: array(found, "t")?,
-            instance: array(found, "instance")?,
-            face: array(found, "face")?,
-            u: array(found, "u")?,
-            v: array(found, "v")?,
-        };
+        let hits = hits_of(found)?;
         let n = origin.len();
         if seen.item_count() != n
             || point.item_count() != 3 * n
@@ -200,6 +219,7 @@ fn spawn(
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Scene>()?;
+    crate::tile::register(m)?;
     m.add_function(wrap_pyfunction!(spawn, m)?)?;
     Ok(())
 }

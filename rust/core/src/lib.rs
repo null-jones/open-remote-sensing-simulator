@@ -11,10 +11,14 @@ pub mod bsdf;
 pub mod camera;
 mod error;
 pub mod geometry;
+pub mod histories;
 pub mod net;
 pub mod noise;
 pub mod sky;
 pub mod stream;
+pub mod trace;
+pub mod trig;
+pub mod truth;
 pub mod vec;
 
 pub use error::Error;

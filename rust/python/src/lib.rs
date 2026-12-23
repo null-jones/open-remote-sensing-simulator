@@ -32,6 +32,7 @@ fn octaves(rows: Vec<OctaveRow>) -> Vec<Octave> {
 }
 
 mod scene;
+mod tile;
 mod tracing;
 
 pub(crate) fn core_error(error: orss_kernel::Error) -> PyErr {

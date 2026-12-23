@@ -4,6 +4,7 @@
 
 use std::f32::consts::PI;
 
+use crate::trig;
 use crate::vec::{self, F3};
 
 /// No second spectrum.
@@ -51,7 +52,7 @@ pub fn local_to_world(n: F3, cos_theta: f32, phi: f32) -> F3 {
     let t = [1.0 + sign * (n[0] * n[0]) * a, sign * b, -sign * n[0]];
     let bt = [b, sign + n[1] * n[1] * a, -n[1]];
     let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
-    let (x, y) = (sin_theta * phi.cos(), sin_theta * phi.sin());
+    let (x, y) = (sin_theta * trig::cos(phi), sin_theta * trig::sin(phi));
     std::array::from_fn(|k| t[k] * x + bt[k] * y + n[k] * cos_theta)
 }
 
