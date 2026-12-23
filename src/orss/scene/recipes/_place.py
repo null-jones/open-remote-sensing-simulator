@@ -252,3 +252,9 @@ def references(objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary) 
     if len(lines) > 50:  # the document holds 50 references
         lines = [*lines[:49], f"and {len(lines) - 49} more: see assets/*/*/ATTRIBUTION.md"]
     return lines
+
+
+def road_label(asset: str) -> str:
+    """The semantic class of a road or yard vehicle by its asset id: trucks and trailers apart
+    from cars, vans, pickups and fork-lifts."""
+    return "truck" if asset.startswith(("truck_", "trailer_")) else "vehicle"
