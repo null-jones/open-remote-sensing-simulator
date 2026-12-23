@@ -150,7 +150,9 @@ def test_the_run_check_reports_missing_models(
     beside.write_text(get_document(root, "run", "car_park").text)
     with pytest.raises(SpecValidationError) as error:
         check_run_file(beside)
-    assert _missing(error.value.issues) == [message]
+    assert _missing(error.value.issues) == [message], [
+        (i.code, i.path, i.message) for i in error.value.issues
+    ]
     _fetch(server, models.scene_requests(root, "car_park", switched_on))
     models.install_into_scene(root, "car_park", switched_on)
     report, _ = report_run(root, "car_park")

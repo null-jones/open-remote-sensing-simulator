@@ -228,8 +228,6 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
-    if missing := _missing_models(check.bundle.scene, check.scene_dir):
-        raise SpecValidationError(list(missing))
     if spectra := spectra_issues(check.bundle, pack=pack):
         raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
