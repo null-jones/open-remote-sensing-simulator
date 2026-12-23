@@ -10,11 +10,9 @@ import numpy as np
 import pytest
 from tests.services.run.conftest import RunWriter, sensor_document
 
-from orss.errors import SpecValidationError
 from orss.io import read_zarr
 from orss.render.view_geometry import slant_range_m
 from orss.services.run import run_file
-from orss.services.run.plan import refuse_view_layers_on_terrain
 
 PIXELS = 32
 LAYERS = {
@@ -216,11 +214,3 @@ def test_a_large_image_says_what_one_sun_and_flat_ground_leave_out(
     report = run_file(write_run(scene, sensor), tmp_path / "out", preview=False)
     assert any(text.startswith("sun: its zenith angle") for text in report.warnings) == far
     assert any("flat plane" in text for text in report.warnings) == far
-
-
-def test_view_layers_on_other_than_flat_ground_are_refused_by_name() -> None:
-    refuse_view_layers_on_terrain("flat", ["radiance", *LAYERS])
-    refuse_view_layers_on_terrain("terrain", ["radiance", "height"])
-    with pytest.raises(SpecValidationError, match=r"view_zenith_deg.*terrain ground") as caught:
-        refuse_view_layers_on_terrain("terrain", ["radiance", "view_zenith_deg"])
-    assert caught.value.issues[0].path == "/outputs"

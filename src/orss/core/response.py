@@ -7,7 +7,7 @@ normalised band average over wavelength (the ``dλ`` measure)::
 
 ``R`` is an energy response on a vacuum-wavelength axis. A per-photon (quantum-efficiency)
 response must be multiplied by ``λ`` first; a response tabulated in air wavelengths must be
-converted to vacuum. See ``docs/physics/spectral.md`` section 5.
+converted to vacuum. See ``docs/science/physics/spectral.md`` section 5.
 
 **Quadrature.** Band weights ``q_i`` on the grid, non-negative and summing to 1, so that
 ``L_band = sum_i q_i L_i``. Three choices of ``quadrature``:

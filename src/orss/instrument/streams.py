@@ -20,7 +20,7 @@ Derivation (stable; nothing depends on a global counter or on the order of calls
 counters 0, 1, 2, ... only, so ordinary code that spawns from the same seed (``SeedSequence(42)
 .spawn(2)[1].spawn(3)[2]``) can never produce a key of this package unless it spawns about
 1.2 billion children at one level; and another stage that follows the same convention takes its
-own domain constant (the table in ``docs/physics/instrument.md`` lists them). The run seed
+own domain constant (the table in ``docs/science/physics/instrument.md`` lists them). The run seed
 recorded in the provenance is one integer, so this separation is what keeps the sensor's noise
 independent of every other stage seeded from it.
 
@@ -99,7 +99,7 @@ SeedLike = int | Sequence[int] | SeedSequence
 
 #: First element of every key of this package: the ASCII bytes of "ORSS" and "INST". Spawn
 #: counters are small integers, so ``SeedSequence.spawn`` chains cannot reach it. Other packages
-#: reserve their own constants in the table of ``docs/physics/instrument.md``.
+#: reserve their own constants in the table of ``docs/science/physics/instrument.md``.
 DOMAIN_INSTRUMENT = 0x4F525353_494E5354
 
 #: Width of a column group, pixels. See the module docstring for the reason.

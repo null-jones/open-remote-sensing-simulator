@@ -285,7 +285,8 @@ def test_the_estimate_without_instancing_counts_every_copy(monkeypatch):
 
     shared = peak()
     monkeypatch.setattr(embree_c, "_problem", ["not here"])
-    assert peak() - shared == 70 * 81920 * 200 - (81920 * 700 + 70 * 2000)
+    # written out, the mesh as read (350 a triangle) is held beside its 70 copies
+    assert peak() - shared == 70 * 81920 * 200 + 81920 * 350 - (81920 * 700 + 70 * 2000)
 
 
 def test_the_limit_counts_stored_triangles_and_placements(monkeypatch, instance_everything):
@@ -522,7 +523,7 @@ def test_the_estimate_counts_a_repeated_mesh_once():
 
     # written out: 60 copies are 4.9 million triangles at 200 bytes; shared: one mesh
     assert peak(60) - peak(1) == 59 * 81920 * 200
-    assert peak(70) - peak(1) == 81920 * (700 - 200) + 70 * 2000
+    assert peak(70) - peak(1) == 81920 * (700 - 200 - 350) + 70 * 2000
 
 
 def test_large_mesh_files_count_towards_the_memory_before_a_run(tmp_path):

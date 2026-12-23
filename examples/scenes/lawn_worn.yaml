@@ -1,4 +1,4 @@
-# A worn lawn, written by a recipe (docs/recipes.md):
+# A worn lawn, written by a recipe (docs/guides/recipes.md):
 #   orss scene new lawn --width-m 30 --depth-m 22 --condition 0.6 --seed 7
 # Soil and vegetation are material classes of the pack; materials named illustrative_* are not
 # measurements. Edit freely.

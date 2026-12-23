@@ -88,10 +88,16 @@ def matching(
     ]
 
 
-def shapes_note(library: AssetLibrary | None) -> str:
-    """What the document says about its objects."""
+NO_LIBRARY = "No asset library was used"
+"""How the description of a document written without one begins its note on shapes."""
+
+
+def shapes_note(library: AssetLibrary | None, *, plants: bool = True) -> str:
+    """What the document says about its objects. ``plants``: trees are among them."""
     if library is None:
-        return "No asset library was used: vehicles and trees are simple shapes."
+        if not plants:
+            return f"{NO_LIBRARY}: vehicles are simple shapes and there are no trees."
+        return f"{NO_LIBRARY}: vehicles and trees are simple shapes."
     return (
         "Mesh files lie beside this document in assets/; their surface detail maps are not "
         "used. Sources are in the references."

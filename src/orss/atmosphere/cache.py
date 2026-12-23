@@ -23,7 +23,8 @@ trusted only after it has been validated against the request (see :meth:`TableCa
 
 The class is in the key so that a subclass never receives its parent's tables even when it
 inherits ``name`` and ``version``. A change to a backend's *output* still needs a new
-``version`` (see :class:`~orss.atmosphere.model.Backend` and ``docs/physics/atmosphere.md``);
+``version`` (see :class:`~orss.atmosphere.model.Backend` and
+``docs/science/physics/atmosphere.md``);
 the cache cannot detect it.
 
 A *text* is its UTF-8 byte length (u64 big-endian) then the bytes. An *array* is its number

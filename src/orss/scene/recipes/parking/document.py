@@ -141,7 +141,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             f"{params.condition:g}, seed {params.seed}.",
             f"Scene about {x1 - x0:.1f} m by {y1 - y0:.1f} m. "
             "Written by the car_park recipe; edit freely.",
-            shapes_note(library),
+            shapes_note(library, plants=params.ball_trees),
             *stretch_note(objects, library, params.pixel_m),
         ],
         use,

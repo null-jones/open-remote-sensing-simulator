@@ -103,7 +103,7 @@ def _note(aod_550nm: float, wavelengths_nm: list[float]) -> tuple[str, int, floa
 @pytest.mark.parametrize(
     ("aod_550nm", "wavelength_nm", "measured_percent"),
     # Path radiance shortfall against multiple scattering, project review of 2026-12-20
-    # (the table in docs/physics/atmosphere.md section 5): sun 30 degrees, nadir.
+    # (the table in docs/science/physics/atmosphere.md section 5): sun 30 degrees, nadir.
     [
         (0.1, 865.0, 11.0),
         (0.1, 550.0, 21.0),

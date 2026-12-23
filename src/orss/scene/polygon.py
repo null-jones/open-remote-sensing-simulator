@@ -2,7 +2,7 @@
 
 A polygon is an outline and any number of holes, each a ring of ``(x, y)`` points in metres in
 either winding order, with or without the first point repeated at the end. Design and limits:
-``docs/design/extruded-polygons.md``.
+``docs/development/design/extruded-polygons.md``.
 
 All yes-or-no geometric questions (which side of a line, do two edges touch) are answered on
 integer coordinates with a step of 0.1 mm, taken from the absolute coordinates, so they are

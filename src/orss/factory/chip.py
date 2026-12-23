@@ -5,7 +5,7 @@ sensor's noise, turned back into apparent reflectance. The clean radiance lies b
 Optical blur (WP-1.7d) is not modelled; when it is, it belongs in the run, between the
 radiance and the detector, and reaches the chip through the digital numbers.
 
-The files of a chip (``docs/datasets.md``) open with tifffile, Pillow, NumPy and ``json``.
+The files of a chip (``docs/guides/datasets.md``) open with tifffile, Pillow, NumPy and ``json``.
 They have no georeference.
 """
 

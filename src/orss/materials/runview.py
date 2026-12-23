@@ -5,7 +5,7 @@ A pack keeps partly measured spectra (NaN where unmeasured) on its own grid. A *
 own spectral grid and a sensor that needs only some wavelengths. :meth:`MaterialPack.for_run`
 returns a :class:`RunView`: the spectra measured over **every needed wavelength**, on the
 run grid, with the guarantee the renderer relies on. The rules and the decisions behind them
-are in ``docs/physics/materials.md`` section 5.3.
+are in ``docs/science/physics/materials.md`` section 5.3.
 
 **Guarantee.** Within the needed ranges (the requested ranges minus the ones left out), every
 value of every spectrum in the view is finite and in [0, 1]. Outside them a value may be NaN,
@@ -110,7 +110,7 @@ class FillPolicy(StrEnum):
     unmeasured gap the nearest value is a step, and a step is wrong where the spectrum slopes
     (laboratory vegetation in the opaque water bands: a median error of 0.19 at 1400 nm for the
     nearest value against 0.054 for the line between the edges, 0.096 against 0.013 at 1875 nm;
-    ``docs/physics/materials.md`` 5.3). Every fill value is a convex combination of measured
+    ``docs/science/physics/materials.md`` 5.3). Every fill value is a convex combination of measured
     values, so it stays in [0, 1].
     """
 
@@ -553,6 +553,25 @@ def _check_ranges(
                 )
 
 
+def _on_run_grid(
+    pack_grid: SpectralGrid,
+    source: NDArray[np.float64],
+    grid: SpectralGrid,
+    hold_beyond_pack: bool,
+) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
+    """Rows of pack values on the run grid, and the mask of the values held from a pack end."""
+    block, _rule = resample_to_grid(pack_grid, source, grid)
+    held = np.zeros(block.shape, dtype=bool)
+    if hold_beyond_pack:
+        for beyond, end in (
+            (grid.wavelength_nm < pack_grid.start_nm, 0),
+            (grid.wavelength_nm > pack_grid.stop_nm, -1),
+        ):
+            block[:, beyond] = source[:, [end]]
+            held[:, beyond] = np.isfinite(source[:, [end]])
+    return block, held
+
+
 def make_run_view(
     pack: MaterialPack,
     grid: SpectralGrid,
@@ -562,6 +581,7 @@ def make_run_view(
     fill: FillPolicy | str | None = None,
     include_geometry_assumed: bool = True,
     bridge: GapBridge | None = None,
+    hold_beyond_pack: bool = False,
     progress: ProgressCallback | None = None,
 ) -> RunView:
     """Implementation of :meth:`MaterialPack.for_run`.
@@ -635,11 +655,11 @@ def make_run_view(
     usable = pack_ok_by_range.all(axis=0)
     completed: dict[int, tuple[NDArray[np.float64], tuple[BridgedRange, ...]]] = {}
     refused: dict[int, list[str]] = {}
+    outside = np.zeros(pack.grid.size, dtype=bool)
+    for low, high in left_out:
+        outside |= (pack.grid.wavelength_nm > low) & (pack.grid.wavelength_nm < high)
     if bridge is not None:
         need = np.logical_or.reduce(pack_masks)
-        outside = np.zeros(pack.grid.size, dtype=bool)
-        for low, high in left_out:
-            outside |= (pack.grid.wavelength_nm > low) & (pack.grid.wavelength_nm < high)
         for short in np.flatnonzero(~usable & keep).tolist():
             values = pack.values[short].astype(np.float64)
             class_name = pack.records[short].class_name
@@ -676,6 +696,12 @@ def make_run_view(
             "".join(refused.get(failed_row, [])[:1]),
         )
 
+    read = np.zeros(pack.grid.size, dtype=bool)
+    for on_run in run_masks:
+        nodes = np.flatnonzero(on_run)
+        span = (float(grid.bin_edges_nm[nodes[0]]), float(grid.bin_edges_nm[nodes[-1] + 1]))
+        read |= node_mask(pack.grid, [span])
+
     # 2. The run grid: resample the candidates in blocks, keep those finite where needed.
     out = np.empty((len(candidates), grid.size), dtype=np.float32)
     kept_rows: list[int] = []
@@ -691,10 +717,34 @@ def make_run_view(
         for local, row in enumerate(rows.tolist()):
             if row in completed:
                 block[local] = completed[row][0]
+        held = np.zeros((len(rows), grid.size), dtype=bool)
         if not same_grid:
-            block, _rule = resample_to_grid(pack.grid, block, grid)
-        finite = np.isfinite(block)
-        run_ok_by_range = np.stack([finite[:, mask].all(axis=1) for mask in run_masks])
+            block, held = _on_run_grid(pack.grid, block, grid, hold_beyond_pack)
+            if bridge is not None:
+                # A run bin reads pack wavelengths a little past the needed range, which the
+                # first estimate (of the needed ones) leaves empty: estimate those too.
+                short = ~np.logical_and.reduce(
+                    [np.isfinite(block[:, mask]).all(axis=1) for mask in run_masks]
+                )
+                for local in np.flatnonzero(short).tolist():
+                    row = int(rows[local])
+                    values = pack.values[row].astype(np.float64)
+                    estimated = bridge_row(
+                        values,
+                        pack.grid,
+                        read,
+                        outside,
+                        pack.records[row].class_name,
+                        bridge,
+                    )
+                    if estimated is None:
+                        continue
+                    one, one_held = _on_run_grid(pack.grid, values[None, :], grid, hold_beyond_pack)
+                    block[local], held[local] = one[0], one_held[0]
+                    completed[row] = (values, estimated)
+        usable_nodes = np.isfinite(block)
+        finite = usable_nodes & ~held  # what is measured (or estimated), not merely held
+        run_ok_by_range = np.stack([usable_nodes[:, mask].all(axis=1) for mask in run_masks])
         passed = run_ok_by_range.all(axis=0)
         for local in np.flatnonzero(~passed).tolist():
             run_failed_row = int(rows[local])
@@ -710,6 +760,7 @@ def make_run_view(
             )
         block = block[passed]
         finite = finite[passed]
+        held = held[passed]
         if block.size:
             inside = block[:, run_need]
             if float(inside.min()) < -_ROUNDING or float(inside.max()) > 1.0 + _ROUNDING:
@@ -727,9 +778,9 @@ def make_run_view(
             bridged.append(parts)
         if policy is not None and len(block):
             mask = _fill_rows(block, grid.wavelength_nm, policy)
-            filled_ranges += [mask_to_ranges(edges, mask[i]) for i in range(len(block))]
+            filled_ranges += [mask_to_ranges(edges, mask[i] | held[i]) for i in range(len(block))]
         else:
-            filled_ranges += [() for _ in range(len(block))]
+            filled_ranges += [tuple(mask_to_ranges(edges, held[i])) for i in range(len(block))]
         out[position : position + len(block)] = block  # float64 in [0, 1] -> float32 in [0, 1]
         kept_rows += [int(r) for r in rows[passed]]
         position += len(block)

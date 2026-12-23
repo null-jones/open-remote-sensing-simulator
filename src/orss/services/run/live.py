@@ -308,7 +308,9 @@ class LivePreview:
         self._checked()
 
         if plan.surroundings is None:
-            accumulator = EnvironmentAccumulator((first.rows, first.columns))
+            accumulator = EnvironmentAccumulator(
+                (first.rows, first.columns), diffuse_limit=plan.diffuse_limit
+            )
             for tile in tiles:
                 accumulator.add(tile.transfer)
             source: MeanTransfer | ReflectanceBackground = accumulator.mean_transfer()

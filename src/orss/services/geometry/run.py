@@ -6,11 +6,15 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
+
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
+from orss.geo import TerrainSurface
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import SceneSpec
+from orss.scene.spec.models import SceneSpec, TerrainGround
+from orss.scene.terrain import load_terrain
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
@@ -52,15 +56,19 @@ class RunCheck:
     mesh_bounds: Mapping[str, Bounds]
     scene_dir: Path
     """Where the scene's mesh paths start."""
+    terrain: TerrainSurface | None = None
 
     def plan_png(self) -> bytes:
         """The top-down plan as PNG bytes."""
-        camera = Camera.of(self.bundle.sensor, self.bundle.acquisition)
+        camera = replace(
+            Camera.of(self.bundle.sensor, self.bundle.acquisition), terrain=self.terrain
+        )
         items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
         sun = sun_angles(self.bundle.acquisition)
         ground = self.bundle.scene.ground.semantic_class
+        note = None if self.terrain is None else "terrain not drawn; shadows as if flat"
         layers = ground_shapes(self.bundle.scene)
-        return draw_plan(items, camera, sun, self.geometry, ground, layers)
+        return draw_plan(items, camera, sun, self.geometry, ground, layers, note)
 
     def brief(self) -> dict[str, object]:
         """The few facts of the summary that say whether the picture is the intended one,
@@ -121,20 +129,56 @@ class RunCheck:
         }
 
 
-def check_run(bundle: RunBundle, base_dir: Path, scene_dir: str = "") -> RunCheck:
+def check_run(
+    bundle: RunBundle,
+    base_dir: Path,
+    scene_dir: str = "",
+    *,
+    terrain: TerrainSurface | None = None,
+) -> RunCheck:
     """Summary and geometry of a loaded run. Mesh paths are read relative to
     ``base_dir / scene_dir`` for their extents; one that cannot be read is noted and its
-    objects are not checked."""
+    objects are not checked. ``terrain`` is the ground if a caller has read it already."""
     bounds, _ = read_mesh_extents(bundle.expanded_scene, base_dir, scene_dir)
+    if terrain is None:
+        terrain = run_terrain(bundle, base_dir / scene_dir, bounds)
     geometry = check_geometry(
         bundle.expanded_scene,
         sensor=bundle.sensor,
         acquisition=bundle.acquisition,
         mesh_bounds=bounds,
         scatter_ids=tuple(bundle.scene.scatter),
+        terrain=terrain,
     )
+    summary = summarise_run(bundle, terrain)
     warnings = (*bundle.warnings, *_sharpness(bundle))
-    return RunCheck(summarise_run(bundle), geometry, warnings, bundle, bounds, base_dir / scene_dir)
+    return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)
+
+
+def run_terrain(
+    bundle: RunBundle, directory: Path, mesh_bounds: Mapping[str, Bounds]
+) -> TerrainSurface | None:
+    """The terrain of a run's scene, holding what its camera sees; ``None`` on flat ground.
+
+    Raises:
+        TerrainError, ElevationError: as :func:`orss.scene.terrain.load_terrain`.
+    """
+    if not isinstance(bundle.expanded_scene.ground, TerrainGround):
+        return None
+    camera = Camera.of(bundle.sensor, bundle.acquisition)
+    below = camera.position_m[:2]
+    points = np.array([*(camera.footprint() or ()), camera.target_m, (below[0], below[1])])
+    low, high = points.min(axis=0), points.max(axis=0)
+    # hills move what a slanted ray sees: half as much again and 200 m, all round
+    grow = 0.5 * float((high - low).max()) + 200.0
+    (x0, y0), (x1, y1) = (low - grow).tolist(), (high + grow).tolist()
+    return load_terrain(
+        bundle.expanded_scene,
+        directory,
+        cover_m=(x0, y0, x1, y1),
+        mesh_bounds=mesh_bounds,
+        pixel_m=camera.nadir_gsd_m,
+    )
 
 
 def _sharpness(bundle: RunBundle) -> list[Issue]:
@@ -169,9 +213,12 @@ def check_run_file(run_path: Path) -> RunCheck:
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
+    from orss.services.run.plan import spectra_issues
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    if spectra := spectra_issues(check.bundle):
+        raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
 
 
@@ -212,6 +259,7 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     from orss.errors import RunResourceError
     from orss.services.run.estimate import estimate_run
     from orss.services.run.pipeline import check_resources
+    from orss.services.run.plan import spectra_issues
     from orss.services.run.product import PREVIEW_POSSIBLE, product_issues
 
     materials = materials_needed_problem(check)
@@ -222,6 +270,8 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
+        if spectra := spectra_issues(check.bundle, preview=preview):
+            return QualityCheck(can_run=False, reason=" ".join(i.message for i in spectra))
         try:
             estimate = estimate_run(check.bundle, preview=preview, scene_dir=check.scene_dir)
             check_resources(estimate, Path(output))

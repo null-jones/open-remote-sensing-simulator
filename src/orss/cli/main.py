@@ -4,6 +4,7 @@ Commands only parse arguments, call a service function and format its result.
 """
 
 import json
+import os
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -15,8 +16,10 @@ from rich.table import Table
 from rich.text import Text
 
 from orss import __version__
+from orss._folders import workspace_dir
 from orss.cli.progress import ProgressLine
-from orss.services.environment import EnvironmentReport, collect_report
+from orss.services.environment import EnvironmentReport
+from orss.services.find_data import doctor_report, in_checkout, use_found_data
 
 if TYPE_CHECKING:
     from orss.services.run.estimate import RunEstimate
@@ -80,7 +83,16 @@ def _print_version(value: bool) -> None:
         raise typer.Exit
 
 
-def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
+def default_workspace() -> Path | None:
+    """The workspace of ``orss serve`` without ``--workspace``: for an installed ORSS
+    ``$ORSS_WORKSPACE``, else ``~/ORSS``; none in a source checkout."""
+    if in_checkout():
+        return None
+    given = os.environ.get("ORSS_WORKSPACE")
+    return Path(given) if given else workspace_dir()
+
+
+def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
     """Build the ``orss`` Typer application.
 
     ``collect`` produces the environment report for ``orss doctor``; tests pass
@@ -339,8 +351,12 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
     @app.command()
     def serve(
         workspace: Annotated[
-            Path, typer.Option("--workspace", help="Directory that holds the projects.")
-        ],
+            Path | None,
+            typer.Option(
+                "--workspace",
+                help="Directory that holds the projects; an installed ORSS uses ~/ORSS without it.",
+            ),
+        ] = None,
         host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
         port: Annotated[int, typer.Option(min=0, max=65535)] = 8000,
         allow_host: Annotated[
@@ -358,6 +374,10 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         ] = False,
     ) -> None:
         """Serve the HTTP API and the Web Studio for one workspace."""
+        if workspace is None:
+            workspace = default_workspace()
+            if workspace is None:
+                raise typer.BadParameter("this option is required", param_hint="'--workspace'")
         # Imported here so that other commands do not load the web framework.
         from orss.api import server
         from orss.api.app import (
@@ -369,6 +389,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
         from orss.services.material_library import warm_material_library
+        from orss.services.renderer_state import start_renderer_check
         from orss.services.run.job import register_run_operation
 
         token = None
@@ -390,6 +411,8 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
             token=token,
         )
         register_run_operation()
+        # Only here: what a source checkout has beside it, unless the environment says.
+        use_found_data(lambda line: typer.echo(line, err=True))
         try:
             application = create_app(settings)
         except OrssError as exc:
@@ -406,6 +429,7 @@ def build_app(collect: ReportCollector = collect_report) -> typer.Typer:
         else:
             typer.echo(f"Web Studio: http://{host}:{port}/", err=True)
         warm_material_library()
+        start_renderer_check()
         server.serve(application, host=host, port=port)
 
     @app.command()

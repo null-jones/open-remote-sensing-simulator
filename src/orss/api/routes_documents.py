@@ -6,7 +6,13 @@ from fastapi import APIRouter, Query, Response
 
 from orss.api.context import ContextDep
 from orss.api.errors import error_response
-from orss.api.models import DocumentPatch, DocumentRestore, DocumentWrite, ProjectCreate
+from orss.api.models import (
+    CarParkExample,
+    DocumentPatch,
+    DocumentRestore,
+    DocumentWrite,
+    ProjectCreate,
+)
 from orss.services import (
     DeleteResult,
     DiffResult,
@@ -57,6 +63,19 @@ def list_projects(context: ContextDep, limit: int = 50, cursor: str | None = Non
 def create_project(body: ProjectCreate, context: ContextDep) -> ProjectSummary:
     created = context.workspace.create(body.slug, body.name, body.description)
     return created.model_copy(update={"slug": body.slug, "root": ""})
+
+
+@router.post(
+    "/projects/{slug}/examples/car-park", operation_id="createCarParkExample", status_code=201
+)
+def create_car_park_example(
+    slug: str, context: ContextDep, scene_only: bool = False
+) -> CarParkExample:
+    # Imported here: recipes need numpy, which opening the server does not.
+    from orss.services.car_park_example import save_car_park_example
+
+    written = save_car_park_example(context.project(slug), author="studio", scene_only=scene_only)
+    return CarParkExample(run=written.run, vehicle_models=written.vehicle_models)
 
 
 @router.get("/projects/{slug}", operation_id="getProject")

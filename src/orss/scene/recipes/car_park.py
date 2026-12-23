@@ -5,7 +5,7 @@ aisle serves the row on each side of it, rows between aisles are back to back, a
 runs at each end, a pedestrian walkway crosses the middle to a footway and a building along the
 north side, and vehicles enter from the south-west. Grass surrounds the paved area.
 
-Sizes (docs/research/surface-variation.md, section 3): bays 2.4 x 4.8 m with 6 m aisles (UK)
+Sizes (docs/science/research/surface-variation.md, section 3): bays 2.4 x 4.8 m with 6 m aisles (UK)
 or 2.74 x 5.49 m with 7.3 m aisles (US), lines 0.1 m. UK traffic keeps left, US right.
 Accessible bays: the number is US 2010 ADA Standards table 208.2
 (access-board.gov/ada/guides/chapter-5-parking), used for both standards (chosen); each pair
@@ -882,7 +882,7 @@ def _islands(
             objects.append((f"tree_{n}", mesh_object(
                 tree, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M),
                 float(planting.uniform(0, 360)), "tree", scale=grown)))  # fmt: skip
-        else:
+        elif params.ball_trees:
             radius = mm(min((x1 - x0) / 2 - 0.02, (y1 - y0) / 2 - 0.02, 1.3))
             objects.append((f"tree_{n}", _tree(centre, radius, 3.0, use)))
     rng = stream(params.seed, "trees")
@@ -905,7 +905,7 @@ def _islands(
                 objects.append((f"tree_{number}", mesh_object(
                     verge, params.pixel_m, use, (centre[0], centre[1], 0.0), turn, "tree",
                     scale=grown)))  # fmt: skip
-            else:
+            elif params.ball_trees:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
     building = _box(
@@ -988,7 +988,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
         "type": "layered",
         "base": {
             "material": base_role,
-            # Broad, soft tone; see docs/recipes.md for the measurements behind cv.
+            # Broad, soft tone; see docs/guides/recipes.md for the measurements behind cv.
             "brightness": {
                 "cv": round(curve(params.condition, 0.06, 0.08, new=0.03), 4),
                 "scales_m": [24.0, 6.0, 1.5, 0.3],
@@ -1015,7 +1015,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             f"seed {params.seed}.",
             f"Paved area about {plan.width_m:.1f} m by {plan.depth_m:.1f} m. "
             "Written by the car_park recipe; edit freely.",
-            shapes_note(library),
+            shapes_note(library, plants=params.ball_trees),
             *stretch_note(objects, library, params.pixel_m),
             *_mix_note(_models(library, plan.standard, params.pixel_m), _MIX[params.standard]),
         ],

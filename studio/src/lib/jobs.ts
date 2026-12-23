@@ -2,11 +2,13 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { api, unwrap, type Schema } from '../api/client';
+import { FOLLOW } from './poll';
 
 type Job = Schema<'JobStatus'>;
 
 export const jobsQuery = (slug: string) => ({
   queryKey: ['jobs', slug],
+  meta: FOLLOW,
   queryFn: () =>
     unwrap(
       api.GET('/api/v1/projects/{slug}/jobs', {
@@ -15,7 +17,7 @@ export const jobsQuery = (slug: string) => ({
     ),
 });
 
-export const useJobs = (slug: string) => useQuery({ ...jobsQuery(slug), refetchInterval: 5_000 });
+export const useJobs = (slug: string) => useQuery(jobsQuery(slug));
 
 /** What a person calls a job: its label, else the run it simulated, else the operation. */
 export const jobTitle = (job: Job) =>
