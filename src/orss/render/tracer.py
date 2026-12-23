@@ -1464,7 +1464,9 @@ class _TruthSums:
         material: int,
         label: int,
     ) -> None:
-        """Camera samples that meet water: the material and class ``material``, ``label``."""
+        """Camera samples that meet water: the material and class ``material``, ``label``.
+        ``lit`` is the sun on the water's surface, not on the bottom: it gives the shadow
+        fraction."""
         n = self.n_pix
         assert self.on_water is not None  # noqa: S101 - with water
         self.on_water[pixel] = True

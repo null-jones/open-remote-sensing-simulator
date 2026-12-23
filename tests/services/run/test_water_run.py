@@ -169,3 +169,21 @@ def test_water_pixels_can_be_picked(nadir: tuple[Any, Path]) -> None:
     product, _ = nadir
     picked = _search(product)
     assert "water" in {p.name for p in picked.picks}, picked
+
+
+def test_a_grid_below_what_the_water_is_known_at_is_refused_before_the_render(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    from orss.errors import OrssError
+
+    path = write_run(
+        pool(), sensor(), spectral_grid={"start_nm": 300.0, "stop_nm": 900.0, "step_nm": 2.0}
+    )
+    with pytest.raises(OrssError, match="/spectral_grid/start_nm"):
+        run_file(path, tmp_path / "out")
+
+
+def test_the_renderer_still_knows_the_optics_are_illustrative(nadir: tuple[Any, Path]) -> None:
+    _, out = nadir
+    summary = (out / "summary.json").read_text(encoding="utf-8")
+    assert "water: its absorption below 700 nm is illustrative, not measured" in summary

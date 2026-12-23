@@ -12,12 +12,14 @@ A ray that meets the water surface is taken out of the batch and handled here:
   and bottom spectrum is written, summed by pixel; after a bounce one of each, and one of the two
   parts, at random.
 
-The symbols of water come after those of the materials: the reflectance at the angle nodes, then
-for each of :data:`TERMS` a spectrum for each depth and direction node (:meth:`WaterTrace.rows`).
-The bottom's own spectrum is a further symbol, once or twice, which gives the bounces between
-bottom and surface (ADR-0009, 1.3):
+The symbols of water come after those of the materials (:meth:`WaterTrace.rows`): the
+reflectance at the angle nodes; for each of :data:`TERMS` a spectrum for each depth and direction
+node; and for each depth node and bottom spectrum the bounces between bottom and surface,
+``rho / (1 - s rho)``, exact. A history of light from the bottom holds one term symbol and the
+bounce symbol of the same depth node.
 
-    rho / (1 - s rho) = rho (q - s q^2 rho_mean) + rho^2 s q^2,   q = 1 / (1 - s rho_mean)
+A mirror after a bounce shows the sun's disc without noise: it is written for every such path,
+with the path's own weight, whatever the path goes on to do.
 
 Light lit by water from the sun's mirror image is left out after a diffuse bounce, as for glass
 without roughening (waves are WP-8.7).
@@ -35,7 +37,6 @@ from numpy.typing import NDArray
 from orss.atmosphere.model import SkyBasis
 from orss.errors import RenderError
 from orss.render import glint
-from orss.render.camera import Camera
 from orss.render.fresnel import ANGLE_NODES, fresnel_reflectance, node_reflectance, node_weights
 from orss.render.histories import SYMBOL
 from orss.render.materials import MAX_SYMBOLS, MaterialTable
@@ -44,6 +45,7 @@ from orss.render.streams import MIXTURE, ROULETTE, SPECULAR, uniform
 from orss.render.tracer import MIRROR_DENSITY, _append, _Paths, _Surface
 from orss.render.water import WATER_LABEL, Water
 from orss.render.water_column import (
+    DEEPEST_NODE_M,
     DEPTH_NODES_M,
     RADIAL_NODES,
     REFRACTION_INDEX,
@@ -60,20 +62,51 @@ if TYPE_CHECKING:
     from orss.render.layered import LayeredSurfaces
     from orss.render.tracer import _Recorder, _Tracer, _TruthSums
 
-__all__ = ["TERMS", "WaterTrace"]
+__all__ = ["TERMS", "WaterTrace", "water_records_per_pixel", "water_tile_bytes"]
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
 
-#: the spectra of a node: light that never met the bottom (P), and the two brackets of the
-#: bounce expansion, under the sun and under a uniform sky
-TERMS = ("sun_path", "sun_once", "sun_twice", "sky_path", "sky_once", "sky_twice")
-_PATH, _ONCE, _TWICE = 0, 1, 2
+#: the spectra of a node: light that never met the bottom (P) and light down to the bottom and
+#: back up (B), under the sun and under a uniform sky
+TERMS = ("sun_path", "sun_bottom", "sky_path", "sky_bottom")
+_PATH, _BOTTOM = 0, 1
 _N_DEPTHS, _N_DIRECTIONS = len(DEPTH_NODES_M), len(RADIAL_NODES)
 #: camera hits handled at a time, so that memory does not grow with the batch
 _CHUNK = 1 << 12
-#: points along each side of the footprint over which the mean bottom is taken
-_MEAN_POINTS = 64
+
+
+def water_records_per_pixel(spectra_per_pixel: int) -> int:
+    """The most (history, pixel) pairs that the camera hits of one pixel of level water write,
+    dimensionless: for each of the four depth nodes, four direction nodes and each bottom
+    spectrum the pixel sees (1 for a plain material, the number of its materials for a layered
+    one), one of the sun and one of the sky; and the two angle nodes of the reflection. A pixel
+    across a step or an edge of the bottom's zones can write twice as many; reflected objects
+    and paths after a bounce add records as any surface does."""
+    return 2 * 4 * 4 * spectra_per_pixel + 2
+
+
+#: bytes a pair takes apart from its channels, and for each of them; fitted, see
+#: :func:`water_tile_bytes`
+_PAIR_BYTES = 100
+_PAIR_CHANNEL_BYTES = 110
+
+
+def water_tile_bytes(
+    pixels: int, n_sky_bases: int, spectra_per_pixel: int, n_wavelengths: int
+) -> int:
+    """What water adds to the peak memory of a tile, bytes: ``pixels`` (those that see water)
+    times :func:`water_records_per_pixel` times
+    ``_PAIR_BYTES + _PAIR_CHANNEL_BYTES * (1 + n_sky_bases)``, and the table of water spectra
+    over ``n_wavelengths``. To be added to :func:`~orss.render.renderer.tile_bytes`.
+
+    Fitted to the peak resident memory, water less none, of 128 x 128 pixels of level water,
+    64 samples, 421 wavelengths, on macOS: 175 MB with 1 sky basis and 595 MB with 8.
+    """
+    records = pixels * water_records_per_pixel(spectra_per_pixel)
+    pairs = records * (_PAIR_BYTES + _PAIR_CHANNEL_BYTES * (1 + n_sky_bases))
+    rows = ANGLE_NODES + (len(TERMS) * _N_DIRECTIONS + spectra_per_pixel) * _N_DEPTHS
+    return pairs + rows * n_wavelengths * 8
 
 
 @dataclass(frozen=True, eq=False)
@@ -87,8 +120,6 @@ class WaterTrace:
     sky_weight: FloatArray
     #: symbol of each spectrum that the bottom can show
     bottom_symbols: IntArray
-    #: ``(bottom spectra,)``: their shares of the mean bottom
-    mean_share: FloatArray
     #: symbol of the first water spectrum: the first after the materials'
     first_symbol: int
     #: material and class of the surface in the truth
@@ -107,12 +138,11 @@ class WaterTrace:
         sky: Sequence[SkyBasis],
         materials: MaterialTable,
         layered: LayeredSurfaces | None,
-        camera: Camera,
         origin_m: np.ndarray,
         material_names: Sequence[str],
         classes: Sequence[str],
     ) -> WaterTrace:
-        """For one render; ``camera`` gives the footprint over which the mean bottom is taken."""
+        """For one render."""
         rows = {zone.material for zone in water.bottom}
         for material in list(rows):
             if layered is not None and layered.entry_of[material] >= 0:
@@ -128,7 +158,6 @@ class WaterTrace:
             sun_zenith_deg,
             _sky_weights(sky),
             bottom,
-            np.zeros(len(bottom)),
             materials.n_symbols,
             list(material_names).index(WATER_LABEL),
             list(classes).index(WATER_LABEL),
@@ -138,38 +167,42 @@ class WaterTrace:
         )
         if out.first_symbol + out.n_rows > MAX_SYMBOLS:
             raise RenderError("too many spectra for a scene with water")
-        object.__setattr__(out, "mean_share", out._mean_bottom(camera))
         return out
 
     @property
     def n_rows(self) -> int:
         """Water spectra, after the materials'."""
-        return ANGLE_NODES + len(TERMS) * _N_DEPTHS * _N_DIRECTIONS
+        return ANGLE_NODES + (len(TERMS) * _N_DIRECTIONS + len(self.bottom_symbols)) * _N_DEPTHS
 
     def _symbol(self, term: int, depth: np.ndarray, direction: np.ndarray) -> np.ndarray:
         number = (term * _N_DEPTHS + depth) * _N_DIRECTIONS + direction
         return np.asarray(self.first_symbol + ANGLE_NODES + number)
 
+    def _bounce_symbol(self, depth: np.ndarray, spectrum: np.ndarray) -> np.ndarray:
+        """``spectrum`` numbers the entries of ``bottom_symbols``."""
+        first = self.first_symbol + ANGLE_NODES + len(TERMS) * _N_DEPTHS * _N_DIRECTIONS
+        return np.asarray(first + depth * len(self.bottom_symbols) + spectrum)
+
     def rows(self, wavelength_nm: np.ndarray, table: np.ndarray) -> FloatArray:
         """``(n_rows, W)``: the water's spectra, given the materials' ``table`` ``(symbols, W)``
-        (for the mean bottom). NaN where the water or the mean bottom is unknown."""
+        (for the bounces). NaN where the water, or a row's bottom spectrum, is unknown."""
         column = absorbing_column(self.water.optics, wavelength_nm, self.sun_zenith_deg)
         _, n, k = self.water.optics.evaluate(wavelength_nm)
         nodes = np.full((ANGLE_NODES, len(wavelength_nm)), np.nan)
         known = np.isfinite(n) & np.isfinite(k)
         nodes[:, known] = node_reflectance(n[known], k[known])
-        mean = self.mean_share @ table[self.bottom_symbols]
-        s = column.s
-        q = 1.0 / (1.0 - s * mean)
         transmission = column.transmission_nadir
         out = np.empty((self.n_rows, len(wavelength_nm)))
         out[:ANGLE_NODES] = nodes
-        terms = out[ANGLE_NODES:].reshape(len(TERMS), _N_DEPTHS, _N_DIRECTIONS, -1)
-        for channel, first in ((SUN, 0), (SKY, 3)):
-            lit = transmission * column.b_z[channel]
+        end = ANGLE_NODES + len(TERMS) * _N_DEPTHS * _N_DIRECTIONS
+        terms = out[ANGLE_NODES:end].reshape(len(TERMS), _N_DEPTHS, _N_DIRECTIONS, -1)
+        for channel, first in ((SUN, 0), (SKY, 2)):
             terms[first + _PATH] = transmission * column.p[channel]
-            terms[first + _ONCE] = lit * (q - s * q**2 * mean)[:, None, :]
-            terms[first + _TWICE] = lit * (s * q**2)[:, None, :]
+            terms[first + _BOTTOM] = transmission * column.b_z[channel]
+        rho = table[self.bottom_symbols]
+        out[end:] = (rho[None] / (1.0 - column.s[:, None, :] * rho[None])).reshape(
+            -1, len(wavelength_nm)
+        )
         return out
 
     # -- geometry ---------------------------------------------------------------------------
@@ -235,23 +268,6 @@ class WaterTrace:
             if not plain[at[0]]:
                 for row, fraction in zip(rows, fractions, strict=True):
                     add(at, int(row), fraction)
-        return out
-
-    def _mean_bottom(self, camera: Camera) -> FloatArray:
-        """The mean bottom over a grid on the ground around the camera's target."""
-        half = 0.5 * camera.gsd_m * max(camera.rows, camera.cols)
-        along = (np.arange(_MEAN_POINTS) + 0.5) / _MEAN_POINTS * 2 * half - half
-        x, y = np.meshgrid(along + camera.target_m[0], along + camera.target_m[1])
-        points = np.stack([x.ravel(), y.ravel(), np.full(x.size, self.water.level_m)], axis=1)
-        points[:, :2] -= self.origin_xy_m
-        down = np.broadcast_to([0.0, 0.0, -1.0], points.shape)
-        if self.water.outline is not None:
-            inside = self.water.outline.evaluate(points[:, :2] + self.origin_xy_m) > 0
-            if inside.any():
-                points, down = points[inside], down[inside]
-        bottom, _, material = self.bottom_point(points, down)
-        share = self.shares(material, bottom[:, :2] + self.origin_xy_m)
-        out: FloatArray = share.mean(axis=0)
         return out
 
     def sunlit_bottom(
@@ -359,6 +375,10 @@ class WaterTrace:
                 numbers[below, 1:],
                 bounce,
             )
+        if not paths.diffused.all():  # the sun's disc, seen through mirrors only
+            self._disc(
+                tracer, recorder, paths, np.flatnonzero(~paths.diffused), mirrored, origin, low, t
+            )
         go = np.flatnonzero(mirror)
         weight = paths.weight[go] / chance[go].astype(np.float32)
         if bounce >= tracer.settings.roulette_from:
@@ -368,8 +388,6 @@ class WaterTrace:
             )
             go, weight = go[survive], weight[survive]
             weight = weight / np.float32(tracer.settings.roulette_survival)
-        if not paths.diffused.all():  # the sun's disc, seen through mirrors only
-            self._disc(tracer, recorder, paths, go[~paths.diffused[go]], mirrored, origin, low, t)
         upper = numbers[go, 1] < t[go]
         return self._reflected(tracer, paths, go, origin, mirrored, low[go] + upper, weight)
 
@@ -493,6 +511,7 @@ class WaterTrace:
         """``(depth nodes, weights, direction nodes, weights, bottom shares, sunlit)``."""
         bottom, depth, material = self.bottom_point(point, paths.direction)
         shares = self.shares(material, bottom[:, :2] + self.origin_xy_m)
+        shares[depth > DEEPEST_NODE_M] = 0.0  # no bottom there
         lit = self.sunlit_bottom(tracer, bottom, depth)
         depth_node, depth_weight = depth_weights(depth)
         direction_node, direction_weight = self.direction_nodes(paths.direction)
@@ -529,7 +548,6 @@ class WaterTrace:
         rest, symbol = np.divmod(found, n_s)
         rest, direction = np.divmod(rest, _N_DIRECTIONS)
         pixel, depth = np.divmod(rest, _N_DEPTHS)
-        rho = self.bottom_symbols[symbol]
         count = len(found)
         grouped = _Paths(
             pixel,
@@ -545,7 +563,7 @@ class WaterTrace:
         )
         everyone = np.arange(count)
         sky = total[:, None] * self.sky_weight[None, :]
-        for term, channel, value in ((0, 0, sun[:, None]), (3, 1, sky)):
+        for term, channel, value in ((0, 0, sun[:, None]), (2, 1, sky)):
             if not value.shape[1]:
                 continue
             self._write(
@@ -553,16 +571,10 @@ class WaterTrace:
                 recorder,
                 grouped,
                 everyone,
-                [self._symbol(term + _ONCE, depth, direction), rho],
-                channel,
-                value,
-            )
-            self._write(
-                tracer,
-                recorder,
-                grouped,
-                everyone,
-                [self._symbol(term + _TWICE, depth, direction), rho, rho],
+                [
+                    self._symbol(term + _BOTTOM, depth, direction),
+                    self._bounce_symbol(depth, symbol),
+                ],
                 channel,
                 value,
             )
@@ -591,7 +603,6 @@ class WaterTrace:
         s, spectrum_gain = _pick(shares, u)
         survival = uniform(paths.stream, bounce, GLOSS_NUMBERS)[:, 0]
         depth, direction = depth_node[rows, i], node[rows, k]
-        rho = self.bottom_symbols[s]
         value = (
             paths.weight
             * facet_factor(cos_view)
@@ -606,22 +617,23 @@ class WaterTrace:
             value = np.where(survive, value / tracer.settings.roulette_survival, 0.0)
         for term, channel, scale in (
             (0, 0, (value * lit)[:, None]),
-            (3, 1, value[:, None] * self.sky_weight[None, :]),
+            (2, 1, value[:, None] * self.sky_weight[None, :]),
         ):
             if not scale.shape[1]:
                 continue
             index = np.flatnonzero(np.any(scale != 0, axis=1))
-            for twice, symbols in ((_ONCE, 1), (_TWICE, 2)):
-                water = self._symbol(term + twice, depth[index], direction[index])
-                self._write(
-                    tracer,
-                    recorder,
-                    paths,
-                    index,
-                    [water, *[rho[index]] * symbols],
-                    channel,
-                    scale[index],
-                )
+            self._write(
+                tracer,
+                recorder,
+                paths,
+                index,
+                [
+                    self._symbol(term + _BOTTOM, depth[index], direction[index]),
+                    self._bounce_symbol(depth[index], s[index]),
+                ],
+                channel,
+                scale[index],
+            )
 
 
 def _pick(weights: FloatArray, u: FloatArray) -> tuple[IntArray, FloatArray]:

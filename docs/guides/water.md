@@ -39,6 +39,7 @@ overlap or lie outside the outline, and a depth of 0 or less are refused with th
 - Water that absorbs light on the way down and back up. Red goes first: at a metre it has already
   lost about half; at 750 nm and longer the water is nearly black.
 - Objects in or above the water.
+- Depths from half a millimetre to about 325 m. A deeper bottom is not seen, and a run says so.
 
 ## What is not there yet
 

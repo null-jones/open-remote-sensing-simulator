@@ -8,7 +8,8 @@ from typing import Any
 import numpy as np
 
 from orss.render.optical_constants import NAMED_CONSTANTS
-from orss.render.water_document import OPTICS_NOTE, document_optics
+from orss.render.water_column import pure_water
+from orss.render.water_document import OPTICS_NOTE
 from orss.scene.spec.water import WaterBody
 from orss.services.specs.crosscheck import RunBundle
 
@@ -26,7 +27,7 @@ def black_bands_note(bundle: RunBundle) -> str | None:
         return None
     shallowest = min([water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)])
     centres = np.array(sorted(b.center_nm for b in bundle.sensor.band_table()))
-    absorption, _, _ = document_optics().evaluate(centres)
+    absorption, _, _ = pure_water().evaluate(centres)
     black = np.exp(-2.0 * absorption * shallowest) < BLACK_SHARE
     if not black.any():
         return None

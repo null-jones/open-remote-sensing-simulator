@@ -68,7 +68,8 @@ class RenderTile:
     """Transfer and truth of one window; truth arrays are ``(rows, columns[, k])``.
 
     Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int, -1 for nothing seen),
-    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (above the ground,
+    ``abundance`` (per material name), ``shadow_fraction`` (over water, of the water's surface,
+    not the bottom), ``height_m`` (above the ground,
     NaN where nothing is seen), on terrain ``ground_elevation_m``, and, if asked for,
     ``surface_reflectance`` on the transfer grid.
     """

@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from functools import lru_cache
 
 import numpy as np
 
 from orss.errors import RenderError
 from orss.render.geometry import TriangleMesh
-from orss.render.optical_constants import named_constants
 from orss.render.water import BottomZone, Water
-from orss.render.water_column import WaterOptics, pure_water
+from orss.render.water_column import pure_water
 from orss.scene.spec.models import SceneSpec
 from orss.scene.spec.water import WaterBody
 from orss.scene.surface.areas import InsideAreas
@@ -22,32 +20,13 @@ __all__ = [
     "bottom_materials",
     "check_above_water",
     "compile_water",
-    "document_optics",
 ]
-
-_HIGHEST_NM = 2600.0
 
 OPTICS_NOTE = (
     "Water: absorption only, pure fresh water. Its absorption below 700 nm is illustrative, "
     "not measured; from 700 nm and its refractive index it is Segelstein's (1981). No "
     "scattering, turbidity, waves or walls."
 )
-
-
-@lru_cache(maxsize=1)
-def document_optics() -> WaterOptics:
-    """:func:`~orss.render.water_column.pure_water`, carried from 2500 to 2600 nm with the same
-    constants, so that a band near 2500 nm has a value."""
-    base = pure_water()
-    last = float(base.wavelength_nm[-1])
-    above = np.arange(last + 5.0, _HIGHEST_NM + 1.0, 5.0)
-    n, k = named_constants("water").evaluate(above)
-    return WaterOptics(
-        np.concatenate([base.wavelength_nm, above]),
-        np.concatenate([base.absorption_per_m, 4.0 * np.pi * k / (above * 1e-9)]),
-        np.concatenate([base.n, n]),
-        np.concatenate([base.k, k]),
-    )
 
 
 def bottom_materials(scene: SceneSpec) -> tuple[str, ...]:
@@ -74,7 +53,7 @@ def compile_water(water: WaterBody, materials: Sequence[int]) -> Water:
     zones.append(BottomZone(water.bottom.depth.depth_m, rest))
     return Water(
         tuple(zones),
-        document_optics(),
+        pure_water(),
         None if water.outline is None else inside(water.outline.areas),
         water.level_m,
     )

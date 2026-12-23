@@ -412,7 +412,7 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
     ]
 
 
-def _water_issues(run: RunSpec, scene: SceneSpec, sensor: SensorSpec) -> list[Issue]:
+def _water_issues(run: RunSpec, scene: SceneSpec, grid: RegularGrid | None) -> list[Issue]:
     """What a run asks of water that it cannot give, or of a scene without water."""
     if scene.water is None:
         return [
@@ -427,16 +427,27 @@ def _water_issues(run: RunSpec, scene: SceneSpec, sensor: SensorSpec) -> list[Is
             for index, name in enumerate(run.outputs)
             if name.startswith("water_depth")
         ]
-    lowest = min(b.support_nm(CORE_SUPPORT_LOG2)[0] for b in sensor.band_table())
-    if lowest >= WATER_FROM_NM:
+    if grid is None or grid.start_nm >= WATER_FROM_NM:
         return []
+    what = (
+        f"water's absorption is known from {WATER_FROM_NM:g} nm, and the run's spectral grid "
+        f"starts at {_g(grid.start_nm)} nm"
+    )
+    if run.spectral_grid is not None:
+        return [
+            Issue(
+                "run",
+                "/spectral_grid/start_nm",
+                IssueCode.UNSUPPORTED_BY_BACKEND,
+                f"{what}: start it at {WATER_FROM_NM:g} nm or above",
+            )
+        ]
     return [
         Issue(
             "scene",
             "/water",
             IssueCode.UNSUPPORTED_BY_BACKEND,
-            f"water's absorption is known from {WATER_FROM_NM:g} nm, and a band of the sensor "
-            f"reaches down to {_down(lowest)} nm: leave that band out of the sensor",
+            f"{what} to cover the sensor's bands: leave the shortest band out of the sensor",
         )
     ]
 
@@ -499,7 +510,7 @@ def validate_run_documents(
             # no spectrum need reach a band that is refused
             *([] if thermal else _material_issues(scene, sensor, grid)),
             *_output_issues(run, sensor),
-            *_water_issues(run, scene, sensor),
+            *_water_issues(run, scene, grid),
             *_acquisition_issues(run, scene, atmosphere),
             *_aerosol_profile_issues(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m, atmosphere
