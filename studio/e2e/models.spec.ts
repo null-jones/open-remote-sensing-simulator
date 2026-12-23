@@ -100,13 +100,26 @@ base('3D models alone: one notice, one button, one bar, then it simulates', asyn
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(getModels(page).filter({ visible: true })).toHaveCount(1, { timeout: 15_000 });
 
-    server.control = {};
+    server.control = archives({ rate: 3_000 });
+    // Every size the button offers from here on: only the one that is pressed, never what was
+    // left in the middle of the fetch.
+    const size = await getModels(page).filter({ visible: true }).innerText();
+    await page.evaluate(() => {
+      const seen = ((window as unknown as { offered: string[] }).offered = [] as string[]);
+      new MutationObserver(() => {
+        for (const b of document.querySelectorAll('button'))
+          if (/^Get models/.test(b.innerText) && !seen.includes(b.innerText))
+            seen.push(b.innerText);
+      }).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     await getModels(page).click();
     await expect(page.locator('.data-line', { hasText: 'Models ready.' })).toBeVisible({
       timeout: 60_000,
     });
     // The page updates by itself: the notice and the mark go, and it can be simulated.
     await expect(modelsNote(page)).toHaveCount(0, { timeout: 30_000 });
+    const offered = await page.evaluate(() => (window as unknown as { offered: string[] }).offered);
+    expect(offered.filter((text) => text !== size)).toEqual([]);
     await expect(view(page).getByText('Models missing')).toHaveCount(0, { timeout: 90_000 });
     await expect(simulate(page)).toBeEnabled({ timeout: 90_000 });
     await expect(page.getByRole('application')).toHaveAttribute('data-detail', 'full', {
