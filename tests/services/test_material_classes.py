@@ -30,7 +30,7 @@ CUSTOM = "custom.crushed_shell"
 @pytest.fixture(autouse=True)
 def no_pack(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR", "ORSS_ASSET_LIBRARY"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "")  # none, whatever lies beside this checkout
 
 
 def scene(material: str) -> str:
@@ -220,3 +220,23 @@ def test_an_asset_slot_of_an_unknown_class_is_a_warning(tmp_path: Path) -> None:
     assert all(re.fullmatch(r"/slots/\d+/material_class", i.path) for i in warnings)
     assert "did you mean 'glass.windscreen'" in warnings[0].message
     assert not [i for i in built.issues if i.severity == "error"]
+
+
+def test_check_takes_the_pack_as_run_does(tmp_path: Path) -> None:
+    run = write(tmp_path, scene(of_class(CUSTOM)))
+    pack = custom_pack(tmp_path)
+    assert check(run)[0] == 1
+    result = CliRunner().invoke(app, ["check", str(run), "--pack", str(pack)])
+    assert result.exit_code == 0, result.output
+    run = write(tmp_path, scene(of_class("custom.crushed_shel")))
+    result = CliRunner().invoke(app, ["check", str(run), "--pack", str(pack)])
+    assert result.exit_code == 1
+    assert f"did you mean '{CUSTOM}'" in result.output
+
+
+def test_check_says_a_pack_cannot_be_read(tmp_path: Path) -> None:
+    run = write(tmp_path, scene(of_class(CUSTOM)))
+    result = CliRunner().invoke(app, ["check", str(run), "--pack", str(tmp_path / "no.parquet")])
+    assert result.exit_code == 2
+    assert result.stderr.startswith("error: ")
+    assert "no.parquet" in result.stderr

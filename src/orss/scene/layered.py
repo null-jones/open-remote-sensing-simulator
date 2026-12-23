@@ -32,6 +32,7 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
+from typing import Self
 
 import numpy as np
 import numpy.typing as npt
@@ -39,7 +40,13 @@ import numpy.typing as npt
 from orss.errors import InvalidSurfaceParameterError
 from orss.scene.scatter import expand_scatter
 from orss.scene.smooth import reflectance_of
-from orss.scene.spec.models import ClassSpectrum, SceneObject, SceneSpec, SpectrumSource
+from orss.scene.spec.models import (
+    ClassSpectrum,
+    SceneObject,
+    SceneSpec,
+    SpectrumSource,
+    slot_maps,
+)
 from orss.scene.spec.surface_checks import bay_lines
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -195,6 +202,16 @@ class CompiledSurface:
     row_classes: tuple[str | None, ...] = ()
     """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
     A material may appear once for each class it is used under."""
+
+    def dirt_apart(self) -> Self:
+        """This dirty surface of a plain material with the dirt as a second entry even when it
+        is made of that material (which :attr:`indices` otherwise lists once)."""
+        return replace(
+            self,
+            indices=(self.indices[0], self.indices[-1]),
+            row_classes=(self.row_classes[0], self.row_classes[-1]),
+            _dirt_row=1,
+        )
 
     def coverages(self, points_m: npt.ArrayLike) -> FloatArray:
         """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
@@ -397,15 +414,16 @@ class _Surface:
             material = getattr(part, "material", None)
             class_id = getattr(part, "class_id", None)
             brightness: Brightness | None = getattr(part, "brightness", None)
+            own: float = getattr(part, "factor", None) or 1.0
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id, label=label))
+                rows.append(self.row(material, class_id, own, label=label))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, 1.0 - spread, label))
-            rows.append(self.row(material, class_id, 1.0 + spread, label))
+            rows.append(self.row(material, class_id, own * (1.0 - spread), label))
+            rows.append(self.row(material, class_id, own * (1.0 + spread), label))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -688,7 +706,8 @@ def brightness_use(
             own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
             if brightness is None or own != material_id:
                 continue
-            if abs(1.0 + float(np.sqrt(3.0)) * brightness.cv - factor) < 1e-12:
+            darker: float = getattr(part, "factor", None) or 1.0
+            if abs(darker * (1.0 + float(np.sqrt(3.0)) * brightness.cv) - factor) < 1e-12:
                 return ("materials", name, *path), brightness.cv
     raise InvalidSurfaceParameterError("material_id", f"is not brightened: {material_id!r}")
 
@@ -732,8 +751,13 @@ def _walk(
 
     for key, obj in objects.items():
         used.update((obj.slots or {}).values())
+        used.update(
+            d.mix.material for d in slot_maps(scene, obj.detail).values() if d.mix is not None
+        )
         if obj.material is not None:
             used.add(obj.material)
+        if obj.plinth_material is not None:
+            used.add(obj.plinth_material)
         if obj.dirt is not None:
             add(obj.dirt, ("objects", key, "dirt"))
     for name in sorted(used):

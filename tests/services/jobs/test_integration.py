@@ -478,7 +478,12 @@ def test_the_stored_job_error_uses_the_same_code_and_fields(cls: type[JobError])
 
 @pytest.mark.parametrize(
     "cls",
-    [c for c in _job_and_project_errors() if issubclass(c, ProjectError)],
+    [
+        c
+        for c in _job_and_project_errors()
+        # one that is also a job error keeps its own code, as the test above checks
+        if issubclass(c, ProjectError) and not issubclass(c, JobError)
+    ],
     ids=lambda c: c.__name__,
 )
 def test_a_project_error_inside_an_operation_is_recorded_with_its_type(

@@ -232,9 +232,9 @@ class RunSpectra:
                             "scene",
                             "/materials",
                             IssueCode.MISSING_DEPENDENCY,
-                            "this run takes spectra from a material pack; give one with --pack "
-                            "(or set ORSS_MATERIAL_PACK), or set ORSS_OPENSPECLIB_DIR to build "
-                            "the starter pack",
+                            "this run takes spectra from a material pack; fetch the spectra with "
+                            "`orss data get openspeclib`, or give a pack with --pack (or set "
+                            "ORSS_MATERIAL_PACK or ORSS_OPENSPECLIB_DIR)",
                         )
                     ]
                 )
@@ -419,6 +419,17 @@ class RunSpectra:
         values = np.clip(np.asarray(view.values[row], dtype=np.float64), 0.0, 1.0)
         return Curve(f"pack:{spectrum_id}", self.wavelength_nm, values)
 
+    def whole(self, curve: Curve) -> Curve:
+        """A library spectrum over all the pack holds of it, whatever this run needs; any
+        other curve as it is."""
+        kind, _, spectrum_id = curve.key.partition(":")
+        if kind != "pack":
+            return curve
+        assert self.pack is not None  # noqa: S101 - a pack curve came from it
+        row = next(i for i, r in enumerate(self.pack.records) if r.spectrum_id == spectrum_id)
+        values = np.clip(np.asarray(self.pack.values[row], dtype=np.float64), 0.0, 1.0)
+        return Curve(f"whole:{spectrum_id}", self.pack.grid.wavelength_nm, values)
+
     def transmittance(self, reflectance: Curve) -> Curve | None:
         """The measured transmittance of the same leaf, for a library spectrum that has one.
         Where the two sum to more than 1 the transmittance is lowered (and reported)."""
@@ -474,8 +485,9 @@ class RunSpectra:
                             "/materials",
                             IssueCode.MISSING_DEPENDENCY,
                             "the scene has leaf surfaces and there is no leaf transmittance "
-                            "pack, without which they would be opaque: give one with "
-                            "--leaf-pack (or set ORSS_LEAF_PACK), or set ORSS_OPENSPECLIB_DIR",
+                            "pack, without which they would be opaque: fetch the spectra with "
+                            "`orss data get openspeclib`, or give one with --leaf-pack (or set "
+                            "ORSS_LEAF_PACK or ORSS_OPENSPECLIB_DIR)",
                         )
                     ]
                 )

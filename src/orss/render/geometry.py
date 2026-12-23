@@ -57,6 +57,8 @@ class TriangleMesh:
         slots: material slot names of the file; ``None`` for faces without a named material.
         masks: alpha masks (leaf cards).
         face_mask: ``(nf,)`` index into ``masks``, -1 for an opaque face; ``None``: all opaque.
+        face_uv: ``(nf,)`` whether the face has texture coordinates of its own (its ``uvs`` are
+            zero if not); ``None``: all of them do.
     """
 
     vertices: FloatArray
@@ -67,6 +69,7 @@ class TriangleMesh:
     slots: tuple[str | None, ...] = (None,)
     masks: tuple[AlphaMask, ...] = ()
     face_mask: IntArray | None = None
+    face_uv: NDArray[np.bool_] | None = None
 
     def __post_init__(self) -> None:
         vertices = np.asarray(self.vertices, np.float64)

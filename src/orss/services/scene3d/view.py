@@ -1096,9 +1096,9 @@ def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
     )
     return (
         f"Measured materials ({listed}) are shown in placeholder greys, not their real "
-        f"colours: {why}. To see them, set ORSS_MATERIAL_PACK to a saved pack, or "
-        "ORSS_OPENSPECLIB_DIR to an OpenSpecLib release, where `orss serve` runs, and start "
-        "it again (docs/guides/running.md)."
+        f"colours: {why}. To see them, run `orss data get openspeclib` (or set "
+        "ORSS_MATERIAL_PACK or ORSS_OPENSPECLIB_DIR where `orss serve` runs) and start "
+        "`orss serve` again (docs/guides/data.md)."
     )
 
 

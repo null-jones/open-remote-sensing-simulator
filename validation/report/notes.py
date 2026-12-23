@@ -151,7 +151,7 @@ BLIND_SPOTS = (
         "the renderer's own estimate of its noise, are tested separately.",
         (
             "tests/render/test_l1.py::test_oracle_case_mitsuba",
-            "tests/render/test_noise.py::test_the_default_estimate_is_an_upper_one",
+            "tests/render/test_noise.py::test_the_default_estimate_reads_close_over_a_sunlit_region",
         ),
     ),
 )

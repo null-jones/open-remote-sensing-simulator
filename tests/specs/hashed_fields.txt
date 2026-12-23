@@ -71,6 +71,8 @@ Box.size_m
 Box.type
 Brightness.cv
 Brightness.scales_m
+BrightnessDetail.map
+BrightnessDetail.max_change
 ClassSpectrum.class_id
 ClassSpectrum.draw
 ClassSpectrum.type
@@ -107,6 +109,8 @@ CrossingStroke.type
 Cylinder.height_m
 Cylinder.radius_m
 Cylinder.type
+DetailMap.path
+DetailMap.sha256
 Detector.bias_dn
 Detector.bit_depth
 Detector.dark_current_electrons_per_s
@@ -161,6 +165,9 @@ GlassMaterial.interior
 GlassMaterial.roughness
 GlassMaterial.thickness_mm
 GlassMaterial.type
+GradedArea.batter_percent
+GradedArea.max_slope_percent
+GradedArea.outer_m
 GsdCamera.along_track_m
 GsdCamera.gsd_m
 GsdCamera.swath_m
@@ -186,6 +193,7 @@ ListedBand.name
 ListedBand.shape
 MarkingsLayer.brightness
 MarkingsLayer.class_id
+MarkingsLayer.factor
 MarkingsLayer.masks
 MarkingsLayer.material
 MarkingsLayer.name
@@ -205,6 +213,8 @@ Metadata.references
 MetalMaterial.metal
 MetalMaterial.roughness
 MetalMaterial.type
+MixDetail.map
+MixDetail.material
 MtfBlur.across_track
 MtfBlur.along_track
 MtfBlur.bands
@@ -419,6 +429,8 @@ SensorSpec.metadata
 SensorSpec.optics
 SensorSpec.platform
 SensorSpec.schema_version
+SlotDetail.brightness
+SlotDetail.mix
 Sphere.radius_m
 Sphere.type
 SpotsLayer.brightness
@@ -430,6 +442,7 @@ SpotsLayer.density_per_m2
 SpotsLayer.diameter_m
 SpotsLayer.droplets
 SpotsLayer.edge_m
+SpotsLayer.factor
 SpotsLayer.irregularity
 SpotsLayer.masks
 SpotsLayer.material

@@ -135,7 +135,7 @@ def test_missing_pack_for_an_inline_class_is_reported(
     write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for variable in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR"):
-        monkeypatch.delenv(variable, raising=False)
+        monkeypatch.setenv(variable, "")  # none, whatever lies beside this checkout
     scene = yard()
     scene["materials"]["yard"]["layers"].append(
         {"type": "noise", "class": "soil.dry.sand", "coverage": 0.1}

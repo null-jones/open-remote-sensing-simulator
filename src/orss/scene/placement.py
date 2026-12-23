@@ -39,6 +39,7 @@ __all__ = [
     "SEATING_BYTES",
     "Placement",
     "default_seat",
+    "footprint",
     "ground_range",
     "objects_extent",
     "seat_scene",
@@ -49,6 +50,7 @@ FloatArray = NDArray[np.float64]
 GROUND_CONTACT_M = 0.01
 """An object whose base is no higher than this above the ground counts as standing on it."""
 _CIRCLE_SIDES = 32
+_MEDIAN_SAMPLES = 81  # a side of the grid the median ground is taken over
 _TILT_SAMPLES = 9  # a side of the grid the slope under a tilted object is fitted to
 SEATING_BYTES = 50_000_000
 """The most that seating holds at once: footprints are worked in bands of posts and blocks of
@@ -60,7 +62,8 @@ _BAND_POSTS = 100_000  # posts of the mesh looked at together
 @dataclass(frozen=True, eq=False)
 class Placement:
     """Where one object goes: turn by ``rotation`` about the point ``pivot`` of the ground and
-    lift it so that the document's height 0 lies there."""
+    lift it so that the document's height 0 lies there. A draped object does not move here
+    (its pivot's z is 0): :func:`orss.scene.drape.draped_mesh` builds it on the ground."""
 
     seat: str
     rotation: FloatArray  # (3, 3), the identity unless tilted
@@ -88,14 +91,17 @@ def default_seat(obj: SceneObject) -> str:
 
 
 @dataclass(frozen=True, eq=False)
-class _Footprint:
+class Footprint:
+    """What an object covers, as the document places it."""
+
     rings: Rings  # world (east, north), of the shape as the document places it
     base_m: float  # lowest and highest point above the document's height 0
     top_m: float
     at: tuple[float, float]
 
 
-def _footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> _Footprint:
+def footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> Footprint:
+    """The footprint of one object; ``base_m`` and ``top_m`` count from the document's 0."""
     g, t = obj.geometry, obj.transform
     matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
     at = (t.translation_m[0], t.translation_m[1])
@@ -107,7 +113,7 @@ def _footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> _Footprint:
             for k in range(shape.rings)
         ]
         z = [t.translation_m[2] + h * t.scale[2] for h in (g.base_m, g.top_m)]
-        return _Footprint(Rings.of(*rings), z[0], z[1], at)
+        return Footprint(Rings.of(*rings), z[0], z[1], at)
     if isinstance(g, ExtrudedPolygon):
         points = np.asarray(g.outer_m, np.float64)
         low = (*points.min(axis=0), g.base_m)
@@ -141,7 +147,7 @@ def _footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> _Footprint:
     else:  # tilted by the document: the rectangle round its corners in plan
         (x0, y0), (x1, y1) = world[:, :2].min(axis=0), world[:, :2].max(axis=0)
         ring = np.array([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
-    return _Footprint(Rings.of(ring), base, top, at)
+    return Footprint(Rings.of(ring), base, top, at)
 
 
 def objects_extent(
@@ -150,7 +156,7 @@ def objects_extent(
     """``(x_min, y_min, x_max, y_max)`` round the footprints of an expanded scene, metres;
     ``None`` without objects."""
     points = [
-        _footprint(name, obj, mesh_bounds or {}).rings.points for name, obj in scene.objects.items()
+        footprint(name, obj, mesh_bounds or {}).rings.points for name, obj in scene.objects.items()
     ]
     if not points:
         return None
@@ -246,8 +252,23 @@ def _around(near: NDArray[np.intp], at: float, middles: FloatArray, size: int) -
     return max(closest - 1, 0), min(closest + 2, size)
 
 
+def _median_ground(surface: TerrainSurface, parts: list[Footprint]) -> float:
+    """The median height of the ground under the footprints together, over the middles of one
+    grid's cells, so that each part counts by its area."""
+    every = np.concatenate([part.rings.points for part in parts])
+    low, high = every.min(axis=0), every.max(axis=0)
+    share = (np.arange(_MEDIAN_SAMPLES) + 0.5) / _MEDIAN_SAMPLES
+    x, y = np.meshgrid(*(low[i] + share * (high[i] - low[i]) for i in (0, 1)))
+    grid = np.column_stack([x.ravel(), y.ravel()])
+    inside = np.zeros(len(grid), bool)
+    for part in parts:
+        inside |= contains(part.rings, grid)
+    points = grid[inside] if inside.any() else every
+    return float(np.median(surface.height(points[:, 0], points[:, 1])))
+
+
 def _slope_plane(
-    surface: TerrainSurface, parts: list[_Footprint], at: tuple[float, float]
+    surface: TerrainSurface, parts: list[Footprint], at: tuple[float, float]
 ) -> tuple[float, FloatArray]:
     """The least-squares plane of the ground under the footprints: its height at ``at`` and the
     rotation that turns +z into its normal."""
@@ -320,10 +341,10 @@ def seat_scene(
 
     found: dict[str, Placement] = {}
     for names in together.values():
-        parts: list[_Footprint] = []
+        parts: list[Footprint] = []
         ranges: list[tuple[float, float]] = []
         for name in names:
-            part = _footprint(name, scene.objects[name], meshes)
+            part = footprint(name, scene.objects[name], meshes)
             try:
                 ranges.append(ground_range(surface, part.rings))
             except OutsideTerrainError as exc:
@@ -334,16 +355,25 @@ def seat_scene(
                 ) from exc
             parts.append(part)
         seats = [default_seat(scene.objects[n]) for n in names]
-        seat = "lowest" if "lowest" in seats else "centre" if "centre" in seats else "tilt"
+        if "drape" in seats:  # alone, by validation: its mesh is built on the ground itself
+            (name,), (part,), ((low, high),) = names, parts, ranges
+            still = np.array([part.at[0], part.at[1], 0.0])
+            found[name] = Placement("drape", np.eye(3), still, low, high, part.top_m)
+            continue
+        seat = next((s for s in ("plinth", "lowest", "centre") if s in seats), "tilt")
         at = (
             float(np.mean([p.at[0] for p in parts])),
             float(np.mean([p.at[1] for p in parts])),
         )
         rotation = np.eye(3)
-        if seat == "lowest":
+        if seat == "plinth":
             pairs = zip(parts, ranges, strict=True)
-            standing = [r for p, r in pairs if p.base_m <= GROUND_CONTACT_M]
-            level = min(low for low, _ in standing or ranges)
+            standing = [p for p, _ in pairs if p.base_m <= GROUND_CONTACT_M]
+            level = _median_ground(surface, standing or parts)
+        elif seat == "lowest":
+            pairs = zip(parts, ranges, strict=True)
+            grounded = [r for p, r in pairs if p.base_m <= GROUND_CONTACT_M]
+            level = min(low for low, _ in grounded or ranges)
         elif seat == "centre":
             level = float(surface.height(*at))
         else:

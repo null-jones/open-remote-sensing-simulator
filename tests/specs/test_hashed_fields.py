@@ -27,7 +27,9 @@ from orss.specs.hashing import (
 
 ROOTS = (SceneSpec, SensorSpec, AtmosphereSpec, RunSpec)
 LISTED = Path(__file__).with_name("hashed_fields.txt")
-NEUTRAL_IS_NOT_THE_DEFAULT: dict[str, str] = {}
+NEUTRAL_IS_NOT_THE_DEFAULT: dict[str, str] = {
+    "RunSpec.shadow_splits": "WP-1.10h: splitting is on by default and gives another picture",
+}
 """Fields whose default changed after they were added, so that ``neutral`` (what a document
 without the field meant) is no longer the default. Each with the change that did it."""
 

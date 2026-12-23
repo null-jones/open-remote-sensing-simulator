@@ -179,16 +179,18 @@ def synthetic_lines() -> ModuleType:
     return sys.modules[name]
 
 
-def gas_backend(workers: int = 1, first_nm: float = 938.0) -> DiscreteOrdinatesBackend:
+def gas_backend(
+    workers: int = 1, first_nm: float = 938.0, strength: float = 1.0
+) -> DiscreteOrdinatesBackend:
     """Invented lines of two gases in three 2 nm cells, so that the two-way, adjacency and
-    coupling products of the gas path are all non-trivial."""
+    coupling products of the gas path are all non-trivial. ``strength`` scales the lines."""
     syn = synthetic_lines()
     edges = first_nm + 2.0 * np.arange(4)
     points = [syn.uniform_points(low, high, 0.5) for low, high in pairwise(edges)]
     centre = 1e7 / (first_nm + 3.0)
     lines = {
-        "H2O": [syn.Line(centre, 4e-23, 0.07, 0.35, 0.7, 100.0, -0.01, 18.0)],
-        "O2": [syn.Line(centre + 3.0, 1e-24, 0.05, 0.05, 0.7, 50.0, 0.0, 32.0)],
+        "H2O": [syn.Line(centre, strength * 4e-23, 0.07, 0.35, 0.7, 100.0, -0.01, 18.0)],
+        "O2": [syn.Line(centre + 3.0, strength * 1e-24, 0.05, 0.05, 0.7, 50.0, 0.0, 32.0)],
     }
     table = syn.build_table(edges, [p for p, _ in points], [w for _, w in points], lines)
     return DiscreteOrdinatesBackend(SUN, gas_table=table, workers=workers)

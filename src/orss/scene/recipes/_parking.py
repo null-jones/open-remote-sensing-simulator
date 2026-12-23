@@ -28,11 +28,6 @@ LINE_M = 0.1
 
 KERB_HEIGHT_M = 0.12
 
-BROKEN = 0.25
-
-CRACK_AREA = 0.71
-"""Area of a crack field over width times its nominal length: its cracks taper to their ends,
-and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 to 6 m)."""
 
 MAX_BAYS = 400
 
@@ -66,6 +61,12 @@ class CarParkParams(RecipeParams):
         )
     )
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
+    building: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The building beside a 'rows' car park: a library asset's id, or 'box'. "
+        "Default: a library building that fits (by the seed), the box without a library.",
+    )
     glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
     ball_trees: bool = Field(
         default=True,
@@ -153,13 +154,6 @@ def asphalt_surface(use: Materials, ageing: float) -> str:
     if use.measured:
         return use("asphalt_aged" if ageing >= 0.58 else "asphalt_dark")
     return use.tone("asphalt", "asphalt_dark", "asphalt_aged", ageing)
-
-
-def paler_asphalt(use: Materials, ageing: float) -> str:
-    """Polished by wheels."""
-    if use.measured:
-        return use("asphalt_aged")
-    return use.tone("asphalt_polished", "asphalt_dark", "asphalt_aged", ageing, 1.15)
 
 
 def patch_asphalt(use: Materials, ageing: float) -> str:

@@ -24,7 +24,7 @@ Dumping
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,6 +45,7 @@ __all__ = [
     "check_structure",
     "dump_json",
     "dump_yaml",
+    "dump_yaml_by_entry",
     "parse_json",
     "parse_yaml",
     "to_plain",
@@ -317,8 +318,16 @@ def _construct(
     raise TypeError(f"unexpected YAML node {node!r}")  # pragma: no cover
 
 
-def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
-    """Read one YAML document into plain data, safely. Raises :class:`SpecLoadError`."""
+def parse_yaml(
+    source: str | bytes,
+    *,
+    document: str = "",
+    composed: Callable[[str, yaml.Node], None] | None = None,
+) -> ParsedText:
+    """Read one YAML document into plain data, safely. Raises :class:`SpecLoadError`.
+
+    ``composed`` is called with the text as read and its node tree once the document has been
+    accepted, for whoever needs the marks of the nodes."""
     text = _as_text(source, document)
     try:
         _prepass(text, document)
@@ -352,6 +361,8 @@ def parse_yaml(source: str | bytes, *, document: str = "") -> ParsedText:
         )
     lines: dict[str, int] = {"": _line(node) or 1}
     data = _construct(node, [], lines, document)
+    if composed is not None:
+        composed(text, node)
     return ParsedText(data, lines)
 
 
@@ -385,6 +396,48 @@ def dump_yaml(plain: object) -> str:
         width=100,
         indent=2,
     )
+
+
+def dump_yaml_by_entry(
+    plain: Mapping[str, object],
+    sections: Sequence[str],
+    written: Callable[[bytes], str | None],
+    keep: Callable[[bytes, str], None],
+) -> str:
+    """:func:`dump_yaml` of a mapping, the same text, put together from its parts.
+
+    Each top-level key is written by itself, and each entry of the mappings named in
+    ``sections`` by itself, under its section's key so that it stands at the column it has in
+    the whole document. ``written`` and ``keep`` remember the text of an entry under its
+    value written as JSON (which keeps types, key order and every float apart, and says
+    nothing about which objects are shared), so that only entries that changed are written
+    again.
+
+    A block mapping is written entry after entry, each starting a line, and the emitter carries
+    nothing from one to the next, except the ``...`` it may add after a document: should a part
+    have one, the whole mapping is written at once.
+    """
+    parts: list[str] = []
+    for key, value in plain.items():
+        if key not in sections or not isinstance(value, dict) or not value:
+            part = dump_yaml({key: value})
+            if part.endswith("\n...\n"):
+                return dump_yaml(plain)
+            parts.append(part)
+            continue
+        head = f"{key}:\n"
+        parts.append(head)
+        for name, entry in value.items():
+            token = json.dumps((key, name, entry)).encode()
+            found = written(token)
+            if found is None:
+                part = dump_yaml({key: {name: entry}})
+                if not part.startswith(head) or part.endswith("\n...\n"):
+                    return dump_yaml(plain)
+                found = part[len(head) :]
+                keep(token, found)
+            parts.append(found)
+    return "".join(parts)
 
 
 # --------------------------------------------------------------------------- JSON

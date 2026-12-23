@@ -16,6 +16,7 @@ from pathlib import Path
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.render.detail import MAX_SCENE_TEXELS
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import Mesh, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
@@ -72,6 +73,12 @@ _BUILD_S = 2.5
 # Atmosphere with a gas table: about 6 s up to 600 nm of spectrum, 22 s for 400 to 2500 nm.
 _GAS_ATMOSPHERE_S = 6.0
 _GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
+# Each view of the lattice a wide frame takes, in the main process: 0.08 s at 400 to 1000 nm and
+# 0.2 s at 400 to 2500 nm (60 views 14 s, 240 views 50 s); and about 2.5 MB of tables each at
+# 400 to 2500 nm (240 views 0.94 GB against 0.35 GB for one).
+_GAS_VIEW_S = 0.032
+_GAS_VIEW_PER_NM_S = 8e-5
+_GAS_VIEW_BYTES_PER_NM = 1200
 # pixel x band x kernel tap of the sensor's blur (measured: 39 s for 1024^2, 211 bands, 11 x 11)
 _BLUR_TAPS_PER_S = 6e8
 _SAMPLES_PER_S = 5.0e5
@@ -139,7 +146,8 @@ class RunEstimate:
         return (
             f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
             f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
-            f"{self.memory_bytes / 1e9:.1f} GB of memory and {self.disk_bytes / 1e9:.2f} GB of "
+            f"{self.memory_bytes / 1e9:.1f} GB of memory (mapped scratch "
+            f"files not counted) and {self.disk_bytes / 1e9:.2f} GB of "
             "disk while it runs"
         ) + (
             f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"
@@ -262,11 +270,22 @@ def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
     return total if total >= _MESH_BYTES_NOTED else 0
 
 
-def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
-    """``estimate`` with the atmosphere's share raised for a gas table over ``span_nm``."""
+def gas_views_seconds(span_nm: float, views: int) -> float:
+    """Time the tables of ``views`` lattice views with gases take beyond one view's."""
+    return views * (_GAS_VIEW_S + _GAS_VIEW_PER_NM_S * span_nm)
+
+
+def with_gas_atmosphere(estimate: RunEstimate, span_nm: float, views: int = 0) -> RunEstimate:
+    """``estimate`` with the atmosphere's share raised for a gas table over ``span_nm``, and for
+    the ``views`` lattice views of a frame too wide for one."""
     extra = max(_GAS_ATMOSPHERE_S, _GAS_ATMOSPHERE_PER_NM_S * span_nm) - _ATMOSPHERE_S
-    seconds = estimate.time_s + extra
-    return replace(estimate, time_s=seconds, time_max_s=_SLOW_FACTOR * seconds + 10.0)
+    seconds = estimate.time_s + extra + gas_views_seconds(span_nm, views)
+    return replace(
+        estimate,
+        time_s=seconds,
+        time_max_s=_SLOW_FACTOR * seconds + 10.0,
+        memory_bytes=estimate.memory_bytes + int(views * _GAS_VIEW_BYTES_PER_NM * span_nm),
+    )
 
 
 def estimate_run(
@@ -345,6 +364,7 @@ def estimate_run(
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     ground, terrain_bytes = bundle.expanded_scene.ground, 0

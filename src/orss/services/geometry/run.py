@@ -204,13 +204,22 @@ def _sharpness(bundle: RunBundle) -> list[Issue]:
     ]
 
 
-def check_run_file(run_path: Path) -> RunCheck:
-    """Load a run file and check it.
+def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = None) -> RunCheck:
+    """Load a run file and check it. ``materials`` is the path of a saved material pack, used
+    as ``orss run --pack`` uses it: its classes and spectrum ids are what the run may name.
 
     Raises:
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
+        MaterialError: ``materials`` cannot be read (only if the scene takes spectra from it).
     """
-    bundle = load_run_bundle(run_path, catalog=class_catalog())
+    pack = None
+    if materials is None:
+        bundle = load_run_bundle(run_path, catalog=class_catalog())
+    else:
+        # Imported here: the run services load the renderer's modules.
+        from orss.services.run.plan import load_run
+
+        bundle, pack = load_run(run_path, materials)
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
@@ -218,7 +227,7 @@ def check_run_file(run_path: Path) -> RunCheck:
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
-    if spectra := spectra_issues(check.bundle):
+    if spectra := spectra_issues(check.bundle, pack=pack):
         raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
 

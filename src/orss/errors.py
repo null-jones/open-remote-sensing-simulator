@@ -41,11 +41,24 @@ __all__ = [
     "CorruptJobStateError",
     "CorruptProductError",
     "CorruptRevisionError",
+    "DataBusyError",
+    "DataCancelledError",
+    "DataDownloadError",
+    "DataError",
+    "DataSpaceError",
+    "DataVerificationError",
+    "DocumentEditedError",
     "DocumentNotFoundError",
+    "DraftNotFoundError",
     "DuplicateCollectionError",
+    "ElevationFileError",
+    "ElevationHashError",
+    "ElevationLimitError",
+    "FrameOutsideTerrainError",
     "GasBuildError",
     "GasError",
     "GasFitError",
+    "GeoError",
     "GridMismatchError",
     "HandEditNotDiscardableError",
     "IdempotencyConflictError",
@@ -54,13 +67,16 @@ __all__ = [
     "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
     "InvalidAnalyticArgumentError",
+    "InvalidArgumentError",
     "InvalidAtmosphereStateError",
     "InvalidBuildRequestError",
+    "InvalidCursorError",
     "InvalidDeltaTError",
     "InvalidDocumentNameError",
     "InvalidGasArgumentError",
     "InvalidGasProfileError",
     "InvalidGasTableError",
+    "InvalidGeoValueError",
     "InvalidGeometryError",
     "InvalidGridError",
     "InvalidHeightError",
@@ -112,6 +128,8 @@ __all__ = [
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
     "OutsideGasTableError",
+    "OutsideProjectionError",
+    "OutsideTerrainError",
     "PackExistsError",
     "PackIntegrityError",
     "PackLicenceError",
@@ -161,6 +179,7 @@ __all__ = [
     "SpecValidationError",
     "SpectralError",
     "SpectrumShapeError",
+    "StarterPackDataError",
     "StoreChangedError",
     "StudioError",
     "SurfaceError",
@@ -168,7 +187,11 @@ __all__ = [
     "TableShapeError",
     "TableValueError",
     "TargetExistsError",
+    "TerrainBankError",
+    "TerrainError",
+    "TerrainUnsupportedError",
     "TruncatedDataError",
+    "UnknownDataError",
     "UnknownExampleError",
     "UnknownJobError",
     "UnknownMaterialClassError",
@@ -650,6 +673,8 @@ class PackExistsError(MaterialError, FileExistsError):
 class StarterPackDataError(MaterialError, FileNotFoundError):
     """The OpenSpecLib files the starter pack is built from are missing or not the release it
     was defined against; the message says where to get them."""
+
+    code = "starter_pack_data"
 
 
 class PackNotFoundError(MaterialError, FileNotFoundError):
@@ -1640,6 +1665,12 @@ class TerrainError(GeoError):
     code = "terrain"
 
 
+class TerrainBankError(TerrainError):
+    """The bank of a graded area reaches the edge of the ground that was read."""
+
+    code = "terrain_bank"
+
+
 class OutsideTerrainError(GeoError):
     """A point is not on the terrain mesh; heights are never extrapolated."""
 
@@ -1690,3 +1721,45 @@ class OsmFileError(OsmError):
     """The file cannot be opened or read, or is not a regular file."""
 
     code = "osm_file"
+
+
+class DataError(OrssError):
+    """A data set could not be fetched, imported or removed (``orss data``)."""
+
+    code = "data_error"
+
+
+class UnknownDataError(DataError):
+    """There is no data set of that name that ORSS can fetch."""
+
+    code = "unknown_data"
+
+
+class DataDownloadError(DataError):
+    """The server could not be reached or did not send the file."""
+
+    code = "data_download"
+
+
+class DataVerificationError(DataError):
+    """A file does not have the size or SHA-256 the catalogue states."""
+
+    code = "data_verification"
+
+
+class DataSpaceError(DataError):
+    """There is not enough free space."""
+
+    code = "data_space"
+
+
+class DataBusyError(DataError):
+    """Another process is working on the same data set."""
+
+    code = "data_busy"
+
+
+class DataCancelledError(DataError):
+    """The caller stopped the work; what was downloaded is kept."""
+
+    code = "data_cancelled"

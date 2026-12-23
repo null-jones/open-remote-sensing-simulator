@@ -20,15 +20,27 @@ from orss.scene.recipes._parking import (
     wear_ageing,
 )
 from orss.scene.recipes._place import metadata, shapes_note, stretch_note
+from orss.scene.recipes.aisle import tone_brightness
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import within_budget
 from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
 from orss.scene.recipes.parking.cars import place_cars
-from orss.scene.recipes.parking.ground import dirt_layers, footways, verge_layers, wear_layers
+from orss.scene.recipes.parking.ground import (
+    dirt_layers,
+    footways,
+    tree_litter,
+    verge_layers,
+    wear_layers,
+)
 from orss.scene.recipes.parking.limits import within_triangles
 from orss.scene.recipes.parking.markings import paint_layers
 from orss.scene.recipes.parking.planting import kerb_solids, site_planting
+from orss.scene.spec.surface_checks import (
+    MAX_SECONDS_PER_MILLION,
+    estimate_seconds_per_million,
+)
+from orss.scene.spec.surfaces import LayeredMaterial
 
 # --------------------------------------------------------------------------- the ground
 
@@ -37,6 +49,19 @@ from orss.scene.recipes.parking.planting import kerb_solids, site_planting
 
 
 # --------------------------------------------------------------------------- the document
+
+
+_TIME_MARGIN_S = 1.0
+"""Left under the checker's limit on the estimated seconds per million points."""
+
+
+def _within_time(pavement: Document) -> None:
+    """Leave the dark paving bands out, the least missed layer of a layout, where the checker's
+    estimate of the pavement comes close to its limit: a site with many paths, footways and
+    trees."""
+    estimate = estimate_seconds_per_million(LayeredMaterial.model_validate(pavement))
+    if estimate > MAX_SECONDS_PER_MILLION - _TIME_MARGIN_S:
+        pavement["layers"] = [x for x in pavement["layers"] if x["name"] != "bands_dark"]
 
 
 def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Document:
@@ -69,15 +94,12 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
 
     # a site with drives has houses (from the library, or none), else flat-roofed buildings
     if site.drives:
-        roofs: dict[str, Document] = {}
-        built = library_houses(params, site, use, library)
+        built, roofs = library_houses(params, site, use, library)
     else:
         built, roofs = flat_buildings(params, site, use)
-    others = [
-        *(("kerb", e) for e in kerb_solids(site, use)),
-        *site_planting(params, site, use, library),
-        *built,
-    ]
+    planting, crowns = site_planting(params, site, use, library)
+    layers += tree_litter(params, site, use, crowns)
+    others = [*(("kerb", e) for e in kerb_solids(site, use)), *planting, *built]
     objects: dict[str, Document] = {}
     for number, (name, entry) in enumerate(cars, start=1):
         entry["instance_id"] = number
@@ -103,10 +125,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         "type": "layered",
         "base": {
             "material": base_role,
-            "brightness": {
-                "cv": round(curve(params.condition, 0.06, 0.08, new=0.03), 4),
-                "scales_m": [24.0, 6.0, 1.5, 0.3],
-            },
+            "brightness": tone_brightness(params.condition),
         },
         "layers": layers,
         "area": {
@@ -115,6 +134,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             "size_m": xy(x1 - x0, y1 - y0),
         },
     }
+    _within_time(pavement)
     surface: Document = {
         "type": "layered",
         "base": _grass.turf(
@@ -150,6 +170,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         "seed": params.seed,
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
         "ground": {"material": "pavement", "semantic_class": "ground"},
+        **({"details": use.details} if use.details else {}),
         "materials": materials,
         "objects": objects,
     }

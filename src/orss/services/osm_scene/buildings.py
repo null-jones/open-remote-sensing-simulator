@@ -18,12 +18,14 @@ from typing import Any
 
 import numpy as np
 
+from orss.errors import SceneTooLargeError
 from orss.osm.features import Building, Features, Source
 from orss.osm.model import OsmExtract
 from orss.scene.polygon import PolygonError, make_polygon
 from orss.scene.spec.common import MAX_CORNERS, MAX_HOLES
-from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES
-from orss.services.osm_scene import assumptions, geometry
+from orss.scene.spec.models import MAX_OBJECTS
+from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES, MAX_STROKES
+from orss.services.osm_scene import assumptions, gables, geometry
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.report import BuildReport
@@ -142,6 +144,11 @@ class Solid:
     base_m: float = 0.0
     assumed: str = ""
     """``height``, ``level height`` or nothing."""
+    commercial: bool = False
+    """Of a commercial value, or in commercial or industrial land use."""
+    gable: gables.Gable | None = None
+    flat_top_m: float = 0.0
+    """``top_m`` of the same building without its gable."""
 
     @property
     def key(self) -> ElementKey:
@@ -203,6 +210,7 @@ def _solids(buildings: Sequence[Building], report: BuildReport) -> list[Solid]:
         source = building.source
         if source.underground or source.tunnel:
             report.group("buildings under the ground, not built", _name(source))
+            report.lost("buildings")
             continue
         for number, polygon in enumerate(building.polygons):
             outline = geometry.clean_ring(polygon.outer)
@@ -214,6 +222,7 @@ def _solids(buildings: Sequence[Building], report: BuildReport) -> list[Solid]:
             )
             if isinstance(rings, str):
                 report.group(rings, _name(source))
+                report.lost("buildings")
                 continue
             if rings[2]:
                 report.group(rings[2], _name(source))
@@ -247,8 +256,11 @@ def _set_height(
         top, solid.assumed = inherited.top_m, inherited.assumed
     else:
         kind = height_kind(b.value, b.source.tags)
-        source = b.source
         first = terraces.get(solid.key, solid.key)
+        small = geometry.ring_area(solid.outline) < assumptions.SMALL_M2.value
+        if b.value == "yes" and small and first == solid.key and not b.part:
+            kind = "shed"
+        source = b.source
         if first != solid.key and not base:
             source = replace(source, kind=first[0], id=first[1], index=None)
         spread = options.height_spread
@@ -264,8 +276,10 @@ def _stands(solid: Solid, report: BuildReport) -> bool:
     source = solid.building.source
     if solid.top_m > 1000:
         report.note(f"{_name(source)}: height {solid.top_m:g} m is above 1000 m, not built")
+        report.lost("buildings")
     elif solid.top_m - solid.base_m < 0.01:
         report.note(f"{_name(source)}: height {solid.top_m:g} m not above its base, not built")
+        report.lost("buildings")
     else:
         return True
     return False
@@ -320,12 +334,45 @@ def _punch(outline: Solid, parts: Sequence[Solid]) -> bool:
     return all_cut
 
 
+def _refuse_at_once(buildings: Sequence[Building]) -> None:
+    """Refuse a scene certainly over the object limit, before the costly work on its solids.
+
+    Counted: the parts, and the outlines whose parts' areas together cannot cover them (nine
+    tenths, to leave room for the sampled test that drops a covered outline).
+    """
+    if sum(len(b.polygons) for b in buildings) <= MAX_OBJECTS:
+        return
+    standing = [b for b in buildings if not (b.source.underground or b.source.tunnel)]
+    outlines = [p.outer for b in standing if not b.part for p in b.polygons if len(p.outer) >= 3]
+    parts = [p.outer for b in standing if b.part for p in b.polygons if len(p.outer) >= 3]
+    grid = geometry.Grid()
+    for number, outline in enumerate(outlines):
+        grid.add(number, geometry.bounds(outline))
+    covered: dict[int, float] = {}
+    for part in parts:
+        point = geometry.interior_point(part)
+        for n in grid.at(point):
+            if geometry.inside(point, outlines[n]):
+                covered[n] = covered.get(n, 0.0) + geometry.ring_area(part)
+                break
+    least = len(parts) + sum(
+        covered.get(n, 0.0) < 0.9 * geometry.ring_area(outline)
+        for n, outline in enumerate(outlines)
+    )
+    if least > MAX_OBJECTS:
+        raise SceneTooLargeError(
+            f"at least {least} buildings are above the limit of {MAX_OBJECTS} objects a scene: "
+            "use a smaller bbox"
+        )
+
+
 def prepare_buildings(
     features: Features,
     seed: int,
     options: BuilderOptions,
     report: BuildReport,
     terraces: Mapping[ElementKey, ElementKey] | None = None,
+    rows: Mapping[ElementKey, ElementKey] | None = None,
 ) -> list[Solid]:
     """The solids of the buildings, with their heights; ``terraces`` as :func:`terraces_of`
     gives it, else worked out from the walls among the features."""
@@ -335,6 +382,7 @@ def prepare_buildings(
         for a in features.areas
         if a.parking == "multi-storey" and (a.source.kind, a.source.id) not in present
     ]
+    _refuse_at_once([*features.buildings, *parking])
     solids = _solids([*features.buildings, *parking], report)
     if terraces is None:
         terraces = _terraces_by_walls(solids)
@@ -380,7 +428,81 @@ def prepare_buildings(
             if not _punch(solid, own):
                 report.group("outlines overlapping parts that reach beyond them", _name(source))
         kept.append(solid)
-    return [*kept, *parts]
+    built = [*kept, *parts]
+    _mark_commercial(features, built)
+    if options.pitched_roofs:
+        _set_gables(built, seed, rows or {}, report)
+    return built
+
+
+def rows_of(extract: OsmExtract) -> dict[ElementKey, ElementKey]:
+    """For each building, the lowest element id of those it shares a wall with, directly or
+    through others, in the whole extract."""
+    groups = _Groups()
+    walls: dict[tuple[int, int], ElementKey] = {}
+    for way in extract.ways.values():
+        if way.tags.get("building") in (None, "", "no"):
+            continue
+        groups.root(("way", way.id))
+        for a, b in zip(way.node_ids, way.node_ids[1:], strict=False):
+            groups.join(("way", way.id), walls.setdefault((min(a, b), max(a, b)), ("way", way.id)))
+    return {key: groups.root(key) for key in list(groups.parent)}
+
+
+def _mark_commercial(features: Features, solids: Sequence[Solid]) -> None:
+    lands = [
+        p.outer
+        for a in features.areas
+        if a.category == "land_use" and a.value in ("commercial", "industrial", "retail")
+        for p in a.polygons
+    ]
+    for solid in solids:
+        at = geometry.interior_point(solid.outline)
+        solid.commercial = solid.building.value in assumptions.METAL_ROOF_VALUES or any(
+            geometry.inside(at, ring) for ring in lands
+        )
+
+
+def _set_gables(
+    solids: Sequence[Solid],
+    seed: int,
+    rows: Mapping[ElementKey, ElementKey],
+    report: BuildReport,
+) -> None:
+    """A gable for each house whose roof the map does not describe."""
+    walls: dict[tuple[geometry.Point, geometry.Point], list[int]] = {}
+    for number, solid in enumerate(solids):
+        for edge in geometry.edges(solid.outline):
+            walls.setdefault(edge, []).append(number)
+    party: dict[int, list[tuple[geometry.Point, geometry.Point]]] = {}
+    for edge, found in walls.items():
+        if len(set(found)) > 1:
+            for number in found:
+                party.setdefault(number, []).append(edge)
+    for number, solid in enumerate(solids):
+        b = solid.building
+        tags = b.source.tags
+        if (
+            b.part
+            or solid.holes
+            or solid.commercial
+            or solid.base_m
+            or b.value in _OPEN
+            or "roof:levels" in tags
+            or not gables.house_like(b.value, b.roof_shape, geometry.ring_area(solid.outline))
+        ):
+            continue
+        first = rows.get(solid.key, solid.key)
+        source = replace(b.source, kind=first[0], id=first[1], index=None)
+        tile, pitch = gables.tile_and_pitch(element_rng(seed, source, "row"))
+        gable = gables.fit(solid.outline, party.get(number, []), pitch, tile)
+        if gable is None:
+            continue
+        fitted = gables.heights(gable, solid.top_m, solid.assumed == "")
+        if fitted is None:
+            continue
+        eave, solid.gable = fitted
+        solid.flat_top_m, solid.top_m = solid.top_m, geometry.mm(eave)
 
 
 def _terraces_by_walls(solids: Sequence[Solid]) -> dict[ElementKey, ElementKey]:
@@ -406,30 +528,93 @@ def is_large_commercial(building: Building, area_m2: float) -> bool:
     )
 
 
-def _roofs(use: Materials, outlines: dict[str, list[Ring]]) -> None:
-    """A surface for each roof material: nearly even, with a little moss, and grime along the
-    edges of its roofs."""
-    for role, rings in outlines.items():
+METAL_ROOFS = frozenset(["metal", "metal_light"])
+
+
+def _seams(outline: Ring, holes: list[Ring]) -> list[dict[str, Any]]:
+    """The sheet joints of a metal roof: straight lines across its longest wall."""
+    a, b = max(geometry.edges(outline), key=lambda edge: math.dist(*edge))
+    length = math.dist(a, b)
+    c, s = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+    # u runs along the longest wall, v across it
+    rings = [[(x * c + y * s, y * c - x * s) for x, y in ring] for ring in (outline, *holes)]
+    spacing = assumptions.SEAM_SPACING_M.value
+    low, high = min(u for u, _ in rings[0]), max(u for u, _ in rings[0])
+    strokes: list[dict[str, Any]] = []
+    for k in range(int((high - low) / spacing)):
+        u = low + spacing * (k + 0.5)
+        crossings = sorted(
+            v0 + (v1 - v0) * (u - u0) / (u1 - u0)
+            for ring in rings
+            for (u0, v0), (u1, v1) in geometry.edges(ring)
+            if (u0 <= u) != (u1 <= u)
+        )
+        for v0, v1 in zip(crossings[::2], crossings[1::2], strict=True):
+            if v1 - v0 < 0.5:
+                continue
+            start, end = (
+                [geometry.mm(u * c - v * s), geometry.mm(u * s + v * c)]
+                for v in (v0 + 0.1, v1 - 0.1)
+            )
+            strokes.append(
+                {"type": "segment", "start_m": start, "end_m": end,
+                 "width_m": assumptions.SEAM_WIDTH_M}
+            )  # fmt: skip
+    return strokes
+
+
+def _roofs(use: Materials, outlines: dict[str, list[tuple[Ring, list[Ring]]]]) -> None:
+    """A surface for each roof material: nearly even, with grime along the edges of its roofs.
+    Tiles and bitumen have a little moss and patchy grime, metal long seams and a weak, smooth
+    grime."""
+    for role, roofs in outlines.items():
         base = use(role)
         grime = use("grime")
-        edges = [[*ring, ring[0]] for ring in rings]
+        edges = [[*ring, ring[0]] for ring, _ in roofs]
+        metal = role in METAL_ROOFS
         layers: list[dict[str, Any]] = []
-        if role not in ("metal_light", "membrane"):  # moss does not settle on light sheet
+        if metal:
+            strokes = [stroke for outline, holes in roofs for stroke in _seams(outline, holes)]
+            for start in range(0, len(strokes), MAX_STROKES):
+                layers.append(
+                    {"type": "markings", "name": f"seams_{start // MAX_STROKES + 1}",
+                     "material": grime, "wear": 0.1,
+                     "strokes": strokes[start : start + MAX_STROKES]}
+                )  # fmt: skip
+        else:
             layers.append(
                 {"type": "noise", "name": "moss", "material": use("moss"), "coverage": 0.008,
                  "scales_m": [2.0, 0.5, 0.15], "softness": 0.6}
             )  # fmt: skip
         for start in range(0, len(edges), MAX_LINES):
-            layers.append(
-                {"type": "noise", "name": f"edge_grime_{start // MAX_LINES + 1}",
-                 "material": grime, "coverage": 0.25, "scales_m": [1.5, 0.4, 0.1],
-                 "softness": 0.9,
-                 "masks": [{"type": "near_polyline", "distance_m": 0.4, "fade_m": 0.4,
-                            "polylines_m": edges[start : start + MAX_LINES]}]}
-            )  # fmt: skip
+            width_m = 0.3 if metal else 0.4
+            near = [
+                {"type": "near_polyline", "distance_m": width_m, "fade_m": width_m,
+                 "polylines_m": edges[start : start + MAX_LINES]}
+            ]  # fmt: skip
+            name = f"edge_grime_{start // MAX_LINES + 1}"
+            if metal:
+                layers.append(
+                    {"type": "blend", "name": name, "masks": near, "sharpness": 0.0,
+                     "blend": [{"material": base, "share": 0.8},
+                               {"material": grime, "share": 0.2}]}
+                )  # fmt: skip
+            else:
+                layers.append(
+                    {"type": "noise", "name": name, "material": grime, "coverage": 0.25,
+                     "scales_m": [1.5, 0.4, 0.1], "softness": 0.9, "masks": near}
+                )  # fmt: skip
+        even = {"cv": 0.03, "scales_m": [3.0, 0.8, 0.2]}
+        surface: dict[str, Any] = {"material": base, "brightness": even}
+        if role == "metal_light":  # weathered: paint with mineral dust, evenly mixed
+            surface = {
+                "scales_m": [1.0, 0.2], "sharpness": 0.0,
+                "blend": [{"material": base, "share": 0.65, "brightness": even},
+                          {"material": use("aggregate"), "share": 0.35}],
+            }  # fmt: skip
         use.table[f"roof_{role}"] = {
             "type": "layered",
-            "base": {"material": base, "brightness": {"cv": 0.03, "scales_m": [3.0, 0.8, 0.2]}},
+            "base": surface,
             "layers": layers,
         }
 
@@ -469,10 +654,10 @@ def build_objects(
     shared: Set[tuple[float, float]] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, Source]]:
     """The building objects of a scene by id, and the element each comes from."""
-    roofs: dict[str, list[Ring]] = {}
+    roofs: dict[str, list[tuple[Ring, list[Ring]]]] = {}
     objects: dict[str, Any] = {}
     sources: dict[str, Source] = {}
-    shaped = 0
+    shaped, gabled = 0, 0
     for instance, solid in enumerate(solids, start=1):
         building, source = solid.building, solid.building.source
         element = (source.kind, source.id)
@@ -488,19 +673,35 @@ def build_objects(
             _simplified(solid, shared, tolerance_m) if tolerance_m else (solid.outline, solid.holes)
         )
         tags = source.tags
-        if building.roof_shape not in (None, "flat") or "roof:height" in tags or (
-            "roof:levels" in tags
-        ):  # fmt: skip
+        report.tally("buildings: roof shape", building.roof_shape is None, element)
+        if solid.gable is not None:
+            report.tally("buildings: roof pitch", True, element)
+            gabled += building.roof_shape is None
+        if solid.gable is None and (
+            building.roof_shape not in (None, "flat")
+            or "roof:height" in tags
+            or "roof:levels" in tags
+        ):
             shaped += 1
         role = _role(tags.get("roof:material", ""), ROOF_ROLES, "roof:material", report)
         report.tally("buildings: roof material", role is None, element)
         if role is None:
-            if is_large_commercial(building, geometry.ring_area(outline)):
-                stock = "large_commercial"
+            large = geometry.ring_area(outline) > assumptions.LARGE_ROOF_M2.value
+            if solid.gable is not None:
+                role = solid.gable.tile
             else:
-                stock = "flat_stock" if building.value in assumptions.FLAT_STOCK else "house"
-            roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
-            role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
+                if solid.commercial:
+                    stock = "large_commercial"
+                elif building.value == "yes":
+                    stock = "plain_flat"
+                elif building.value in assumptions.FLAT_STOCK:
+                    stock = "flat_stock"
+                else:
+                    stock = "house"
+                roles, shares = zip(*assumptions.ROOF_MIX[stock], strict=True)
+                role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
+                if stock == "plain_flat" and large:
+                    role = "gravel"
         open_sided = building.value in _OPEN and not building.part
         if open_sided:
             report.group("carports and open roofs built as slabs", _name(source))
@@ -527,10 +728,23 @@ def build_objects(
         }
         if tone:
             entry["dirt"] = {"material": use("grime"), "amount": tone}
-        roofs.setdefault(role, []).append(outline[: MAX_LINE_POINTS - 1])
+        roofs.setdefault(role, []).append((outline[: MAX_LINE_POINTS - 1], holes))
         objects[name] = entry
         sources[name] = source
+        if solid.gable is not None:
+            entry["group"] = name
+            parts = gables.objects(
+                solid.gable, solid.top_m, f"roof_{role}", wall_material, entry.get("dirt")
+            )
+            for suffix, part in parts.items():
+                label = f"gable_{element_key(source)}_{solid.number}_{suffix}"
+                objects[label] = {
+                    **part, "semantic_class": "building", "instance_id": instance, "group": name
+                }  # fmt: skip
+                sources[label] = source
     if shaped:
         report.note(f"{shaped} mapped roof shape(s) built flat")
+    if gabled:
+        report.note(f"assumed roofs built as gables: {gabled}, the rest flat")
     _roofs(use, roofs)
     return objects, sources
