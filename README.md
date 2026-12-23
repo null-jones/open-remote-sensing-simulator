@@ -1,37 +1,41 @@
-# Open Remote Sensing Simulator (ORSS)
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/logo-dark.svg">
+    <img src="docs/assets/brand/logo-light.svg" width="290" alt="ORSS">
+  </picture>
+  <br>
+  Open Remote Sensing Simulator
+</h1>
 
-ORSS computes the spectral images that an airborne or satellite camera would record of a 3D scene, from descriptions of the scene, the atmosphere and the sensor. Each image comes with per-pixel labels, for sensor design studies and machine-learning training data.
+<p align="center">ORSS simulates the spectral images that an airborne or satellite camera would record of a 3D scene, with per-pixel labels.</p>
+
+<p align="center">
+  <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/windows.svg" width="260" alt="Download for Windows"></a>
+  <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/macos.svg" width="260" alt="Download for macOS"></a>
+  <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/linux.svg" width="260" alt="Download for Linux"></a>
+</p>
+
+<p align="center">There is no release yet: <a href="#run-it-from-source">run it from source</a>.</p>
 
 ![A car park seen from above, simulated by ORSS: parked box-shaped cars, worn asphalt, grass, trees and shadows](docs/images/car-park-simulated.png)
 
-![Spectra of four pixels, 450 to 900 nm: grass, concrete, asphalt and a blue car](docs/images/car-park-spectra.svg)
+*Simulated by ORSS from a car park that it generates. The cars are simple shapes.*
 
-Both pictures are simulated, from the car park that ORSS generates. The spectra are from [the getting-started path](docs/getting-started.md); the grass uses a measured spectrum, the other three use typed-in curves.
+<!-- Showcase picture: change only the file name, alt text and caption above. If it shows CC BY models, add one credit line here:
+<sub>3D models: TITLE by AUTHOR, CC BY 4.0.</sub>
+-->
 
 **Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 
-## What works today
+## What it does
 
-- **Sensors** as a YAML file: your own bands (400 to 2500 nm), a frame camera or a ground pixel size, optical blur and detector noise. Presets for Sentinel-2A, 2B, 2C, Landsat 8 and a generic 10 nm spectrometer.
-- **Scenes** as a YAML file: shapes and meshes on flat ground or an elevation file, with worn and patched surfaces. Recipes write a car park or a lawn from a few numbers.
-- **Atmosphere** with multiple scattering.
-- **Outputs**: radiance, digital numbers, reflectance, and labels such as class, instance, material abundance, shadow and height.
-- **Interfaces**: command line, Web Studio, HTTP API, and an MCP server for language models.
+- **Takes a sensor, a scene and an atmosphere as YAML files.** Sensors have your own bands between 400 and 2500 nm, with optical blur and detector noise; presets cover Sentinel-2A, 2B, 2C, Landsat 8 and a 10 nm spectrometer. Scenes are shapes and meshes on flat ground or terrain, with worn and patched surfaces.
+- **Writes spectral radiance, digital numbers and reflectance**, with labels such as class, instance, material abundance, shadow and height.
+- **Works from** a browser Studio, the command line, an HTTP API, and an MCP server for language models.
 
-The renderer is ORSS's own path tracer on Intel Embree. It passes [27 tests on scenes whose answers are known](docs/validation/l1-report.md); that tests the arithmetic, not realism.
+It does not yet do: pushbroom cameras, thermal, LiDAR, SAR, glossy surfaces or GPU rendering, and there is no single command that builds a training dataset. Gas absorption and a measured solar spectrum need data that you fetch yourself. [What is computed, and what is validated](docs/science/README.md).
 
-## What does not work yet
-
-- Gas absorption (water vapour, oxygen, ozone) is missing unless you build a table from HITRAN lines yourself.
-- The sun is a black body unless you fetch a measured solar spectrum.
-- Surfaces are matte; there is no gloss.
-- Car paint has no measured spectra; vehicle colours are typed-in curves.
-- One command that builds a whole training dataset.
-- Pushbroom cameras, thermal, LiDAR, SAR, and GPU rendering.
-
-[running.md](docs/running.md#limits) says more about what limits an image.
-
-## Install and start
+## Run it from source
 
 You need git and [mise](https://mise.jdx.dev); mise installs the rest (Python, uv, ruff, Node, pnpm). It is developed on macOS and tested on Ubuntu in CI.
 
@@ -45,38 +49,31 @@ mise run studio-setup
 mise run studio-build
 ```
 
-The car park example needs measured material spectra, about 150 MB that are not part of this repository. Put [these five files](docs/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/`, then:
+The car park example needs measured material spectra, about 150 MB that are not part of this repository. Put [these five files](docs/guides/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/`, then:
 
 ```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
-Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**.
+Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**. The server finds the spectra by itself, and the asset library if its repository is checked out beside this one, and says what it found ([details](docs/guides/running.md#data-orss-serve-finds-by-itself)).
 
 `mise run doctor` reports what is installed, `mise run check` runs the tests, and `mise exec -- uv run orss --help` lists the commands.
 <!-- getting-started:end -->
 
-The [getting-started page](docs/getting-started.md) walks from here to a picture and a spectrum, in the Studio and on the command line.
+The [getting-started page](docs/guides/getting-started.md) walks from here to a picture and a spectrum, in the Studio and on the command line.
 
-## Where to go next
+## Links
 
-| You are | Start with |
-|---|---|
-| A remote-sensing scientist who wants to simulate a sensor | [Describing sensors, scenes and atmospheres](docs/specs.md) |
-| A machine-learning engineer who wants labelled images | [Datasets and image chips](docs/datasets.md) |
-| Using a language model | [The MCP server](docs/mcp.md) |
-| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
-
-Every page is listed in the [documentation index](docs/README.md).
+- [Getting started](docs/guides/getting-started.md): a picture with a spectrum, step by step
+- [Guides](docs/guides/README.md): sensors and scenes, datasets, language models, APIs
+- [Science](docs/science/README.md): how an image is computed
+- [Development](docs/development/README.md): how the project is run
+- [Contributing](CONTRIBUTING.md)
 
 ## Licence and data
 
 The code is under [Apache-2.0](LICENSE). Data keeps its source's licence, and every output records the spectra it used and their licences.
 
-- **Spectra** come from [OpenSpecLib](https://github.com/null-jones/openspeclib), which you download. The material packs ORSS builds from it include spectra under the ECOSTRESS Spectral Library's own terms of use, which ask for a citation, and SLUM spectra under MPL-2.0. A pack records both notices; keep them if you pass a pack on. A pack that holds SLUM spectra is itself a file covered by MPL-2.0. See [materials](docs/physics/materials.md).
+- **Spectra** come from [OpenSpecLib](https://github.com/null-jones/openspeclib), which you download. The material packs ORSS builds from it include spectra under the ECOSTRESS Spectral Library's own terms of use, which ask for a citation, and SLUM spectra under MPL-2.0. A pack records both notices; keep them if you pass a pack on. A pack that holds SLUM spectra is itself a file covered by MPL-2.0. See [materials](docs/science/physics/materials.md).
 - **ORSS bundles no HITRAN lines and no TSIS-1 HSRS solar spectrum.** Each user fetches those.
-- **3D models** are in a separate [asset library](docs/ASSET_LIBRARY.md), private at present. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.
-
-## How this project is developed
-
-ORSS is built by AI development agents working on small work packages, reviewed independently before they merge. See [ORCHESTRATION.md](docs/ORCHESTRATION.md).
+- **3D models** are in a separate [asset library](docs/development/ASSET_LIBRARY.md), not public yet. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.

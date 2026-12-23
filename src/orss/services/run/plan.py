@@ -30,6 +30,7 @@ from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
+from orss.render.assembly import DIFFUSE_LIMIT_SR
 from orss.render.intersect import plan_storage
 from orss.render.scene import RenderScene
 from orss.render.view_geometry import slant_range_m
@@ -42,7 +43,7 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.run.accuracy import noise_wavelengths
-from orss.services.run.credits import AssetCredit, asset_credits
+from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
     SKY_BASES,
     PreviewSettings,
@@ -168,6 +169,12 @@ class RunPlan:
             camera.rows * camera.nadir_gsd_m * stretch,
             camera.columns * camera.nadir_gsd_m * stretch,
         )
+
+    @property
+    def diffuse_limit(self) -> float | None:
+        """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
+        glass or metal, so that other scenes keep the same bytes (ADR-0004)."""
+        return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
 
 
 def _input_hash(
@@ -706,7 +713,10 @@ def plan_run(
     geometry = check_run(bundle, base, scene_dir, terrain=terrain).geometry
     packs = [pack if resolver.used else None, resolver.leaf_pack]
     shas = [p.content_sha256 for p in packs if p is not None]
-    attributions = [a for p in packs if p is not None for a in p.metadata.get("attributions", ())]
+    attributions = used_attributions(
+        [a for p in packs if p is not None for a in p.metadata.get("attributions", ())],
+        resolver.spectra,
+    )
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
     traced = backend.memory_bytes(

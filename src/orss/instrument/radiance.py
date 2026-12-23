@@ -371,7 +371,7 @@ def band_radiance(
     Thread safety: pure.
 
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007);
-    ``docs/physics/spectral.md`` section 5.
+    ``docs/science/physics/spectral.md`` section 5.
     """
     array = _check_inputs(radiance_w_m2_sr_nm, grid, band_set, max_chunk_bytes)
     _check_band_output("the band radiance", array, band_set.n_bands, 16, max_output_bytes)
@@ -398,7 +398,7 @@ def signal_electrons(
 ) -> FloatArray:
     """Mean signal electrons per pixel and band from at-aperture radiance (no noise).
 
-    Equation (derivation and assumptions in ``docs/physics/instrument.md``)::
+    Equation (derivation and assumptions in ``docs/science/physics/instrument.md``)::
 
         N_e = t * QE * tau * A * Omega * ∫ R(λ) L(λ) λ / (h c) dλ
 

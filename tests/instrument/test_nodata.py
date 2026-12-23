@@ -5,7 +5,8 @@ invalid; its DN is ``NO_DATA_DN`` (0), the mask is returned beside the DN, and e
 is simulated exactly as if the invalid ones were valid. Strict mode (``invalid="raise"``) raises
 with the number of invalid elements.
 
-Decision recorded here and in ``docs/physics/instrument.md``: **0 plus a returned mask** rather
+Decision recorded here and in ``docs/science/physics/instrument.md``: **0 plus a returned mask**
+rather
 than the largest code, because the largest code is what a saturated pixel reads, so filling with
 it would make missing data look like the brightest data; the mask is authoritative because a
 valid pixel can also read 0.

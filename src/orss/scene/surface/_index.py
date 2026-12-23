@@ -56,12 +56,19 @@ class GridIndex:
         ix = low[owner, 0] + rank % span[owner, 0]
         iy = low[owner, 1] + rank // span[owner, 0]
         keys = _cell_key(ix, iy)
-        order = np.argsort(keys, kind="stable")
-        self.items = owner[order]
-        self.keys, self.starts, self.counts = np.unique(
-            keys[order], return_index=True, return_counts=True
-        )
         first, shape = low.min(axis=0), high.max(axis=0) - low.min(axis=0) + 1
+        # The stable order of the keys. Numbers of 16 bits are sorted by radix, several times
+        # faster, so do that where the cells span few enough columns and rows.
+        if max(int(shape[0]), int(shape[1])) <= 1 << 16:
+            columns = (ix - first[0]).astype(np.uint16)
+            order = np.lexsort(((iy - first[1]).astype(np.uint16), columns))
+        else:
+            order = np.argsort(keys, kind="stable")
+        self.items = owner[order]
+        keys = keys[order]
+        self.starts = np.flatnonzero(np.diff(keys, prepend=keys[0] - 1))
+        self.keys = keys[self.starts]
+        self.counts = np.diff(self.starts, append=len(keys))
         if int(shape[0]) * int(shape[1]) <= _MAX_DENSE_CELLS:
             # A table over the occupied rectangle: a lookup instead of a binary search.
             flat = (ix - first[0]) * shape[1] + (iy - first[1])

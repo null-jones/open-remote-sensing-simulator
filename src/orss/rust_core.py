@@ -45,7 +45,7 @@ def _load() -> tuple[ModuleType | None, str]:
 def _say_once(reason: str) -> None:
     _LOG.warning(
         "orss: the Rust core (orss-core) %s; using the Python version, which is slower "
-        "(docs/rust.md).",
+        "(docs/development/rust.md).",
         reason,
     )
 

@@ -1,0 +1,1111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/dataset.schema.json",
+  "$defs": {
+    "Air": {
+      "additionalProperties": false,
+      "description": "Aerosol and water vapour. The standard profile is mid-latitude summer from April to\nSeptember and mid-latitude winter otherwise.",
+      "properties": {
+        "aod_550nm_median": {
+          "default": 0.12,
+          "description": "Median aerosol optical depth at 550 nm.",
+          "exclusiveMinimum": 0,
+          "maximum": 2,
+          "title": "AOD 550nm median",
+          "type": "number"
+        },
+        "aod_550nm_sigma_ln": {
+          "default": 0.5,
+          "description": "Standard deviation of ln(AOD): log-normal.",
+          "maximum": 2,
+          "minimum": 0,
+          "title": "AOD 550nm sigma ln",
+          "type": "number"
+        },
+        "aod_550nm_limits": {
+          "$ref": "#/$defs/Range",
+          "description": "The log-normal draw is kept within these.",
+          "title": "AOD 550nm limits"
+        },
+        "water_vapour_summer_cm": {
+          "$ref": "#/$defs/Range",
+          "description": "Water vapour from April, cm.",
+          "title": "Water vapour summer (cm)"
+        },
+        "water_vapour_winter_cm": {
+          "$ref": "#/$defs/Range",
+          "description": "Water vapour from October, cm.",
+          "title": "Water vapour winter (cm)"
+        },
+        "continental_share": {
+          "default": 0.6,
+          "description": "Share with continental aerosol.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Continental share",
+          "type": "number"
+        },
+        "urban_share": {
+          "default": 0.25,
+          "description": "Share with urban aerosol.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Urban share",
+          "type": "number"
+        },
+        "maritime_share": {
+          "default": 0.15,
+          "description": "Share with maritime aerosol.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Maritime share",
+          "type": "number"
+        }
+      },
+      "title": "Air",
+      "type": "object"
+    },
+    "BandBlurParts": {
+      "additionalProperties": false,
+      "description": "The parts of one band's blur; widths in the band's native pixels.",
+      "properties": {
+        "diffraction": {
+          "default": false,
+          "description": "Include the diffraction of the circular aperture at the band's centre wavelength (needs aperture_diameter_mm).",
+          "title": "Diffraction",
+          "type": "boolean"
+        },
+        "gaussian_px": {
+          "default": 0.0,
+          "description": "Standard deviation of a Gaussian blur (aberrations), pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Gaussian px",
+          "type": "number"
+        },
+        "jitter_px": {
+          "default": 0.0,
+          "description": "Standard deviation of line-of-sight jitter, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Jitter px",
+          "type": "number"
+        },
+        "smear_px": {
+          "default": 0.0,
+          "description": "Motion along track during the exposure, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Smear px",
+          "type": "number"
+        }
+      },
+      "title": "BandBlurParts",
+      "type": "object"
+    },
+    "BandList": {
+      "additionalProperties": false,
+      "description": "Bands listed one by one. Order is free; bands may overlap and differ in width.",
+      "properties": {
+        "type": {
+          "const": "list",
+          "description": "Selects an explicit list of bands.",
+          "title": "Type",
+          "type": "string"
+        },
+        "shape": {
+          "default": {
+            "type": "gaussian"
+          },
+          "description": "Response shape of every band that does not give its own.",
+          "discriminator": {
+            "mapping": {
+              "gaussian": "#/$defs/GaussianShape",
+              "super_gaussian": "#/$defs/SuperGaussianShape"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/GaussianShape"
+            },
+            {
+              "$ref": "#/$defs/SuperGaussianShape"
+            }
+          ],
+          "title": "Shape"
+        },
+        "items": {
+          "description": "The bands, each with a unique id.",
+          "items": {
+            "$ref": "#/$defs/ListedBand"
+          },
+          "maxItems": 4096,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "title": "BandList",
+      "type": "object"
+    },
+    "BandMtf": {
+      "additionalProperties": false,
+      "description": "The system MTF at Nyquist of one band.",
+      "properties": {
+        "across_track": {
+          "description": "Across track (along a row), 0 to 0.6366.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Across track",
+          "type": "number"
+        },
+        "along_track": {
+          "description": "Along track (down a column), 0 to 0.6366.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Along track",
+          "type": "number"
+        }
+      },
+      "required": [
+        "across_track",
+        "along_track"
+      ],
+      "title": "BandMtf",
+      "type": "object"
+    },
+    "BandResponse": {
+      "additionalProperties": false,
+      "description": "A relative spectral response tabulated at wavelengths.\n\n``R(λ)`` is linear between the entries and zero outside them; its scale does not matter\n(band averages are normalised) but 1 at the peak is the usual convention.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelengths in nm (vacuum), strictly increasing, 100 to 100 000.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 20000,
+          "minItems": 2,
+          "title": "Wavelength (nm)",
+          "type": "array"
+        },
+        "relative_response": {
+          "description": "Response at each wavelength, dimensionless, 0 to 1e6, not all 0.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 20000,
+          "minItems": 2,
+          "title": "Relative response",
+          "type": "array"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "relative_response"
+      ],
+      "title": "BandResponse",
+      "type": "object"
+    },
+    "CarParks": {
+      "additionalProperties": false,
+      "description": "The numbers of the ``car_park`` recipe that vary.",
+      "properties": {
+        "bays": {
+          "$ref": "#/$defs/IntRange",
+          "description": "Bay counts. Counts with the same rows and outline (a site) go to one split, the sites interleaved between the splits (bay_sites).",
+          "title": "Bays"
+        },
+        "occupancy": {
+          "$ref": "#/$defs/Range",
+          "description": "Share of the bays with a car.",
+          "title": "Occupancy"
+        },
+        "condition": {
+          "$ref": "#/$defs/Range",
+          "description": "Wear and dirt, 0 new to 1 worn out.",
+          "title": "Condition"
+        },
+        "empty_share": {
+          "default": 0.05,
+          "description": "Share of the car parks with no car (occupancy 0), so that asphalt does not mean cars.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Empty share",
+          "type": "number"
+        },
+        "uk_share": {
+          "default": 0.5,
+          "description": "Share with UK bays; the rest are US. test_assets scenes are all US.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Uk share",
+          "type": "number"
+        }
+      },
+      "title": "CarParks",
+      "type": "object"
+    },
+    "ChipSensor": {
+      "additionalProperties": false,
+      "description": "The one camera of the dataset: a framing camera whose focal length follows from the\nground pixel drawn. The default is the generic five-band camera of\nexamples/sensors/uav_multispectral.yaml (illustrative numbers, not a product).",
+      "properties": {
+        "bands": {
+          "$ref": "#/$defs/BandList",
+          "description": "Spectral bands, within 400 to 1000 nm.",
+          "title": "Bands"
+        },
+        "detector": {
+          "$ref": "#/$defs/Detector",
+          "description": "The camera's detector.",
+          "title": "Detector"
+        },
+        "f_number": {
+          "default": 2.2,
+          "description": "Focal length over aperture, the same whatever ground pixel is drawn, so that the exposure does not depend on it.",
+          "maximum": 32,
+          "minimum": 1,
+          "title": "F number",
+          "type": "number"
+        },
+        "transmission": {
+          "default": 0.85,
+          "description": "Share of light the lens passes.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Transmission",
+          "type": "number"
+        },
+        "altitude_m": {
+          "default": 120.0,
+          "description": "Height of the camera above ground.",
+          "maximum": 10000,
+          "minimum": 20,
+          "title": "Altitude (m)",
+          "type": "number"
+        },
+        "pixel_pitch_um": {
+          "default": 3.75,
+          "description": "Detector pixel size, micrometres.",
+          "maximum": 100,
+          "minimum": 0.5,
+          "title": "Pixel pitch (µm)",
+          "type": "number"
+        },
+        "chip_px": {
+          "default": 256,
+          "description": "Rows and columns of a chip.",
+          "maximum": 2048,
+          "minimum": 16,
+          "title": "Chip px",
+          "type": "integer"
+        },
+        "blur": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "mtf_at_nyquist": "#/$defs/MtfBlur",
+                  "parts": "#/$defs/PartsBlur"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/MtfBlur"
+                },
+                {
+                  "$ref": "#/$defs/PartsBlur"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Spatial blur of the camera, as in a sensor document. The default is our assumption for a small aerial camera, not a measurement: diffraction of the aperture and a Gaussian of 0.45 pixels for the optics, as in the example UAV sensor. null: none, and the images are sharper than any camera's.",
+          "title": "Blur"
+        }
+      },
+      "title": "ChipSensor",
+      "type": "object"
+    },
+    "Detector": {
+      "additionalProperties": false,
+      "description": "Detector radiometry.\n\nThe defaults describe a generic silicon VNIR area-array detector class; they are\nnot appropriate beyond about 1000 nm, where silicon stops responding, and are\nnot the values of any real instrument.",
+      "properties": {
+        "quantum_efficiency": {
+          "default": 0.7,
+          "description": "Electrons per incident photon, 0 to 1 (flat in v0).",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Quantum efficiency",
+          "type": "number"
+        },
+        "integration_time_s": {
+          "default": 0.001,
+          "description": "Exposure (integration) time in seconds.",
+          "maximum": 3600,
+          "minimum": 1e-07,
+          "title": "Integration time (s)",
+          "type": "number"
+        },
+        "full_well_electrons": {
+          "default": 100000.0,
+          "description": "Full-well capacity in electrons.",
+          "maximum": 1000000000.0,
+          "minimum": 1,
+          "title": "Full well (electrons)",
+          "type": "number"
+        },
+        "read_noise_electrons": {
+          "default": 10.0,
+          "description": "Read noise in electrons RMS.",
+          "maximum": 1000000.0,
+          "minimum": 0,
+          "title": "Read noise (electrons)",
+          "type": "number"
+        },
+        "dark_current_electrons_per_s": {
+          "default": 10.0,
+          "description": "Dark current in electrons per second.",
+          "maximum": 1000000000.0,
+          "minimum": 0,
+          "title": "Dark current (electrons/s)",
+          "type": "number"
+        },
+        "bit_depth": {
+          "default": 12,
+          "description": "Bits per digital number (DN).",
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Bit depth",
+          "type": "integer"
+        },
+        "gain_electrons_per_dn": {
+          "anyOf": [
+            {
+              "maximum": 1000000000.0,
+              "minimum": 1e-06,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Electrons per DN. Defaults to full_well_electrons / (2**bit_depth - 1), so a full well maps to the largest DN.",
+          "title": "Gain (electrons/DN)"
+        },
+        "bias_dn": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Offset (bias) level in DN added to every reading before rounding and clipping, so that read noise on a dark pixel is not clipped at DN 0. Must be below the largest DN. Default (null): ceil(0.5 + 3 sigma / gain) DN, at least 2 and below the largest DN (0 for a 1-bit detector), with sigma the dark noise in electrons sqrt(read_noise^2 + dark_current * integration_time + offset_nonuniformity^2 + (drnu * dark_current * integration_time)^2) and gain the conversion gain; this keeps fewer than 0.5% of dark pixels at DN 0 (EMVA 1288 Release 4.0, 2.7 and 6.5).",
+          "title": "Bias DN"
+        },
+        "prnu_relative_std": {
+          "default": 0.0,
+          "description": "Photo-response non-uniformity: relative standard deviation of the per-pixel gain (mean 1), 0 to 0.1. 0 means a uniform array. Typical silicon: 0.005 to 0.02.",
+          "maximum": 0.1,
+          "minimum": 0,
+          "title": "Prnu relative std",
+          "type": "number"
+        },
+        "drnu_relative_std": {
+          "default": 0.0,
+          "description": "Dark-current non-uniformity: relative standard deviation of the per-pixel multiplicative factor on the dark rate (log-normal, mean 1), 0 to 2. 0 means a uniform array.",
+          "maximum": 2.0,
+          "minimum": 0,
+          "title": "Drnu relative std",
+          "type": "number"
+        },
+        "offset_nonuniformity_electrons": {
+          "default": 0.0,
+          "description": "Offset non-uniformity (EMVA 1288 DSNU): standard deviation in electrons of the additive per-pixel offset applied after read noise. 0 means a uniform array.",
+          "maximum": 1000000.0,
+          "minimum": 0,
+          "title": "Offset nonuniformity (electrons)",
+          "type": "number"
+        }
+      },
+      "title": "Detector",
+      "type": "object"
+    },
+    "GaussianShape": {
+      "additionalProperties": false,
+      "description": "R(λ) = exp(-ln 2 · (2 (λ - centre) / FWHM)²).",
+      "properties": {
+        "type": {
+          "const": "gaussian",
+          "description": "Selects a Gaussian response.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "GaussianShape",
+      "type": "object"
+    },
+    "IntRange": {
+      "additionalProperties": false,
+      "description": "A whole number drawn uniformly from ``min`` to ``max``, both included.",
+      "properties": {
+        "min": {
+          "description": "Lowest number drawn, included.",
+          "title": "Min",
+          "type": "integer"
+        },
+        "max": {
+          "description": "Highest number drawn, included.",
+          "title": "Max",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "IntRange",
+      "type": "object"
+    },
+    "Lawns": {
+      "additionalProperties": false,
+      "description": "The numbers of the ``lawn`` recipe that vary.",
+      "properties": {
+        "share": {
+          "default": 0.2,
+          "description": "Share of the train, val and test scenes that are lawns (no vehicles); test_assets scenes are all car parks.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Share",
+          "type": "number"
+        },
+        "width_m": {
+          "$ref": "#/$defs/Range",
+          "description": "East-west size in metres.",
+          "title": "Width (m)"
+        },
+        "depth_m": {
+          "$ref": "#/$defs/Range",
+          "description": "North-south size in metres.",
+          "title": "Depth (m)"
+        },
+        "trees": {
+          "$ref": "#/$defs/IntRange",
+          "description": "Number of trees.",
+          "title": "Trees"
+        },
+        "condition": {
+          "$ref": "#/$defs/Range",
+          "description": "Wear: 0 tended to 1 neglected.",
+          "title": "Condition"
+        }
+      },
+      "title": "Lawns",
+      "type": "object"
+    },
+    "ListedBand": {
+      "additionalProperties": false,
+      "description": "One band given by its centre, FWHM and (optionally) its own shape.",
+      "properties": {
+        "id": {
+          "description": "Unique band id (id rule), for example 'b04'.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "ID",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional label, for example 'Red'.",
+          "title": "Name"
+        },
+        "center_nm": {
+          "description": "Centre wavelength in nm.",
+          "maximum": 100000.0,
+          "minimum": 100.0,
+          "title": "Center (nm)",
+          "type": "number"
+        },
+        "fwhm_nm": {
+          "description": "Full width at half maximum in nm, at least 0.003.",
+          "maximum": 10000,
+          "minimum": 0.003,
+          "title": "FWHM (nm)",
+          "type": "number"
+        },
+        "shape": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gaussian": "#/$defs/GaussianShape",
+                  "super_gaussian": "#/$defs/SuperGaussianShape"
+                },
+                "propertyName": "type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/GaussianShape"
+                },
+                {
+                  "$ref": "#/$defs/SuperGaussianShape"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Response shape of this band; defaults to the list's shape.",
+          "title": "Shape"
+        },
+        "native_gsd_m": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0.001,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ground sampling distance at which the sensor records this band, if coarser than the camera's: a whole multiple of it. The band is blurred, averaged over blocks of that size aligned to the image's top left corner, and repeated on the image grid.",
+          "title": "Native GSD (m)"
+        },
+        "response": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BandResponse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tabulated spectral response of this band, used instead of a shape. center_nm and fwhm_nm must then agree with the table (within a tenth of its width).",
+          "title": "Response"
+        }
+      },
+      "required": [
+        "id",
+        "center_nm",
+        "fwhm_nm"
+      ],
+      "title": "ListedBand",
+      "type": "object"
+    },
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Human-facing description of a document. Has no effect on the simulation.",
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Short human-readable name.",
+          "title": "Name"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Longer free-text description; may span lines.",
+          "title": "Description"
+        },
+        "references": {
+          "default": [],
+          "description": "Sources for the values in this document, one per entry, each with a title and a URL or DOI. Required in practice for presets.",
+          "items": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "References",
+          "type": "array"
+        }
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "MtfBlur": {
+      "additionalProperties": false,
+      "description": "Blur stated as an agency publishes it: the system MTF at the band's native Nyquist\nfrequency, pixel footprint included. What the square pixel does not explain is taken to be\nGaussian.",
+      "properties": {
+        "type": {
+          "const": "mtf_at_nyquist",
+          "description": "Selects a stated system MTF.",
+          "title": "Type",
+          "type": "string"
+        },
+        "mtf_tolerance": {
+          "anyOf": [
+            {
+              "maximum": 0.2,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Warn when the image's MTF differs from the stated blur by more than this; null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+          "title": "Mtf tolerance"
+        },
+        "across_track": {
+          "description": "System MTF at Nyquist across track, at most 0.6366 (the pixel alone).",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Across track",
+          "type": "number"
+        },
+        "along_track": {
+          "description": "System MTF at Nyquist along track.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.6366197723675814,
+          "title": "Along track",
+          "type": "number"
+        },
+        "bands": {
+          "description": "Values of single bands, by band id; null: no optical blur is known.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BandMtf"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Bands",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "across_track",
+        "along_track"
+      ],
+      "title": "MtfBlur",
+      "type": "object"
+    },
+    "PartsBlur": {
+      "additionalProperties": false,
+      "description": "Blur given by its physical parts, the pixel footprint excluded (the image has it).",
+      "properties": {
+        "diffraction": {
+          "default": false,
+          "description": "Include the diffraction of the circular aperture at the band's centre wavelength (needs aperture_diameter_mm).",
+          "title": "Diffraction",
+          "type": "boolean"
+        },
+        "gaussian_px": {
+          "default": 0.0,
+          "description": "Standard deviation of a Gaussian blur (aberrations), pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Gaussian px",
+          "type": "number"
+        },
+        "jitter_px": {
+          "default": 0.0,
+          "description": "Standard deviation of line-of-sight jitter, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Jitter px",
+          "type": "number"
+        },
+        "smear_px": {
+          "default": 0.0,
+          "description": "Motion along track during the exposure, pixels.",
+          "maximum": 16.0,
+          "minimum": 0,
+          "title": "Smear px",
+          "type": "number"
+        },
+        "type": {
+          "const": "parts",
+          "description": "Selects blur by its parts.",
+          "title": "Type",
+          "type": "string"
+        },
+        "mtf_tolerance": {
+          "anyOf": [
+            {
+              "maximum": 0.2,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Warn when the image's MTF differs from the stated blur by more than this; null: 0.06. Kernels have no negative weights, so a narrow blur is only approached.",
+          "title": "Mtf tolerance"
+        },
+        "bands": {
+          "description": "Parts of single bands, by band id, replacing the others; null: no blur.",
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/BandBlurParts"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Bands",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "PartsBlur",
+      "type": "object"
+    },
+    "Range": {
+      "additionalProperties": false,
+      "description": "Drawn uniformly from ``min`` to ``max``; equal values fix it.",
+      "properties": {
+        "min": {
+          "description": "Lowest value drawn.",
+          "title": "Min",
+          "type": "number"
+        },
+        "max": {
+          "description": "Highest value drawn.",
+          "title": "Max",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "Range",
+      "type": "object"
+    },
+    "Samples": {
+      "additionalProperties": false,
+      "description": "Samples per pixel by recipe. More is less noise; docs/guides/datasets.md gives the measured\nfigures. For a set to be published, car_park 160 and lawn 32.",
+      "properties": {
+        "car_park": {
+          "default": 64,
+          "description": "Samples per pixel of car parks.",
+          "maximum": 4096,
+          "minimum": 4,
+          "title": "Car park",
+          "type": "integer"
+        },
+        "lawn": {
+          "default": 32,
+          "description": "Samples per pixel of lawns.",
+          "maximum": 4096,
+          "minimum": 4,
+          "title": "Lawn",
+          "type": "integer"
+        }
+      },
+      "title": "Samples",
+      "type": "object"
+    },
+    "SplitCounts": {
+      "additionalProperties": false,
+      "description": "Scenes of each split in every block of consecutive scene numbers. The block is their sum;\nwhich of its numbers is which split is shuffled with the seed, so a split's share is exact\nfor a whole number of blocks and adding scenes moves none.",
+      "properties": {
+        "train": {
+          "default": 14,
+          "description": "Training scenes per block.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Train",
+          "type": "integer"
+        },
+        "val": {
+          "default": 2,
+          "description": "Validation scenes per block.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Val",
+          "type": "integer"
+        },
+        "test": {
+          "default": 2,
+          "description": "Test scenes per block.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Test",
+          "type": "integer"
+        },
+        "test_assets": {
+          "default": 2,
+          "description": "Scenes per block with vehicle models seen nowhere else.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Test assets",
+          "type": "integer"
+        }
+      },
+      "title": "SplitCounts",
+      "type": "object"
+    },
+    "Sun": {
+      "additionalProperties": false,
+      "description": "A time and a latitude are drawn and redrawn until the sun is high enough; the sun's\nangles follow from them.",
+      "properties": {
+        "year": {
+          "default": 2024,
+          "description": "Year the dates are drawn in.",
+          "maximum": 2100,
+          "minimum": 1950,
+          "title": "Year",
+          "type": "integer"
+        },
+        "hour_utc": {
+          "$ref": "#/$defs/Range",
+          "description": "Hour of the day. The place is at longitude 0, so this is mean solar time.",
+          "title": "Hour UTC"
+        },
+        "latitude_deg": {
+          "$ref": "#/$defs/Range",
+          "description": "Latitude of the site, degrees north.",
+          "title": "Latitude (degrees)"
+        },
+        "max_zenith_deg": {
+          "default": 70.0,
+          "description": "Highest solar zenith angle accepted.",
+          "maximum": 85,
+          "minimum": 20,
+          "title": "Max zenith (degrees)",
+          "type": "number"
+        }
+      },
+      "title": "Sun",
+      "type": "object"
+    },
+    "SuperGaussianShape": {
+      "additionalProperties": false,
+      "description": "R(λ) = exp(-ln 2 · |2 (λ - centre) / FWHM|^order): flat-topped for large orders.",
+      "properties": {
+        "type": {
+          "const": "super_gaussian",
+          "description": "Selects a super-Gaussian response.",
+          "title": "Type",
+          "type": "string"
+        },
+        "order": {
+          "description": "Exponent n; 2 is a Gaussian, 8 approximates a filter band's flat top.",
+          "maximum": 32,
+          "minimum": 2,
+          "title": "Order",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "order"
+      ],
+      "title": "SuperGaussianShape",
+      "type": "object"
+    },
+    "ViewDraws": {
+      "additionalProperties": false,
+      "description": "Where the camera looks from and at. The image's heading is drawn from the whole compass.",
+      "properties": {
+        "off_nadir_deg": {
+          "$ref": "#/$defs/Range",
+          "description": "View angle from straight down, degrees.",
+          "title": "Off nadir (degrees)"
+        },
+        "gsd_m": {
+          "$ref": "#/$defs/Range",
+          "description": "Ground pixel at nadir; sets the focal length.",
+          "title": "GSD (m)"
+        },
+        "offset_share": {
+          "default": 0.25,
+          "description": "The image's centre is moved from the scene's by up to this share of the paved area's (or lawn's) width and depth, each way.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Offset share",
+          "type": "number"
+        }
+      },
+      "title": "ViewDraws",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Dataset document v0.",
+  "properties": {
+    "kind": {
+      "const": "dataset",
+      "description": "Document kind; always 'dataset'.",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 0,
+      "description": "Version of the dataset document; 0.",
+      "title": "Schema version",
+      "type": "integer"
+    },
+    "metadata": {
+      "$ref": "#/$defs/Metadata",
+      "default": {
+        "name": null,
+        "description": null,
+        "references": []
+      },
+      "description": "Name, description and references.",
+      "title": "Metadata"
+    },
+    "seed": {
+      "description": "Same seed, same draws.",
+      "maximum": 9223372036854775807,
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "count": {
+      "default": 100,
+      "description": "Scenes, one chip each.",
+      "maximum": 100000,
+      "minimum": 1,
+      "title": "Count",
+      "type": "integer"
+    },
+    "splits": {
+      "$ref": "#/$defs/SplitCounts",
+      "description": "How scenes are shared between splits.",
+      "title": "Splits"
+    },
+    "held_out_assets": {
+      "default": [
+        "hatchback_supermini",
+        "saloon_compact",
+        "estate_large_1980s",
+        "offroad_short",
+        "sports_car_mid_engine",
+        "van_full_size",
+        "pickup_dual_rear_wheel",
+        "truck_box_cabover",
+        "truck_box_cabover_deflector"
+      ],
+      "description": "Vehicle models of the asset library that only test_assets scenes park, and the only ones they park. Each kind of vehicle must keep a model for the others.",
+      "items": {
+        "maxLength": 64,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "type": "string"
+      },
+      "maxItems": 100,
+      "title": "Held out assets",
+      "type": "array"
+    },
+    "car_park": {
+      "$ref": "#/$defs/CarParks",
+      "description": "The car park scenes.",
+      "title": "Car park"
+    },
+    "lawn": {
+      "$ref": "#/$defs/Lawns",
+      "description": "The lawn scenes.",
+      "title": "Lawn"
+    },
+    "sun": {
+      "$ref": "#/$defs/Sun",
+      "description": "Dates, hours and latitudes drawn.",
+      "title": "Sun"
+    },
+    "air": {
+      "$ref": "#/$defs/Air",
+      "description": "Aerosol and water vapour drawn.",
+      "title": "Air"
+    },
+    "view": {
+      "$ref": "#/$defs/ViewDraws",
+      "description": "Where the camera looks.",
+      "title": "View"
+    },
+    "sensor": {
+      "$ref": "#/$defs/ChipSensor",
+      "description": "The camera.",
+      "title": "Sensor"
+    },
+    "samples_per_pixel": {
+      "$ref": "#/$defs/Samples",
+      "description": "Render samples; more is less noise.",
+      "title": "Samples per pixel"
+    }
+  },
+  "required": [
+    "kind",
+    "schema_version",
+    "seed"
+  ],
+  "title": "DatasetSpec",
+  "type": "object"
+}

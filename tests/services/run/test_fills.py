@@ -60,7 +60,7 @@ def test_a_short_gap_is_filled_recorded_noted_and_reaches_no_product_as_nan(
     assert fill["method"] == "linear"
     assert fill["typical_error_p95"] > 0
     notes = " ".join(json.loads((out / "summary.json").read_text())["warnings"])
-    assert "surface_reflectance label in bands 3 hold estimated values" in notes
+    assert "surface_reflectance label in band 3 hold estimated values" in notes
     assert "strict_spectra" in notes
 
 
@@ -130,7 +130,7 @@ def test_a_fill_that_no_band_reads_is_still_noted() -> None:
     }
     note = fill_note([fill], [_Band(540.0, 560.0)], 500.0)
     assert note is not None
-    assert "no band reads them" in note
+    assert "no band reads it" in note
     assert "percentile" not in note
     assert fill_note([], [], 500.0) is None
     assert fill_brief([], []) is None
@@ -174,11 +174,11 @@ def test_a_gap_on_the_shoulder_of_a_band_is_in_its_bands(
     report = run_file(run, tmp_path / "out", materials=pack_missing(860.0, 880.0))
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     (note,) = [n for n in summary["key_warnings"] if "estimate" in n]
-    assert "in bands 1 hold estimated values" in note
+    assert "in band 1 hold estimated values" in note
     assert note in " ".join(summary["warnings"])
     (line,) = [x for x in report.lines() if "estimate" in x]
     assert line.strip() == (
-        "* 1 spectra were completed by estimate; bands 1 use them (strict_spectra: true refuses)."
+        "* 1 spectrum was completed by estimate; band 1 uses it (strict_spectra: true refuses)."
     )
 
 
@@ -269,3 +269,33 @@ def test_a_transmittance_fill_says_its_error_is_not_measured() -> None:
     assert by_quantity["reflectance"]["typical_error_p95"] is not None
     assert by_quantity["transmittance"]["typical_error_p95"] is None
     assert by_quantity["transmittance"]["typical_error_note"] == "not measured"
+
+
+@pytest.mark.parametrize(
+    ("ids", "note_says", "brief_says"),
+    [
+        (
+            ["a"],
+            "1 spectrum (soil) lacks some wavelengths this run needs and was",
+            "1 spectrum was",
+        ),
+        (
+            ["a", "b"],
+            "2 spectra (soil) lack some wavelengths this run needs and were",
+            "2 spectra were",
+        ),
+    ],
+)
+def test_the_note_agrees_with_the_number_of_spectra(
+    ids: list[str], note_says: str, brief_says: str
+) -> None:
+    fills = [{"spectrum_id": i, "class": "soil", "range_nm": [545.0, 550.0]} for i in ids]
+    bands = [_Band(540.0, 560.0), _Band(542.0, 560.0)]
+    note = fill_note(fills, bands, 8000.0)
+    brief = fill_brief(fills, bands)
+    assert note is not None
+    assert brief is not None
+    assert note.startswith(note_says)
+    assert "in bands 1-2 hold" in note
+    assert brief.startswith(brief_says)
+    assert ("bands 1-2 use it" if len(ids) == 1 else "bands 1-2 use them") in brief

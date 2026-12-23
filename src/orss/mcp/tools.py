@@ -4,6 +4,8 @@ A handler parses nothing and decides nothing: it turns arguments into a service 
 shapes what comes back. A new operation (rendering) adds one entry to :data:`TOOLS`.
 """
 
+import datetime
+import io
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -12,12 +14,19 @@ from typing import Any, Literal
 
 import anyio
 import mcp_types as types
-from pydantic import BaseModel, ConfigDict, Field
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from orss.errors import AssetLibraryError, SpecLoadError, SpecValidationError
 from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
 from orss.services.catalog import PresetKind, get_preset, get_schema
+from orss.services.dataset_jobs import (
+    chip_picture_png,
+    contact_sheet_png,
+    dataset_report,
+    plan_project_dataset,
+)
 from orss.services.drafts import DraftStore, patch_draft
 from orss.services.geometry import (
     RunCheck,
@@ -49,11 +58,13 @@ from orss.services.recipes import (
     recipe_document,
     save_recipe,
 )
+from orss.services.run.outlook import run_times
 from orss.services.run.picture import job_picture
 from orss.services.run.product import product_issues
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
+from orss.services.sunpath import STEP_MINUTES, sun_path
 from orss.specs.codes import IssueCode
 
 __all__ = ["TOOLS", "Context", "ToolSpec"]
@@ -199,6 +210,20 @@ class CheckDocuments(_Args):
 class ViewPlan(_Args):
     project: str = Project
     run: str = Name
+
+
+class EstimateRun(_Args):
+    project: str = Project
+    run: str = Name
+
+
+_FIRST, _LAST = datetime.date(1900, 1, 1), datetime.date(2200, 1, 1)
+
+
+class SunPathArgs(_Args):
+    date: datetime.date = Field(description="YYYY-MM-DD, a UTC day.", ge=_FIRST, le=_LAST)
+    latitude_deg: float = Field(ge=-90, le=90, description="North is positive.")
+    longitude_deg: float = Field(ge=-180, le=360, description="East is positive.")
 
 
 class GetSchema(_Args):
@@ -642,6 +667,19 @@ def _view_plan(context: Context, args: ViewPlan) -> types.CallToolResult:
     )
 
 
+def _estimate_run(context: Context, args: EstimateRun) -> types.CallToolResult:
+    times = run_times(context.workspace.path(args.project), args.run)
+    return results.result({"run": args.run, **times.model_dump(mode="json")})
+
+
+def _sun_path(context: Context, args: SunPathArgs) -> types.CallToolResult:
+    path = sun_path(args.date, args.latitude_deg, args.longitude_deg)
+    # One row an hour is enough to choose a time from; the HTTP API has every ten minutes.
+    data = path.model_dump(mode="json")
+    data["points"] = data["points"][:: 60 // STEP_MINUTES]
+    return results.result(data)
+
+
 def _get_schema(context: Context, args: GetSchema) -> types.CallToolResult:
     if args.detail == "json_schema":
         return results.result(get_schema(args.kind))
@@ -712,6 +750,76 @@ def _start_run(context: Context, args: StartRun) -> types.CallToolResult:
     return results.result(data)
 
 
+class PlanDataset(_Args):
+    project: str = Project
+    dataset: str = Name
+
+
+class StartDataset(_Args):
+    project: str = Project
+    dataset: str = Name
+    confirm_long: StrictBool = Field(
+        default=False,
+        description="Only after the user agreed to a build estimated over 24 hours or needing "
+        "over half of the free disk.",
+    )
+
+
+class DatasetReportArgs(_Args):
+    job_id: str = Field(description="The job id start_dataset returned.", max_length=64)
+    cursor: str | None = Cursor
+
+
+class ViewChip(_Args):
+    job_id: str = Field(description="The job id start_dataset returned.", max_length=64)
+    chip: str = Field(description="A chip id of get_dataset_report, such as 00000.", max_length=8)
+
+
+def _picture(png: bytes) -> types.ImageContent:
+    """``png``, halved until it fits an image block."""
+    while len(png) > results.MAX_IMAGE_BYTES:
+        image = Image.open(io.BytesIO(png))
+        buffer = io.BytesIO()
+        image.resize((image.width // 2, image.height // 2)).save(buffer, "PNG")
+        png = buffer.getvalue()
+    return results.png_image(png)
+
+
+def _plan_dataset(context: Context, args: PlanDataset) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    try:
+        plan = plan_project_dataset(str(root), args.dataset)
+    except AssetLibraryError as exc:
+        raise _without_paths(exc) from None
+    return results.result(plan.model_dump(mode="json"))
+
+
+def _start_dataset(context: Context, args: StartDataset) -> types.CallToolResult:
+    status = context.runner.submit(
+        "dataset.build",
+        {"dataset": args.dataset, "confirm_long": args.confirm_long},
+        project=args.project,
+    )
+    data = _job(status)
+    if status.cost_estimate is not None:
+        data["estimate"] = status.cost_estimate.model_dump(mode="json")
+    data["next_step"] = f"watch_job, then get_dataset_report(job_id={status.job_id!r})"
+    return results.result(data)
+
+
+def _dataset_report(context: Context, args: DatasetReportArgs) -> types.CallToolResult:
+    report = dataset_report(context.runner, args.job_id, args.cursor)
+    images = []
+    if report.output is not None and report.chips and args.cursor is None:
+        images = [_picture(contact_sheet_png(context.runner, args.job_id))]
+    return results.result(report.model_dump(mode="json", exclude_defaults=False), images=images)
+
+
+def _view_chip(context: Context, args: ViewChip) -> types.CallToolResult:
+    png = chip_picture_png(context.runner, args.job_id, args.chip)
+    return results.result({"chip": args.chip}, images=[_picture(png)])
+
+
 def _list_jobs(context: Context, args: ListJobs) -> types.CallToolResult:
     listing = context.runner.list_jobs(
         project=args.project,
@@ -746,6 +854,8 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
         outputs_partial=status.outputs_partial or None,
     )
     images = []
+    if status.state == "succeeded" and status.operation == "dataset.build":
+        data["next_step"] = f"get_dataset_report(job_id={args.job_id!r})"
     if status.state == "succeeded":
         data["result"] = context.runner.result(args.job_id).result
         if status.operation == "render.run" and status.project and status.output_path:
@@ -921,9 +1031,17 @@ TOOLS: tuple[ToolSpec, ...] = (
         read_only=False,
     ),
     ToolSpec(
+        "sun_path",
+        "Where the sun is through a day at a place (hourly zenith and azimuth), with sunrise and "
+        "sunset in UTC. Use it to choose an acquisition time.",
+        SunPathArgs,
+        _sun_path,
+    ),
+    ToolSpec(
         "get_schema",
-        "How to write a scene, sensor, atmosphere or run. Returns a minimal and a commented full "
-        "example to copy; detail=json_schema lists every field and bound. Use before writing.",
+        "How to write a scene, sensor, atmosphere, run or dataset. Returns a minimal and a "
+        "commented full example to copy; detail=json_schema lists every field and bound. Use "
+        "before writing.",
         GetSchema,
         _get_schema,
     ),
@@ -983,6 +1101,13 @@ TOOLS: tuple[ToolSpec, ...] = (
         _view_plan,
     ),
     ToolSpec(
+        "estimate_run",
+        "How long a saved run is expected to take, in seconds (low_s to high_s), as a preview "
+        "and at full quality. Rough. Nothing is started.",
+        EstimateRun,
+        _estimate_run,
+    ),
+    ToolSpec(
         "resolve_file_edit",
         "For a file under documents/ that was edited by hand (a file_differs problem): take "
         "the edit in as a new revision, or discard it.",
@@ -1040,5 +1165,37 @@ TOOLS: tuple[ToolSpec, ...] = (
         _cancel_job,
         read_only=False,
         needs_operations=True,
+    ),
+    ToolSpec(
+        "plan_dataset",
+        "What building a saved dataset document would make, its time and disk. Renders nothing.",
+        PlanDataset,
+        _plan_dataset,
+        operation="dataset.build",
+    ),
+    ToolSpec(
+        "start_dataset",
+        "Build a saved dataset of labelled image chips. Returns a job_id at once; hours for "
+        "large sets. Finished chips are kept, so starting again after a cancel or failure "
+        "resumes.",
+        StartDataset,
+        _start_dataset,
+        read_only=False,
+        operation="dataset.build",
+    ),
+    ToolSpec(
+        "get_dataset_report",
+        "Complete or not, for release or not and why, and what to do next; then the numbers, "
+        "chip ids by page and a contact sheet.",
+        DatasetReportArgs,
+        _dataset_report,
+        operation="dataset.build",
+    ),
+    ToolSpec(
+        "view_dataset_chip",
+        "One chip of a finished build as a picture with its vehicle boxes.",
+        ViewChip,
+        _view_chip,
+        operation="dataset.build",
     ),
 )

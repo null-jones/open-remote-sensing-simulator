@@ -1,6 +1,7 @@
 """Tests for the per-point resampling rule of ``orss.materials`` (WP-1.3f).
 
-The rule (``docs/physics/materials.md`` section 4.5), for each pack grid point with its full bin
+The rule (``docs/science/physics/materials.md`` section 4.5), for each pack grid point with its full
+bin
 (edges at the midpoints to its neighbours, symmetric at the grid ends):
 
 1. bin mean: the whole bin measured and at least two valid source samples inside it: the mean

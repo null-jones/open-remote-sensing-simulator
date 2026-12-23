@@ -17,6 +17,7 @@ from orss.scene.recipes.assets import AssetLibrary
 from orss.services.catalog import get_example
 from orss.services.projects import save_document
 from orss.services.recipes import asset_library, recipe_document, save_recipe
+from orss.services.settling import wait_for_data
 
 __all__ = ["CarParkExample", "save_car_park_example"]
 
@@ -60,8 +61,11 @@ class CarParkExample:
     """Real vehicle models from the asset library, rather than simple shapes."""
 
 
-def save_car_park_example(root: str | os.PathLike[str], *, author: str) -> CarParkExample:
-    """Write the sensor, scene and run of the car park example into the project ``root``.
+def save_car_park_example(
+    root: str | os.PathLike[str], *, author: str, scene_only: bool = False
+) -> CarParkExample:
+    """Write the sensor, scene and run of the car park example into the project ``root``; with
+    ``scene_only`` just the scene, for a project that has a sensor and a run of its own.
 
     The asset library is that of ``$ORSS_ASSET_LIBRARY``, if any. One that cannot be read,
     whole or in one of the files the scene needs, is treated as none: the example must still
@@ -71,11 +75,13 @@ def save_car_park_example(root: str | os.PathLike[str], *, author: str) -> CarPa
     Raises:
         RevisionConflictError: the project already holds one of the documents.
     """
+    wait_for_data()  # for the server's look at the asset library
     message = "From the car park example"
     sensor = get_example("sensor", SENSOR).text
-    # everything that could refuse is asked first, so that nothing is left half written
-    save_document(root, "sensor", SENSOR, sensor, author=author, dry_run=True)
-    save_document(root, "run", NAME, _RUN, author=author, dry_run=True)
+    if not scene_only:
+        # everything that could refuse is asked first, so that nothing is left half written
+        save_document(root, "sensor", SENSOR, sensor, author=author, dry_run=True)
+        save_document(root, "run", NAME, _RUN, author=author, dry_run=True)
 
     def scene(library: AssetLibrary | None) -> bool:
         """Save the scene; whether its cars are the library's models."""
@@ -92,8 +98,9 @@ def save_car_park_example(root: str | os.PathLike[str], *, author: str) -> CarPa
         models = scene(library)
     except AssetLibraryError:
         models = scene(None)
-    save_document(root, "sensor", SENSOR, sensor, author=author, message=message)
-    save_document(root, "run", NAME, _RUN, author=author, message=message)
+    if not scene_only:
+        save_document(root, "sensor", SENSOR, sensor, author=author, message=message)
+        save_document(root, "run", NAME, _RUN, author=author, message=message)
     return CarParkExample(NAME, models)
 
 

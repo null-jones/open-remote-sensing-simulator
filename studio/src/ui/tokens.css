@@ -1,4 +1,4 @@
-/* The look of ORSS as numbers. docs/design/README.md has the rules.
+/* The look of ORSS as numbers. docs/development/design/README.md has the rules.
    Greys are neutral, so that nothing around a picture tints how it is judged. One accent, for the
    action that comes next and for what is chosen. All motion uses the two durations here, which
    become zero when the reader asks for less motion. */

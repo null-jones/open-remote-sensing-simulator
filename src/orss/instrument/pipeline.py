@@ -332,7 +332,8 @@ def simulate_dn(
     Returns:
         :class:`~orss.instrument.DnResult` with ``dn`` (unsigned integer, shape ``(rows,
         columns, n_bands)``), ``valid`` and ``saturated`` (bool) and ``zero_reserved``.
-        ``docs/physics/instrument.md`` (section 3c) says how it maps onto an ``orss.io`` product.
+        ``docs/science/physics/instrument.md`` (section 3c) says how it maps onto an ``orss.io``
+        product.
 
     Raises:
         InstrumentOutputTooLargeError: the output would exceed ``max_output_bytes``.

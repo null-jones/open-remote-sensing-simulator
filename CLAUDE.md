@@ -1,6 +1,6 @@
 # ORSS: conventions for agents and contributors
 
-Open Remote Sensing Simulator: a physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled spectral imagery. Read [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) for the design and [docs/ORCHESTRATION.md](docs/ORCHESTRATION.md) for how work is assigned and reviewed.
+Open Remote Sensing Simulator: a physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled spectral imagery. Read [docs/development/DEVELOPMENT_PLAN.md](docs/development/DEVELOPMENT_PLAN.md) for the design and [docs/development/ORCHESTRATION.md](docs/development/ORCHESTRATION.md) for how work is assigned and reviewed.
 
 ## Commands
 
@@ -24,7 +24,7 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 - `tests/<subpackage>/`: tests mirror the source tree.
 - `validation/`: physics validation cases (levels L1–L6 in the plan), separate from unit tests.
 - `studio/`: Web Studio (React + TypeScript).
-- `docs/`: plan, decision records (`docs/adr/`), physics notes (`docs/physics/`).
+- `docs/`: plan, decision records (`docs/development/adr/`), physics notes (`docs/science/physics/`).
 - `spikes/`: time-boxed experiments with a written `RESULT.md`. Not imported by library code.
 
 ## Rules that are easy to get wrong
@@ -47,7 +47,7 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 - Markers: `slow`, `gpu`, `network`, `external` (needs data or a tool that is not in the repo, such as the OpenSpecLib release or Mitsuba) and `exhaustive` (expensive guards against rare regressions: memory bombs, long fuzzing, heavy concurrency; keep one fast test of the same kind in the default run). The default run excludes all five. Physics and numerical tests are never `exhaustive`.
 - Tests run in parallel: no shared mutable data, fixed ports or fixed paths, and test ids must be the same in every process (no memory addresses or set order).
 - CI has no release data, so `test-release` is the only guard for tests that use it.
-- Nothing runs on a schedule: CI runs on pushes and pull requests, and the full suite is started by hand.
+- Nothing runs on a schedule: CI runs on pull requests and when started by hand, never on a push to `main` (the owner's Actions minutes are limited), and the full suite is started by hand.
 - Physics is tested against an independent oracle (a closed-form result, a published number with its citation, or another code), never against the implementation's own earlier output alone.
 - State the tolerance and why. A fixed percentage alone is not a Monte Carlo test: assert a z-score bound (|z| < 5) against a standard error estimated from independent renders, alongside any absolute acceptance tolerance. Derive the seeds of independent renders with `numpy.random.SeedSequence`, not consecutive integers, and record them.
 - Compare relative quantities with `pytest.approx(..., rel=..., abs=0)`; the default absolute tolerance silently passes small expected values.
@@ -58,17 +58,17 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 
 **Service layer.** Behaviour lives in `orss.services`. The CLI, HTTP API, MCP server and Studio only adapt it. No logic in an adapter.
 
-**User interfaces.** A UI change is verified by running the app and using it, not by reading code. Each acceptance criterion needs a Playwright end-to-end test against the real backend and a screenshot in your report. See "User-interface work is verified by using the app" in `docs/ORCHESTRATION.md`.
+**User interfaces.** A UI change is verified by running the app and using it, not by reading code. Each acceptance criterion needs a Playwright end-to-end test against the real backend and a screenshot in your report. See "User-interface work is verified by using the app" in `docs/development/ORCHESTRATION.md`.
 
 **Licences.** Project code is Apache-2.0. Do not import, vendor or link GPL or LGPL code. One exception, approved by the owner: SciPy, whose macOS wheels bundle the unmodified LGPL runtime library `libquadmath`; ORSS does not redistribute it. Any other needs the owner's approval. GPL tools (libRadtran) are run as external processes behind an optional backend. Do not commit third-party data unless its licence allows redistribution and you record it.
 
-**Physics code.** Each public function's docstring gives the equation, the units of every argument and return value, the validity range and a reference. Longer derivations go in `docs/physics/`.
+**Physics code.** Each public function's docstring gives the equation, the units of every argument and return value, the validity range and a reference. Longer derivations go in `docs/science/physics/`.
 
 **Style.** Python 3.12, full type hints, ruff for lint and format, mypy strict on `src/`. Prefer small pure functions and frozen dataclasses or pydantic models over mutable state. Raise specific exceptions from `orss.errors`.
 
 ## Working on a work package
 
-1. Your brief names one work package from [docs/WORK_PACKAGES.md](docs/WORK_PACKAGES.md). Stay inside its scope and its listed paths. If something outside is broken or missing, report it; do not fix it.
+1. Your brief names one work package from [docs/development/WORK_PACKAGES.md](docs/development/WORK_PACKAGES.md). Stay inside its scope and its listed paths. If something outside is broken or missing, report it; do not fix it.
 2. Work on the branch you were given. Commit in small steps with Conventional Commit messages (`feat(core): ...`, `test(core): ...`).
 3. Before reporting: `mise run check` passes, every acceptance criterion has a test that names it, and docs are updated.
 4. Do not download files (archives, PDFs, datasets, binaries) from the internet unless your brief says so. Reading web pages with the web tools is fine, including PDFs, but never save a copy of a document to disk (neither the file nor its extracted text); keep only short notes and the citation. Spectral-library data is already in `data/openspeclib/` (not in git).

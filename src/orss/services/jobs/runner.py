@@ -4,7 +4,7 @@ State lives in a jobs directory (see :mod:`orss.services.jobs._layout`), not in 
 any process that opens the same directory sees and controls the same jobs. Workers are
 detached interpreters started with ``python -m`` (the ``spawn`` model: nothing is inherited
 from the submitting process), so a job survives the process that submitted it. See
-``docs/jobs.md``.
+``docs/guides/jobs.md``.
 
 Thread safety: a :class:`JobRunner` may be shared by threads (an HTTP server's thread pool).
 Every state change happens under the directory's ``flock``, taken on a descriptor of its own per
@@ -22,7 +22,8 @@ by explicit checks where it is parsed (see :func:`orss.services.jobs._text.json_
 Complexity (``n`` jobs in the directory, ``q`` queued, ``r`` running, ``k`` page size):
 ``submit`` O(r) file reads plus O(1) writes (no scan of the queue); ``status`` O(r) reads, plus
 O(q) *file names* (not reads) for a queued job's position; ``list_jobs`` O(n) file names plus
-O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See ``docs/jobs.md``
+O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See
+``docs/guides/jobs.md``
 for measurements.
 """
 
@@ -101,6 +102,7 @@ from orss.services.jobs.models import (
     utc_now,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
+from orss.services.settling import wait_for_data
 
 if TYPE_CHECKING:
     from orss.services.projects import DeleteResult, Workspace
@@ -316,6 +318,14 @@ def _estimate_of(op: ResolvedOperation, instance: BaseModel, *run: object) -> Co
             f"{type(estimate).__name__}"
         )
     return estimate
+
+
+def _admit(
+    op: ResolvedOperation, instance: BaseModel, estimate: CostEstimate | None, root: str | None
+) -> None:
+    """The operation's own refusal of a job that is too costly to start unasked."""
+    if op.admission is not None:
+        op.admission(instance, estimate, root)
 
 
 class JobRunner:
@@ -710,6 +720,8 @@ class JobRunner:
         if project_root is None and (area is not None or inputs or run_name is not None):
             raise InvalidJobRequestError("area, inputs and run_name need project or project_root")
         found = self._check_project(project_root, area, inputs, run_name, slug=slug)
+        if op.spec.needs_dataset:
+            found = found._replace(inputs=self._dataset_input(found, data.get("dataset")))
         root, area_name, job_inputs = found.root, found.area, found.inputs
         if op.spec.needs_run and not any(i.kind == "run" for i in job_inputs):
             raise InvalidJobRequestError(
@@ -718,7 +730,12 @@ class JobRunner:
                 field_errors=[("run_name", "required")],
             )
         free_dir = self._check_free_dir(output_dir, check_empty=False)
-        estimate = _estimate_of(op, instance, *((root, job_inputs) if op.spec.needs_run else ()))
+        # the estimate and the worker read the environment, which a starting server may still
+        # be filling
+        wait_for_data()
+        reads_documents = op.spec.needs_run or op.spec.needs_dataset
+        estimate = _estimate_of(op, instance, *((root, job_inputs) if reads_documents else ()))
+        _admit(op, instance, estimate, root)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:
             raise InvalidJobParametersError(
@@ -951,6 +968,33 @@ class JobRunner:
                 )
             pinned.append(parsed)
         return _ProjectInfo(root, area_name, tuple(pinned), summary.project_id)
+
+    @staticmethod
+    def _dataset_input(found: _ProjectInfo, name: object) -> tuple[JobInput, ...]:
+        """``found``'s inputs with the current revision of the dataset document pinned."""
+        from orss.services.projects import get_document
+
+        if found.root is None or not isinstance(name, str):
+            raise InvalidJobRequestError(
+                "this operation builds a dataset of a project: give project and the "
+                "parameter dataset, the name of a saved dataset document",
+                field_errors=[("parameters.dataset", "required")],
+            )
+        pinned = [i.name for i in found.inputs if i.kind == "dataset"]
+        if pinned:
+            if any(other != name for other in pinned):
+                raise InvalidJobRequestError(
+                    "the parameter dataset and the pinned input name different documents",
+                    field_errors=[("parameters.dataset", "not the pinned dataset")],
+                )
+            return found.inputs
+        try:
+            head = get_document(found.root, "dataset", name).revision
+        except OrssError as exc:
+            raise InvalidJobRequestError(
+                escape_text(exc, 500), field_errors=[("parameters.dataset", "not found")]
+            ) from exc
+        return (*found.inputs, JobInput(kind="dataset", name=name, revision_id=head.revision_id))
 
     def _check_free_dir(self, output_dir: object, *, check_empty: bool) -> str | None:
         if output_dir is None:

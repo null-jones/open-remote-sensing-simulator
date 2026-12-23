@@ -94,7 +94,7 @@ def test_the_cross_sections_agree_with_hapi(
 # (first nm, last nm, sample spacing nm, transmittance, tolerance). The tolerances cover the
 # aerosol division (+-20 % of its depth moves a value by up to 0.015), SMARTS being a band model,
 # and, for water, our missing continuum. CO2 1995-2020 nm is left out: see
-# docs/physics/gas-table-build.md, "Open".
+# docs/science/physics/gas-table-build.md, "Open".
 ASTM_G173_BANDS = [
     ("O2 A", 758, 771, 1, 0.682, 0.035),
     ("H2O 820", 810, 835, 1, 0.870, 0.02),
