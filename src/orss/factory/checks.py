@@ -255,15 +255,18 @@ def chip_noise(chip: Mapping[str, Any]) -> ChipNoise:
         if record["pixels"] < least:
             continue
         for band, values in record["bands"].items():
-            if values["render"] is None or not values["sensor"]:
+            # a region that keeps a set back is judged by the root mean square: the median
+            # reads far too low where few paths carry the noise
+            figure = "render_rms" if region in HELD[recipe] else "render"
+            if values[figure] is None or not values["sensor"]:
                 continue
             judged.add(band)
-            ratio = values["render"] / values["sensor"]
+            ratio = values[figure] / values["sensor"]
             if ratio > ratios.get(region, (0.0, ""))[0]:
                 ratios[region] = (ratio, band)
             if ratio > NOISE_LIMIT and region in HELD[recipe]:
                 lines.append(
-                    f"{region_name(region)}, {band} nm: render {values['render']:.4f}, "
+                    f"{region_name(region)}, {band} nm: render {values[figure]:.4f}, "
                     f"sensor {values['sensor']:.4f}"
                 )
     bands = set(chip["noise"]["sunlit_ground"]["bands"])

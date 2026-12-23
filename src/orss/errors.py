@@ -41,11 +41,24 @@ __all__ = [
     "CorruptJobStateError",
     "CorruptProductError",
     "CorruptRevisionError",
+    "DataBusyError",
+    "DataCancelledError",
+    "DataDownloadError",
+    "DataError",
+    "DataSpaceError",
+    "DataVerificationError",
+    "DocumentEditedError",
     "DocumentNotFoundError",
+    "DraftNotFoundError",
     "DuplicateCollectionError",
+    "ElevationFileError",
+    "ElevationHashError",
+    "ElevationLimitError",
+    "FrameOutsideTerrainError",
     "GasBuildError",
     "GasError",
     "GasFitError",
+    "GeoError",
     "GridMismatchError",
     "HandEditNotDiscardableError",
     "IdempotencyConflictError",
@@ -54,13 +67,16 @@ __all__ = [
     "InstrumentOutputTooLargeError",
     "InstrumentShapeError",
     "InvalidAnalyticArgumentError",
+    "InvalidArgumentError",
     "InvalidAtmosphereStateError",
     "InvalidBuildRequestError",
+    "InvalidCursorError",
     "InvalidDeltaTError",
     "InvalidDocumentNameError",
     "InvalidGasArgumentError",
     "InvalidGasProfileError",
     "InvalidGasTableError",
+    "InvalidGeoValueError",
     "InvalidGeometryError",
     "InvalidGridError",
     "InvalidHeightError",
@@ -112,6 +128,8 @@ __all__ = [
     "OutputTooLargeError",
     "OutsideAnalyticValidityError",
     "OutsideGasTableError",
+    "OutsideProjectionError",
+    "OutsideTerrainError",
     "PackExistsError",
     "PackIntegrityError",
     "PackLicenceError",
@@ -161,13 +179,19 @@ __all__ = [
     "SpecValidationError",
     "SpectralError",
     "SpectrumShapeError",
+    "StarterPackDataError",
     "StoreChangedError",
+    "StudioError",
     "SurfaceError",
     "TableConsistencyError",
     "TableShapeError",
     "TableValueError",
     "TargetExistsError",
+    "TerrainBankError",
+    "TerrainError",
+    "TerrainUnsupportedError",
     "TruncatedDataError",
+    "UnknownDataError",
     "UnknownExampleError",
     "UnknownJobError",
     "UnknownMaterialClassError",
@@ -198,7 +222,7 @@ class OrssError(Exception):
     """Base class for all errors raised by ORSS.
 
     Every subclass has a stable machine-readable ``code`` (snake_case; the table is in
-    ``docs/guides/projects.md``) and may carry structured data in :attr:`details`;
+    ``docs/guides/error-codes.md``) and may carry structured data in :attr:`details`;
     :func:`orss.services.errors_info.error_info` turns any of them into a serialisable model.
     """
 
@@ -250,7 +274,9 @@ class MeshFormatError(OrssError, ValueError):
 
 
 class ViewTooLargeError(OrssError, ValueError):
-    """A scene is too large to draw in the 3D view; the message says what to change."""
+    """A scene is too large to draw in the 3D view; the message says what to change. The
+    simulation is not affected.
+    """
 
     code = "view_too_large"
 
@@ -262,7 +288,7 @@ class SceneTooLargeError(OrssError, ValueError):
 
 
 class SceneEmptyError(OrssError, ValueError):
-    """Nothing is mapped where a scene was asked for."""
+    """Nothing is mapped where a scene was asked for. Check the bbox, or allow an empty scene."""
 
     code = "osm_scene_empty"
 
@@ -647,6 +673,8 @@ class PackExistsError(MaterialError, FileExistsError):
 class StarterPackDataError(MaterialError, FileNotFoundError):
     """The OpenSpecLib files the starter pack is built from are missing or not the release it
     was defined against; the message says where to get them."""
+
+    code = "starter_pack_data"
 
 
 class PackNotFoundError(MaterialError, FileNotFoundError):
@@ -1117,12 +1145,6 @@ class InvalidArgumentError(InvalidProjectError):
     code = "invalid_argument"
 
 
-class InvalidCursorError(InvalidArgumentError):
-    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
-
-    code = "invalid_cursor"
-
-
 class DocumentEditedError(ProjectError):
     """A file under ``documents/`` was edited by hand, so saving would overwrite the edit.
     Nothing was saved. Take the edit in (``take_in_edits``) or discard it
@@ -1214,7 +1236,9 @@ class InvalidDocumentNameError(ProjectError, ValueError):
 
 class HandEditNotDiscardableError(ProjectError):
     """A hand edit is not discarded, because that would destroy work no copy can be kept of
-    (or there is no saved revision to put back). The file is left as it is."""
+    (or there is no saved revision to put back). The file is left as it is.
+    Move the file away yourself.
+    """
 
     code = "hand_edit_not_discardable"
 
@@ -1319,6 +1343,12 @@ class PatchTestFailedError(PatchError):
     code = "patch_test_failed"
 
 
+class StudioError(OrssError):
+    """``orss studio`` can neither open a running ORSS nor start one; the message says why."""
+
+    code = "studio_unavailable"
+
+
 # ---------------------------------------------------------------------- jobs
 
 
@@ -1371,6 +1401,12 @@ class InvalidJobRequestError(JobError, ValueError):
     directory, a label, a timeout, a job-state name, a job id that already exists)."""
 
     code = "invalid_request"
+
+
+class InvalidCursorError(InvalidArgumentError, JobError):
+    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
+
+    code = "invalid_cursor"
 
 
 class UnknownJobError(JobError):
@@ -1629,6 +1665,12 @@ class TerrainError(GeoError):
     code = "terrain"
 
 
+class TerrainBankError(TerrainError):
+    """The bank of a graded area reaches the edge of the ground that was read."""
+
+    code = "terrain_bank"
+
+
 class OutsideTerrainError(GeoError):
     """A point is not on the terrain mesh; heights are never extrapolated."""
 
@@ -1662,13 +1704,15 @@ class OsmFormatError(OsmError):
 
 
 class OsmLimitError(OsmError):
-    """The extract is beyond a limit of :mod:`orss.osm.limits`."""
+    """The extract is beyond a limit of :mod:`orss.osm.limits`. Cut the area into smaller files."""
 
     code = "osm_limit"
 
 
 class OsmIncompleteError(OsmError):
-    """An Overpass reply reports a runtime error or remark, so data may be missing."""
+    """An Overpass reply reports a runtime error or remark, so data may be missing. Run the
+    query again.
+    """
 
     code = "osm_incomplete"
 
@@ -1677,3 +1721,45 @@ class OsmFileError(OsmError):
     """The file cannot be opened or read, or is not a regular file."""
 
     code = "osm_file"
+
+
+class DataError(OrssError):
+    """A data set could not be fetched, imported or removed (``orss data``)."""
+
+    code = "data_error"
+
+
+class UnknownDataError(DataError):
+    """There is no data set of that name that ORSS can fetch."""
+
+    code = "unknown_data"
+
+
+class DataDownloadError(DataError):
+    """The server could not be reached or did not send the file."""
+
+    code = "data_download"
+
+
+class DataVerificationError(DataError):
+    """A file does not have the size or SHA-256 the catalogue states."""
+
+    code = "data_verification"
+
+
+class DataSpaceError(DataError):
+    """There is not enough free space."""
+
+    code = "data_space"
+
+
+class DataBusyError(DataError):
+    """Another process is working on the same data set."""
+
+    code = "data_busy"
+
+
+class DataCancelledError(DataError):
+    """The caller stopped the work; what was downloaded is kept."""
+
+    code = "data_cancelled"

@@ -49,6 +49,7 @@ from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
     IdempotencyConflictError,
+    InvalidCursorError,
     InvalidJobParametersError,
     InvalidJobRequestError,
     InvalidProjectError,
@@ -250,11 +251,19 @@ def _check_states(states: object, allowed: Sequence[str]) -> frozenset[str] | No
     return wanted
 
 
+def _document_kinds() -> str:
+    """The kinds of project document, as a list in a sentence."""
+    from orss.services.projects.models import KIND_DIRECTORIES
+
+    *first, last = KIND_DIRECTORIES
+    return f"{', '.join(first)} or {last}"
+
+
 def _decode_cursor(cursor: object) -> int:
     """The sequence number inside an opaque ``cursor`` of :meth:`JobRunner.list_jobs`."""
-    position = decode_cursor(cursor, _CURSOR_SCOPE, error=InvalidJobRequestError)
+    position = decode_cursor(cursor, _CURSOR_SCOPE)
     if not isinstance(position, int) or position < 0:
-        raise InvalidJobRequestError("cursor must be the next_cursor of a previous listing")
+        raise InvalidCursorError("cursor must be the next_cursor of a previous listing")
     return position
 
 
@@ -953,7 +962,7 @@ class JobRunner:
                     for e in exc.errors()
                 )
                 raise InvalidJobRequestError(
-                    f"invalid input: {detail}. Give kind (scene, sensor, atmosphere or run), "
+                    f"invalid input: {detail}. Give kind ({_document_kinds()}), "
                     "name and the 64-hex-digit revision_id",
                     field_errors=[(f"inputs[{index}]", detail)],
                 ) from exc
@@ -1311,8 +1320,9 @@ class JobRunner:
 
         Raises:
             InvalidJobRequestError: an unknown state name (the message lists the valid ones), a
-                ``limit`` outside 1 to 1000, a malformed ``cursor`` or ``project_root``, or
+                ``limit`` outside 1 to 1000, a malformed ``project_root``, or
                 both ``project`` and ``project_root``.
+            orss.errors.InvalidCursorError: ``cursor`` is not one this listing gave.
             orss.errors.ProjectError: ``project`` is not a valid slug or names no project.
         """
         wanted = _check_states(states, _ALL_STATES)

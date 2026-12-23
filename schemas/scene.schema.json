@@ -709,6 +709,30 @@
       "title": "Brightness",
       "type": "object"
     },
+    "BrightnessDetail": {
+      "additionalProperties": false,
+      "description": "A slot's own material, lighter and darker from place to place.",
+      "properties": {
+        "max_change": {
+          "description": "Largest relative change b: the reflectance is multiplied at every wavelength by 1 + b (v - 128) / 127 for the map's level v, and by no more than keeps it at or below 1.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.3,
+          "title": "Max change",
+          "type": "number"
+        },
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "The greyscale image of the levels v.",
+          "title": "Map"
+        }
+      },
+      "required": [
+        "max_change",
+        "map"
+      ],
+      "title": "BrightnessDetail",
+      "type": "object"
+    },
     "ClassSpectrum": {
       "additionalProperties": false,
       "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
@@ -1169,6 +1193,31 @@
         "height_m"
       ],
       "title": "Cylinder",
+      "type": "object"
+    },
+    "DetailMap": {
+      "additionalProperties": false,
+      "description": "A greyscale image over a mesh's texture coordinates, next to the scene document.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path to an 8-bit single-channel PNG of at most 4096 pixels on a side, resolved against the scene document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file, 64 lower-case hex digits; another file is refused.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "DetailMap",
       "type": "object"
     },
     "Dirt": {
@@ -1710,6 +1759,125 @@
       "title": "GeodeticOrigin",
       "type": "object"
     },
+    "GlassMaterial": {
+      "additionalProperties": false,
+      "description": "A pane of soda-lime glass over a dark interior: Fresnel reflection, absorption in the\nglass, and what comes back from behind it. Rays do not pass through.",
+      "properties": {
+        "type": {
+          "const": "glass",
+          "description": "Selects glass.",
+          "title": "Type",
+          "type": "string"
+        },
+        "glass": {
+          "default": "clear",
+          "description": "Which glass (measured by Rubin, 1985).",
+          "enum": [
+            "clear",
+            "low_iron",
+            "green",
+            "grey"
+          ],
+          "title": "Glass",
+          "type": "string"
+        },
+        "thickness_mm": {
+          "default": 4.0,
+          "description": "Thickness of the pane.",
+          "exclusiveMinimum": 0.0,
+          "maximum": 100.0,
+          "title": "Thickness (mm)",
+          "type": "number"
+        },
+        "interior": {
+          "default": {
+            "type": "constant",
+            "value": 0.05
+          },
+          "description": "Diffuse reflectance behind the pane: a number (0.05) or a table.",
+          "discriminator": {
+            "mapping": {
+              "constant": "#/$defs/ConstantSpectrum",
+              "tabulated": "#/$defs/TabulatedSpectrum"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ConstantSpectrum"
+            },
+            {
+              "$ref": "#/$defs/TabulatedSpectrum"
+            }
+          ],
+          "title": "Interior"
+        },
+        "roughness": {
+          "default": 0.01,
+          "description": "GGX roughness alpha of the surface: 0 (perfectly smooth) or from 0.01 (nearly smooth) to 1 (matt).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Roughness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "GlassMaterial",
+      "type": "object"
+    },
+    "GradedArea": {
+      "additionalProperties": false,
+      "description": "Ground levelled for something built on it, such as a car park or a yard: cut into the\nslope on one side and filled on the other. Inside the outline the ground is one plane, the\none that fits the natural ground best, no steeper than ``max_slope_percent``; outside it a\nbank at ``batter_percent`` runs back to the natural ground. What is painted on it belongs in\nthe layers of the ground's material.",
+      "properties": {
+        "outer_m": {
+          "description": "Corners [x, y] of the outline in the scene's frame, metres, in order round the boundary (either way). Edges may not cross or touch.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 201,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "max_slope_percent": {
+          "default": 5.0,
+          "description": "Steepest the graded plane may be, percent (rise over run); 0 is level. Car parks are built at about 1 to 5.",
+          "maximum": 15,
+          "minimum": 0,
+          "title": "Max slope percent",
+          "type": "number"
+        },
+        "batter_percent": {
+          "default": 50.0,
+          "description": "Slope of the bank between the graded plane and the natural ground, percent: 50 is 1 up in 2 along. The shoulder and the toe are rounded, and the toe is uneven, which makes the bank up to 1.2 times as steep here and there.",
+          "maximum": 200,
+          "minimum": 10,
+          "title": "Batter percent",
+          "type": "number"
+        }
+      },
+      "required": [
+        "outer_m"
+      ],
+      "title": "GradedArea",
+      "type": "object"
+    },
     "InsideAreasMask": {
       "additionalProperties": false,
       "anyOf": [
@@ -2183,6 +2351,21 @@
           "default": null,
           "description": "Instead of wear: the mean fraction of the painted area still covered.",
           "title": "Paint left"
+        },
+        "factor": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The material's reflectance times this, at every wavelength: the same material, darker (a seam or a patch on its own roof).",
+          "title": "Factor"
         }
       },
       "required": [
@@ -2320,6 +2503,68 @@
         }
       },
       "title": "Metadata",
+      "type": "object"
+    },
+    "MetalMaterial": {
+      "additionalProperties": false,
+      "description": "A clean bare metal: Fresnel reflection from its optical constants. Not for painted,\nweathered or rusted metal, which are spectra.",
+      "properties": {
+        "type": {
+          "const": "metal",
+          "description": "Selects bare metal.",
+          "title": "Type",
+          "type": "string"
+        },
+        "metal": {
+          "description": "Which metal. Iron stands in for bare steel.",
+          "enum": [
+            "aluminium",
+            "stainless_steel",
+            "chromium",
+            "iron"
+          ],
+          "title": "Metal",
+          "type": "string"
+        },
+        "roughness": {
+          "default": 0.2,
+          "description": "GGX roughness alpha of the surface: 0 (perfectly smooth) or from 0.01 (nearly smooth) to 1 (matt).",
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Roughness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "metal"
+      ],
+      "title": "MetalMaterial",
+      "type": "object"
+    },
+    "MixDetail": {
+      "additionalProperties": false,
+      "description": "A second material over part of a slot.",
+      "properties": {
+        "material": {
+          "description": "The second material (with a 'reflectance'): for windows, doors and trim.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "For the level v of a point, v/255 of its area is the second material, the rest the slot's own.",
+          "title": "Map"
+        }
+      },
+      "required": [
+        "material",
+        "map"
+      ],
+      "title": "MixDetail",
       "type": "object"
     },
     "NearEdgeMask": {
@@ -4226,6 +4471,38 @@
           "description": "Instead of 'material': each copy draws one of these by weight (from the scene seed, the scatter seed and the copy's id).",
           "title": "Materials"
         },
+        "detail": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
+          "title": "Detail"
+        },
         "dirt": {
           "anyOf": [
             {
@@ -4410,6 +4687,38 @@
           "description": "For a mesh or an extruded polygon: material id for each named material slot, for example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} ('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'.",
           "title": "Slots"
         },
+        "detail": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
+          "title": "Detail"
+        },
         "semantic_class": {
           "description": "Label class written to the class mask, for example 'vehicle' (id rule).",
           "maxLength": 64,
@@ -4447,7 +4756,9 @@
               "enum": [
                 "lowest",
                 "centre",
-                "tilt"
+                "tilt",
+                "drape",
+                "plinth"
               ],
               "type": "string"
             },
@@ -4456,8 +4767,24 @@
             }
           ],
           "default": null,
-          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane).",
+          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane). 'drape': the base and top follow the ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat paint belongs in the layers of the ground's material instead). 'plinth': a building on a slope, upright at the median ground height under it, with a plinth down to the lowest ground (upright box or extruded_polygon only).",
           "title": "Seat"
+        },
+        "plinth_material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Material of the plinth of seat 'plinth' (a plain material, not a layered surface); default: the object's material, or that of its walls.",
+          "title": "Plinth material"
         },
         "level_with": {
           "anyOf": [
@@ -4726,6 +5053,52 @@
         "end_m"
       ],
       "title": "SegmentStroke",
+      "type": "object"
+    },
+    "SlotDetail": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "mix"
+          ]
+        },
+        {
+          "required": [
+            "brightness"
+          ]
+        }
+      ],
+      "description": "What maps say about the surface of one material slot. They are sampled with the mesh's\ntexture coordinates, repeating outside 0 to 1. Give ``mix``, ``brightness``, or both; the\nbrightness applies to the slot's own material and not to the ``mix`` one.",
+      "properties": {
+        "mix": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MixDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A second material by area.",
+          "title": "Mix"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrightnessDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Changes of brightness of the slot's own material.",
+          "title": "Brightness"
+        }
+      },
+      "title": "SlotDetail",
       "type": "object"
     },
     "Sphere": {
@@ -5056,6 +5429,21 @@
           "title": "Core",
           "type": "number"
         },
+        "factor": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The material's reflectance times this, at every wavelength: the same material, darker (a seam or a patch on its own roof).",
+          "title": "Factor"
+        },
         "droplets": {
           "default": 0,
           "description": "Small satellite drops per spot.",
@@ -5251,6 +5639,16 @@
           "$ref": "#/$defs/ElevationFile",
           "description": "The elevation file.",
           "title": "Elevation"
+        },
+        "graded": {
+          "default": [],
+          "description": "Areas where the ground is levelled, applied in the order given.",
+          "items": {
+            "$ref": "#/$defs/GradedArea"
+          },
+          "maxItems": 100,
+          "title": "Graded",
+          "type": "array"
         }
       },
       "required": [
@@ -5588,6 +5986,46 @@
       "title": "Scatter",
       "type": "object"
     },
+    "details": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "maxProperties": 2000,
+              "patternProperties": {
+                "^[a-z][a-z0-9_-]{0,63}$": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                }
+              },
+              "propertyNames": {
+                "maxLength": 64,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "const": "none",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Named sets of slot maps ('detail' of an object may name one), one for each model; or 'none' to draw the whole scene without maps.",
+      "title": "Details"
+    },
     "materials": {
       "additionalProperties": {
         "oneOf": [
@@ -5596,6 +6034,12 @@
           },
           {
             "$ref": "#/$defs/LayeredMaterial"
+          },
+          {
+            "$ref": "#/$defs/GlassMaterial"
+          },
+          {
+            "$ref": "#/$defs/MetalMaterial"
           }
         ]
       },

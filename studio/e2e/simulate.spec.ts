@@ -64,9 +64,9 @@ test('a run is followed: progress, one Stop that answers at once, and what was k
   page,
   request,
 }) => {
-  await createProject(request, 'follow');
-  const { job_id } = await count(request, 'follow');
-  await page.goto(`/p/follow/runs`);
+  await createProject(request, 'run-follow');
+  const { job_id } = await count(request, 'run-follow');
+  await page.goto(`/p/run-follow/runs`);
   const progress = page.getByRole('progressbar', { name: 'Progress' });
   await expect(progress).toBeVisible();
   const first = Number(await progress.getAttribute('aria-valuenow'));
@@ -121,12 +121,12 @@ test('a failure says what went wrong and what to do, with the log behind a mark'
   page,
   request,
 }) => {
-  await createProject(request, 'broken');
-  const { job_id } = await submit(request, 'broken', {
+  await createProject(request, 'run-broken');
+  const { job_id } = await submit(request, 'run-broken', {
     operation: 'test.fail',
     parameters: { message: 'the atmosphere table is missing' },
   });
-  await page.goto('/p/broken/runs');
+  await page.goto('/p/run-broken/runs');
   const alert = stageArea(page).getByRole('alert');
   await expect(alert).toContainText('The atmosphere table is missing.');
   await expect(alert).toContainText('Change it in Set up and try again.');
@@ -164,18 +164,18 @@ test('a reload and a second tab come back to the run, and a new run is followed'
   request,
   context,
 }) => {
-  await createProject(request, 'tabs');
-  const first = (await count(request, 'tabs', 100)).job_id;
-  await page.goto('/p/tabs/runs');
+  await createProject(request, 'run-tabs');
+  const first = (await count(request, 'run-tabs', 100)).job_id;
+  await page.goto('/p/run-tabs/runs');
   await expect(bar(page)).toContainText('Simulating');
   await page.reload();
   await expect(bar(page)).toContainText('Simulating');
   const other = await context.newPage();
-  await other.goto('/p/tabs/runs');
+  await other.goto('/p/run-tabs/runs');
   await expect(bar(other)).toContainText('Simulating');
   await expect(bar(page)).toContainText('Finished', { timeout: 60_000 });
   await expect(bar(other)).toContainText('Finished');
-  const second = (await count(request, 'tabs')).job_id;
+  const second = (await count(request, 'run-tabs')).job_id;
   for (const tab of [page, other]) await expect(bar(tab)).toContainText('Simulating');
   await cancel(request, second);
   expect(await state(request, first)).toBe('succeeded');
@@ -197,12 +197,13 @@ test('a lost connection and a restarted server come back by themselves', async (
     const progress = page.getByRole('progressbar', { name: 'Progress' });
     await expect(progress).toBeVisible();
     await server.stop();
-    await expect(page.getByText('Server not reachable.')).toBeVisible();
+    const gone = page.getByRole('alert').filter({ hasText: 'ORSS isn’t answering.' });
+    await expect(gone).toContainText('Start orss serve again.');
     // What was last known stays on screen.
     await expect(bar(page)).toContainText('Simulating');
     const before = Number(await progress.getAttribute('aria-valuenow'));
     await server.start();
-    await expect(page.getByText('Server not reachable.')).toHaveCount(0);
+    await expect(gone).toHaveCount(0);
     await expect
       .poll(async () => Number(await progress.getAttribute('aria-valuenow')))
       .toBeGreaterThan(before);
@@ -334,11 +335,11 @@ test('a run that is at work cannot be removed', async ({ page, request }) => {
 });
 
 test('keyboard order, contrast and a phone without scrolling', async ({ page, request }) => {
-  await createProject(request, 'keys');
-  const first = (await count(request, 'keys', 60, 0)).job_id;
+  await createProject(request, 'run-keys');
+  const first = (await count(request, 'run-keys', 60, 0)).job_id;
   await expect.poll(() => state(request, first)).toBe('succeeded');
-  const { job_id } = await count(request, 'keys');
-  await page.goto('/p/keys/runs');
+  const { job_id } = await count(request, 'run-keys');
+  await page.goto('/p/run-keys/runs');
   await expect(bar(page)).toContainText('Simulating');
   const items = runs(page).getByRole('link');
   await expect(items).toHaveCount(2);
@@ -535,7 +536,9 @@ test('a quick run shows its picture while it works, and is marked in the strip',
     await expect(item).toContainText('Quick');
     await expect(item.locator('img')).toHaveJSProperty('complete', true);
     // The line under a finished picture: what it was made with, from the run's own record.
-    await expect(bar(page)).toContainText(/car_park_demo · uav_multispectral/);
+    await expect(bar(page)).toContainText(
+      /Car park, .+ · Drone camera, 5 bands · 21 Jun 10:30 UTC/,
+    );
     expect((await words(page)).length).toBeLessThanOrEqual(30);
     await shot(page, '82-simulate-quick-finished');
     await page.request.delete(`${server.url}/api/v1/jobs/${job_id}`);

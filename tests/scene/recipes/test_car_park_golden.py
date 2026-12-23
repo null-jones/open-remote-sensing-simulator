@@ -2,7 +2,8 @@
 
 The hashes were made on main before WP-1.13k changed the recipe. A change of the recipe on
 purpose changes them: run this file, check that only the intended documents differ, and paste
-the new hashes.
+the new hashes. WP-2.9b-5b did: the only new lines are ``seat``, ``level_with`` and
+``plinth_material``, which say how objects stand on terrain.
 """
 
 import hashlib
@@ -23,11 +24,11 @@ CASES: dict[str, tuple[dict[str, object], bool]] = {
 }
 
 GOLDEN: dict[str, str] = {
-    "default": "357d20bb31c981c36cc7db1d4e1211aba87499fea558bbc25a5468ded490115f",
-    "small_new": "ddd7230849ccb178d9145b69a2dbbe7d4400d6fe2b74e75ad57dc411e2b1a986",
-    "us": "70428d53b928fd9f4cb4d30fd896c26b8a3041944e970072a0f20cff9c8627b0",
-    "measured": "1845c37250077c595b1637c0975464aa1e44a07bd7aff54fdfa21928e2368c85",
-    "assets": "011b6b09ec970ca47615d9da2bdf63ac8e0137a4b2ffd1bf31adb391369872fc",
+    "default": "9a561235779a674d641d77100e1edeb252aa92d59a25ac0622c5a3eb937983fa",
+    "small_new": "2ef0eb4cd765a23042fcc3e13a9b106ac1b0fec37cd8716340cee7ce9bf256cd",
+    "us": "62109b3fac170d25d7fb9aeeb836c6845824f66d2c89df548686641dad976105",
+    "measured": "11f5b22f0546e143c31d50dd1d590e751a53ec78a87d427edd588a45b045ccf7",
+    "assets": "764b1298c6345b27bc1d4566e103688cc588536197aeb26bbcfd00a87bced1db",
 }
 
 

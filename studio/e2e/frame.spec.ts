@@ -336,14 +336,15 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
     'Simulate',
     'Look',
     'Documents',
-    'Licences of third-party software',
     'Project Keys A',
+    'About ORSS',
     expect.stringMatching(/^Theme:/),
   ]);
   const before = await page.locator('html').getAttribute('data-theme');
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).not.toHaveAttribute('data-theme', before!);
 
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(menu(page)).toBeVisible();
@@ -791,7 +792,7 @@ test('Simulate is off without a server', async ({ page, playwright }) => {
     await expect(simulate).toBeEnabled();
     await real.stop();
     await expect(
-      page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
+      page.getByRole('alert').filter({ hasText: 'ORSS isn’t answering.' }),
     ).toBeVisible();
     await expect(simulate).toBeDisabled();
   } finally {
@@ -800,19 +801,22 @@ test('Simulate is off without a server', async ({ page, playwright }) => {
   }
 });
 
-test('one quiet link gives the licences of what the pages are made of', async ({
+test('About gives the version and the licences, and cannot quit `orss serve`', async ({
   page,
   request,
 }) => {
   await createProject(request, 'lic', 'Licences');
   await page.goto('/p/lic');
-  const link = rail(page).getByRole('link', { name: 'Licences of third-party software' });
-  await expect(link).toHaveText('');
-  const [notices] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  await expect(rail(page).getByRole('link', { name: /Licences/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'About ORSS' }).click();
+  const about = page.getByRole('dialog', { name: 'ORSS Studio' });
+  await expect(about).toContainText(/Version \d+\.\d+/);
+  await expect(about.getByRole('button', { name: 'Quit ORSS' })).toHaveCount(0);
+  const [notices] = await Promise.all([
+    page.waitForEvent('popup'),
+    about.getByRole('link', { name: 'Licences' }).click(),
+  ]);
   await expect(notices.locator('body')).toContainText('react-dom');
   await expect(notices.locator('body')).toContainText('Source Sans 3');
-  await still(page, 'licences-link');
-  await page.setViewportSize({ width: 320, height: 640 });
-  await expect(link).toBeInViewport();
-  await still(page, 'licences-link-narrow');
+  await still(page, 'about-serve');
 });

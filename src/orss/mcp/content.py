@@ -38,7 +38,10 @@ EXAMPLE_NOTES: dict[str, str] = {
     "scene": _SHARED_NOTE
     + " Parts of one thing share group, instance_id and semantic_class (the truck)."
     + " A material can instead name a measured class, {type: class, class: paint.automotive.red} "
-    "(an unknown class is refused with near matches), and a scatter block places many copies "
+    "(an unknown class is refused with near matches). Glass is "
+    "{type: glass, glass: green}; polished, unweathered metal is {type: metal, metal: aluminium, "
+    "roughness: 0.2} (weathered metal stays a spectrum). A scatter "
+    "block places many copies "
     "(rows or random): see detail=json_schema.",
     "sensor": _SHARED_NOTE
     + " Hyperspectral sensors give evenly spaced bands with the regular form instead of a list: "

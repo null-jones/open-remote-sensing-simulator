@@ -37,6 +37,7 @@ __all__ = [
     "CONTROL_SPACING_DEG",
     "EARTH_RADIUS_M",
     "PixelGeometry",
+    "control_directions",
     "control_points",
     "frame_span_deg",
     "frame_view_nodes",
@@ -276,6 +277,19 @@ def control_points(
         ]
 
 
+def control_directions(
+    camera: Camera,
+) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
+    """The control grid of :func:`control_points` and the view from each of its points, seen
+    from the ground at the target's height: ``u``, ``v``, and zenith and azimuth ``(len(v),
+    len(u))``, degrees."""
+    u, v = control_points(camera)
+    grid_v, grid_u = np.meshgrid(v, u, indexing="ij")
+    seen = _meet(camera, grid_u, grid_v, camera.target_m[2])
+    zenith, azimuth = _zenith_azimuth(seen, seen.to_camera)
+    return u, v, zenith, azimuth
+
+
 def frame_span_deg(camera: Camera) -> tuple[float, float]:
     """The largest angle between the view direction of any pixel and that of the image centre,
     and the view zenith at the centre, degrees, at the height of the target."""
@@ -318,10 +332,7 @@ def frame_view_nodes(camera: Camera, solar_azimuth_deg: float) -> tuple[ViewNode
     Raises:
         OutsideAnalyticValidityError: a control point is seen at more than 70 degrees.
     """
-    u, v = control_points(camera)
-    grid_v, grid_u = np.meshgrid(v, u, indexing="ij")
-    seen = _meet(camera, grid_u, grid_v, camera.target_m[2])
-    zenith, azimuth = _zenith_azimuth(seen, seen.to_camera)
+    _, _, zenith, azimuth = control_directions(camera)
     nodes: set[ViewNode] = set()
     for z, a in zip(zenith.ravel(), azimuth.ravel(), strict=True):
         nodes.update(node for node, _ in view_stencil(float(z), float(a) - solar_azimuth_deg))

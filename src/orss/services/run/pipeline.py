@@ -31,6 +31,7 @@ from PIL import Image
 
 from orss import __version__, rust_core
 from orss.atmosphere.model import AtmosphereTables
+from orss.atmosphere.views import ViewNode, interpolate_tables
 from orss.core import SpectralGrid
 from orss.errors import RenderError, RunResourceError
 from orss.instrument import (
@@ -53,6 +54,7 @@ from orss.render.assembly import (
 )
 from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
+from orss.render.view_assembly import ViewAssembler
 from orss.render.view_geometry import (
     EARTH_RADIUS_M,
     frame_span_deg,
@@ -93,10 +95,12 @@ from orss.services.run.estimate import (
     STRIP_BYTES,
     VIEW_LAYERS,
     RunEstimate,
+    gas_views_seconds,
     memory_budget_bytes,
 )
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
+from orss.services.run.materials import used_constants
 from orss.services.run.notes import (
     ILLUSTRATIVE,
     Caveat,
@@ -125,6 +129,7 @@ from orss.services.run.product import free_disk_bytes
 from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 from orss.services.run.terrain import credit_notice
+from orss.services.run.views import FrameViews, frame_views
 
 __all__ = [
     "PRODUCT_NAME",
@@ -383,6 +388,10 @@ class _Simulated:
     """What the slow part made, still on disk in the scratch directory."""
 
     tables: AtmosphereTables
+    #: the control grid of a wide frame; None where one view serves the whole frame, then
+    #: ``one_view_reason`` says why if the frame is too wide for that
+    views: FrameViews | None
+    one_view_reason: str | None
     environment: Environment
     spectral: dict[str, NDArray[Any]]
     truth: dict[str, NDArray[Any]]
@@ -434,17 +443,26 @@ def _simulate(
 ) -> _Simulated:
     """Atmosphere, render, assembly and instrument."""
     outputs = _outputs(plan)
-    tell(0.0, _atmosphere_stage(plan))
-    tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
-    view_angle = _interruptible(
-        lambda: view_angle_error(
-            plan.atmosphere_bundle or plan.bundle,
-            plan.solar_1au,
-            render_camera(plan.camera),
-            [b.center_nm for b in plan.bundle.sensor.band_table()],
-        ),
-        check_cancelled,
-    )
+    views, one_view_reason = frame_views(plan)
+    tell(0.0, _atmosphere_stage(plan, views))
+    nodes: dict[ViewNode, AtmosphereTables] = {}
+    view_angle = None
+    if views is None:
+        tables = _interruptible(plan.atmosphere.compute_tables, check_cancelled)
+        view_angle = _interruptible(
+            lambda: view_angle_error(
+                plan.atmosphere_bundle or plan.bundle,
+                plan.solar_1au,
+                render_camera(plan.camera),
+                [b.center_nm for b in plan.bundle.sensor.band_table()],
+            ),
+            check_cancelled,
+        )
+    else:
+        wanted = views.nodes
+        nodes = _interruptible(lambda: plan.atmosphere.compute_view_tables(wanted), check_cancelled)
+        # what has one view (the environment, the sky's bases, the noise) takes the centre's
+        tables = interpolate_tables(nodes, *views.centre)
     clock.lap("atmosphere")
     frame = Frame(plan.camera.rows, plan.camera.columns, plan.margin_px)
 
@@ -460,6 +478,7 @@ def _simulate(
             sky_bases=tables.sky_bases,
             wavelength_nm=plan.transfer_nm,
             samples_per_pixel=plan.samples_per_pixel,
+            shadow_splits=plan.bundle.run.shadow_splits,
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
@@ -485,11 +504,28 @@ def _simulate(
         live.stage("finishing")
 
     environment = _environment(plan, tables, accumulator)
+    assembler = None
+    if views is not None:
+        assembler = ViewAssembler(
+            nodes, tables, environment, views.u, views.v, views.zenith_deg, views.azimuth_deg
+        )
     if plan.blur is None:
-        spectral = _assemble(plan, tables, environment, transfer, truth, scratch, outputs, tell)
+        spectral = _assemble(
+            plan, tables, environment, assembler, transfer, truth, scratch, outputs, tell
+        )
     else:
         spectral = _assemble_blurred(
-            plan, plan.blur, frame, tables, environment, transfer, truth, scratch, outputs, tell
+            plan,
+            plan.blur,
+            frame,
+            tables,
+            environment,
+            assembler,
+            transfer,
+            truth,
+            scratch,
+            outputs,
+            tell,
         )
         if samples is not None:
             samples = _blur_noise(plan, plan.blur, frame, samples, noise_nm, scratch, tell)
@@ -499,6 +535,8 @@ def _simulate(
     clock.lap("assembly")
     return _Simulated(
         tables,
+        views,
+        one_view_reason,
         environment,
         spectral,
         truth,
@@ -548,12 +586,24 @@ def _noise(
     return out
 
 
-def _atmosphere_stage(plan: RunPlan) -> str:
+def _atmosphere_stage(plan: RunPlan, views: FrameViews | None) -> str:
     """What the atmosphere step is about to do, said before the wait."""
-    if plan.atmosphere.tables_are_cached():
+    cached = (
+        plan.atmosphere.tables_are_cached()
+        if views is None
+        else plan.atmosphere.view_tables_are_cached(views.nodes)
+    )
+    if cached:
         return "reading the atmosphere from the cache"
     if plan.atmosphere.gas_table_sha256 is None:
         return "computing the atmosphere"
+    if views is not None:
+        span_nm = plan.grid.wavelength_nm[-1] - plan.grid.wavelength_nm[0]
+        seconds = 2.0 + gas_views_seconds(float(span_nm), len(views.nodes))
+        return (
+            f"computing the atmosphere with gas absorption for {len(views.nodes)} views (about "
+            f"{seconds:.0f} s the first time; cached afterwards)"
+        )
     return (
         "computing the atmosphere with gas absorption (up to half a minute the first time; "
         "cached afterwards)"
@@ -580,7 +630,7 @@ def _write(
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
     materials = material_sources(plan.bundle)
-    provenance = _provenance(plan, environment, labels, stretch, made.renderer, materials)
+    provenance = _provenance(plan, made, labels, stretch, materials)
     glint = _glint_record(plan, made)
     if glint is not None:
         provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
@@ -596,12 +646,17 @@ def _write(
         plan.credits,
         plan.spectra,
         plan.attributions,
+        used_constants(plan.bundle.expanded_scene),
         data=plan.bundle.scene.provenance,
         elevation=elevation,
     )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
     warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
+    if made.one_view_reason is not None:
+        warnings.append(
+            f"atmosphere: one view is used for the whole of this wide frame: {made.one_view_reason}"
+        )
     warnings += [f"renderer: {text}" for text in made.renderer.provenance().get("issues", [])]
     off_axis = made.view_angle
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
@@ -882,6 +937,7 @@ def _assemble(
     plan: RunPlan,
     tables: AtmosphereTables,
     environment: Environment,
+    assembler: ViewAssembler | None,
     transfer: NDArray[Any],
     truth: dict[str, NDArray[Any]],
     scratch: Path,
@@ -912,7 +968,7 @@ def _assemble(
             k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
             row_offset=start,
         )
-        radiance = assemble_block(block, tables, environment).radiance_w_m2_sr_nm
+        radiance = _radiance(block, tables, environment, assembler)
         # Rounding can leave a value an ulp below zero where nothing is lit.
         radiance = np.where(radiance < 0.0, 0.0, radiance)
         where = slice(start, start + radiance.shape[0])
@@ -950,6 +1006,18 @@ def _assemble(
     return cubes
 
 
+def _radiance(
+    block: TransferBlock,
+    tables: AtmosphereTables,
+    environment: Environment,
+    assembler: ViewAssembler | None,
+) -> NDArray[np.float64]:
+    """At-sensor radiance of a block: with each pixel's view where the frame has one."""
+    if assembler is None:
+        return assemble_block(block, tables, environment).radiance_w_m2_sr_nm
+    return assembler.assemble(block)
+
+
 def _slices(window: Window) -> tuple[slice, slice]:
     return (
         slice(window.row, window.row + window.rows),
@@ -963,6 +1031,7 @@ def _assemble_blurred(
     frame: Frame,
     tables: AtmosphereTables,
     environment: Environment,
+    assembler: ViewAssembler | None,
     transfer: NDArray[Any],
     truth: dict[str, NDArray[Any]],
     scratch: Path,
@@ -991,7 +1060,7 @@ def _assemble_blurred(
             k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
             row_offset=start,
         )
-        radiance = assemble_block(block, tables, whole).radiance_w_m2_sr_nm
+        radiance = _radiance(block, tables, whole, assembler)
         radiance = np.where(radiance < 0.0, 0.0, radiance)
         where = slice(start, start + radiance.shape[0])
         sharp[where] = _band_mean(radiance, plan)
@@ -1159,7 +1228,7 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
         "wavelength_nm": list(made.noise_nm),
         "samples_per_pixel": plan.samples_per_pixel,
         "unit": "standard error as a fraction of the pixel's radiance",
-        "upper_estimate": not plan.bundle.run.noise_independent,
+        "measured": plan.bundle.run.noise_independent,
         **split,
     }
     return record, noise_text(
@@ -1371,14 +1440,23 @@ def _flat_earth_warnings(plan: RunPlan) -> list[str]:
     return found
 
 
-def _view_record(plan: RunPlan) -> dict[str, Any]:
+def _view_record(plan: RunPlan, made: _Simulated) -> dict[str, Any]:
     """Which views the atmosphere used and how the frame is seen (ADR-0005): the zenith angle at
     the ground, the camera's own angle off its nadir, and the distance, at the image centre."""
     camera = render_camera(plan.camera)
     span, zenith = frame_span_deg(camera)
     known = math.isfinite(span) and math.isfinite(zenith)
-    return {
-        "atmosphere_path": "one view for the whole frame",
+    path = "one view for the whole frame"
+    of_each_pixel: dict[str, Any] = {}
+    if made.views is not None:
+        v, u = made.views.zenith_deg.shape
+        path = f"each pixel: {u} x {v} control points from {len(made.views.nodes)} lattice views"
+        of_each_pixel["taken_at_the_centre_view"] = [
+            "the sampling-noise layers",
+            "the light of the surroundings",
+        ]
+    return of_each_pixel | {
+        "atmosphere_path": path,
         "one_view_suffices": one_view_suffices(span, zenith) if known else False,
         "frame_span_deg": span if known else None,
         "view_zenith_deg": camera.view_zenith_deg,
@@ -1412,16 +1490,16 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
 
 def _provenance(
     plan: RunPlan,
-    environment: Environment,
+    made: _Simulated,
     labels: dict[str, Any],
     stretch: dict[str, Any],
-    renderer: Renderer,
     materials: dict[str, str],
 ) -> Provenance:
+    environment, renderer = made.environment, made.renderer
     blurred = {} if plan.blur is None else {"blur": _blur_record(plan, plan.blur)}
     extra = blurred | {
         "acquisition": plan.bundle.acquisition.to_dict(),
-        "view_geometry": _view_record(plan),
+        "view_geometry": _view_record(plan, made),
         "assembly": environment.provenance.to_dict(),
         "surroundings": environment.provenance.environment,
         "labels": labels,

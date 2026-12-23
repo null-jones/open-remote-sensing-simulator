@@ -134,6 +134,10 @@ assume it). Aspect is measured from grid north (+y). No post or requested area m
   241 MB (macOS arm64, 2026-12-21), thinned to every second post by the default limit, 0.03 m
   off on a smooth surface.
 
+Terrain runs measure how much sky outside the mesh hides from the image only on the ground
+read for the shadow search (the view plus 200 m, and up to 5 km towards the sun), so high
+ground farther off on other sides goes unreported.
+
 ## Libraries for elevation files
 
 Inspected in the installed macOS arm64 wheels on 2026-12-21; Linux wheels were not inspected.

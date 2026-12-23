@@ -1,6 +1,9 @@
 """Flat scenes render as they did before repeated meshes were stored once (WP-1.18).
 
-The stored values were made by the code of main at cc161a3, before instancing. The exact hash
+The first values were made by the code of main at cc161a3, before instancing. WP-1.10h changed
+every image (random numbers keyed by pixel, sample and bounce, sky directions by brightness
+times cosine, the shadow split and linked noise groups) and the values were made again; over 48
+seeds the sums agree with the old code's (|z| < 0.4, 2 parts in 10,000). The exact hash
 holds on macOS arm64 with the locked packages, where it was made; the last bit of Embree and
 NumPy differs on other machines, so there the sums are compared within a tolerance.
 """
@@ -29,11 +32,11 @@ from orss.render.renderer import Renderer
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
 #: SHA-256 of every array below, in order
-HASH = "28af2d5ddb5ba51fb00499ecfdef4016a97992775b98bc980a89ebe1de72fda2"
+HASH = "3cab3a643bfd7107be9ec0721342c568c23b85b0b03751367868401339dcda20"
 #: sums of k_dir and k_sky over the image, per wavelength
 SUMS = (
-    (34.6129846308977, 54.45188569856691, 79.5776512875309),
-    (144.62431749142706, 229.7698188200593, 336.17457957193255),
+    (34.47933333223227, 54.5029853062224, 80.03708356443894),
+    (144.73737389966846, 229.24996869266033, 336.67947748303413),
 )
 
 

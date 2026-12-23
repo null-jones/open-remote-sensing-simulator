@@ -29,8 +29,8 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from orss.errors import (
+    InvalidCursorError,
     InvalidProductError,
-    InvalidProjectError,
     LimitExceededError,
     OrssError,
     ProductError,
@@ -317,6 +317,10 @@ def _layer(product: ZarrProduct, name: str) -> ZarrLayer:
     return product[name]
 
 
+#: what a cursor of :func:`list_products` holds: minus the write time, and the product's id
+_CURSOR_POSITION = re.compile(r"(-?[0-9]{1,30}):(.+)")
+
+
 def list_products(
     project: str | os.PathLike[str], *, limit: int = DEFAULT_PAGE, cursor: str | None = None
 ) -> ProductList:
@@ -324,7 +328,8 @@ def list_products(
     written; ties by id).
 
     Raises:
-        InvalidProjectError: a bad ``limit`` or ``cursor``.
+        InvalidProjectError: a bad ``limit``.
+        InvalidCursorError: a ``cursor`` this listing did not give.
     """
     root = Path(project)
     check_page_limit(limit)
@@ -332,11 +337,12 @@ def list_products(
     ids = sorted(ages, key=lambda i: (ages[i], i))
     start = 0
     if cursor is not None:
-        age, _, name = str(decode_cursor(cursor, "products")).partition(":")
-        try:
-            after = (int(age), name)
-        except ValueError:
-            raise InvalidProjectError("the cursor is not one of this listing") from None
+        position = _CURSOR_POSITION.fullmatch(str(decode_cursor(cursor, "products")))
+        if position is None:
+            raise InvalidCursorError(
+                "cursor is malformed; pass back the next_cursor of a previous page unchanged"
+            )
+        after = (int(position[1]), position[2])
         start = sum(1 for i in ids if (ages[i], i) <= after)
     page = ids[start : start + limit]
     summaries = []

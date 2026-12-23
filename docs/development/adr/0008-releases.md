@@ -61,7 +61,10 @@ Python 3.12.16 (the relocatable build mise installs), the packages of `uv.lock` 
 - The flat site preview ran from the moved folder in 22 s of CPU, with an empty atmosphere cache.
 - The same folder as a macOS disk image with LZMA came to 187 MB, more than the plain archive. Unexplained; WP-2.14g
   compares the formats and takes the smallest.
-- pyarrow is 126 MB of the total. Its Flight, S3 and Substrait parts (35 MB) look unused; WP-2.14c tries without.
+- pyarrow is 126 MB of the total. WP-2.14c leaves out its Flight and S3 parts, each a library that only its own binding
+  links. Its Substrait part stays: pyarrow's core links it, and without it pyarrow does not import.
+- **Built by WP-2.14c** (macOS arm64): 386 MB unpacked, 121 MB as tar.gz. The build fails above 135 MB compressed or
+  430 MB unpacked on macOS, and above 180 and 600 MB on Linux, where nothing has been measured yet.
 - **Guess** for the other systems, scaled by the wheels in the lock (89 MB macOS, 123 MB Windows, 149 MB Linux):
   downloads of about 150 MB for Windows and 180 MB for Linux.
 
@@ -195,7 +198,7 @@ has to be right:
 - Never without a click. The dialog names the source, size, licence and what works without it.
 - Addresses, sizes and SHA-256 sums are in the ORSS code, not read from the net. Download to a temporary file,
   compare, then rename. A wrong sum deletes the file and says so. An interrupted download can go on.
-- `orss data list | fetch <name> | import <folder> | remove <name>` does the same without a browser. `import` is the
+- `orss data list | get <name> | import <name> <folder> | remove <name>` does the same without a browser. `import` is the
   offline way: fetch on another computer, compare the same sums.
 - An installed ORSS looks in its data folder (section 6.4). Today it looks nowhere (`find_data.py`).
 
@@ -228,12 +231,15 @@ a list kept in the repository. The Studio shows it under About.
 must be settled before a download is offered:
 
 - `embreex` ships only its own licence, not those of the Embree and oneTBB libraries inside it. Both are Apache-2.0
-  upstream; their texts and notices have to be added.
-- `google-crc32c` does not name the `libcrc32c` inside it.
+  upstream, and the notices now add that text. Their own copyright and third-party notices are still missing: the wheel
+  has none, and PyPI has no source archive of `embreex`.
+- `google-crc32c` does not name the `libcrc32c` (BSD-3-Clause) inside it, and neither its wheel nor its source archive
+  on PyPI holds that text. A known gap.
 - SciPy names `libquadmath` but does not ship the text of the LGPL-2.1. It has to be added, with the source (question 2).
 - The private Python's licence file covers Python only, not the libraries built into it (OpenSSL, SQLite, xz and others).
 - Only the macOS arm64 wheels were read. The Linux wheels need the same look, NumPy's for `libquadmath` in particular.
-- `notices-check` only prints a bundled library that no text names. The release build has to fail on it.
+- `notices-check` and the release build fail on a bundled library that no text names. The exceptions are listed, with
+  their reasons, in `KNOWN_GAPS` of `scripts/notices.py`: `libcrc32c`, and `libquadmath` until question 2 is answered.
 
 ## 5. Trust
 
@@ -339,7 +345,7 @@ Linux: delete the folder. For these two the guide lists the folders above. **The
 |---|---|---|---|
 | WP-2.14a An `orss` that works when installed | Studio pages in the wheel; embreex a normal dependency; per-system folders; packs found when installed. Test: the wheel in an empty environment simulates the flat site | none | C |
 | WP-2.14b `orss studio` | The start command of 1.2, Quit and About in the Studio. Test: second start, taken port, no browser, job running at quit | a | B |
-| WP-2.14c The folder | A script builds the folder from the lock on any of the three systems, and the Linux archive. Test: moved to another path it simulates the flat site; size limit | a; `orss-core` as manylinux_2_28 | C |
+| WP-2.14c The folder | A script builds the folder from the lock on macOS or Linux, and the archive; Windows comes with WP-2.14e. Test: moved to another path it simulates the flat site; size limit | a; `orss-core` as manylinux_2_28 | C |
 | WP-2.14d Notices and sources | Notices, licence list, look inside binaries, source archive, SBOM. Test: a package without a licence stops the build | c, question 2 | C, and the owner reads the text |
 | WP-2.14e Windows port | `orss._os`, the 36 and the 10 places, a Windows job in `ci.yml`. Test: the default suite passes on Windows; cancelling leaves no process; two processes, one lock | none: start now | B, with a session on Windows |
 | WP-2.14f Workflow and smoke test | `release.yml`, steps 1 to 6, reference values, rehearsal tag | b, c, d, public repository | B for security, A for the reference values |

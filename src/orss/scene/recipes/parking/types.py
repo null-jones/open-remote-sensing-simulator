@@ -681,7 +681,7 @@ class LayoutType:
 
 
 TYPES: dict[str, LayoutType] = {
-    "blocks": LayoutType(blocks, 0.35, 4, 400),
+    "blocks": LayoutType(blocks, 0.35, 24, 400),
     "angled": LayoutType(angled, 0.15, 8, 400),
     "l_shape": LayoutType(l_shape, 0.12, 30, 400),
     "ring": LayoutType(ring, 0.15, 30, 400),

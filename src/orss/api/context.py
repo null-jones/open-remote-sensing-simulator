@@ -11,6 +11,7 @@ from orss.api.gate import Gate
 from orss.services.jobs import JobRunner
 from orss.services.projects import Workspace
 from orss.services.scene3d import SceneView
+from orss.services.studio import StudioSession
 
 __all__ = ["Context", "ContextDep", "ImageCache", "ViewCache"]
 
@@ -81,6 +82,8 @@ class Context:
     """The server is shutting down: event streams end."""
     token: str | None = None
     """The access token every request must present, or ``None`` on a loopback server."""
+    studio: StudioSession | None = None
+    """Set when ``orss studio`` started the server, which may then be told to quit."""
 
     def project(self, slug: str) -> Path:
         return self.workspace.path(slug)

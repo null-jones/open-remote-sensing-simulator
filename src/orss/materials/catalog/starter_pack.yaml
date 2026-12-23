@@ -5,7 +5,7 @@
 # (made at build time, flagged simulated). The pack file itself is not committed: build it with
 # orss.materials.starter_pack (and starter_transmittance_pack for the leaves).
 schema_version: "1.0.0"
-version: 1
+version: 2
 # The committed build request. Class rules are those of class_rules.yaml.
 request:
   selection:
@@ -61,6 +61,9 @@ classes:
       - "ecosis:651b4ae19dbf036835615691"
       - "ecosis:651b4ab49dbf036835615105"
       - "ecosis:651b4b8d9dbf0368356165ca"
+      - "ecosis:651b4b059dbf036835615a7e"
+      - "ecosis:651b4a989dbf036835614d56"
+      - "ecosis:651b4a959dbf036835614ce1"
     pairs:
       - ["ecosis:651b4a849dbf036835614a6e", "ecosis:651b4a849dbf036835614a6c"]
       - ["ecosis:651b4a809dbf0368356149d2", "ecosis:651b4a809dbf0368356149d0"]
@@ -77,6 +80,9 @@ classes:
       - ["ecosis:651b4ae19dbf036835615691", "ecosis:651b4ae19dbf036835615690"]
       - ["ecosis:651b4ab49dbf036835615105", "ecosis:651b4ab49dbf036835615104"]
       - ["ecosis:651b4b8d9dbf0368356165ca", "ecosis:651b4b8d9dbf0368356165c8"]
+      - ["ecosis:651b4b059dbf036835615a7e", "ecosis:651b4b059dbf036835615a7c"]
+      - ["ecosis:651b4a989dbf036835614d56", "ecosis:651b4a989dbf036835614d54"]
+      - ["ecosis:651b4a959dbf036835614ce1", "ecosis:651b4a959dbf036835614ce0"]
   vegetation.leaf_needle:
     test: green_leaf
     coverage: leaf
@@ -92,6 +98,10 @@ classes:
       - "ecosis:651b4afe9dbf0368356159b1"
       - "ecosis:651b4ac29dbf0368356152d5"
       - "ecosis:651b4abd9dbf036835615242"
+      - "ecosis:651b4b129dbf036835615be5"
+      - "ecosis:651b4aa29dbf036835614eb9"
+      - "ecosis:651b4b069dbf036835615a95"
+      - "ecosis:651b4b059dbf036835615a75"
     pairs:
       - ["ecosis:651b4abf9dbf03683561526a", "ecosis:651b4abf9dbf036835615268"]
       - ["ecosis:651b4aca9dbf0368356153be", "ecosis:651b4ac99dbf0368356153bc"]
@@ -104,6 +114,10 @@ classes:
       - ["ecosis:651b4afe9dbf0368356159b1", "ecosis:651b4afe9dbf0368356159b0"]
       - ["ecosis:651b4ac29dbf0368356152d5", "ecosis:651b4ac29dbf0368356152d4"]
       - ["ecosis:651b4abd9dbf036835615242", "ecosis:651b4abd9dbf036835615240"]
+      - ["ecosis:651b4b129dbf036835615be5", "ecosis:651b4b129dbf036835615be4"]
+      - ["ecosis:651b4aa29dbf036835614eb9", "ecosis:651b4aa29dbf036835614eb8"]
+      - ["ecosis:651b4b069dbf036835615a95", "ecosis:651b4b069dbf036835615a94"]
+      - ["ecosis:651b4b059dbf036835615a75", "ecosis:651b4b059dbf036835615a74"]
   surface.lawn:
     test: green_grass
     coverage: field

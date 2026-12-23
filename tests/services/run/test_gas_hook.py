@@ -7,8 +7,11 @@ import pytest
 from tests.services.run.conftest import RunWriter, plate_scene
 
 from orss.atmosphere.gas import GasTable, save_gas_table
+from orss.services.run import plan as plan_module
 from orss.services.run import run_file
+from orss.services.run.estimate import gas_views_seconds, with_gas_atmosphere
 from orss.services.run.plan import plan_run
+from orss.services.run.views import frame_views
 from orss.services.specs.crosscheck import load_run_bundle
 
 
@@ -52,6 +55,32 @@ def test_the_input_hash_and_identity_include_the_gas_table(
     assert with_table.time_max_s > without.time_max_s
 
 
+def test_the_estimate_counts_the_views_of_a_wide_frame(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.14d: as measured, 240 views at 400 to 2500 nm take 48 s and 0.59 GB more than one."""
+    path = tmp_path / "gas.npz"
+    save_gas_table(transparent_table(1e-27), path)
+    monkeypatch.setenv("ORSS_GAS_TABLE", str(path))
+    run = write_run(plate_scene(), atmosphere="midlatitude_summer_clear")
+    bundle = load_run_bundle(run)
+    wide = plan_run(bundle, run.parent)
+    views, _ = frame_views(wide)
+    assert views is not None
+    monkeypatch.setattr(plan_module, "frame_views", lambda _: (None, None))
+    one = plan_run(bundle, run.parent).estimate
+    span_nm = float(wide.grid.wavelength_nm[-1] - wide.grid.wavelength_nm[0])
+    assert wide.estimate.time_s - one.time_s == pytest.approx(
+        gas_views_seconds(span_nm, len(views.nodes)), rel=1e-9, abs=0
+    )
+    assert wide.estimate.memory_bytes > one.memory_bytes
+
+    most = with_gas_atmosphere(one, 2100.0, 240)
+    least = with_gas_atmosphere(one, 2100.0)
+    assert most.time_s - least.time_s == pytest.approx(48.0, rel=0.05, abs=0)
+    assert most.memory_bytes - least.memory_bytes == pytest.approx(0.59e9, rel=0.05, abs=0)
+
+
 def test_the_long_wait_is_announced_only_when_it_happens(
     write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -66,5 +95,6 @@ def test_the_long_wait_is_announced_only_when_it_happens(
         stages: list[str] = []
         run_file(run, tmp_path / name, progress=lambda _, stage, s=stages: s.append(stage))
         said.append([text for text in stages if "atmosphere" in text])
-    assert "half a minute" in said[0][0]
+    # the default frame is wide enough for a view in each pixel
+    assert "views (about" in said[0][0]
     assert said[1] == ["reading the atmosphere from the cache"]

@@ -72,7 +72,7 @@ Airmass `1/μ` as the coordinate, or `ln T` as the quantity, made no consistent 
 
 **In the image.** Tables are formed at control points on a grid fixed to the image, at most 2° of view direction apart, by the cubic above, and blended bilinearly between them per pixel, two control rows at a time. This holds assembly to 4 times the node arithmetic (16 times if each pixel used its cubic stencil) and memory to about 0.13 GB for a 90° frame at 2101 wavelengths. The 2° spacing is **not yet measured**; the expected extra error is below 0.05 %, and it must be shown.
 
-**Cost** (measured on one loaded core). One solve pair costs 76 ms CPU at 32 streams and 2.7 ms at 8; evaluating 112 views instead of 1 adds 2.6 ms and 0.24 ms: **about +3 % and +9 %**. Gas products (`cell_mean`, `assembly_products`) take 1 ms per node at 400–1000 nm and 4 ms at 400–2500 nm: under 0.5 s for all 112. A node holds about 86 arrays: 0.4 MB and 1.4 MB for those two grids, at most 160 MB. The increase in assembly time is unmeasured.
+**Cost** (measured on one loaded core). One solve pair costs 76 ms CPU at 32 streams and 2.7 ms at 8; evaluating 112 views instead of 1 adds 2.6 ms and 0.24 ms: **about +3 % and +9 %**. Gas products and each node's tables take about 0.08 s of main-process CPU per node at 400–1000 nm and 0.2 s at 400–2500 nm, measured on the built code (1 view 2 s, 60 views 14 s, 240 views 50 s; an earlier figure of 1 and 4 ms here was wrong). A node holds about 86 arrays; in a run, 240 views take 0.94 GB against 0.35 GB for one at 400–2500 nm, which the run's estimate counts. The increase in assembly time is unmeasured.
 
 **Cache.** One entry per node, keyed as today plus the lattice indices and a lattice version. Vectorised evaluation differs from a single evaluation by up to 1e-14 (measured), so a node must never share a key with a one-angle table; the full lattice is always evaluated, so a node's bytes do not depend on which frame asked first. The default 500 MB bound holds 3 full-lattice sets at 2101 wavelengths, more when a frame touches few nodes.
 
@@ -132,6 +132,8 @@ Where these differ from the text above, these hold.
 
 - Amended in WP-1.14c: control points are at most 1° apart, not 2°. At 2° the blend differs from interpolation by up to 0.47 % (above the 0.05 % expected here), at 1° by up to 0.12 %. Satellite ranges differ from the flat ones by 1.7 % at 30° off nadir (33° at the ground) from 600 km.
 - Amended after the review of WP-1.14c: the 1° is measured between the view directions at the ground, each from its own vertical, not at the camera; from 35 786 km the two differ ninefold.
+- Built in WP-1.14d: a wide frame solves the lattice only; what has one view (environment, sky bases, noise) takes tables interpolated at the centre's. The assembly scales, per pixel, the light leaving it (formed once, with the centre's tables) by `T_up` times the change of the direct two-way ratio, and adds the path and surroundings' light: exact without gas lines, and two spectra to blend per pixel instead of twelve. The one-view error estimate (`view_angle_error`) is made only for frames with one view.
+- **Release note (WP-1.14d).** A frame too wide for one view now gives each pixel the atmosphere of its own view, so its radiance differs from that of earlier versions, by some percent towards the edges; narrow frames are unchanged. Sampling-noise layers, the light of the surroundings and the live picture still use the centre's view.
 
 ## Testing
 

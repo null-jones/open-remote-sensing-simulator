@@ -41,6 +41,7 @@ from orss.geo.terrain import (
     Thinning,
     build_terrain,
     geographic_box,
+    mesh_spacing_m,
     refine_terrain,
     shadow_margin_m,
 )
@@ -65,6 +66,7 @@ __all__ = [
     "build_terrain",
     "from_utm",
     "geographic_box",
+    "mesh_spacing_m",
     "read_elevation",
     "refine_terrain",
     "shadow_margin_m",

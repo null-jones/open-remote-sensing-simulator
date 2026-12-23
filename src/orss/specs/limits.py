@@ -69,7 +69,7 @@ def _build(tp: Any, constraints: list[Any], depth: int = 0) -> _Plan | None:
     max_length = next((c.max_length for c in found if isinstance(c, annotated_types.MaxLen)), None)
     plan = _Plan(max_length)
     if (tagged := _union_variants(core)) is not None:
-        variants = {tag: _model_plan(model, depth + 1) for tag, model in tagged.items()}
+        variants = {tag: _build(member, [], depth + 1) for tag, member in tagged.items()}
         if any(variants.values()):
             select = next(
                 (
@@ -126,12 +126,12 @@ def _clean(
     node: object, plan: _Plan | None, path: tuple[str | int, ...], out: list[Oversize]
 ) -> Any:
     if isinstance(node, dict):
-        if plan is not None and plan.max_length is not None and len(node) > plan.max_length:
-            out.append(Oversize(path, len(node), plan.max_length))
-            return _DROP
         if plan is not None and plan.variants is not None:
             tag = node.get("type") if plan.select is None else plan.select(node)
             plan = plan.variants.get(tag) if isinstance(tag, str) else None
+        if plan is not None and plan.max_length is not None and len(node) > plan.max_length:
+            out.append(Oversize(path, len(node), plan.max_length))
+            return _DROP
         rebuilt: list[tuple[Any, Any]] = []
         changed = False
         taken: set[str] = set()

@@ -49,7 +49,7 @@ mise run studio-setup
 mise run studio-build
 ```
 
-The car park example needs measured material spectra, about 150 MB that are not part of this repository. Put [these five files](docs/guides/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/`, then:
+The car park example needs measured material spectra, about 150 MB that are not part of this repository. Fetch them with `mise exec -- uv run orss data get openspeclib` ([data on request](docs/guides/data.md)), or put [the five files](docs/guides/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/` yourself, then:
 
 ```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace

@@ -1535,6 +1535,12 @@
             "title": "Api Version",
             "type": "string"
           },
+          "can_quit": {
+            "default": false,
+            "description": "Started by `orss studio`: the Studio offers to quit.",
+            "title": "Can Quit",
+            "type": "boolean"
+          },
           "materials_problem": {
             "anyOf": [
               {
@@ -2790,7 +2796,7 @@
         "additionalProperties": false,
         "properties": {
           "relative_standard_error": {
-            "description": "upper estimate of the standard error over the radiance: the median over each finished tile, averaged over the finished pixels",
+            "description": "estimate of the standard error over the radiance: the root mean square over each finished tile, averaged over the finished pixels",
             "title": "Relative Standard Error",
             "type": "number"
           },
@@ -3956,6 +3962,20 @@
         "title": "ProjectSummary",
         "type": "object"
       },
+      "Proof": {
+        "properties": {
+          "proof": {
+            "description": "The nonce, keyed with this server's access token.",
+            "title": "Proof",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proof"
+        ],
+        "title": "Proof",
+        "type": "object"
+      },
       "Qualities": {
         "additionalProperties": false,
         "description": "A run at each quality it can be asked for.",
@@ -3998,6 +4018,56 @@
           "can_run"
         ],
         "title": "QualityCheck",
+        "type": "object"
+      },
+      "QuitRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "jobs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "keep"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What becomes of jobs that have not ended; needed only if there are any.",
+            "title": "Jobs"
+          }
+        },
+        "title": "QuitRequest",
+        "type": "object"
+      },
+      "QuitResult": {
+        "properties": {
+          "quit": {
+            "description": "False: nothing was done, because jobs need a choice.",
+            "title": "Quit",
+            "type": "boolean"
+          },
+          "running_jobs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Jobs that had not ended when asked; null if that could not be told.",
+            "title": "Running Jobs"
+          }
+        },
+        "required": [
+          "quit",
+          "running_jobs"
+        ],
+        "title": "QuitResult",
         "type": "object"
       },
       "RegionSpectrum": {
@@ -10284,6 +10354,112 @@
         "summary": "Schema",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/api/v1/studio/hello": {
+      "get": {
+        "description": "Proof, without a token, that this server holds the token of the running Studio.",
+        "operationId": "helloStudio",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "nonce",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Nonce",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proof"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Hello",
+        "tags": [
+          "studio"
+        ]
+      }
+    },
+    "/api/v1/studio/quit": {
+      "post": {
+        "description": "End the server. With jobs that have not ended, or that cannot be read, and no choice of\nwhat becomes of them, nothing is done and their number is returned.",
+        "operationId": "quitStudio",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuitResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Quit Studio",
+        "tags": [
+          "studio"
         ]
       }
     },

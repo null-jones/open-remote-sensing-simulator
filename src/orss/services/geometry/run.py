@@ -22,6 +22,7 @@ from orss.services.geometry.models import GeometryReport, Qualities, QualityChec
 from orss.services.geometry.plan import draw_plan, ground_shapes
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_classes import class_catalog
 from orss.services.specs.acquisition import effective_acquisition
 from orss.services.specs.crosscheck import (
     RunBundle,
@@ -204,13 +205,22 @@ def _sharpness(bundle: RunBundle) -> list[Issue]:
     ]
 
 
-def check_run_file(run_path: Path) -> RunCheck:
-    """Load a run file and check it.
+def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = None) -> RunCheck:
+    """Load a run file and check it. ``materials`` is the path of a saved material pack, used
+    as ``orss run --pack`` uses it: its classes and spectrum ids are what the run may name.
 
     Raises:
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
+        MaterialError: ``materials`` cannot be read (only if the scene takes spectra from it).
     """
-    bundle = load_run_bundle(run_path)
+    pack = None
+    if materials is None:
+        bundle = load_run_bundle(run_path, catalog=class_catalog())
+    else:
+        # Imported here: the run services load the renderer's modules.
+        from orss.services.run.plan import load_run
+
+        bundle, pack = load_run(run_path, materials)
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
@@ -218,7 +228,7 @@ def check_run_file(run_path: Path) -> RunCheck:
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
-    if spectra := spectra_issues(check.bundle):
+    if spectra := spectra_issues(check.bundle, pack=pack):
         raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
 
@@ -319,7 +329,8 @@ def check_project_run(
                 texts[pin.kind] = get_document(root, pin.kind, name, pin.revision.revision_id).text
     else:
         run_text, texts, _ = candidate_run(root, run_name, overrides)
-    run_result = check_text(run_text, kind="run")
+    catalog = class_catalog()
+    run_result = check_text(run_text, kind="run", catalog=catalog)
     run = run_result.spec
     if not isinstance(run, RunSpec):  # pragma: no cover - validated above
         raise SpecValidationError(run_result.errors)
@@ -331,7 +342,7 @@ def check_project_run(
         if kind not in texts:
             specs.append(load_preset(kind, reference.preset))
             continue
-        result = check_text(texts[kind], kind=kind, source=reference.path)
+        result = check_text(texts[kind], kind=kind, source=reference.path, catalog=catalog)
         specs.append(result.spec)
         issues += result.issues
     scene, sensor, atmosphere = specs

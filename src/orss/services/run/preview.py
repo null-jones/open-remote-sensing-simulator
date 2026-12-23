@@ -43,8 +43,8 @@ class _Model(BaseModel):
 class NoiseEstimate(_Model):
     wavelength_nm: float
     relative_standard_error: float = Field(
-        description="upper estimate of the standard error over the radiance: the median over "
-        "each finished tile, averaged over the finished pixels"
+        description="estimate of the standard error over the radiance: the root mean square "
+        "over each finished tile, averaged over the finished pixels"
     )
 
 
