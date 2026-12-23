@@ -5,20 +5,16 @@ The Studio is the browser interface of ORSS: projects, documents, runs and the i
 
 ## Start it
 
-With [mise](https://mise.jdx.dev) and git installed, copy:
+[Getting started](getting-started.md#1-install) installs ORSS and the Studio. Then, in the checkout:
 
 ```bash
-git clone https://github.com/null-jones/open-remote-sensing-simulator.git
-cd open-remote-sensing-simulator
-mise trust
-mise run setup
-mise run studio-setup
-mise run studio-build
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
 Then open <http://127.0.0.1:8000/>. Ctrl+C stops the server. The workspace folder is created
-if it is not there; it holds your projects.
+if it is not there; it holds your projects. After a `git pull`, run `mise run setup` and
+`mise run studio-build` again. If the browser says the Studio has not been built, run
+`mise run studio-build` and reload. Port 8000 taken? Add `--port 8010`.
 
 The **Car park example** needs measured spectra, which are not in the repository.
 [Get them](getting-started.md#2-get-the-spectra) into `data/openspeclib/v0.3.0/` before you start

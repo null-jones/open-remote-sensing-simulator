@@ -8,7 +8,8 @@ Start with [getting started](getting-started.md): from a fresh clone to a pictur
 | Run a simulation from the command line | [Running a simulation](running.md) |
 | Describe my own sensor, scene, air or run | [Spec documents](specs.md), and [working examples](../../examples/README.md) |
 | Make a car park or a lawn from a few numbers | [Recipes](recipes.md) |
-| Build a scene from an OpenStreetMap extract (Python only) | [OpenStreetMap](osm.md) |
+| Simulate a place from an OpenStreetMap extract (Python only) | [A scene from OpenStreetMap](osm.md) |
+| Simulate a place on its real terrain | [A scene on real terrain](terrain.md) |
 | Make labelled images for machine learning | [Datasets and image chips](datasets.md) |
 | Read the output files in my own code | [Products](products.md) |
 | Let a language model build and run simulations | [MCP server](mcp.md) |
