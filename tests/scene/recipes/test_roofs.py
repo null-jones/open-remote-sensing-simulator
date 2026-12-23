@@ -205,4 +205,4 @@ def test_a_measured_membrane_has_no_light_hand_drawn_patch() -> None:
     assert not any("silt" in name or "repair_old" in name for name in use.table)
     silt = [x for x in surface["layers"] if x["name"] == "silt"]
     assert silt
-    assert all(x["strength"][1] <= 0.15 for x in silt)
+    assert all(x["strength"][1] <= 0.06 for x in silt)

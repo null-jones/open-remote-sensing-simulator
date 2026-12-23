@@ -303,7 +303,7 @@ def _membrane(
     # silt is measured soil, thin, and an old repair is the roof itself, a little darker
     silt_strength = (0.35, 0.7)
     if use.from_pack("membrane"):
-        dust, silt_strength = use("dirt"), (0.05, 0.15)
+        dust, silt_strength = use("dirt"), (0.02, 0.06)
         old, old_factor = use("membrane"), 0.85
     else:
         dust = use.tone("roof_silt", "membrane", "concrete", 0.3)
