@@ -8,6 +8,7 @@ tested against it (tests/render/test_rust_loop.py).
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from types import ModuleType
 from typing import Any
 
@@ -21,6 +22,7 @@ from orss.render.camera import Camera
 from orss.render.geometry import Geometry
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Hits
+from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import GLOSS, LEAF, MaterialTable
 from orss.render.sampling import SkyImportance
 from orss.render.tracer import TraceResult, TraceScene, TraceSettings, group_estimates
@@ -28,6 +30,8 @@ from orss.render.tracer import TraceResult, TraceScene, TraceSettings, group_est
 __all__ = [
     "LOOP_CHOICES",
     "UNSUPPORTED_FEATURES",
+    "LayerHits",
+    "answer_layers",
     "camera_row",
     "compile_scene",
     "hit_tables",
@@ -41,17 +45,16 @@ __all__ = [
 #: the most a tile of the core may hold, unless the renderer allows more
 DEFAULT_BUDGET_BYTES = 4 * 2**30
 #: what :meth:`orss_core.Tile.wanted` answers
-_DONE, _HITS = 0, 1
+_DONE, _HITS, _LAYERS = 0, 1, 3
 
 
 #: the values of ``ORSS_CORE`` under which the core's loop traces what it can. ``auto`` joins
 #: once the loop has been reviewed and proven on Linux: then this is ``("rust", "auto")``
 LOOP_CHOICES: tuple[str, ...] = ("rust",)
 
-#: what the loop does not do yet (WP-1.16d2 and d3): a scene with any of these is traced by the
+#: what the loop does not do yet (WP-1.16d3): a scene with any of these is traced by the
 #: Python tracer, whole
 UNSUPPORTED_FEATURES = (
-    "layered surfaces",
     "terrain",
     "gloss",
     "glass or bare metal",
@@ -67,11 +70,11 @@ def unsupported_features(
     """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
     table = scene.materials
     needed = (
-        scene.layered is not None,
         scene.terrain is not None,
         bool((table.kind == GLOSS).any()),
         table.has_specular,
-        bool(table.textures),
+        bool(table.textures)
+        or (scene.layered is not None and any(e.under_map for e in scene.layered.entries)),
         not supported_sky(sky),
         settings.samples_per_pixel > 1 << 16,
     )
@@ -181,6 +184,73 @@ def material_rows(table: MaterialTable) -> list[tuple[bool, int, int, float]]:
     ]
 
 
+def layer_rows(layered: LayeredSurfaces | None) -> tuple[object, ...] | None:
+    """The layered surfaces for the core."""
+    if layered is None:
+        return None
+    entries = [(e.materials.tolist(), e.classes.tolist(), e.mixed) for e in layered.entries]
+    return layered.entry_of.tolist(), entries
+
+
+@dataclass(frozen=True, eq=False)
+class LayerHits:
+    """What the loop asks about hits on layered surfaces.
+
+    ``points_m`` ``(n, 3)`` is relative to the scene's origin; ``face`` and ``instance`` are
+    -1 on the ground; ``material`` is the marker's material table row. ``source`` and ``pick``
+    ``(m,)``: each pick's hit and its random number in [0, 1); empty where nothing is picked.
+    """
+
+    points_m: NDArray[np.float64]
+    face: NDArray[np.int64]
+    instance: NDArray[np.int64]
+    material: NDArray[np.int64]
+    source: NDArray[np.int64]
+    pick: NDArray[np.float64]
+
+
+def answer_layers(
+    layered: LayeredSurfaces, origin_m: np.ndarray, hits: LayerHits
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """The area fractions at ``hits``, ``(n, widest surface)``, and the material table row of
+    each pick: the one place where the loop needs the layered surfaces, which stay in Python
+    until WP-1.16c."""
+    count = len(hits.material)
+    parts = layered.fractions(hits.material, hits.points_m[:, :2] + origin_m[:2])
+    fractions = np.zeros((count, max(len(e.materials) for e in layered.entries)))
+    for at, rows, weights, _, _ in parts:
+        fractions[at, : len(rows)] = weights.T
+    picked = hits.material[hits.source]
+    if len(picked):
+        # the fractions of each hit once for every pick made there
+        of_picks: list[Part] = []
+        for at, rows, weights, classes, under_map in parts:
+            place = np.full(count, -1, np.int64)
+            place[at] = np.arange(len(at))
+            found = place[hits.source]
+            have = np.flatnonzero(found >= 0)
+            if len(have):
+                of_picks.append((have, rows, weights[:, found[have]], classes, under_map))
+        layered.pick(of_picks, picked, hits.pick)
+    return fractions, picked
+
+
+def _layers(tile: Any, scene: TraceScene, count: int) -> None:
+    assert scene.layered is not None  # noqa: S101
+    picks = tile.picks()
+    hits = LayerHits(
+        np.empty((count, 3)),
+        np.empty(count, np.int64),
+        np.empty(count, np.int64),
+        np.empty(count, np.int64),
+        np.empty(picks, np.int64),
+        np.empty(picks),
+    )
+    tile.layer_request({name: array.ravel() for name, array in vars(hits).items()})
+    fractions, picked = answer_layers(scene.layered, scene.geometry.origin_m, hits)
+    tile.layers(fractions.ravel(), np.ascontiguousarray(picked, np.int64))
+
+
 def compile_scene(
     core: ModuleType,
     scene: TraceScene,
@@ -206,6 +276,7 @@ def compile_scene(
             ].tolist(),
             sky=sky_rows(sky),
             importance=importance,
+            layers=layer_rows(scene.layered),
         )
 
 
@@ -266,6 +337,9 @@ def trace_block(
             wanted, count = tile.wanted()
             if wanted == _DONE:
                 break
+            if wanted == _LAYERS:
+                _layers(tile, scene, count)
+                continue
             origin = np.empty((count, 3), np.float32)
             direction = np.empty((count, 3), np.float32)
             tile.rays(origin.ravel(), direction.ravel())

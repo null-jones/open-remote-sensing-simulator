@@ -11,6 +11,7 @@ pub const MAX_BOUNCES: u64 = 1024;
 /// The first dimension of each purpose.
 pub mod purpose {
     pub const JITTER: u64 = 0;
+    pub const PICK: u64 = 2;
     pub const SKY: u64 = 3;
     pub const MIXTURE: u64 = 5;
     pub const BSDF: u64 = 6;

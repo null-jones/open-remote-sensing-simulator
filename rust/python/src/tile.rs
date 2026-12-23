@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use orss_kernel::histories::Merged;
+use orss_kernel::layers::Answer;
 use orss_kernel::trace::{self, Block, Settings, Traced, Wanted};
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
@@ -139,15 +140,47 @@ impl Tile {
         })
     }
 
-    /// (what is wanted, how many rays): 0 done, 1 nearest hits, 2 occlusion.
+    /// (what is wanted, how many): 0 done, 1 nearest hits of that many rays, 2 their
+    /// occlusion, 3 the layers at that many hits ([`Tile::layer_request`]).
     fn wanted(&mut self) -> PyResult<(u8, usize)> {
         let tile = self.running()?;
-        let kind = match tile.wanted() {
-            Wanted::Done => 0,
-            Wanted::Hits => 1,
-            Wanted::Occlusion => 2,
+        Ok(match tile.wanted() {
+            Wanted::Done => (0, 0),
+            Wanted::Hits => (1, tile.rays().len()),
+            Wanted::Occlusion => (2, tile.rays().len()),
+            Wanted::Layers => (3, tile.request().points_m.len()),
+        })
+    }
+
+    /// How many picks the layer request asks for.
+    fn picks(&mut self) -> PyResult<usize> {
+        Ok(self.running()?.request().pick.len())
+    }
+
+    /// The hits on layered surfaces, written into the arrays of `out`
+    /// (`orss.render.rust_loop.LayerHits`).
+    fn layer_request(&mut self, py: Python<'_>, out: &Bound<'_, PyDict>) -> PyResult<()> {
+        let request = self.running()?.request();
+        write(py, out, "points_m", request.points_m.as_flattened())?;
+        write(py, out, "face", &request.face)?;
+        write(py, out, "instance", &request.instance)?;
+        write(py, out, "material", &request.material)?;
+        write(py, out, "source", &request.source)?;
+        write(py, out, "pick", &request.pick)
+    }
+
+    /// The fractions (hits, widest surface) and the rows picked.
+    fn layers(
+        &mut self,
+        py: Python<'_>,
+        fractions: PyBuffer<f64>,
+        picked: PyBuffer<i64>,
+    ) -> PyResult<()> {
+        let answer = Answer {
+            fractions: copy_in(py, &fractions)?,
+            picked: copy_in(py, &picked)?,
         };
-        Ok((kind, tile.rays().len()))
+        self.run(py, move |tile| tile.layers(answer))
     }
 
     /// The rays asked about, written into `origin` and `direction` (n * 3,).

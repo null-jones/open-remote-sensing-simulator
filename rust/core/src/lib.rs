@@ -12,6 +12,7 @@ pub mod camera;
 mod error;
 pub mod geometry;
 pub mod histories;
+pub mod layers;
 pub mod net;
 pub mod noise;
 pub mod sky;

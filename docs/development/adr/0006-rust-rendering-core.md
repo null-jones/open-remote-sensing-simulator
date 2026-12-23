@@ -260,8 +260,11 @@ in `embree_c.py` (`max_isa=avx2` on x86, room for a `RayHit16` behind `rtcOcclud
 owned by each call), and the core needs no `unsafe`. Layer fractions and picks (d2) are handed
 back in the same way, as material and position, until layers are in Rust.
 
+**Detail maps moved from d3 to d2** (2026-12-23), because the worn car park, on which d2 is to be
+proved, carries texture maps and would otherwise stay in the Python tracer whole.
+
 **Other features.** Gloss and glint (d3) are ported; glint adds up to two occlusion batches a
-bounce. Detail maps (d3) are textures passed once as tables. The random streams of WP-1.10h make
+bounce. Detail maps (d2) are textures passed once as tables. The random streams of WP-1.10h make
 every number a hash of (key, pixel, sample, bounce, purpose), which the core computes itself; the
 sky importance table is built in Python and passed in.
 

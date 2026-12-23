@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use orss_kernel::geometry::{self, Geometry, Ground, Hits};
+use orss_kernel::layers::{Entry, Layers};
 use orss_kernel::sky::Sky;
 use orss_kernel::trace;
 use orss_kernel::truth::Names;
@@ -40,6 +41,24 @@ fn finite(values: &[f64], name: &str) -> PyResult<()> {
         Ok(())
     } else {
         Err(input_error(name, "must be finite"))
+    }
+}
+
+/// The entry of each material table row, and per entry its rows, their classes and whether the
+/// marker is the mixture itself.
+pub(crate) type LayersRow = (Vec<i32>, Vec<(Vec<u32>, Vec<i64>, bool)>);
+
+fn layers_of((entry_of, entries): LayersRow) -> Layers {
+    Layers {
+        entry_of,
+        entries: entries
+            .into_iter()
+            .map(|(rows, classes, mixed)| Entry {
+                rows,
+                classes,
+                mixed,
+            })
+            .collect(),
     }
 }
 
@@ -94,7 +113,7 @@ impl Scene {
     /// `tables` holds the geometry and per material row the names of its components.
     #[new]
     #[pyo3(signature = (tables, *, ground_material, ground_class, ground_origin_m, materials,
-                        n_names, n_classes, keys, sky, importance))]
+                        n_names, n_classes, keys, sky, importance, layers=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         tables: &Bound<'_, PyDict>,
@@ -107,6 +126,7 @@ impl Scene {
         keys: Vec<u64>,
         sky: Vec<BasisRow>,
         importance: Option<ImportanceRow>,
+        layers: Option<LayersRow>,
     ) -> PyResult<Self> {
         let scene = trace::Scene {
             geometry: geometry_of(tables)?,
@@ -119,6 +139,7 @@ impl Scene {
                 .into_iter()
                 .map(material_of)
                 .collect::<PyResult<_>>()?,
+            layers: layers.map(layers_of).unwrap_or_default(),
             names: Names {
                 first: array(tables, "material_name")?,
                 second: array(tables, "second_name")?,

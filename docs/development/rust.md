@@ -32,13 +32,15 @@ records it in its provenance (`tracer.loop` and `tracer.not_in_the_rust_loop`). 
 any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES`), also under
 `ORSS_CORE=rust`:
 
-- layered surfaces
 - terrain
 - gloss
 - glass or bare metal
 - texture maps
 - a sky basis other than the isotropic and tabulated ones
 - more than 65,536 samples per pixel
+
+Layered surfaces are traced by the loop, but their area fractions and picks are asked of Python
+(`rust_loop.answer_layers`, one call a bounce of a batch) until WP-1.16c.
 
 The two loops draw the same random numbers and, on macOS arm64, the same rays: `rust/core/src/trig.rs`
 reproduces NumPy's `float32` sine and cosine, which differ from the C library's in the last bit for
