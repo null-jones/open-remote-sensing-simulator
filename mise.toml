@@ -206,6 +206,13 @@ description = "Build the folder of a download, with its own Python, and its arch
 depends = ["studio-build"]
 run = "uv run --locked python scripts/build_release.py"
 
+# actionlint for the GitHub workflows, at the version and hash of uv.lock (the group `workflows`,
+# which no other task installs). The first run downloads the program. Not part of `check`.
+[tasks.lint-workflows]
+description = "Check the GitHub workflows with actionlint; run after changing one"
+# shellcheck is not pinned here, so it is left out: the result would depend on the machine.
+run = "uv run --locked --isolated --only-group workflows actionlint -shellcheck="
+
 # The documentation site (website/, scripts/site.py). Its dependencies are the uv group `docs`
 # and KaTeX from website/pnpm-lock.yaml; `setup` installs neither.
 [tasks.site-setup]
