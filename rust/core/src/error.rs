@@ -27,7 +27,11 @@ impl Error {
         match self {
             Self::Point => "points_m",
             Self::Budget => "memory",
-            Self::Sum(name) | Self::Number(name) | Self::Length(name) | Self::Index(name) | Self::Limit(name) => name,
+            Self::Sum(name)
+            | Self::Number(name)
+            | Self::Length(name)
+            | Self::Index(name)
+            | Self::Limit(name) => name,
         }
     }
 
