@@ -141,6 +141,11 @@ labels. It returns a job_id and an estimate at once; watch_job shows progress an
 the picture and the warnings. Use preview=true first. Tell the user the warnings: results are
 not yet validated against field measurements.
 
+## 3D models
+Scenes may use published 3D models that are downloaded on demand. new_scene, check_documents
+and plan_dataset report missing_models with their size. Tell the user the size, then call
+fetch_models and follow the job with watch_job.
+
 ## Datasets (training images)
 write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the
 splits, the time and the disk, then start_dataset: it returns a job_id at once. watch_job

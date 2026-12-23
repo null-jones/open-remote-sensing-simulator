@@ -49,6 +49,8 @@ _CONSTRUCTORS: dict[type[OrssError], Any] = {
     PackLicenceError: lambda c: c("licence", spectrum_id="s1"),
     errors.InvalidSurfaceParameterError: lambda c: c("coverage", "must be 0 to 1"),
     errors.AssetLibraryError: lambda c: c("no such directory"),
+    errors.DuplicateModelError: lambda c: c("van", "a/van", "b/van"),
+    errors.ModelsMissingError: lambda c: c(["van"], "for this scene"),
     errors.InvalidRecipeParameterError: lambda c: c("bays", "must be at most 400"),
     MixedScaleError: lambda c: c("mixed", class_name="soil", scales={"sample": 2, "canopy": 1}),
     UnsupportedProjectVersionError: lambda c: c("new", found=3, supported=1),

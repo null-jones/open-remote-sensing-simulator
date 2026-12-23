@@ -4,10 +4,15 @@ not one picked.
 The oracles for the radiance are closed forms (flat ground, and ground beside a long wall with
 two vertices to each path) and the same renderer with the averaging switched off (one material
 picked at every hit), which has the same expectation.
+
+Every test runs under the Python tracer and, where the core is installed, under the Rust loop
+too (a render that the loop cannot do stays in Python).
 """
 
 from __future__ import annotations
 
+import importlib.util
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -16,6 +21,7 @@ import numpy as np
 import pytest
 from tests.render.render_helpers import WL, curve, renders, settings, small_camera, z_of_means
 
+from orss import rust_core
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
 from orss.render import split, tracer
@@ -28,6 +34,16 @@ SUN = (40.0, 150.0)
 RHO = {"low": 0.15, "high": 0.75, "paint": 0.45, "grey": 0.3}
 #: brighter towards one side: a second sky basis whose share differs from the first's
 GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(36)]] * 13)
+
+
+CORES = ["python"]
+if importlib.util.find_spec("orss_core") or os.environ.get("ORSS_REQUIRE_RUST") == "1":
+    CORES.append("rust")
+
+
+@pytest.fixture(autouse=True, params=CORES)
+def _loop(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, request.param)
 
 
 def document(*, wall: bool) -> dict[str, Any]:
@@ -124,6 +140,8 @@ def maker(
 def picked(make: Callable[[int], Renderer], count: int, entropy: int) -> tuple[Any, Any]:
     """``renders`` with one material picked at every hit, the camera hit included."""
     with pytest.MonkeyPatch.context() as patch:
+        # the switch is in the Python tracer: the Rust loop always splits, so keep to Python
+        patch.setenv(rust_core.CHOICE_VARIABLE, "python")
         patch.setattr(tracer, "split_first_hits", lambda *args: None)
         return renders(make, count, entropy)
 
@@ -145,6 +163,8 @@ def test_flat_ground_is_exact_at_every_sample_count() -> None:
         assert block.k_dir == pytest.approx(np.repeat(sun, len(WL), -1), rel=1e-5, abs=0)
     # pixels are mixtures, and picking one material for each sample does not give them exactly
     with pytest.MonkeyPatch.context() as patch:
+        # the switch is in the Python tracer: the Rust loop always splits, so keep to Python
+        patch.setenv(rust_core.CHOICE_VARIABLE, "python")
         patch.setattr(tracer, "split_first_hits", lambda *args: None)
         (other,) = maker(scene, samples_per_pixel=16)(7).tiles()
     assert np.median(np.abs(other.transfer(WL).k_sky[0][..., 0] - rho)) > 0.01

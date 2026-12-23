@@ -1,7 +1,7 @@
 """The four documents of a drawn scene: ordinary scene, sensor, atmosphere and run documents."""
 
 import importlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from orss.errors import AssetLibraryError
@@ -50,6 +50,11 @@ def check_held_out(spec: DatasetSpec, library: AssetLibrary) -> None:
     held = set(spec.held_out_assets)
     present = {
         kind: [i for i in ids if i in library.assets]
+        + sorted(
+            i
+            for i, a in library.assets.items()
+            if a.plays == "vehicles" and a.kind == kind and i not in ids
+        )
         for kind, ids in _CAR_PARK.VEHICLE_KINDS.items()
     }
     known = sorted(i for ids in present.values() for i in ids)
@@ -71,12 +76,13 @@ def library_for(spec: DatasetSpec, split: str, library: AssetLibrary) -> AssetLi
     ``test_assets`` and absent from every other split. Other assets are shared."""
     held = set(spec.held_out_assets)
     wanted = split == "test_assets"
-    return AssetLibrary(
-        {
+    return replace(
+        library,
+        assets={
             name: asset
             for name, asset in library.assets.items()
-            if asset.category != "vehicles" or (name in held) == wanted
-        }
+            if asset.draws_as != "vehicles" or (name in held) == wanted
+        },
     )
 
 

@@ -97,7 +97,7 @@ def site_planting(
     # the lightest shrub model (some have fifteen times the triangles of others)
     shrubs = sorted(
         matching(library, params.pixel_m, "vegetation", "shrub"),
-        key=lambda a: (a.levels[a.level_for(params.pixel_m)].path.stat().st_size, a.id),
+        key=lambda a: (a.levels[a.level_for(params.pixel_m)].bytes, a.id),
     )[:1]
     wanted: list[tuple[Point, float, float]] = []
     lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")

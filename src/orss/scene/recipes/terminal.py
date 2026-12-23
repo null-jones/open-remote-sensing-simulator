@@ -665,16 +665,16 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
              _rectangle(west - 0.5, south - 0.3, east + 0.5, north + 0.3),
              coverage=curve(c, 0.45, 0.7, 0.05), scales=(5.0, 1.2, 0.3), softness=1.0)  # fmt: skip
     if c > 0:
-        repairs = _repairs(params)
-        layers.append(
-            {"type": "markings", "name": "repairs",
-             "material": use.tone("repair", "asphalt_aged", "asphalt_dark", 0.3),
-             "strokes": [
-                 {"type": "segment", "start_m": xy(w, (s_ + n) / 2), "end_m": xy(e, (s_ + n) / 2),
-                  "width_m": round(n - s_, 2)}
-                 for w, s_, e, n in repairs
-             ]}
-        )  # fmt: skip
+        if repairs := _repairs(params):  # a little wear may give none
+            strokes = [
+                {"type": "segment", "start_m": xy(w, (s_ + n) / 2), "end_m": xy(e, (s_ + n) / 2),
+                 "width_m": round(n - s_, 2)}
+                for w, s_, e, n in repairs
+            ]  # fmt: skip
+            repair = use.tone("repair", "asphalt_aged", "asphalt_dark", 0.3)
+            layers.append(
+                {"type": "markings", "name": "repairs", "material": repair, "strokes": strokes}
+            )
         layers.append(
             {"type": "spots", "name": "oil_stains", "material": use("oil"),
              "density_per_m2": round(curve(c, 0.012, 0.03), 5), "diameter_m": [0.2, 1.6],

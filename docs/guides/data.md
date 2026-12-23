@@ -1,42 +1,56 @@
 # Get the data
 
-ORSS gets the data it uses itself. One command fetches everything that is missing and that ORSS can fetch (in a checkout, put `mise exec -- uv run` before it):
+## What comes with ORSS
+
+A download of ORSS brings the data a run uses, so it needs no network:
+
+| Data | Gives | Size | Terms |
+|---|---|---|---|
+| `spectra` | the material spectra of the car park and other library materials, and leaf transmittances | 0.6 MB | by file: public domain, CC BY, ODC-By and CC0; SLUM under MPL-2.0; ECOSTRESS under the library's own terms |
+| `solar` | the measured sun (TSIS-1 HSRS v2, 0.1 nm). Without it the sun is a black body | 2.4 MB | CC BY 4.0 |
+| `gas-table` | gas absorption, a table ORSS calculated from HITRAN lines and ozone cross-sections. Without it there is none | 18.8 MB | HITRAN states no terms for calculated tables; published with its citation. The ozone part is CC BY 4.0 |
+
+Each file has a notice beside it with the citations and what was changed; the same texts are in `THIRD-PARTY-NOTICES.txt` and behind **About, Licences** in the Studio. ORSS's Apache-2.0 licence does not cover the data. A run that used the sun or the table names it in its provenance and in `ATTRIBUTION.md`.
+
+## Get what is missing
+
+A source checkout and a `pip` install do not bring the data (and a file can be deleted). One command fetches what is missing from the release `data-v1` of ORSS, 22 MB (in a checkout, put `mise exec -- uv run` before it):
 
 ```bash
 orss data get
 ```
 
-It lists what, how large, from where and under what terms, gives the total (about 150 MB the first time), asks once, and shows one progress line. What is there already is not fetched again. If one thing fails the others go on; the summary says what failed, and the same command goes on with it. The Studio server offers the same over HTTP (`/data`), and a running server uses new data at once.
+It lists what, how large, from where and under what terms, gives the total, asks once, and shows one progress line. What is there already is not fetched again. If one thing fails the others go on; the summary says what failed, and the same command goes on with it. The Studio server offers the same over HTTP (`/data`), and a running server uses new data at once.
+
+Extras are fetched only by name:
 
 | Data | Gives |
 |---|---|
-| `openspeclib` | the material spectra of the car park and other library materials |
-| `solar` | the measured sun (TSIS-1 HSRS), from LASP. Without it the sun is a black body |
-| `gas-table` | gas absorption. It comes with ORSS where a release includes it; see below |
-| `ozone` | only goes into building the gas table |
+| `openspeclib` | all of OpenSpecLib 0.3.0 (148 MB), to build packs of your own |
+| `ozone` | the ozone cross-sections (12.5 MB), only to build a gas table of your own |
 
 | Command | Does |
 |---|---|
-| `orss data list` | what is there, what is missing, size, licence |
+| `orss data list` | one line each: name, state, size, what for; `--long` adds folders, licences, notices and what is in use |
 | `orss data get NAME` | fetches one; `--yes` does not ask |
 | `orss data import NAME FOLDER` | installs files you fetched on another computer, with the same checks |
 | `orss data remove NAME` | deletes what ORSS installed, for `gas-table` also the downloaded lines; asks first |
 
 Add `--json` for machines.
 
-## The gas table
+## A gas table of your own
 
-If your copy of ORSS has no gas table, you can build one. It needs the `gas-table` extra and your own HITRAN account: register (free) at <https://hitran.org>, copy the key from your profile page into `~/.config/orss/hitran_api_key`, and `chmod 600` that file (or set `HITRAN_API_KEY`). Then:
+You do not need one: ORSS brings its table. To build one anyway you need the `gas-table` extra and your own HITRAN account: register (free) at <https://hitran.org>, copy the key from your profile page into `~/.config/orss/hitran_api_key`, and `chmod 600` that file (or set `HITRAN_API_KEY`). Then:
 
 ```bash
-orss data get gas-table
+orss data get gas-table --build
 ```
 
-It fetches the ozone file and the line lists (about 140 MB), builds for about 30 minutes, checks the table and puts it in the data folder. Interrupted, it goes on from where it was. The key is sent to hitran.org only. What the table is derived from, and how it may be used, is in [gas-table-build.md](../science/physics/gas-table-build.md).
+It fetches the ozone file and the line lists (about 140 MB), builds for about 30 minutes, checks the table and puts it in `hitran/` in the data folder, where it is used before the one ORSS brings. Interrupted, it goes on from where it was. The key is sent to hitran.org only. What a table is derived from is in [gas-table-build.md](../science/physics/gas-table-build.md).
 
 ## Which data a run uses
 
-`orss run`, `check`, `serve` and `mcp` look in the same order, and say which sun and gas table they took: the variable (`ORSS_SOLAR_SPECTRUM`, `ORSS_GAS_TABLE`, `ORSS_MATERIAL_PACK`, `ORSS_OPENSPECLIB_DIR`), a checkout's `data/`, the data folder, then what came with ORSS. An empty variable means none. **If you had a measured sun or a gas table in place but no variable set, `run` and `check` now use it, so their results differ from before.**
+`orss run`, `check`, `serve` and `mcp` look in the same order, and say which sun and gas table they took: the variable (`ORSS_SOLAR_SPECTRUM`, `ORSS_GAS_TABLE`, `ORSS_MATERIAL_PACK`, `ORSS_OPENSPECLIB_DIR`), a checkout's `data/`, the data folder, then what came with ORSS. In the data folder a file you put there yourself (`solar/`, `hitran/`, `packs/`) comes before what `orss data get` fetched (`data-v1/`). A gas table that cannot be used is passed over, and the line says so. An empty variable means none. **If you had a measured sun or a gas table in place but no variable set, `run` and `check` now use it, so their results differ from before.**
 
 ## Good to know
 

@@ -51,7 +51,7 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 
 `orss mcp` finds measured spectra, which scenes such as the car park need, as `orss serve` does:
 what `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` names, else a checkout's `data/`, else what
-[`orss data get openspeclib`](data.md) fetched. It looks for no other data by itself. A variable
+[`orss data get`](data.md) fetched, else what came with ORSS. It looks for no other data by itself. A variable
 goes in the server's environment; in Claude Desktop that is an `env` block beside `command` and
 `args`.
 
@@ -62,6 +62,7 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `get_guide` | Start here: workflow, conventions, where the camera looks, the projects |
 | `open_project` | List projects, or one project's documents with revision numbers and hand-edited files |
 | `create_project` | Make an empty project |
+| `fetch_models` | Which published 3D models a scene lacks and their size (`dry_run`), or a job that downloads them. Offered where `models.fetch` is registered (`orss mcp` registers it) |
 | `new_scene` | A car park or lawn scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
 | `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
 | `describe_preset` | The shipped sensors and atmospheres |

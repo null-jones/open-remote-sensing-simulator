@@ -1,0 +1,19 @@
+ORSS material spectra, data-v1: ECOSTRESS
+
+53 reflectance spectra. Credit:
+from the ECOSTRESS Spectral Library, by courtesy of the Jet Propulsion Laboratory
+
+Licence: LicenseRef-ECOSTRESS-Terms (the library's own terms; no standard licence),
+https://speclib.jpl.nasa.gov. The library asks for a citation; cite both of these wherever the
+spectra, or results made from them, are published or passed on.
+
+S. K. Meerdink, S. J. Hook, D. A. Roberts and E. A. Abbott, 2019, The ECOSTRESS spectral
+library version 1.0, Remote Sensing of Environment 230, 111196,
+https://doi.org/10.1016/j.rse.2019.05.015
+
+A. M. Baldridge, S. J. Hook, C. I. Grove and G. Rivera, 2009, The ASTER spectral library
+version 2.0, Remote Sensing of Environment 113, 711-715,
+https://doi.org/10.1016/j.rse.2008.11.007
+
+These are not the original files. Every spectrum was resampled to 400 to 2500 nm in 5 nm
+steps; single gaps were filled or marked as missing, as each record in the file says.

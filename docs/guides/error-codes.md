@@ -26,10 +26,11 @@ message: codes do not change once released.
 | `data_busy` | `DataBusyError` | Another process is working on the same data set. |
 | `data_cancelled` | `DataCancelledError` | The caller stopped the work; what was downloaded is kept. |
 | `data_download` | `DataDownloadError` | The server could not be reached or did not send the file. |
-| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `cancelled` or `other`. |
+| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `busy`, `cancelled` or `other`. A failed job of `models.fetch` has it in `error.details`. |
 | `data_space` | `DataSpaceError` | There is not enough free space. |
 | `data_verification` | `DataVerificationError` | A file does not have the size or SHA-256 the catalogue states. |
 | `mesh_format` | `MeshFormatError` | A mesh file cannot be read for its material names or its extent. |
+| `model_archive_refused` | `ModelArchiveError` | A model archive holds other files than the index states: another name, a link, a path out of the folder, a different size or content, or more files. Nothing of it is used. |
 | `orss_error` | `OrssError` | Base class for all errors raised by ORSS. Every subclass has a stable machine-readable `code` (snake_case; the table is in `docs/guides/error-codes.md`) and may carry structured data in `details`; `orss.services.errors_info.error_info` turns any of them into a serialisable model. |
 | `osm_scene_empty` | `SceneEmptyError` | Nothing is mapped where a scene was asked for. Check the bbox, or allow an empty scene. |
 | `osm_scene_too_large` | `SceneTooLargeError` | A scene built from a map is beyond the limits of a scene; use a smaller area. |
@@ -38,6 +39,7 @@ message: codes do not change once released.
 | `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
 | `unknown_data` | `UnknownDataError` | There is no data set of that name that ORSS can fetch. |
 | `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
+| `unknown_model` | `UnknownModelError` | There is no published model of that id. |
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `unsupported_file_system` | `UnsupportedFileSystemError` | A directory is on a file system that lacks a feature ORSS needs (hard links, which give race-free exclusive creation of revision records). Move the project to a local file system such as ext4, APFS or NTFS. |
@@ -230,8 +232,10 @@ message: codes do not change once released.
 | Code | Class | When |
 |---|---|---|
 | `asset_library_error` | `AssetLibraryError` | The asset library of the scene recipes, or the copying of its files beside a document, failed: no such directory, a manifest that cannot be read, a file that does not match its manifest, a symbolic link, or a different file already in place. The message names it. |
+| `duplicate_model` | `DuplicateModelError` | Two folders of the asset library give one id to different models. The message names both; rename one of the models or take one folder out of the list. |
 | `invalid_recipe_parameter` | `InvalidRecipeParameterError` | A parameter of a scene recipe (`car_park`, `lawn`) is unknown or out of range. The message names the parameter and says what is valid. `details`: `parameter` (its name). |
 | `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid. The message names the parameter and says what is valid. `details`: `parameter` (its name). |
+| `models_missing` | `ModelsMissingError` | Published models that are needed have not been fetched. Fetch them, then try again. |
 | `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
 
 ## Spectral core

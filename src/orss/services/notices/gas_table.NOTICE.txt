@@ -1,0 +1,43 @@
+ORSS gas absorption table, data-v1
+
+What it is. Absorption cross-sections of H2O, CO2, CH4, N2O, CO, O2 and O3 at 9,635 selected
+wavelengths between 399.5 and 2529.5 nm, on 13 pressures and 6 temperatures. ORSS calculated
+them. This file is not the HITRAN database, holds no HITRAN line list or collision file, and is
+not a substitute for either: get those from https://hitran.org.
+
+Made from
+1. Line parameters of H2O, CO2, N2O, CO, CH4 and O2 from HITRANonline, downloaded 2026-12-21
+   and 2026-12-22. The server does not state the edition of a download; on 2026-12-23 the site
+   named HITRAN2024 as its current edition.
+   I. E. Gordon, L. S. Rothman, R. J. Hargreaves, et al., The HITRAN2024 molecular
+   spectroscopic database, J. Quant. Spectrosc. Radiat. Transfer 353, 109807 (2026),
+   https://doi.org/10.1016/j.jqsrt.2026.109807
+   Previous edition: I. E. Gordon et al., The HITRAN2020 molecular spectroscopic database,
+   J. Quant. Spectrosc. Radiat. Transfer 277, 107949 (2022),
+   https://doi.org/10.1016/j.jqsrt.2021.107949
+2. Collision-induced absorption of O2, files O2-O2_2024.cia and O2-air_2024.cia from
+   HITRANonline, downloaded 2026-12-21.
+   J. Terragni et al., Collision induced absorption in HITRAN2024, J. Quant. Spectrosc. Radiat.
+   Transfer 347, 109631 (2025), https://doi.org/10.1016/j.jqsrt.2025.109631
+   T. Karman, I. E. Gordon, A. van der Avoird, et al., Update of the HITRAN collision-induced
+   absorption section, Icarus 328, 160-175 (2019), https://doi.org/10.1016/j.icarus.2019.02.034
+3. Ozone cross-sections: A. Serdyuchenko, V. Gorshelev, M. Weber, J. P. Burrows,
+   Serdyuchenko-Gorshelev UV/VIS/NIR ozone absorption cross-section, version 1.0,
+   https://doi.org/10.5281/zenodo.5793207, licensed under CC BY 4.0
+   (https://creativecommons.org/licenses/by/4.0/).
+
+Changes. Lines: Voigt profiles calculated with SASKTRAN2, cut 25 cm-1 from the centre, sampled
+every 0.01 cm-1, then reduced to a few weighted wavelengths in each 1 nm cell. Collision-induced
+absorption: added to the O2 cross-sections, in proportion to pressure. Ozone: averaged over 1 nm,
+interpolated in temperature between 193 and 293 K, held outside, set to zero from 1025 nm.
+Not included: water-vapour continuum, NO2, line mixing, N2 collision-induced absorption, O2-N2
+collision-induced absorption below 723 nm.
+
+Terms. HITRAN's web pages, read on 2026-12-23, state no terms for redistribution or for products
+calculated from the database. The ORSS project publishes this calculated table with this credit.
+The ozone part stays under CC BY 4.0. HITRAN, its authors and the authors of the ozone data have
+not reviewed or endorsed this table or ORSS. Errors in it are ours. If you publish results made
+with it, cite HITRAN and the ozone data as above.
+
+Make it yourself. docs/science/physics/gas-table-build.md, `mise run build-gas-table`, with your
+own HITRAN account.

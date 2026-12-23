@@ -381,3 +381,111 @@ def test_the_mise_task_builds_the_studio_first() -> None:
     task = tomllib.loads((_ROOT / "mise.toml").read_text("utf-8"))["tasks"]["release-folder"]
     assert task["depends"] == ["studio-build"]
     assert task["run"] == "uv run --locked python scripts/build_release.py"
+
+
+# --------------------------------------------------------------------------- data
+
+
+def _data_catalogue(source: Path, names: tuple[str, ...], **changes: object) -> dict[str, Any]:
+    listed = []
+    for name in names:
+        content = f"made-up {name}".encode()
+        (source / name).write_bytes(content)
+        entry = {
+            "file": name,
+            "url": (source / name).as_uri(),
+            "bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
+        listed.append(entry | changes)
+    sets = [
+        {"name": "made", "folder": "data-v1/made", "files": listed},
+        {"name": "other", "folder": "openspeclib/v9", "files": [{"file": "x.parquet"}]},
+    ]
+    return {"datasets": sets}
+
+
+_DATA = ("a.parquet", "a.NOTICE.txt", "s.nc", "solar.NOTICE.txt")
+
+
+def test_the_data_sets_of_data_v1_come_with_the_application(tmp_path: Path) -> None:
+    """WP-2.14n2 AC3."""
+    found = release.included_files(_data_catalogue(tmp_path, _DATA))
+    assert [file.name for file in found] == list(_DATA)
+    with pytest.raises(release.ReleaseError, match="no data"):
+        release.included_files({"datasets": []})
+
+
+@pytest.mark.parametrize(
+    ("names", "said"),
+    [(("a.parquet",), "a.NOTICE.txt"), (("s.nc",), "solar.NOTICE.txt")],
+)
+def test_a_data_file_without_a_notice_fails_the_build(
+    tmp_path: Path, names: tuple[str, ...], said: str
+) -> None:
+    """WP-2.14n2 AC3."""
+    with pytest.raises(release.ReleaseError, match=said):
+        release.included_files(_data_catalogue(tmp_path, names))
+
+
+def test_the_shipped_catalogue_has_a_notice_for_every_data_file() -> None:
+    """WP-2.14n2 AC3."""
+    yaml = pytest.importorskip("yaml")
+    found = release.included_files(yaml.safe_load(release.CATALOGUE.read_text("utf-8")))
+    assert {f.folder for f in found} == {"data-v1/packs", "data-v1/solar", "data-v1/hitran"}
+
+
+def test_data_from_a_folder_is_compared_with_the_pins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14n2 AC3: every file that is missing or differs is named; none is deleted."""
+    yaml = pytest.importorskip("yaml")
+    source = tmp_path / "source"
+    source.mkdir()
+    catalogue = tmp_path / "catalogue.yaml"
+    catalogue.write_text(yaml.safe_dump(_data_catalogue(source, _DATA)))
+    monkeypatch.setattr(release, "CATALOGUE", catalogue)
+    found = release.gather_data(source, tmp_path / "cache")
+    assert [path.name for path in found.values()] == list(_DATA)
+    release.add_data(tmp_path / "folder", found)
+    site = tmp_path / "folder" / release._SITE / "orss" / "data" / "data-v1" / "made"
+    assert sorted(p.name for p in site.iterdir()) == sorted(_DATA)
+    (source / "a.parquet").write_bytes(b"made-up A.parquet")  # same size, other bytes
+    (source / "s.nc").write_bytes(b"short")
+    (source / "solar.NOTICE.txt").unlink()
+    with pytest.raises(release.ReleaseError) as raised:
+        release.gather_data(source, tmp_path / "cache")
+    said = str(raised.value)
+    assert "a.parquet has SHA-256" in said
+    assert "s.nc has 5 bytes" in said
+    assert "solar.NOTICE.txt is missing" in said
+    assert (source / "s.nc").is_file()
+
+
+def test_data_from_the_release_is_downloaded_once_and_compared(tmp_path: Path) -> None:
+    """WP-2.14n2 AC3: a fallback address serves; a wrong file stops the build."""
+    content = b"made-up"
+    (tmp_path / "good").write_bytes(content)
+    (tmp_path / "wrong").write_bytes(b"other!!")
+    addresses = tuple((tmp_path / name).as_uri() for name in ("absent", "wrong", "good"))
+    digest = hashlib.sha256(content).hexdigest()
+    file = release.DataFile("data-v1/x", "f.bin", addresses, len(content), digest)
+    path = release.fetch_data_file(file, tmp_path / "cache")
+    assert path.read_bytes() == content
+    (tmp_path / "good").unlink()
+    assert release.fetch_data_file(file, tmp_path / "cache") == path
+    path.unlink()
+    with pytest.raises(release.ReleaseError, match=r"f\.bin cannot be had"):
+        release.fetch_data_file(file, tmp_path / "cache")
+    assert not path.exists()
+
+
+def test_the_notices_give_the_terms_of_every_data_file(tmp_path: Path) -> None:
+    """WP-2.14n2 AC3."""
+    notices = release._script("notices")
+    text = notices.data_appendix(_ROOT)
+    for path in (_ROOT / notices.DATA_NOTICES).glob("*.NOTICE.txt"):
+        assert path.read_text("utf-8").strip() in text
+    assert "courtesy of the Jet Propulsion Laboratory" in text
+    with pytest.raises(notices.NoticesError, match="no data notices"):
+        notices.data_appendix(tmp_path)

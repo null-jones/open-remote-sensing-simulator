@@ -17,22 +17,26 @@ import shutil
 import sys
 import tempfile
 import time
-import zipfile
-import zlib
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache, partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
 from pydantic import ValidationError
 
 from orss import _os, rust_core
 from orss._folders import cache_dir
-from orss.errors import NothingMadeError, OrssError, SpecValidationError
+from orss.errors import (
+    AssetLibraryError,
+    GasError,
+    ModelsMissingError,
+    NothingMadeError,
+    OrssError,
+    SpecValidationError,
+)
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import (
     damaged_files,
@@ -51,9 +55,13 @@ from orss.instrument.spec.models import SensorSpec
 from orss.materials.pack import MaterialPack
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.scene.spec.models import SceneSpec
+from orss.services.data_files import gas_record, sun_record
 from orss.services.file_lock import held
 from orss.services.specs.serialization import dump_yaml, parse_yaml
 from orss.specs.issues import issues_from_validation_error
+
+if TYPE_CHECKING:
+    from orss.services.models import NeededModel
 
 __all__ = [
     "BuildReport",
@@ -203,6 +211,14 @@ class DatasetPlan:
     """One copy of the chips; a build needs as much again for its cache."""
     held_out_assets: tuple[str, ...]
     noise: tuple[str, ...] = ()
+    missing_models: "tuple[NeededModel, ...]" = ()
+    """Published models its scenes name that have not been fetched."""
+    scenes_looked_at: int = 0
+    """For ``missing_models``; below ``count``, later scenes may name more."""
+
+
+_PLAN_SCENES = 500
+"""Most scenes a plan writes to find missing models; a build writes all."""
 
 
 def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> DatasetPlan:
@@ -224,14 +240,19 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
     recipes = counts([d.recipe for d in draws])
-    samples = {"car_park": spec.samples_per_pixel.car_park, "lawn": spec.samples_per_pixel.lawn}
+    from orss.services.models import dataset_requests, needed_models
+
+    requests = dataset_requests(spec, library, scenes=_PLAN_SCENES)
+    missing = needed_models(requests).models if requests else ()
     return DatasetPlan(
         spec.count,
         counts([d.split for d in draws]),
         recipes,
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
-        tuple(noise_outlook(recipe, samples[recipe]) for recipe in recipes),
+        tuple(noise_outlook(recipe, getattr(spec.samples_per_pixel, recipe)) for recipe in recipes),
+        missing,
+        min(spec.count, _PLAN_SCENES),
     )
 
 
@@ -300,26 +321,19 @@ def _file_sha256(path: str) -> str:
 def _sources(pack: MaterialPack | None, leaves: MaterialPack | None) -> dict[str, str]:
     """The inputs of every chip that are not in the chips, with what cites them, for the
     dataset card."""
+    from orss.atmosphere.gas import load_gas_table
     from orss.services.solar import open_solar
 
-    sun = open_solar().spectrum.label
-    if "TSIS" in sun:
-        sun += " (Coddington et al. 2021, doi:10.1029/2020GL091709)"
+    spectrum = open_solar().spectrum
+    record = sun_record(spectrum.label, spectrum.is_synthetic)
+    sun = spectrum.label if record is None else record.line()
     gas = os.environ.get("ORSS_GAS_TABLE")
     terms = "none (no gas absorption beyond the atmosphere model's)"
     if gas:
-        terms = f"{Path(gas).name}, SHA-256 {_file_sha256(gas)}"
         try:
-            with np.load(gas, allow_pickle=False) as table:
-                said = json.loads(str(table["metadata"]))["source_terms"]
-        except (
-            OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error,
-        ):  # fmt: skip
-            said = "Its file does not say what it was made from"
-        # HITRAN's terms are for whoever builds a table, not for a card
-        terms += ". " + str(said).split(" HITRAN's terms")[0].rstrip(".")
-        if "HITRAN" in terms and "107949" not in terms:
-            terms += ". Gordon et al. 2022, doi:10.1016/j.jqsrt.2021.107949"
+            terms = gas_record(load_gas_table(gas)).line()
+        except (GasError, OSError):
+            terms = f"a file that cannot be read, SHA-256 {_file_sha256(gas)}"
     return {
         "Sun spectrum": sun,
         "Gas absorption table": terms,
@@ -351,6 +365,7 @@ def _build_key(
         parts += [
             f"{name}:{hashlib.sha256(asset.manifest).hexdigest()}:"
             f"{hashlib.sha256(asset.attribution).hexdigest()}"
+            + (f":{asset.plays}:{asset.kind}" if asset.plays else "")
             for name, asset in sorted(library.assets.items())
         ]
     if gas := os.environ.get("ORSS_GAS_TABLE"):
@@ -518,10 +533,11 @@ def _move_into_place(staging: Path, target: Path) -> Path:
 
 
 def _ends_the_build(exc: BaseException | None) -> bool:
-    """A full disk, too little memory or a place that may not be written: not a fault of the
-    chip that met it."""
+    """A full disk, too little memory, a place that may not be written or a model that cannot
+    be used: not a fault of the chip that met it."""
     while exc is not None:
-        if isinstance(exc, MemoryError):
+        # a model that is missing or damaged: dropping its chips would bias the dataset
+        if isinstance(exc, (MemoryError, AssetLibraryError)):
             return True
         if isinstance(exc, OSError) and exc.errno in (
             errno.ENOSPC,
@@ -586,6 +602,7 @@ def build_dataset(
     target = _destination(out, root)
     if library is not None:
         check_held_out(spec, library)
+        _refuse_unfetched(spec, library, progress, check_cancelled)
 
     def another(owner: str) -> None:
         raise OrssError(f"another build (process {owner}) is writing {target}")
@@ -608,6 +625,31 @@ def build_dataset(
             clock=clock,
             journal=journal or (lambda _: None),
         )
+
+
+def _refuse_unfetched(
+    spec: DatasetSpec,
+    library: AssetLibrary,
+    progress: Progress | None,
+    check_cancelled: Callable[[], None] | None,
+) -> None:
+    """Refuse, before anything is written or rendered, a build some scene of which names a
+    published model that has not been fetched."""
+    from orss.services.models import dataset_requests, needed_models
+
+    if not any(a.published for a in library.assets.values()):
+        return
+    if progress is not None:
+        progress(0.0, "looking for models that have to be fetched")
+    requests = dataset_requests(spec, library, check_cancelled=check_cancelled)
+    if not requests:
+        return
+    size = needed_models(requests).total_bytes
+    raise ModelsMissingError(
+        list(requests),
+        f"to build this dataset ({size / 1e6:.1f} MB to download)",
+        fine=any(requests.values()),
+    )
 
 
 def _build(

@@ -95,7 +95,8 @@ def translated_errors(core: ModuleType) -> Iterator[None]:
 
     Raises:
         InvalidSurfaceParameterError: the core refused an argument.
-        RenderError: the core failed (a panic, or no memory for its copy).
+        RenderError: the core failed (a panic, or no memory for its copy), or an array or a
+            number passed to it has a type it does not take.
     """
     try:
         yield
@@ -104,5 +105,8 @@ def translated_errors(core: ModuleType) -> Iterator[None]:
         if kind == "input":
             raise InvalidSurfaceParameterError(parameter, detail) from error
         raise RenderError(f"the Rust core failed: {detail}") from error
+    except (BufferError, OverflowError) as error:
+        # an array of another element type, or a negative number where there can be none
+        raise RenderError(f"the Rust core does not take what it was given: {error}") from error
     except MemoryError as error:
         raise RenderError(f"the Rust core failed: {error}") from error

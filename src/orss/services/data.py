@@ -33,7 +33,7 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
-from functools import cache, lru_cache
+from functools import cache
 from http.client import HTTPMessage
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
@@ -60,7 +60,7 @@ from orss.errors import (
     OrssError,
     UnknownDataError,
 )
-from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_problem
+from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_rejected
 
 __all__ = [
     "BuiltData",
@@ -73,6 +73,8 @@ __all__ = [
     "ManualData",
     "Removal",
     "data_root",
+    "download_file",
+    "file_sha256",
     "get_data",
     "import_data",
     "list_data",
@@ -81,6 +83,8 @@ __all__ = [
     "plan_install",
     "plan_removal",
     "remove_data",
+    "stop_if_cancelled",
+    "write_failed",
 ]
 
 _PIECE_BYTES = 1 << 16
@@ -141,6 +145,8 @@ class DataSet(_Model):
     licence: str
     files: list[DataFile] = Field(min_length=1)
     provides: Provides | None = None
+    optional: bool = False
+    """No normal run needs it: never needed, so "fetch everything" does not get it."""
 
     _folder = field_validator("folder")(_inside)
 
@@ -176,9 +182,18 @@ class BuiltData(_Model):
     download_bytes: int = Field(gt=0)
     minutes: int = Field(gt=0)
     ready: DataFile | None = None
+    ready_folder: str | None = None
+    """Where ``ready`` goes, if not ``folder``: a download must not sit where one builds."""
+    ready_notice: DataFile | None = None
+    """The notice that goes beside ``ready``."""
     provides: Provides | None = None
 
     _folder = field_validator("folder")(_inside)
+
+    @field_validator("ready_folder")
+    @classmethod
+    def _ready_folder(cls, value: str | None) -> str | None:
+        return None if value is None else _inside(value)
 
     @field_validator("file")
     @classmethod
@@ -201,10 +216,10 @@ class BuiltData(_Model):
             name=self.name,
             title=self.title,
             purpose=self.purpose,
-            folder=self.folder,
+            folder=self.ready_folder or self.folder,
             page=self.page,
             licence=self.ready.licence,
-            files=[self.ready],
+            files=[self.ready, *([self.ready_notice] if self.ready_notice else [])],
             provides=self.provides,
         )
 
@@ -274,7 +289,7 @@ def load_catalogue() -> Catalogue:
         raise ValueError("data_catalogue.yaml cannot set schemes")
     catalogue = Catalogue.model_validate(raw)
     listed = [f for d in catalogue.datasets for f in d.files]
-    listed += [b.ready for b in catalogue.built if b.ready is not None]
+    listed += [f for b in catalogue.built for f in (b.ready, b.ready_notice) if f is not None]
     refused = [u for f in listed for u in f.addresses if not catalogue.allows(u)]
     if refused:
         raise ValueError(f"data_catalogue.yaml: addresses outside its hosts: {refused}")
@@ -312,7 +327,8 @@ class DataStatus:
         path: where it goes, or ``None``.
         in_use: the file or folder ORSS takes this kind of data from now, or ``None``.
         in_use_from: why that one: a variable, the checkout or the data folder.
-        needed: whether "fetch everything" would fetch or build it.
+        needed: whether "fetch everything" would fetch or build it; never for an optional one.
+        optional: no normal run needs it (the catalogue says so).
         minutes: about how long a build takes, else ``None``.
         blocked: why it cannot be fetched or built here, or ``None``.
     """
@@ -335,6 +351,7 @@ class DataStatus:
     blocked: str | None = None
     notice: str = ""
     provides: Provides | None = None
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -426,6 +443,7 @@ def _status(dataset: DataSet, root: Path) -> DataStatus:
         str(folder),
         tuple(dataset.files),
         provides=dataset.provides,
+        optional=dataset.optional,
     )
 
 
@@ -480,6 +498,8 @@ def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatu
     if (kind := status.provides) is None or kind not in used:
         return status
     path, why = used[kind]
+    if status.optional and Path(path).name == "packs":
+        return status  # the data files are in use, not anything of this extra
     state = status.state
     if status.kind != "manual" and state in ("missing", "partial"):
         state = "elsewhere"
@@ -496,34 +516,28 @@ def _notice(path: str) -> str:
         return ""
 
 
-def _gas_rejected(path: str) -> bool:
-    """Whether the gas table ORSS would take is not good enough to be used."""
-    try:
-        found = Path(path).stat()
-    except OSError:
-        return True
-    return _judged(path, found.st_mtime_ns, found.st_size)
-
-
-@lru_cache(maxsize=4)
-def _judged(path: str, _mtime_ns: int, _size_bytes: int) -> bool:
-    return gas_table_problem(Path(path)) is not None
-
-
 def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
-    """``listed`` with ``needed`` set: what is not here, or a gas table that would not be used;
-    a set that only a build needs, when that build is."""
+    """``listed`` with ``needed`` set: what is not here, a gas table that would not be used, or
+    a folder of spectra that lacks a file; a set that only a build needs, when that build is.
+    What is optional is never needed."""
     by_name = {s.name: s for s in listed}
     needed = {s.name: s.kind != "manual" and s.state in ("missing", "partial") for s in listed}
     # nothing is built unasked
     needed.update({b.name: False for b in catalogue.built if b.ready is None})
+    for dataset in catalogue.datasets:
+        in_use = by_name[dataset.name].in_use
+        if in_use is None or by_name[dataset.name].state == "installed":
+            continue
+        if dataset.name == "spectra" and Path(in_use).parts[-2:] == Path(dataset.folder).parts:
+            # the folder of data files in use, which may lack one that was taken out
+            needed[dataset.name] = any(not (Path(in_use) / f.file).is_file() for f in dataset.files)
     for built in catalogue.built:
         status = by_name[built.name]
         if built.provides == "gas" and built.ready and status.in_use is not None:
             # one that was installed is judged, whatever a variable names besides
             installed = status.state == "installed" and status.path is not None
             own = str(Path(status.path) / built.file) if installed else status.in_use  # type: ignore[arg-type]
-            needed[built.name] = _gas_rejected(own)
+            needed[built.name] = gas_table_rejected(Path(own))
     only_for_builds = {n for b in catalogue.built for n in b.needs}
     for name in only_for_builds:
         users = [b for b in catalogue.built if name in b.needs]
@@ -531,7 +545,8 @@ def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
         needed[name] = by_name[name].state != "installed" and any(
             needed[b.name] and b.ready is None for b in users
         )
-    return [replace(s, needed=needed[s.name]) for s in listed]
+    # the one place that leaves optional data out, of the count and of the total size alike
+    return [replace(s, needed=needed[s.name] and not s.optional) for s in listed]
 
 
 def list_data(
@@ -620,25 +635,25 @@ def _check_space(dataset: DataSet, folder: Path, needed: int) -> None:
         )
 
 
-def _stop_if(cancelled: Cancelled | None) -> None:
+def stop_if_cancelled(cancelled: Cancelled | None) -> None:
     if cancelled is not None and cancelled():
         raise DataCancelledError("stopped; what was downloaded is kept, run again to go on")
 
 
-def _sha256(path: Path, cancelled: Cancelled | None) -> str:
+def file_sha256(path: Path, cancelled: Cancelled | None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while piece := handle.read(_PIECE_BYTES):
-            _stop_if(cancelled)
+            stop_if_cancelled(cancelled)
             digest.update(piece)
     return digest.hexdigest()
 
 
 def _is_right(path: Path, file: DataFile, cancelled: Cancelled | None) -> bool:
-    return _size(path) == file.bytes and _sha256(path, cancelled) == file.sha256
+    return _size(path) == file.bytes and file_sha256(path, cancelled) == file.sha256
 
 
-def _write_failed(exc: OSError, path: Path) -> DataError:
+def write_failed(exc: OSError, path: Path) -> DataError:
     if exc.errno in (errno.ENOSPC, errno.EDQUOT):
         return DataSpaceError(
             f"the disk is full while writing {path}; free some space and run again to go on"
@@ -712,7 +727,12 @@ def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
                     raise DataDownloadError(bad) from None
                 continue
             raise DataDownloadError(
-                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); try again later"
+                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); "
+                + (
+                    "the file is not there: update ORSS"
+                    if exc.code in (404, 410)
+                    else "try again later"
+                )
             ) from None
         except urllib.error.URLError as exc:
             raise _unreachable(host, exc.reason) from None
@@ -774,7 +794,7 @@ def _ask_unless_cancelled(
                 for late in box:
                     if not isinstance(late, BaseException):
                         late[0].close()
-            _stop_if(cancelled)
+            stop_if_cancelled(cancelled)
     result = box[0]
     if isinstance(result, BaseException):
         raise result
@@ -805,7 +825,7 @@ def _starts_at(response: Any, start: int, file: DataFile) -> int:
     return start
 
 
-def _download(
+def download_file(
     catalogue: Catalogue,
     file: DataFile,
     part: Path,
@@ -831,10 +851,10 @@ def _download(
         try:
             out = os.fdopen(os.open(part, flags, 0o644), "ab" if have else "wb")
         except OSError as exc:
-            raise _write_failed(exc, part) from None
+            raise write_failed(exc, part) from None
         try:
             while True:
-                _stop_if(cancelled)
+                stop_if_cancelled(cancelled)
                 try:
                     piece = response.read1(_PIECE_BYTES)
                 except (OSError, http.client.HTTPException):
@@ -854,13 +874,13 @@ def _download(
                 try:
                     out.write(piece)
                 except OSError as exc:
-                    raise _write_failed(exc, part) from None
+                    raise write_failed(exc, part) from None
                 report(have)
         finally:
             try:
                 out.close()
             except OSError as exc:
-                raise _write_failed(exc, part) from None
+                raise write_failed(exc, part) from None
     if have < file.bytes:
         raise DataDownloadError(
             cut.format(file.file, have / 1e6, file.bytes / 1e6), reason="interrupted"
@@ -917,7 +937,7 @@ def _install(
                 _check_space(dataset, folder, max(sum(f.bytes for f in missing) - kept, 0))
                 staged.mkdir(exist_ok=True)
             for file in missing:
-                _stop_if(cancelled)
+                stop_if_cancelled(cancelled)
 
                 def report(have: int, name: str = file.file, before: int = done) -> None:
                     if progress is not None:
@@ -934,7 +954,7 @@ def _install(
                 with contextlib.suppress(OSError):
                     staged.rmdir()  # empty, left by a process that was killed
     except OSError as exc:
-        raise _write_failed(exc, folder) from None
+        raise write_failed(exc, folder) from None
     return _status(dataset, root)
 
 
@@ -1014,10 +1034,10 @@ def get_data(
         part = staged / f"{file.file}.part"
         while True:
             resumed = bool(_size(part))
-            _download(
+            download_file(
                 catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s
             )
-            if _sha256(part, cancelled) == file.sha256:
+            if file_sha256(part, cancelled) == file.sha256:
                 break
             _os.remove_file(part)
             if resumed:  # what was kept from before may be what is wrong
@@ -1099,7 +1119,7 @@ def import_data(
                             raise DataError(unreadable % (exc.strerror or exc)) from None
                         if not piece:
                             break
-                        _stop_if(cancelled)
+                        stop_if_cancelled(cancelled)
                         digest.update(piece)
                         out.write(piece)
                         have += len(piece)
@@ -1155,7 +1175,7 @@ def _built_for_removal(built: BuiltData, folder: Path) -> tuple[list[Path], list
             path = folder / name
             mode = _mode(path)
             if mode is not None:
-                ours = stat.S_ISREG(mode) and _sha256(path, None) == entry.get("sha256")
+                ours = stat.S_ISREG(mode) and file_sha256(path, None) == entry.get("sha256")
                 (delete if ours else keep).append(path)
             for extra in (f"{name}.part", f"{name}.extension", f"{Path(name).stem}.header"):
                 if (extra != f"{Path(name).stem}.header" or name.endswith(".data")) and _mode(

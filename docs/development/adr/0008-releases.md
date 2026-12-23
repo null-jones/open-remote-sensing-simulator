@@ -177,8 +177,8 @@ an accent, and no console (`pythonw` has no standard output).
 |---|---|---|---|
 | Starter packs: 208 reflectances and 32 leaf transmittances, 0.33 and 0.10 MB (**Measured**) | **Yes**, with notices, if the owner agrees | nothing | works |
 | OpenSpecLib v0.3.0, five files, 148 MB | No | nothing. "Get all spectra" in Settings, for people who build their own packs | copy the files in by hand |
-| Measured sun, TSIS-1 HSRS, 2.4 MB | No: no licence statement was found | nothing in 0.1; then offered once, with its source | black body sun, and the run says so |
-| Gas table (HITRAN) | **Never** | nothing. The guide says how to build one with one's own HITRAN account | no gas bands, and the run says so |
+| Measured sun, TSIS-1 HSRS, 2.4 MB | Superseded 2026-12-23: its publisher states CC BY 4.0, and it is in `data-v1` ([data-setup](../design/data-setup.md)) | nothing in 0.1; then offered once, with its source | black body sun, and the run says so |
+| Gas table (HITRAN) | Superseded 2026-12-23: the owner decided to package it with a clear citation ([data-setup](../design/data-setup.md)) | nothing. The guide says how to build one with one's own HITRAN account | no gas bands, and the run says so |
 | 3D models | No: the library is private | nothing in 0.1. Offered once the library is public | simple shapes, and the scene says so |
 
 **The packs are the main finding here.** The Studio's car park needs only the two packs, not the 148 MB they are built

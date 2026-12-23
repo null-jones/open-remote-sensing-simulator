@@ -16,7 +16,7 @@ exception escape.
 Material packs (:mod:`orss.materials`) raise subclasses of :class:`MaterialError`.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -52,6 +52,7 @@ __all__ = [
     "DocumentNotFoundError",
     "DraftNotFoundError",
     "DuplicateCollectionError",
+    "DuplicateModelError",
     "ElevationFileError",
     "ElevationHashError",
     "ElevationLimitError",
@@ -116,6 +117,8 @@ __all__ = [
     "MissingDataError",
     "MissingProvenanceError",
     "MixedScaleError",
+    "ModelArchiveError",
+    "ModelsMissingError",
     "NaiveDatetimeError",
     "NonFiniteInputError",
     "NonUtcTimezoneError",
@@ -199,6 +202,7 @@ __all__ = [
     "UnknownJobError",
     "UnknownMaterialClassError",
     "UnknownMetadataKeyError",
+    "UnknownModelError",
     "UnknownOperationError",
     "UnknownPresetError",
     "UnknownSchemaError",
@@ -1636,6 +1640,39 @@ class AssetLibraryError(SurfaceError):
     code = "asset_library_error"
 
 
+class DuplicateModelError(AssetLibraryError):
+    """Two folders of the asset library give one id to different models. The message names
+    both; rename one of the models or take one folder out of the list."""
+
+    code = "duplicate_model"
+
+    def __init__(self, model_id: str, first: object, second: object) -> None:
+        super().__init__(
+            f"two different models are named {model_id!r}: {first} and {second}; rename one of "
+            "them or take one folder out of the asset library"
+        )
+
+
+class ModelsMissingError(AssetLibraryError):
+    """Published models that are needed have not been fetched. Fetch them, then try again."""
+
+    code = "models_missing"
+
+    def __init__(self, models: Sequence[str], purpose: str = "", *, fine: bool = False) -> None:
+        self.models = tuple(sorted(set(models)))
+        self.fine = fine
+        """Whether their finer level is among what is needed."""
+        named = ", ".join(self.models[:20]) + (" and more" if len(self.models) > 20 else "")
+        super().__init__(
+            f"these published models have to be fetched {purpose or 'first'}: {named}; fetch "
+            "them and try again"
+        )
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"models": list(self.models), "fine": self.fine}
+
+
 class GeoError(OrssError):
     """A georeferencing request cannot be carried out (:mod:`orss.geo`)."""
 
@@ -1745,7 +1782,7 @@ class OsmFileError(OsmError):
 
 
 DataFailReason = Literal[
-    "unreachable", "interrupted", "disk_full", "wrong_content", "cancelled", "other"
+    "unreachable", "interrupted", "disk_full", "wrong_content", "busy", "cancelled", "other"
 ]
 
 
@@ -1753,7 +1790,8 @@ class DataError(OrssError):
     """A data set could not be fetched, imported or removed (``orss data``).
 
     :attr:`reason` says in a fixed word why, for a client to act on: ``unreachable``,
-    ``interrupted``, ``disk_full``, ``wrong_content``, ``cancelled`` or ``other``.
+    ``interrupted``, ``disk_full``, ``wrong_content``, ``busy``, ``cancelled`` or ``other``.
+    A failed job of ``models.fetch`` has it in ``error.details``.
     """
 
     code = "data_error"
@@ -1763,6 +1801,10 @@ class DataError(OrssError):
         super().__init__(message)
         if reason is not None:
             self.reason = reason
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"reason": self.reason}
 
 
 class UnknownDataError(DataError):
@@ -1796,6 +1838,7 @@ class DataBusyError(DataError):
     """Another process is working on the same data set."""
 
     code = "data_busy"
+    reason = "busy"
 
 
 class DataCancelledError(DataError):
@@ -1803,3 +1846,16 @@ class DataCancelledError(DataError):
 
     code = "data_cancelled"
     reason = "cancelled"
+
+
+class UnknownModelError(DataError):
+    """There is no published model of that id."""
+
+    code = "unknown_model"
+
+
+class ModelArchiveError(DataVerificationError):
+    """A model archive holds other files than the index states: another name, a link, a path
+    out of the folder, a different size or content, or more files. Nothing of it is used."""
+
+    code = "model_archive_refused"
