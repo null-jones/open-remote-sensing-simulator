@@ -97,6 +97,15 @@ class BuildDatasetResult(_Model):
     output: str = Field(description="The dataset's folder inside the job's output directory.")
 
 
+class MissingModel(_Model):
+    """A published model the dataset's scenes name that has not been fetched."""
+
+    id: str
+    name: str
+    fine: bool = Field(description="Its finer level is needed too.")
+    download_bytes: int
+
+
 class ProjectDatasetPlan(_Model):
     """What a build would make and cost; nothing is rendered."""
 
@@ -114,6 +123,14 @@ class ProjectDatasetPlan(_Model):
     free_disk_bytes: int
     needs_confirm_long: bool
     next_step: str
+    missing_models: tuple[MissingModel, ...] = Field(
+        default=(),
+        description="Published models to fetch before the build, which refuses without them.",
+    )
+    scenes_looked_at: int = Field(
+        default=0,
+        description="Scenes read to find missing models; below chips, later ones may need more.",
+    )
 
 
 class SplitSummary(_Model):
@@ -242,14 +259,12 @@ def admit_build_dataset(
 
 def plan_project_dataset(root: str, name: str) -> ProjectDatasetPlan:
     """What building the current revision of dataset ``name`` of the project would do."""
-    from orss.factory.documents import check_held_out
     from orss.services.datasets import input_warnings, plan_dataset
     from orss.services.recipes import asset_library
 
     spec = _document(root, name)
     library = asset_library(None)
-    if library is not None:
-        check_held_out(spec, library)
+    planned = plan_dataset(spec, library)
     seconds, disk, splits, recipes = _estimate_of(spec)
     free = shutil.disk_usage(root).free
     confirm = bool(_why_confirm(seconds, disk, free))
@@ -261,13 +276,21 @@ def plan_project_dataset(root: str, name: str) -> ProjectDatasetPlan:
         )
     else:
         next_step = "start the build"
+    missing = tuple(
+        MissingModel(id=m.id, name=m.name, fine=m.fine, download_bytes=m.download_bytes)
+        for m in planned.missing_models
+    )
+    if missing:
+        next_step = "fetch the missing models first; the build refuses without them"
     return ProjectDatasetPlan(
         dataset=name,
         chips=spec.count,
         splits=splits,
         recipes=recipes,
         held_out_assets=spec.held_out_assets,
-        noise=plan_dataset(spec).noise,
+        noise=planned.noise,
+        missing_models=missing,
+        scenes_looked_at=planned.scenes_looked_at,
         warnings=input_warnings(),
         estimated_time_s=round(seconds),
         estimated_disk_bytes=disk,

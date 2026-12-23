@@ -31,6 +31,7 @@ from orss.services.dataset_jobs import register_dataset_operation
 from orss.services.drafts import DraftStore
 from orss.services.find_data import refresh_data
 from orss.services.jobs import JobRunner
+from orss.services.model_jobs import register_models_operation
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
 from orss.services.run.job import register_run_operation
@@ -181,6 +182,7 @@ def run_stdio(workspace: Workspace) -> None:
     """Serve one client over standard input and output until it closes. Logs go to stderr."""
     register_run_operation()
     register_dataset_operation()
+    register_models_operation()
     server = build_server(workspace)
 
     async def serve() -> None:
@@ -284,6 +286,7 @@ def run_http(
 
     register_run_operation()
     register_dataset_operation()
+    register_models_operation()
     app = http_app(workspace, host=host, port=port, allowed_hosts=allowed_hosts)
     uvicorn.run(app, host=host.strip("[]"), port=port, log_level="info")
 

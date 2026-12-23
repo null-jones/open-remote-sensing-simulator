@@ -179,7 +179,7 @@ def library_houses(
     """``(houses, the surfaces of their roofs)``: a house on each plot, facing the road, a
     library model or one of simple shapes, each near the side of the plot that its drive runs
     up."""
-    models = matching(library, params.pixel_m, "buildings", *HOUSES)
+    models = matching(library, params.pixel_m, "buildings", *HOUSES, "house")
     rng = stream(params.seed, "houses")
     paints = stream(params.seed, "home_paints")
     # mostly houses: a street of mobile homes is rare

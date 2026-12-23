@@ -5,6 +5,7 @@ The result is an ordinary scene document: it is validated like any other, and ca
 saved like any other.
 """
 
+import contextlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -13,7 +14,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from orss import _os
-from orss.errors import AssetLibraryError, InvalidRecipeParameterError, MaterialError
+from orss.errors import (
+    AssetLibraryError,
+    DataError,
+    InvalidRecipeParameterError,
+    MaterialError,
+    OrssError,
+)
 from orss.scene.catalog import ClassNames, MaterialCatalog
 from orss.scene.recipes import (
     CarParkParams,
@@ -23,7 +30,8 @@ from orss.scene.recipes import (
     container_terminal,
     lawn,
 )
-from orss.scene.recipes.assets import AssetLibrary, install_assets, used_assets
+from orss.scene.recipes.assets import AssetLibrary, install_assets, is_beside, used_assets
+from orss.services.data import data_root
 from orss.services.material_classes import class_catalog, pack_catalog
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
 from orss.services.projects.documents import RevisionRef
@@ -39,6 +47,10 @@ class Recipe:
 
 
 ASSET_LIBRARY_ENV = "ORSS_ASSET_LIBRARY"
+PUBLISHED_MODELS_ENV = "ORSS_PUBLISHED_MODELS"
+PUBLISHED_BY_DEFAULT = False
+"""Whether the recipes choose from the published models unasked. Off until the release
+``models-v1`` is there and the Studio offers to fetch them (chosen, WP-2.14k)."""
 SPECTRA_NOTE = (
     "some materials name measured spectra of the starter pack by id; without a material pack "
     "they are not looked up here, but when the scene is run"
@@ -85,16 +97,82 @@ def library_directories(
     return [p for p in os.environ.get(ASSET_LIBRARY_ENV, "").split(os.pathsep) if p]
 
 
+def published_wanted() -> bool:
+    """Whether the recipes choose from the published models: ``$ORSS_PUBLISHED_MODELS``
+    (``on``, ``true`` or ``yes``; ``off``, ``false`` or ``no``), else
+    :data:`PUBLISHED_BY_DEFAULT`.
+
+    Raises:
+        AssetLibraryError: the variable holds anything else.
+    """
+    value = os.environ.get(PUBLISHED_MODELS_ENV, "").strip().lower()
+    if not value:
+        return PUBLISHED_BY_DEFAULT
+    if value in ("on", "true", "yes"):
+        return True
+    if value in ("off", "false", "no"):
+        return False
+    raise AssetLibraryError(
+        f"{PUBLISHED_MODELS_ENV} is {value[:40]!r}; write on, off, true, false, yes or no"
+    )
+
+
+def without_local_paths(text: str) -> str:
+    """``text`` for a client of a server, which is told no path of this computer: the asset
+    library's folders, the data folder and the home directory are replaced by names."""
+    found: list[tuple[str, str]] = []
+    folders = [(d, "<asset library>") for d in library_directories()]
+    with contextlib.suppress(DataError):
+        folders.append((str(data_root(None)), "<data folder>"))
+    with contextlib.suppress(RuntimeError):  # no home directory
+        folders.append((str(Path.home()), "~"))
+    for folder, name in folders:
+        with contextlib.suppress(OSError, RuntimeError):
+            found.append((str(Path(folder).resolve()), name))
+        found.append((folder, name))
+    # longest first, so that no path is left half replaced
+    for path, name in sorted(found, key=lambda f: len(f[0]), reverse=True):
+        if len(path) > 1:
+            text = _os.replace_path(text, path, name)
+    return text
+
+
+def path_free(exc: OrssError) -> OrssError:
+    """The same error, of the same class and code, without this computer's paths."""
+    safe = type(exc).__new__(type(exc))  # the constructors differ
+    Exception.__init__(safe, without_local_paths(str(exc)))
+    safe.__dict__.update(exc.__dict__)
+    return safe
+
+
 def asset_library(
     directories: Sequence[str | os.PathLike[str]] | None = None,
+    *,
+    published: bool | None = None,
 ) -> AssetLibrary | None:
-    """The library of ``directories``, or of ``$ORSS_ASSET_LIBRARY`` (directories joined by the
-    path separator) when none are given; ``None`` when neither names one.
+    """The library the recipes choose from; ``None`` when there is none.
 
-    Only the user configures this: a client of a server never passes a path.
+    It holds the models of ``directories``, or of ``$ORSS_ASSET_LIBRARY`` (directories joined
+    by the path separator) when none are given: any number of them, for example private ones;
+    an id they give to two different models is refused. With ``published``
+    (default :func:`published_wanted`) it also holds the published models that the user's
+    folders do not have, whether they have been fetched or not, so that the same seed gives the
+    same scene before and after fetching.
+
+    Only the user configures the folders: a client of a server never passes a path.
+
+    Raises:
+        AssetLibraryError, DuplicateModelError: see :meth:`AssetLibrary.open`.
     """
     chosen = library_directories(directories)
-    return AssetLibrary.open(chosen) if chosen else None
+    public = None
+    if published_wanted() if published is None else published:
+        from orss.services.models import published_assets
+
+        public = published_assets()
+    if public is None:
+        return AssetLibrary.open(chosen) if chosen else None
+    return AssetLibrary.open(chosen, required=False).over(public) if chosen else public
 
 
 def recipe_document(
@@ -268,8 +346,56 @@ def save_recipe(
         folder = folder / part
         if _os.is_link_path(folder):
             raise AssetLibraryError(f"documents/scenes: {part!r} is a link; nothing is written")
-    install_assets(built.document, library, folder)
-    return save(False)
+    install_assets(built.document, library, folder, skip_missing=True)
+    saved = save(False)
+    absent = _not_fetched(built.document, library, folder)
+    if absent:
+        saved = _say_once(saved, absent)
+    return saved
+
+
+def _not_fetched(
+    document: Mapping[str, object], library: AssetLibrary, folder: Path
+) -> dict[str, str]:
+    """``{mesh path: id}`` of the published models that are not whole beside the document."""
+    return {
+        relative: asset.id
+        for relative, asset in used_assets(document, library).items()
+        if asset.published and not is_beside(document, folder, relative, asset)
+    }
+
+
+def _say_once(saved: SaveResult, absent: Mapping[str, str]) -> SaveResult:
+    """``saved`` with one ``missing_models`` warning instead of a ``mesh_not_found`` for each
+    object that draws a model still to be fetched."""
+    ids = sorted(set(absent.values()))
+    note = f"{len(ids)} published model(s) have to be fetched before this scene can be simulated"
+    missing = IssueInfo(
+        document="scene",
+        source="",
+        path="/objects",
+        line=None,
+        severity="warning",
+        code=IssueCode.MISSING_MODELS.value,
+        message=f"{note}: {', '.join(ids)}",
+        value=len(ids),
+    )
+
+    def once(issues: tuple[IssueInfo, ...]) -> tuple[IssueInfo, ...]:
+        kept = tuple(
+            i
+            for i in issues
+            if not (i.code == IssueCode.MESH_NOT_FOUND.value and i.value in absent)
+        )
+        return (*kept, missing) if kept != issues else issues
+
+    return saved.model_copy(
+        update={
+            "warnings": once(saved.warnings),
+            "issues": once(saved.issues),
+            "message": f"{saved.message} Note: {note}.",
+        }
+    )
 
 
 def _recipe(name: str) -> Recipe:

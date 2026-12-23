@@ -32,7 +32,12 @@ _HEADINGS = {
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
 _YES = typer.Option("--yes", "-y", help="Do not ask first.")
 _NAME = typer.Argument(help="A name from `orss data list`.")
-_SOME_NAME = typer.Argument(help="A name from `orss data list`; without one, all that is missing.")
+_SOME_NAME = typer.Argument(
+    help="A name from `orss data list`, or `models`; without one, all that is missing."
+)
+_MODEL_IDS = typer.Argument(help="With `models`: ids of published models.")
+_SCENE = typer.Option("--scene", help="With `models`: fetch what this scene file needs.")
+_FINE = typer.Option("--fine", help="With `models` and ids: their finer level too.")
 
 
 _BUILD = typer.Option(
@@ -128,11 +133,11 @@ def _confirm(question: str, nothing: str) -> None:
 
 def _run(work: Callable[[], None]) -> None:
     """Exit 1 for a name that is wrong, 2 for a failure, 130 when stopped with Ctrl+C."""
-    from orss.errors import DataError, UnknownDataError
+    from orss.errors import DataError, OrssError, UnknownDataError, UnknownModelError
 
     try:
         work()
-    except UnknownDataError as exc:
+    except (UnknownDataError, UnknownModelError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
     except (DataError, OSError) as exc:
@@ -140,6 +145,9 @@ def _run(work: Callable[[], None]) -> None:
         if getattr(exc, "reason", "") == "unreachable":
             typer.echo(_IMPORT_HINT, err=True)
         raise typer.Exit(code=2) from None
+    except OrssError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
         typer.echo("\ninterrupted; what was downloaded is kept, run again to go on", err=True)
         raise typer.Exit(code=130) from None
@@ -294,6 +302,64 @@ def _get(
         raise typer.Exit(code=2)
 
 
+def _get_models(
+    ids: list[str], scene: Path | None, *, fine: bool, yes: bool, as_json: bool
+) -> None:
+    """Published models by id, or those a scene file names and lacks."""
+    from orss.errors import UnknownModelError
+    from orss.services import models
+
+    if (scene is None) == (not ids):
+        typer.echo("error: give model ids, or --scene FILE", err=True)
+        raise typer.Exit(code=1)
+    library = None
+    if scene is None:
+        index = models.shipped_index()
+        for model_id in ids:
+            if index.get(model_id) is None:
+                raise UnknownModelError(f"no published model {model_id!r}")
+        requests = dict.fromkeys(ids, fine)
+    else:
+        library = models.library_with_published()
+        requests = models.file_requests(scene, library)
+        for path in models.unknown_in_file(scene, library):
+            typer.echo(f"warning: no model ORSS knows has {path}; it cannot be fetched", err=True)
+    needed = models.needed_models(requests)
+    todo = [m for m in needed.models if m.download_bytes]
+    for model in todo:
+        typer.echo(
+            f"{model.id}: {model.name}, by {model.author}, {model.licence}, "
+            f"{_mb(model.download_bytes)}, {model.source_url}",
+            err=True,
+        )
+    if todo:
+        typer.echo(f"total to fetch: {_mb(needed.total_bytes)}", err=True)
+        if not yes:
+            _confirm("Download?", "nothing was downloaded")
+    console_line = ProgressLine(
+        lambda text: typer.echo(text, nl=False, err=True),
+        terminal=typer.get_text_stream("stderr").isatty(),
+    )
+
+    def show(p: DataProgress) -> None:
+        console_line(p.done_bytes / p.total_bytes, p.name)
+
+    try:
+        fetched = models.fetch_models(requests, progress=show)
+    finally:
+        console_line.clear()
+    installed = [] if scene is None or library is None else models.install_beside(scene, library)
+    if as_json:
+        typer.echo(json.dumps({"fetched": list(fetched), "files_installed": len(installed)}))
+        return
+    for name in fetched:
+        typer.echo(f"Fetched {name}")
+    if installed:
+        typer.echo(f"Copied {len(installed)} files beside {scene}")
+    elif not fetched:
+        typer.echo("Nothing to fetch: the models are here.")
+
+
 def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> None:
     """Add ``list``, ``get``, ``import`` and ``remove``."""
 
@@ -318,16 +384,25 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
     @data_app.command("get")
     def get_command(
         name: Annotated[str | None, _SOME_NAME] = None,
+        ids: Annotated[list[str] | None, _MODEL_IDS] = None,
         yes: Annotated[bool, _YES] = False,
         as_json: Annotated[bool, _JSON] = False,
         build: Annotated[bool, _BUILD] = False,
+        scene: Annotated[Path | None, _SCENE] = None,
+        fine: Annotated[bool, _FINE] = False,
     ) -> None:
-        """Get data, after saying what, from where, how much and under what terms."""
+        """Get data, after saying what, from where, how much and under what terms.
 
-        def work() -> None:
-            _get(catalogue, name, yes=yes, as_json=as_json, build=build)
-
-        _run(work)
+        `orss data get models ID...` or `orss data get models --scene FILE` gets 3D models.
+        """
+        if name == "models":
+            if build:
+                raise typer.BadParameter("--build is for the gas table")
+            _run(lambda: _get_models(ids or [], scene, fine=fine, yes=yes, as_json=as_json))
+            return
+        if ids or scene is not None or fine:
+            raise typer.BadParameter("model ids, --scene and --fine go with `get models`")
+        _run(lambda: _get(catalogue, name, yes=yes, as_json=as_json, build=build))
 
     @data_app.command("import")
     def import_command(
