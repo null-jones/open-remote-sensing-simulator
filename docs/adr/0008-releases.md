@@ -42,7 +42,7 @@
 | AppImage for Linux | Rejected. It mounts itself while it runs. A job outlives the server by design (`_store.py:977`) and would lose its files when the server stops (Memory) |
 | Container | Later, for servers only (WP-2.14j): `ghcr.io/null-jones/orss`, linux/amd64 |
 
-### 1.2 Measured
+### 1.1 Measured
 
 Python 3.12.16 (the relocatable build mise installs), the packages of `uv.lock` without Mitsuba, plus embreex, h5py,
 `orss` and `orss-core`. Tk, pip, tests and headers were removed and the bytecode was compiled.
@@ -65,7 +65,7 @@ Python 3.12.16 (the relocatable build mise installs), the packages of `uv.lock` 
 - **Guess** for the other systems, scaled by the wheels in the lock (89 MB macOS, 123 MB Windows, 149 MB Linux):
   downloads of about 150 MB for Windows and 180 MB for Linux.
 
-### 1.3 What starts
+### 1.2 What starts
 
 A new command, `orss studio`, is what the icon runs. It:
 
@@ -83,7 +83,7 @@ moved to Applications first: the running jobs need a path that stays.
 The server finds the Studio's pages only in a checkout (`app.py:68`). The pages (1.5 MB) go into the `orss` wheel as
 `orss/studio_dist`, so PyPI users get them too.
 
-### 1.4 The Python route
+### 1.3 The Python route
 
 ```bash
 uv tool install "orss[core,solar]"     # or: pip install "orss[core,solar]"
@@ -326,7 +326,7 @@ Linux: delete the folder. For these two the guide lists the folders above. **The
 | Package | Outcome and test | Needs | Review |
 |---|---|---|---|
 | WP-2.14a An `orss` that works when installed | Studio pages in the wheel; embreex a normal dependency; per-system folders; packs found when installed. Test: the wheel in an empty environment simulates the flat site | none | C |
-| WP-2.14b `orss studio` | The start command of 1.3, Quit and About in the Studio. Test: second start, taken port, no browser, job running at quit | a | B |
+| WP-2.14b `orss studio` | The start command of 1.2, Quit and About in the Studio. Test: second start, taken port, no browser, job running at quit | a | B |
 | WP-2.14c The folder | A script builds the folder from the lock on any of the three systems, and the Linux archive. Test: moved to another path it simulates the flat site; size limit | a; `orss-core` as manylinux_2_28 | C |
 | WP-2.14d Notices and sources | Notices, licence list, look inside binaries, source archive, SBOM. Test: a package without a licence stops the build | c, question 2 | C, and the owner reads the text |
 | WP-2.14e Windows port | `orss._os`, the 36 and the 10 places, a Windows job in `ci.yml`. Test: the default suite passes on Windows; cancelling leaves no process; two processes, one lock | none: start now | B, with a session on Windows |
