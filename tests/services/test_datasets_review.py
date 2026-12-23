@@ -429,11 +429,11 @@ def test_wp27_p4_the_same_picture_is_one_within_two_levels_also_turned(
 
 
 def noise_record(recipe: str, pixels: int, ratio: float, region: str) -> dict[str, Any]:
-    quiet = {"560": {"render": 0.001, "sensor": 0.01}}
+    quiet = {"560": {"render": 0.001, "render_rms": 0.001, "sensor": 0.01}}
     noise = {name: {"pixels": 1000, "bands": quiet} for name in REGIONS}
     noise[region] = {
         "pixels": pixels,
-        "bands": {"560": {"render": 0.01 * ratio, "sensor": 0.01}},
+        "bands": {"560": {"render": 0.01 * ratio, "render_rms": 0.01 * ratio, "sensor": 0.01}},
     }
     return {"recipe": recipe, "noise": noise}
 
