@@ -817,7 +817,8 @@ assembled and integrated against the band responses on the *spectral grid*, onto
 is interpolated; the atmosphere backend forms its two-way gas terms at its own resolution before
 they are sampled there. When `spectral_grid` is omitted it is derived from the sensor: from the
 lowest to the highest full band support, with step min(1 nm, narrowest FWHM / 3), on multiples
-of the step (counted back from 100 000 nm if the last multiple would pass it). Sentinel-2A gives
+of the step (counted back from the limit if the last multiple would pass it: 2600 nm for a sensor
+whose bands end by then, which every run needs, otherwise 100 000 nm). Sentinel-2A gives
 428 to 2321 nm at 1 nm. If the span and the narrowest band together need more than 100 000 grid
 points, `run:/spectral_grid` gets one `too_many` issue giving the span, the narrowest band, the
 step and the number of points; give the run an explicit `spectral_grid` with a larger step.
@@ -890,6 +891,7 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `band_outside_grid` | a band's core support (2⁻⁴; ±1 FWHM for a Gaussian) is not covered by the grid | its full support (2⁻⁹; ±1.5 FWHM Gaussian, ±0.66 FWHM order 8) is not covered |
 | `grid_too_coarse` | grid step > FWHM / 2 of the narrowest band | grid step > FWHM / 3 |
 | `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
+| `thermal_not_simulated` | a band's full support (2⁻⁹), or the run's `spectral_grid`, ends beyond 2600 nm: the scene's own heat radiation is not simulated yet ([ADR-0007](adr/0007-thermal.md)) | |
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
 | `aerosol_profile_sensitive` | | sensor below 3000 m and `aod_550nm` above 0.3, and no `aerosol_scale_height_m` given: the aerosol scale height can change at-sensor radiance by up to 14 % |

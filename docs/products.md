@@ -48,8 +48,9 @@ band count. 2-D layers have no band table.
 `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg` (`deg`),
 `slant_range_m`, `gsd_across_m` and `gsd_along_m` (`m`). They are geometry, not measurements: one
 value at each pixel centre of the frame, **written unblurred** and without noise, also when the
-sensor has blur (the radiance beside them is blurred). The ground is flat: a run on other ground
-that asks for them is refused. The provenance block records `view_geometry` for every run: the
+sensor has blur (the radiance beside them is blurred). On terrain they are measured to the
+ground and the objects at their height on it (not to the plane z = 0). The provenance block
+records `view_geometry` for every run: the
 zenith angle at the ground, the camera's off-nadir angle and the distance at the image centre,
 and that the atmosphere used one view for the whole frame.
 
@@ -119,7 +120,7 @@ or the file system: it holds a timestamp or a path only if the caller puts one i
 | `schema_version` | version of this block's layout (currently 2) |
 | `software_name` | writing software, default `orss` |
 | `software_version` | its version, default the installed ORSS version |
-| `renderer_name` | renderer or backend that produced the data (`mitsuba`, `analytic`) |
+| `renderer_name` | renderer or backend that produced the data (runs write `orss-path-histories`) |
 | `renderer_version` | the renderer's version string |
 | `input_documents_hash` | content hash of the input documents (scene, sensor, atmosphere, run), as supplied by the caller, in the form `sha256:` followed by 64 lowercase hexadecimal digits (nothing else is accepted) |
 | `seed` | the run's seed, an integer from 0 to 2**128 - 1; **written in the JSON as a decimal string** (`"seed":"1234"`), read back to an int |

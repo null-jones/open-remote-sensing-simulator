@@ -523,8 +523,11 @@ class MaskedIntersector:
         return Hits(*(column[order] for column in columns))
 
     def occluded(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
+        """Whether anything solid is met. Rays that meet no triangle at all are answered by
+        the backend's cheaper occlusion query; only the others are walked through the masks."""
+        blocked = np.flatnonzero(self.inner.occluded(origin, direction))
         out = np.zeros(len(origin), bool)
-        out[self.intersect(origin, direction).index] = True
+        out[blocked[self.intersect(origin[blocked], direction[blocked]).index]] = True
         return out
 
 

@@ -12,6 +12,38 @@ orss run examples/car_park_demo.run.yaml --pack starter.parquet
 orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
 
+## Data `orss serve` finds by itself
+
+In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line for each
+kind of data saying what it uses, and `orss doctor` lists the same. Nothing else looks: command-line runs, Python code
+and the tests read only what the environment names.
+
+| Kind | Looked for | Choose yourself |
+|---|---|---|
+| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
+| Models | `../open-remote-sensing-assets/assets` beside the checkout | `ORSS_ASSET_LIBRARY` |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (`synthetic`: none) |
+| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
+
+The sun, the gas table and the models are opened beside the start. Pages answer at once, but a
+job, or the car park example, waits until that is done, so that the same click gives the same
+result whenever it is made. It waits at most 30 s; what has not been checked by then is not used
+until `orss serve` is started again, and a line says so.
+
+**A gas table that is found is used**, so the images have the gas absorption bands. The first run
+of each atmosphere and sensor takes longer for it (about 50 s more CPU for the first preview of
+the flat site); the atmosphere is then cached. The job's progress names that step. To run without
+gas absorption, start with `ORSS_GAS_TABLE=` (empty). The line says why a table is no good if it
+does not load or its checksum does not hold, if it has no ozone, or if it does not cover 400 to
+2500 nm: build it again with `mise run build-gas-table`
+([gas-table-build.md](physics/gas-table-build.md)).
+
+A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
+models are outside this repository, so they are used only if that folder's `pyproject.toml`
+names the `orss-assets` package, the library loads, and the folder, its `assets` and its
+`pyproject.toml` belong to you (or root) and nobody else can write to them. An installed ORSS,
+which is not a checkout, looks nowhere.
+
 ## Material packs
 
 Scenes with `library` or `class` spectra need a material pack, and scenes with leaves on thin
@@ -182,7 +214,8 @@ at those two wavelengths correlates at 0.88), so in a spectrum it looks like rea
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is **usually too high, but can be too low**; it comes from the scatter of four groups of each
+fraction of that radiance. It is **usually too high, but can be too low** (in pixels that glint
+it can be up to three times too low: see below); it comes from the scatter of four groups of each
 pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
 the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
 sunlight and 1.6 and 1.5 in partial shadow
@@ -199,6 +232,16 @@ number is conservative, since it is worked out from an estimate that is high.
 
 The image is the same with or without the estimate; `noise_estimate: false` in the run document
 only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
+
+**Glass and metal.** For a scene with either, `summary.json` has a `glint` record: `pixels` that
+glint (brighter than a white matt surface facing the sun) `of_pixels`; `saturated_pixels`, those
+of them that also saturated the detector; `caustic_alpha`, the roughness that glass and metal are
+traced with after a diffuse bounce (null if that is off); and `adjacency` (null when the run
+document gives the surroundings), the share of the image's mean that was left out of the
+surroundings' light because it was glint, at the wavelength where it is largest, with
+`beyond_sum_pixels` for glints too bright to be summed. The quicklook's stretch leaves the
+glinting pixels out. In those pixels the noise estimate can be up to three times too low, and a
+glint that every sample missed does not show in it at all.
 
 ## As a job
 

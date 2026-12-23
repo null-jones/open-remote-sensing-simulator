@@ -26,7 +26,8 @@ COVERAGE_RCFILE = "{{config_root}}/pyproject.toml"
 [tasks.setup]
 description = "Install pinned tools and the locked Python environment"
 # Also builds the Rust core (orss-core) where the pinned toolchain is there (scripts/rust.py).
-run = ["mise install", "uv sync --locked", "python scripts/rust.py build"]
+# --inexact: an extra added by hand (`render` for Mitsuba, `gas-table`) is not removed.
+run = ["mise install", "uv sync --locked --inexact", "python scripts/rust.py build"]
 
 [tasks.fmt]
 description = "Apply formatting and autofixable lint fixes"

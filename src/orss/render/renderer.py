@@ -28,11 +28,13 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
-from orss.render import embree_c
+from orss.render import embree_c, glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
 from orss.render.intersect import make_intersector, plan_storage
+from orss.render.materials import SPECULAR
 from orss.render.scene import RenderScene, SceneLabels
+from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
 from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
@@ -88,6 +90,9 @@ class RenderSettings:
     noise_sub_nets: bool = False
     #: keep what :meth:`Tile.surface_reflectance` needs; the image is the same bytes without
     surface_reflectance: bool = False
+    #: trace glass and bare metal no smoother than ``alpha`` 0.1 after a diffuse bounce, which
+    #: blurs their caustics and takes away their fireflies; biased (docs/physics/rendering.md)
+    caustic_roughening: bool = True
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
 
@@ -246,6 +251,7 @@ def tile_bytes(
     n_sky_bases: int,
     n_wavelengths: int,
     spectra_per_hit: int = 0,
+    specular: bool = False,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
@@ -255,7 +261,8 @@ def tile_bytes(
     (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
+    # the random permutations of the three nets; glass or metal adds a fourth
+    sampler = (8 if specular else 6) * settings.samples_per_pixel
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
     return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
@@ -289,7 +296,13 @@ def estimate_render(
     does not cover what the caller keeps of the finished blocks.
     """
     each = tile_bytes(
-        settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths, _split_spectra(scene)
+        settings,
+        camera.rows,
+        camera.cols,
+        n_sky_bases,
+        n_wavelengths,
+        _split_spectra(scene),
+        scene.materials.has_specular,
     )
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
@@ -512,6 +525,7 @@ class Renderer:
         *,
         required_nm: tuple[float, float] | None = None,
         terrain: TerrainSurface | None = None,
+        sun_angular_radius_deg: float | None = None,
         shadows_covered: bool = False,
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
@@ -529,6 +543,15 @@ class Renderer:
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
+        radius = sun_angular_radius_deg
+        self.sun_angular_radius_deg = glint.sun_angular_radius_deg() if radius is None else radius
+        if not 0 <= self.sun_angular_radius_deg < 10:
+            raise RenderError(f"sun_angular_radius_deg must be in [0, 10): {radius}")
+        if self.sun_angular_radius_deg == 0 and (
+            scene.materials.has_specular
+            and (scene.materials.alpha[scene.materials.kind == SPECULAR] == 0).any()
+        ):
+            raise RenderError("a perfectly smooth surface shows no point sun: give the sun a size")
         self.sky_bases = tuple(sky_bases) if sky_bases is not None else (IsotropicSky(),)
         if not self.sky_bases or self.sky_bases[0].name != "isotropic":
             raise RenderError("sky_bases must start with the isotropic basis")
@@ -656,6 +679,8 @@ class Renderer:
             buffer_limit=s.buffer_limit,
             noise_sub_nets=s.noise_sub_nets,
             surface_shares=s.surface_reflectance,
+            sun_radius_deg=self.sun_angular_radius_deg,
+            caustic_roughening=s.caustic_roughening,
         )
         wavelengths = np.array(s.noise_wavelength_nm, np.float64)
         noise_spectra = None
@@ -732,6 +757,7 @@ class Renderer:
             len(self.sky_bases),
             n_wavelengths,
             _split_spectra(self.scene),
+            self.scene.materials.has_specular,
         )
         return max(1, min(workers, memory_budget(self.settings) // each))
 
@@ -802,4 +828,20 @@ class Renderer:
             "spectra": list(self.labels.spectra),
             "files": dict(self.files),
             "issues": self.issues,
+            **self._glint_provenance(),
+        }
+
+    def _glint_provenance(self) -> dict[str, Any]:
+        table = self.scene.materials
+        if not table.has_specular:
+            return {}
+        sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
+        return {
+            "glint": {
+                "sun_angular_radius_deg": self.sun_angular_radius_deg,
+                "limb_darkening": "none",
+                "caustic_alpha": CAUSTIC_ALPHA
+                if sharp and self.settings.caustic_roughening
+                else None,
+            }
         }
