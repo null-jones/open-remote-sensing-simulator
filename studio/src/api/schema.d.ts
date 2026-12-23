@@ -2206,7 +2206,7 @@ export interface components {
         NoiseEstimate: {
             /**
              * Relative Standard Error
-             * @description upper estimate of the standard error over the radiance: the median over each finished tile, averaged over the finished pixels
+             * @description estimate of the standard error over the radiance: the root mean square over each finished tile, averaged over the finished pixels
              */
             relative_standard_error: number;
             /** Wavelength Nm */
