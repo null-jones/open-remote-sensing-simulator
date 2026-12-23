@@ -224,6 +224,17 @@ package's own licence files, Python's, the crates of `orss-core`, the Studio's n
 list for binaries within wheels. The build fails for a package without a licence text and for a licence that is not on
 a list kept in the repository. The Studio shows it under About.
 
+**Open after WP-2.14d** (2026-12-22; `mise run notices` collects the texts from the installed packages). Each of these
+must be settled before a download is offered:
+
+- `embreex` ships only its own licence, not those of the Embree and oneTBB libraries inside it. Both are Apache-2.0
+  upstream; their texts and notices have to be added.
+- `google-crc32c` does not name the `libcrc32c` inside it.
+- SciPy names `libquadmath` but does not ship the text of the LGPL-2.1. It has to be added, with the source (question 2).
+- The private Python's licence file covers Python only, not the libraries built into it (OpenSSL, SQLite, xz and others).
+- Only the macOS arm64 wheels were read. The Linux wheels need the same look, NumPy's for `libquadmath` in particular.
+- `notices-check` only prints a bundled library that no text names. The release build has to fail on it.
+
 ## 5. Trust
 
 | | macOS | Windows |

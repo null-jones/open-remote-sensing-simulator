@@ -127,6 +127,11 @@ class RunEstimate:
     mesh after."""
 
     @property
+    def typical_s(self) -> float:
+        """The modelled time itself, between :attr:`time_s` and :attr:`time_max_s`."""
+        return self.time_s / _FAST_FACTOR
+
+    @property
     def disk_bytes(self) -> int:
         return self.scratch_bytes + self.output_bytes
 

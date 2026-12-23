@@ -387,7 +387,8 @@ product:
   material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
   appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
 - `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
-  those of the object or ground, except where a layer has a `semantic_class` (below).
+  those of the object or ground, except where a layer has a `semantic_class` (below). A tie of classes is
+  settled as [running.md](running.md) says ("Label masks").
 - `surface_reflectance` is the mixture by the fractions, over the same camera samples.
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
@@ -832,6 +833,10 @@ the grid step; outputs are not repeated.
 
 `noise_estimate` (default `true`) writes an estimate, usually high, of each pixel's sampling noise as truth
 layers; the image does not depend on it ([running.md](running.md#sampling-noise)).
+`noise_independent: true` (default `false`) draws each of the estimate's four groups of samples
+as its own set: the layers then measure the noise instead of overstating it (one pixel's value is
+uncertain by about 40 %, and a median reads 0.89 of the true one), and the image is a little
+noisier.
 
 ---
 

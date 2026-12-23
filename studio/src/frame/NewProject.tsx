@@ -2,12 +2,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 
 import { api, unwrap } from '../api/client';
-import { Failure, projectHref } from '../components/ui';
+import { Failure } from '../components/ui';
 import { freeSlug, slugify } from '../lib/example';
 import { navigate } from '../lib/router';
+import { stageHref } from './stages';
 import { Button, Dialog, Info } from '../ui';
 
-/** Asks for a name, makes the project and opens its documents, where the first one is written. */
+/** Asks for a name, makes the project and opens Set up, which offers the scenes. */
 export function NewProject({ taken, onClose }: { taken: string[]; onClose: () => void }) {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState<string>();
@@ -20,7 +21,7 @@ export function NewProject({ taken, onClose }: { taken: string[]; onClose: () =>
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['projects'] });
       onClose();
-      navigate(projectHref(folder));
+      navigate(stageHref(folder, 'setup'));
     },
   });
   const submit = (event: FormEvent) => {

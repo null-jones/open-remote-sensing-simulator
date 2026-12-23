@@ -108,7 +108,6 @@ def test_the_real_trial(module: str) -> None:
 
 def test_the_commands_fit_how_orss_was_installed() -> None:
     assert renderer._install_command(True) == "mise run setup"
-    assert renderer._install_command(False) == "pip install 'embreex>=4.4.0.post1'"
     assert "--extra render" in renderer._reinstall_command(True, "mitsuba")
     assert "--extra" not in renderer._reinstall_command(True, "embreex")
     assert renderer._reinstall_command(False, "mitsuba") == (
@@ -118,10 +117,30 @@ def test_the_commands_fit_how_orss_was_installed() -> None:
     assert renderer._reinstall_command(False, "orss_core") is None
 
 
-def test_the_versions_named_are_those_of_the_render_extra() -> None:
+def test_the_versions_named_are_those_of_pyproject() -> None:
     project = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text("utf-8"))
-    extra = project["project"]["optional-dependencies"]["render"]
-    assert sorted(renderer._REQUIREMENTS.values()) == sorted(extra)
+    named = renderer._REQUIREMENTS
+    assert [named["mitsuba"]] == project["project"]["optional-dependencies"]["render"]
+    declared = {entry.split(";")[0] for entry in project["project"]["dependencies"]}
+    assert named["embreex"] in declared
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "module"),
+    [
+        ("linux", "x86_64", "embreex"),
+        ("win32", "AMD64", "embreex"),
+        ("darwin", "arm64", "embreex"),
+        ("linux", "aarch64", "mitsuba"),
+        ("win32", "ARM64", "mitsuba"),
+    ],
+)
+def test_the_renderer_named_has_a_wheel_there(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str, module: str
+) -> None:
+    monkeypatch.setattr(renderer.sys, "platform", system)
+    monkeypatch.setattr(renderer.platform, "machine", lambda: machine)
+    assert renderer._install_command(False) == f"pip install '{renderer._REQUIREMENTS[module]}'"
 
 
 def test_a_broken_orss_module_is_not_reinstalled_from_an_index(

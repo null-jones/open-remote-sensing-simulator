@@ -24,7 +24,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from orss import _os
+from orss._folders import cache_dir
 from orss.atmosphere.cache import TableCache, backend_class_name, cache_key
 from orss.atmosphere.model import AtmosphereState, AtmosphereTables, Backend, SunViewGeometry
 from orss.atmosphere.views import VIEW_LATTICE_VERSION, ViewNode, view_nodes
@@ -67,10 +67,8 @@ def table_cache_root() -> Path | None:
             return Path(given).expanduser()
         except RuntimeError:  # no home directory
             return Path(given)
-    try:
-        return _os.cache_dir() / "atmosphere-tables"
-    except RuntimeError:  # no home directory
-        return None
+    base = cache_dir()
+    return None if base is None else base / "atmosphere-tables"
 
 
 @lru_cache(maxsize=1)

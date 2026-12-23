@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from orss import _os
+from orss import _fsutil, _os
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="stands in for Windows")
 
@@ -223,7 +223,7 @@ class _Subprocess:
     def __getattr__(self, name: str) -> Any:
         return getattr(subprocess, name)
 
-    def Popen(self, command: list[str], *, creationflags: int, **more: Any) -> Any:  # noqa: N802
+    def Popen(self, command: list[str], *, creationflags: int = 0, **more: Any) -> Any:  # noqa: N802
         self.flags.append(creationflags)
         return subprocess.Popen(command, **more)
 
@@ -409,3 +409,37 @@ def test_the_rest(windows: Any, tmp_path: Path) -> None:
     watcher = windows.spawn_watcher("import sys; sys.stdin.read()", "x")
     watcher.communicate(timeout=30)
     time.sleep(0)
+
+
+def test_the_single_instance_lock_really_locks(
+    windows: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_fsutil, "_os", windows)
+    held = _fsutil.try_lock(tmp_path / "studio.lock")
+    assert held is not None
+    assert _fsutil.try_lock(tmp_path / "studio.lock") is None
+    os.close(held)
+    again = _fsutil.try_lock(tmp_path / "studio.lock")
+    assert again is not None
+    os.close(again)
+    assert windows.kernel.names().count("LockFileEx") == 3
+
+
+def test_what_the_dataset_build_asks(windows: Any, tmp_path: Path) -> None:
+    assert windows.process_alive(os.getpid())
+    assert not windows.process_alive(999_999_999)
+    assert not windows.process_alive(0)
+    windows.kernel.error = 5  # no handle, and access denied: another user's
+    assert windows.process_alive(999_999_999)
+    assert windows.ended_by(0) is None
+    assert windows.ended_by(1) is None
+    assert windows.ended_by(0xC0000005) == "exit code 0xC0000005"
+    assert windows.run_apart([sys.executable, "-c", "raise SystemExit(3)"], dict(os.environ)) == 3
+    (tmp_path / "a").write_bytes(b"a")
+    windows.clone_or_copy(str(tmp_path / "a"), str(tmp_path / "b"))
+    assert (tmp_path / "b").read_bytes() == b"a"
+    assert not windows.others_can_read(Path.home())
+    assert windows.others_can_read(Path("/"))
+    fd = os.open(tmp_path / "b", os.O_RDWR)
+    windows.remove_locked(fd, tmp_path / "b")
+    assert not (tmp_path / "b").exists()

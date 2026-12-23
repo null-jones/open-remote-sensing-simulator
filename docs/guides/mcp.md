@@ -64,16 +64,19 @@ Desktop that is an `env` block beside `command` and `args`.
 | `new_scene` | A car park or lawn scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
 | `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
 | `describe_preset` | The shipped sensors and atmospheres |
+| `sun_path` | The sun through a day at a place: hourly angles, sunrise, sunset |
 | `get_document` | A document as YAML, paged by character `offset` when long |
 | `write_document` | Create or replace a document; saved only if valid; `dry_run` validates only; a rejected one gets a `draft_id` |
 | `patch_document` | JSON Patch (list) or merge patch (object), on a saved document or a draft; `dry_run` |
 | `check_documents` | A project's runs (or one): errors, warnings, layout mistakes, a summary of what each run will see, hand-edited files |
+| `estimate_run` | Expected seconds for a saved run (low, typical, high), preview and full |
 | `view_plan` | A top-down picture of a run (PNG, under 200 kB) |
 | `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it (refused if no copy of the file could be kept) |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
 | `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
+| `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([datasets.md](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
 (`runs_checked`), those that are now invalid (`runs_now_invalid`; `was_already_invalid` when the

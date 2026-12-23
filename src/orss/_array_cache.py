@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss import _os
+from orss._folders import cache_dir
 
 __all__ = ["Arrays", "cache_root", "cached_in", "limit_bytes"]
 
@@ -46,10 +47,8 @@ def cache_root(variable: str, folder: str) -> Path | None:
         return None
     if given:
         return Path(given)
-    try:
-        return _os.cache_dir() / folder
-    except RuntimeError:  # no home directory
-        return None
+    base = cache_dir()
+    return None if base is None else base / folder
 
 
 def limit_bytes(variable: str, default_mb: int) -> int:

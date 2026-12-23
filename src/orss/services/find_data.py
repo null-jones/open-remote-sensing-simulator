@@ -1,12 +1,15 @@
-"""Finding spectra, models, the measured sun and the gas table by itself, in a source checkout.
+"""Finding spectra, models, the measured sun and the gas table by itself.
 
 ``orss serve`` uses what is found and ``orss doctor`` reports it; nothing else calls this, so
 library code, command-line runs and the tests read only what their environment names.
 
-The rules (WP-2.0f, 2.0g):
+The rules (WP-2.0f, 2.0g, 2.14a):
 
-* Only in a source checkout, recognised from where the installed package is (``<root>/src/orss``
-  beside the ORSS ``pyproject.toml``), never from the current directory.
+* A source checkout is recognised from where the package is (``<root>/src/orss`` beside the ORSS
+  ``pyproject.toml``), never from the current directory. An installed ORSS looks in its data
+  folder instead (:func:`orss._folders.data_dir`): ``openspeclib/vX.Y.Z``, ``solar/``,
+  ``hitran/gas_table.npz``, ``assets/`` and saved packs in ``packs/reflectance.parquet`` and
+  ``packs/leaves.parquet``.
 * A variable that is set, even to nothing, wins: with ``ORSS_ASSET_LIBRARY`` set no models are
   looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra, and so
   for ``ORSS_SOLAR_SPECTRUM`` and ``ORSS_GAS_TABLE``.
@@ -40,6 +43,7 @@ from pathlib import Path
 
 import orss
 from orss import _os
+from orss._folders import data_dir
 from orss.services import settling
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
 from orss.services.renderer_state import RendererState, check_renderer
@@ -51,6 +55,7 @@ __all__ = [
     "doctor_report",
     "find_data",
     "gas_table_problem",
+    "in_checkout",
     "library_loads",
     "sun_problem",
     "use_found_data",
@@ -59,6 +64,7 @@ __all__ = [
 ASSET_VARIABLE = "ORSS_ASSET_LIBRARY"
 RELEASE_VARIABLE = "ORSS_OPENSPECLIB_DIR"
 PACK_VARIABLE = "ORSS_MATERIAL_PACK"
+LEAF_VARIABLE = "ORSS_LEAF_PACK"
 ASSET_REPOSITORY = "open-remote-sensing-assets"
 ASSET_PACKAGE = "orss-assets"
 SUN_VARIABLE = "ORSS_SOLAR_SPECTRUM"
@@ -98,16 +104,24 @@ class Finding:
 
 @dataclass(frozen=True)
 class Findings:
-    """What :func:`find_data` found, one :class:`Finding` for each kind."""
+    """What :func:`find_data` found, one :class:`Finding` for each kind. Saved packs are looked
+    for only when ORSS is installed."""
 
     spectra: Finding
     models: Finding
     sun: Finding
     gas: Finding
+    pack: Finding | None = None
+    leaves: Finding | None = None
 
     def named(self) -> tuple[tuple[str, str, Finding], ...]:
         """``(name in a line, name in doctor, finding)`` of each kind."""
+        packs = (
+            ("material pack", "Material pack", self.pack),
+            ("leaf pack", "Leaf pack", self.leaves),
+        )
         return (
+            *((name, label, found) for name, label, found in packs if found is not None),
             ("spectra", "Material spectra", self.spectra),
             ("models", "Asset library", self.models),
             ("measured sun", "Measured sun", self.sun),
@@ -139,7 +153,8 @@ def find_data(
     *,
     load: bool = True,
 ) -> Findings | None:
-    """What a source checkout has beside it; ``None`` if this is not a source checkout.
+    """What a source checkout has beside it, or an installed ORSS in its data folder; ``None``
+    if no home directory is known to hold that folder.
 
     Args:
         environ: the environment; default ``os.environ``. It is not changed.
@@ -150,14 +165,18 @@ def find_data(
     """
     environ = os.environ if environ is None else environ
     root = _checkout(Path(package_file or orss.__file__).resolve())
-    if root is None:
-        return None
-    findings = Findings(
-        _spectra(root, environ),
-        _models(root, environ),
-        _sun(root, environ),
-        _gas(root, environ),
-    )
+    if root is not None:
+        findings = Findings(
+            _spectra(root, environ),
+            _models(root, environ),
+            _sun(root, environ),
+            _gas(root, environ),
+        )
+    else:
+        data = data_dir()
+        if data is None:
+            return None
+        findings = _installed_data(data, environ)
     if not load:
         return findings
     return replace(
@@ -345,6 +364,11 @@ def renderer_component(state: RendererState) -> ComponentStatus:
     return ComponentStatus("Renderer", False, bool(state.can_simulate), detail)
 
 
+def in_checkout(package_file: str | os.PathLike[str] | None = None) -> bool:
+    """Whether ORSS runs from a source checkout."""
+    return _checkout(Path(package_file or orss.__file__).resolve()) is not None
+
+
 def doctor_report() -> EnvironmentReport:
     """:func:`~orss.services.environment.collect_report` with what :func:`find_data` finds."""
     report = collect_report()
@@ -406,11 +430,62 @@ def _newest_release(data: Path) -> Path | None:
     return None
 
 
-def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
+def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
+    packs = {}
+    for variable, file in ((PACK_VARIABLE, "reflectance"), (LEAF_VARIABLE, "leaves")):
+        relative = f"packs/{file}.parquet"
+        if variable in environ:
+            packs[variable] = _switched(variable, environ)
+        elif (data / relative).is_file():
+            packs[variable] = Finding(variable, data / relative, note="in the data folder")
+        else:
+            packs[variable] = Finding(variable, note=f"no {data / relative}")
+    spectra = _spectra_switch(environ)
+    if spectra is None:
+        release = _newest_release(data / "openspeclib")
+        note = "" if release else f"no complete release in {data / 'openspeclib'}"
+        spectra = Finding(RELEASE_VARIABLE, release, note=note)
+    library = (data / "assets").resolve()
+    if ASSET_VARIABLE in environ:
+        models = _switched(ASSET_VARIABLE, environ)
+    elif not library.is_dir():
+        models = Finding(ASSET_VARIABLE, note=f"none in {data / 'assets'}")
+    elif not _os.only_this_user_writes(library):
+        models = Finding(ASSET_VARIABLE, note=f"other users can write to {library}")
+    else:
+        models = Finding(ASSET_VARIABLE, library, note="in the data folder")
+    return Findings(
+        spectra,
+        models,
+        _sun_file(environ, lambda name: _file_in(data, name), str(data / "solar")),
+        _gas_file(environ, lambda name: _file_in(data, name), str(data / "hitran")),
+        packs[PACK_VARIABLE],
+        packs[LEAF_VARIABLE],
+    )
+
+
+def _file_in(data: Path, relative: str) -> Finding | None:
+    path = data / relative.removeprefix("data/")
+    return Finding("", path) if path.is_file() else None
+
+
+def _switched(variable: str, environ: Mapping[str, str]) -> Finding:
+    note = "set by" if environ[variable] else "turned off by"
+    return Finding(variable, given=True, note=f"{note} {variable}")
+
+
+def _spectra_switch(environ: Mapping[str, str]) -> Finding | None:
     for variable in (PACK_VARIABLE, RELEASE_VARIABLE):
         if variable in environ:
             note = f"set by {variable}" if environ[variable] else f"turned off by {variable}"
             return Finding(RELEASE_VARIABLE, given=True, note=note)
+    return None
+
+
+def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
+    switched = _spectra_switch(environ)
+    if switched is not None:
+        return switched
     main = _main_checkout(root)
     for checkout, note in ((root, ""), (main, _MAIN_NOTE)):
         if checkout is None:
@@ -436,29 +511,40 @@ def _given(variable: str, environ: Mapping[str, str]) -> Finding:
 
 
 def _sun(root: Path, environ: Mapping[str, str]) -> Finding:
+    return _sun_file(environ, partial(_data_file, root), "data/solar")
+
+
+def _sun_file(
+    environ: Mapping[str, str], look: Callable[[str], Finding | None], folder: str
+) -> Finding:
     if SUN_VARIABLE in environ:
         return _given(SUN_VARIABLE, environ)
-    found = _data_file(root, _SUN_FILE)
+    found = look(_SUN_FILE)
     if found is None:
-        return Finding(SUN_VARIABLE, note="none in data/solar")
+        return Finding(SUN_VARIABLE, note=f"none in {folder}")
     if importlib.util.find_spec("h5py") is None:
         return Finding(SUN_VARIABLE, note="the 'solar' extra is not installed")
     return replace(found, variable=SUN_VARIABLE)
 
 
 def _gas(root: Path, environ: Mapping[str, str]) -> Finding:
+    return _gas_file(environ, partial(_data_file, root), "data/hitran")
+
+
+def _gas_file(
+    environ: Mapping[str, str], look: Callable[[str], Finding | None], folder: str
+) -> Finding:
     if GAS_VARIABLE in environ:
         return _given(GAS_VARIABLE, environ)
-    found = _data_file(root, _GAS_FILE)
+    found = look(_GAS_FILE)
     if found is None:
-        return Finding(GAS_VARIABLE, note="none in data/hitran")
+        return Finding(GAS_VARIABLE, note=f"none in {folder}")
     return replace(found, variable=GAS_VARIABLE)
 
 
 def _models(root: Path, environ: Mapping[str, str]) -> Finding:
     if ASSET_VARIABLE in environ:
-        note = "set by" if environ[ASSET_VARIABLE] else "turned off by"
-        return Finding(ASSET_VARIABLE, given=True, note=f"{note} {ASSET_VARIABLE}")
+        return _switched(ASSET_VARIABLE, environ)
     repository = (root.parent / ASSET_REPOSITORY).resolve()
     library = (repository / "assets").resolve()
     if not library.is_dir():

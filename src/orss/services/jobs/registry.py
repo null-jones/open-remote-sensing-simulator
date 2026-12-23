@@ -101,6 +101,7 @@ class ResolvedOperation:
     parameters_model: type[BaseModel]
     result_model: type[BaseModel]
     estimator: Callable[..., CostEstimate] | None
+    admission: Callable[..., None] | None = None
 
 
 def _model_class(path: str, role: str, *, setting: str, value: object) -> type[BaseModel]:
@@ -139,7 +140,12 @@ def resolve_spec(spec: OperationSpec) -> ResolvedOperation:
         estimator = import_object(spec.estimator)
         if not callable(estimator):
             raise OperationRegistrationError(f"estimator {spec.estimator!r} is not callable")
-    return ResolvedOperation(spec, function, parameters, result, estimator)
+    admission = None
+    if spec.admit is not None:
+        admission = import_object(spec.admit)
+        if not callable(admission):
+            raise OperationRegistrationError(f"admit {spec.admit!r} is not callable")
+    return ResolvedOperation(spec, function, parameters, result, estimator, admission)
 
 
 class OperationRegistry:

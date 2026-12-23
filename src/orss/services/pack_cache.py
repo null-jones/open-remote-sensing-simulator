@@ -30,6 +30,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from orss import _os
+from orss._folders import cache_dir
 from orss._fsutil import try_lock
 from orss.errors import MaterialError
 from orss.materials.pack import MaterialPack
@@ -74,10 +75,8 @@ def pack_cache_root() -> Path | None:
         return None
     if given:
         return Path(given)
-    try:
-        return _os.cache_dir() / "material-packs"
-    except RuntimeError:  # no home directory
-        return None
+    base = cache_dir()
+    return None if base is None else base / "material-packs"
 
 
 @lru_cache(maxsize=1)

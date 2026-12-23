@@ -242,22 +242,6 @@ def test_a_junction_is_refused(tmp_path: Path) -> None:  # pragma: no cover - Wi
         _os.open(tmp_path / "junction", os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW)
 
 
-@pytest.mark.parametrize(
-    ("platform", "environ", "expected"),
-    [
-        ("linux", {"XDG_CACHE_HOME": "/x"}, Path("/x/orss")),
-        ("win32", {"XDG_CACHE_HOME": "", "LOCALAPPDATA": "/local"}, Path("/local/ORSS/cache")),
-    ],
-)
-def test_where_caches_are(
-    monkeypatch: pytest.MonkeyPatch, platform: str, environ: dict[str, str], expected: Path
-) -> None:
-    monkeypatch.setattr(sys, "platform", platform)
-    for name, value in environ.items():
-        monkeypatch.setenv(name, value)
-    assert _os.cache_dir() == expected
-
-
 def test_the_machine_and_its_files(tmp_path: Path) -> None:
     assert _os.physical_memory_bytes() > 2**28
     assert _os.only_this_user_writes(tmp_path) is (
@@ -300,4 +284,44 @@ def test_no_other_module_uses_what_one_system_lacks() -> None:
                     module == "signal" and name in _ONLY_POSIX_SIGNALS
                 ):
                     found.append(f"{path.name}:{node.lineno} {module}.{name}")
+    assert not found
+
+
+def test_source_files_are_opened_with_an_encoding() -> None:
+    """Windows reads and writes text in its ANSI code page unless told otherwise, so every
+    text-mode file access and subprocess in the library names its encoding."""
+    found = []
+    for path in sorted(SOURCES.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Attribute):
+                name, method = node.func.attr, True
+            elif isinstance(node.func, ast.Name):
+                name, method = node.func.id, False
+            else:
+                continue
+            given = {k.arg for k in node.keywords}
+            if "encoding" in given:
+                continue
+            count = len(node.args)
+            mode = next(
+                (
+                    a.value
+                    for a in [*node.args[0 if method else 1 :][:1]]
+                    + [k.value for k in node.keywords if k.arg == "mode"]
+                    if isinstance(a, ast.Constant) and isinstance(a.value, str)
+                ),
+                None,
+            )
+            text_mode = mode is not None and set(mode) <= set("rwxa+t")
+            bare = (
+                (method and name == "read_text" and count == 0)
+                or (method and name == "write_text" and count == 1)
+                or (name == "open" and text_mode)
+                or (not method and name == "open" and count == 1 and "mode" not in given)
+                or (name in ("run", "Popen", "check_output") and "text" in given)
+            )
+            if bare:
+                found.append(f"{path.relative_to(SOURCES)}:{node.lineno} {name}")
     assert not found

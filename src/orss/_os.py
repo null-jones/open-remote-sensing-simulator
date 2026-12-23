@@ -25,6 +25,7 @@ that is a weaker promise it is said here and in ``docs/guides/running.md``:
 # ruff: noqa: PTH102, PTH105, PTH108, PTH112, PTH208
 
 import contextlib
+import ctypes
 import errno
 import gc
 import io
@@ -38,7 +39,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, BinaryIO
 
@@ -48,8 +49,9 @@ __all__ = [
     "O_NOFOLLOW",
     "ProcessGroup",
     "adopt_lock",
-    "cache_dir",
+    "clone_or_copy",
     "close",
+    "ended_by",
     "forget",
     "fork_sleeper",
     "fstat",
@@ -64,15 +66,19 @@ __all__ = [
     "open",
     "open_append",
     "open_root",
+    "others_can_read",
     "physical_memory_bytes",
     "pread",
+    "process_alive",
     "pwrite",
     "release_for_move",
     "release_frames",
+    "remove_locked",
     "remove_tree",
     "rename",
     "rename_at",
     "replace",
+    "run_apart",
     "signal_group_leader",
     "spawn_watcher",
     "spawn_with_lock",
@@ -82,27 +88,6 @@ __all__ = [
 ]
 
 O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
-
-
-def cache_dir() -> Path:
-    """The directory ORSS keeps its caches in: ``~/Library/Caches/orss`` on macOS,
-    ``%LOCALAPPDATA%\\ORSS\\cache`` on Windows, else ``$XDG_CACHE_HOME/orss`` or
-    ``~/.cache/orss``.
-
-    Raises:
-        RuntimeError: there is no home directory.
-    """
-    platform = str(sys.platform)  # not narrowed: the branches are tried on every system
-    if platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "orss"
-    given = os.environ.get("XDG_CACHE_HOME")
-    if platform == "win32":
-        if given:
-            return Path(given) / "orss"
-        local = os.environ.get("LOCALAPPDATA")
-        base = Path(local) if local else Path.home() / "AppData" / "Local"
-        return base / "ORSS" / "cache"
-    return Path(given or Path.home() / ".cache") / "orss"
 
 
 if sys.platform != "win32":
@@ -148,6 +133,63 @@ if sys.platform != "win32":
     def listdir(fd: int) -> list[str]:
         """The names in an open directory."""
         return os.listdir(fd)
+
+    def clone_or_copy(source: str, target: str) -> None:
+        """A copy of its own, as a copy-on-write clone where the file system can (APFS; Btrfs
+        and XFS through ``copy_file_range``)."""
+        if sys.platform == "darwin":
+            clone = getattr(ctypes.CDLL(None, use_errno=True), "clonefile", None)
+            if clone is not None and clone(os.fsencode(source), os.fsencode(target), 0) == 0:
+                return
+        shutil.copy2(source, target)  # uses copy_file_range or sendfile on Linux
+
+    def remove_locked(fd: int, path: Path) -> None:
+        """Delete the locked file ``path`` and release its lock ``fd``, in the order that
+        leaves no moment in which another process could lock a file about to be deleted."""
+        path.unlink(missing_ok=True)
+        os.close(fd)
+
+    def others_can_read(path: Path) -> bool:
+        """Whether the mode of ``path`` lets anyone but its owner at it.
+
+        Raises:
+            OSError: it cannot be asked.
+        """
+        return stat.S_IMODE(path.stat().st_mode) & 0o077 != 0
+
+    def process_alive(pid: int) -> bool:
+        """Whether a process with this id exists (signal 0)."""
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def run_apart(command: Sequence[str], env: Mapping[str, str]) -> int:
+        """Run ``command`` to its end in a process group of its own, and send it this
+        process's SIGHUP, SIGINT and SIGTERM, once each, whether they were sent here alone or
+        typed at the terminal. Returns its exit code, negative for a signal."""
+        child = subprocess.Popen(command, env=dict(env), process_group=0)  # noqa: S603
+
+        def forward(number: int, _: object) -> None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, number)
+
+        before = {}
+        try:
+            for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                if signal.getsignal(number) is not signal.SIG_IGN:  # nohup asks to be let be
+                    before[number] = signal.signal(number, forward)
+            return child.wait()
+        finally:
+            for number, handler in before.items():
+                signal.signal(number, handler)
+
+    def ended_by(code: int) -> str | None:
+        """What ended a process with this exit code, or ``None`` if it ended by itself."""
+        return signal.Signals(-code).name if code < 0 else None
 
     def rename_at(source: str, target: str, *, dir_fd: int) -> None:
         """Rename ``source`` over ``target`` inside an open directory."""
@@ -359,7 +401,6 @@ if sys.platform != "win32":
         return status.st_uid in (os.getuid(), 0) and not status.st_mode & others
 
 else:  # pragma: no cover - measured by the Windows CI job only
-    import ctypes
     import msvcrt
     from ctypes import wintypes
 
@@ -780,6 +821,58 @@ else:  # pragma: no cover - measured by the Windows CI job only
     def forget(process: "subprocess.Popen[bytes]") -> None:
         """Let go of a started program that outlives this one, without a warning."""
         process.returncode = 0
+
+    def clone_or_copy(source: str, target: str) -> None:
+        """A copy of its own."""
+        shutil.copy2(source, target)
+
+    def remove_locked(fd: int, path: Path) -> None:
+        """Release the lock ``fd``, then delete the file ``path`` unless another process has
+        opened it meanwhile: Windows refuses to delete an open file, so it stays theirs."""
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+    def others_can_read(path: Path) -> bool:
+        """Whether ``path`` lies outside this user's home directory, whose files Windows keeps
+        to the user and administrators. The access control list is not read.
+
+        Raises:
+            OSError: it cannot be asked.
+        """
+        path.stat()
+        return not only_this_user_writes(path)
+
+    def process_alive(pid: int) -> bool:
+        """Whether a process with this id is running. (``os.kill(pid, 0)`` must not be asked
+        on Windows: signal 0 there is Ctrl+C.)"""
+        if pid <= 0:
+            return False
+        handle = _open_process(0x0010_0000, False, pid)  # synchronize
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it is another user's
+        try:
+            return _wait(handle, 0) == 0x102  # still running
+        finally:
+            _close_handle(handle)
+
+    def run_apart(command: Sequence[str], env: Mapping[str, str]) -> int:
+        """Run ``command`` to its end in a process of its own and return its exit code.
+        Ctrl+C typed at the console reaches it directly, so this process only waits. Unlike
+        on POSIX, ending this process alone does not end the child."""
+        child = subprocess.Popen(list(command), env=dict(env))  # noqa: S603
+        before = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            return child.wait()
+        finally:
+            signal.signal(signal.SIGINT, before)
+
+    def ended_by(code: int) -> str | None:
+        """What ended a process with this exit code, or ``None`` if it ended by itself. Only
+        a crash shows (an NTSTATUS error code); a process ended from outside looks like one
+        that exited."""
+        return f"exit code 0x{code:08X}" if code >= 0xC000_0000 else None
 
     def is_group_leader(pid: int) -> bool:
         """True if a process ``pid`` is running. Windows cannot say whose it is; callers ask

@@ -10,11 +10,11 @@
  },
  "car_park.run.yaml": {
   "content": "c7b183c1379978df420cdeae2a6dab71551582a423527ccecde1ba1d1b0d79b0",
-  "input": "sha256:3c74ab2e7ed0adbad89a7d4fc35a9c47b7e64ae12c7f9cc175752d0a76c31039"
+  "input": "sha256:6bd4d0645bdf861a61a040cb579ba8a2c2a4cf6305fd29bf3514ede86de56053"
  },
  "car_park_demo.run.yaml": {
   "content": "bbef5d46bc06c34fdf94050cd627445aa92cb817f3a5e45a90299be7a7173fa5",
-  "input": "sha256:547d8a916922e7cba5b87040d19d54807bb4231cfc3f4cd54556cd1a072d894e"
+  "input": "sha256:f075c631b5daa0f4654784482794b41900fb55249a84a8b1910b0641fc3adefd"
  },
  "field_spectrometer.run.yaml": {
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
@@ -26,7 +26,7 @@
  },
  "orchard.run.yaml": {
   "content": "76485c79f2a97ab5d012487d2a29486eb84980e40f0ae8e8d10313b3641de14d",
-  "input": "sha256:0c9f6b065b5c3c0874a39209b61d1685cd6a0c150c449a4b627a8a2fab0dcae6"
+  "input": "sha256:84966335a236ecd796cde11aca13e6b1dabca3230e06d75e32036d758ca022ed"
  },
  "recipe:car_park-default": {
   "content": "e5bde75eee1ab8b857a8a52bcda7fb95b18d1a57b8e58e761f2392dc9ac4a731",
@@ -540,10 +540,10 @@
   "content": "1742192b52b01f95f6b7c2979e5c254dfa5540037ebbd47f4b9b27809abf72fd"
  },
  "sensors/uav_multispectral.yaml": {
-  "content": "699ba0fb6ee40959b5f9e42c6441ba0fcf91e159eccb429c8cfc3f1d921d8f3f"
+  "content": "f805762d39553749e357aadbf7d2d24aff523382564e5e9c56720e99643e315a"
  },
  "vehicles_uav.run.yaml": {
   "content": "0a6dcc6eefaeb36b6f27742b2ab6b4052dbfcc7ae1ec907f738c1b51355bd4d3",
-  "input": "sha256:af8ee3860f64ad2f9831861922aec4563708493005b6b47d3fcca0ac36761f41"
+  "input": "sha256:4f0789a37e8f7e180a723c19c1b2fa307e569f1c8bdc1bf62dca4c2d01d1a181"
  }
 }
