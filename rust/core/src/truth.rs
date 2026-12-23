@@ -3,7 +3,7 @@
 
 use crate::bsdf::Material;
 use crate::geometry::{Geometry, Ground, Surface};
-use crate::histories::Table;
+use crate::histories::{Table, table_bytes, vec_bytes};
 
 /// Names of the materials and the classes, per material row.
 pub struct Names {
@@ -58,6 +58,23 @@ fn add_to(values: &mut Vec<(u64, f64)>, at: &mut Table<u32>, key: u64, share: f3
 }
 
 impl Truth {
+    /// Bytes reserved.
+    pub fn bytes(&self) -> usize {
+        let shares = self
+            .shares
+            .as_ref()
+            .map_or(0, |(values, at)| vec_bytes(values) + table_bytes(at));
+        vec_bytes(&self.material)
+            + vec_bytes(&self.classes)
+            + vec_bytes(&self.count)
+            + vec_bytes(&self.shadow)
+            + vec_bytes(&self.height_m)
+            + vec_bytes(&self.missed)
+            + vec_bytes(&self.seen)
+            + table_bytes(&self.seen_at)
+            + shares
+    }
+
     pub fn new(pixels: usize, names: &Names, instances: usize, surface_shares: bool) -> Self {
         Self {
             material: vec![0.0; pixels * names.n_materials],

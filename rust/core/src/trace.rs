@@ -12,7 +12,7 @@ use crate::Error;
 use crate::bsdf::{self, Material, NO_SYMBOL};
 use crate::camera::Camera;
 use crate::geometry::{self, Geometry, Ground, Hits, Surface};
-use crate::histories::{Histories, Merged};
+use crate::histories::{Histories, Merged, vec_bytes};
 use crate::net::{self, Net, Sobol};
 use crate::sky::{Importance, Sky};
 use crate::stream::{self, purpose};
@@ -243,6 +243,9 @@ pub struct Traced {
     pub truncated: u64,
 }
 
+/// What a caller holds for each ray asked about: the ray, the hit and their copies, bytes.
+const CALLER_BYTES_PER_RAY: usize = 150;
+
 /// One block of pixels being traced.
 pub struct Tile {
     scene: Arc<Scene>,
@@ -260,6 +263,7 @@ pub struct Tile {
     truth: Truth,
     vertices: u64,
     truncated: u64,
+    counted: usize,
     /// First sample of the next batch.
     next_sample: usize,
     bounce: usize,
@@ -360,7 +364,7 @@ impl Tile {
             .saturating_add(sums.saturating_mul(8))
             .saturating_add(paths.saturating_mul(size_of::<Vertex>() + size_of::<Path>()));
         if needed > settings.budget_bytes {
-            return Err(Error::Limit("memory"));
+            return Err(Error::Budget);
         }
         let pixel_net = Net::new(block.key, &numbered, per_net, 0)?;
         let mut direction_net = Net::new(block.key, &numbered, per_net, 1)?;
@@ -401,6 +405,7 @@ impl Tile {
             truth,
             vertices: 0,
             truncated: 0,
+            counted: 0,
             next_sample: 0,
             bounce: 0,
             paths: Paths::empty(0),
@@ -544,7 +549,7 @@ impl Tile {
         if bounce == self.settings.max_depth {
             self.truncated += originals;
             self.next_batch();
-            return Ok(());
+            return self.within_budget();
         }
         self.vertices += originals;
         let mut symbols = Paths::empty(paths.stride);
@@ -577,7 +582,7 @@ impl Tile {
         } else {
             self.ask_sun(Stage::Sun);
         }
-        Ok(())
+        self.within_budget()
     }
 
     /// Spawns a ray from each vertex that `towards` gives a direction for.
@@ -620,12 +625,42 @@ impl Tile {
         self.within_budget()
     }
 
-    fn within_budget(&self) -> Result<(), Error> {
-        let held = self.recorder.histories.bytes()
-            + self.recorder.products.len() * 8
-            + self.at_vertex.len() * size_of::<Vertex>();
-        if held > self.settings.budget_bytes {
-            return Err(Error::Limit("memory"));
+    /// The most the tile has held, and needs to be taken back, so far: bytes.
+    pub fn counted_bytes(&self) -> usize {
+        self.counted
+    }
+
+    /// What is reserved now, with what the caller holds for the rays it was asked about.
+    fn held(&self) -> usize {
+        let paths = |p: &Paths| vec_bytes(&p.state) + vec_bytes(&p.symbols);
+        let recorder = &self.recorder;
+        recorder.histories.bytes()
+            + vec_bytes(&recorder.products)
+            + vec_bytes(&recorder.sums)
+            + self.truth.bytes()
+            + self.pixel_net.bytes()
+            + self.direction_net.bytes()
+            + self.sky_net.bytes()
+            + paths(&self.paths)
+            + paths(&self.vertex_symbols)
+            + vec_bytes(&self.at_vertex)
+            + vec_bytes(&self.rays)
+            + vec_bytes(&self.ray_of)
+            + self.rays.len() * CALLER_BYTES_PER_RAY
+    }
+
+    /// What [`Tile::finish`] and the copy of its result add: the merged table twice (the
+    /// core's and the caller's) and a few arrays along the pairs.
+    fn to_finish(&self) -> usize {
+        let histories = &self.recorder.histories;
+        2 * histories.merged_bytes() + 24 * histories.n_pairs()
+    }
+
+    fn within_budget(&mut self) -> Result<(), Error> {
+        let needed = self.held().saturating_add(self.to_finish());
+        self.counted = self.counted.max(needed);
+        if needed > self.settings.budget_bytes {
+            return Err(Error::Budget);
         }
         Ok(())
     }

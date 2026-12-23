@@ -30,6 +30,19 @@ impl Hasher for Mixed {
 
 pub type Table<V> = HashMap<u64, V, BuildHasherDefault<Mixed>>;
 
+/// Bytes a vector has reserved.
+pub(crate) fn vec_bytes<T>(values: &Vec<T>) -> usize {
+    values.capacity() * size_of::<T>()
+}
+
+/// Bytes of a hash table: one entry and one control byte a bucket, 7 buckets of 8 usable.
+pub(crate) fn table_bytes<V>(table: &Table<V>) -> usize {
+    match table.capacity() {
+        0 => 0,
+        capacity => (capacity * 8 / 7 + 1).next_power_of_two() * (size_of::<(u64, V)>() + 1),
+    }
+}
+
 #[derive(Default)]
 pub struct Histories {
     n_channels: usize,
@@ -120,14 +133,27 @@ impl Histories {
         self.n_records += 1;
     }
 
-    /// Bytes held, roughly: the arrays and their hash tables.
+    /// Bytes held: what is reserved, not only what is used.
     pub fn bytes(&self) -> usize {
-        let per_history = 8 + 16 + 20;
-        let per_pair = 4 + 8 * self.n_channels + 24;
-        self.keys.len() * per_history
-            + self.symbols.len() * 2
-            + self.n_pairs * per_pair
-            + self.pixels.len() * size_of::<Pixel>()
+        let per_pixel =
+            |p: &Pixel| table_bytes(&p.places) + vec_bytes(&p.rows) + vec_bytes(&p.weights);
+        table_bytes(&self.rows)
+            + vec_bytes(&self.keys)
+            + vec_bytes(&self.spans)
+            + vec_bytes(&self.symbols)
+            + vec_bytes(&self.pixels)
+            + self.pixels.iter().map(per_pixel).sum::<usize>()
+    }
+
+    /// Bytes of one copy of the merged table ([`Histories::merged`]).
+    pub fn merged_bytes(&self) -> usize {
+        let width = self.spans.iter().map(|s| s.1 as usize).max().unwrap_or(0);
+        self.keys.len() * (8 + 4 + 2 * width) + self.n_pairs * (8 + 8 + 8 * self.n_channels)
+    }
+
+    /// The (pixel, history) pairs.
+    pub fn n_pairs(&self) -> usize {
+        self.n_pairs
     }
 
     pub fn merged(self) -> Merged {

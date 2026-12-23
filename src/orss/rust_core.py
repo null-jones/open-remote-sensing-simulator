@@ -1,9 +1,10 @@
 """Whether the compiled core (the package ``orss-core``, ADR-0006) is used, and calls into it.
 
 The core is optional. Where it is installed and has exactly the version of ``orss``, the
-functions ported to it use it; otherwise ORSS runs its Python version and says so once. The
-environment variable ``ORSS_CORE`` overrides this: ``python`` forces Python, ``rust`` refuses
-to run without the core, and ``auto`` (or nothing) is the behaviour above.
+functions ported to it use it (the tracing loop only under ``ORSS_CORE=rust`` for now, see
+:data:`orss.render.rust_loop.LOOP_CHOICES`); otherwise ORSS runs its Python version and says so
+once. The environment variable ``ORSS_CORE`` overrides this: ``python`` forces Python, ``rust``
+refuses to run without the core, and ``auto`` (or nothing) is the behaviour above.
 """
 
 import importlib

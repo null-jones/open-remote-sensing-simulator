@@ -1,10 +1,16 @@
-//! `sin` and `cos` of `f32` as NumPy computes them for arrays (its SIMD routine: a Cody-Waite
-//! reduction by pi/2 and a polynomial, with fused multiply-adds). NumPy does not use the system's
-//! `sinf` and `cosf`, which differ from it in the last bit in about one value in eight; near a
-//! grazing angle that difference shows in a path's weight. Written from the published form of the
-//! method and checked against NumPy by `tests/render/test_rust_loop.py`; for angles of a few
-//! turns, which is all the tracer asks for. Where a platform's NumPy differs, the two tracers
-//! still agree within their stated tolerances.
+//! `sin` and `cos` of `f32` as NumPy computes them for arrays.
+//!
+//! This follows the routine of NumPy's `loops_trigonometric.dispatch.cpp` (its constants and
+//! the order of its steps: a Cody-Waite reduction by pi/2 and polynomials, with fused
+//! multiply-adds; NumPy credits the sine polynomial to unpublished work by T. Myklebust).
+//! Copyright (c) 2005-2025, NumPy Developers, BSD 3-Clause: see
+//! `rust/python/THIRD-PARTY-NOTICES.md`.
+//!
+//! NumPy does not use the system's `sinf` and `cosf` there, which differ from it in the last
+//! bit in about one value in eight; near a grazing angle that difference shows in a path's
+//! weight. Checked against NumPy by `tests/render/test_rust_loop.py`, for angles of a few
+//! turns, which is all the tracer asks for. Where NumPy takes another path (x86 processors
+//! without fused multiply-add), the two tracers still agree within their stated tolerances.
 
 const TWO_OVER_PI: u32 = 0x3F22_F983; // 0x1.45f306p-1
 const PIO2_HIGH: u32 = 0xBFC9_0FD8; // -0x1.921fb0p+00
