@@ -79,6 +79,7 @@ _INVALID = (
     "elevation_limit",
     "elevation_hash",
     "terrain",
+    "terrain_bank",
     "outside_terrain",
     "frame_past_terrain",
     "terrain_unsupported",

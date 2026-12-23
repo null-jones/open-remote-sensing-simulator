@@ -210,6 +210,7 @@ message: codes do not change once released.
 | `outside_projection` | `OutsideProjectionError` | A point is too far from a projection's central meridian for its series to hold. |
 | `outside_terrain` | `OutsideTerrainError` | A point is not on the terrain mesh; heights are never extrapolated. |
 | `terrain` | `TerrainError` | A terrain surface cannot be built from an elevation grid as asked. |
+| `terrain_bank` | `TerrainBankError` | The bank of a graded area reaches the edge of the ground that was read. |
 | `terrain_unsupported` | `TerrainUnsupportedError` | A terrain scene was given to something that only handles flat ground so far. |
 
 ## Radiance assembly
