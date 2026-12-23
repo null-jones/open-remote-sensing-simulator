@@ -128,7 +128,7 @@ def _spectra_hint(exc: Exception) -> None:
 
     if any(i.code is IssueCode.MISSING_SPECTRA for i in getattr(exc, "issues", ())):
         typer.echo(
-            "`orss data get openspeclib` fetches the spectra; or give packs with --pack and "
+            "`orss data get` fetches the spectra; or give packs with --pack and "
             "--leaf-pack (ORSS_MATERIAL_PACK, ORSS_LEAF_PACK, ORSS_OPENSPECLIB_DIR)",
             err=True,
         )

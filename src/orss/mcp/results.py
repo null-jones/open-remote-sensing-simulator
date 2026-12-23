@@ -124,7 +124,7 @@ def issues(found: Sequence[IssueInfo]) -> dict[str, Any]:
     if any(i.code == IssueCode.MISSING_SPECTRA for i in found):
         out["hint"] = (
             "The material spectra are not installed. Ask the user to run "
-            "`orss data get openspeclib` where ORSS runs."
+            "`orss data get` where ORSS runs."
         )
     if len(found) > MAX_ISSUES_SHOWN:
         out["issues_total"] = len(found)

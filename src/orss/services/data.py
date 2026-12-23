@@ -31,7 +31,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
-from functools import cache, lru_cache
+from functools import cache
 from http.client import HTTPMessage
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
@@ -54,7 +54,7 @@ from orss.errors import (
     DataVerificationError,
     UnknownDataError,
 )
-from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_problem
+from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_rejected
 
 __all__ = [
     "BuiltData",
@@ -134,6 +134,8 @@ class DataSet(_Model):
     licence: str
     files: list[DataFile] = Field(min_length=1)
     provides: Provides | None = None
+    optional: bool = False
+    """An extra: "fetch everything" does not get it."""
 
     _folder = field_validator("folder")(_inside)
 
@@ -470,7 +472,13 @@ def _manual_status(entry: ManualData, root: Path) -> DataStatus:
 
 
 #: the kind of data in use (:func:`orss.services.find_data.data_in_use`) of a catalogue entry
-_KINDS = {"openspeclib": "spectra", "solar": "sun", "gas-table": "gas"}
+_KINDS = {
+    "spectra": "spectra",
+    "openspeclib": "spectra",
+    "solar": "sun",
+    "gas-table": "gas",
+    "own-gas-table": "gas",
+}
 
 
 def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatus:
@@ -493,31 +501,28 @@ def _notice(path: str) -> str:
         return ""
 
 
-def _gas_rejected(path: str) -> bool:
-    """Whether the gas table ORSS would take is not good enough to be used."""
-    try:
-        found = Path(path).stat()
-    except OSError:
-        return True
-    return _judged(path, found.st_mtime_ns, found.st_size)
-
-
-@lru_cache(maxsize=4)
-def _judged(path: str, _mtime_ns: int, _size_bytes: int) -> bool:
-    return gas_table_problem(Path(path)) is not None
-
-
 def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
-    """``listed`` with ``needed`` set: what is not here, or a gas table that would not be used;
-    a set that only a build needs, when that build is."""
+    """``listed`` with ``needed`` set: what is not here (extras apart), a gas table that would
+    not be used, or a folder of spectra that lacks a file; a set that only a build needs, when
+    that build is."""
     by_name = {s.name: s for s in listed}
     needed = {s.name: s.kind != "manual" and s.state in ("missing", "partial") for s in listed}
-    # nothing is built unasked
+    # nothing is built unasked, and extras are not fetched with the rest
     needed.update({b.name: False for b in catalogue.built if b.ready is None})
+    needed.update({d.name: False for d in catalogue.datasets if d.optional})
+    for dataset in catalogue.datasets:
+        in_use = by_name[dataset.name].in_use
+        if in_use is None or dataset.optional or by_name[dataset.name].state == "installed":
+            continue
+        if dataset.name == "gas-table":
+            needed[dataset.name] = gas_table_rejected(Path(in_use))
+        elif dataset.name == "spectra" and Path(in_use).parts[-2:] == Path(dataset.folder).parts:
+            # the folder of data files in use, which may lack one that was taken out
+            needed[dataset.name] = any(not (Path(in_use) / f.file).is_file() for f in dataset.files)
     for built in catalogue.built:
         status = by_name[built.name]
         if built.name == "gas-table" and built.ready and status.in_use is not None:
-            needed[built.name] = _gas_rejected(status.in_use)
+            needed[built.name] = gas_table_rejected(Path(status.in_use))
     only_for_builds = {n for b in catalogue.built for n in b.needs}
     for name in only_for_builds:
         users = [b for b in catalogue.built if name in b.needs]

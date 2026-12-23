@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 from importlib.resources import files
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     from orss.atmosphere.gas import GasTable
@@ -29,6 +29,10 @@ __all__ = [
 ]
 
 DATA_VERSION: Final = "data-v1"
+#: The files of the data release that hold spectra, and leaf transmittances (the names of
+#: :mod:`orss.materials.parts`, repeated so that looking for them imports nothing heavy).
+SPECTRA_FOUND: Final = ("spectra.parquet", "spectra_slum.parquet", "spectra_ecostress.parquet")
+LEAVES_FOUND: Final = ("leaves.parquet",)
 GAS_FILE: Final = "gas_table.npz"
 SUN_FILE: Final = "hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc"
 #: of the publisher's file, which ORSS passes on unchanged
@@ -71,8 +75,9 @@ _FILE_SHA256 = re.compile(r"file sha256 ([0-9a-f]{64})")
 class DataFile:
     """The credit of one data file a run used.
 
-    ``sha256`` is that of the file for the sun, and of the table's content (as the file records
-    it) for a gas table; empty where it is not known.
+    ``sha256`` is empty where it is not known; ``sha256_of`` says of what it is: ``"file"``,
+    the bytes of the file (the sun), or ``"contents"``, the checksum a gas table records of its
+    own arrays, which is not that of the file.
     """
 
     name: str
@@ -81,13 +86,14 @@ class DataFile:
     citation: str
     licence: str
     changes: str
+    sha256_of: Literal["file", "contents"] = "file"
 
     def to_dict(self) -> dict[str, str]:
         return asdict(self)
 
     def line(self) -> str:
         """One line of text that says all of it."""
-        sha = f", SHA-256 {self.sha256}" if self.sha256 else ""
+        sha = f", SHA-256 of the {self.sha256_of} {self.sha256}" if self.sha256 else ""
         return (
             f"{self.name} ({self.version}){sha}. {self.citation} Licence: {self.licence}. "
             f"Changes: {self.changes}."
@@ -142,6 +148,7 @@ def gas_record(table: GasTable) -> DataFile:
             f"one with this credit; the ozone part is under {_CC_BY}",
             "line profiles calculated and reduced to weighted wavelengths; collision-induced "
             "absorption added to O2; ozone averaged over 1 nm",
+            "contents",
         )
     from orss.atmosphere.gas_build.lines import REDISTRIBUTION_NOTICE
 
@@ -154,4 +161,5 @@ def gas_record(table: GasTable) -> DataFile:
         _one_line(said) + ".",
         "as its sources say, see the citation",
         _one_line(table.provenance),
+        "contents",
     )

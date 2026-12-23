@@ -617,7 +617,7 @@ def test_wp27_p4_the_card_cites_the_gas_lines_and_the_sun(
     assert said["Leaf pack"] == "none"
     monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(spectrum(tmp_path / "TSIS.nc", 1.5)))
     sun = datasets._sources(None, None)["Sun spectrum"]
-    assert "SHA-256 " in sun
+    assert "SHA-256 of the file " in sun
     assert "not a file of an ORSS data release" in sun
 
 

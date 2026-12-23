@@ -12,9 +12,12 @@ The rules (WP-2.0f, 2.0g, 2.14a):
   ``hitran/gas_table.npz``, ``assets/`` and saved packs in ``packs/reflectance.parquet`` and
   ``packs/leaves.parquet``.
 * One rule for spectra, the measured sun and the gas table: what a variable says, else the
-  checkout's ``data/`` (for a worktree, then the main checkout's), else the data folder, where
-  ``orss data get`` puts them, else what came with the application
-  (:func:`orss._folders.included_dir`).
+  checkout's ``data/`` (for a worktree, then the main checkout's), else the data folder, else
+  what came with the application (:func:`orss._folders.included_dir`). In the data folder a
+  file the user put there (``solar/``, ``hitran/``, ``packs/``) comes before what ``orss data
+  get`` fetched of this data release (``data-v1/``). A later ORSS looks in the folder of its
+  own release, so files fetched by an earlier one do not hide the newer ones it comes with.
+* A gas table that would be rejected is passed over if a good one comes after it.
 * A variable that is set, even to nothing, wins: with ``ORSS_ASSET_LIBRARY`` set no models are
   looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra, and so
   for ``ORSS_SOLAR_SPECTRUM`` and ``ORSS_GAS_TABLE``.
@@ -47,12 +50,13 @@ import threading
 import tomllib
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, replace
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 import orss
 from orss._folders import data_dir, included_dir
 from orss.services import settling
+from orss.services.data_files import DATA_VERSION, GAS_FILE, LEAVES_FOUND, SPECTRA_FOUND
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
 from orss.services.renderer_state import RendererState, check_renderer
 
@@ -65,6 +69,7 @@ __all__ = [
     "doctor_report",
     "find_data",
     "gas_table_problem",
+    "gas_table_rejected",
     "in_checkout",
     "library_loads",
     "refresh_data",
@@ -187,12 +192,12 @@ def find_data(
     if root is not None:
         spectra = _spectra(root, environ)
         packs: tuple[Finding | None, Finding | None] = (None, None)
-        if spectra.path is None and not spectra.given:
+        # a checkout's own release wins over the data files; so does a variable
+        lacking = spectra.path is None
+        if not spectra.given and (lacking or spectra.note in (_DATA_NOTE, _INCLUDED_NOTE)):
             packs = (
-                _included_pack(PACK_VARIABLE, "reflectance")
-                if PACK_VARIABLE not in environ
-                else None,
-                _included_pack(LEAF_VARIABLE, "leaves") if LEAF_VARIABLE not in environ else None,
+                _data_pack(PACK_VARIABLE, data_dir(), environ, lacking),
+                _data_pack(LEAF_VARIABLE, data_dir(), environ, lacking),
             )
         findings = Findings(
             spectra,
@@ -565,12 +570,10 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
             packs[variable] = Finding(variable, note=f"not looked for: {RELEASE_VARIABLE} is set")
         elif (data / relative).is_file():
             packs[variable] = Finding(variable, data / relative, note=_DATA_NOTE)
-        elif _newest_release(data / "openspeclib") is None and (
-            included := _included_pack(variable, file)
-        ):
-            packs[variable] = included
         else:
-            packs[variable] = Finding(variable, note=f"no {data / relative}")
+            no_release = _newest_release(data / "openspeclib") is None
+            found = _data_pack(variable, data, environ, no_release)
+            packs[variable] = found or Finding(variable, note=f"no {data / relative}")
     spectra = _spectra_switch(environ)
     if spectra is None:
         release = _newest_release(data / "openspeclib")
@@ -598,12 +601,45 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
 
 
 def _file_in(data: Path | None, relative: str) -> Finding | None:
-    """``relative`` (a path below ``data/``) in the data folder, else what came with ORSS."""
+    """``relative`` (a path below ``data/``) in the data folder (the user's own file, then the
+    fetched one of this data release), else what came with ORSS."""
     name = relative.removeprefix("data/")
-    for base, note in ((data, _DATA_NOTE), (included_dir(), _INCLUDED_NOTE)):
-        if base is not None and (base / name).is_file():
-            return Finding("", base / name, note=note)
-    return None
+    included = included_dir()
+    places = [(data, name, _DATA_NOTE), (data, f"{DATA_VERSION}/{name}", _DATA_NOTE)]
+    places += [(included, f"{DATA_VERSION}/{name}", _INCLUDED_NOTE)]
+    places += [(included, name, _INCLUDED_NOTE)]
+    found = [
+        Finding("", base / below, note=note)
+        for base, below, note in places
+        if base is not None and (base / below).is_file()
+    ]
+    if not found:
+        return None
+    if Path(name).name != GAS_FILE or len(found) == 1:
+        return found[0]
+    for number, finding in enumerate(found):
+        if not gas_table_rejected(finding.path):
+            if number:
+                said = f"{finding.note}; {found[0].path} is passed over, it cannot be used"
+                return replace(finding, note=said)
+            return finding
+    return found[0]  # none serves: the first is reported with what is wrong with it
+
+
+def gas_table_rejected(path: Path | None) -> bool:
+    """Whether the gas table at ``path`` would not be used unasked; judged once a version."""
+    if path is None:
+        return False
+    try:
+        found = path.stat()
+    except OSError:
+        return True
+    return _judged(path, found.st_mtime_ns, found.st_size)
+
+
+@lru_cache(maxsize=4)
+def _judged(path: Path, _mtime_ns: int, _size_bytes: int) -> bool:
+    return gas_table_problem(path) is not None
 
 
 def _switched(variable: str, environ: Mapping[str, str]) -> Finding:
@@ -639,9 +675,26 @@ def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
     return Finding(RELEASE_VARIABLE, note="no complete release in data/openspeclib")
 
 
-def _included_pack(variable: str, file: str) -> Finding | None:
-    path = included_dir() / "packs" / f"{file}.parquet"
-    return Finding(variable, path, note=_INCLUDED_NOTE) if path.is_file() else None
+def _data_pack(
+    variable: str, data: Path | None, environ: Mapping[str, str], included_packs: bool
+) -> Finding | None:
+    """The spectra (a folder of data files) or the leaf pack that ``orss data get`` fetched,
+    else those that came with ORSS. ``included_packs``: also a saved pack that came with it."""
+    if variable in environ:
+        return None
+    names = SPECTRA_FOUND if variable == PACK_VARIABLE else LEAVES_FOUND
+    for base, note in ((data, _DATA_NOTE), (included_dir(), _INCLUDED_NOTE)):
+        if base is None:
+            continue
+        folder = base / DATA_VERSION / "packs"
+        if any((folder / name).is_file() for name in names):
+            path = folder if variable == PACK_VARIABLE else folder / names[0]
+            return Finding(variable, path, note=note)
+    saved = "reflectance" if variable == PACK_VARIABLE else "leaves"
+    path = included_dir() / "packs" / f"{saved}.parquet"
+    if included_packs and path.is_file():
+        return Finding(variable, path, note=_INCLUDED_NOTE)
+    return None
 
 
 def _fetched_release() -> Path | None:

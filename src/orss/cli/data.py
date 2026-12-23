@@ -26,7 +26,7 @@ _STATE = {
 }
 _HEADINGS = {
     "fetch": "Fetched by `orss data get`",
-    "build": "Comes with ORSS; `orss data get NAME` builds it here with your own HITRAN key",
+    "build": "Optional; `orss data get NAME` builds it here with your own HITRAN key",
     "manual": "Fetch these yourself",
 }
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
@@ -156,7 +156,10 @@ def _get_many(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_js
     lacking = [
         s
         for s in data_listing(catalogue)
-        if s.kind == "build" and s.state in ("missing", "partial")
+        if s.kind == "build"
+        and s.state in ("missing", "partial")
+        # not where this command is about to fetch the same kind of data
+        and not any(p.provides is not None and p.provides == s.provides for p in plan)
     ]
     for status in plan:
         typer.echo(f"{status.name}: {status.title}", err=True)

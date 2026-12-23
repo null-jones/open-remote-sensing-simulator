@@ -242,4 +242,7 @@ def test_items_say_what_they_provide_and_failures_say_why() -> None:
     """WP-2.14l: ``provides`` on each data set, a fixed word for each way of failing."""
     catalogue = load_catalogue()
     provides = {s.name: s.provides for s in list_data(catalogue)}
-    assert provides == {"openspeclib": "spectra", "solar": "sun", "ozone": None, "gas-table": "gas"}
+    assert provides == {
+        "spectra": "spectra", "solar": "sun", "gas-table": "gas",
+        "openspeclib": "spectra", "ozone": None, "own-gas-table": "gas",
+    }  # fmt: skip

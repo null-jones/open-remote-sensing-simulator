@@ -3,7 +3,8 @@
 Builds the folder for this system, unpacks the archive at another path (with a space and a
 non-ASCII letter), removes the build, and uses what is left with an empty environment: no uv
 or Python on PATH, a home of its own, the folder read-only. Needs uv, the Rust toolchain, a
-built Studio (mise run studio-build), and uv's cache or a network. Some minutes.
+built Studio (mise run studio-build), and uv's cache or a network. Some minutes. The data comes
+from the data release, or from the folder ``ORSS_RELEASE_DATA`` names.
 """
 
 import json
@@ -96,6 +97,8 @@ def _set_writable(folder: Path, writable: bool) -> None:
 
 #: An archive that is already built, to test that very file instead of building one.
 _ARCHIVE = "ORSS_RELEASE_ARCHIVE"
+#: A folder with the files of the data release, to build without downloading them.
+_DATA = "ORSS_RELEASE_DATA"
 
 
 def _build(out: Path) -> Path:
@@ -104,6 +107,8 @@ def _build(out: Path) -> Path:
     if not (_ROOT / "studio" / "dist" / "index.html").is_file():
         pytest.skip("needs a built Studio (mise run studio-build)")
     command = [sys.executable, str(_ROOT / "scripts/build_release.py"), "--out", str(out)]
+    if given := os.environ.get(_DATA):
+        command += ["--data", given]
     done = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
     sys.stdout.write(done.stdout)
     assert done.returncode == 0, done.stderr
@@ -361,4 +366,36 @@ def test_data_list_names_the_users_data_folder(
     assert "put it at: " in listed, listed
     assert all(Path(path).is_relative_to(data) for path in paths), listed
     assert str(_ROOT) not in listed
+    assert _snapshot(moved) == before
+
+
+@pytest.mark.slow
+@pytest.mark.external
+def test_a_fresh_folder_without_network_simulates_the_car_park(
+    moved: Path, empty: dict[str, str], tmp_path: Path
+) -> None:
+    """WP-2.14n2 AC4: an empty home, no ORSS_ variable, every proxy at a closed port: the car
+    park is simulated with measured spectra, the measured sun and gas absorption, all of which
+    came in the folder, and ``ATTRIBUTION.md`` credits them."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    offline = dict.fromkeys(("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"), closed)
+    before = _snapshot(moved)
+    (example,) = moved.glob("python/lib/python*/site-packages/orss/examples/car_park_demo.run.yaml")
+    out = tmp_path / "car park"
+    command = [str(moved / "orss"), "run", str(example), "--preview", "-o", str(out)]
+    done = _run(command, {**empty, **offline}, tmp_path)
+    said = done.stdout + done.stderr
+    assert said.count("included with the application") >= 3, said
+    (attribution,) = out.rglob("ATTRIBUTION.md")
+    credits = attribution.read_text("utf-8")
+    assert "## Data files" in credits
+    assert "hybrid_reference_spectrum_p1nm" in credits
+    assert "gas_table.npz, data-v1" in credits
+    assert "splib07" in credits or "EcoSIS" in credits, credits
+    (provenance,) = out.rglob("provenance.json")
+    record = json.loads(provenance.read_text("utf-8"))
+    assert [file["name"] for file in record["extra"]["data_files"]][1] == "gas_table.npz"
+    assert record["extra"]["gas_table"]["sha256"]
     assert _snapshot(moved) == before

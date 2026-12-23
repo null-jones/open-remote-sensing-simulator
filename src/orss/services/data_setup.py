@@ -65,7 +65,9 @@ KEY_HELP = (
     "\nSave it in ~/.config/orss/hitran_api_key and run: chmod 600 ~/.config/orss/hitran_api_key"
 )
 _NO_BUILDER = "the gas table builder is not installed (the 'gas-table' extra of ORSS)"
-_NOT_INCLUDED = "Not included in this copy of ORSS, and there is no download for it."
+_NOT_INCLUDED = (
+    "Not included and not downloaded: optional, built on the command line with your own HITRAN key."
+)
 _BUILD_SPACE_BYTES = 400_000_000
 _BUILD_PROCESSES = 2
 #: a build takes far longer than its downloads; its share of the overall progress
