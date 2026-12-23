@@ -187,6 +187,7 @@ __all__ = [
     "TableShapeError",
     "TableValueError",
     "TargetExistsError",
+    "TerrainBankError",
     "TerrainError",
     "TerrainUnsupportedError",
     "TruncatedDataError",
