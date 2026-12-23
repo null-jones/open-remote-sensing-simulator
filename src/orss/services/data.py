@@ -57,6 +57,7 @@ __all__ = [
     "DataSet",
     "DataStatus",
     "ManualData",
+    "bytes_to_fetch",
     "get_data",
     "import_data",
     "list_data",
@@ -578,6 +579,31 @@ def _install(
     except OSError as exc:
         raise _write_failed(exc, folder) from None
     return _status(dataset, root)
+
+
+def bytes_to_fetch(
+    name: str, catalogue: Catalogue | None = None, *, root: Path | None = None
+) -> int:
+    """How many bytes :func:`get_data` would download, found by comparing the SHA-256 of what
+    is there; 0 means it would ask the network nothing. Nothing is written.
+
+    Raises:
+        UnknownDataError, DataError: as :func:`get_data`.
+    """
+    dataset = (catalogue or load_catalogue()).get(name)
+    folder = _root(root) / dataset.folder
+    needed = 0
+    try:
+        for file in dataset.files:
+            if _is_right(folder / file.file, file, None):
+                continue
+            staged = _partial(folder)
+            if _is_right(staged / file.file, file, None):
+                continue
+            needed += file.bytes - min(_size(staged / f"{file.file}.part") or 0, file.bytes)
+    except OSError as exc:
+        raise DataError(f"cannot read {folder}: {exc.strerror or exc}") from None
+    return needed
 
 
 def get_data(

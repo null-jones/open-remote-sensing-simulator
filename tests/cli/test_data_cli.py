@@ -66,6 +66,19 @@ def test_list_get_remove(server: Script, root: Path) -> None:
     assert "deleted 0" in orss(server, "remove", "tiny", "-y").stdout
 
 
+def test_a_damaged_file_is_not_replaced_unasked(server: Script, root: Path) -> None:
+    """WP-2.14h AC2: a file of the right size and wrong content is asked about like a download."""
+    assert orss(server, "get", "tiny", "-y").exit_code == 0
+    (root / "sets" / "v1.0.0" / "b.bin").write_bytes(bytes(len(CONTENT["b.bin"])))
+    asked = len(server.requests)
+    refused = orss(server, "get", "tiny", answer="n\n")
+    assert refused.exit_code == 1
+    assert "nothing was downloaded" in refused.stderr
+    assert len(server.requests) == asked
+    assert orss(server, "get", "tiny", "-y").exit_code == 0
+    assert len(server.requests) == asked + 1
+
+
 def test_get_json_and_import(server: Script, root: Path, tmp_path: Path) -> None:
     """WP-2.14h AC2: with --json only JSON is on stdout, for get and import."""
     got = orss(server, "get", "tiny", "--yes", "--json")

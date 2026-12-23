@@ -127,11 +127,12 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         """Download a data set, after saying from where, how much and under what licence."""
 
         def work() -> None:
-            from orss.services.data import get_data
+            from orss.services.data import bytes_to_fetch, get_data
 
             status = _status(catalogue, name)
-            if status.state != "installed":
-                missing = status.bytes - status.present_bytes if status.bytes else 0
+            # by checksum, not by size: nothing is downloaded that was not asked about
+            missing = bytes_to_fetch(name, catalogue)
+            if missing:
                 typer.echo(f"{status.title}: {status.purpose}", err=True)
                 typer.echo(f"from: {status.page}", err=True)
                 typer.echo(f"size: {_mb(status.bytes or 0)}, {_mb(missing)} to fetch", err=True)
@@ -148,7 +149,7 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
                 done = get_data(name, catalogue, progress=show)
             finally:
                 line.clear()
-            _finish(done, as_json, "Already" if status.state == "installed" else "Installed")
+            _finish(done, as_json, "Installed" if missing else "Already")
 
         _run(work)
 

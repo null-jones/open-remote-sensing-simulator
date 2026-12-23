@@ -25,6 +25,7 @@ from orss.services import data
 from orss.services.data import (
     Catalogue,
     DataProgress,
+    bytes_to_fetch,
     get_data,
     import_data,
     list_data,
@@ -464,3 +465,15 @@ def test_manual_entries_and_no_home(
     monkeypatch.setattr(data, "data_dir", lambda: None)
     with pytest.raises(DataError, match="home directory"):
         list_data()
+
+
+def test_bytes_to_fetch(server: Script, root: Path) -> None:
+    """WP-2.14h AC2: what a download would fetch counts what is kept and reads no network."""
+    assert bytes_to_fetch("tiny", catalogue(server), root=root) == TOTAL
+    server.plan["b.bin"] = ["cut:100"]
+    with pytest.raises(DataDownloadError):
+        get(server, root)
+    rest = len(CONTENT["b.bin"]) - 100
+    assert bytes_to_fetch("tiny", catalogue(server), root=root) == rest
+    get(server, root)
+    assert bytes_to_fetch("tiny", catalogue(server), root=root) == 0
