@@ -1,0 +1,436 @@
+/* The Look page: the picture as large as the pane allows, its settings above, the picked pixels'
+   spectra below, and the details beside. Colours, sizes and times come from ui/tokens.css. `#ui`
+   matches nothing: as in ui/ui.css, it ranks these rules above the parts' own. */
+.look:is(.ui, #ui) {
+  position: relative;
+  --series-0: var(--ui-pin-1);
+  --series-1: var(--ui-pin-2);
+  --series-2: var(--ui-pin-3);
+  display: grid;
+  grid-template:
+    'top side' auto
+    'picture side' minmax(240px, 1fr)
+    'spectra side' minmax(220px, 30%)
+    / minmax(0, 1fr) 280px;
+  height: 100%;
+  min-height: 0;
+  background: var(--ui-bg);
+}
+.look:is(.ui, #ui) h2 {
+  margin: 0;
+  font-size: var(--ui-text);
+  font-weight: 600;
+}
+.look:is(.ui, #ui) .look-top {
+  grid-area: top;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-2) var(--ui-4);
+  padding: 6px var(--ui-4);
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+.look:is(.ui, #ui) .look-made {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-2);
+}
+.look-credits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 50vh;
+  overflow: auto;
+  & li {
+    margin-bottom: var(--ui-2);
+  }
+}
+.look:is(.ui, #ui) .look-settings {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  & span + span {
+    margin-left: var(--ui-3);
+    padding-left: var(--ui-3);
+    border-left: 1px solid var(--ui-line);
+  }
+}
+.look:is(.ui, #ui) .look-picture {
+  grid-area: picture;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.look:is(.ui, #ui) .look-stage {
+  position: relative;
+  flex: 1;
+  min-height: 160px;
+  background: var(--ui-stage);
+}
+.look:is(.ui, #ui) .look-stage .stage {
+  background: var(--ui-stage);
+}
+.look:is(.ui, #ui) .look-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-1);
+  min-height: 34px;
+  padding: 0 var(--ui-3);
+  background: var(--ui-panel);
+  border-top: 1px solid var(--ui-line);
+}
+.look:is(.ui, #ui) .look-zoom,
+.look:is(.ui, #ui) .look-cursor {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ui-text-s);
+}
+.look:is(.ui, #ui) .look-spacer {
+  flex: 1;
+}
+.look:is(.ui, #ui) .look-muted {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: var(--ui-text-s);
+}
+.look:is(.ui, #ui) .look-caution {
+  color: var(--ui-caution);
+}
+.look:is(.ui, #ui) .look-bad {
+  color: var(--ui-bad);
+}
+
+.look:is(.ui, #ui) .look-spectra {
+  grid-area: spectra;
+  position: relative;
+  display: grid;
+  grid-template:
+    'head head' auto
+    'curves bands' auto
+    'curves pins' minmax(0, 1fr)
+    / minmax(0, 1fr) clamp(220px, var(--table), 52%);
+  column-gap: var(--ui-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--ui-2) var(--ui-3);
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+.look:is(.ui, #ui) .look-spectra-head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-2);
+}
+.look:is(.ui, #ui) .look-curves {
+  grid-area: curves;
+  display: flex;
+  min-height: 150px;
+}
+.look:is(.ui, #ui) .look-curves .chart {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+/* One table, so that a value can never part from its band. Too many for the width scroll inside
+   it, with the names and the remove buttons held in place. */
+.look:is(.ui, #ui) .look-table-scroll {
+  grid-area: pins;
+  position: relative;
+  align-self: start;
+  min-width: 0;
+  max-height: 100%;
+  overflow: auto;
+  /* It comes to rest on whole columns, beside the names and short of the remove buttons. */
+  scroll-snap-type: x mandatory;
+  scroll-padding: 22px 30px 0 112px;
+  & th:not(.look-col-name, .look-col-end),
+  & td:not(.look-col-end) {
+    scroll-snap-align: start;
+  }
+}
+/* There is more to the side: the edge says so. */
+.look:is(.ui, #ui) .look-table-scroll[data-more] .look-col-end {
+  box-shadow: -8px 0 8px -4px var(--ui-edge);
+}
+.look:is(.ui, #ui) .look-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--ui-text-s);
+  font-variant-numeric: tabular-nums;
+  & caption {
+    padding: 0 var(--ui-1);
+    color: var(--ui-muted);
+    text-align: left;
+    white-space: nowrap;
+  }
+  & th,
+  & td {
+    padding: 1px 3px;
+    background: var(--ui-panel);
+    font-weight: 400;
+    text-align: right;
+    white-space: nowrap;
+  }
+  /* The wavelengths stay above their values however far the rows scroll. */
+  & thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    color: var(--ui-muted);
+  }
+  & tr[data-current] th,
+  & tr[data-current] td {
+    background: var(--ui-raised);
+  }
+  & .look-col-name {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    text-align: left;
+  }
+  & .look-col-end {
+    position: sticky;
+    right: 0;
+    padding: 0;
+    /* Nothing of the button reaches past the table, which would make it scroll. */
+    overflow: hidden;
+  }
+  & thead .look-col-name,
+  & thead .look-col-end {
+    z-index: 2;
+  }
+  & tbody tr {
+    cursor: pointer;
+  }
+}
+.look:is(.ui, #ui) .look-pin-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ui-control);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius);
+  background: none;
+  color: var(--ui-ink);
+}
+.look:is(.ui, #ui) .look-chip {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: calc(22px + var(--ui-2));
+  color: var(--ui-muted);
+}
+.look:is(.ui, #ui) .look-value-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ui-text-s);
+  & li {
+    display: flex;
+    gap: var(--ui-3);
+  }
+}
+.look:is(.ui, #ui) .nodata-key {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-2);
+}
+.look:is(.ui, #ui) .look-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.look:is(.ui, #ui) .look-actions {
+  display: flex;
+  flex-wrap: nowrap;
+}
+.look:is(.ui, #ui) .look-disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--ui-control);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-ink);
+  font-weight: 600;
+  & svg {
+    transition: rotate var(--ui-quick);
+  }
+  &[aria-expanded='true'] svg {
+    rotate: 180deg;
+  }
+}
+.look:is(.ui, #ui) .look-pin {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  background: var(--pin);
+  color: var(--ui-bg);
+  font-size: var(--ui-text-s);
+  font-weight: 600;
+  &[data-shape='circle'] {
+    border-radius: 50%;
+  }
+  &[data-shape='square'] {
+    border-radius: 3px;
+  }
+  &[data-shape='diamond'] {
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+    width: 26px;
+    height: 26px;
+  }
+}
+
+.look:is(.ui, #ui) .look-side {
+  grid-area: side;
+  position: relative;
+  overflow: auto;
+  min-height: 0;
+  border-left: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+}
+.look:is(.ui, #ui) .look-section {
+  display: grid;
+  gap: var(--ui-2);
+  margin: 0;
+  padding: var(--ui-3) var(--ui-4);
+  border-bottom: 1px solid var(--ui-line);
+}
+.look:is(.ui, #ui) .look-typed {
+  margin: 0;
+}
+.look:is(.ui, #ui) .look-side .ui-segmented {
+  display: flex;
+  /* by their words, and on a second row before any word leaves the frame */
+  flex-wrap: wrap;
+  & label {
+    flex: 1 1 auto;
+  }
+  & span {
+    justify-content: center;
+    padding-inline: 4px;
+  }
+}
+.look:is(.ui, #ui) .look-typed {
+  display: flex;
+  align-items: center;
+}
+.look:is(.ui, #ui) .look-caveats {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.look:is(.ui, #ui) .look-pixel {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-3);
+}
+.look:is(.ui, #ui) .look-pixel h2::first-letter {
+  text-transform: uppercase;
+}
+.look:is(.ui, #ui) .look-loupe {
+  width: 84px;
+  height: 84px;
+  flex: none;
+  border-radius: 4px;
+  background: var(--ui-stage);
+  image-rendering: pixelated;
+}
+.look:is(.ui, #ui) .look-display {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-2);
+}
+.look:is(.ui, #ui) .look-display .ui-row {
+  display: flex;
+  min-width: 0;
+}
+.look:is(.ui, #ui) .look-display select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.look:is(.ui, #ui) .look-legend {
+  display: grid;
+  gap: var(--ui-2);
+  & ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  & li {
+    display: flex;
+    gap: var(--ui-2);
+    align-items: center;
+  }
+}
+.look:is(.ui, #ui) .look-swatch {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.look:is(.ui, #ui) .look-ellipsis {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .look:is(.ui, #ui) {
+    grid-template-columns: minmax(0, 1fr) 240px;
+  }
+  .look:is(.ui, #ui) .look-spectra {
+    grid-template-columns: minmax(0, 1fr) clamp(220px, var(--table), 64%);
+  }
+}
+/* Too narrow for numbers beside the curves: they go underneath. */
+@media (max-width: 899px) {
+  .look:is(.ui, #ui) .look-spectra {
+    grid-template:
+      'head' auto
+      'curves' minmax(150px, 1fr)
+      'bands' auto
+      'pins' auto
+      / minmax(0, 1fr);
+    overflow: auto;
+  }
+}
+@media (max-width: 599px) {
+  .look:is(.ui, #ui) {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .look:is(.ui, #ui) .look-picture {
+    height: 75vw;
+    flex: none;
+  }
+  .look:is(.ui, #ui) .look-spectra {
+    flex: none;
+    grid-template-rows: auto 220px auto auto;
+    overflow: visible;
+  }
+  .look:is(.ui, #ui) .look-side {
+    overflow: visible;
+    border-left: 0;
+  }
+}

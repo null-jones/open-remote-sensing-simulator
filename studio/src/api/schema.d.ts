@@ -749,6 +749,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/products/{product_id}/picks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Picks
+         * @description A few pixels on clearly different materials, to look at first.
+         */
+        get: operations["getProductPicks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/products/{product_id}/typed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Typed
+         * @description How much of a pixel or area wears a spectrum that was typed in, not measured.
+         */
+        get: operations["getTypedShare"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/bands": {
         parameters: {
             query?: never;
@@ -1464,8 +1504,13 @@ export interface components {
         /**
          * FieldIssue
          * @description One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.
+         *
+         *     For a document that could not be used, ``path`` is ``<document>:<path in it>`` (for example
+         *     ``scene:/materials/roof``) and ``code`` the issue code (for example ``unknown_reference``).
          */
         FieldIssue: {
+            /** Code */
+            code?: string | null;
             /** Message */
             message: string;
             /** Path */
@@ -2152,6 +2197,12 @@ export interface components {
              */
             preview_samples: number;
             /**
+             * Quick
+             * @description the run is a quick (preview) one
+             * @default false
+             */
+            quick: boolean;
+            /**
              * Samples Done
              * @description camera samples of finished tiles
              */
@@ -2374,6 +2425,20 @@ export interface components {
              */
             valid: boolean;
         };
+        /** PickedPixel */
+        PickedPixel: {
+            /** Col */
+            col: number;
+            /** Name */
+            name: string | null;
+            /** Row */
+            row: number;
+            /**
+             * Value
+             * @description The label at the pixel, if the product has labels.
+             */
+            value: number | null;
+        };
         /**
          * PinnedInput
          * @description What the run used for its scene, sensor or atmosphere.
@@ -2387,6 +2452,23 @@ export interface components {
             reference: string;
             /** Revision */
             revision: number | null;
+        };
+        /** PixelPicks */
+        PixelPicks: {
+            /**
+             * Label Layer
+             * @description The layer that says what each pixel is: a mask, or the abundance cube.
+             */
+            label_layer: string | null;
+            /**
+             * Names
+             * @description Label value to name.
+             */
+            names: {
+                [key: string]: string;
+            };
+            /** Picks */
+            picks: components["schemas"]["PickedPixel"][];
         };
         /**
          * PixelSize
@@ -2447,10 +2529,15 @@ export interface components {
             message?: string | null;
             /**
              * Picture
-             * @description none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
+             * @description none: no picture (not started, ended without success, a run too small to show one, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook
              * @enum {string}
              */
             picture: "none" | "live" | "final";
+            /**
+             * Product Id
+             * @description final: the finished product
+             */
+            product_id?: string | null;
         };
         /**
          * Problem
@@ -2532,6 +2619,11 @@ export interface components {
             product_id: string;
             /** Rows */
             rows?: number | null;
+            /**
+             * Scene
+             * @description Title of the scene it pictures.
+             */
+            scene?: string | null;
         };
         /**
          * ProjectCreate
@@ -3237,15 +3329,33 @@ export interface components {
         };
         /**
          * TimeRange
-         * @description Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.
+         * @description One quality of a run: the size of its picture, and the seconds a simulation is expected to
+         *     take, on a quiet fast machine and on a busy one.
          */
         TimeRange: {
+            /** Columns */
+            columns: number;
             /** High S */
             high_s: number;
             /** Low S */
             low_s: number;
+            /** Rows */
+            rows: number;
             /** Typical S */
             typical_s: number;
+        };
+        /** TypedShare */
+        TypedShare: {
+            /**
+             * Materials
+             * @description The typed-in ones there, the largest first.
+             */
+            materials: string[];
+            /**
+             * Share
+             * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
+             */
+            share: number | null;
         };
         /** ViewCamera */
         ViewCamera: {
@@ -5550,6 +5660,93 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegionSpectrum"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getProductPicks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PixelPicks"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getTypedShare: {
+        parameters: {
+            query: {
+                row: number;
+                col: number;
+                rows?: number;
+                cols?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypedShare"];
                 };
             };
             /** @description The request was refused. */

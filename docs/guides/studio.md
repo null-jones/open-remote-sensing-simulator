@@ -59,7 +59,8 @@ without the server. If ORSS does not start, it says why and where its log is.
 ## The stages
 
 The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
-at its foot, **Documents**. Set up shows the scene and its controls ([below](#set-up)), Simulate the runs, Look the images and
+at its foot, **Documents**. Set up shows the scene and its controls ([below](#set-up)), Simulate the running
+picture and earlier runs, Look the images and
 Documents the editor. The rail shows what the server says about the work: the line between two
 stages fills when the earlier one is done, a running simulation shows its percentage (with
 several, the oldest one that runs), **failed** says the last run failed, and **changed** under
@@ -75,7 +76,9 @@ the other projects, newest first. Without a project the Studio shows the list of
 half-filled circle, top right, goes round three themes: from the system's (the start) to the one
 the system does not show, then the other, then the system's again; its tooltip says which is on.
 
-**Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
+Where the server has no renderer, or cannot load it, **Simulate** and **Full quality** are off and
+a line says so; its mark holds the command that installs it. The Studio notices an installation
+when you come back to the window. **Simulate** on Set up is also off while the server cannot be
 reached.
 
 ## Set up
@@ -109,8 +112,8 @@ project has its first picture; after that the last choice stays.
 
 1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It
    opens in Set up.
-2. **Simulate**: a quick picture.
-3. **Open image** when it ends, then click a pixel for its spectrum.
+2. **Simulate**: a quick picture, shown while it is made.
+3. **Look** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack: an OpenSpecLib release in
 `data/openspeclib/` (see above), or what `ORSS_MATERIAL_PACK` (a saved pack) or
@@ -124,7 +127,15 @@ time the example is made). Without it, or where it has no vehicles or cannot be 
 fewer, simple box cars and no trees, and Set up, the run check and the scene
 document say so.
 
-On **Simulate**, choose the run and the quality, **Preview** or **Full**.
+## Simulate
+
+The picture of the running simulation fills the page: a rough first pass, then the finished parts,
+with the time left, the light paths per pixel and the noise where the server states them, and one
+**Stop**. A stopped run keeps nothing. Beside a finished quick picture, **Full quality** simulates
+the same saved run at full size, with its size and time on the button; it becomes the main button
+once you have looked at the quick picture. Earlier runs are a strip of small pictures; choosing one
+shows it, and a run that has ended can be removed there (its files stay). When a run fails the page
+says why and leads to Set up, or to the document that names something that is not there.
 
 ## The image
 
@@ -132,7 +143,10 @@ A run's picture opens as its `quicklook.png`, and **True colour** is the same ba
 alone keeps its range; **Black**, **White** or other bands stretch between percentiles instead,
 exactly as set. A range the Studio chooses itself is at least 5 % of the value and twenty times
 the recorded sampling noise, so noise does not look like contrast. **Reset contrast** returns to
-the start. Images are listed newest first; the run's notes are under **Limits of this picture**.
+the start. Images are listed newest first; the run's notes are under **Caveats**.
+
+Look picks three pixels on different materials; **≈** and hollow points mean that more than 5 %
+of that pixel or area has a typed-in spectrum, not a measured one (older pictures show no mark).
 
 ## Before rendering
 

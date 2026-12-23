@@ -14,7 +14,7 @@
  },
  "car_park_demo.run.yaml": {
   "content": "bbef5d46bc06c34fdf94050cd627445aa92cb817f3a5e45a90299be7a7173fa5",
-  "input": "sha256:f075c631b5daa0f4654784482794b41900fb55249a84a8b1910b0641fc3adefd"
+  "input": "sha256:026ad744bcafd9041842a437330ab86b6d7c76741b827f24e5ea76efd7edc6b3"
  },
  "field_spectrometer.run.yaml": {
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
@@ -405,7 +405,7 @@
   "layers": {}
  },
  "scenes/car_park_demo.yaml": {
-  "content": "3e0f1a67ed2aee9a9673f1741ddc0c34332f9473b5e23a9c504a0ce6836ea60c",
+  "content": "4eed0015daba584894c09198f762a136a61e1024bf9dbc9a8a08ce5c8488d016",
   "layers": {}
  },
  "scenes/car_park_worn.yaml": {

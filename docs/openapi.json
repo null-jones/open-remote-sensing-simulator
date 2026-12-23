@@ -1013,8 +1013,19 @@
       },
       "FieldIssue": {
         "additionalProperties": false,
-        "description": "One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.",
+        "description": "One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.\n\nFor a document that could not be used, ``path`` is ``<document>:<path in it>`` (for example\n``scene:/materials/roof``) and ``code`` the issue code (for example ``unknown_reference``).",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "message": {
             "title": "Message",
             "type": "string"
@@ -2593,6 +2604,12 @@
             "title": "Preview Samples",
             "type": "integer"
           },
+          "quick": {
+            "default": false,
+            "description": "the run is a quick (preview) one",
+            "title": "Quick",
+            "type": "boolean"
+          },
           "samples_done": {
             "description": "camera samples of finished tiles",
             "title": "Samples Done",
@@ -3055,6 +3072,50 @@
         "title": "PatchResult",
         "type": "object"
       },
+      "PickedPixel": {
+        "additionalProperties": false,
+        "properties": {
+          "col": {
+            "title": "Col",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "row": {
+            "title": "Row",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The label at the pixel, if the product has labels.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "row",
+          "col",
+          "value",
+          "name"
+        ],
+        "title": "PickedPixel",
+        "type": "object"
+      },
       "PinnedInput": {
         "additionalProperties": false,
         "description": "What the run used for its scene, sensor or atmosphere.",
@@ -3097,6 +3158,45 @@
           "revision"
         ],
         "title": "PinnedInput",
+        "type": "object"
+      },
+      "PixelPicks": {
+        "additionalProperties": false,
+        "properties": {
+          "label_layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The layer that says what each pixel is: a mask, or the abundance cube.",
+            "title": "Label Layer"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Label value to name.",
+            "title": "Names",
+            "type": "object"
+          },
+          "picks": {
+            "items": {
+              "$ref": "#/components/schemas/PickedPixel"
+            },
+            "title": "Picks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "label_layer",
+          "names",
+          "picks"
+        ],
+        "title": "PixelPicks",
         "type": "object"
       },
       "PixelSize": {
@@ -3262,7 +3362,7 @@
             "title": "Message"
           },
           "picture": {
-            "description": "none: no picture (not started, ended without success, a quick preview run, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook",
+            "description": "none: no picture (not started, ended without success, a run too small to show one, or the live preview is off); live: a picture of the running job; final: the finished product's quicklook",
             "enum": [
               "none",
               "live",
@@ -3270,6 +3370,18 @@
             ],
             "title": "Picture",
             "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "final: the finished product",
+            "title": "Product Id"
           }
         },
         "required": [
@@ -3474,6 +3586,18 @@
               }
             ],
             "title": "Rows"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Title of the scene it pictures.",
+            "title": "Scene"
           }
         },
         "required": [
@@ -5033,8 +5157,12 @@
       },
       "TimeRange": {
         "additionalProperties": false,
-        "description": "Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.",
+        "description": "One quality of a run: the size of its picture, and the seconds a simulation is expected to\ntake, on a quiet fast machine and on a busy one.",
         "properties": {
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
           "high_s": {
             "title": "High S",
             "type": "number"
@@ -5043,17 +5171,54 @@
             "title": "Low S",
             "type": "number"
           },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
           "typical_s": {
             "title": "Typical S",
             "type": "number"
           }
         },
         "required": [
+          "columns",
+          "rows",
           "low_s",
           "typical_s",
           "high_s"
         ],
         "title": "TimeRange",
+        "type": "object"
+      },
+      "TypedShare": {
+        "additionalProperties": false,
+        "properties": {
+          "materials": {
+            "description": "The typed-in ones there, the largest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Materials",
+            "type": "array"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the pixels asked about, 0 to 1; null where the product cannot tell.",
+            "title": "Share"
+          }
+        },
+        "required": [
+          "share",
+          "materials"
+        ],
+        "title": "TypedShare",
         "type": "object"
       },
       "ViewCamera": {
@@ -9363,6 +9528,168 @@
           }
         },
         "summary": "Region",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/products/{product_id}/picks": {
+      "get": {
+        "description": "A few pixels on clearly different materials, to look at first.",
+        "operationId": "getProductPicks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PixelPicks"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Picks",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/products/{product_id}/typed": {
+      "get": {
+        "description": "How much of a pixel or area wears a spectrum that was typed in, not measured.",
+        "operationId": "getTypedShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "row",
+            "required": true,
+            "schema": {
+              "title": "Row",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "col",
+            "required": true,
+            "schema": {
+              "title": "Col",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Rows",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cols",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Cols",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TypedShare"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Typed",
         "tags": [
           "products"
         ]

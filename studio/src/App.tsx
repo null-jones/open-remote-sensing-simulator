@@ -25,6 +25,18 @@ const Images = lazy(() => import('./pages/Images').then((m) => ({ default: m.Ima
 const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
 const SetUp = lazy(() => import('./setup/SetUp').then((m) => ({ default: m.SetUp })));
 
+/** A renderer is installed from a terminal: coming back to the window asks the server again.
+ * (The query library only hears a tab being hidden and shown.) */
+function useAskOnFocus() {
+  const client = useQueryClient();
+  useEffect(() => {
+    const ask = () =>
+      void client.refetchQueries({ queryKey: ['info'], type: 'active' }, { cancelRefetch: false });
+    window.addEventListener('focus', ask);
+    return () => window.removeEventListener('focus', ask);
+  }, [client]);
+}
+
 /** True while the server cannot be reached; asks again until it can, then refreshes. */
 function useOffline() {
   const [offline, setOffline] = useState(!connection.reachable);
@@ -118,6 +130,7 @@ export function App() {
     queryKey: ['info'],
     queryFn: () => unwrap(api.GET('/api/v1/info')),
   }).data?.can_quit;
+  useAskOnFocus();
   const client = useQueryClient();
   useEffect(() => startPolling(client), [client]);
   const slug = 'slug' in route ? route.slug : undefined;

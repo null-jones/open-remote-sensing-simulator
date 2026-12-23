@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { toCsv } from './csv';
-import { fit, presetsFor, rectFrom, ticks, toPixel, zoomAt } from './math';
+import { fit, presetsFor, rectFrom, ticks, toPixel, zoomAt, threeDigits } from './math';
 
 describe('view geometry', () => {
   const image = { width: 200, height: 100 };
@@ -42,5 +42,19 @@ describe('spectra', () => {
       { name: 'pixel, a', values: [0.5, null] },
     ]);
     expect(csv).toBe('wavelength_nm,"pixel, a [1]"\n400,0.5\n410,\n');
+  });
+});
+
+describe('threeDigits', () => {
+  it('keeps the zeros, so that a column lines up', () => {
+    expect([0.047, 0.2, 61, 0, 1234, 0.00001, null].map(threeDigits)).toEqual([
+      '0.0470',
+      '0.200',
+      '61.0',
+      '0.00',
+      '1234',
+      '1.00e-5',
+      '—',
+    ]);
   });
 });
