@@ -267,10 +267,12 @@ def _cargo_of(
 
 
 def _distinct(triangles: NDArray[np.float64]) -> NDArray[np.int64]:
-    """The triangles ``(n, 3, 2)`` rounded to whole cells, one of each that round alike (in any
+    """The triangles ``(n, 3, 2)``, none below 0, at whole cells, one of each that agree (in any
     order of their corners), as ``(m, 6)`` of x, y per corner. Most triangles of a detailed
-    model are far smaller than a cell."""
-    cells = np.rint(triangles).astype(np.int64)
+    model are far smaller than a cell. Pillow draws a triangle from the whole parts of its
+    corners, so the silhouette is that of all of them, but for a cell on its edge where the
+    order of the corners tips it (none in 267 objects of two trial chips)."""
+    cells = np.floor(triangles).astype(np.int64)  # as Pillow takes them
     keys = np.sort(cells[:, :, 0] * _CELL_KEY + cells[:, :, 1], axis=1)
     # one number for the three corners; two different triangles meet in it once in 2**64 / n**2
     mixed = keys.astype(np.uint64)

@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from tests.factory.fake_run import fake_render
 from tests.factory.test_chip import SENSOR, _run, _scene
 from tests.scene.recipes.fake_library import add_asset, make_library
@@ -463,3 +463,20 @@ def test_export_silhouettes_draw_each_rounded_triangle_once() -> None:
     turned = triangle[:, [2, 0, 1]]
     other = triangle + 20.0
     assert len(labels._distinct(np.concatenate([triangle, near, turned, other]))) == 2
+
+
+def test_export_the_fewer_triangles_cover_the_same_cells() -> None:
+    rng = np.random.default_rng(3)  # many small triangles, as a detailed model has
+    triangles = rng.uniform(0.0, 20.0, (2000, 1, 2)) + rng.uniform(0.0, 1.4, (2000, 3, 2))
+    covered = []
+    for shapes in (
+        [[tuple(point) for point in t] for t in triangles],
+        labels._distinct(triangles).tolist(),
+    ):
+        canvas = Image.new("1", (24, 24))
+        for shape in shapes:
+            ImageDraw.Draw(canvas).polygon(shape, fill=1)
+        covered.append(np.asarray(canvas))
+    assert len(labels._distinct(triangles)) < len(triangles)
+    # the task's bound on a silhouette's area; a cell on an edge may tip with the corner order
+    assert covered[1].sum() == pytest.approx(covered[0].sum(), rel=0.03, abs=0)
