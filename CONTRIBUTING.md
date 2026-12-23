@@ -105,7 +105,7 @@ Markers are strict: a typo in a marker name is an error. Coverage is measured on
 - Branch from `main`. Work-package branches are named `wp/<id>-<slug>`, for example `wp/1.1-spectral-core`; other branches use `fix/<slug>`, `docs/<slug>` or `chore/<slug>`.
 - Write [Conventional Commits](https://www.conventionalcommits.org/): `<type>(<scope>): <summary>`, where type is one of `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci` or `chore`, and scope is usually a subpackage (`core`, `cli`, `services`, ...). Example: `feat(core): add spectral grid resampling`.
 - Keep commits small and focused. Each should leave `mise run check` passing.
-- Pull requests target `main`. CI runs `mise run check` on Ubuntu for every pull request (`mise run check-docs` if only documentation changed: Markdown at the root, or Markdown and images under `docs/` and `spikes/`); a macOS run is available on manual dispatch from the Actions tab.
+- Pull requests target `main`. CI runs `mise run check` on Ubuntu for every pull request (`mise run check-docs` if only documentation changed: Markdown at the root, or Markdown and images under `docs/` and `spikes/`); a push to `main` starts nothing. Maintainers start CI by hand from the Actions tab, where a macOS run can be added.
 
 ## Licence and file headers
 
