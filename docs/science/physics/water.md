@@ -1,6 +1,20 @@
 # Water: equations and constants
 
-Working page for [ADR-0009](../../development/adr/0009-water.md). No code yet: each package of WP-8 replaces "planned" by what it built. Symbols: `a`, `b`, `bb` absorption, scattering and backscattering, m⁻¹; `λ` in nm; `n` refractive index of water; `θ` zenith angle; `μ = cos θ` in the water.
+Working page for [ADR-0009](../../development/adr/0009-water.md). Each package of WP-8 adds what it built. Symbols: `a`, `b`, `bb` absorption, scattering and backscattering, m⁻¹; `λ` in nm; `n` refractive index of water; `θ` zenith angle; `μ = cos θ` in the water.
+
+## The column as built (WP-8.1a)
+
+`orss.render.water_column` holds the interface of ADR-0009, 1.3: below-surface `P`, `B_z`, `B_x` (sun and uniform sky) at 31 depth nodes and at direction nodes, `s` at the depth nodes and `(1 − F(1))/n²`. A column of water that only absorbs does not depend on azimuth and stores radial nodes of `|u|`, 0 to 1.4 in steps of 0.1; a scattering column stores a grid of `u` along and across the sun's plane (the weights are built and tested, the solver is WP-8.1b).
+
+With `θ₀` the sun's zenith angle in air, `μ₀` and `μ` the cosines in the water of the sun and of the view (index 1.34), and `R(m)` the underside's reflectance at the water cosine `m` (1 beyond the critical angle):
+
+    B_z(sun) = (1 − F(θ₀)) cos θ₀ · exp(−a d (1/μ₀ + 1/μ)) / π,   B_x(sun) = B_z(sun) tan θ₀(water)
+    B_z(sky) = 2 ∫₀¹ (1 − F(c)) exp(−a d/μ(c)) c dc · exp(−a d/μ),   B_x(sky) = 0
+    s        = 2 ∫₀¹ R(m) exp(−2 a d/m) m dm,   P = 0
+
+The path lengths of a view follow the index 1.34; Fresnel, the critical angle and `n²` use the true `n(λ)`. Depth is interpolated cubically in its logarithm: against the closed form, at random depths of 0.05 to 40 m, 90 % of errors are below 0.11 % and the worst 0.00004 in reflectance for a bottom of 0.3 (1.2 × 10⁻⁴ for a white one, where the bounces amplify it). Below 0.05 m the value is linear to the dry bottom, so strongly absorbing wavelengths are a few per cent off in the last centimetres (5 % at `a` = 12 m⁻¹).
+
+The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped in `render/optical_data/water/`) and, from 700 nm, `a = 4πk/λ` from his `k`. Below 700 nm his `k` is many times that of pure water, so there the absorption is **illustrative** (rounded orders of magnitude from no source that was read) until WP-8.5.
 
 ## Radiance across the surface
 

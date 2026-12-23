@@ -4,7 +4,7 @@ The reader takes the YAML form of the refractiveindex.info database (M. N. Polya
 Data 11, 94, 2024; CC0 1.0): blocks of ``tabulated nk``, ``tabulated n``, ``tabulated k`` and
 ``formula 5``, wavelengths in micrometres. The file is untrusted: it is size-limited, only
 strings, lists and mappings are built from it, and nothing in it is evaluated. The package
-holds unchanged copies of nine entries, which :func:`named_constants` reads
+holds unchanged copies of ten entries, which :func:`named_constants` reads
 (``optical_data/README.md``, ``docs/science/physics/optics.md``).
 """
 
@@ -302,6 +302,11 @@ NAMED_CONSTANTS: dict[str, NamedConstants] = {
         "iron",
         "metal/Fe-Querry.yml",
         "M. R. Querry, Contractor Report CRDC-CR-85034 (1985)",
+    ),
+    "water": NamedConstants(
+        "liquid water (its k is far too high below 700 nm)",
+        "water/Segelstein.yml",
+        "D. J. Segelstein, Master thesis, University of Missouri-Kansas City (1981)",
     ),
     "stainless_steel": NamedConstants(
         "austenitic stainless steel",

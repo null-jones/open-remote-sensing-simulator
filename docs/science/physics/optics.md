@@ -26,7 +26,7 @@ Not modelled: polarisation of the incoming light, coatings, thin-film colours.
 |---|---|---|---|
 | Real index of clear soda-lime glass, 0.31–4.6 µm: `n = 1.5130 − 0.003169λ² + 0.003962λ⁻²`, λ in µm | `SODA_LIME_GLASS` | M. Rubin, Solar Energy Materials 12, 275–288 (1985) | A published formula, cited |
 
-**Tables of the package** (approved by the owner, 2026-12-22): unchanged copies of eight entries of the [refractiveindex.info database](https://refractiveindex.info/about) (M. N. Polyanskiy, Sci. Data 11, 94, 2024; CC0 1.0), in `src/orss/render/optical_data/` with their commit and checksums. `named_constants(name)` reads them.
+**Tables of the package** (approved by the owner, 2026-12-22): unchanged copies of nine entries of the [refractiveindex.info database](https://refractiveindex.info/about) (M. N. Polyanskiy, Sci. Data 11, 94, 2024; CC0 1.0), in `src/orss/render/optical_data/` with their commit and checksums. `named_constants(name)` reads them.
 
 | Name | Material | Source | Range, nm |
 |---|---|---|---|
