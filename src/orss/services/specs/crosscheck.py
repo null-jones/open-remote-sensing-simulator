@@ -367,7 +367,7 @@ def _optical_range_issues(
 ) -> list[Issue]:
     """Optical constants are never extrapolated, so the sensor's bands must lie within them."""
     # here, not at the top: it loads NumPy, which checking other documents does without
-    from orss.scene.smooth import constants_name, optical_grid  # noqa: PLC0415
+    from orss.scene.smooth import constants_name, optical_grid
 
     grid = optical_grid(constants_name(material))
     low, high = float(grid[0]), float(grid[-1])
