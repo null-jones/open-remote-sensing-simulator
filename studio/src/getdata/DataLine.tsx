@@ -7,6 +7,18 @@ import { megabytes } from './data';
 import { useData } from './DataContext';
 import './data.css';
 
+/** What the bar shows, for a screen reader. Always there, so that what appears in it is heard;
+ * after the page's content, so that it is not the page's first status. */
+export function DataSaid() {
+  const data = useData();
+  const said = data.job ? 'Getting data' : (data.failure ?? (data.done ? 'Data ready.' : ''));
+  return (
+    <div className="ui" role="status">
+      <span className="ui-sr">{said}</span>
+    </div>
+  );
+}
+
 /** Time left from how fast it has gone while watched; nothing until there is something to say. */
 function useLeft(job: string | undefined, fraction: number | undefined) {
   const first = useRef<{ job: string; fraction: number; at: number }>(undefined);
@@ -40,13 +52,8 @@ export function DataLine() {
     if (document.activeElement === document.body) section.current?.focus();
   }, [started, data.starting, data.job]);
   const bytes = data.plan?.bytes;
-  const said = data.job ? 'Getting data' : (data.failure ?? (data.done ? 'Data ready.' : ''));
   return (
     <>
-      {/* Always there, so that a screen reader hears what appears in it. */}
-      <div className="ui" role="status">
-        <span className="ui-sr">{said}</span>
-      </div>
       {data.job ? (
         <section ref={section} tabIndex={-1} className="ui data-line" aria-label="Data">
           <div className="data-bar">

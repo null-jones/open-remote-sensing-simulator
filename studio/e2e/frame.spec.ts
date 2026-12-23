@@ -370,7 +370,7 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await expect(heading(page, 'Set up')).toBeFocused();
   // The next step of Set up comes after the picture's tools, the light, the air and the quality.
   await expect(page.getByRole('button', { name: 'Simulate', exact: true })).toBeEnabled();
-  await tabTo(page, /^Simulate$/, 30);
+  await tabTo(page, /^Simulate$/);
 }
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
