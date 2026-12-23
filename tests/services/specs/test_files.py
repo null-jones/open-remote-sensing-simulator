@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -62,14 +63,20 @@ def test_unreadable_file(tmp_path: Path) -> None:
         path.chmod(0o600)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
+def _link(link: Path, target: Path, **more: Any) -> None:
+    try:
+        link.symlink_to(target, **more)
+    except OSError:
+        pytest.skip("this account may not make symbolic links")
+
+
 def test_no_symlink_is_followed(tmp_path: Path) -> None:
     """WP-1.2: links to files or directories, and link loops, are invalid_path."""
     (tmp_path / "real.yaml").write_text("x", encoding="utf-8")
-    (tmp_path / "link.yaml").symlink_to(tmp_path / "real.yaml")
+    _link(tmp_path / "link.yaml", tmp_path / "real.yaml")
     (tmp_path / "sub").mkdir()
-    (tmp_path / "dirlink").symlink_to(tmp_path / "sub", target_is_directory=True)
-    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    _link(tmp_path / "dirlink", tmp_path / "sub", target_is_directory=True)
+    _link(tmp_path / "loop", tmp_path / "loop")
     for relative in ("link.yaml", "dirlink/x.yaml", "loop", "loop/x.yaml"):
         with pytest.raises(FileProblem) as caught:
             read_relative_file(tmp_path, relative, 10)

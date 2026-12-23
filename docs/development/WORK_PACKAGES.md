@@ -152,6 +152,8 @@ The repository becomes public, with a documentation site on GitHub Pages, downlo
 
 Known and left open on Windows (WP-2.14e): starting a job holds the job lock until the worker has imported ORSS (up to 60 s), so status calls wait; a job's process is recognised by its id alone, which Windows may give to another process; Ctrl+C does not interrupt a wait for a lock; a project named by another case, a trailing dot or an 8.3 name counts as another project in job lists.
 
+Skipped on Windows, so never tried there: what needs a signal, `fork`, a process group, a FIFO or POSIX shell script (the end-to-end `orss doctor` tests that fake `uvspec` and `nvidia-smi`, the test browser of the Studio); what needs permissions that Windows does not have (unreadable or read-only folders, root checks, owners and write bits in the search for data, `--allow` modes of the download key); two tests that hold a lock with `flock` itself; guard pages and `ps` in the renderer's tests.
+
 **Deferred until after M2:** editing by dragging in the 3D view, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
 
 ## Phase 0: foundations
