@@ -763,7 +763,8 @@ def install_assets(
     written = []
     try:
         to_write = []
-        for relative, data in wanted.items():
+        # the meshes last: when one appears, everything it is drawn with is there
+        for relative, data in sorted(wanted.items(), key=lambda w: w[0].endswith(".glb")):
             current = base
             for part in relative.split("/"):
                 current = current / part

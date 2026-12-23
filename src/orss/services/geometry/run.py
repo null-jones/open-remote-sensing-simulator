@@ -227,9 +227,23 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    if missing := _missing_models(check.bundle.scene, check.scene_dir):
+        raise SpecValidationError(list(missing))
     if spectra := spectra_issues(check.bundle, pack=pack):
         raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))
+
+
+def _missing_models(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]:
+    # Imported here: the services of the models are not needed to read a run.
+    from orss.services.models import missing_model_issues
+
+    return missing_model_issues(scene, scene_dir)
+
+
+def missing_models_of(check: RunCheck) -> tuple[Issue, ...]:
+    """The ``missing_models`` issue of a checked run, or nothing."""
+    return _missing_models(check.bundle.scene, check.scene_dir)
 
 
 def with_disk_warning(check: RunCheck, output: str | os.PathLike[str]) -> RunCheck:
@@ -273,11 +287,14 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     from orss.services.run.product import PREVIEW_POSSIBLE, product_issues
 
     materials = materials_needed_problem(check)
+    models = " ".join(i.message for i in missing_models_of(check))
 
     def quality(preview: bool) -> QualityCheck:
         refused = product_issues(check.bundle, preview=preview)
         if refused:
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
+        if models:
+            return QualityCheck(can_run=False, reason=models)
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
         if spectra := spectra_issues(check.bundle, preview=preview):
@@ -354,7 +371,7 @@ def check_project_run(
     base_dir = Path(root) / "documents"
     bounds, unreadable = read_mesh_extents(scene, base_dir, "scenes")
     if unreadable and scene.scatter:
-        raise SpecValidationError(unreadable)
+        raise SpecValidationError(_missing_models(scene, base_dir / "scenes") or unreadable)
     bundle = RunBundle(
         run,
         scene,

@@ -7,6 +7,7 @@ a path. With a scene, the models it names and lacks are fetched and copied besid
 
 from __future__ import annotations
 
+import errno
 import threading
 import time
 from collections.abc import Sequence
@@ -18,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from orss.errors import (
     DataBusyError,
     DataCancelledError,
+    DataError,
     InvalidJobRequestError,
     JobCancelledError,
     UnknownModelError,
@@ -119,6 +121,12 @@ def model_fetch_job(parameters: ModelFetchParameters, context: JobContext) -> Mo
             )
     except DataCancelledError:
         raise JobCancelledError("cancellation was requested for this job") from None
+    except OSError as exc:  # beside the scene, where _write_failed did not see it
+        full = exc.errno in (errno.ENOSPC, errno.EDQUOT)
+        raise DataError(
+            f"the models could not be written: {exc.strerror or type(exc).__name__}",
+            reason="disk_full" if full else "other",
+        ) from None
     return ModelFetchResult(fetched=fetched, files_installed=len(installed))
 
 
@@ -161,9 +169,9 @@ def start_model_fetch(
         DataBusyError: a fetch of models is queued or running already.
         DocumentNotFoundError: and the other errors of the project store.
     """
-    from orss.scene.recipes.model_index import shipped_index
+    from orss.services import models
 
-    index = shipped_index()
+    index = models.shipped_index()
     for model_id in parameters.models:
         if index.get(model_id) is None:
             raise UnknownModelError(f"no published model {model_id!r}")

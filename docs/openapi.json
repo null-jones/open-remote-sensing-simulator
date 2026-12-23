@@ -3079,6 +3079,37 @@
         "title": "MaterialLibraryState",
         "type": "object"
       },
+      "MissingModel": {
+        "additionalProperties": false,
+        "description": "A published model the dataset's scenes name that has not been fetched.",
+        "properties": {
+          "download_bytes": {
+            "title": "Download Bytes",
+            "type": "integer"
+          },
+          "fine": {
+            "description": "Its finer level is needed too.",
+            "title": "Fine",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "fine",
+          "download_bytes"
+        ],
+        "title": "MissingModel",
+        "type": "object"
+      },
       "ModelNeeded": {
         "description": "A published model a scene names and lacks.",
         "properties": {
@@ -4041,6 +4072,15 @@
             "title": "Held Out Assets",
             "type": "array"
           },
+          "missing_models": {
+            "default": [],
+            "description": "Published models to fetch before the build, which refuses without them.",
+            "items": {
+              "$ref": "#/components/schemas/MissingModel"
+            },
+            "title": "Missing Models",
+            "type": "array"
+          },
           "needs_confirm_long": {
             "title": "Needs Confirm Long",
             "type": "boolean"
@@ -4063,6 +4103,12 @@
             },
             "title": "Recipes",
             "type": "object"
+          },
+          "scenes_looked_at": {
+            "default": 0,
+            "description": "Scenes read to find missing models; below chips, later ones may need more.",
+            "title": "Scenes Looked At",
+            "type": "integer"
           },
           "splits": {
             "additionalProperties": {

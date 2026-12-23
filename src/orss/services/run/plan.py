@@ -697,6 +697,10 @@ def plan_run(
         raise SpecValidationError(thermal)
     scene = bundle.expanded_scene
     scene_dir = run.scene.path.rpartition("/")[0]
+    from orss.services.models import missing_model_issues
+
+    if missing := missing_model_issues(bundle.scene, base / scene_dir):
+        raise SpecValidationError(list(missing))
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()
     warnings: list[Issue] = list(bundle.warnings)

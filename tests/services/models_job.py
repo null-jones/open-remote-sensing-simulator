@@ -9,6 +9,7 @@ from orss.scene.recipes.model_index import ModelIndex
 from orss.services import model_jobs, models
 from orss.services.data import Catalogue
 from orss.services.jobs.context import JobContext
+from orss.services.run import job
 
 
 def wire(put: Callable[[object, str, object], None] = setattr) -> None:
@@ -28,3 +29,9 @@ def fetch_job(
 ) -> model_jobs.ModelFetchResult:
     wire()
     return model_jobs.model_fetch_job(parameters, context)
+
+
+def render_job(parameters: job.RenderRunParameters, context: JobContext) -> job.RenderRunResult:
+    """The real ``render.run``, seeing the test's published models."""
+    wire()
+    return job.render_run(parameters, context)

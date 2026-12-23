@@ -1761,7 +1761,7 @@ class OsmFileError(OsmError):
 
 
 DataFailReason = Literal[
-    "unreachable", "interrupted", "disk_full", "wrong_content", "cancelled", "other"
+    "unreachable", "interrupted", "disk_full", "wrong_content", "busy", "cancelled", "other"
 ]
 
 
@@ -1769,7 +1769,8 @@ class DataError(OrssError):
     """A data set could not be fetched, imported or removed (``orss data``).
 
     :attr:`reason` says in a fixed word why, for a client to act on: ``unreachable``,
-    ``interrupted``, ``disk_full``, ``wrong_content``, ``cancelled`` or ``other``.
+    ``interrupted``, ``disk_full``, ``wrong_content``, ``busy``, ``cancelled`` or ``other``.
+    A failed job of ``models.fetch`` has it in ``error.details``.
     """
 
     code = "data_error"
@@ -1779,6 +1780,10 @@ class DataError(OrssError):
         super().__init__(message)
         if reason is not None:
             self.reason = reason
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {"reason": self.reason}
 
 
 class UnknownDataError(DataError):
@@ -1812,6 +1817,7 @@ class DataBusyError(DataError):
     """Another process is working on the same data set."""
 
     code = "data_busy"
+    reason = "busy"
 
 
 class DataCancelledError(DataError):

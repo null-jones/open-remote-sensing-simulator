@@ -42,12 +42,14 @@ from orss.factory.draws import draw_scene
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.assets import (
     AIRBORNE_PIXEL_M,
+    PREFIX,
     AssetLibrary,
     install_assets,
     used_assets,
 )
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
+from orss.scene.spec.models import Mesh, SceneSpec
 from orss.services import data
 from orss.services.data import (
     Cancelled,
@@ -59,17 +61,26 @@ from orss.services.data import (
 )
 from orss.services.projects import get_document, open_project
 from orss.services.specs.serialization import parse_yaml
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue
 
 __all__ = [
     "BASE_URL",
     "NeededModel",
     "SceneModels",
+    "dataset_requests",
     "fetch_models",
+    "file_requests",
+    "install_beside",
     "install_into_scene",
+    "missing_in_scene",
+    "missing_model_issues",
     "models_cache",
+    "needed_models",
     "published_assets",
     "scene_models",
     "scene_requests",
+    "shipped_index",
 ]
 
 BASE_URL = (
@@ -273,6 +284,41 @@ def missing_in_scene(root: str | os.PathLike[str], scene: str) -> SceneModels:
     if library is None:
         return SceneModels(())
     return scene_models(root, scene, library)
+
+
+def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]:
+    """The issue ``missing_models`` if ``scene`` names meshes of published models that are not
+    under ``scene_dir``, with their ids and what fetching them downloads; else empty. Costs
+    nothing for a scene whose mesh files are all there."""
+    absent = {
+        o.geometry.path: {"geometry": {"type": "mesh", "path": o.geometry.path}}
+        for o in scene.objects.values()
+        if isinstance(o.geometry, Mesh)
+        and o.geometry.path.startswith(f"{PREFIX}/")
+        and not (scene_dir / o.geometry.path).is_file()
+    }
+    library = published_assets() if absent else None
+    if library is None:
+        return ()
+    requests: dict[str, bool] = {}
+    for relative, asset in used_assets({"objects": absent}, library).items():
+        fine = PurePosixPath(relative).stem == "l1"
+        requests[asset.id] = requests.get(asset.id, False) or fine
+    if not requests:
+        return ()
+    size = needed_models(requests).total_bytes
+    ids = sorted(requests)
+    named = ", ".join(ids[:12]) + (f" and {len(ids) - 12} more" if len(ids) > 12 else "")
+    what = f"{len(ids)} 3D models of this scene are" if len(ids) > 1 else "a 3D model is"
+    return (
+        Issue(
+            "scene",
+            "/objects",
+            IssueCode.MISSING_MODELS,
+            f"{what} not here ({size / 1e6:.1f} MB to download): {named}",
+            size,
+        ),
+    )
 
 
 def file_requests(path: str | os.PathLike[str], library: AssetLibrary) -> dict[str, bool]:

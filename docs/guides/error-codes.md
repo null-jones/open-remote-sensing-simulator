@@ -26,7 +26,7 @@ message: codes do not change once released.
 | `data_busy` | `DataBusyError` | Another process is working on the same data set. |
 | `data_cancelled` | `DataCancelledError` | The caller stopped the work; what was downloaded is kept. |
 | `data_download` | `DataDownloadError` | The server could not be reached or did not send the file. |
-| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `cancelled` or `other`. |
+| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `busy`, `cancelled` or `other`. A failed job of `models.fetch` has it in `error.details`. |
 | `data_space` | `DataSpaceError` | There is not enough free space. |
 | `data_verification` | `DataVerificationError` | A file does not have the size or SHA-256 the catalogue states. |
 | `mesh_format` | `MeshFormatError` | A mesh file cannot be read for its material names or its extent. |
@@ -232,7 +232,7 @@ message: codes do not change once released.
 | `duplicate_model` | `DuplicateModelError` | Two folders of the asset library give one id to different models. The message names both; rename one of the models or take one folder out of the list. |
 | `invalid_recipe_parameter` | `InvalidRecipeParameterError` | A parameter of a scene recipe (`car_park`, `lawn`) is unknown or out of range. The message names the parameter and says what is valid. `details`: `parameter` (its name). |
 | `invalid_surface_parameter` | `InvalidSurfaceParameterError` | A parameter of a surface field, mask or weighting function is invalid. The message names the parameter and says what is valid. `details`: `parameter` (its name). |
-| `models_missing` | `ModelsMissingError` | Published models that are needed have not been fetched. Fetch them (`POST /models/fetch`), then try again. |
+| `models_missing` | `ModelsMissingError` | Published models that are needed have not been fetched. Fetch them, then try again. |
 | `surface` | `SurfaceError` | Base class for errors of the surface fields (`orss.scene.surface`). |
 
 ## Spectral core

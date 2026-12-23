@@ -271,7 +271,6 @@ def _get_models(
 ) -> None:
     """Published models by id, or those a scene file names and lacks."""
     from orss.errors import UnknownModelError
-    from orss.scene.recipes.model_index import shipped_index
     from orss.services import models
     from orss.services.recipes import asset_library
 
@@ -280,7 +279,7 @@ def _get_models(
         raise typer.Exit(code=1)
     library = None
     if scene is None:
-        index = shipped_index()
+        index = models.shipped_index()
         for model_id in ids:
             if index.get(model_id) is None:
                 raise UnknownModelError(f"no published model {model_id!r}")

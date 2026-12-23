@@ -2505,6 +2505,23 @@ export interface components {
             share?: number | null;
         };
         /**
+         * MissingModel
+         * @description A published model the dataset's scenes name that has not been fetched.
+         */
+        MissingModel: {
+            /** Download Bytes */
+            download_bytes: number;
+            /**
+             * Fine
+             * @description Its finer level is needed too.
+             */
+            fine: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * ModelNeeded
          * @description A published model a scene names and lacks.
          */
@@ -2904,6 +2921,12 @@ export interface components {
             free_disk_bytes: number;
             /** Held Out Assets */
             held_out_assets: string[];
+            /**
+             * Missing Models
+             * @description Published models to fetch before the build, which refuses without them.
+             * @default []
+             */
+            missing_models: components["schemas"]["MissingModel"][];
             /** Needs Confirm Long */
             needs_confirm_long: boolean;
             /** Next Step */
@@ -2917,6 +2940,12 @@ export interface components {
             recipes: {
                 [key: string]: number;
             };
+            /**
+             * Scenes Looked At
+             * @description Scenes read to find missing models; below chips, later ones may need more.
+             * @default 0
+             */
+            scenes_looked_at: number;
             /** Splits */
             splits: {
                 [key: string]: number;
