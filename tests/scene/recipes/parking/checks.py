@@ -215,6 +215,24 @@ def dead_ends(site: Site) -> list[str]:
     return problems
 
 
+def drawn_kerbs(site: Site, shapes: list[list[Point]]) -> list[str]:
+    """What a document draws as raised islands: off every lane and bay, inside an island's
+    polygon (the polygon alone can be right while the box drawn for it is not)."""
+    lanes_ = [
+        box(a.a, a.b, a.width_m)
+        for a in (*site.aisles, *site.roads, *([site.street] if site.street else []))
+    ]
+    problems = []
+    for n, shape in enumerate(shapes):
+        if any(shared_area(shape, lane) > _TOUCH_M2 for lane in lanes_):
+            problems.append(f"kerbed box {n} lies in a lane")
+        if any(shared_area(shape, list(b.polygon)) > _TOUCH_M2 for b in site.bays):
+            problems.append(f"kerbed box {n} lies on a bay")
+        if not any(on_paving(island.polygon, tuple(shape)) for island in site.islands):
+            problems.append(f"kerbed box {n} leaves its polygon")
+    return problems
+
+
 def check(site: Site, bays: int) -> list[str]:
     problems = drivable(site)
     x0, y0, x1, y1 = site.extent

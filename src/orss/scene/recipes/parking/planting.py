@@ -85,11 +85,15 @@ def kerb_solids(site: Site, use: Materials) -> list[Document]:
 
 def site_planting(
     params: CarParkParams, site: Site, use: Materials, library: AssetLibrary | None
-) -> list[tuple[str, Document]]:
-    """Islands, hedges, strips with trees and street lamps."""
+) -> tuple[list[tuple[str, Document]], list[tuple[Point, float]]]:
+    """``(objects, crowns)``: islands, hedges, strips with trees and street lamps, and where
+    each tree stands with the radius of its crown."""
     rng = stream(params.seed, "planting")
     trees = matching(library, params.pixel_m, "vegetation", "tree")
+    broad = len(trees)
     trees += matching(library, params.pixel_m, "vegetation", "conifer")
+    # by a car park a broadleaf is four times as likely as a conifer, and its crown is denser
+    share = np.array([4.0 if i < broad else 1.0 for i in range(len(trees))])
     # the lightest shrub model (some have fifteen times the triangles of others)
     shrubs = sorted(
         matching(library, params.pixel_m, "vegetation", "shrub"),
@@ -98,6 +102,7 @@ def site_planting(
     wanted: list[tuple[Point, float, float]] = []
     lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")
     out: list[tuple[str, Document]] = []
+    crowned: list[tuple[Point, float]] = []
     counts: dict[str, int] = {}
 
     def put(kind: str, entry: Document) -> None:
@@ -115,18 +120,20 @@ def site_planting(
 
     def plant_tree(at: Point, radius: float, foot: float) -> None:
         if trees:
-            model = trees[int(rng.integers(len(trees)))]
+            model = trees[int(rng.choice(len(trees), p=share / share.sum()))]
             crown = max(model.length_m, model.width_m)
             grown = min(2.0, 2 * radius / crown)
             if not clear(at, crown / 2 * grown):
                 return
             put("tree", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
                                     float(rng.uniform(0, 360)), "tree", scale=grown))  # fmt: skip
+            crowned.append((at, crown / 2 * grown))
         elif params.ball_trees:
             size = mm(min(radius, 3.0))
             if not clear(at, size):
                 return
             put("tree", parametric_tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
+            crowned.append((at, size))
 
     paved = [
         *(polygon_of(f) for f in slab_footprints(site, params.seed)),
@@ -268,4 +275,4 @@ def site_planting(
             plant_tree(at, radius, foot)
         else:
             shrub(at, 1.6, foot)
-    return out
+    return out, crowned

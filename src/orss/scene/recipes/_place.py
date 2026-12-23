@@ -7,7 +7,7 @@ from typing import Any, Literal
 import numpy as np
 
 from orss.errors import InvalidRecipeParameterError, RenderError
-from orss.scene.recipes._common import Document, Materials, mm, stream
+from orss.scene.recipes._common import FOLIAGE, Document, Materials, mm, stream
 from orss.scene.recipes._roofs import roof_areas, roof_surface
 from orss.scene.recipes.assets import Asset, AssetLibrary, MapFile, used_assets
 
@@ -123,9 +123,8 @@ def mesh_object(
     slots = {}
     for slot in asset.slots:
         painted = paint is not None and PAINT_VARIANTS in slot.variants
-        slots[slot.name] = use(
-            paint if painted and paint else role_of(slot.material_class, asset.category)
-        )
+        role = paint if painted and paint else role_of(slot.material_class, asset.category)
+        slots[slot.name] = use.foliage(role) if role in FOLIAGE else use(role)
     transform: Document = {
         "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
         "rotation_deg": [0.0, 0.0, round(heading_deg % 360.0, 2)],
@@ -167,9 +166,8 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
             continue
         maps = slot.maps
         item: Document = {}
-        own = use(role_of(slot.material_class, asset.category))
-        if "reflectance" not in use.table[own]:
-            continue  # glass and metal reflect by their optical constants: nothing to map
+        if use.glazed(role_of(slot.material_class, asset.category)):
+            continue  # glass reflects by its optical constants: nothing to map
         if maps.mix is not None:
             material = use.matte(role_of(maps.mix_class))
             item["mix"] = {"material": material, "map": _named_map(maps.mix)}

@@ -73,21 +73,68 @@ def box_along(a: Point, b: Point, width: float) -> Box:
     )
 
 
+def _spans(polygon: list[Point], level: float) -> list[tuple[float, float]]:
+    """The stretches of the line ``v = level`` that lie inside ``polygon``, in ``(u, v)``."""
+    cuts = sorted(
+        a[0] + (level - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        for a, b in itertools.pairwise((*polygon, polygon[0]))
+        if (a[1] <= level) != (b[1] <= level)
+    )
+    return list(zip(cuts[::2], cuts[1::2], strict=False))
+
+
+def _longest(polygon: list[Point], v0: float, v1: float) -> tuple[float, float]:
+    """The longest stretch of ``u`` over which the whole band ``v0`` to ``v1`` is inside:
+    exact for a simple polygon, whose edges are straight between the levels of its corners."""
+    nudge = 1e-7
+    corners = [p[1] for p in polygon if v0 < p[1] < v1]
+    levels = [v0 + nudge, v1 - nudge]
+    levels += [v + side for v in corners for side in (-nudge, nudge)]
+    common = _spans(polygon, levels[0])
+    for level in levels[1:]:
+        common = [
+            (max(a, c), min(b, d))
+            for a, b in common
+            for c, d in _spans(polygon, level)
+            if min(b, d) > max(a, c)
+        ]
+    return max(common, key=lambda span: span[1] - span[0], default=(0.0, 0.0))
+
+
 def inscribed(polygon: Polygon) -> Box:
-    """The rectangle along the longest edge that lies inside a rectangle, parallelogram or
-    trapezoid."""
-    edges = itertools.pairwise((*polygon, polygon[0]))
-    u = unit(*max(edges, key=lambda e: math.dist(*e)))
-    n = left_of(u)
-    along = sorted(p[0] * u[0] + p[1] * u[1] for p in polygon)
-    across = [p[0] * n[0] + p[1] * n[1] for p in polygon]
-    s = (along[1] + along[-2]) / 2
-    v = (min(across) + max(across)) / 2
+    """A large rectangle that lies inside ``polygon``, along one of its edges (of equal ones,
+    the longest edge): its sides across that edge are tried at the corners and at eighths of
+    the way between them."""
+    edges = sorted(
+        itertools.pairwise((*polygon, polygon[0])), key=lambda e: math.dist(*e), reverse=True
+    )
+    best, found = 0.0, None
+    for edge in edges:
+        if math.dist(*edge) < 0.05:
+            continue
+        u = unit(*edge)
+        n = left_of(u)
+        turned = [(p[0] * u[0] + p[1] * u[1], p[0] * n[0] + p[1] * n[1]) for p in polygon]
+        low, high = min(p[1] for p in turned), max(p[1] for p in turned)
+        levels = sorted({*(p[1] for p in turned), *(low + (high - low) * k / 8 for k in range(9))})
+        for v0, v1 in itertools.combinations(levels, 2):
+            if (v1 - v0) * (max(p[0] for p in turned) - min(p[0] for p in turned)) <= best:
+                continue
+            a, b = _longest(turned, v0, v1)
+            if (b - a) * (v1 - v0) > best * 1.001:
+                best = (b - a) * (v1 - v0)
+                found = (u, n, a, b, v0, v1)
+    if found is None:
+        x, y = polygon[0]
+        return Box(x, y, 0.01, 0.01, 0.0)
+    u, n, a, b, v0, v1 = found
+    s, v = (a + b) / 2, (v0 + v1) / 2
+    # a millimetre or two off each side, so that rounded corners stay inside
     return Box(
         s * u[0] + v * n[0],
         s * u[1] + v * n[1],
-        max(along[-2] - along[1], 0.2),
-        max(max(across) - min(across), 0.2),
+        max(b - a - 0.004, 0.01),
+        max(v1 - v0 - 0.004, 0.01),
         math.degrees(math.atan2(u[1], u[0])),
     )
 

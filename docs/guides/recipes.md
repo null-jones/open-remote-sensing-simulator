@@ -43,8 +43,20 @@ The hand-drawn spectra of green vegetation (`grass_lush`, `grass_thin`, `needles
 `leaves`) now have the red absorption and the red edge; before, red came out brighter than green
 and conifers and weeds looked brown. Images and documents of recipes with conifers or weeds, and
 of any recipe with `spectra="illustrative"`, differ from earlier versions. They are drawn after
-green samples of the USGS Spectral Library Version 7 and are still not measurements; a measured
-needle spectrum can follow when OpenSpecLib releases one.
+green samples of the USGS Spectral Library Version 7 and are still not measurements.
+
+The leaves and needles of modelled trees and shrubs are measured (`natural` and `measured`): each
+plant takes, by the run's seed, one of six broadleaf or six conifer spectra of the pack (CABO
+2018-2019; reflectance and transmittance of the same leaf; *Betula papyrifera*, *Acer rubrum*,
+*Populus tremuloides*; *Abies balsamea*, *Picea abies*). Needle values are per needle area as
+published and go unconverted on the models' needle-shaped triangles. There is no Scots pine.
+
+A mobile home's roof and walls are one of a few measured light or neutral paints and plastics;
+dark green has a 1 in 20 share.
+
+In the car park layouts other than `rows`, a broadleaf tree is four times as likely as a conifer,
+and the ground under a crown in the grass has shaded grass, a little bare soil and single dead leaves,
+densest at the trunk and gone before the edge of the crown.
 
 ## Real vehicles and plants
 
@@ -162,11 +174,14 @@ where cars stand) with faint thin lines and hardly any sharp cracks; the recipes
 ## Car park layouts
 
 `--set layout=NAME` (default `rows`) draws the car park from the seed. `rows` is the straight
-layout this page's photograph figures were fitted to, and its documents are unchanged.
+layout this page's photograph figures were fitted to, and its documents are unchanged without
+an asset library; with one they differ (measured leaves and needles). Version 2 of the material
+pack also lets a class draw pick another spectrum, in about half of the seeds, without changing
+the document or its hash.
 
 | `layout` | What it looks like | Bays | Weight in `any` |
 |---|---|---|---|
-| `blocks` | Rows back to back on several aisles, sometimes a second direction | 4 to 400 | 0.35 |
+| `blocks` | Rows back to back on several aisles, sometimes a second direction | 24 to 400 | 0.35 |
 | `angled` | 45 or 60 degree bays on one-way aisles | 8 to 400 | 0.15 |
 | `l_shape` | An L-shaped lot beside a building, its door in a wall facing the bays | 30 to 400 | 0.12 |
 | `ring` | A loop aisle with bays round the edge and rows in the middle, a building outside it | 30 to 400 | 0.15 |
@@ -201,7 +216,7 @@ car parks can use the same code. Each type draws its bay sizes a little above th
 
 | Size | Value | Source |
 |---|---|---|
-| UK bay, parallel, accessible | 2.4 x 4.8 m, 2.0 x 6.0 m, 2.8 m and 1.2 m shared | Surrey County Council, Healthy Streets for Surrey, 10.4 |
+| UK bay, parallel, accessible | 2.4 x 4.8 m, 2.0 x 6.0 m, 2.8 m and 1.2 m shared | Surrey County Council, Healthy Streets for Surrey, 10.4 (bay and parallel); the accessible sizes are **chosen**: Surrey asks at least 2.7 x 6.6 m |
 | UK one-way aisle, 45 and 60 degrees | 3.6 and 4.2 m | Nottinghamshire parking guidance, **read only as a search summary** |
 | NL bay, parallel, accessible, aisle | 2.5 x 5.13 m, 2 x 6 m, 3.5 m, 6.0 m (angled 4.0 m) | ASVV 2021 as quoted in [CVDR740425/2](https://lokaleregelgeving.overheid.nl/CVDR740425/2) |
 | US one-way aisle, 45, 60, 90 degrees | 3.96, 5.49, 7.32 m | town codes such as Forest Lake MN, **read only as search summaries** |
@@ -221,6 +236,21 @@ chimney, of drawn size, roof and wall material. Gable ends are open in the simpl
 from well off nadir that shows. Bitumen and metal
 roofs, shingles, tiles and brick are bound to measured classes; gravel, membrane, render and
 timber are drawn by hand (the pack has none).
+
+What a house roof may draw its spectrum from:
+
+| Roof | Spectra |
+|---|---|
+| Clay tile | `slum:R010_sw`, `R012_sw`, `R013_sw` (weathered red) and ECOSTRESS `0484uuupot` (weathered); 0.10 to 0.17 at 650 nm |
+| Concrete tile | `slum:R006_sw` (slate grey) and `R009_sw` (autumn red); the pack has these new only |
+| Asphalt shingle | the class `roof.asphalt_shingle`, drawn once per scene |
+| Metal | the class `metal.painted`, drawn once per scene |
+| Bitumen | the class `roof.bitumen_membrane`, drawn once per scene |
+
+The bright new rustic red concrete tile (`R008_sw`, 0.30 at 650 nm) is not used on houses: in the
+quicklook a sunlit slope of it shows salmon-pink. No tiled roof takes the same spectrum as the
+tiled roof before it, and each box-built one has its own soot, pale patches and course lines, more of
+them the older it is drawn.
 
 Not drawn: family, motorcycle and loading bays, trolley shelters, zebra crossings.
 

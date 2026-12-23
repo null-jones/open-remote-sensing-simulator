@@ -28,7 +28,7 @@ GOLDEN: dict[str, str] = {
     "small_new": "2ef0eb4cd765a23042fcc3e13a9b106ac1b0fec37cd8716340cee7ce9bf256cd",
     "us": "62109b3fac170d25d7fb9aeeb836c6845824f66d2c89df548686641dad976105",
     "measured": "11f5b22f0546e143c31d50dd1d590e751a53ec78a87d427edd588a45b045ccf7",
-    "assets": "0d7f6d574358dca8cbdb61ac9aba479862bc003159bd0652742734a787a69061",
+    "assets": "764b1298c6345b27bc1d4566e103688cc588536197aeb26bbcfd00a87bced1db",
 }
 
 

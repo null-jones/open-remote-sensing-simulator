@@ -1024,7 +1024,11 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             raise InvalidRecipeParameterError("rows", "is only for the 'rows' layout")
         return build_layout(params, library)
     if params.heading_deg is not None:
-        raise InvalidRecipeParameterError("heading_deg", "is not for the 'rows' layout")
+        raise InvalidRecipeParameterError(
+            "heading_deg",
+            "is not for the 'rows' layout: leave it out, or choose layout 'any' or a type "
+            "such as 'blocks' and give 0 to 360 degrees",
+        )
     plan = layout(params)
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))

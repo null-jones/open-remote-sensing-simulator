@@ -25,7 +25,13 @@ from orss.scene.recipes.parking.boxes import within_budget
 from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
 from orss.scene.recipes.parking.cars import place_cars
-from orss.scene.recipes.parking.ground import dirt_layers, footways, verge_layers, wear_layers
+from orss.scene.recipes.parking.ground import (
+    dirt_layers,
+    footways,
+    tree_litter,
+    verge_layers,
+    wear_layers,
+)
 from orss.scene.recipes.parking.limits import within_triangles
 from orss.scene.recipes.parking.markings import paint_layers
 from orss.scene.recipes.parking.planting import kerb_solids, site_planting
@@ -69,15 +75,12 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
 
     # a site with drives has houses (from the library, or none), else flat-roofed buildings
     if site.drives:
-        roofs: dict[str, Document] = {}
-        built = library_houses(params, site, use, library)
+        built, roofs = library_houses(params, site, use, library)
     else:
         built, roofs = flat_buildings(params, site, use)
-    others = [
-        *(("kerb", e) for e in kerb_solids(site, use)),
-        *site_planting(params, site, use, library),
-        *built,
-    ]
+    planting, crowns = site_planting(params, site, use, library)
+    layers += tree_litter(params, site, use, crowns)
+    others = [*(("kerb", e) for e in kerb_solids(site, use)), *planting, *built]
     objects: dict[str, Document] = {}
     for number, (name, entry) in enumerate(cars, start=1):
         entry["instance_id"] = number
