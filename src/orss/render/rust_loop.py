@@ -177,7 +177,7 @@ def hit_tables(found: Hits) -> dict[str, np.ndarray]:
 
 
 def material_rows(table: MaterialTable) -> list[tuple[object, ...]]:
-    """The rows of a table of Lambertian surfaces, leaves and mixtures (:func:`unsupported_features`)."""
+    """The rows of a table of Lambertian surfaces, leaves and mixtures."""
     return [
         (kind == LEAF, first, second, mix, scale, tint, weight)
         for kind, first, second, mix, scale, tint, weight in zip(
@@ -239,8 +239,9 @@ def layer_rows(layered: LayeredSurfaces | None) -> tuple[object, ...] | None:
 class LayerHits:
     """What the loop asks about hits on layered surfaces.
 
-    ``points_m`` ``(n, 3)`` is relative to the scene's origin; ``material`` is the marker's material table row. ``source`` and ``pick``
-    ``(m,)``: each pick's hit and its random number in [0, 1); empty where nothing is picked.
+    ``points_m`` ``(n, 3)`` is relative to the scene's origin; ``material`` is the marker's
+    material table row. ``source`` and ``pick`` ``(m,)``: each pick's hit and its random number
+    in [0, 1); empty where nothing is picked.
     """
 
     points_m: NDArray[np.float64]
