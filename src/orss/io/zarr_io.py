@@ -73,6 +73,7 @@ from orss.errors import (
     UnsupportedProductError,
 )
 from orss.io._fs import (
+    _os_errors,
     atomic_directory,
     check_path_arg,
     read_untrusted,
@@ -546,12 +547,17 @@ class ZarrWriter:
         self._done: dict[str, set[tuple[int, int]]] = {n: set() for n in self._layers}
         self.finished = False
 
+    def chunks(self, name: str) -> tuple[int, ...]:
+        """The chunk shape of layer ``name``. Reads that follow it decode each chunk once."""
+        return self._plan[name][1]
+
     def write(self, name: str, rows: slice, cols: slice, block: NDArray[Any]) -> None:
         """Give the pixels ``rows`` x ``cols`` (with every band) of layer ``name``.
 
         Raises:
             InvalidProductError: an unknown layer, a block of another shape or dtype than the
                 layer declares, outside the image or over pixels already given.
+            ProductWriteError: the operating system refused the write (a full disk, say).
         """
         if name not in self._layers or self.finished:
             raise InvalidProductError(f"layer {name!r} is not one this writer is writing")
@@ -587,7 +593,7 @@ class ZarrWriter:
                 chunk = self._open[name].get((i, j))
                 whole = piece.shape[:2] == (bottom - top, right - left)
                 if chunk is None and whole:
-                    self._arrays[name][part_r, part_c] = piece
+                    self._store(name, part_r, part_c, piece)
                     self._done[name].add((i, j))
                     continue
                 if chunk is None:
@@ -607,9 +613,13 @@ class ZarrWriter:
                 chunk.values[inside] = piece
                 chunk.missing -= piece.shape[0] * piece.shape[1]
                 if chunk.missing == 0:
-                    self._arrays[name][top:bottom, left:right] = chunk.values
+                    self._store(name, slice(top, bottom), slice(left, right), chunk.values)
                     del self._open[name][(i, j)]
                     self._done[name].add((i, j))
+
+    def _store(self, name: str, rows: slice, cols: slice, values: NDArray[Any]) -> None:
+        with _os_errors(f"writing layer {name!r} of the product failed"):
+            self._arrays[name][rows, cols] = values
 
     def _incomplete(self, name: str) -> bool:
         shape = tuple(self._layers[name].shape)
@@ -657,7 +667,8 @@ class ZarrWriter:
             store=MemoryStore(), mode="w-", zarr_format=3, attributes=attributes
         )
         document = group.metadata.to_buffer_dict(default_buffer_prototype())["zarr.json"]
-        (self._tmp / "zarr.json").write_bytes(document.to_bytes())
+        with _os_errors("writing the product's metadata failed"):
+            (self._tmp / "zarr.json").write_bytes(document.to_bytes())
         self.finished = True
 
 
