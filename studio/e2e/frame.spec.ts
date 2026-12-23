@@ -337,12 +337,14 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
     'Look',
     'Documents',
     'Project Keys A',
+    'About ORSS',
     expect.stringMatching(/^Theme:/),
   ]);
   const before = await page.locator('html').getAttribute('data-theme');
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).not.toHaveAttribute('data-theme', before!);
 
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(menu(page)).toBeVisible();
@@ -802,7 +804,7 @@ test('Simulate is off, with the reason, without a renderer or a server', async (
     await expect(why).toHaveCount(0);
     await real.stop();
     await expect(
-      page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
+      page.getByRole('alert').filter({ hasText: 'ORSS isn’t answering.' }),
     ).toBeVisible();
     await expect(simulate).toBeDisabled();
   } finally {
