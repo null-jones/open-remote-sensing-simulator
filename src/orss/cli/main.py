@@ -1005,6 +1005,30 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
                   "condition": condition, "seed": seed, "spectra": spectra}  # fmt: skip
         _new_scene("car_park", values, settings, out, project, name, base_revision, assets)
 
+    @new_app.command("container-terminal")
+    def container_terminal_command(
+        fill: Annotated[
+            float | None, typer.Option(help="Share of yard bays used; default 0.8.")
+        ] = None,
+        max_tiers: Annotated[int | None, typer.Option(help="Stack height, 1 to 4.")] = None,
+        traffic: Annotated[float | None, typer.Option(help="Vehicles, 0 to 2; default 1.")] = None,
+        condition: Annotated[float | None, _CONDITION] = None,
+        seed: Annotated[int | None, _SEED] = None,
+        spectra: Annotated[str | None, _SPECTRA] = None,
+        settings: Annotated[list[str] | None, _SET] = None,
+        out: Annotated[Path | None, _OUT] = None,
+        project: Annotated[Path | None, _PROJECT] = None,
+        name: Annotated[str, _NAME] = "main",
+        base_revision: Annotated[int | None, _BASE] = None,
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
+    ) -> None:
+        """A container terminal: quay, cranes, stacks, lanes, gate and depot."""
+        values = {"fill": fill, "max_tiers": max_tiers, "traffic": traffic,
+                  "condition": condition, "seed": seed, "spectra": spectra}  # fmt: skip
+        _new_scene(
+            "container_terminal", values, settings, out, project, name, base_revision, assets
+        )
+
     @new_app.command("lawn")
     def lawn_command(
         width_m: Annotated[float | None, typer.Option(help="East to west; default 40.")] = None,

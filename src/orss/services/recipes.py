@@ -1,4 +1,5 @@
-"""Scene documents written by a recipe (``car_park``, ``lawn``), for the CLI and MCP server.
+"""Scene documents written by a recipe (``car_park``, ``lawn``,
+``container_terminal``), for the CLI and MCP server.
 
 The result is an ordinary scene document: it is validated like any other, and can be edited and
 saved like any other.
@@ -14,7 +15,14 @@ from pydantic import BaseModel
 from orss import _os
 from orss.errors import AssetLibraryError, InvalidRecipeParameterError, MaterialError
 from orss.scene.catalog import ClassNames, MaterialCatalog
-from orss.scene.recipes import CarParkParams, LawnParams, car_park, lawn
+from orss.scene.recipes import (
+    CarParkParams,
+    ContainerTerminalParams,
+    LawnParams,
+    car_park,
+    container_terminal,
+    lawn,
+)
 from orss.scene.recipes.assets import AssetLibrary, install_assets, used_assets
 from orss.services.material_classes import class_catalog
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
@@ -38,6 +46,7 @@ SPECTRA_NOTE = (
 
 RECIPES: dict[str, Recipe] = {
     "car_park": Recipe(CarParkParams, car_park),
+    "container_terminal": Recipe(ContainerTerminalParams, container_terminal),
     "lawn": Recipe(LawnParams, lawn),
 }
 

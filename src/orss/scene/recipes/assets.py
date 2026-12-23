@@ -29,7 +29,7 @@ import yaml
 from orss import _os
 from orss.errors import AssetLibraryError
 
-CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings")
+CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings", "containers", "ships")
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_ASSET_FILE_BYTES = 64 * 1024 * 1024
 MAX_ASSETS = 2000
