@@ -120,7 +120,7 @@ def by_grid(found: Renderer) -> np.ndarray:
         xy[hits.index[nearer]] = surface.point[:, :2]
         value = spectra[table.first[material]]
         if scene.layered is not None:
-            for at, numbers, fractions, _ in scene.layered.fractions(material, xy):
+            for at, numbers, fractions, _, _ in scene.layered.fractions(material, xy):
                 value[at] = fractions.T @ spectra[table.first[numbers]]
         out[row] = value.reshape(GRID, cols, GRID, len(WL)).mean(axis=(0, 2))
     return out

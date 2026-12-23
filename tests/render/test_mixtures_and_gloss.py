@@ -320,6 +320,30 @@ def test_gloss_is_reciprocal():
     np.testing.assert_allclose(values[0], values[1], rtol=2e-4)
 
 
+def test_a_glossy_material_with_a_map_keeps_the_map_in_its_substrate_and_its_glint():
+    """The map multiplies the substrate on every bounce and never the lobe: in a groove it gives
+    what a substrate spectrum scaled by the same factor gives, and over a black substrate the
+    glint is that of the material without the map."""
+    f0, black = constant_curve(0.2), constant_curve(0.0)
+    half = Texture(np.full((4, 4), 0.5, np.float32))
+
+    def radiance(diffuse, scale: Texture | None) -> tuple[np.ndarray, np.ndarray]:
+        k_dir, k_sky, _ = image(groove(Gloss(diffuse, f0, 0.3, scale), 3))
+        return k_dir, k_sky
+
+    mapped = radiance(curve("a", *A), half)
+    scaled = radiance(curve("half-a", *(0.5 * A)), None)
+    plain = radiance(curve("a", *A), None)
+    glint = radiance(black, None)
+    for got, want in zip(mapped, scaled, strict=True):
+        np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-7)
+    for got, want in zip(radiance(black, half), glint, strict=True):
+        np.testing.assert_allclose(got, want, rtol=1e-5, atol=1e-7)
+    # the case is not trivial: the glint is there, and the map darkens the rest
+    assert glint[0].mean() > 1e-3
+    assert np.all(mapped[0].mean((0, 1)) < 0.9 * plain[0].mean((0, 1)))
+
+
 @pytest.mark.parametrize("alpha", [0.01, 0.05, 0.063, 0.2, 1.0])
 def test_the_lobes_albedo_against_a_quadrature_over_slopes(alpha):
     """An integral over microfacet slopes, which shares nothing with the renderer's over

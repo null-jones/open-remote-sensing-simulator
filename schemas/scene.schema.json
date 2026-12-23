@@ -709,6 +709,30 @@
       "title": "Brightness",
       "type": "object"
     },
+    "BrightnessDetail": {
+      "additionalProperties": false,
+      "description": "A slot's own material, lighter and darker from place to place.",
+      "properties": {
+        "max_change": {
+          "description": "Largest relative change b: the reflectance is multiplied at every wavelength by 1 + b (v - 128) / 127 for the map's level v, and by no more than keeps it at or below 1.",
+          "exclusiveMinimum": 0,
+          "maximum": 0.3,
+          "title": "Max change",
+          "type": "number"
+        },
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "The greyscale image of the levels v.",
+          "title": "Map"
+        }
+      },
+      "required": [
+        "max_change",
+        "map"
+      ],
+      "title": "BrightnessDetail",
+      "type": "object"
+    },
     "ClassSpectrum": {
       "additionalProperties": false,
       "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
@@ -1169,6 +1193,31 @@
         "height_m"
       ],
       "title": "Cylinder",
+      "type": "object"
+    },
+    "DetailMap": {
+      "additionalProperties": false,
+      "description": "A greyscale image over a mesh's texture coordinates, next to the scene document.",
+      "properties": {
+        "path": {
+          "description": "Relative POSIX path to an 8-bit single-channel PNG of at most 4096 pixels on a side, resolved against the scene document's directory. Not read during validation.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the file, 64 lower-case hex digits; another file is refused.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "title": "DetailMap",
       "type": "object"
     },
     "Dirt": {
@@ -2302,6 +2351,21 @@
           "default": null,
           "description": "Instead of wear: the mean fraction of the painted area still covered.",
           "title": "Paint left"
+        },
+        "factor": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The material's reflectance times this, at every wavelength: the same material, darker (a seam or a patch on its own roof).",
+          "title": "Factor"
         }
       },
       "required": [
@@ -2476,6 +2540,31 @@
         "metal"
       ],
       "title": "MetalMaterial",
+      "type": "object"
+    },
+    "MixDetail": {
+      "additionalProperties": false,
+      "description": "A second material over part of a slot.",
+      "properties": {
+        "material": {
+          "description": "The second material (with a 'reflectance'): for windows, doors and trim.",
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Material",
+          "type": "string"
+        },
+        "map": {
+          "$ref": "#/$defs/DetailMap",
+          "description": "For the level v of a point, v/255 of its area is the second material, the rest the slot's own.",
+          "title": "Map"
+        }
+      },
+      "required": [
+        "material",
+        "map"
+      ],
+      "title": "MixDetail",
       "type": "object"
     },
     "NearEdgeMask": {
@@ -4333,6 +4422,38 @@
           "description": "Instead of 'material': each copy draws one of these by weight (from the scene seed, the scatter seed and the copy's id).",
           "title": "Materials"
         },
+        "detail": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
+          "title": "Detail"
+        },
         "dirt": {
           "anyOf": [
             {
@@ -4516,6 +4637,38 @@
           "default": null,
           "description": "For a mesh or an extruded polygon: material id for each named material slot, for example {paint: car_paint, glazing: glass} for a mesh file's slots, or {roof: tiles} ('walls' and 'roof' of an extruded polygon). Slots not listed use 'material'.",
           "title": "Slots"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                },
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For a mesh with texture coordinates only: maps over the surface of named material slots, as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the name of a set in the scene's 'details', or 'none' for no maps.",
+          "title": "Detail"
         },
         "semantic_class": {
           "description": "Label class written to the class mask, for example 'vehicle' (id rule).",
@@ -4853,6 +5006,52 @@
       "title": "SegmentStroke",
       "type": "object"
     },
+    "SlotDetail": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "mix"
+          ]
+        },
+        {
+          "required": [
+            "brightness"
+          ]
+        }
+      ],
+      "description": "What maps say about the surface of one material slot. They are sampled with the mesh's\ntexture coordinates, repeating outside 0 to 1. Give ``mix``, ``brightness``, or both; the\nbrightness applies to the slot's own material and not to the ``mix`` one.",
+      "properties": {
+        "mix": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MixDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A second material by area.",
+          "title": "Mix"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BrightnessDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Changes of brightness of the slot's own material.",
+          "title": "Brightness"
+        }
+      },
+      "title": "SlotDetail",
+      "type": "object"
+    },
     "Sphere": {
       "additionalProperties": false,
       "description": "A sphere centred on the object origin.",
@@ -5180,6 +5379,21 @@
           "minimum": 0,
           "title": "Core",
           "type": "number"
+        },
+        "factor": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The material's reflectance times this, at every wavelength: the same material, darker (a seam or a patch on its own roof).",
+          "title": "Factor"
         },
         "droplets": {
           "default": 0,
@@ -5690,6 +5904,46 @@
       },
       "title": "Scatter",
       "type": "object"
+    },
+    "details": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "maxProperties": 2000,
+              "patternProperties": {
+                "^[a-z][a-z0-9_-]{0,63}$": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/SlotDetail"
+                  },
+                  "maxProperties": 256,
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "maxLength": 200,
+                    "minLength": 1
+                  },
+                  "type": "object"
+                }
+              },
+              "propertyNames": {
+                "maxLength": 64,
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "const": "none",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Named sets of slot maps ('detail' of an object may name one), one for each model; or 'none' to draw the whole scene without maps.",
+      "title": "Details"
     },
     "materials": {
       "additionalProperties": {

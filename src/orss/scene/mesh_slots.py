@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from orss.errors import MeshFormatError
 from orss.scene.scatter import Bounds
-from orss.scene.spec.models import MAX_SLOTS, Mesh, SceneSpec
+from orss.scene.spec.models import MAX_SLOTS, Mesh, SceneSpec, slot_maps
 from orss.specs.base import Problem, name_listing, suffix_extension
 from orss.specs.codes import IssueCode, Severity
 
@@ -319,7 +319,8 @@ def _object_problems(
 
 
 def slot_problems(scene: SceneSpec, meshes: Mapping[str, MeshSlots]) -> list[Problem]:
-    """Unknown and unmapped slots of every object and scatter choice that gives ``slots``.
+    """Unknown and unmapped slots of every object and scatter choice that gives ``slots``, and
+    unknown slots of those that give ``detail``.
 
     ``meshes`` maps mesh paths as written in the scene to their slots; a path
     that is not in it is skipped.
@@ -343,4 +344,27 @@ def slot_problems(scene: SceneSpec, meshes: Mapping[str, MeshSlots]) -> list[Pro
             problems += _object_problems(path, slots, material, meshes[geometry.path])
         if len(problems) > 1000:
             break
+    mapped: list[tuple[tuple[str | int, ...], object, Mapping[str, object] | None]] = [
+        (("objects", k), o.geometry, slot_maps(scene, o.detail)) for k, o in scene.objects.items()
+    ]
+    mapped += [
+        (("scatter", k, "choices", i), c.geometry, slot_maps(scene, c.detail))
+        for k, entry in scene.scatter.items()
+        for i, c in enumerate(entry.choices)
+    ]
+    for path, geometry, detail in mapped:
+        if not detail or not isinstance(geometry, Mesh) or geometry.path not in meshes:
+            continue
+        names = meshes[geometry.path].names
+        for slot in detail:
+            if slot not in names and len(problems) <= 1000:
+                listing = name_listing(names) if names else "none: it names no materials"
+                problems.append(
+                    Problem(
+                        (*path, "detail", slot),
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"the mesh has no material slot {slot[:80]!r}; its slots are {listing}",
+                        slot,
+                    )
+                )
     return problems

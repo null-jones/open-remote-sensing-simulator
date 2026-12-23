@@ -46,6 +46,16 @@ are seldom drawn (0.015 % at 0.95).
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
 | Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; scene documents: `glass` and `metal` ([specs.md](../../guides/specs.md#glass-and-bare-metal)) |
 
+A mesh slot with a map (`detail` in a scene, `orss.render.detail`) is a Mixture or a scaled
+Lambertian looked up in the map with the mesh's texture coordinates. Direct sun and sky light take
+both spectra by weight; later bounces pick one with probability `w`. A pixel is the mean over its
+camera samples, and both uses are linear in the looked-up value, so it converges to the area mean
+of the pattern with no filtered copies of the map; a map finer than the sample spacing adds noise
+of at most `|R_mix - R_slot| 0.5 / sqrt(samples)`. Where the cap `1/max R` binds, the mean of a
+brightness map is a little lower; a note says so when it binds on more than 1 % of a slot's
+texels. Dirt on such a slot goes into the spectra, `(1-d) R + d R_dirt`, exactly for a mixture and
+without the noise of picking.
+
 Alpha-masked mesh cards are holes where the map is below the cut-off. The ground is the endless
 plane `z = 0`, unless the render has terrain.
 
@@ -222,6 +232,11 @@ estimate over median true error, at 560 and 840 nm:
 The table is of medians. The bold 0.34 is where noise comes from rare paths (a sunlit wall or roof
 at 840 nm, lit now and then off leaves): most pixels' four groups do not see one, and a few see a
 large one. The root mean square of the estimate is 1.21 times the truth there.
+
+On a surface with a regular pattern finer than a few sample spacings (the maps of a facade:
+courses of brick, a grid of windows) the four groups can agree more closely than independent
+renders would, and the estimate can then be **too low**; it is not calibrated on such surfaces.
+
 Other sample counts were not calibrated; those that are not powers of two keep the older grouping,
 which read about 4 times too high in pixels cut by a shadow edge. A checkerboard aligned with the
 pixels reads low.

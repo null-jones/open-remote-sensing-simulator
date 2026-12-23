@@ -419,6 +419,17 @@ class RunSpectra:
         values = np.clip(np.asarray(view.values[row], dtype=np.float64), 0.0, 1.0)
         return Curve(f"pack:{spectrum_id}", self.wavelength_nm, values)
 
+    def whole(self, curve: Curve) -> Curve:
+        """A library spectrum over all the pack holds of it, whatever this run needs; any
+        other curve as it is."""
+        kind, _, spectrum_id = curve.key.partition(":")
+        if kind != "pack":
+            return curve
+        assert self.pack is not None  # noqa: S101 - a pack curve came from it
+        row = next(i for i, r in enumerate(self.pack.records) if r.spectrum_id == spectrum_id)
+        values = np.clip(np.asarray(self.pack.values[row], dtype=np.float64), 0.0, 1.0)
+        return Curve(f"whole:{spectrum_id}", self.pack.grid.wavelength_nm, values)
+
     def transmittance(self, reflectance: Curve) -> Curve | None:
         """The measured transmittance of the same leaf, for a library spectrum that has one.
         Where the two sum to more than 1 the transmittance is lowered (and reported)."""

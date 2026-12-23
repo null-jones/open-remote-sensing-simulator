@@ -47,6 +47,8 @@ A **product** is a set of named **layers** of the same image size, plus **proven
 
 The view geometry layers (`view_zenith_deg`, `slant_range_m`, `gsd_across_m` and so on) are written only if asked for. They are computed per pixel centre and are not blurred or noisy. Azimuth is from the scene's grid north (+y), not true north.
 
+Every run records `view_geometry` in the provenance: the view at the image centre, and whether the atmosphere used that one view for the whole frame or each pixel's own. In the second case `taken_at_the_centre_view` names what still uses the centre's view: the sampling-noise layers and the light of the surroundings.
+
 ## 2. Make a product yourself
 
 To write data of your own, such as for tests, build a `Product`:

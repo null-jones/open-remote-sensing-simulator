@@ -1030,3 +1030,21 @@ Measured against interpolation at the cell's middle and edge middles
 | 2 degrees | 0.43 / 0.16 | 0.46 / 0.07 | 0.08 / 0.04 |
 
 The maxima are at view zenith 60 to 70; below 45 degrees 2 degrees of spacing gives 0.18.
+
+### Radiance with each pixel's view
+
+`orss.render.view_assembly` writes a pixel's radiance as `G S + D`. `S` is the light leaving the
+pixel, formed with the two-way fields of the centre's view divided by its `T_up`; `D` is the path
+radiance plus the light of the surroundings; `G = T_up q`, with `q` the change with the view of the
+direct two-way field over `T_up`. Without gas lines the other two-way fields over `T_up` do not
+depend on the view either, so this is exact; with gas lines `q` stands for all of them. At each
+control point `G` and `D` come from the lattice nodes (`T_up` as a vertical depth, `q` linearly,
+`D` in the logarithm), and between control points they are blended bilinearly over the image. The
+environment is one for the frame.
+Checked on uniform ground seen 35 degrees off nadir
+from 120 m, 59 degrees corner to corner, against a solution of the atmosphere at each pixel's own
+angles (one view is over 1 percent off there). Without gas lines the worst difference is 0.26
+percent. With them the agreement depends on the case: the tests hold 0.5 percent for that frame,
+but in a hazy atmosphere with the sun at 70 degrees and a 90 degree field of view it is 0.6 to
+1.0 percent at 1470 nm and 0.8 to 1.3 percent at 1350 nm, deep water-vapour bands where next to
+no radiance reaches the sensor.

@@ -64,7 +64,14 @@ from orss.scene.recipes._parking import parked_car as _car
 from orss.scene.recipes._parking import patch_asphalt as _patch
 from orss.scene.recipes._parking import vehicle_models as _models
 from orss.scene.recipes._parking import wear_ageing as _ageing
-from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
+from orss.scene.recipes._place import (
+    matching,
+    mesh_object,
+    metadata,
+    roof_materials,
+    shapes_note,
+    stretch_note,
+)
 from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.recipes.parking.document import build_layout
 
@@ -75,6 +82,7 @@ THROAT_M = 6.0
 KERB_M = 0.15
 """Share of a crack's length that is missing (the field's default)."""
 _SURROUND_M = 8.0
+_TALLEST_M = 30.0
 _BUILDING_DEPTH_M = 6.0
 
 
@@ -916,19 +924,33 @@ def _islands(
             elif params.ball_trees:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
-    building = _box(
-        door - plan.width_m * 0.3,
-        y_top + 1.0 + 0.001,
-        door + plan.width_m * 0.3,
-        y_top + 1.0 + _BUILDING_DEPTH_M,
-        3.5,
-        "roof_surface",
-        "building",
-    )
-    # on terrain: a floor at the middle height of its ground, on a concrete plinth
-    building |= {"seat": "plinth", "plinth_material": use("concrete")}
-    objects.append(("building", building))
-    for unit in range(4):  # plant on the roof
+    chosen = _building(params, plan, library)
+    extra: dict[str, Document] = {}
+    if chosen is not None:
+        y = y_top + 1.0 + chosen.width_m / 2
+        entry = mesh_object(
+            chosen, params.pixel_m, use, (mm(door), mm(y), 0.0), 0.0, "building")  # fmt: skip
+        for material, (names, drawn) in roof_materials(
+            chosen, params.pixel_m, use, (mm(door), mm(y), 0.0), params.seed
+        ).items():
+            for name in names:
+                entry["slots"][name] = material
+            extra[material] = drawn
+        objects.append(("building", entry))
+    else:
+        building = _box(
+            door - plan.width_m * 0.3,
+            y_top + 1.0 + 0.001,
+            door + plan.width_m * 0.3,
+            y_top + 1.0 + _BUILDING_DEPTH_M,
+            3.5,
+            "roof_surface",
+            "building",
+        )
+        # on terrain: a floor at the middle height of its ground, on a concrete plinth
+        building |= {"seat": "plinth", "plinth_material": use("concrete")}
+        objects.append(("building", building))
+    for unit in range(4 if chosen is None else 0):  # plant on the roof
         x = (
             door
             - plan.width_m * 0.3
@@ -964,17 +986,49 @@ def _islands(
             )
         ],
     }
-    return objects, {"island_surface": surface, "roof_surface": roof}
+    return objects, {"island_surface": surface, "roof_surface": roof, **extra}
+
+
+def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None) -> Asset | None:
+    """The library building beside the car park; ``None`` for the plain box."""
+    if library is None or params.building == "box":
+        return None
+    if params.building is not None:
+        asset = library.assets.get(params.building)
+        if asset is None or asset.category != "buildings" or not asset.suits(params.pixel_m):
+            raise InvalidRecipeParameterError(
+                "building",
+                f"is not 'box' or a building of the library that suits {params.pixel_m:g} m pixels",
+            )
+        return asset
+    fitting = [
+        asset
+        for _, asset in sorted(library.assets.items())
+        if asset.category == "buildings"
+        and asset.suits(params.pixel_m)
+        and asset.length_m <= plan.width_m * 0.9
+        and asset.height_m <= _TALLEST_M
+    ]
+    if not fitting:
+        return None
+    return fitting[int(stream(params.seed, "building").integers(len(fitting)))]
 
 
 def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
+    library = None if library is None else library.drawn(params.maps, params.map_max_side)
     if params.layout != "rows":
+        if params.building is not None:
+            raise InvalidRecipeParameterError("building", "is only for the 'rows' layout")
         if params.rows is not None:
             raise InvalidRecipeParameterError("rows", "is only for the 'rows' layout")
         return build_layout(params, library)
     if params.heading_deg is not None:
-        raise InvalidRecipeParameterError("heading_deg", "is not for the 'rows' layout")
+        raise InvalidRecipeParameterError(
+            "heading_deg",
+            "is not for the 'rows' layout: leave it out, or choose layout 'any' or a type "
+            "such as 'blocks' and give 0 to 360 degrees",
+        )
     plan = layout(params)
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))
@@ -1041,6 +1095,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
         "seed": params.seed,
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
         "ground": {"material": "pavement", "semantic_class": "ground"},
+        **({"details": use.details} if use.details else {}),
         "materials": materials,
         "objects": objects,
     }
