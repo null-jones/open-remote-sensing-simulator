@@ -1,0 +1,357 @@
+"""The adapter of the tracing loop in Rust (ADR-0006, WP-1.16d1): what Python works out and
+copies in, the ray batches it answers with the intersector, and what it takes back.
+
+The Python tracer (:mod:`orss.render.tracer`) is the reference; every piece of the Rust loop is
+tested against it (tests/render/test_rust_loop.py).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from types import ModuleType
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from orss import rust_core
+from orss.atmosphere.model import IsotropicSky, SkyBasis
+from orss.atmosphere.sky import SKY_AZIMUTH_BINS, SKY_ZENITH_EDGES_DEG, TabulatedSky
+from orss.errors import RenderError
+from orss.render.camera import Camera
+from orss.render.geometry import Geometry
+from orss.render.histories import SYMBOL, Histories, symbol_keys
+from orss.render.intersect import Hits
+from orss.render.materials import GLOSS, LAMBERT, LEAF, SPECULAR, MaterialTable
+from orss.render.sampling import SkyImportance
+from orss.render.tracer import TraceResult, TraceScene, TraceSettings, group_estimates
+
+__all__ = [
+    "LOOP_CHOICES",
+    "UNSUPPORTED_FEATURES",
+    "OverBudgetError",
+    "camera_row",
+    "compile_scene",
+    "hit_tables",
+    "importance_row",
+    "sky_rows",
+    "supported_sky",
+    "trace_block",
+    "unsupported_features",
+]
+
+#: the most a tile of the core may hold, unless the renderer allows more
+DEFAULT_BUDGET_BYTES = 4 * 2**30
+#: what :meth:`orss_core.Tile.wanted` answers
+_DONE, _HITS = 0, 1
+
+
+#: the values of ``ORSS_CORE`` under which the core's loop traces what it can. ``auto`` joins
+#: once the loop has been reviewed and proven on Linux: then this is ``("rust", "auto")``
+LOOP_CHOICES: tuple[str, ...] = ("rust",)
+
+#: what the loop does not do yet (WP-1.16d2 and d3): a scene with any of these is traced by the
+#: Python tracer, whole
+UNSUPPORTED_FEATURES = (
+    "layered surfaces",
+    "terrain",
+    "gloss",
+    "glass or bare metal",
+    "texture maps",
+    "a sky basis other than the isotropic and tabulated ones",
+    "more than 65,536 samples per pixel",
+    "a kind of surface unknown to the loop",
+)
+
+
+def unsupported_features(
+    scene: TraceScene, sky: Sequence[SkyBasis], settings: TraceSettings
+) -> list[str]:
+    """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
+    table = scene.materials
+    needed = (
+        scene.layered is not None,
+        scene.terrain is not None,
+        bool((table.kind == GLOSS).any()),
+        table.has_specular,
+        bool(table.textures),
+        not supported_sky(sky),
+        settings.samples_per_pixel > 1 << 16,
+        # what is not named here or above is left to the Python tracer
+        bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
+    )
+    return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
+
+
+def supported_sky(bases: Sequence[SkyBasis]) -> bool:
+    """Whether the core can evaluate every basis: the isotropic one and tabulated shapes."""
+    return all(type(basis) in (IsotropicSky, TabulatedSky) for basis in bases)
+
+
+def sky_rows(bases: Sequence[SkyBasis]) -> list[tuple[object, ...] | None]:
+    """The bases as tables for the core (:func:`supported_sky`)."""
+    rows: list[tuple[object, ...] | None] = []
+    for basis in bases:
+        if isinstance(basis, TabulatedSky):
+            table = basis.table.ravel().tolist()
+            rows.append(
+                (basis.solar_azimuth_deg, list(SKY_ZENITH_EDGES_DEG), SKY_AZIMUTH_BINS, table)
+            )
+        else:
+            rows.append(None)
+    return rows
+
+
+def importance_row(sky: SkyImportance) -> tuple[object, ...]:
+    """The importance table, which Python builds, for the core."""
+    return (
+        sky.n_mu,
+        sky.n_azimuth,
+        sky.probability.tolist(),
+        sky.row_probability.tolist(),
+        sky.row_cumulative.tolist(),
+        sky.column_cumulative.ravel().tolist(),
+        float(sky.bin_solid_angle),
+    )
+
+
+def camera_row(camera: Camera, origin_m: np.ndarray, top_m: float) -> tuple[object, ...]:
+    """The camera for the core: axes and position relative to ``origin_m`` (m), and the height
+    ``max(top_m, 0) + 1`` above which downward rays are started."""
+    right, up, forward = camera.axes
+    position = camera.position_m - origin_m
+    return (
+        right.tolist(),
+        up.tolist(),
+        forward.tolist(),
+        position.tolist(),
+        float(camera.rows),
+        float(camera.cols),
+        float(camera.gsd_m),
+        float(camera.altitude_m),
+        camera.projection == "orthographic",
+        max(float(top_m), 0.0) + 1.0,
+    )
+
+
+def _as(values: np.ndarray, dtype: type) -> np.ndarray:
+    return np.ascontiguousarray(values, dtype).ravel()
+
+
+def geometry_tables(geometry: Geometry) -> dict[str, np.ndarray]:
+    """The arrays of ``geometry`` in the types the core reads."""
+    return {
+        "v0": _as(geometry.v0, np.float64),
+        "e1": _as(geometry.e1, np.float64),
+        "e2": _as(geometry.e2, np.float64),
+        "normals": _as(geometry.normals, np.float64),
+        "smooth": _as(geometry.smooth, np.uint8),
+        "uvs": _as(geometry.uvs, np.float64),
+        "slot": _as(geometry.slot, np.uint32),
+        "face_offset": _as(geometry.face_offset, np.uint32),
+        "mesh_of": _as(geometry.mesh_of, np.uint32),
+        "linear": _as(geometry.linear, np.float64),
+        "translation": _as(geometry.translation, np.float64),
+        "normal_matrix": _as(geometry.normal_matrix, np.float64),
+        "slot_offset": _as(geometry.slot_offset, np.uint32),
+        "instance_id": _as(geometry.instance_id, np.int64),
+        "class_index": _as(geometry.class_index, np.uint32),
+        "material": _as(geometry.material_table, np.uint32),
+    }
+
+
+def hit_tables(found: Hits) -> dict[str, np.ndarray]:
+    """What the intersector found, in the types the core reads."""
+    return {
+        "index": _as(found.index, np.int64),
+        "t": _as(found.t, np.float32),
+        "instance": _as(found.instance, np.int64),
+        "face": _as(found.face, np.int64),
+        "u": _as(found.u, np.float32),
+        "v": _as(found.v, np.float32),
+    }
+
+
+def material_rows(table: MaterialTable) -> list[tuple[bool, int, int, float]]:
+    """The rows of a table of plain materials (:func:`unsupported_features`)."""
+    return [
+        (kind == LEAF, first, second, mix)
+        for kind, first, second, mix in zip(
+            table.kind.tolist(),
+            table.first.tolist(),
+            table.second.tolist(),
+            table.mix.tolist(),
+            strict=True,
+        )
+    ]
+
+
+def compile_scene(
+    core: ModuleType,
+    scene: TraceScene,
+    sky: Sequence[SkyBasis],
+    sky_sampling: bool,
+) -> Any:
+    """The scene's tables in the core (``orss_core.Scene``), copied once a run."""
+    tables = geometry_tables(scene.geometry)
+    tables["material_name"] = _as(scene.material_name, np.uint32)
+    tables["second_name"] = _as(scene.second_name, np.uint32)
+    importance = importance_row(SkyImportance(sky)) if sky and sky_sampling else None
+    with rust_core.translated_errors(core):
+        return core.Scene(
+            tables,
+            ground_material=scene.ground_material,
+            ground_class=scene.ground_class,
+            ground_origin_m=scene.geometry.origin_m[:2].tolist(),
+            materials=material_rows(scene.materials),
+            n_names=scene.n_material_names,
+            n_classes=scene.n_classes,
+            keys=symbol_keys(max(scene.materials.n_symbols, 1))[
+                : scene.materials.n_symbols
+            ].tolist(),
+            sky=sky_rows(sky),
+            importance=importance,
+        )
+
+
+class OverBudgetError(RenderError):
+    """The tile would hold more than its byte budget in the core. The Python tracer, which has
+    no such budget, can still trace it (the renderer lets it)."""
+
+
+def trace_block(
+    core: ModuleType,
+    compiled: Any,
+    scene: TraceScene,
+    camera: Camera,
+    sun: np.ndarray,
+    n_sky_bases: int,
+    settings: TraceSettings,
+    key: int,
+    block: tuple[int, int, int, int],
+    noise_spectra: np.ndarray | None = None,
+    check: Callable[[], None] | None = None,
+    budget_bytes: int = DEFAULT_BUDGET_BYTES,
+) -> TraceResult:
+    """:func:`orss.render.tracer.trace_block` with the loop in the core, for a scene that
+    :func:`unsupported_features` finds nothing in; ``compiled`` is :func:`compile_scene`'s.
+
+    The rays are answered here by the scene's intersector; ``check`` is called before every
+    bounce. The same result, within the last bits of the arithmetic.
+    """
+    _, _, rows, cols = block
+    n_pix = rows * cols
+    n_channels = 1 + n_sky_bases
+    noise = None
+    spectra, n_wavelengths = np.zeros(0), 0
+    if noise_spectra is not None:
+        noise = np.ascontiguousarray(noise_spectra, np.float64)
+        spectra, n_wavelengths = noise.ravel(), noise.shape[1]
+    values = (
+        settings.samples_per_pixel,
+        settings.max_depth,
+        settings.roulette_from,
+        float(settings.roulette_survival),
+        settings.stratify_pixels,
+        settings.samples_per_batch,
+        settings.noise_sub_nets,
+        settings.surface_shares,
+        settings.shadow_splits,
+        np.asarray(sun, np.float64).tolist(),
+        budget_bytes,
+    )
+    intersector = scene.intersector
+    with rust_core.translated_errors(core):
+        try:
+            tile = core.Tile(
+                compiled,
+                camera_row(camera, scene.geometry.origin_m, scene.top_m),
+                values,
+                key=key,
+                block=block,
+                image_cols=camera.cols,
+                noise_spectra=spectra,
+                n_wavelengths=n_wavelengths,
+            )
+            while True:
+                wanted, count = tile.wanted()
+                if wanted == _DONE:
+                    break
+                origin = np.empty((count, 3), np.float32)
+                direction = np.empty((count, 3), np.float32)
+                tile.rays(origin.ravel(), direction.ravel())
+                if wanted == _HITS:
+                    if check is not None:
+                        check()
+                    tile.hits(hit_tables(intersector.intersect(origin, direction)))
+                else:
+                    blocked = intersector.occluded(origin, direction)
+                    tile.occluded(np.ascontiguousarray(blocked, np.uint8))
+            return _result(tile, tile.finish(), n_pix, n_channels, scene, settings, n_wavelengths)
+        except core.BudgetError as error:
+            raise OverBudgetError(
+                f"a tile of {rows} by {cols} pixels needs more than {budget_bytes / 2**20:.0f} MiB "
+                "in the Rust loop: use smaller tiles or fewer samples per pixel"
+            ) from error
+
+
+def _result(
+    tile: Any,
+    sizes: dict[str, Any],
+    n_pix: int,
+    n_channels: int,
+    scene: TraceScene,
+    settings: TraceSettings,
+    n_wavelengths: int,
+) -> TraceResult:
+    (n_histories, width, n_pairs, n_records) = sizes["stores"][0]
+    arrays: dict[str, NDArray[Any]] = {
+        "key": np.empty(n_histories, np.uint64),
+        "symbols": np.empty((n_histories, width), SYMBOL),
+        "length": np.empty(n_histories, np.int32),
+        "pixel": np.empty(n_pairs, np.int64),
+        "pair_key": np.empty(n_pairs, np.uint64),
+        "weight": np.empty((n_pairs, n_channels)),
+    }
+    tile.histories(0, {name: a.ravel() for name, a in arrays.items()})
+    histories = Histories.from_merged(n_pix, n_channels, n_records=n_records, **arrays)
+
+    spp, groups = settings.samples_per_pixel, sizes["groups"]
+    shares = sizes["shares"]
+    truth: dict[str, NDArray[Any]] = {
+        "material": np.empty((n_pix, scene.n_material_names)),
+        "classes": np.empty((n_pix, scene.n_classes)),
+        "count": np.empty(n_pix),
+        "shadow": np.empty(n_pix),
+        "height": np.empty(n_pix),
+        "missed": np.empty(n_pix, np.uint8),
+        "instance_id": np.empty(n_pix, np.int64),
+        "instance_class": np.empty(n_pix, np.int64),
+        "share_pixel": np.empty(shares, np.int64),
+        "share_symbol": np.empty(shares, np.int64),
+        "share": np.empty(shares),
+        "noise": np.empty(sizes["noise"]),
+    }
+    tile.results({name: a.ravel() for name, a in truth.items()})
+    noise = None
+    if truth["noise"].size:
+        sums = truth["noise"].reshape(n_pix, groups, n_channels, n_wavelengths)
+        noise = group_estimates(sums, spp)
+    seen = np.maximum(truth["count"], 1)
+    return TraceResult(
+        histories,
+        truth["missed"].astype(bool),
+        truth["material"] / spp,
+        # (moving fractions between classes can leave -1e-17 where none is left)
+        np.maximum(truth["classes"], 0) / spp,
+        truth["instance_class"],
+        truth["instance_id"],
+        truth["shadow"] / seen,
+        np.where(truth["count"] > 0, truth["height"] / seen, np.nan),
+        sizes["truncated"] / (n_pix * spp),
+        sizes["vertices"] / (n_pix * spp),
+        noise=noise,
+        surface_shares=(truth["share_pixel"], truth["share_symbol"], truth["share"])
+        if settings.surface_shares
+        else None,
+    )

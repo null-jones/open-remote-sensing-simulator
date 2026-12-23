@@ -23,7 +23,7 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import Mesh, SceneSpec, SunAngles
+from orss.scene.spec.models import Mesh, SceneSpec, SunAngles, TableLayout
 from orss.scene.spec.surfaces import LayeredMaterial
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_project_run
@@ -48,10 +48,15 @@ from orss.services.specs.acquisition import EffectiveAcquisition
 from orss.services.specs.crosscheck import read_mesh_extents
 from orss.services.specs.documents import check_text
 from orss.services.specs.run import RunSpec
+from orss.services.specs.tables import read_tables
 
 __all__ = ["build_view", "view_revision"]
 
 _SCENE_DIR = "scenes"
+
+
+def _table_ids(scene: SceneSpec) -> tuple[str, ...]:
+    return tuple(n for n, e in scene.scatter.items() if isinstance(e.layout, TableLayout))
 
 
 def _uses_library(scene: SceneSpec) -> bool:
@@ -81,15 +86,18 @@ def _mesh_paths(text: str) -> tuple[str, ...]:
         return ()
     geometries = [o.geometry for o in scene.objects.values()]
     geometries += [c.geometry for entry in scene.scatter.values() for c in entry.choices]
-    return tuple(sorted({g.path for g in geometries if isinstance(g, Mesh)}))
+    paths = {g.path for g in geometries if isinstance(g, Mesh)}
+    paths |= {e.layout.path for e in scene.scatter.values() if isinstance(e.layout, TableLayout)}
+    return tuple(sorted(paths))
 
 
 def _mesh_stamps(root: str | os.PathLike[str], name: str) -> list[tuple[str, int, int]]:
-    """``(path, size, mtime)`` of the mesh files the scene names; the files are not read."""
+    """``(path, size, mtime)`` of the mesh and table files the scene names; the files are not
+    read."""
     text = get_document(root, "scene", name).text
     base = Path(root) / "documents" / _SCENE_DIR
     out = []
-    for path in _mesh_paths(text) if "mesh" in text else ():
+    for path in _mesh_paths(text) if "mesh" in text or "table" in text else ():
         try:
             found = (base / path).lstat()
             out.append((path, found.st_size, found.st_mtime_ns))
@@ -244,6 +252,7 @@ def build_view(
             revision=revision,
             mesh_bounds=check.mesh_bounds,
             scatter_ids=tuple(bundle.scene.scatter),
+            table_ids=_table_ids(bundle.scene),
             camera=Camera.of(bundle.sensor, bundle.acquisition),
             sun=sun,
             geometry=check.geometry,
@@ -261,10 +270,11 @@ def build_view(
     if not isinstance(spec, SceneSpec):
         raise SpecValidationError(result.errors)
     bounds, unreadable = read_mesh_extents(spec, Path(root) / "documents", _SCENE_DIR)
-    if unreadable and spec.scatter:
-        raise SpecValidationError(unreadable)
+    tables, wrong = read_tables(spec, Path(root) / "documents", _SCENE_DIR)
+    if wrong or (unreadable and spec.scatter):
+        raise SpecValidationError([*unreadable, *wrong])
     sun, notes = _scene_sun(spec)
-    expanded = expand_scatter(spec, bounds)
+    expanded = expand_scatter(spec, bounds, tables)
     lookup, pack_problem = measured(expanded)
     return view_of(
         expanded,
@@ -273,6 +283,7 @@ def build_view(
         revision=revision,
         mesh_bounds=bounds,
         scatter_ids=tuple(spec.scatter),
+        table_ids=_table_ids(spec),
         sun=sun,
         loader=loader,
         spectra=lookup,

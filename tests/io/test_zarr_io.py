@@ -828,6 +828,8 @@ def test_symlink_and_special_files_inside_store(store: Path, tmp_path: Path) -> 
         read_zarr(store)
     chunk.unlink()
     chunk.write_bytes(b"")
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(store / "fifo")
     with pytest.raises(UnsafePathError):
         read_zarr(store)
@@ -968,7 +970,10 @@ def test_missing_parent_and_file_as_parent(tmp_path: Path, product: Product) -> 
     assert [p.name for p in tmp_path.iterdir()] == ["f"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_read_only_parent(tmp_path: Path, product: Product) -> None:
     """WP-1.7 AC6: a read-only parent raises ProductWriteError and leaves nothing behind."""
     ro = tmp_path / "ro"

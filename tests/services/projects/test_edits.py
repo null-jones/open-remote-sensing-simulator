@@ -163,9 +163,9 @@ def test_a_file_written_by_hand_is_not_overwritten_and_can_be_taken_in(root: Pat
 
 
 def test_an_old_copy_is_replaced_and_said_so(root: Path) -> None:
-    old = _view(root).read_text("utf-8")
+    old = _view(root).read_bytes()  # byte for byte: Windows would rewrite the line ends
     _change(root)
-    _view(root).write_text(old, "utf-8")
+    _view(root).write_bytes(old)
     [found] = file_edits(root)
     assert found.holds_revision == 1
     saved = save_document(root, "scene", "main", SCENE.replace("0.2", "0.3"), base_revision=2)

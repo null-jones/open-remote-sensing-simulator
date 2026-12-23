@@ -11,7 +11,7 @@ from typer.testing import CliRunner, Result
 
 from orss.cli.main import build_app
 from orss.materials.starter import load_starter_definition
-from orss.services import data, find_data
+from orss.services import data, data_setup, find_data
 from orss.services.run import plan
 
 
@@ -36,8 +36,8 @@ def test_list_get_remove(server: Script, root: Path) -> None:
     """WP-2.14h AC2: list, get after a yes, remove; JSON for machines."""
     listed = orss(server, "list")
     assert listed.exit_code == 0
-    assert "tiny  missing" in listed.stdout
-    assert "Fetch these yourself" in listed.stdout
+    assert listed.stdout.splitlines()[0].split()[:2] == ["tiny", "missing"]
+    assert "Fetch these yourself" in orss(server, "list", "--long").stdout
 
     said_no = orss(server, "get", "tiny", answer="n\n")
     assert said_no.exit_code == 1
@@ -120,7 +120,7 @@ def test_get_json_and_import(server: Script, root: Path, tmp_path: Path) -> None
 def test_errors_and_exit_codes(server: Script, root: Path) -> None:
     """WP-2.14h AC3: a wrong name exits 1, a failure 2, both with what to do."""
     unknown = orss(server, "get", "nothing")
-    assert (unknown.exit_code, "can fetch: tiny" in unknown.stderr) == (1, True)
+    assert (unknown.exit_code, "there are: tiny" in unknown.stderr) == (1, True)
     by_hand = orss(server, "get", "byhand")
     assert (by_hand.exit_code, "their terms" in by_hand.stderr) == (1, True)
     server.plan["a.bin"] = ["html"]
@@ -134,7 +134,7 @@ def test_ctrl_c(server: Script, root: Path, monkeypatch: pytest.MonkeyPatch) -> 
     def stop(*_: object, **__: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(data, "get_data", stop)
+    monkeypatch.setattr(data_setup, "get_data", stop)
     stopped = orss(server, "get", "tiny", "-y")
     assert (stopped.exit_code, "kept" in stopped.stderr) == (130, True)
 
@@ -224,11 +224,11 @@ def test_list_shows_what_is_in_use(
         "data_in_use",
         lambda: {"spectra": ("/r/v0.3.0", "from the main checkout of this worktree")},
     )
-    shipped = CliRunner().invoke(build_app(), ["data", "list"]).stdout
+    shipped = CliRunner().invoke(build_app(), ["data", "list", "--long"]).stdout
     assert "openspeclib  in use from elsewhere" in shipped
     assert "in use: /r/v0.3.0 (from the main checkout of this worktree)" in shipped
-    assert f"put it at: {root / 'hitran' / 'gas_table.npz'}" in shipped
-    assert "ozone  not looked for" in shipped
+    assert f"data folder: {root / 'data-v1' / 'hitran'}" in shipped
+    assert "gas-table  missing" in shipped
 
 
 @pytest.mark.parametrize(
@@ -262,4 +262,31 @@ def test_the_first_message_names_the_command(monkeypatch: pytest.MonkeyPatch) ->
     """WP-2.14h AC4: what a new user is told when spectra are missing names the command."""
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", "")
     monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
-    assert "orss data get openspeclib" in str(plan.materials_problem())
+    assert "material spectra" in str(plan.materials_problem())
+
+
+def test_the_list_is_one_line_each(root: Path) -> None:
+    """WP-2.14n2: name, state, size and what for, on one line each; the rest with --long."""
+    short = CliRunner().invoke(build_app(), ["data", "list"]).stdout.splitlines()
+    names = [line.split()[0] for line in short[:-1]]
+    assert names == ["spectra", "solar", "openspeclib", "ozone", "gas-table"]
+    assert all(len(line) <= 100 and " MB " in line for line in short[:-1])
+    assert "--long" in short[-1]
+    long = CliRunner().invoke(build_app(), ["data", "list", "-l"]).stdout
+    assert "licence: " in long
+    assert "data folder: " in long
+
+
+def test_what_was_fetched_and_is_used_reads_in_use(
+    server: Script, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14n2: after a get, "in use", not "there"."""
+    orss(server, "get", "tiny", "--yes")
+    assert orss(server, "list").stdout.split()[:2] == ["tiny", "there"]
+    folder = root / "sets" / "v1.0.0"
+    monkeypatch.setattr(data, "data_in_use", lambda: {"spectra": (str(folder), "in the folder")})
+    tiny = catalogue(server)
+    provider = tiny.datasets[0].model_copy(update={"provides": "spectra"})
+    app = build_app(catalogue=tiny.model_copy(update={"datasets": [provider]}))
+    listed = CliRunner().invoke(app, ["data", "list"]).stdout
+    assert listed.split()[:3] == ["tiny", "in", "use"]

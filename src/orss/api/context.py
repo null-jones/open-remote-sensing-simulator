@@ -8,7 +8,9 @@ from typing import Annotated, Any, Protocol
 from fastapi import Depends, Request
 
 from orss.api.gate import Gate
+from orss.services.find_data import refresh_data
 from orss.services.jobs import JobRunner
+from orss.services.material_library import warm_material_library
 from orss.services.projects import Workspace
 from orss.services.scene3d import SceneView
 from orss.services.studio import StudioSession
@@ -90,6 +92,8 @@ class Context:
 
 
 def _context(request: Request) -> Context:
+    if refresh_data():  # data was installed: this request and the next run use it
+        warm_material_library()
     context: Context = request.app.state.context
     return context
 

@@ -15,7 +15,6 @@ import json
 import math
 import os
 import secrets
-import shutil
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -29,11 +28,11 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from orss import __version__, rust_core
+from orss import __version__, _os, rust_core
 from orss.atmosphere.model import AtmosphereTables
 from orss.atmosphere.views import ViewNode, interpolate_tables
 from orss.core import SpectralGrid
-from orss.errors import RenderError, RunResourceError
+from orss.errors import RenderError, RunOutputError, RunResourceError
 from orss.instrument import (
     NO_DATA_DN,
     DetectorParameters,
@@ -66,6 +65,7 @@ from orss.render.view_geometry import (
 )
 from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
+from orss.services.data_files import DataFile, gas_record, sun_record
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
@@ -118,7 +118,8 @@ from orss.services.run.output import (
     QUICKLOOK_NAME,
     SUMMARY_NAME,
     check_output,
-    release_lock,
+    move_results,
+    recover_output,
     replace_output,
     staging_directory,
     sweep_dead_runs,
@@ -319,8 +320,15 @@ def execute_run(
         RunOutputError: the output directory is in use, or there is not enough disk or memory.
     """
     output = Path(output_dir).resolve()
+    recovered: list[str] = []
     if not into_existing:
-        check_output(output, overwrite)
+        recovered = recover_output(output)
+        try:
+            check_output(output, overwrite)
+        except RunOutputError as exc:
+            if not recovered:
+                raise
+            raise RunOutputError(f"{exc} ({'; '.join(recovered)})") from exc
         sweep_dead_runs(output.parent, output.name)
     check_resources(plan.estimate, output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -329,15 +337,14 @@ def execute_run(
     stem = "" if into_existing else f".{output.name}"
     with staging_directory(place / f"{stem}.partial-{token}") as staging:
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order, live)
-        release_lock(staging)
+        late = list(recovered)
         if into_existing:
-            for name in (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME):
-                if (staging / name).exists():
-                    (staging / name).replace(output / name)
-        else:
-            kept = replace_output(staging, output, token, overwrite)
-            if kept:
-                report = replace(report, warnings=(*report.warnings, kept), late_warnings=(kept,))
+            names = (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME)
+            move_results(staging, output, token, names)
+        elif kept := replace_output(staging, output, token, overwrite):
+            late.append(kept)
+        if late:
+            report = replace(report, warnings=(*report.warnings, *late), late_warnings=tuple(late))
     if progress:
         progress(1.0, "done")
     return report
@@ -435,7 +442,8 @@ def _execute(
         made = _simulate(plan, scratch, clock, tell, check_cancelled, tile_order, live)
         tell(0.95, "writing")
         report = _write(plan, made, staging, output, clock)
-    shutil.rmtree(scratch)
+    del made  # its arrays are mapped from the scratch files
+    _os.remove_tree(scratch)
     return report
 
 
@@ -722,9 +730,10 @@ def _describe(
         used_constants(plan.bundle.expanded_scene),
         data=plan.bundle.scene.provenance,
         elevation=elevation,
+        data_files=_data_files(plan, made),
     )
     if credit:
-        (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
+        (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8", newline="\n")
     warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
     if made.one_view_reason is not None:
         warnings.append(
@@ -843,7 +852,7 @@ def _describe(
     if intersector == "embree-instanced":
         summary["intersector"] = intersector
     (staging / SUMMARY_NAME).write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
     )
     clock.lap("writing")
     clock.total()
@@ -1635,6 +1644,23 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _data_files(plan: RunPlan, made: _Simulated) -> list[DataFile]:
+    """The credits of the measured sun and the gas table, where the run used them."""
+    record = made.environment.provenance
+    sun = sun_record(record.solar_label, record.solar_is_synthetic)
+    table = plan.atmosphere.gas_table
+    gas = None if table is None else gas_record(table)
+    return [file for file in (sun, gas) if file is not None]
+
+
+def _gas_record(plan: RunPlan) -> dict[str, Any]:
+    """The gas table a run used, with the notice and citation it carries."""
+    table = getattr(plan.atmosphere.backend, "gas_table", None)
+    if table is None:
+        return {}
+    return {"gas_table": {"sha256": table.content_sha256, "source_terms": table.source_terms}}
+
+
 def _provenance(
     plan: RunPlan,
     made: _Simulated,
@@ -1658,8 +1684,10 @@ def _provenance(
         "material_pack_sha256": plan.pack_sha256,
         "gap_fills": list(plan.gap_fills),
         "attributions": list(plan.attributions),
+        "data_files": [file.to_dict() for file in _data_files(plan, made)],
         **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],
+        **_gas_record(plan),
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,
         "preview": plan.preview,

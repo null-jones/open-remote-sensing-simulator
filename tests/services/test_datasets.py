@@ -37,6 +37,7 @@ from orss.services.datasets import (
 )
 
 HELD = ("hatchback_supermini",)
+_POSIX_SIGNALS = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signals")
 # read before the fixture that hides the variables from every test
 REAL_LIBRARY = os.environ.get("ORSS_ASSET_LIBRARY")
 REAL_SPECTRA = os.environ.get("ORSS_OPENSPECLIB_DIR")
@@ -547,8 +548,24 @@ def test_wp27_p4_a_chip_changed_in_the_cache_is_rendered_again(tmp_path: Path) -
 @pytest.mark.parametrize(
     ("child", "code", "says"),
     [
-        ("import os, signal; os.kill(os.getpid(), signal.SIGSEGV)", 2, "ended by SIGSEGV"),
-        ("import os, signal; os.kill(os.getpid(), signal.SIGKILL)", 2, "ended by SIGKILL"),
+        pytest.param(
+            "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)",
+            2,
+            "ended by SIGSEGV",
+            marks=_POSIX_SIGNALS,
+        ),
+        pytest.param(
+            "import os, signal; os.kill(os.getpid(), signal.SIGKILL)",
+            2,
+            "ended by SIGKILL",
+            marks=_POSIX_SIGNALS,
+        ),
+        pytest.param(
+            "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC0000005)",
+            2,
+            "ended by exit code 0xC0000005",
+            marks=pytest.mark.skipif(sys.platform != "win32", reason="a Windows exit code"),
+        ),
         ("raise SystemExit(1)", 1, ""),
         ("pass", 0, ""),
     ],
@@ -586,7 +603,9 @@ def test_wp27_p4_the_cache_is_where_the_variable_says(
     monkeypatch.setenv("ORSS_DATASET_CACHE", str(tmp_path / "mine"))
     assert datasets.default_cache() == tmp_path / "mine"
     monkeypatch.delenv("ORSS_DATASET_CACHE")
-    assert datasets.default_cache().parts[-2:] == ("orss", "datasets")
+    parts = [p.lower() for p in datasets.default_cache().parts]
+    assert "orss" in parts
+    assert parts[-1] == "datasets"
 
 
 def test_wp27_p4_a_new_gas_table_starts_anew(

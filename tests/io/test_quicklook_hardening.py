@@ -63,6 +63,9 @@ _MEMORY_SCRIPT = textwrap.dedent(
 _MEMORY_BOUND_BYTES = 16 * 2**20
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 @pytest.mark.parametrize(
     ("rows", "cols", "max_dim"),
     [

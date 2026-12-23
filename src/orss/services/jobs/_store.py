@@ -25,13 +25,10 @@ the hot paths read only the jobs that matter (see :mod:`orss.services.jobs._layo
 """
 
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
-import shutil
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -44,6 +41,7 @@ from typing import Final, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from orss import _os
 from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
@@ -154,35 +152,6 @@ def crash_error(exit_code: int | None, detail: str | None) -> JobErrorInfo:
     )
 
 
-def _reap(pid: int) -> None:
-    """Wait for the child ``pid`` so that it does not stay a zombie (runs in a daemon thread)."""
-    with contextlib.suppress(ChildProcessError, OSError):
-        os.waitpid(pid, 0)
-
-
-def _is_group_leader(pid: int) -> bool:
-    """True if ``pid`` is a live process that leads its own process group (the operation
-    process and the supervisor are started as session leaders, so a recorded pid that is not
-    one is a reused pid and is left alone)."""
-    if pid <= 1:
-        return False
-    try:
-        return os.getpgid(pid) == pid
-    except (ProcessLookupError, PermissionError):
-        return False
-
-
-def _signal_leader(pid: int, sig: signal.Signals) -> bool:
-    """Send ``sig`` to the process group led by ``pid``; False (and nothing sent) when ``pid`` is
-    not a live group leader or is this process's own group."""
-    if not _is_group_leader(pid) or pid == os.getpgrp():
-        return False
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, sig)
-        return True
-    return False
-
-
 class JobStore:
     """The jobs directory: files of every job, the global lock, finishing and starting jobs."""
 
@@ -199,7 +168,7 @@ class JobStore:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise InvalidJobRequestError(
-                f"cannot use {str(path)!r} as the jobs directory: {exc}. Give a writable "
+                f"cannot use {_os.shown(path)} as the jobs directory: {exc}. Give a writable "
                 "directory (it is created if missing)"
             ) from exc
         self.root = path
@@ -246,7 +215,8 @@ class JobStore:
                 (self.root / name).mkdir(exist_ok=True)
         except OSError as exc:
             raise JobStorageError(
-                f"cannot prepare the jobs directory {str(self.root)!r}: {exc}. It must be writable",
+                f"cannot prepare the jobs directory {_os.shown(self.root)}: {exc}. It must "
+                "be writable",
                 details={"path": str(self.root), "os_error": f"{type(exc).__name__}: {exc}"},
             ) from exc
 
@@ -261,7 +231,7 @@ class JobStore:
             ]
         if legacy:
             raise CorruptJobStateError(
-                f"{str(self.root)!r} holds jobs written by an older version of ORSS (schema "
+                f"{_os.shown(self.root)} holds jobs written by an older version of ORSS (schema "
                 f"version 1, no .config.json); this version reads schema version "
                 f"{JOB_SCHEMA_VERSION} and cannot use them. Use a new jobs directory, or "
                 "remove the old one if its jobs are not needed"
@@ -410,8 +380,8 @@ class JobStore:
                 for name in self.entry_names(kind):
                     entry = directory / name
                     try:
-                        if entry.is_dir() and not entry.is_symlink():
-                            shutil.rmtree(entry)
+                        if entry.is_dir() and not (entry.is_symlink() or entry.is_junction()):
+                            _os.remove_tree(entry)
                         else:
                             entry.unlink()
                     except FileNotFoundError:
@@ -442,7 +412,7 @@ class JobStore:
                 Path(e.path) for e in entries if e.stat(follow_symlinks=False).st_mtime < cutoff
             ]
         for path in stale:
-            shutil.rmtree(path, ignore_errors=True)
+            _os.remove_tree(path, ignore_errors=True)
             removed += 1
         return removed
 
@@ -453,16 +423,18 @@ class JobStore:
             raw = read_untrusted(path, what, limit)
         except ProductNotFoundError:
             raise CorruptJobStateError(
-                f"{what} file {str(path)!r} is missing; the job directory is damaged. Remove "
+                f"{what} file {_os.shown(path)} is missing; the job directory is damaged. Remove "
                 "the directory if the job is not needed"
             ) from None
         except LimitExceededError:
             raise CorruptJobStateError(
-                f"{what} file {str(path)!r} is larger than the limit of {limit} bytes and is "
+                f"{what} file {_os.shown(path)} is larger than the limit of {limit} bytes and is "
                 "not read"
             ) from None
         except (OSError, ProductError) as exc:
-            raise CorruptJobStateError(f"{what} file {str(path)!r} cannot be read: {exc}") from exc
+            raise CorruptJobStateError(
+                f"{what} file {_os.shown(path)} cannot be read: {exc}"
+            ) from exc
         text = raw.decode("utf-8", errors="replace")
         try:
             document = json.loads(text)
@@ -472,7 +444,7 @@ class JobStore:
             version = document.get("schema_version")
             if isinstance(version, int) and version != JOB_SCHEMA_VERSION:
                 raise CorruptJobStateError(
-                    f"{what} file {str(path)!r} has schema_version {version}; this version of "
+                    f"{what} file {_os.shown(path)} has schema_version {version}; this version of "
                     f"ORSS reads schema_version {JOB_SCHEMA_VERSION}"
                     + (
                         " (written by an older version: those jobs cannot be read; use a new "
@@ -488,7 +460,8 @@ class JobStore:
             first = exc.errors()[0]
             where = ".".join(str(p) for p in first["loc"]) or "(whole file)"
             raise CorruptJobStateError(
-                f"{what} file {str(path)!r} is truncated or invalid at {where}: {first['msg']}. "
+                f"{what} file {_os.shown(path)} is truncated or invalid at {where}: "
+                f"{first['msg']}. "
                 "The file is left as it is; remove the job directory if the job is not needed"
             ) from exc
 
@@ -721,7 +694,7 @@ class JobStore:
         except OSError as exc:
             return False, (f"partial-output marker not written: {exc}",)
         finally:
-            os.close(fd)
+            _os.close(fd)
         return True, ()
 
     # ----------------------------------------------------------------- reconciling
@@ -793,7 +766,7 @@ class JobStore:
             return False
         if self.supervisor_alive(job_id):
             return False  # the supervisor finishes the job itself
-        return not _is_group_leader(state.worker_pid)
+        return not _os.is_group_leader(state.worker_pid)
 
     def _past_grace(self, job_id: str, record: JobRecord, now: datetime, extra_s: float) -> bool:
         requested = self.read_cancel_request(job_id)
@@ -819,13 +792,13 @@ class JobStore:
             if not self._past_grace(job_id, record, now, margin + SUPERVISOR_STUCK_S):
                 return state
             if state.supervisor_pid is not None:
-                _signal_leader(state.supervisor_pid, signal.SIGKILL)
-            sig = signal.SIGKILL
+                _os.signal_group_leader(state.supervisor_pid, force=True)
+            force = True
         else:
             first = self._termed.setdefault(job_id, time.monotonic())
-            sig = signal.SIGKILL if time.monotonic() - first >= TERM_WAIT_S else signal.SIGTERM
+            force = time.monotonic() - first >= TERM_WAIT_S
         if state.worker_pid is not None:
-            _signal_leader(state.worker_pid, sig)
+            _os.signal_group_leader(state.worker_pid, force=force)
         with self._problems_lock:
             self._awaiting.add(job_id)
         return state
@@ -922,9 +895,7 @@ class JobStore:
         state = self.read_state(job_id)
         fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+            if not _os.lock(fd):
                 return False  # a worker already holds it: reconcile promotes the job next time
             started = now()
             try:
@@ -949,18 +920,11 @@ class JobStore:
                 "orss.services.jobs._worker",
                 str(self.root),
                 job_id,
-                str(fd),
             ]
             try:
-                with paths.worker_log.open("ab") as log:
-                    process = subprocess.Popen(  # noqa: S603 - fixed command, validated id
-                        command,
-                        stdin=subprocess.DEVNULL,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        cwd=paths.directory,
-                        pass_fds=(fd,),
-                        start_new_session=True,
+                with _os.open_append(paths.worker_log) as log:
+                    process = _os.spawn_with_lock(
+                        command, fd, paths.worker_lock, log=log, cwd=paths.directory
                     )
             except OSError as exc:
                 self._fail_start(
@@ -974,10 +938,7 @@ class JobStore:
                 return False
         finally:
             os.close(fd)
-        # The supervisor outlives this process, so Popen must not warn about a running child
-        # when it is forgotten; a daemon thread reaps the pid so it never stays a zombie.
-        process.returncode = 0
-        threading.Thread(target=_reap, args=(process.pid,), daemon=True).start()
+        _os.forget(process)  # the supervisor outlives this process
         # A failure here (disk full, ...) is harmless: the supervisor holds the worker lock and
         # writes "running" itself, and until then a held lock on a "starting" job means running.
         with contextlib.suppress(OSError):
@@ -1028,7 +989,7 @@ class JobStore:
         # crash after it leaves a job that is gone entirely, never one that is hidden from
         # listings or whose key is released while it still exists.
         graveyard = self.root / ".staging" / f"del-{job_id}-{os.urandom(3).hex()}"
-        self.paths(job_id).directory.rename(graveyard)
+        _os.rename(self.paths(job_id).directory, graveyard)
         with contextlib.suppress(OSError):
             self.drop_entries(record)
         if record.idempotency_key is not None:
@@ -1036,7 +997,7 @@ class JobStore:
             with contextlib.suppress(OSError, ProductError):
                 if read_small_text(key_file, 128).strip() == job_id:
                     key_file.unlink()
-        shutil.rmtree(graveyard, ignore_errors=True)
+        _os.remove_tree(graveyard, ignore_errors=True)
 
     def idempotency_file(self, project_root: str | None, key: str) -> Path:
         """The file recording which job an idempotency key maps to."""

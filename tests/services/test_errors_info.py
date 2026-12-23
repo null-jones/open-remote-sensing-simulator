@@ -136,6 +136,8 @@ def test_every_code_is_documented() -> None:
     import orss
 
     for module in pkgutil.walk_packages(orss.__path__, "orss."):
+        if module.name.endswith("__main__"):  # running it is another test's business
+            continue
         with contextlib.suppress(ImportError):  # optional components
             importlib.import_module(module.name)
 

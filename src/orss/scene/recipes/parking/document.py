@@ -20,14 +20,15 @@ from orss.scene.recipes._parking import (
     wear_ageing,
 )
 from orss.scene.recipes._place import metadata, shapes_note, stretch_note
+from orss.scene.recipes.aisle import tone_brightness
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import within_budget
 from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
 from orss.scene.recipes.parking.cars import place_cars
 from orss.scene.recipes.parking.ground import (
-    dirt_layers,
     footways,
+    site_dirt,
     tree_litter,
     verge_layers,
     wear_layers,
@@ -35,14 +36,51 @@ from orss.scene.recipes.parking.ground import (
 from orss.scene.recipes.parking.limits import within_triangles
 from orss.scene.recipes.parking.markings import paint_layers
 from orss.scene.recipes.parking.planting import kerb_solids, site_planting
-
-# --------------------------------------------------------------------------- the ground
-
-
-# --------------------------------------------------------------------------- kerbs and planting
-
+from orss.scene.spec.surface_checks import (
+    MAX_SECONDS_PER_MILLION,
+    estimate_seconds_per_million,
+)
+from orss.scene.spec.surfaces import LayeredMaterial
 
 # --------------------------------------------------------------------------- the document
+
+
+_TIME_MARGIN_S = 0.5
+"""Left under the checker's limit on the estimated seconds per million points."""
+_LEAST_MISSED = {
+    "paving_strips": "every second paving strip",
+    "footway_weeds": "weeds on the footways",
+    "verge_edge": "the greener band beside paving",
+    "footway_grime": "grime on the footways",
+    "bands_dark": "the dark bands in the asphalt",
+}
+"""What a large layout gives up for time, in this order. The first four cost the asphalt no
+contrast; without the dark bands its contrast at 96 cm falls from 0.037 to 0.024 (60 bays,
+condition 0.5, three seeds of 'blocks' and 'ring'), so they go last."""
+
+
+def _within_time(pavement: Document) -> list[str]:
+    """Leave out what is least missed while the checker's estimate of the pavement is close to
+    its limit; return what was left out, in words.
+
+    Sizes, conditions and overrides all move the estimate, so changing one of them can bring a
+    layer back that another setting left out.
+    """
+    left: list[str] = []
+    for name, words in _LEAST_MISSED.items():
+        estimate = estimate_seconds_per_million(LayeredMaterial.model_validate(pavement))
+        if estimate <= MAX_SECONDS_PER_MILLION - _TIME_MARGIN_S:
+            break
+        if not any(layer["name"] == name for layer in pavement["layers"]):
+            continue
+        if name == "paving_strips":
+            for layer in pavement["layers"]:
+                if layer["name"] == name:
+                    layer["polylines_m"] = layer["polylines_m"][::2]
+        else:
+            pavement["layers"] = [x for x in pavement["layers"] if x["name"] != name]
+        left.append(words)
+    return left
 
 
 def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Document:
@@ -70,7 +108,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     layers += oil_drips(params, use, stains)
     layers += footways(params, site, use)
     layers += paint_layers(params, site, use)
-    layers += dirt_layers(params, site, use)
+    layers += site_dirt(params, site, use)
     layers += verge_layers(params, site, use)
 
     # a site with drives has houses (from the library, or none), else flat-roofed buildings
@@ -106,10 +144,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         "type": "layered",
         "base": {
             "material": base_role,
-            "brightness": {
-                "cv": round(curve(params.condition, 0.06, 0.08, new=0.03), 4),
-                "scales_m": [24.0, 6.0, 1.5, 0.3],
-            },
+            "brightness": tone_brightness(params.condition),
         },
         "layers": layers,
         "area": {
@@ -118,6 +153,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             "size_m": xy(x1 - x0, y1 - y0),
         },
     }
+    left_out = _within_time(pavement)
     surface: Document = {
         "type": "layered",
         "base": _grass.turf(
@@ -143,6 +179,14 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             "Written by the car_park recipe; edit freely.",
             shapes_note(library, plants=params.ball_trees),
             *stretch_note(objects, library, params.pixel_m),
+            *(
+                [
+                    f"Left out to keep the pavement quick to draw, the site being large: "
+                    f"{', '.join(left_out)}."
+                ]
+                if left_out
+                else []
+            ),
         ],
         use,
     )

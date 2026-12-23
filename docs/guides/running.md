@@ -12,19 +12,19 @@ orss run examples/car_park_demo.run.yaml --pack starter.parquet
 orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
 
-## Data `orss serve` finds by itself
+## Data ORSS finds by itself
 
-In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line for each
-kind of data saying what it uses, and `orss doctor` lists the same. `orss run`, `check`, `dataset` and `mcp` find
-the spectra by the same rule (variable, checkout's `data/`, then the data folder of [`orss data get`](data.md));
-the other kinds only `orss serve` finds. Python code reads only what the environment names.
+[`orss data get`](data.md) fetches what is missing. `orss serve`, `run`, `check`, `dataset` and `mcp`
+all look in the same order: the variable, the checkout's `data/` (a git worktree without it looks
+in the main checkout), the data folder, then what came with ORSS. Each says what it uses, and
+`orss doctor` lists the same. Python code reads only what the environment names.
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
-| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
+| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs (a git worktree without one looks in the main checkout), else the `data-v1` files fetched or brought | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
 | Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
-| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (`synthetic`: none) |
-| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout; else the one fetched or brought | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
+| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout; else the one fetched or brought | `ORSS_GAS_TABLE` |
 
 The sun, the gas table and the models are opened beside the start. Pages answer at once, but a
 job, or the car park example, waits until that is done, so that the same click gives the same
@@ -36,7 +36,7 @@ of each atmosphere and sensor takes longer for it (about 50 s more CPU for the f
 the flat site); the atmosphere is then cached. The job's progress names that step. To run without
 gas absorption, start with `ORSS_GAS_TABLE=` (empty). The line says why a table is no good if it
 does not load or its checksum does not hold, if it has no ozone, or if it does not cover 400 to
-2500 nm: build it again with `mise run build-gas-table`
+2500 nm: get it again with `orss data get gas-table`
 ([gas-table-build.md](../science/physics/gas-table-build.md)).
 
 A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
@@ -50,10 +50,9 @@ A wheel built with `uv build` after `mise run studio-build` holds the Web Studio
 documents and the presets, and depends on Embree (where Embree has wheels: not Windows or Linux
 on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install the wheel from
 its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
-never for a release. No material pack comes with it: the flat site and scenes with typed spectra
-work, the car park does not until there are spectra.
-
-Spectra fetched with [`orss data get`](data.md) lie in the data folder.
+never for a release. No data comes in the wheel: the flat site and scenes with typed spectra
+work, and [`orss data get`](data.md) fetches the spectra, the sun and the gas table into the data
+folder. The download of ORSS (the release folder) brings them.
 
 `orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
 running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
@@ -63,10 +62,11 @@ in its data folder, with the same variables winning:
 |---|---|
 | `openspeclib/vX.Y.Z/` | an OpenSpecLib release |
 | `packs/reflectance.parquet`, `packs/leaves.parquet` | saved material packs |
+| `data-v1/` | what `orss data get` fetched of this data release |
 | `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
 | `assets/` | a model library |
 
-| Folder | macOS | Linux | Windows (ORSS does not run there yet) |
+| Folder | macOS | Linux | Windows |
 |---|---|---|---|
 | Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
 | Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
@@ -105,7 +105,7 @@ read what it saved.
 |---|---|
 | `--output`, `-o` | Output directory; default `outputs/<run name>` (`-preview` added for a preview) |
 | `--preview` | At most 320 pixels a side over the same ground, 8 samples per pixel, a 10 nm transfer step. The atmosphere is computed as for a full run |
-| `--pack` | Material pack file; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
+| `--pack` | Material pack file, or a folder of the data files of `data-v1`; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
 | `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
 | `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
 | `--quiet`, `-q` | No progress lines |
@@ -127,10 +127,10 @@ These environment variables apply to it:
 
 | Variable | Meaning |
 |---|---|
-| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
+| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. [Get the data](data.md) says how to have it |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
-| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
-| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, the measured sun is looked for in a checkout's `data/solar`, the data folder and what came with ORSS ([Get the data](data.md)); with none, the synthetic (black body) sun is used, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`; a download has it). The spectrum's hash is in the input hash, and its file hash in the provenance. A run that used a measured sun or a gas table credits both (see `ATTRIBUTION.md`) |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, `%LOCALAPPDATA%\ORSS\cache` on Windows, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
 | `ORSS_SCENE_CACHE_MB` | Memory for what is remembered of scene texts, in MB, a whole number, default 128; 0 is off. A text takes its validated scene, its canonical text and that of its entries, and its entry marks: at 5,000 boxes about 14 MB, and 8 MB more for each further version of it |
@@ -199,7 +199,7 @@ looked into), and leaf transmittances are left to the run.
 |---|---|
 | `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
-| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
+| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, and, under "Data files", the measured sun and the gas table the run used (name, data version, SHA-256, citation, licence, changes; also in provenance as `extra.data_files`), with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
 **Label masks.** `instance_mask` is the object that the most camera samples of a pixel hit first
@@ -225,8 +225,11 @@ material pack.
 The output appears only when the run is complete: it is assembled in a hidden directory beside it
 and renamed. An interrupted or failed run leaves the directory as it was, and the hidden
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
-run into the same place. The same documents,
-seed and pack give identical files.
+run into the same place. A finished run is never removed: if it cannot be put in place (on
+Windows, a viewer holding the earlier output open), it is kept in a hidden directory
+(`.<name>.finished-<token>`) that the error names. A run killed while it replaces an earlier one
+can leave that one as `.<name>.old-<token>`; the next run into the same place puts it back and
+says so. The same documents, seed and pack give identical files.
 
 ### The same bytes
 
@@ -367,6 +370,35 @@ from orss.services.run import run_file
 report = run_file("examples/vehicles_uav.run.yaml", "outputs/vehicles", preview=True)
 print("\n".join(report.lines()))
 ```
+
+## Windows
+
+ORSS runs on Windows x64 without WSL: `orss run`, `serve` and `mcp` are the same commands, and
+the Python renderer makes the images (the Rust core is not built there yet). It is tried by the
+test suite on a Windows runner, not yet by a person at a Windows desktop. Never tried: the Web
+Studio in a browser there, Windows on ARM, a workspace on a network share, and paths longer
+than 260 characters. Unless long paths are switched on in Windows, expect such a path to fail:
+keep workspaces and outputs near the root of a drive. What differs:
+
+- A job's processes are held in a job object. Cancelling ends them at once, without first asking
+  them to end, and nothing a job started survives it. If the job's supervising process dies, the
+  job dies with it and is reported as crashed; on macOS and Linux it finishes.
+- The protection against a directory being swapped for a link while ORSS writes into it is
+  weaker. The path is checked before each use, but a swap made between the check and the use is
+  not caught. Only someone who can already write that directory can do it.
+- `orss dataset build` runs the build in a second process. Ctrl+C reaches both, but ending the
+  first process alone (from Task Manager, say) leaves the build running, and only a crash of the
+  renderer is reported as such.
+- Windows does not pass on a variable that is set to nothing, so `ORSS_ASSET_LIBRARY=` and its
+  like do not mean "none" there: it is as if the variable were not set.
+- Ctrl+C in the terminal stops `orss studio` as elsewhere. Closing the window or ending the
+  process leaves its record behind, which the next start removes.
+- A folder cannot be synced to disk, so after a power failure a file just renamed into place may
+  be missing. A power failure is the only way to lose it.
+- A file that another program has open cannot be replaced or removed at once, so ORSS tries for
+  about two seconds before it gives up. Close viewers of an output before `--overwrite`.
+- Data beside the checkout is used by itself only when it lies under your home directory: the
+  permissions of files elsewhere are not read. Set the variable for it otherwise.
 
 ## Limits
 

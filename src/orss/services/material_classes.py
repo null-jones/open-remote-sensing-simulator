@@ -5,10 +5,15 @@ The classes of the shipped taxonomy, and those of the configured material pack
 is read only for a name the taxonomy does not have.
 """
 
+from typing import TYPE_CHECKING
+
 from orss.errors import OrssError
 from orss.scene.catalog import MaterialCatalog
 
-__all__ = ["CLASS_LIST", "class_catalog"]
+if TYPE_CHECKING:
+    from orss.materials.pack import MaterialPack
+
+__all__ = ["CLASS_LIST", "class_catalog", "pack_catalog"]
 
 CLASS_LIST = (
     "The list is orss/materials/catalog/taxonomy.yaml, installed with ORSS; a material pack of "
@@ -35,4 +40,18 @@ def class_catalog() -> MaterialCatalog:
 
     return MaterialCatalog.of(
         classes=load_taxonomy().classes, more_classes=_pack_classes, where=CLASS_LIST
+    )
+
+
+def pack_catalog(pack: "MaterialPack") -> MaterialCatalog:
+    """The catalog of a loaded pack, which also says what a missing data file takes away."""
+    if not pack.absent_files:
+        return MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+    from orss.materials.parts import absent_classes, absent_note
+
+    return MaterialCatalog.of(
+        classes=pack.classes,
+        spectrum_ids=pack.ids,
+        lost_classes=absent_classes(pack),
+        absent=absent_note(pack),
     )

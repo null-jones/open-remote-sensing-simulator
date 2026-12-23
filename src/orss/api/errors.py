@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from orss import _os
 from orss.errors import OrssError
 from orss.services._common import escape_text
 from orss.services.errors_info import FieldError, ServiceErrorInfo, error_info
@@ -106,6 +107,8 @@ _STORED_DATA = (
 )
 STATUS_BY_CODE: dict[str, int] = {
     **dict.fromkeys(_NOT_FOUND, 404),
+    "unknown_data": 404,
+    "data_busy": 409,
     **dict.fromkeys(_CONFLICT, 409),
     **dict.fromkeys((*_INVALID, *_STORED_DATA), 422),
     "job_storage_error": 503,
@@ -136,11 +139,9 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "unsupported_file_system",
         "studio_unavailable",
         "data_error",
-        "unknown_data",
         "data_download",
         "data_verification",
         "data_space",
-        "data_busy",
         "data_cancelled",
         "job_error",
         "invalid_operation_registration",
@@ -251,7 +252,7 @@ def error_response(status: int, info: ServiceErrorInfo) -> JSONResponse:
 def _scrub(value: Any, roots: tuple[str, ...]) -> Any:
     if isinstance(value, str):
         for root in roots:
-            value = value.replace(root, "<workspace>")
+            value = _os.replace_path(value, root, "<workspace>")
         return value
     if isinstance(value, list):
         return [_scrub(v, roots) for v in value]

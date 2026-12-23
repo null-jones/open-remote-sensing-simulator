@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
@@ -262,8 +263,8 @@ def memory_budget_bytes() -> int:
         except (ValueError, OverflowError):
             pass
     try:
-        return int(0.8 * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-    except (AttributeError, ValueError, OSError):  # pragma: no cover - not POSIX
+        return int(0.8 * _os.physical_memory_bytes())
+    except (AttributeError, ValueError, OSError):  # pragma: no cover - it cannot be told
         return 8_000_000_000
 
 

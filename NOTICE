@@ -49,3 +49,8 @@ Rust crates
 Pictures
   The design pictures in docs/development/design/ show third-party 3D models, credited in
   docs/development/design/README.md.
+
+Data that comes with a download of ORSS
+  Material spectra, the TSIS-1 HSRS solar spectrum and a gas absorption table. They are not in
+  this repository and not under its licence: each has a notice, in
+  src/orss/services/notices/, which a download also shows in THIRD-PARTY-NOTICES.txt.

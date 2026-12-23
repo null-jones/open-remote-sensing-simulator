@@ -1,14 +1,13 @@
 """A stand-in for ``render.run`` that publishes pictures when told to, for the HTTP tests."""
 
 import io
-import os
-import signal
 import time
 from datetime import UTC, datetime
 
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
 
+from orss import _os
 from orss.services.jobs.context import JobContext
 from orss.services.run.preview import LiveState
 
@@ -75,6 +74,6 @@ def publish(parameters: Parameters, context: JobContext) -> Result:
     if parameters.then == "fail":
         raise ValueError("boom")
     if parameters.then == "die":
-        os.kill(os.getpid(), signal.SIGKILL)
+        _os.kill_self()
     context.output_path("quicklook.png").write_bytes(png(200))
     return Result()
