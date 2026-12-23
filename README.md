@@ -15,7 +15,7 @@
   <a href="https://github.com/null-jones/open-remote-sensing-simulator/releases"><img src="docs/assets/download/linux.svg" width="260" alt="Download for Linux"></a>
 </p>
 
-<p align="center">There is no release yet: <a href="#run-it-from-source">run it from source</a>.</p>
+<p align="center">There is no release yet: <a href="#run-it-from-source">run it from source</a>. The releases page holds only data files, which ORSS fetches itself.</p>
 
 ![A car park seen from above, simulated by ORSS: parked box-shaped cars, worn asphalt, grass, trees and shadows](docs/images/car-park-simulated.png)
 

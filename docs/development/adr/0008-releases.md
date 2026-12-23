@@ -271,6 +271,9 @@ Studio's packages, and GitHub's immutable releases, so that a published file can
 `.github/workflows/release.yml` runs **only when a tag `v*` is pushed**. No schedule. All actions are pinned to a
 commit, as in `ci.yml`.
 
+**Changed by WP-2.14f:** the workflow is started by hand, with a version and a dry-run switch, and no tag starts it.
+What it does in fact is in [releases.md](../releases.md#the-release-workflow).
+
 | Step | Machines | Minutes (Guess) |
 |---|---|---|
 | 1. Check: the tag equals the four versions, the changelog has an entry, `mise run check` | ubuntu-24.04 | 30 |
