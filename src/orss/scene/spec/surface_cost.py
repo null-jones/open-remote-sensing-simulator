@@ -53,14 +53,14 @@ if TYPE_CHECKING:
     import numpy as np
     import numpy.typing as npt
 
-PER_LAYER = 0.07
+PER_LAYER = 0.08
 """A layer that is nowhere near a point still costs this."""
-PER_SPECTRUM = 0.33
+PER_SPECTRUM = 0.35
 """Each spectrum of a blend, of the base or of a layer."""
 PER_BRIGHTNESS = 0.22
 """Each material whose brightness varies."""
 PER_MASK = 0.1
-PER_ITEM = {NearPolylineMask: 0.15, NearFootprintsMask: 0.09}
+PER_ITEM = {NearPolylineMask: 0.15, NearFootprintsMask: 0.1}
 """Each line piece or outline that lies about a point, on average over the mask's extent."""
 PER_AREAS_MASK = 0.4
 PER_EDGE_TEST = 0.01

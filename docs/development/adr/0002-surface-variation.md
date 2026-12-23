@@ -149,7 +149,7 @@ Rule 5 keeps every document accepted before accepted: the charge is higher than 
 dense cracks, patches and spots, which the flat sum undercharged up to tenfold. The corners of
 `inside_polygon` and `near_edge` masks are charged everywhere, because they are tried at every
 point. The flat sum still steers recipes, the 3D view's textures and the run estimate, so scenes
-and pictures are unchanged. `scripts/ground_cost.py` measures 36 grounds beside both figures.
+and pictures are unchanged. `scripts/ground_cost.py` measures 34 grounds beside both figures.
 
 **Known slack.** A layer under others that cover half or more is evaluated at few points, and the
 charge does not know it. The dearest place can be several times dearer than the mean over a large
