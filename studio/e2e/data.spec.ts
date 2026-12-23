@@ -470,6 +470,10 @@ base('everything came with the application: nothing to get, and it is said', asy
     await expect(page.getByRole('button', { name: 'Simulate' })).toBeEnabled({
       timeout: 120_000,
     });
+    // The view is drawn before anything is said to be missing from it, or not.
+    await expect(page.getByRole('application')).toHaveAttribute('data-detail', 'full', {
+      timeout: 120_000,
+    });
     await expect(spectraNote(page)).toHaveCount(0);
     await expect(sunNote(page)).toHaveCount(0);
     await expect(page.getByText('Colours missing')).toHaveCount(0);

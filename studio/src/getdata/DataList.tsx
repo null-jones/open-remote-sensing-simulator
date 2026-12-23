@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 
 import { Info } from '../ui';
-import { present } from './data';
+import { present, titleOf } from './data';
 import { useData } from './DataContext';
 import { GetData, Sources } from './GetData';
 import './data.css';
@@ -27,11 +27,11 @@ export function DataList() {
         {shown.map((item) => (
           <li key={item.name}>
             <span>
-              {item.title}
+              {titleOf(item)}
               {!present(item) && <span className="ui-label"> · not here</span>}
               {item.state === 'included' && <span className="ui-label"> · included</span>}
             </span>
-            <Info title={item.title}>
+            <Info title={titleOf(item)}>
               <Sources items={[item]} untitled credit />
               {item.notice && <p>{item.notice}</p>}
             </Info>

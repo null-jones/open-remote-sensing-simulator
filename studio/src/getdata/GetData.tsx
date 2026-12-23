@@ -1,6 +1,6 @@
 /** The button that gets what is missing, with its size; and what is in it behind the mark. */
 import { Button, Info } from '../ui';
-import { megabytes, remaining, wanted, type Item, type Provides } from './data';
+import { megabytes, remaining, titleOf, wanted, type Item, type Provides } from './data';
 import { useData } from './DataContext';
 import './data.css';
 
@@ -32,7 +32,7 @@ export function Sources(props: { items: readonly Item[]; untitled?: boolean; cre
         <p key={item.name}>
           {!untitled && (
             <>
-              <strong>{item.title}</strong>
+              <strong>{titleOf(item)}</strong>
               <br />
             </>
           )}

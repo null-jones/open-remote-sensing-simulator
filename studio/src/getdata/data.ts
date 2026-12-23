@@ -27,6 +27,9 @@ export const megabytes = (bytes: number) => {
   return `${mb < 9.95 ? mb.toFixed(1) : Math.round(mb)} MB`;
 };
 
+/** A set's title as a line of its own starts: the catalogue writes some in lower case. */
+export const titleOf = (item: Item) => item.title.charAt(0).toUpperCase() + item.title.slice(1);
+
 export const present = (item: Item) =>
   item.state === 'installed' || item.state === 'included' || item.state === 'elsewhere';
 
