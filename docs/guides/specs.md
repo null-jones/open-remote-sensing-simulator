@@ -441,7 +441,7 @@ materials:
   paint: {reflectance: {type: class, class: "paint.automotive.*"}}   # quote the '*'
 ```
 
-`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
+`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it, or with `--pack` on `orss check` and `orss run`. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
 
 ### Glass and bare metal
 

@@ -412,21 +412,25 @@ def _run_spectra(
 
 
 def spectra_issues(
-    bundle: RunBundle, *, preview: bool = False, preview_settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    preview_settings: PreviewSettings | None = None,
+    pack: MaterialPack | None = None,
 ) -> tuple[Issue, ...]:
     """Why :func:`plan_run` would refuse this run for its spectra; empty if it would not.
 
     The same calls the run makes, without the renderer: the surroundings, then every material of
-    the scene, against the configured pack. Says nothing where there is no pack to hand (a run
-    without one is refused for that, see :func:`materials_problem`, and a starter pack that is
-    not built yet is not built here). Spectra of leaf transmittance are not looked at.
+    the scene, against ``pack``, else the configured one. Says nothing where there is no pack to
+    hand (a run without one is refused for that, see :func:`materials_problem`, and a starter
+    pack that is not built yet is not built here). Spectra of leaf transmittance are not looked at.
     """
     surroundings = bundle.run.surroundings
     source = None if surroundings is None else surroundings.reflectance
     if not needs_pack(bundle.expanded_scene, source):
         return ()
     try:
-        pack = pack_to_hand()
+        pack = pack or pack_to_hand()
     except (OrssError, OSError):
         return ()  # materials_problem, or the run, says what is wrong with it
     if pack is None:

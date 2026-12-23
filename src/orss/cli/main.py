@@ -167,6 +167,9 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         plan: Annotated[
             Path | None, typer.Option("--plan", help="Write a top-down plan PNG to this file.")
         ] = None,
+        pack: Annotated[
+            Path | None, typer.Option("--pack", help="Material pack; default as for orss run.")
+        ] = None,
         as_json: Annotated[
             bool, typer.Option("--json", help="Print the result as JSON for machines.")
         ] = False,
@@ -174,16 +177,19 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         """Say what a run will see and warn about layout mistakes, without rendering.
 
         Exits 0 whether or not there are geometry warnings, 1 when the documents are not valid
-        and 2 when the plan cannot be written.
+        and 2 when the pack cannot be read or the plan cannot be written.
         """
-        from orss.errors import SpecError
+        from orss.errors import OrssError, SpecError
         from orss.services.geometry import check_run_file, render_check
 
         try:
-            result = check_run_file(run)
+            result = check_run_file(run, pack)
         except SpecError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from None
+        except (OrssError, OSError) as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
         console = Console()
         if as_json:
             typer.echo(json.dumps(result.to_dict(), indent=2))
@@ -878,6 +884,10 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             bool,
             typer.Option("--allow-empty", help="Write bare ground where nothing is mapped."),
         ] = False,
+        verbose: Annotated[
+            bool,
+            typer.Option("--verbose", "-v", help="Every line of what was assumed and left out."),
+        ] = False,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
 
@@ -916,8 +926,10 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             raise typer.Exit(code=2) from None
         console = Console()
         _print_plain(console, f"{made.objects} objects from {made.ways} ways")
-        for line in made.report:
+        for line in made.report if verbose else made.brief:
             _print_plain(console, line)
+        if not verbose and made.brief != made.report:
+            _print_plain(console, f"-v lists all {len(made.report)} lines")
         _print_plain(console, made.credit)
         typer.echo(f"wrote {made.path}", err=True)
 
