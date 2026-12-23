@@ -351,10 +351,17 @@ materials:
 `class` is a dotted class id of at least two parts, or a pool `branch.*` (every class below it),
 the syntax of the asset repository's manifests. `draw` is `per_instance` (default: each object
 instance using the material gets its own spectrum; the ground is instance 0) or `per_scene`
-(one spectrum for every use). Draws come from the run's seed. Whether a class exists is checked
-when a taxonomy or material pack is supplied (`catalog=MaterialCatalog.of(classes=pack.classes,
-spectrum_ids=pack.ids)` to `check_data`, `check_text`, `check_file` or `load_run_bundle`), with
-near matches suggested; without one only the syntax is checked.
+(one spectrum for every use). Draws come from the run's seed.
+
+The classes are listed in
+[`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml). `orss check`, `orss run`, the
+project store, the recipes, the HTTP API and MCP refuse a class that is neither there nor in the
+material pack `ORSS_MATERIAL_PACK` names (a pack built with class rules of your own may hold
+more), naming the field and near names. `orss run --pack` takes its classes from that pack; for
+`orss check` to know them, set the variable. From Python, `check_data`, `check_text`, `check_file`
+and `load_run_bundle` check classes when given a catalog
+(`orss.services.material_classes.class_catalog()`, or `MaterialCatalog.of(classes=pack.classes,
+spectrum_ids=pack.ids)`); without one only the syntax is checked.
 
 ### Layered surfaces
 

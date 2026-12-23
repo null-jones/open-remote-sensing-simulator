@@ -614,7 +614,12 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
     except SpecLoadError as exc:
         raise SpecLoadError(with_source(exc.issues, run_source)) from None
     run_result = check_data(
-        parsed.data, "run", lines=parsed.lines, source=run_source, _from_text=True
+        parsed.data,
+        "run",
+        lines=parsed.lines,
+        source=run_source,
+        catalog=catalog,
+        _from_text=True,
     )
     if not run_result.ok or not isinstance(run_result.spec, RunSpec):
         raise SpecValidationError(run_result.issues)
