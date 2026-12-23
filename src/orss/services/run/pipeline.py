@@ -66,6 +66,7 @@ from orss.render.view_geometry import (
 )
 from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
+from orss.services.data_files import DataFile, gas_record, sun_record
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
     VIEW_ERROR_WARNING,
@@ -649,6 +650,7 @@ def _write(
         used_constants(plan.bundle.expanded_scene),
         data=plan.bundle.scene.provenance,
         elevation=elevation,
+        data_files=_data_files(plan, made),
     )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8")
@@ -1488,6 +1490,15 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _data_files(plan: RunPlan, made: _Simulated) -> list[DataFile]:
+    """The credits of the measured sun and the gas table, where the run used them."""
+    record = made.environment.provenance
+    sun = sun_record(record.solar_label, record.solar_is_synthetic)
+    table = plan.atmosphere.gas_table
+    gas = None if table is None else gas_record(table)
+    return [file for file in (sun, gas) if file is not None]
+
+
 def _provenance(
     plan: RunPlan,
     made: _Simulated,
@@ -1511,6 +1522,7 @@ def _provenance(
         "material_pack_sha256": plan.pack_sha256,
         "gap_fills": list(plan.gap_fills),
         "attributions": list(plan.attributions),
+        "data_files": [file.to_dict() for file in _data_files(plan, made)],
         **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],
         "geometry_problems": list(plan.geometry_problems),

@@ -1,7 +1,7 @@
 ORSS material spectra, data-v1: ECOSTRESS
 
-53 reflectance spectra from the ECOSTRESS Spectral Library, by courtesy of the Jet Propulsion
-Laboratory.
+53 reflectance spectra. Credit:
+from the ECOSTRESS Spectral Library, by courtesy of the Jet Propulsion Laboratory
 
 Licence: LicenseRef-ECOSTRESS-Terms (the library's own terms; no standard licence),
 https://speclib.jpl.nasa.gov. The library asks for a citation; cite both of these wherever the
