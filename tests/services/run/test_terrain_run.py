@@ -526,6 +526,8 @@ def test_s6_the_farther_end_of_the_relief_and_the_height_over_the_mean(
         seen.append(bundle)
 
     monkeypatch.setattr(pipeline, "view_angle_error", recording)
+    # the frame is wide enough for a view in each pixel, which takes no one-view error figure
+    monkeypatch.setattr(pipeline, "frame_views", lambda _: (None, None))
     scene = _scene(sha, hut=False, surface="facets")
     sensor = sensor_document(pixels=64, gsd_m=1.0, altitude_m=300.0)
     plan = _plan(write_run, scene, sensor=sensor, atmosphere="us_standard_clear")
@@ -539,6 +541,8 @@ def test_s6_the_farther_end_of_the_relief_and_the_height_over_the_mean(
     # the accuracy figures are worked out for the camera's height over that mean, too
     (used,) = seen
     assert used.acquisition.sensor_altitude_m == pytest.approx(ground.sensor_height_m)
+    # and so are the tables of every view
+    assert plan.atmosphere.geometry.sensor_altitude_m == pytest.approx(ground.sensor_height_m)
     assert ground.sensor_height_m < 299.0
 
 
