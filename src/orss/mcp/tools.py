@@ -799,7 +799,9 @@ def _picture(png: bytes) -> types.ImageContent:
 def _plan_dataset(context: Context, args: PlanDataset) -> types.CallToolResult:
     root = context.workspace.path(args.project)
     try:
-        plan = plan_project_dataset(str(root), args.dataset)
+        plan = plan_project_dataset(
+            str(root), args.dataset, context.runner, args.project, objects=True
+        )
     except AssetLibraryError as exc:
         raise path_free(exc) from None
     data = plan.model_dump(mode="json")

@@ -1009,6 +1009,30 @@
         "title": "DatasetList",
         "type": "object"
       },
+      "DatasetObjects": {
+        "additionalProperties": false,
+        "description": "What the images of a set are expected to hold, from its scenes drawn, not rendered.",
+        "properties": {
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/ClassForecast"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "drawn": {
+            "description": "Scenes looked at; below the set's count they are scaled.",
+            "title": "Drawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "drawn",
+          "classes"
+        ],
+        "title": "DatasetObjects",
+        "type": "object"
+      },
       "DatasetReport": {
         "additionalProperties": false,
         "description": "A summary of bounded size. The first four fields are the answer.",
@@ -4067,6 +4091,47 @@
         "title": "ModelsNeeded",
         "type": "object"
       },
+      "Need": {
+        "additionalProperties": false,
+        "description": "Something to be got before a set can be built as it should.",
+        "properties": {
+          "bytes": {
+            "description": "About what is downloaded.",
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether the build refuses without it.",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "what": {
+            "enum": [
+              "data",
+              "models"
+            ],
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "what",
+          "title",
+          "bytes",
+          "licence",
+          "required"
+        ],
+        "title": "Need",
+        "type": "object"
+      },
       "NewDataset": {
         "additionalProperties": false,
         "properties": {
@@ -4986,6 +5051,15 @@
             "title": "Chips",
             "type": "integer"
           },
+          "classes": {
+            "default": [],
+            "description": "Expected objects and images per class, where asked for.",
+            "items": {
+              "$ref": "#/components/schemas/ClassForecast"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
           "dataset": {
             "title": "Dataset",
             "type": "string"
@@ -5009,6 +5083,12 @@
             "title": "Held Out Assets",
             "type": "array"
           },
+          "made": {
+            "default": 0,
+            "description": "Images of this document that are made already.",
+            "title": "Made",
+            "type": "integer"
+          },
           "missing_models": {
             "default": [],
             "description": "Published models to fetch before the build, which refuses without them.",
@@ -5016,6 +5096,15 @@
               "$ref": "#/components/schemas/MissingModel"
             },
             "title": "Missing Models",
+            "type": "array"
+          },
+          "needs": {
+            "default": [],
+            "description": "What is missing to build the set as it should be.",
+            "items": {
+              "$ref": "#/components/schemas/Need"
+            },
+            "title": "Needs",
             "type": "array"
           },
           "needs_confirm_long": {
@@ -5053,6 +5142,28 @@
             },
             "title": "Splits",
             "type": "object"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimeEstimate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The range of time to make the images that are left."
+          },
+          "waits_for": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitsFor"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Another build that a build of this set would wait for."
           },
           "warnings": {
             "description": "What is wrong with the server's inputs.",
@@ -7146,6 +7257,41 @@
         ],
         "title": "ViewTexture",
         "type": "object"
+      },
+      "WaitsFor": {
+        "additionalProperties": false,
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "left_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left S"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "dataset",
+          "job_id"
+        ],
+        "title": "WaitsFor",
+        "type": "object"
       }
     }
   },
@@ -9188,9 +9334,133 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/datasets/{name}/get-data": {
+      "post": {
+        "description": "Get all the plan says is missing, as one job.",
+        "operationId": "fetchDatasetData",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Get Data",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/datasets/{name}/objects": {
+      "get": {
+        "description": "The objects and images per class the set is expected to have; takes some seconds.",
+        "operationId": "countDatasetObjects",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetObjects"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Objects",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/datasets/{name}/plan": {
       "get": {
-        "description": "What a build of the dataset would make, its time and its disk; nothing is rendered.",
+        "description": "What a build of the dataset would make, its time, its disk and what it lacks; nothing is\nrendered.",
         "operationId": "planDataset",
         "parameters": [
           {

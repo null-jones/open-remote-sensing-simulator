@@ -103,6 +103,16 @@ class ClassForecast(_Model):
     images_needed: int | None = None
 
 
+class Need(_Model):
+    """Something to be got before a set can be built as it should."""
+
+    what: Literal["data", "models"]
+    title: str
+    bytes: int = Field(description="About what is downloaded.")
+    licence: str
+    required: bool = Field(description="Whether the build refuses without it.")
+
+
 class FirstSet(_Model):
     """What a set of this kind, as first chosen, would be: shown before one exists."""
 

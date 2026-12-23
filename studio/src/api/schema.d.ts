@@ -551,6 +551,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/datasets/{name}/get-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Data
+         * @description Get all the plan says is missing, as one job.
+         */
+        post: operations["fetchDatasetData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/datasets/{name}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Objects
+         * @description The objects and images per class the set is expected to have; takes some seconds.
+         */
+        get: operations["countDatasetObjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/datasets/{name}/plan": {
         parameters: {
             query?: never;
@@ -560,7 +600,8 @@ export interface paths {
         };
         /**
          * Plan
-         * @description What a build of the dataset would make, its time and its disk; nothing is rendered.
+         * @description What a build of the dataset would make, its time, its disk and what it lacks; nothing is
+         *     rendered.
          */
         get: operations["planDataset"];
         put?: never;
@@ -1636,6 +1677,19 @@ export interface components {
              * @default []
              */
             problems: string[];
+        };
+        /**
+         * DatasetObjects
+         * @description What the images of a set are expected to hold, from its scenes drawn, not rendered.
+         */
+        DatasetObjects: {
+            /** Classes */
+            classes: components["schemas"]["ClassForecast"][];
+            /**
+             * Drawn
+             * @description Scenes looked at; below the set's count they are scaled.
+             */
+            drawn: number;
         };
         /**
          * DatasetReport
@@ -3057,6 +3111,31 @@ export interface components {
              */
             unknown_paths: string[];
         };
+        /**
+         * Need
+         * @description Something to be got before a set can be built as it should.
+         */
+        Need: {
+            /**
+             * Bytes
+             * @description About what is downloaded.
+             */
+            bytes: number;
+            /** Licence */
+            licence: string;
+            /**
+             * Required
+             * @description Whether the build refuses without it.
+             */
+            required: boolean;
+            /** Title */
+            title: string;
+            /**
+             * What
+             * @enum {string}
+             */
+            what: "data" | "models";
+        };
         /** NewDataset */
         NewDataset: {
             /**
@@ -3432,6 +3511,12 @@ export interface components {
         ProjectDatasetPlan: {
             /** Chips */
             chips: number;
+            /**
+             * Classes
+             * @description Expected objects and images per class, where asked for.
+             * @default []
+             */
+            classes: components["schemas"]["ClassForecast"][];
             /** Dataset */
             dataset: string;
             /** Estimated Disk Bytes */
@@ -3443,11 +3528,23 @@ export interface components {
             /** Held Out Assets */
             held_out_assets: string[];
             /**
+             * Made
+             * @description Images of this document that are made already.
+             * @default 0
+             */
+            made: number;
+            /**
              * Missing Models
              * @description Published models to fetch before the build, which refuses without them.
              * @default []
              */
             missing_models: components["schemas"]["MissingModel"][];
+            /**
+             * Needs
+             * @description What is missing to build the set as it should be.
+             * @default []
+             */
+            needs: components["schemas"]["Need"][];
             /** Needs Confirm Long */
             needs_confirm_long: boolean;
             /** Next Step */
@@ -3471,6 +3568,10 @@ export interface components {
             splits: {
                 [key: string]: number;
             };
+            /** @description The range of time to make the images that are left. */
+            time?: components["schemas"]["TimeEstimate"] | null;
+            /** @description Another build that a build of this set would wait for. */
+            waits_for?: components["schemas"]["WaitsFor"] | null;
             /**
              * Warnings
              * @description What is wrong with the server's inputs.
@@ -4410,6 +4511,17 @@ export interface components {
             texel_cm: number;
             /** Width */
             width: number;
+        };
+        /** WaitsFor */
+        WaitsFor: {
+            /** Dataset */
+            dataset: string;
+            /** Job Id */
+            job_id: string;
+            /** Left S */
+            left_s?: number | null;
+            /** Project */
+            project: string;
         };
     };
     responses: never;
@@ -5802,6 +5914,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletedDataset"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    fetchDatasetData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    countDatasetObjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetObjects"];
                 };
             };
             /** @description The request was refused. */

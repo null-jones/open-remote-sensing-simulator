@@ -360,6 +360,21 @@ A build estimated over 24 hours, or needing more than half of the free disk, is 
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
 those of the first 2000 scenes, scaled.
 
+**The plan.** `GET .../datasets/{name}/plan` also gives `made` (images of this document there
+already), `time` `{low_s, high_s, measured_here}` for the images left, `needs` (missing data and
+published models, with size, licence and whether the build refuses without them) and `waits_for`
+(a build that runs or waits ahead). Once two images have been timed in the project, the time is
+this computer's. `POST .../get-data` gets everything in `needs` as one job (`dataset.get_data`).
+
+`GET .../datasets/{name}/objects` gives the expected objects and images per class and split. The
+scenes are drawn, not rendered, and a vehicle counts when its middle is in the image: in eight
+trials of 12 images this was within 1 of the labelled vehicles at least half inside the frame.
+Vehicles cut by the edge are left out; the finished set has the real counts. A class with boxes is
+marked `few` for `test` below 100 expected test objects (the standard error of a rate from n
+objects is at most 0.5/sqrt(n)), and any class is marked for `train` below 20 training images (a
+chosen figure). For a class with boxes `images_needed` is the smallest multiple of 20 that passes.
+It takes some seconds and is kept for the revision.
+
 **A build one can see into.** The list, the report and the pictures answer while the build runs,
 after it was cancelled or failed, and after the server was restarted. The build writes a line per
 image to `outputs/<job>/chips.jsonl`; a line that is not finished is not read, and only images

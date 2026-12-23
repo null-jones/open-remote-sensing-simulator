@@ -10,11 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from orss.api.conditional import unchanged
 from orss.api.context import ContextDep
+from orss.services.dataset_data import fetch_dataset_data
 from orss.services.dataset_jobs import (
+    DatasetObjects,
     DatasetReport,
     ProjectDatasetPlan,
     chip_picture_png,
     contact_sheet_png,
+    count_dataset_objects,
     dataset_report,
     plan_project_dataset,
     resume_dataset,
@@ -97,8 +100,26 @@ def delete(slug: str, name: str, context: ContextDep) -> DeletedDataset:
 
 @router.get("/projects/{slug}/datasets/{name}/plan", operation_id="planDataset")
 def plan(slug: str, name: str, context: ContextDep) -> ProjectDatasetPlan:
-    """What a build of the dataset would make, its time and its disk; nothing is rendered."""
-    return plan_project_dataset(str(context.project(slug)), name)
+    """What a build of the dataset would make, its time, its disk and what it lacks; nothing is
+    rendered."""
+    root = str(context.project(slug))
+    return plan_project_dataset(root, name, context.runner, slug)
+
+
+@router.get("/projects/{slug}/datasets/{name}/objects", operation_id="countDatasetObjects")
+def objects(slug: str, name: str, context: ContextDep) -> DatasetObjects:
+    """The objects and images per class the set is expected to have; takes some seconds."""
+    return count_dataset_objects(str(context.project(slug)), name)
+
+
+@router.post(
+    "/projects/{slug}/datasets/{name}/get-data",
+    operation_id="fetchDatasetData",
+    status_code=202,
+)
+def get_data(slug: str, name: str, context: ContextDep) -> JobStatus:
+    """Get all the plan says is missing, as one job."""
+    return fetch_dataset_data(context.runner, str(context.project(slug)), name)
 
 
 @router.get("/jobs/{job_id}/dataset", operation_id="getDatasetReport")
