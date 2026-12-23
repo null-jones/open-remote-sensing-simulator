@@ -48,7 +48,8 @@ ABSENT = (
 )
 SOURCE_TERMS = (
     "Derived from HITRAN line lists and collision-induced absorption files "
-    "(Gordon et al., JQSRT 2022, doi:10.1016/j.jqsrt.2021.107949; Karman et al., Icarus 2019, "
+    "(Gordon et al., JQSRT 2026, doi:10.1016/j.jqsrt.2026.109807; Terragni et al., JQSRT 2025, "
+    "doi:10.1016/j.jqsrt.2025.109631; Karman et al., Icarus 2019, "
     "doi:10.1016/j.icarus.2019.02.034). " + REDISTRIBUTION_NOTICE
 )
 

@@ -14,7 +14,7 @@ HAPI2LIBIS (GMD 2025) is close precedent: line-by-line at 0.01 cm-1 and REPTRAN 
 |---|---|---|
 | HITRAN lines | Free, needs an account and API key; no redistribution terms found | Never commit line lists. Whether a derived table may be shipped is an open question for HITRAN |
 | MT_CKD water-vapour continuum | "for scientific and research purposes only"; commercial products need consent | Optional file the user fetches; never in the package. Products record its absence |
-| TSIS-1 HSRS v2 solar spectrum (doi:10.25980/ta3f-7h90) | No licence statement found | Users fetch it; not bundled. Best quality: 0.3% over 460-2365 nm; vacuum wavelengths |
+| TSIS-1 HSRS v2 solar spectrum (doi:10.25980/ta3f-7h90) | CC BY 4.0 (LASP LISIRD, tab Acknowledgments, read 2026-12-23; an earlier version of this table said none was found) | Passed on unchanged in `data-v1`. Best quality: 0.3% over 460-2365 nm; vacuum wavelengths |
 | Eradiate absorption tables, AER line file | No terms, and research only | Not used |
 | `sasktran2_ext` | No licence found | Not used |
 
