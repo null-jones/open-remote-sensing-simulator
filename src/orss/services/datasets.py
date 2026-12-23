@@ -17,6 +17,8 @@ import shutil
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -60,6 +62,7 @@ __all__ = [
     "build_dataset",
     "check_dataset",
     "dataset_chip",
+    "input_gaps",
     "input_warnings",
     "load_dataset",
     "noise_outlook",
@@ -230,20 +233,39 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
     )
 
 
-def input_warnings() -> tuple[str, ...]:
-    """What is wrong with the inputs of every chip a build would make now."""
+_SUN_GAP = {
+    "off": "the measured solar spectrum is switched off",
+    "missing": "the measured solar spectrum is not here",
+    "rejected": "the measured solar spectrum that is here cannot be used",
+}
+_GAS_GAP = {
+    "off": "the gas table is switched off",
+    "missing": "the gas table is not here",
+    "rejected": "the gas table that is here cannot be used (damaged, or an old build)",
+}
+
+
+def input_gaps() -> tuple[tuple[str, str, str], ...]:
+    """``("sun" | "gas", "off" | "missing" | "rejected", sentence)`` for each input of a build
+    that is not there, so that an interface can add what to do."""
+    from orss.services.find_data import data_absence
     from orss.services.solar import open_solar
 
-    found = []
+    found: list[tuple[str, str, str]] = []
     if open_solar().spectrum.is_synthetic:
-        found.append(
-            "the sun is a synthetic black body, not a measurement (set ORSS_SOLAR_SPECTRUM)"
-        )
+        state = data_absence("sun")
+        said = f"the sun is a synthetic black body, not a measurement: {_SUN_GAP[state]}"
+        found.append(("sun", state, said))
     if not os.environ.get("ORSS_GAS_TABLE"):
-        found.append(
-            "no gas absorption: water vapour and oxygen bands are missing (set ORSS_GAS_TABLE)"
-        )
+        state = data_absence("gas")
+        said = f"no gas absorption, so water vapour and oxygen bands are missing: {_GAS_GAP[state]}"
+        found.append(("gas", state, said))
     return tuple(found)
+
+
+def input_warnings() -> tuple[str, ...]:
+    """What is wrong with the inputs of every chip a build would make now."""
+    return tuple(said for *_, said in input_gaps())
 
 
 @lru_cache(maxsize=1)
@@ -288,7 +310,9 @@ def _sources(pack: MaterialPack | None, leaves: MaterialPack | None) -> dict[str
         try:
             with np.load(gas, allow_pickle=False) as table:
                 said = json.loads(str(table["metadata"]))["source_terms"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (
+            OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error,
+        ):  # fmt: skip
             said = "Its file does not say what it was made from"
         # HITRAN's terms are for whoever builds a table, not for a card
         terms += ". " + str(said).split(" HITRAN's terms")[0].rstrip(".")

@@ -12,18 +12,18 @@ orss run examples/car_park_demo.run.yaml --pack starter.parquet
 orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
 
-## Data `orss serve` finds by itself
+## Data ORSS finds by itself
 
-In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line for each
-kind of data saying what it uses, and `orss doctor` lists the same. `orss run`, `check`, `dataset` and `mcp` find
-the spectra by the same rule (variable, checkout's `data/`, then the data folder of [`orss data get`](data.md));
-the other kinds only `orss serve` finds. Python code reads only what the environment names.
+[`orss data get`](data.md) fetches what is missing. `orss serve`, `run`, `check`, `dataset` and `mcp`
+all look in the same order: the variable, the checkout's `data/` (a git worktree without it looks
+in the main checkout), the data folder, then what came with ORSS. Each says what it uses, and
+`orss doctor` lists the same. Python code reads only what the environment names.
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
 | Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
 | Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
-| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (`synthetic`: none) |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
 | Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
 
 The sun, the gas table and the models are opened beside the start. Pages answer at once, but a
@@ -36,7 +36,7 @@ of each atmosphere and sensor takes longer for it (about 50 s more CPU for the f
 the flat site); the atmosphere is then cached. The job's progress names that step. To run without
 gas absorption, start with `ORSS_GAS_TABLE=` (empty). The line says why a table is no good if it
 does not load or its checksum does not hold, if it has no ozone, or if it does not cover 400 to
-2500 nm: build it again with `mise run build-gas-table`
+2500 nm: get it again with `orss data get gas-table`
 ([gas-table-build.md](../science/physics/gas-table-build.md)).
 
 A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
@@ -127,9 +127,9 @@ These environment variables apply to it:
 
 | Variable | Meaning |
 |---|---|
-| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. The table is not distributed with ORSS (HITRAN terms) |
+| `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. [Get the data](data.md) says how to have it |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
-| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). The file is not distributed with ORSS; fetch it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
+| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Empty or unset: the synthetic (black body) sun. The commands and the server set it to the file they find ([above](#data-orss-finds-by-itself)); nothing is read from the current directory, and Python code reads only what the variable names. NetCDF needs the `solar` extra (`uv sync --extra solar`). `orss data get solar` fetches it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, `%LOCALAPPDATA%\ORSS\cache` on Windows, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |

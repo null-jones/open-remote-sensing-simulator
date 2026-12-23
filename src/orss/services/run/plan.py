@@ -291,19 +291,19 @@ def materials_problem() -> str | None:
             with Path(pack).open("rb") as handle:
                 magic = handle.read(4)
         except OSError as exc:
-            return f"the file {MATERIAL_PACK_VARIABLE} names cannot be read ({exc.strerror})"
-        return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
+            return f"the configured material pack cannot be read ({exc.strerror})"
+        return None if magic == b"PAR1" else "the configured material pack is not a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
+        return "no material spectra are set up; surfaces take their measured reflectance from them"
     if not Path(folder).is_dir():
-        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
+        return "the configured spectral library folder does not exist"
     try:
         starter_sources()
     except StarterPackDataError:
         names = sorted(f"{n}.parquet" for n in load_starter_definition().collections)
         lacking = [n for n in names if not (Path(folder) / n).is_file()]
-        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names lacks {', '.join(lacking)}"
+        return f"the configured spectral library folder lacks {', '.join(lacking)}"
     return None
 
 
@@ -721,12 +721,7 @@ def plan_run(
         detector = detector_parameters_from_spec(sensor)
 
     if solar_1au is None:
-        sun = open_solar()
-        solar_1au = sun.spectrum
-        if sun.note:
-            warnings.append(
-                Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
-            )
+        solar_1au = open_solar().spectrum
     ground = _ground(bundle, base, scene_dir, camera, blur.margin(camera.rows, camera.columns))
     seen = bundle
     if ground is not None:
