@@ -1,0 +1,352 @@
+"""WP-2.14c: the release folder. The pieces of scripts/build_release.py; no network.
+
+The build itself is tested in tests/test_release_folder.py (external).
+"""
+
+import base64
+import hashlib
+import importlib.util
+import io
+import os
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load() -> ModuleType:
+    path = _ROOT / "scripts/build_release.py"
+    spec = importlib.util.spec_from_file_location("orss_build_release", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+release = _load()
+
+
+# --------------------------------------------------------------------------- selection
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "name"),
+    [("Darwin", "arm64", "macos-arm64"), ("Linux", "x86_64", "linux-x64")],
+)
+def test_the_target_is_that_of_the_system(system: str, machine: str, name: str) -> None:
+    assert release.target_for(system, machine).name == name
+
+
+@pytest.mark.parametrize(
+    ("system", "machine"),
+    [("Windows", "AMD64"), ("Darwin", "x86_64"), ("Linux", "aarch64")],
+)
+def test_another_system_is_refused_by_name(system: str, machine: str) -> None:
+    with pytest.raises(release.ReleaseError, match=f"{system} {machine}.*macos-arm64, linux-x64"):
+        release.target_for(system, machine)
+
+
+@pytest.mark.parametrize("name", ["macos-arm64", "linux-x64"])
+def test_the_interpreter_is_pinned_exactly(name: str) -> None:
+    target = release.TARGETS[name]
+    assert target.name == name
+    assert len(target.sha256) == 64
+    assert int(target.sha256, 16)
+    assert f"+{release.PYTHON_RELEASE}-{target.triple}-" in target.interpreter
+    assert target.url.startswith("https://github.com/astral-sh/python-build-standalone/releases/")
+    assert f"/{release.PYTHON_RELEASE}/cpython-{release.PYTHON_VERSION}%2B" in target.url
+    # the interpreter of development and of a download are the same
+    assert f'python = "{release.PYTHON_VERSION}"' in (_ROOT / "mise.toml").read_text("utf-8")
+
+
+_STDLIB = "python/lib/python3.12"
+_SITE = f"{_STDLIB}/site-packages"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"{_STDLIB}/test",
+        f"{_STDLIB}/tkinter",
+        f"{_STDLIB}/ensurepip",
+        f"{_STDLIB}/lib-dynload/_tkinter.cpython-312-darwin.so",
+        "python/lib/libtcl9tk9.0.dylib",
+        "python/lib/libtcl9.0.dylib",
+        "python/lib/tk9.0",
+        "python/lib/thread3.0.7",
+        "python/include",
+        "python/bin/pip3",
+        "python/bin/orss",
+        "python/bin/python3.12-config",
+        f"{_SITE}/pip",
+        f"{_SITE}/pip-26.3.1.dist-info",
+        f"{_SITE}/orss-0.1.0.dist-info/direct_url.json",
+        f"{_SITE}/numpy/__pycache__",
+        f"{_SITE}/pyarrow/libarrow_flight.2600.dylib",
+        f"{_SITE}/pyarrow/libarrow_python_flight.so.2600",
+        f"{_SITE}/pyarrow/libarrow_substrait.2600.dylib",
+        f"{_SITE}/pyarrow/_flight.cpython-312-darwin.so",
+        f"{_SITE}/pyarrow/_s3fs.cpython-312-darwin.so",
+        f"{_SITE}/pyarrow/_substrait.cpython-312-x86_64-linux-gnu.so",
+        f"{_SITE}/pyarrow/flight.py",
+        f"{_SITE}/pyarrow/tests",
+        f"{_SITE}/pyarrow/include",
+        f"{_SITE}/pyarrow/_parquet.pyx",
+    ],
+)
+def test_what_is_left_out(path: str) -> None:
+    assert release.unwanted(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "python/bin/python3.12",
+        "python/bin/python3",
+        "python/lib/libpython3.12.dylib",
+        f"{_STDLIB}/LICENSE.txt",
+        f"{_STDLIB}/threading.py",
+        f"{_STDLIB}/lib-dynload/_sqlite3.cpython-312-darwin.so",
+        f"{_SITE}/numpy/testing",
+        f"{_SITE}/scipy/linalg/tests",
+        f"{_SITE}/orss-0.1.0.dist-info/METADATA",
+        f"{_SITE}/pyarrow/libarrow.2600.dylib",
+        f"{_SITE}/pyarrow/libarrow_dataset.2600.dylib",
+        f"{_SITE}/pyarrow/libparquet.2600.dylib",
+        f"{_SITE}/pyarrow/_parquet.cpython-312-darwin.so",
+        f"{_SITE}/pyarrow/fs.py",
+        f"{_SITE}/pyarrow/_fs.cpython-312-darwin.so",
+    ],
+)
+def test_what_stays(path: str) -> None:
+    assert not release.unwanted(path)
+
+
+def _tree(root: Path, *files: str) -> Path:
+    for name in files:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding="utf-8")
+    return root
+
+
+def test_trimming_removes_whole_folders_and_files_and_lists_them(tmp_path: Path) -> None:
+    folder = _tree(
+        tmp_path,
+        "python/bin/python3.12",
+        "python/bin/pip",
+        "python/include/a.h",
+        f"{_STDLIB}/os.py",
+        f"{_STDLIB}/__pycache__/os.pyc",
+    )
+    removed = release.trim(folder)
+    assert removed == sorted(["python/bin/pip", "python/include", f"{_STDLIB}/__pycache__"])
+    assert (folder / "python/bin/python3.12").is_file()
+    assert (folder / _STDLIB / "os.py").is_file()
+    assert not (folder / "python/include").exists()
+
+
+# --------------------------------------------------------------------------- launcher
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a POSIX shell script")
+def test_the_launcher_finds_its_folder_and_cleans_the_environment(tmp_path: Path) -> None:
+    """Moved, through a link, from another directory: a stand-in interpreter says what it got."""
+    folder = tmp_path / "a folder né" / "orss"
+    (folder / "python" / "bin").mkdir(parents=True)
+    stand_in = folder / "python" / "bin" / "python3.12"
+    stand_in.write_text('#!/bin/sh\nfor a in "$@"; do echo "arg:$a"; done\nenv\n', "utf-8")
+    stand_in.chmod(0o755)
+    launcher = folder / "orss"
+    launcher.write_text(release.launcher_text(), encoding="utf-8")
+    launcher.chmod(0o755)
+    links = tmp_path / "bin"
+    links.mkdir()
+    (links / "first").symlink_to(launcher)
+    (links / "second").symlink_to("first")
+    hostile = dict.fromkeys(("PYTHONPATH", "PYTHONHOME", "PYTHONPYCACHEPREFIX"), "/nowhere")
+    done = subprocess.run(
+        [str(links / "second"), "run", "two words"],
+        cwd=tmp_path,
+        env={"PATH": os.defpath, **hostile},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = done.stdout.splitlines()
+    assert [line for line in lines if line.startswith("arg:")][:3] == ["arg:-I", "arg:-B", "arg:-c"]
+    assert lines.index("arg:run") + 1 == lines.index("arg:two words")
+    assert "PYTHONNOUSERSITE=1" in lines
+    assert "PYTHONDONTWRITEBYTECODE=1" in lines
+    assert not [line for line in lines if line.split("=")[0] in hostile]
+
+
+# --------------------------------------------------------------------------- checksum
+
+
+def test_a_wrong_checksum_is_refused_and_the_file_deleted(tmp_path: Path) -> None:
+    path = tmp_path / "python.tar.gz"
+    path.write_bytes(b"not the interpreter")
+    with pytest.raises(release.ReleaseError, match=r"python\.tar\.gz: SHA-256 is .*expected 0000"):
+        release.verify_checksum(path, "0" * 64)
+    assert not path.exists()
+
+
+def test_the_right_checksum_passes(tmp_path: Path) -> None:
+    path = tmp_path / "python.tar.gz"
+    path.write_bytes(b"the interpreter")
+    release.verify_checksum(path, hashlib.sha256(b"the interpreter").hexdigest())
+    assert path.is_file()
+
+
+@pytest.mark.parametrize("cached", [True, False])
+def test_an_interpreter_that_is_not_the_pinned_one_is_never_unpacked(
+    cached: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = release.TARGETS["linux-x64"]
+    if cached:
+        (tmp_path / target.interpreter).write_bytes(b"tampered")
+
+    def download(url: str, **kwargs: Any) -> io.BytesIO:
+        assert url == target.url
+        assert not cached
+        return io.BytesIO(b"tampered")
+
+    monkeypatch.setattr(release.urllib.request, "urlopen", download)
+    with pytest.raises(release.ReleaseError, match="expected 482ab7e3"):
+        release.fetch_interpreter(target, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+# --------------------------------------------------------------------------- archive
+
+
+def _folder(root: Path) -> Path:
+    folder = _tree(root, "b.txt", "a/z.txt", "a-b", "a/c/d")
+    (folder / "run").write_text("#!/bin/sh\n", "utf-8")
+    (folder / "run").chmod(0o700)
+    (folder / "link").symlink_to("b.txt")
+    return folder
+
+
+def test_the_archive_order_is_by_path_parts_with_folders_first(tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    order = [p.relative_to(folder).as_posix() for p in release.archive_order(folder)]
+    assert order == ["a", "a/c", "a/c/d", "a/z.txt", "a-b", "b.txt", "link", "run"]
+
+
+def test_the_archive_does_not_depend_on_times_owners_or_modes(tmp_path: Path) -> None:
+    first, second = _folder(tmp_path / "1"), _folder(tmp_path / "2")
+    os.utime(second / "b.txt", (1, 1))
+    (second / "b.txt").chmod(0o600)
+    release.write_archive(first, tmp_path / "1.tar.gz", mtime=1_700_000_000)
+    release.write_archive(second, tmp_path / "2.tar.gz", mtime=1_700_000_000)
+    assert (tmp_path / "1.tar.gz").read_bytes() == (tmp_path / "2.tar.gz").read_bytes()
+    with tarfile.open(tmp_path / "1.tar.gz") as tar:
+        members = {m.name: m for m in tar.getmembers()}
+    assert list(members)[:3] == ["orss", "orss/a", "orss/a/c"]
+    assert {(m.uid, m.gid, m.uname, m.gname, m.mtime) for m in members.values()} == {
+        (0, 0, "", "", 1_700_000_000)
+    }
+    assert members["orss/b.txt"].mode == 0o644
+    assert members["orss/run"].mode == 0o755
+    assert members["orss/link"].linkname == "b.txt"
+
+
+# --------------------------------------------------------------------------- limits and checks
+
+
+def test_the_size_limit_fails_the_build() -> None:
+    release.check_size("the archive", 150_000_000, 150)
+    with pytest.raises(release.ReleaseError, match=r"the archive is 150\.0 MB, over.*150 MB"):
+        release.check_size("the archive", 150_000_001, 150)
+
+
+def test_sizes_are_counted_by_package(tmp_path: Path) -> None:
+    site = tmp_path / _SITE
+    info = site / "made_up-1.0.dist-info"
+    _tree(site, "made_up/a.py", "made_up-1.0.dist-info/METADATA")
+    (site / "made_up" / "a.py").write_bytes(b"x" * 1000)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: made-up\nVersion: 1.0\n")
+    record = "made_up/a.py,,\nmade_up-1.0.dist-info/METADATA,,\n../../../bin/made-up,,\n"
+    (info / "RECORD").write_text(record)
+    (tmp_path / "python" / "other").write_bytes(b"y" * 10)
+    sizes = dict(release.package_sizes(tmp_path))
+    assert sizes["made-up"] > 1000
+    assert sizes["Python"] == 10
+
+
+def test_a_file_that_names_a_build_path_is_found(tmp_path: Path) -> None:
+    built_in = tmp_path / "home" / "somebody" / "checkout"
+    folder = _tree(tmp_path / "out", "clean", "nested/dirty")
+    (folder / "nested" / "dirty").write_bytes(b"\0\1" + os.fsencode(built_in) + b"\0")
+    assert release.find_build_paths(folder, [built_in]) == ["nested/dirty"]
+
+
+def test_the_sbom_of_the_core_names_no_checkout(tmp_path: Path) -> None:
+    root = tmp_path / "my checkout"
+    name = f"{_SITE}/orss_core-1.0.dist-info/sboms/orss-core.cyclonedx.json"
+    folder = _tree(tmp_path / "out", name)
+    reference = f"path+{root.as_uri()}/rust/python#orss-core@1.0"
+    (folder / name).write_text(f'{{"bom-ref": "{reference}"}}', encoding="utf-8")
+    release.scrub_sboms(folder, root)
+    scrubbed = (folder / name).read_text("utf-8")
+    assert scrubbed == '{"bom-ref": "path+file:///orss/rust/python#orss-core@1.0"}'
+
+
+def test_the_records_list_only_what_is_there(tmp_path: Path) -> None:
+    info = f"{_SITE}/made_up-1.0.dist-info"
+    folder = _tree(tmp_path, f"{_SITE}/made_up/a.py", f"{info}/sboms/x.json", f"{info}/RECORD")
+    rows = [
+        "made_up/a.py,sha256=keep,1",
+        "made_up-1.0.dist-info/sboms/x.json,sha256=before,2",
+        "made_up-1.0.dist-info/direct_url.json,sha256=a-path,3",
+        "../../../bin/made-up,sha256=a-shebang,4",
+        "made_up-1.0.dist-info/RECORD,,",
+    ]
+    (folder / info / "RECORD").write_text("\r\n".join(rows), encoding="utf-8")
+    release.rewrite_records(folder)
+    content = (folder / info / "sboms/x.json").read_bytes()
+    digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+    assert (folder / info / "RECORD").read_text("utf-8").splitlines() == [
+        "made_up/a.py,sha256=keep,1",
+        f"made_up-1.0.dist-info/sboms/x.json,sha256={digest},{len(content)}",
+        "made_up-1.0.dist-info/RECORD,,",
+    ]
+
+
+def test_notices_are_read_from_the_folders_packages(tmp_path: Path) -> None:
+    info = tmp_path / "made_up-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: made-up\nVersion: 1.0\nLicense-Expression: MIT\n")
+    (info / "LICENSE").write_text("Copyright (c) Nobody")
+    (info / "RECORD").write_text("made_up-1.0.dist-info/LICENSE,,\n")
+    notices = release._script("notices")
+    found = notices.installed_package("made-up", [str(tmp_path)])
+    assert (found.name, found.licence) == ("made-up", "MIT")
+    assert found.texts == (("made_up-1.0.dist-info/LICENSE", "Copyright (c) Nobody"),)
+    with pytest.raises(notices.NoticesError, match="not installed"):
+        notices.installed_package("pytest", [str(tmp_path)])
+
+
+def test_the_build_machines_paths_are_the_checkout_the_output_and_a_real_home() -> None:
+    root, out = Path("/work/checkout"), Path("/work/out")
+    assert release.private_paths(root, out, {"HOME": "/home/me"}) == [root, out, Path("/home/me")]
+    assert release.private_paths(root, out, {"HOME": "/root"}) == [root, out]
+    assert release.private_paths(root, out, {}) == [root, out]
+
+
+def test_the_mise_task_builds_the_studio_first() -> None:
+    import tomllib
+
+    task = tomllib.loads((_ROOT / "mise.toml").read_text("utf-8"))["tasks"]["release-folder"]
+    assert task["depends"] == ["studio-build"]
+    assert task["run"] == "uv run --locked python scripts/build_release.py"
