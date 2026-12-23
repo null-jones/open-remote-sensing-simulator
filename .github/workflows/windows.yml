@@ -1,0 +1,49 @@
+# ORSS on Windows x64 (WP-2.14e), started by hand only: runner minutes are scarce. Without the
+# Rust core: the Python code is what is tried. The tests run to the end however many fail, and
+# every failure and skip is named.
+name: Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Test files or folders, separated by spaces; 'all' for the whole suite"
+        type: string
+        default: >-
+          tests/test_os.py tests/test_fsutil.py tests/services tests/io
+          tests/materials/test_pack_save.py tests/cli tests/api tests/mcp
+
+permissions:
+  contents: read
+
+env:
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+jobs:
+  test-windows:
+    name: test (windows x64)
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Setup
+        run: mise run setup
+      - name: Command line starts
+        run: mise exec -- uv run --locked orss --help
+      - name: Tests
+        shell: bash
+        env:
+          TESTS: ${{ inputs.tests }}
+        run: |
+          if [ "$TESTS" = all ]; then TESTS=tests; fi
+          mise run test -- $TESTS --no-cov --maxfail=2000 --tb=long -rfEs -o faulthandler_timeout=300

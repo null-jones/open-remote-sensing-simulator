@@ -22,7 +22,7 @@ ORSS is developed by AI agents under an orchestrator, with the project owner ver
 4. **Review.** Reviewers run in parallel on the branch diff and do not see each other's findings. Where a package is built as sub-packages, the orchestrator checks each sub-package (full check, spot checks) as it merges into the package's integration branch, and the reviewers review the assembled package once. Scientific review applies to work packages tagged `science`; code and adversarial review apply to all.
 5. **Triage.** The orchestrator classifies every finding and decides what blocks the merge.
 6. **Fix.** Blocking findings go back to the development agent. The reviewer who raised a blocker re-checks the fix.
-7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md. The merge is complete only when CI on `main` is green: development and review run on macOS, CI runs on Ubuntu, and results can differ in the last bit.
+7. **Merge.** The orchestrator merges to `main`, pushes, and updates STATUS.md. CI is not started for each merge, because the owner's Actions minutes are limited: the orchestrator starts it by hand for a batch of merges, at most once a day, and before a release. Until it is green the batch counts as checked on macOS only: development and review run on macOS, CI runs on Ubuntu, and results can differ in the last bit.
 
 ## Review depth follows risk (from 2026-12-21)
 

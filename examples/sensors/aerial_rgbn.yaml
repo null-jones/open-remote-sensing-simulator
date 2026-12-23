@@ -1,0 +1,15 @@
+# A generic four-band aerial frame camera: blue, green, red, near infrared (illustrative numbers).
+kind: sensor
+schema_version: 0
+bands:
+  type: list
+  items:
+    - {id: blue, center_nm: 475, fwhm_nm: 30}
+    - {id: green, center_nm: 560, fwhm_nm: 30}
+    - {id: red, center_nm: 650, fwhm_nm: 30}
+    - {id: nir, center_nm: 840, fwhm_nm: 40}
+camera: {type: framing, focal_length_mm: 5.5, pixel_pitch_um: 3.75, columns: 640, rows: 480}
+platform: {altitude_m: 500}    # 34 cm ground pixel
+optics:
+  aperture_diameter_mm: 2.5
+  blur: {type: parts, diffraction: true, gaussian_px: 0.45}  # illustrative, not a measurement

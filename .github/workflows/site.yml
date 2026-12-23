@@ -3,10 +3,11 @@
 # To publish the first time: Settings, Pages, Source "GitHub Actions", then run this workflow.
 name: Site
 
+# Not on every push: started by hand when the documentation on main is worth publishing
+# (`gh workflow run site.yml`), to save the owner's Actions minutes.
 on:
-  push:
-    branches: [main]
-    paths: &paths
+  pull_request:
+    paths:
       - docs/**
       - website/**
       - scripts/site.py
@@ -15,8 +16,6 @@ on:
       - pyproject.toml
       - uv.lock
       - .github/workflows/site.yml
-  pull_request:
-    paths: *paths
   workflow_dispatch:
 
 permissions:

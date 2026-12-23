@@ -23,7 +23,8 @@ What each run needs (`orss run examples/<name>.run.yaml`; see [docs/guides/runni
 | `field_spectrometer` | a pack holding the two placeholder ids of its scene; no real pack does, so it is refused |
 
 Also: [`sensors/satellite_30m.yaml`](sensors/satellite_30m.yaml) (a camera given by GSD and swath,
-viewing off nadir) and [`atmospheres/clear_continental.yaml`](atmospheres/clear_continental.yaml).
+viewing off nadir), [`sensors/aerial_rgbn.yaml`](sensors/aerial_rgbn.yaml) (used by the
+OpenStreetMap and terrain guides) and [`atmospheres/clear_continental.yaml`](atmospheres/clear_continental.yaml).
 
 `flat_site_sentinel2.run.yaml` omits `spectral_grid`, so it is derived from the sensor's bands.
 Real-sensor presets have no aperture, so only `vehicles_uav.run.yaml` (whose sensor has one) asks

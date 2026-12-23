@@ -333,12 +333,32 @@ def estimate_render(
     return RenderEstimate(int(peak), float(seconds), int(in_flight))
 
 
+_TIE_SHARE = 1e-6
+"""Class shares this close are equal. A share is a count of camera samples over their number,
+less or plus the ``float32`` fractions of layered surfaces: rounding reaches about 1e-7, and one
+sample of 4096 is 2.4e-4."""
+
+
+def _largest_class(abundance: np.ndarray, instance_class: np.ndarray) -> NDArray[np.int32]:
+    """The most abundant class of each pixel of ``abundance`` ``(pixels, classes)``. Where
+    several share the most (within :data:`_TIE_SHARE`), the class of the pixel's
+    ``instance_id`` wins if it is one of them, else the lowest index; so ``class_mask`` and
+    ``instance_mask`` do not contradict each other on a tie. -1 where nothing was seen."""
+    seen = abundance.sum(axis=-1) > 0
+    tied = abundance >= abundance.max(axis=-1, keepdims=True) - _TIE_SHARE
+    own = np.maximum(instance_class, 0)
+    takes_own = (instance_class >= 0) & np.take_along_axis(tied, own[:, None], axis=1)[:, 0]
+    chosen = np.where(takes_own, own, tied.argmax(axis=-1))
+    return np.where(seen, chosen, -1).astype(np.int32)
+
+
 @dataclass(frozen=True, eq=False)
 class TruthBlock:
     """Labels of a tile from its camera samples (first hit of each), all ``(rows, cols[, n])``.
 
-    ``material_id`` and ``class_id`` are the most abundant; ``instance_id`` the most frequent
-    (0 ground); all -1 where nothing was seen. ``shadow_fraction`` is the share of the visible
+    ``material_id`` and ``class_id`` are the most abundant (a tie of classes goes to the class
+    of the pixel's ``instance_id``); ``instance_id`` the most frequent (0 ground); all -1 where
+    nothing was seen. ``shadow_fraction`` is the share of the visible
     surface that the sun does not light, ``height_m`` the mean height above the ground plane,
     or above the terrain under each point, averaged over what has terrain under it (NaN where
     nothing was seen, or only objects past its edge). With terrain,
@@ -710,13 +730,14 @@ class Renderer:
             seen = abundance.sum(axis=-1) > 0
             return np.where(seen, abundance.argmax(axis=-1), -1).astype(np.int32)
 
+        class_id = _largest_class(result.class_abundance, result.instance_class)
         truth = TruthBlock(
             row,
             col,
             material,
             classes,
             largest(material),
-            largest(classes),
+            class_id.reshape(shape),
             result.instance_id.reshape(shape).astype(np.int32),
             result.shadow_fraction.reshape(shape).astype(np.float32),
             result.height_m.reshape(shape).astype(np.float32),

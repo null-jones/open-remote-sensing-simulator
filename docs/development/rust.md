@@ -67,9 +67,9 @@ mise run rust-wheel                                   # the wheel, its licence f
 
 `mise run check` includes `rust-check`; without a toolchain it says that it was skipped. CI
 always runs it (`ORSS_REQUIRE_RUST=1` makes a missing toolchain or package a failure). The
-Linux wheel is built and tested on every push to `main` and every pull request, the macOS arm64
-wheel only when `rust/`, the pin, `scripts/rust.py` or the workflow changed, or by hand, because
-macOS minutes cost ten times as much.
+Linux wheel is built and tested in every CI run, the macOS arm64 wheel only when a pull request
+changes `rust/`, the pin, `scripts/rust.py` or the workflow, or when asked for in a run started by
+hand, because macOS minutes cost ten times as much.
 
 ## Why the two cores agree
 

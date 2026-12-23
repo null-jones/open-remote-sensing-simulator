@@ -41,8 +41,32 @@ does not load or its checksum does not hold, if it has no ozone, or if it does n
 A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
 models are outside this repository, so they are used only if that folder's `pyproject.toml`
 names the `orss-assets` package, the library loads, and the folder, its `assets` and its
-`pyproject.toml` belong to you (or root) and nobody else can write to them. An installed ORSS,
-which is not a checkout, looks nowhere.
+`pyproject.toml` belong to you (or root) and nobody else can write to them.
+
+## An installed ORSS
+
+A wheel built with `uv build` after `mise run studio-build` holds the Web Studio, the example
+documents and the presets, and depends on Embree (where Embree has wheels: not Windows or Linux
+on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install the wheel from
+its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
+never for a release. No material pack comes with it: the flat site and scenes with typed spectra
+work, the car park does not until there are spectra.
+
+`orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
+in its data folder, with the same variables winning:
+
+| In the data folder | What |
+|---|---|
+| `openspeclib/vX.Y.Z/` | an OpenSpecLib release |
+| `packs/reflectance.parquet`, `packs/leaves.parquet` | saved material packs |
+| `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
+| `assets/` | a model library |
+
+| Folder | macOS | Linux | Windows (ORSS does not run there yet) |
+|---|---|---|---|
+| Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
+| Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
+| Workspace | `~/ORSS` | `~/ORSS` | `~/ORSS` |
 
 ## Material packs
 
@@ -158,6 +182,14 @@ looked into), and leaf transmittances are left to the run.
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
+
+**Label masks.** `instance_mask` is the object that the most camera samples of a pixel hit first
+(0 the ground), and `class_mask` the class with the largest share of them. Where several classes
+share the most (equal within 1e-6 of the pixel, which is rounding), `class_mask` takes the class
+of the pixel's `instance_mask` if it is one of them, and otherwise the first in the class table.
+So a pixel half covered by a car is a car in both masks. They can still differ where another
+class has a strictly larger share than the object's, for example a pixel shared by two ground
+classes and one vehicle, or a layer with a class of its own (dirt, markings).
 
 **Blur.** A sensor with `optics.blur` or a band with `native_gsd_m` ([specs.md](specs.md)) renders a
 margin beyond the frame, blurs radiance (and so `dn`, `toa_reflectance` and the sampling noise),

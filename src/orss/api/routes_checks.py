@@ -11,6 +11,7 @@ from orss.services.errors_info import ServiceErrorInfo
 from orss.services.geometry import RunReport, report_run
 from orss.services.hand_edits import HandEdit, SetAside, describe_hand_edit, set_aside_hand_edit
 from orss.services.projects import FileEdit, SaveResult, file_edits, take_in_edits
+from orss.services.run.outlook import RunBands, RunTimes, run_bands, run_times
 
 __all__ = ["router"]
 
@@ -27,6 +28,18 @@ async def check(slug: str, name: str, request: Request, context: ContextDep) -> 
         return report_run(context.project(slug), name)[0]
 
     return await context.heavy.run(request, work)
+
+
+@router.get("/projects/{slug}/runs/{name}/estimate", operation_id="getRunEstimate")
+async def times(slug: str, name: str, request: Request, context: ContextDep) -> RunTimes:
+    """How long a saved run is expected to take, at preview and at full quality."""
+    return await context.heavy.run(request, lambda: run_times(context.project(slug), name))
+
+
+@router.get("/projects/{slug}/runs/{name}/bands", operation_id="getRunBands")
+async def bands(slug: str, name: str, request: Request, context: ContextDep) -> RunBands:
+    """Every band of the sensor a saved run uses."""
+    return await context.heavy.run(request, lambda: run_bands(context.project(slug), name))
 
 
 @router.get(
