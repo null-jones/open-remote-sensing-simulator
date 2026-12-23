@@ -164,6 +164,8 @@ _UNWANTED = tuple(
     )
 )
 #: In ``python/bin`` only the interpreter stays: the scripts there name paths of the build.
+# Lies in an output folder that this script made, and may empty.
+_MARK = ".orss-release-build"
 _PROGRAMS = frozenset({"python", "python3", f"python{PYTHON_SERIES}"})
 #: Files of ``*.dist-info`` that record where and how a package was installed.
 _INSTALL_RECORDS = frozenset({"direct_url.json", "uv_cache.json", "REQUESTED"})
@@ -481,6 +483,25 @@ def compile_bytecode(folder: Path) -> None:
     _run(command, {"PYTHONHASHSEED": "0", "PATH": os.defpath}, cwd=folder)
 
 
+def claim_output(out: Path) -> None:
+    """Make ``out`` this script's own, and empty what an earlier build left in it.
+
+    A build deletes ``out/orss`` and ``out/wheels``, so a folder that holds either without
+    this script's mark (``src``, for one) is refused and left as it is.
+    """
+    mark = out / _MARK
+    ours = (out / FOLDER, out / "wheels")
+    if not mark.is_file() and (foreign := [path for path in ours if os.path.lexists(path)]):
+        raise ReleaseError(
+            f"{foreign[0]} was not made by this script and would be deleted: "
+            "give another folder with --out"
+        )
+    out.mkdir(parents=True, exist_ok=True)
+    mark.touch()
+    for path in ours:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) -> Path:
     """Build ``out/orss`` and, with ``archive``, ``out/ORSS-<system>.tar.gz``."""
     target = target_for(platform.system(), platform.machine())
@@ -488,8 +509,7 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
     env.update(target.environment)
     out = out.resolve()
     folder = out / FOLDER
-    out.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(folder, ignore_errors=True)
+    claim_output(out)
     mtime = int(env.get("SOURCE_DATE_EPOCH") or _run(["git", "log", "-1", "--format=%ct"], env))
     env["SOURCE_DATE_EPOCH"] = str(mtime)
 

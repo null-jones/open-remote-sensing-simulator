@@ -352,6 +352,29 @@ def test_the_build_machines_paths_are_the_checkout_the_output_and_a_real_home() 
     assert release.private_paths(root, out, {}) == [root, out]
 
 
+@pytest.mark.parametrize("name", ["orss", "wheels"])
+def test_a_folder_the_script_did_not_make_is_never_emptied(tmp_path: Path, name: str) -> None:
+    """``--out src`` would otherwise delete ``src/orss``."""
+    kept = tmp_path / name / "mine.py"
+    kept.parent.mkdir()
+    kept.write_text("mine")
+    with pytest.raises(release.ReleaseError, match="--out"):
+        release.claim_output(tmp_path)
+    assert kept.read_text() == "mine"
+    assert [path.name for path in tmp_path.iterdir()] == [name]
+
+
+def test_a_second_build_empties_what_the_first_one_left(tmp_path: Path) -> None:
+    out = tmp_path / "release"
+    release.claim_output(out)
+    for name in ("orss", "wheels", "beside"):
+        (out / name).mkdir()
+    release.claim_output(out)
+    assert not (out / "orss").exists()
+    assert not (out / "wheels").exists()
+    assert (out / "beside").is_dir()
+
+
 def test_the_mise_task_builds_the_studio_first() -> None:
     import tomllib
 
