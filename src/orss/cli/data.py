@@ -26,13 +26,18 @@ _STATE = {
 }
 _HEADINGS = {
     "fetch": "Fetched by `orss data get`",
-    "build": "Comes with ORSS; `orss data get NAME` builds it here with your own HITRAN key",
+    "build": "Comes with ORSS; `orss data get NAME --build` builds it with your own HITRAN key",
     "manual": "Fetch these yourself",
 }
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
 _YES = typer.Option("--yes", "-y", help="Do not ask first.")
 _NAME = typer.Argument(help="A name from `orss data list`.")
 _SOME_NAME = typer.Argument(help="A name from `orss data list`; without one, all that is missing.")
+
+
+_BUILD = typer.Option(
+    "--build", help="Build the gas table here with your own HITRAN key (about 30 minutes)."
+)
 
 
 _IMPORT_HINT = "Or fetch the files on another computer and use `orss data import`."
@@ -139,19 +144,19 @@ def _finish(status: DataStatus, as_json: bool, *, installed: bool) -> None:
         typer.echo("`orss run` and `orss serve` find it without a setting; a running server too.")
 
 
-def _get_many(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: bool) -> None:
+def _get_many(
+    catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: bool, build: bool
+) -> None:
     """Everything missing, or one thing that is built here. Exit 2 if anything failed."""
     from orss.services.data_setup import (
-        KEY_HELP,
         SetupProgress,
         data_listing,
         fetch_data,
-        hitran_key_is_set,
         plan_setup,
     )
 
     names = None if name is None else [name]
-    plan = plan_setup(names, catalogue, build=name is not None)
+    plan = plan_setup(names, catalogue, build=build)
     # a gas table that is not here is not built unasked
     lacking = [
         s
@@ -183,7 +188,7 @@ def _get_many(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_js
         show(p.fraction, p.text)
 
     try:
-        done = fetch_data(names, catalogue, progress=progress, build=name is not None)
+        done = fetch_data(names, catalogue, progress=progress, build=build)
     finally:
         show.clear()
     if as_json:
@@ -199,10 +204,8 @@ def _get_many(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_js
         if name is None and lacking:
             typer.echo(
                 f"Not included, and not fetched: {', '.join(s.title for s in lacking)}. "
-                f"`orss data get {lacking[0].name}` builds it."
+                f"`orss data get {lacking[0].name} --build` builds it."
             )
-            if not hitran_key_is_set():
-                typer.echo(KEY_HELP)
         if done.items and done.ok:
             typer.echo(
                 "`orss run` and `orss serve` find it without a setting; a running server too."
@@ -238,15 +241,19 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         name: Annotated[str | None, _SOME_NAME] = None,
         yes: Annotated[bool, _YES] = False,
         as_json: Annotated[bool, _JSON] = False,
+        build: Annotated[bool, _BUILD] = False,
     ) -> None:
         """Get data, after saying what, from where, how much and under what terms."""
 
         def work() -> None:
+            from orss.errors import UnknownDataError
             from orss.services.data import get_data, load_catalogue, plan_install
 
-            built = {b.name for b in (catalogue or load_catalogue()).built if b.ready is None}
-            if name is None or name in built:
-                _get_many(catalogue, name, yes=yes, as_json=as_json)
+            entries = (catalogue or load_catalogue()).built
+            if build and name not in {b.name for b in entries}:
+                raise UnknownDataError("--build needs the name of data ORSS can build: gas-table")
+            if name is None or build or name in {b.name for b in entries if b.ready is None}:
+                _get_many(catalogue, name, yes=yes, as_json=as_json, build=build)
                 return
             status = _status(catalogue, name)
             # by checksum, not by size: nothing is downloaded that was not asked about

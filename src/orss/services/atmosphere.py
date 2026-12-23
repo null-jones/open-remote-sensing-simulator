@@ -161,6 +161,12 @@ class AtmosphereSetup:
     warnings: tuple[Issue, ...]
 
     @property
+    def gas_table(self) -> GasTable | None:
+        """The gas table in use, or ``None``."""
+        table = getattr(self.backend, "gas_table", None)
+        return table if isinstance(table, GasTable) else None
+
+    @property
     def gas_table_sha256(self) -> str | None:
         """Checksum of the gas table in use, part of the identity of a run; else ``None``."""
         table = getattr(self.backend, "gas_table", None)

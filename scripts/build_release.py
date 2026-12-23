@@ -1,14 +1,19 @@
 """Builds the release folder of ORSS and its archive (WP-2.14c, ADR-0008).
 
-``python scripts/build_release.py [--out DIR] [--cache DIR] [--no-archive]``
+``python scripts/build_release.py [--out DIR] [--cache DIR] [--data DIR] [--no-archive]``
 
 The folder holds its own Python (python-build-standalone, an exact version whose checksum is
 below), the packages of ``uv.lock`` without development packages, the ``orss`` and
 ``orss-core`` wheels built from this checkout, the third-party notices and two launchers,
 ``orss`` and ``orss-studio`` (which is ``orss studio``).
+It also holds the data that ORSS needs for a run (spectra, the measured sun, the gas table)
+and their notices, under ``orss/data/``: taken from ``--data`` (a folder of the files of the
+data release) or downloaded from that release, and compared with the sizes and SHA-256 sums of
+``data_catalogue.yaml``.
 It is built for the system the script runs on. It needs uv, git, the pinned Rust toolchain
 (docs/development/rust.md) and a built Studio; the mise task ``release-folder`` sees to the
-last. Only the standard library, and ``scripts/notices.py`` beside it.
+last. Only the standard library, PyYAML (to read the catalogue) and ``scripts/notices.py``
+beside it.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -86,8 +92,9 @@ TARGETS = {
         # macOS 14: SciPy's small wheel needs it (ADR-0008, 2.1)
         environment=(("MACOSX_DEPLOYMENT_TARGET", "14.0"),),
         maturin=(),
-        # measured 122 and 389 MB (ADR-0008, 1.1 had 120 and 373); about a tenth over
-        archive_limit_mb=135,
+        # measured 122 and 389 MB before the data came with it (ADR-0008, 1.1 had 120 and
+        # 373), about 22 MB more with it; the archive limit is that of WP-2.14l
+        archive_limit_mb=150,
         folder_limit_mb=430,
     ),
     "linux-x64": Target(
@@ -98,8 +105,8 @@ TARGETS = {
         environment=(),
         # fails on a build machine whose glibc is newer: build in a manylinux_2_28 container
         maturin=("--compatibility", "manylinux_2_28"),
-        # ADR-0008, 1.1 guesses a download of 180 MB; no Linux folder has been measured
-        archive_limit_mb=180,
+        # ADR-0008, 1.1 guesses a download of 180 MB without data; no Linux folder measured
+        archive_limit_mb=200,
         folder_limit_mb=600,
     ),
 }
@@ -237,6 +244,127 @@ export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 exec "$here/python/bin/python{PYTHON_SERIES}" -I -B -c \\
   'import sys; sys.argv[0] = "orss"; from orss.cli.main import main; main()'{given} "$@"
 """
+
+
+# ------------------------------------------------------------------ the data
+
+CATALOGUE = ROOT / "src" / "orss" / "services" / "data_catalogue.yaml"
+#: The folder of the catalogue whose data sets come with the application.
+DATA_VERSION = "data-v1"
+
+
+@dataclass(frozen=True)
+class DataFile:
+    """A file of the data release, as the catalogue pins it."""
+
+    folder: str
+    name: str
+    urls: tuple[str, ...]
+    bytes: int
+    sha256: str
+
+
+def included_files(catalogue: Mapping[str, Any]) -> list[DataFile]:
+    """The files of the catalogue that come with the application, those in ``data-v1/``.
+
+    Raises:
+        ReleaseError: there is none, or a data file is listed without its notice.
+    """
+    sets = [(entry["folder"], entry["files"]) for entry in catalogue["datasets"]]
+    for entry in catalogue.get("built", []):
+        if ready := [entry[key] for key in ("ready", "ready_notice") if entry.get(key)]:
+            sets.append((entry.get("ready_folder") or entry["folder"], ready))
+    found = [
+        DataFile(
+            folder,
+            file["file"],
+            (file["url"], *file.get("fallback", ())),
+            file["bytes"],
+            file["sha256"],
+        )
+        for folder, listed_files in sets
+        if folder.startswith(f"{DATA_VERSION}/")
+        for file in listed_files
+    ]
+    if not found:
+        raise ReleaseError(f"the catalogue lists no data in {DATA_VERSION}/")
+    listed = {(file.folder, file.name) for file in found}
+    for file in found:
+        if file.name.endswith(".NOTICE.txt"):
+            continue
+        stem = file.name.rpartition(".")[0]
+        # the sun's file has the publisher's name; its notice is "solar.NOTICE.txt"
+        notice = "solar" if file.name.endswith(".nc") else stem
+        if (file.folder, f"{notice}.NOTICE.txt") not in listed:
+            raise ReleaseError(f"{file.name}: the catalogue lists no {notice}.NOTICE.txt for it")
+    return found
+
+
+def _difference(path: Path, file: DataFile) -> str | None:
+    """Why ``path`` is not the pinned ``file``, or ``None``."""
+    if not path.is_file():
+        return "is missing"
+    if path.stat().st_size != file.bytes:
+        return f"has {path.stat().st_size} bytes, the catalogue says {file.bytes}"
+    with path.open("rb") as handle:
+        found = hashlib.file_digest(handle, "sha256").hexdigest()
+    return None if found == file.sha256 else f"has SHA-256 {found}, expected {file.sha256}"
+
+
+def fetch_data_file(file: DataFile, cache: Path) -> Path:
+    """``file`` from the cache, else downloaded from its addresses and compared."""
+    path = cache / DATA_VERSION / file.name
+    if _difference(path, file) is None:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    failed = []
+    for url in file.urls:
+        _say(f"downloading {url}")
+        try:
+            with urllib.request.urlopen(url, timeout=120) as answer:  # noqa: S310 - https
+                partial.write_bytes(answer.read())
+        except OSError as error:
+            failed.append(f"{url}: {error}")
+            continue
+        problem = _difference(partial, file)
+        if problem is None:
+            partial.replace(path)
+            return path
+        partial.unlink()
+        failed.append(f"{url}: {problem}")
+    raise ReleaseError(f"{file.name} cannot be had:\n" + "\n".join(failed))
+
+
+def gather_data(source: Path | None, cache: Path) -> dict[DataFile, Path]:
+    """Where each included file is, compared with the catalogue: in ``source`` (every one that
+    is missing or differs is named), else downloaded.
+
+    Raises:
+        ReleaseError: a file is missing or differs.
+    """
+    import yaml
+
+    files = included_files(yaml.safe_load(CATALOGUE.read_text(encoding="utf-8")))
+    if source is None:
+        return {file: fetch_data_file(file, cache) for file in files}
+    problems = [
+        f"{source / file.name} {problem}"
+        for file in files
+        if (problem := _difference(source / file.name, file))
+    ]
+    if problems:
+        raise ReleaseError("the data is not that of the catalogue:\n" + "\n".join(problems))
+    return {file: source / file.name for file in files}
+
+
+def add_data(folder: Path, data: Mapping[DataFile, Path]) -> None:
+    """Copy the data to ``orss/data/`` of the installed package."""
+    for file, path in data.items():
+        target = folder / _SITE / "orss" / "data" / file.folder / file.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    _say(f"data: {sum(file.bytes for file in data) / 1e6:.1f} MB in {len(data)} files")
 
 
 # ------------------------------------------------------------------ the archive
@@ -463,9 +591,8 @@ def write_notices(folder: Path) -> None:
             raise ReleaseError("\n".join(found))
         for gap in notices.known_gaps(python):
             _say(f"known licence gap (ADR-0008, 4): {gap}")
-        text = notices.render(
-            "Third-party software in ORSS", packages, notices.crates_appendix(ROOT)
-        )
+        appendix = "\n\n".join((notices.crates_appendix(ROOT), notices.data_appendix(ROOT)))
+        text = notices.render("Third-party software and data in ORSS", packages, appendix)
     except notices.NoticesError as error:
         raise ReleaseError(str(error)) from None
     (folder / "THIRD-PARTY-NOTICES.txt").write_text(text, encoding="utf-8")
@@ -502,7 +629,14 @@ def claim_output(out: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) -> Path:
+def build(
+    out: Path,
+    cache: Path,
+    *,
+    archive: bool,
+    environ: Mapping[str, str],
+    data: Path | None = None,
+) -> Path:
     """Build ``out/orss`` and, with ``archive``, ``out/ORSS-<system>.tar.gz``."""
     target = target_for(platform.system(), platform.machine())
     env = {k: v for k, v in environ.items() if not k.startswith("PYTHON") and k != "VIRTUAL_ENV"}
@@ -513,6 +647,7 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
     mtime = int(env.get("SOURCE_DATE_EPOCH") or _run(["git", "log", "-1", "--format=%ct"], env))
     env["SOURCE_DATE_EPOCH"] = str(mtime)
 
+    files = gather_data(None if data is None else data.resolve(), cache.resolve())
     interpreter = fetch_interpreter(target, cache.resolve())
     wheels = build_wheels(target, out / "wheels", env)
     folder.mkdir()
@@ -520,6 +655,7 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
         tar.extractall(folder, filter="tar")
     install(folder, target, wheels, env)
     scrub_sboms(folder, ROOT)
+    add_data(folder, files)
     write_notices(folder)
     removed = trim(folder)
     _say(f"left out {len(removed)} files and folders")
@@ -556,10 +692,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "release")
     parser.add_argument("--cache", type=Path, default=ROOT / "build" / "release-cache")
+    parser.add_argument("--data", type=Path, help="a folder with the files of the data release")
     parser.add_argument("--no-archive", action="store_true")
     options = parser.parse_args(argv)
     try:
-        build(options.out, options.cache, archive=not options.no_archive, environ=os.environ)
+        build(
+            options.out,
+            options.cache,
+            archive=not options.no_archive,
+            environ=os.environ,
+            data=options.data,
+        )
     except ReleaseError as error:
         print(f"release:\n{error}", file=sys.stderr)  # noqa: T201
         return 1

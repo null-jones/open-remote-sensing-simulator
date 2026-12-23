@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Collection
 from dataclasses import replace
 from functools import cache
 from importlib.resources import files
@@ -307,6 +308,7 @@ def starter_pack(
     created: str | None = None,
     progress: ProgressCallback | None = None,
     examine_all: bool = False,
+    collections: Collection[str] | None = None,
 ) -> MaterialPack:
     """Build the starter reflectance pack (save it with ``pack.save``).
 
@@ -322,6 +324,10 @@ def starter_pack(
         progress: called while the files are read (:data:`ProgressCallback`).
         examine_all: the audit of :func:`~orss.materials.build_pack`: give every other row of
             the release its reason in the exclusion report, instead of counting the rows.
+        collections: build only the part of the pack from these collections (the grey panels
+            are ``orss_synthetic``), reading only their files; default all. The parts of a
+            partition of the collections, merged (:func:`~orss.materials.merge_packs`), are
+            the whole pack.
 
     Returns:
         A :class:`MaterialPack` holding exactly the spectra of
@@ -333,15 +339,23 @@ def starter_pack(
     """
     definition = load_starter_definition()
     folder = _folder(openspeclib_dir)
-    paths = _collection_paths(folder, definition.collections)
-    wanted = {i: name for name, c in definition.classes.items() for i in c.ids}
+    chosen = set([*definition.collections, _SYNTHETIC] if collections is None else collections)
+    paths = _collection_paths(folder, [c for c in definition.collections if c in chosen])
+    wanted = {
+        i: name
+        for name, c in definition.classes.items()
+        for i in c.ids
+        if i.split(":")[0] in chosen
+    }
     request = definition.request.model_copy(
         update={"class_rules": list(class_rule_requests()), "created": created}
     )
     with tempfile.TemporaryDirectory() as scratch:
-        greys = write_grey_panels(Path(scratch) / f"{_SYNTHETIC}.parquet", definition.greys_percent)
+        if _SYNTHETIC in chosen:
+            greys = Path(scratch) / f"{_SYNTHETIC}.parquet"
+            paths = [*paths, write_grey_panels(greys, definition.greys_percent)]
         full = build_pack(
-            [*paths, greys],
+            paths,
             definition.grid(),
             request=request,
             progress=progress,

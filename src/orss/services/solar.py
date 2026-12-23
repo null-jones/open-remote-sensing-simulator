@@ -8,8 +8,9 @@ Without it, :data:`DEFAULT_SOLAR_PATH` under the working directory is used if it
 
 from __future__ import annotations
 
+import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from orss.atmosphere.solar_file import MissingHdf5Error, load_solar_irradiance_netcdf
@@ -40,7 +41,11 @@ class OpenedSun:
 def _load(path: Path) -> SolarSpectrum:
     if path.suffix.lower() in (".nc", ".h5"):
         return load_solar_irradiance_netcdf(path)
-    return load_solar_irradiance_text(path)
+    spectrum = load_solar_irradiance_text(path)
+    # the file's checksum in the label, as for NetCDF: a run's records name the file by it
+    with path.open("rb") as handle:
+        sha256 = hashlib.file_digest(handle, "sha256").hexdigest()
+    return replace(spectrum, label=f"{spectrum.label}; file sha256 {sha256}")
 
 
 def _refusal(message: str) -> SpecValidationError:

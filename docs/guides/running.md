@@ -21,10 +21,10 @@ in the main checkout), the data folder, then what came with ORSS. Each says what
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
-| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
+| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs (a git worktree without one looks in the main checkout), else the `data-v1` files fetched or brought | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
 | Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
-| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
-| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout; else the one fetched or brought | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
+| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout; else the one fetched or brought | `ORSS_GAS_TABLE` |
 
 The sun, the gas table and the models are opened beside the start. Pages answer at once, but a
 job, or the car park example, waits until that is done, so that the same click gives the same
@@ -50,10 +50,9 @@ A wheel built with `uv build` after `mise run studio-build` holds the Web Studio
 documents and the presets, and depends on Embree (where Embree has wheels: not Windows or Linux
 on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install the wheel from
 its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
-never for a release. No material pack comes with it: the flat site and scenes with typed spectra
-work, the car park does not until there are spectra.
-
-Spectra fetched with [`orss data get`](data.md) lie in the data folder.
+never for a release. No data comes in the wheel: the flat site and scenes with typed spectra
+work, and [`orss data get`](data.md) fetches the spectra, the sun and the gas table into the data
+folder. The download of ORSS (the release folder) brings them.
 
 `orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
 running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
@@ -63,6 +62,7 @@ in its data folder, with the same variables winning:
 |---|---|
 | `openspeclib/vX.Y.Z/` | an OpenSpecLib release |
 | `packs/reflectance.parquet`, `packs/leaves.parquet` | saved material packs |
+| `data-v1/` | what `orss data get` fetched of this data release |
 | `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
 | `assets/` | a model library |
 
@@ -105,7 +105,7 @@ read what it saved.
 |---|---|
 | `--output`, `-o` | Output directory; default `outputs/<run name>` (`-preview` added for a preview) |
 | `--preview` | At most 320 pixels a side over the same ground, 8 samples per pixel, a 10 nm transfer step. The atmosphere is computed as for a full run |
-| `--pack` | Material pack file; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
+| `--pack` | Material pack file, or a folder of the data files of `data-v1`; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
 | `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
 | `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
 | `--quiet`, `-q` | No progress lines |
@@ -129,7 +129,7 @@ These environment variables apply to it:
 |---|---|
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. [Get the data](data.md) says how to have it |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
-| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc` under the working directory is used if present, else the synthetic (black body) sun, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`). `orss data get solar` fetches it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
+| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, the measured sun is looked for in a checkout's `data/solar`, the data folder and what came with ORSS ([Get the data](data.md)); with none, the synthetic (black body) sun is used, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`; a download has it). The spectrum's hash is in the input hash, and its file hash in the provenance. A run that used a measured sun or a gas table credits both (see `ATTRIBUTION.md`) |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
@@ -186,7 +186,7 @@ looked into), and leaf transmittances are left to the run.
 |---|---|
 | `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
-| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
+| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, and, under "Data files", the measured sun and the gas table the run used (name, data version, SHA-256, citation, licence, changes; also in provenance as `extra.data_files`), with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
 **Label masks.** `instance_mask` is the object that the most camera samples of a pixel hit first

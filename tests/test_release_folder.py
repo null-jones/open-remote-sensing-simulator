@@ -3,7 +3,8 @@
 Builds the folder for this system, unpacks the archive at another path (with a space and a
 non-ASCII letter), removes the build, and uses what is left with an empty environment: no uv
 or Python on PATH, a home of its own, the folder read-only. Needs uv, the Rust toolchain, a
-built Studio (mise run studio-build), and uv's cache or a network. Some minutes.
+built Studio (mise run studio-build), and uv's cache or a network. Some minutes. The data comes
+from the data release, or from the folder ``ORSS_RELEASE_DATA`` names.
 """
 
 import json
@@ -96,6 +97,8 @@ def _set_writable(folder: Path, writable: bool) -> None:
 
 #: An archive that is already built, to test that very file instead of building one.
 _ARCHIVE = "ORSS_RELEASE_ARCHIVE"
+#: A folder with the files of the data release, to build without downloading them.
+_DATA = "ORSS_RELEASE_DATA"
 
 
 def _build(out: Path) -> Path:
@@ -104,6 +107,8 @@ def _build(out: Path) -> Path:
     if not (_ROOT / "studio" / "dist" / "index.html").is_file():
         pytest.skip("needs a built Studio (mise run studio-build)")
     command = [sys.executable, str(_ROOT / "scripts/build_release.py"), "--out", str(out)]
+    if given := os.environ.get(_DATA):
+        command += ["--data", given]
     done = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
     sys.stdout.write(done.stdout)
     assert done.returncode == 0, done.stderr
@@ -354,11 +359,43 @@ def test_data_list_names_the_users_data_folder(
         if sys.platform == "darwin"
         else home / ".local" / "share" / "orss"
     )
-    # every path it names is in the user's data folder; the catalogue's own text of the ozone
-    # data still says that a gas table is built in a checkout, which is so
-    paths = re.findall(r"(?:data folder|put it at|in use): (.+)", listed)
-    assert "data folder: " in listed, listed
-    assert "put it at: " in listed, listed
+    # every data folder it names is the user's; what is in use came in the folder
+    paths = re.findall(r"data folder: (.+)", listed)
+    assert paths, listed
     assert all(Path(path).is_relative_to(data) for path in paths), listed
+    assert listed.count("included with ORSS") >= 3, listed
     assert str(_ROOT) not in listed
+    assert _snapshot(moved) == before
+
+
+@pytest.mark.slow
+@pytest.mark.external
+def test_a_fresh_folder_without_network_simulates_the_car_park(
+    moved: Path, empty: dict[str, str], tmp_path: Path
+) -> None:
+    """WP-2.14n2 AC4: an empty home, no ORSS_ variable, every proxy at a closed port: the car
+    park is simulated with measured spectra, the measured sun and gas absorption, all of which
+    came in the folder, and ``ATTRIBUTION.md`` credits them."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{probe.getsockname()[1]}"
+    offline = dict.fromkeys(("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"), closed)
+    before = _snapshot(moved)
+    (example,) = moved.glob("python/lib/python*/site-packages/orss/examples/car_park_demo.run.yaml")
+    out = tmp_path / "car park"
+    command = [str(moved / "orss"), "run", str(example), "--preview", "-o", str(out)]
+    done = _run(command, {**empty, **offline}, tmp_path)
+    said = done.stdout + done.stderr
+    assert said.count("included with the application") >= 3, said
+    (attribution,) = out.rglob("ATTRIBUTION.md")
+    credits = attribution.read_text("utf-8")
+    assert "## Data files" in credits
+    assert "TSIS-1 Hybrid Solar Reference Spectrum" in credits
+    assert "Gas absorption table calculated by ORSS (data-v1)" in credits
+    assert "USGS Spectral Library" in credits
+    (document,) = out.rglob("product.zarr/zarr.json")
+    record = json.loads(document.read_text("utf-8"))["attributes"]["provenance"]["extra"]
+    assert [file["version"] for file in record["data_files"]] == ["data-v1", "data-v1"]
+    assert [file["sha256_of"] for file in record["data_files"]] == ["file", "contents"]
+    assert record["gas_table"]["sha256"] == record["data_files"][1]["sha256"]
     assert _snapshot(moved) == before

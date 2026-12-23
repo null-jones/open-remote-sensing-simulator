@@ -237,7 +237,7 @@ def test_the_key_is_never_shown(
     monkeypatch.setattr(lines, "HitranClient", lambda: hitran.HitranClient(opener=refuse))
     monkeypatch.setattr(data_setup, "HitranClient", lines.HitranClient)
     app = build_app(catalogue=catalogue)
-    result = CliRunner().invoke(app, ["data", "get", "gas-table", "--yes", "--json"])
+    result = CliRunner().invoke(app, ["data", "get", "gas-table", "--build", "--yes", "--json"])
     assert result.exit_code == 2, result.output
     assert "HTTP 403" in result.stdout
     assert [u.startswith("https://hitran.org/") and KEY in u for u in asked] == [True]
@@ -291,7 +291,9 @@ def test_get_without_a_name(source: Script, root: Path, catalogue: Catalogue) ->
     done = run(app, ["data", "get", "--yes"])
     assert done.exit_code == 0, done.output
     assert "packs: installed" in done.stdout
-    assert "No HITRAN key" in done.stdout  # the table is not here and there is no key
+    # the table is not here: how to build it is named, the key only where it is built
+    assert "--build" in done.stdout
+    assert "HITRAN key" not in done.stdout
     nothing = run(app, ["data", "get"])
     assert (nothing.exit_code, "Everything ORSS can fetch is here" in nothing.stdout) == (0, True)
 
@@ -343,3 +345,27 @@ def test_an_interrupted_download_of_lines_stops_at_once(tmp_path: Path) -> None:
 
     with pytest.raises(DataCancelledError):
         lines.download_all(tmp_path, None, lambda _: None, check=stop)  # type: ignore[arg-type]
+
+
+def test_get_with_the_shipped_catalogue_offers_data_v1_and_no_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14n2 AC2: in an empty home ``orss data get`` offers the files of data-v1 alone."""
+    for module in (data, find_data):
+        monkeypatch.setattr(module, "data_dir", lambda: tmp_path / "user")
+        monkeypatch.setattr(module, "included_dir", lambda: tmp_path / "none")
+    monkeypatch.setattr(find_data, "_checkout", lambda _: None)
+    for name in ("MATERIAL_PACK", "LEAF_PACK", "OPENSPECLIB_DIR", "SOLAR_SPECTRUM", "GAS_TABLE"):
+        monkeypatch.delenv(f"ORSS_{name}", raising=False)
+    no = CliRunner().invoke(build_app(), ["data", "get"], input="n\n")
+    assert no.exit_code == 1
+    said = no.stdout + no.stderr
+    assert "total to fetch: 21.8 MB" in said
+    assert "HITRAN key" not in said
+    assert "openspeclib" not in said
+    assert [line.split(":")[0] for line in no.stderr.splitlines() if not line.startswith(" ")][
+        :3
+    ] == ["spectra", "solar", "gas-table"]
+    wrong = CliRunner().invoke(build_app(), ["data", "get", "solar", "--build"])
+    assert wrong.exit_code == 1
+    assert "--build needs" in wrong.stderr
