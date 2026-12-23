@@ -64,6 +64,14 @@ def _spec(**values: Any) -> DatasetSpec:
     )  # fmt: skip
 
 
+def _standard(draw: SceneDraw) -> SceneDraw:
+    """The draw on the terminal's fixed plan, which the windows were chosen on."""
+    parameters = {k: v for k, v in draw.parameters.items() if k not in ("layout", "site")}
+    return dataclasses.replace(
+        draw, parameters=parameters, view=dataclasses.replace(draw.view, at_quay=False)
+    )
+
+
 def _render(
     spec: DatasetSpec, draw: SceneDraw, centre: tuple[float, float], work: Path
 ) -> tuple[SceneDocuments, dict[str, Any], Path]:
@@ -167,7 +175,7 @@ def test_wp213k_class_map_agrees_with_the_scene_and_instances_with_what_is_visib
     tmp_path: Path,
 ) -> None:
     spec = _spec()
-    draw = draw_scene(spec, 0)
+    draw = _standard(draw_scene(spec, 0))
     found: dict[str, list[tuple[int, bool]]] = {}
     windows = list(WINDOWS)
     library = AssetLibrary.open([LIBRARY or ""])
@@ -221,7 +229,7 @@ def test_wp213k_class_map_agrees_with_the_scene_and_instances_with_what_is_visib
 
 def test_wp213k_the_same_request_gives_the_same_values(tmp_path: Path) -> None:
     spec = _spec(sensor={"altitude_m": 2000, "chip_px": 64})
-    draw = draw_scene(spec, 1)
+    draw = _standard(draw_scene(spec, 1))
     first = _render(spec, draw, (0.0, 0.0), tmp_path / "a")[1]
     second = _render(spec, draw, (0.0, 0.0), tmp_path / "b")[1]
     assert first["sha256_of_values"] == second["sha256_of_values"]
@@ -232,7 +240,7 @@ def test_wp213k_mixed_pixels_at_5_m_carry_fractions_that_sum_to_one(tmp_path: Pa
         view={"gsd_m": {"min": 5, "max": 5}, "off_nadir_deg": {"min": 0, "max": 0}},
         sensor={"altitude_m": 10_000, "chip_px": 64},
     )
-    draw = draw_scene(spec, 0)
+    draw = _standard(draw_scene(spec, 0))
     out = _render(spec, draw, (0.0, 0.0), tmp_path / "far")[2]
     abundance = np.load(out / "abundance.npy")
     total = abundance.sum(axis=2, dtype=np.float64)
