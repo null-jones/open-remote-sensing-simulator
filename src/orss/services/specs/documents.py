@@ -34,7 +34,7 @@ from pydantic import ValidationError
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import SensorSpec
-from orss.scene.catalog import MaterialCatalog, catalog_problems
+from orss.scene.catalog import MaterialCatalog, catalog_problems, surroundings_problems
 from orss.scene.scatter import scatter_problems
 from orss.scene.spec.models import SceneSpec
 from orss.services.specs import scene_cache, serialization
@@ -350,6 +350,12 @@ def _check_read(
         return _finish_scene(valid, sink, catalog, source)
     for issue in warnings:
         sink.add(issue)
+    if isinstance(data, Mapping) and document == "run":
+        found = surroundings_problems(data, catalog)
+        for issue in issues_from_problems(found, document):
+            sink.add(issue)
+        if found:
+            spec = None
     return _finish_sink(spec, sink, lines, source)
 
 

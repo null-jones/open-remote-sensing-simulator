@@ -52,7 +52,8 @@ its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=
 never for a release. No material pack comes with it: the flat site and scenes with typed spectra
 work, the car park does not until there are spectra.
 
-`orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
+`orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
+running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
 in its data folder, with the same variables winning:
 
 | In the data folder | What |
@@ -67,6 +68,7 @@ in its data folder, with the same variables winning:
 | Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
 | Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
 | Workspace | `~/ORSS` | `~/ORSS` | `~/ORSS` |
+| Log of `orss studio` | `~/Library/Logs/ORSS` | `$XDG_STATE_HOME/orss`, else `~/.local/state/orss` | `%LOCALAPPDATA%\ORSS\logs` |
 
 ## Material packs
 
@@ -337,8 +339,9 @@ print("\n".join(report.lines()))
 - Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.
-- Surfaces in a scene are Lambertian, and leaves also transmit. Layered surfaces (wear, patches,
-  damage) are rendered. Gloss, glass and bare metal cannot yet be written in a scene.
+- Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
+  bare metal ([specs.md](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
+  damage) are rendered. Glossy paint cannot yet be written in a scene.
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([specs.md](specs.md)).

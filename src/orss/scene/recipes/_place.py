@@ -7,7 +7,7 @@ from orss.scene.recipes._common import Document, Materials, mm
 from orss.scene.recipes.assets import Asset, AssetLibrary, used_assets
 
 _CLASS_ROLES = {
-    "glass.windscreen": "glass",
+    "glass.windscreen": "windscreen",
     "glass.window": "glass",
     "polymer.rubber_tyre": "rubber",
     "polymer.pvc": "plastic",
@@ -24,8 +24,11 @@ _CLASS_ROLES = {
 PAINT_VARIANTS = "paint.automotive.*"
 
 
-def role_of(material_class: str) -> str:
-    """The recipe's material for a material class of a manifest; bare metal if unknown."""
+def role_of(material_class: str, category: str = "") -> str:
+    """The recipe's material for a material class of a manifest; bare metal if unknown. The
+    windows of vehicles are tinted, those of anything else clear."""
+    if category == "vehicles" and material_class.startswith("glass.window"):
+        return "side_window"
     if material_class.startswith("paint.automotive."):
         colour = material_class.rsplit(".", 1)[1]
         return f"car_{colour}"
@@ -51,7 +54,9 @@ def mesh_object(
     slots = {}
     for slot in asset.slots:
         painted = paint is not None and PAINT_VARIANTS in slot.variants
-        slots[slot.name] = use(paint if painted and paint else role_of(slot.material_class))
+        slots[slot.name] = use(
+            paint if painted and paint else role_of(slot.material_class, asset.category)
+        )
     transform: Document = {
         "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
         "rotation_deg": [0.0, 0.0, round(heading_deg % 360.0, 2)],

@@ -56,7 +56,7 @@ Paths are under `/api/v1`; `P` is `/projects/{slug}`.
 
 **Ask `GET /info` first.** `renderer.can_simulate` is `true`, `false`, or `null` while the server is still trying (ask again in a second). When `false`, `code` is `renderer_missing` or `renderer_broken`, and `message` and `command` say what to do. `materials_problem` says why spectra cannot be used, or is `null`.
 
-**Errors** are `code`, `message`, `error_type`, `issues`, `field_errors`, `valid` and `details`. Switch on `code`:
+**Errors** are `code`, `message`, `error_type`, `issues`, `field_errors`, `valid` and `details`. Switch on `code` ([all codes](error-codes.md)):
 
 | Status | Meaning |
 |---|---|

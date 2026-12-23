@@ -17,15 +17,20 @@ from orss.core import SpectralGrid
 from orss.errors import MixedScaleError, SpecValidationError
 from orss.io import SpectrumSource
 from orss.render.materials import Curve
+from orss.render.optical_constants import NAMED_CONSTANTS
 from orss.scene.layered import used_spectra
+from orss.scene.smooth import constants_name, reflectance_of
 from orss.scene.spec import (
     ClassSpectrum,
     ConstantSpectrum,
+    GlassMaterial,
     LibrarySpectrum,
     Material,
+    MetalMaterial,
     TabulatedSpectrum,
 )
 from orss.scene.spec.models import SpectrumSource as SpectrumSpec
+from orss.scene.spec.surfaces import LayeredMaterial
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue, json_pointer
 
@@ -48,6 +53,16 @@ def used_materials(scene: SceneSpec) -> tuple[str, ...]:
     return used_spectra(scene)[0]
 
 
+def used_constants(scene: SceneSpec) -> tuple[tuple[str, str], ...]:
+    """``(what, citation)`` of every table of optical constants the scene draws, sorted."""
+    names = {
+        constants_name(material)
+        for name in used_materials(scene)
+        if isinstance(material := scene.materials[name], GlassMaterial | MetalMaterial)
+    }
+    return tuple((NAMED_CONSTANTS[n].label, NAMED_CONSTANTS[n].citation) for n in sorted(names))
+
+
 def needs_pack(scene: SceneSpec, surroundings: SpectrumSpec | None = None) -> bool:
     """Whether any material used by the scene (or the surroundings) comes from a pack."""
     sources = [_source(scene, name) for name in used_materials(scene)]
@@ -59,8 +74,8 @@ def needs_pack(scene: SceneSpec, surroundings: SpectrumSpec | None = None) -> bo
 
 def _source(scene: SceneSpec, name: str) -> SpectrumSpec:
     material = scene.materials[name]
-    assert isinstance(material, Material)  # noqa: S101 - used_materials gives plain ones
-    return material.reflectance
+    assert not isinstance(material, LayeredMaterial)  # noqa: S101 - used_materials: plain
+    return reflectance_of(material)
 
 
 def _warning(document: str, path: str, message: str) -> Issue:
@@ -335,7 +350,8 @@ class RunSpectra:
             self.check(inline, "scene", json_pointer(where[:-1]))
         for name in used_materials(scene):
             material = materials[name]
-            assert isinstance(material, Material)  # noqa: S101 - used_materials gives plain ones
+            if not isinstance(material, Material):
+                continue  # glass and metal: tables of the package, never held at the ends
             source = material.reflectance
             path = json_pointer(["materials", name, "reflectance"])
             self.check(source, "scene", path)

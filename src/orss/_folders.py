@@ -9,6 +9,9 @@ caches                ``~/Library/Caches/orss``         ``%LOCALAPPDATA%\\ORSS\\
 fetched data          ``~/Library/Application           ``%LOCALAPPDATA%\\ORSS\\data``
                       Support/ORSS``                    ``$XDG_DATA_HOME/orss``, else
                                                         ``~/.local/share/orss``
+logs                  ``~/Library/Logs/ORSS``           ``%LOCALAPPDATA%\\ORSS\\logs``
+                                                        ``$XDG_STATE_HOME/orss``, else
+                                                        ``~/.local/state/orss``
 workspace             ``~/ORSS``                        ``~/ORSS``
 ====================  ================================  ==============================
 
@@ -23,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-__all__ = ["cache_dir", "data_dir", "workspace_dir"]
+__all__ = ["cache_dir", "data_dir", "log_dir", "workspace_dir"]
 
 
 def _system() -> str:
@@ -57,6 +60,20 @@ def data_dir() -> Path | None:
         given = Path(os.environ.get("XDG_DATA_HOME", ""))
         # the XDG specification has relative values ignored
         base = given if given.is_absolute() else Path.home() / ".local" / "share"
+        return base / "orss"
+    except RuntimeError:  # no home directory
+        return None
+
+
+def log_dir() -> Path | None:
+    """The folder of the log of ``orss studio``."""
+    try:
+        if _system() == "darwin":
+            return Path.home() / "Library" / "Logs" / "ORSS"
+        if _system() == "win32":
+            return _local_app_data() / "ORSS" / "logs"
+        given = Path(os.environ.get("XDG_STATE_HOME", ""))
+        base = given if given.is_absolute() else Path.home() / ".local" / "state"
         return base / "orss"
     except RuntimeError:  # no home directory
         return None

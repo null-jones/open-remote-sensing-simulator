@@ -22,6 +22,7 @@ from orss.services.geometry.models import GeometryReport, Qualities, QualityChec
 from orss.services.geometry.plan import draw_plan, ground_shapes
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_classes import class_catalog
 from orss.services.specs.acquisition import effective_acquisition
 from orss.services.specs.crosscheck import (
     RunBundle,
@@ -209,7 +210,7 @@ def check_run_file(run_path: Path) -> RunCheck:
     Raises:
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
     """
-    bundle = load_run_bundle(run_path)
+    bundle = load_run_bundle(run_path, catalog=class_catalog())
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
@@ -318,7 +319,8 @@ def check_project_run(
                 texts[pin.kind] = get_document(root, pin.kind, name, pin.revision.revision_id).text
     else:
         run_text, texts, _ = candidate_run(root, run_name, overrides)
-    run_result = check_text(run_text, kind="run")
+    catalog = class_catalog()
+    run_result = check_text(run_text, kind="run", catalog=catalog)
     run = run_result.spec
     if not isinstance(run, RunSpec):  # pragma: no cover - validated above
         raise SpecValidationError(run_result.errors)
@@ -330,7 +332,7 @@ def check_project_run(
         if kind not in texts:
             specs.append(load_preset(kind, reference.preset))
             continue
-        result = check_text(texts[kind], kind=kind, source=reference.path)
+        result = check_text(texts[kind], kind=kind, source=reference.path, catalog=catalog)
         specs.append(result.spec)
         issues += result.issues
     scene, sensor, atmosphere = specs

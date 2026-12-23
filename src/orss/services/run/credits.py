@@ -132,11 +132,12 @@ def attribution_text(
     assets: Sequence[AssetCredit],
     spectra: Sequence[SpectrumSource],
     notices: Sequence[object],
+    constants: Sequence[tuple[str, str]] = (),
     data: SceneProvenance | None = None,
     elevation: tuple[str, str] | None = None,
 ) -> str:
     """The Markdown that goes beside a run's picture; empty if there is nobody to credit."""
-    if not (assets or spectra or notices or data or elevation):
+    if not (assets or spectra or notices or constants or data or elevation):
         return ""
     lines = [
         "# Attribution",
@@ -176,6 +177,16 @@ def attribution_text(
             f"- {citation} Licence: {licence}. Spectra: {', '.join(ids)}."
             for citation, licence, ids in group_sources(spectra)
         ]
+    if constants:
+        lines += [
+            "",
+            "## Optical constants of glass and metals",
+            "",
+            "From the refractiveindex.info database (M. N. Polyanskiy, Sci. Data 11, 94, 2024), "
+            "CC0 1.0.",
+            "",
+        ]
+        lines += [f"- {what}: {citation}." for what, citation in constants]
     if notices:
         lines += ["", "## Notices of the spectral libraries"]
         for notice in notices:
