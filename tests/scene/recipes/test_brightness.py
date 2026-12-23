@@ -1,0 +1,90 @@
+"""WP-1.13j, review finding B1: no recipe may brighten a measured spectrum past reflectance 1.
+
+A run draws one spectrum of a class by its seed, and refuses the scene if the brightest point
+of its mottle takes it above 1. So every spectrum of every class the recipes draw must fit.
+"""
+
+from collections.abc import Iterator
+
+import numpy as np
+import pytest
+from tests.scene.recipes.helpers import spec_of
+
+from orss.scene.layered import compile_scene
+from orss.scene.recipes import car_park, lawn
+from orss.scene.scatter import expand_scatter
+
+MOST = 0.95
+"""The margin left under reflectance 1."""
+
+# The largest reflectance at any wavelength of any spectrum of each class or listed spectrum,
+# from the starter pack of OpenSpecLib v0.3.0 (checked against it by the external test below).
+LARGEST = {
+    "metal.painted": 0.527,
+    "pavement.concrete": 0.519,
+    "roof.asphalt_shingle": 0.207,
+    "soil.dry.loam": 0.541,
+    "soil.dry.sandy_loam": 0.529,
+    "surface.dry_grassland": 0.482,
+    "surface.lawn": 0.481,
+    "surface.pasture": 0.497,
+    "vegetation.dry_litter": 0.683,
+    "vegetation.leaf_broadleaf": 0.495,
+    "wall.brick": 0.705,
+    "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic": 0.509,
+    "slum:A002_sw": 0.202,
+    "slum:A009_sw": 0.112,
+    "slum:R006_sw": 0.148,
+    "slum:R012_sw": 0.217,
+    "slum:R013_sw": 0.238,
+}
+
+
+def _drawn() -> Iterator[tuple[str, float]]:
+    """``(class or spectrum id, brightness factor)`` of every library material of the recipes."""
+    for condition in (0.0, 0.3, 0.5, 1.0):
+        for spectra in ("natural", "measured"):
+            common = {"condition": condition, "spectra": spectra}
+            for document in (
+                lawn(**common),
+                car_park(bays=20, **common),
+                car_park(bays=30, layout="blocks", **common),
+                car_park(bays=20, layout="roadside", **common),
+            ):
+                for m in compile_scene(expand_scatter(spec_of(document))).materials:
+                    if key := getattr(m.spectrum, "class_id", None):
+                        yield key, m.factor
+                    for spectrum in getattr(m.spectrum, "spectrum_ids", None) or ():
+                        yield spectrum, m.factor
+
+
+@pytest.fixture(scope="module")
+def drawn() -> dict[str, float]:
+    """The largest factor each class or spectrum is drawn with."""
+    most: dict[str, float] = {}
+    for key, factor in _drawn():
+        most[key] = max(factor, most.get(key, 0.0))
+    return most
+
+
+def test_wp113j_b1_no_recipe_brightens_a_spectrum_past_one(drawn: dict[str, float]) -> None:
+    over = {k: round(f * LARGEST[k], 3) for k, f in drawn.items() if f * LARGEST[k] > MOST}
+    assert over == {}
+
+
+@pytest.mark.external
+def test_wp113j_b1_the_largest_reflectances_are_those_of_the_pack(
+    drawn: dict[str, float],
+) -> None:
+    from orss.services.pack_cache import cached_starter_pack
+
+    pack = cached_starter_pack()
+    for key, factor in drawn.items():
+        largest = max(
+            float(np.nanmax(values))
+            for record, values in zip(pack.records, pack.values, strict=True)
+            if key in (record.spectrum_id, record.class_name)
+            or record.class_name.startswith(f"{key}.")
+        )
+        assert largest <= LARGEST[key] + 0.0006, key  # recorded to three places
+        assert factor * largest <= MOST, key

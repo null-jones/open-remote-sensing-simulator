@@ -287,7 +287,8 @@ def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
         slabs = slab_footprints(site, params.seed)
         off = [near_footprints(slabs, invert=True)] if slabs else None
         layers.append(
-            _grass.noise("dirt", use("grime"), field, [2.5, 0.6, 0.2, 0.07], softness=1.0,
+            _grass.noise("dirt", use("grime"), min(field, 0.98), [2.5, 0.6, 0.2, 0.07],
+                   softness=1.0,
                    warp=(0.3, 1.0), masks=off)
         )  # fmt: skip
     weeds = pick(params.weeds, c, 0.08, 0.35)

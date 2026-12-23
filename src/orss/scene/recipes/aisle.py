@@ -1,7 +1,7 @@
 """The texture of asphalt along driving aisles that run in any direction.
 
 Every car park layout uses these, so that their asphalt looks alike. A surface holds at most
-32 layers with different names, so each function takes all the aisles of a surface at once and
+64 layers with different names, so each function takes all the aisles of a surface at once and
 returns one layer per effect. The amounts follow the aerial photographs of docs/guides/recipes.md
 where that says so; the others are chosen.
 """

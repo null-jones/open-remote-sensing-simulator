@@ -541,7 +541,7 @@ def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Do
     field = pick(params.dirt, c, 0.02, 0.08)
     if field > 0:
         layers.append(
-            {**_grass.noise("dirt", use("grime"), field, [3.0, 0.6]),
+            {**_grass.noise("dirt", use("grime"), min(field, 0.98), [3.0, 0.6]),
              "spread": 1.5, "modulation": {"scale_m": 11.0, "contrast": 1.0}}
         )  # fmt: skip
     weeds = pick(params.weeds, c, 0.08, 0.35)

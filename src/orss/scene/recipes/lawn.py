@@ -42,6 +42,9 @@ _STRIPE_M = 1.5
 _SOIL_STRENGTH = 0.6
 """Most bare soil shows through turf this far; only a neglected lawn or a path is barer."""
 _SOIL_SCALES_M = [4.0, 1.4, 0.45, 0.15]
+_MOST_COVER = 0.98
+"""A layer over the whole lawn stops short of covering it: a scene may not hold a layer that
+hides those below it completely."""
 
 
 class LawnParams(RecipeParams):
@@ -108,7 +111,8 @@ def _dry_share(params: LawnParams) -> float:
 
 def _dry_areas(params: LawnParams) -> float:
     """The part of the dry share that lies in areas of its own: up to half of it. The turf's
-    blend holds the rest, so that together they cover the share asked for."""
+    blend holds the rest. Areas lie over blend's dry grass too, so the share of the lawn that
+    is dry is less than the parameter: about 0.47 of 0.6 and 0.71 of 0.9 asked for."""
     dry = _dry_share(params)
     return round(dry / 2 * min(1.0, dry / 0.2), 4)
 
@@ -245,8 +249,8 @@ def _layers(
     if bare > 0:
         seed = int(stream(params.seed, "bare_pattern").integers(2**31))
         for name, material, cover, strength in (
-            ("bare_straw", use("grass_dry"), min(1.8 * bare / through, 1.0), 0.6),
-            ("bare_patches", use("soil"), min(bare / through, 1.0), through),
+            ("bare_straw", use("grass_dry"), min(1.8 * bare / through, _MOST_COVER), 0.6),
+            ("bare_patches", use("soil"), min(bare / through, _MOST_COVER), through),
         ):
             layers.append(
                 {**_grass.noise(name, material, cover, _SOIL_SCALES_M), "seed": seed,
