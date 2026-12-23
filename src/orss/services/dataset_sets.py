@@ -7,11 +7,11 @@ a path.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -28,6 +28,7 @@ from orss.errors import (
     RevisionConflictError,
 )
 from orss.services.dataset_kinds import dataset_document, kind_of
+from orss.services.dataset_view import JOURNAL, open_view, read_journal, time_left_s
 from orss.services.file_lock import held
 from orss.services.jobs.models import ACTIVE_STATES, JobStatus
 from orss.services.projects import (
@@ -128,14 +129,6 @@ def _names(root: str) -> list[str]:
             return names
 
 
-@dataclass(frozen=True)
-class _Made:
-    ids: tuple[str, ...] = ()
-    count: int | None = None
-    complete: bool = True
-    bytes: int = 0
-
-
 def _size(folder: Path) -> int:
     total = 0
     for base, _, files in os.walk(folder):
@@ -147,24 +140,7 @@ def _size(folder: Path) -> int:
     return total
 
 
-def _made(root: str, job: JobStatus) -> _Made:
-    """The images a build has made, so far as its folder says."""
-    from orss.services.datasets import load_dataset
-
-    if job.output_path is None:
-        return _Made()
-    folder = Path(root) / job.output_path / "dataset"
-    if not (folder / "dataset.json").is_file():
-        return _Made()
-    try:
-        ids = tuple(sorted(p.name for p in (folder / "chips").iterdir() if p.is_dir()))
-        spec = load_dataset((folder / "dataset.yaml").read_bytes())
-    except (OSError, OrssError):
-        return _Made()
-    return _Made(ids, spec.count, len(ids) >= spec.count, _size(folder))
-
-
-def _state(job: JobStatus, made: _Made) -> SetState:
+def _state(job: JobStatus, complete: bool) -> SetState:
     if job.state == "queued":
         return "queued"
     if job.state in ("starting", "running"):
@@ -175,14 +151,15 @@ def _state(job: JobStatus, made: _Made) -> SetState:
         # the computer was switched off, or the worker was killed: nothing is wrong to remove
         crashed = job.error is not None and job.error.code == "worker_crashed"
         return "paused" if crashed else "failed"
-    return "ready" if made.complete else "failed"
+    return "ready" if complete else "failed"
 
 
-def _summary(root: str, name: str, jobs: list[JobStatus]) -> DatasetSummary:
+def _summary(runner: JobRunner, root: str, name: str, jobs: list[JobStatus]) -> DatasetSummary:
     head = get_document(root, "dataset", name).revision
     spec = _spec(root, name)
     latest = jobs[0] if jobs else None
-    made = _made(root, latest) if latest else _Made()
+    view = open_view(runner, latest.job_id) if latest else None
+    made = tuple(sorted(view.made)) if view else ()
     changed = False
     updated = head.timestamp_utc
     if latest is not None:
@@ -190,18 +167,23 @@ def _summary(root: str, name: str, jobs: list[JobStatus]) -> DatasetSummary:
         built = get_document(root, "dataset", name, pinned.revision_id).revision
         changed = built.content_hash != head.content_hash
         updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
-    state: SetState = "draft" if latest is None else _state(latest, made)
+    state: SetState = "draft"
+    size = 0
+    if latest is not None and view is not None:
+        state = _state(latest, view.finished and len(made) >= view.count)
+        size = sum(_size(view.made[k]) for k in made)
     return DatasetSummary(
         name=name,
         title=_title(name, spec),
         kind=kind_of(spec),
-        count=made.count if state == "ready" and made.count else spec.count,
-        made=len(made.ids),
+        count=view.count if view and view.count else spec.count,
+        made=len(made),
         job_id=None if latest is None else latest.job_id,
         changed=changed,
         state=state,
-        bytes=made.bytes,
-        cover=made.ids[:_COVER],
+        left_s=time_left_s(view) if view else None,
+        bytes=size,
+        cover=made[:_COVER],
         updated_utc=updated,
     )
 
@@ -214,7 +196,7 @@ def list_datasets(runner: JobRunner, root: str, slug: str) -> DatasetList:
     problems: list[str] = []
     for name in _names(root):
         try:
-            found.append(_summary(root, name, jobs.get(name, [])))
+            found.append(_summary(runner, root, name, jobs.get(name, [])))
         except OrssError as exc:
             problems.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
     return DatasetList(datasets=tuple(found), problems=tuple(problems))
@@ -300,7 +282,7 @@ def create_dataset(
         if not saved.valid:
             why = "; ".join(f"{i.path}: {i.message}" for i in saved.issues[:5])
             raise InvalidArgumentError(f"the dataset cannot be saved: {why}")
-    return _summary(root, chosen, [])
+    return _summary(runner, root, chosen, [])
 
 
 def delete_dataset(runner: JobRunner, root: str, slug: str, name: str) -> DeletedDataset:
@@ -343,11 +325,12 @@ _KEY = re.compile(r"[0-9a-f]{32}")
 
 def _cache_keys(root: str, job: JobStatus) -> set[str]:
     """The cache folders a build used."""
-    import json
-
     if job.output_path is None:
         return set()
-    try:
+    key = read_journal(Path(root) / job.output_path / JOURNAL).key
+    if key is not None:
+        return {key}
+    try:  # a set made before builds kept a journal
         marker = json.loads(
             (Path(root) / job.output_path / "dataset" / "dataset.json").read_text("utf-8")
         )

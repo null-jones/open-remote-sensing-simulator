@@ -1200,7 +1200,7 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "view_dataset_chip",
-        "One chip of a finished build as a picture with its vehicle boxes.",
+        "One chip of a build, running or finished, as a picture with its vehicle boxes.",
         ViewChip,
         _view_chip,
         operation="dataset.build",

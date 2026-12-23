@@ -358,6 +358,25 @@ alone; a set being built is not removed.
 
 A build estimated over 24 hours, or needing more than half of the free disk, is refused until
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
-those of the first 2000 scenes, scaled. Two builds of one dataset
-at the same time share the cache: one renders a chip while the other waits for it. A cancelled or failed build is submitted
-again: finished chips are not rendered again.
+those of the first 2000 scenes, scaled.
+
+**A build one can see into.** The list, the report and the pictures answer while the build runs,
+after it was cancelled or failed, and after the server was restarted. The build writes a line per
+image to `outputs/<job>/chips.jsonl`; a line that is not finished is not read, and only images
+whose files are complete are listed.
+
+| HTTP (under `/api/v1/jobs/{id}/dataset`) | |
+|---|---|
+| `GET .../chips?split=&class=&state=&after=&limit=` | the images made: split, objects per class, `made` or `reused`, seconds, noise over the rule; `state=failed` for those that failed |
+| `GET .../chips/{chip}` | its boxes, what was drawn for it, its noise and its files |
+| `GET .../chips/{chip}/picture.png?layer=&size=` | layer `none`, `objects`, `classes`, `materials` or `shadow`, 16 to 2048 px; with an ETag |
+| `GET` (the report itself) | also `made`, `finishable`, `left_s` (after two images) and counts per class |
+| `POST .../resume` `{"made_only": false}` | a new job for the same document revision, whatever the document says by now; images made are not rendered again |
+
+With `made_only` nothing is rendered: the set is finished from the images of the first scenes that
+have all theirs (`finishable` says how many), its `count` set to match, and `orss dataset check`
+passes it. Same document and seed give the same images however the build got there.
+
+One build of a dataset runs at a time, over all projects of the workspace; the next one waits
+(queued) while simulations go on. The computer is kept from sleeping while a build runs (macOS
+and Windows).

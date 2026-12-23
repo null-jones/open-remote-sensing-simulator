@@ -3,12 +3,22 @@
 A build is submitted, watched and cancelled with the job routes.
 """
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Response
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from orss.api.conditional import unchanged
 from orss.api.context import ContextDep
+from orss.services.dataset_jobs import (
+    DatasetReport,
+    ProjectDatasetPlan,
+    chip_picture_png,
+    contact_sheet_png,
+    dataset_report,
+    plan_project_dataset,
+    resume_dataset,
+)
 from orss.services.dataset_kinds import DatasetKind, dataset_kinds
 from orss.services.dataset_sets import (
     DatasetList,
@@ -18,14 +28,16 @@ from orss.services.dataset_sets import (
     delete_dataset,
     list_datasets,
 )
-from orss.services.dataset_jobs import (
-    DatasetReport,
-    ProjectDatasetPlan,
-    chip_picture_png,
-    contact_sheet_png,
-    dataset_report,
-    plan_project_dataset,
+from orss.services.dataset_view import (
+    ChipDetail,
+    ChipPage,
+    chip_detail,
+    chip_etag,
+    chip_page,
+    chip_picture,
+    open_view,
 )
+from orss.services.jobs import JobStatus
 
 __all__ = ["router"]
 
@@ -36,11 +48,10 @@ _PNG: dict[int | str, dict[str, Any]] = {
 }
 
 
-class ChipPage(BaseModel):
-    model_config = ConfigDict(frozen=True)
+class ResumeDataset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    chip_ids: tuple[str, ...]
-    next_cursor: str | None
+    made_only: StrictBool = False
 
 
 class NewDataset(BaseModel):
@@ -97,9 +108,65 @@ def report(job_id: str, context: ContextDep, cursor: str | None = None) -> Datas
 
 
 @router.get("/jobs/{job_id}/dataset/chips", operation_id="listDatasetChips")
-def chips(job_id: str, context: ContextDep, cursor: str | None = None) -> ChipPage:
-    found = dataset_report(context.runner, job_id, cursor)
-    return ChipPage(chip_ids=found.chip_ids, next_cursor=found.next_cursor)
+def chips(
+    job_id: str,
+    context: ContextDep,
+    cursor: str | None = None,
+    split: str | None = None,
+    class_id: Annotated[str | None, Query(alias="class")] = None,
+    state: str | None = None,
+    after: str | None = None,
+    limit: int = 50,
+) -> ChipPage:
+    """The images made so far (and those that failed), in every state of the build. ``after``
+    gives those of higher numbers, which is what is new."""
+    return chip_page(
+        open_view(context.runner, job_id),
+        cursor=cursor,
+        split=split,
+        class_id=class_id,
+        state=state,
+        after=after,
+        limit=limit,
+    )
+
+
+@router.get("/jobs/{job_id}/dataset/chips/{chip}", operation_id="getDatasetChip")
+def chip(job_id: str, chip: str, context: ContextDep) -> ChipDetail:
+    """One image: what was drawn for it, its objects, noise and files."""
+    return chip_detail(open_view(context.runner, job_id), job_id, chip)
+
+
+@router.get(
+    "/jobs/{job_id}/dataset/chips/{chip}/picture.png",
+    operation_id="getDatasetChipPicture",
+    response_class=Response,
+    responses={**_PNG, 304: {"description": "The client's copy (If-None-Match) is current."}},
+)
+def picture(
+    job_id: str,
+    chip: str,
+    request: Request,
+    context: ContextDep,
+    layer: str = "none",
+    size: int = 128,
+) -> Response:
+    """One image as a PNG of ``size`` pixels, showing ``layer`` (none, objects, classes,
+    materials or shadow)."""
+    view = open_view(context.runner, job_id)
+    etag = chip_etag(view, job_id, chip, layer, size)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if unchanged(request, etag):
+        return Response(status_code=304, headers=headers)
+    png = chip_picture(view, job_id, chip, layer, size)
+    return Response(png, media_type="image/png", headers=headers)
+
+
+@router.post("/jobs/{job_id}/dataset/resume", operation_id="resumeDataset", status_code=202)
+def resume(job_id: str, context: ContextDep, body: ResumeDataset | None = None) -> JobStatus:
+    """A new job that renders only what the build has not made, on the document revision it
+    was given; with ``made_only``, none: the set of the images made so far."""
+    return resume_dataset(context.runner, job_id, made_only=bool(body and body.made_only))
 
 
 @router.get(

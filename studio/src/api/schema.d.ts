@@ -205,8 +205,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Chips */
+        /**
+         * Chips
+         * @description The images made so far (and those that failed), in every state of the build. ``after``
+         *     gives those of higher numbers, which is what is new.
+         */
         get: operations["listDatasetChips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chip
+         * @description One image: what was drawn for it, its objects, noise and files.
+         */
+        get: operations["getDatasetChip"];
         put?: never;
         post?: never;
         delete?: never;
@@ -232,6 +256,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}/picture.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Picture
+         * @description One image as a PNG of ``size`` pixels, showing ``layer`` (none, objects, classes,
+         *     materials or shadow).
+         */
+        get: operations["getDatasetChipPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}/dataset/contact-sheet.png": {
         parameters: {
             query?: never;
@@ -243,6 +288,27 @@ export interface paths {
         get: operations["getDatasetContactSheet"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume
+         * @description A new job that renders only what the build has not made, on the document revision it
+         *     was given; with ``made_only``, none: the set of the images made so far.
+         */
+        post: operations["resumeDataset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1181,12 +1247,126 @@ export interface components {
              */
             path: string;
         };
+        /** ChipDetail */
+        ChipDetail: {
+            /**
+             * Draw
+             * @default []
+             */
+            draw: components["schemas"]["DrawnValue"][];
+            /** Error */
+            error?: string | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["ImageFile"][];
+            /** Id */
+            id: string;
+            /**
+             * Noise
+             * @description Renderer noise as a share of the sensor's, worst region.
+             */
+            noise?: number | null;
+            /**
+             * Noise Over Rule
+             * @default false
+             */
+            noise_over_rule: boolean;
+            /**
+             * Objects
+             * @description Objects with boxes, by class.
+             */
+            objects: {
+                [key: string]: number;
+            };
+            /**
+             * Objects List
+             * @default []
+             */
+            objects_list: components["schemas"]["ImageObject"][];
+            /** Recipe */
+            recipe: string;
+            /** Seconds */
+            seconds?: number | null;
+            /** Split */
+            split: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "made" | "reused" | "failed";
+        };
         /** ChipPage */
         ChipPage: {
-            /** Chip Ids */
+            /**
+             * Chip Ids
+             * @description The images of this page that have pictures.
+             */
             chip_ids: string[];
+            /**
+             * Chips
+             * @default []
+             */
+            chips: components["schemas"]["ChipSummary"][];
             /** Next Cursor */
-            next_cursor: string | null;
+            next_cursor?: string | null;
+        };
+        /** ChipSummary */
+        ChipSummary: {
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Noise Over Rule
+             * @default false
+             */
+            noise_over_rule: boolean;
+            /**
+             * Objects
+             * @description Objects with boxes, by class.
+             */
+            objects: {
+                [key: string]: number;
+            };
+            /** Recipe */
+            recipe: string;
+            /** Seconds */
+            seconds?: number | null;
+            /** Split */
+            split: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "made" | "reused" | "failed";
+        };
+        /**
+         * ClassCount
+         * @description One class in the images made so far, by split.
+         */
+        ClassCount: {
+            /**
+             * Area
+             * @description Share of the pixels.
+             */
+            area: number;
+            /** Few */
+            few?: ("test" | "train") | null;
+            /** Id */
+            id: string;
+            /** Images */
+            images: {
+                [key: string]: number;
+            };
+            /**
+             * Objects
+             * @description None: no boxes.
+             */
+            objects?: {
+                [key: string]: number;
+            } | null;
         };
         /**
          * ClassForecast
@@ -1434,6 +1614,11 @@ export interface components {
             class_share: {
                 [key: string]: number;
             };
+            /**
+             * Classes
+             * @default []
+             */
+            classes: components["schemas"]["ClassCount"][];
             /** Complete */
             complete: boolean;
             /** Dataset */
@@ -1451,6 +1636,12 @@ export interface components {
              */
             failures: components["schemas"]["FailureCause"][];
             /**
+             * Finishable
+             * @description The images that finishing the set now would keep.
+             * @default 0
+             */
+            finishable: number;
+            /**
              * First Failed Checks
              * @default []
              */
@@ -1459,6 +1650,13 @@ export interface components {
             for_release: boolean;
             /** Job Id */
             job_id: string;
+            /** Left S */
+            left_s?: number | null;
+            /**
+             * Made
+             * @default 0
+             */
+            made: number;
             /**
              * Near Duplicates
              * @default 0
@@ -1798,6 +1996,15 @@ export interface components {
              */
             text_format: "yaml" | "json";
         };
+        /** DrawnValue */
+        DrawnValue: {
+            /** Title */
+            title: string;
+            /** Unit */
+            unit?: string | null;
+            /** Value */
+            value: string | number;
+        };
         /** EstimateRequest */
         EstimateRequest: {
             /** Operation */
@@ -2052,6 +2259,13 @@ export interface components {
              */
             total: number;
         };
+        /** ImageFile */
+        ImageFile: {
+            /** Bytes */
+            bytes: number;
+            /** Name */
+            name: string;
+        };
         /**
          * ImageInfo
          * @description What an image shows. Image pixel ``i`` is centred on source pixel
@@ -2103,6 +2317,26 @@ export interface components {
              * @description Image width, pixels.
              */
             width: number;
+        };
+        /** ImageObject */
+        ImageObject: {
+            /**
+             * Bbox Px
+             * @description x, y, width, height in pixels.
+             */
+            bbox_px: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Class */
+            class: string;
+            /**
+             * Inside
+             * @description Share of the object's outline within the image.
+             */
+            inside: number;
         };
         /** ImageSummary */
         ImageSummary: {
@@ -3360,6 +3594,14 @@ export interface components {
              */
             message?: string | null;
         };
+        /** ResumeDataset */
+        ResumeDataset: {
+            /**
+             * Made Only
+             * @default false
+             */
+            made_only: boolean;
+        };
         /**
          * RevisionInfo
          * @description One immutable revision of a document (its record; the text is fetched separately).
@@ -4528,6 +4770,11 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string | null;
+                split?: string | null;
+                class?: string | null;
+                state?: string | null;
+                after?: string | null;
+                limit?: number;
             };
             header?: never;
             path: {
@@ -4544,6 +4791,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChipPage"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getDatasetChip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                chip: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChipDetail"];
                 };
             };
             /** @description The request was refused. */
@@ -4607,6 +4895,57 @@ export interface operations {
             };
         };
     };
+    getDatasetChipPicture: {
+        parameters: {
+            query?: {
+                layer?: string;
+                size?: number;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+                chip: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getDatasetContactSheet: {
         parameters: {
             query?: never;
@@ -4625,6 +4964,50 @@ export interface operations {
                 };
                 content: {
                     "image/png": string;
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    resumeDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeDataset"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
                 };
             };
             /** @description The request was refused. */

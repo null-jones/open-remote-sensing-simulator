@@ -94,6 +94,7 @@ message: codes do not change once released.
 | `job_error` | `JobError` | Base class for errors raised by the job runner (`orss.services.jobs`). `code` is a stable machine-readable name, `field_errors` lists `(field path, problem)` pairs when a field is at fault, and `valid` lists the accepted values or names when there is a closed set (for example the registered operations). The runner's models carry the same three things in `orss.services.jobs.JobErrorInfo`. `details` carries structured data for programs (see each subclass); `orss.services.errors_info.error_info` returns it. |
 | `job_not_finished` | `JobNotFinishedError` | A result was asked for a job that has not reached a final state; poll its status or wait for it first. |
 | `job_storage_error` | `JobStorageError` | The jobs directory cannot be read or written (deleted, read-only, disk full, no permission). The message names the path and the operating-system error. `details`: `path` (the jobs directory) and `os_error` (the error's text). |
+| `nothing_made` | `NothingMadeError` | A dataset build was asked to finish with the images made so far, and there are none. |
 | `preview_not_available` | `PreviewNotAvailableError` | The job has no picture to show: it has not published one yet, it ended without succeeding, or it makes none. |
 | `unknown_job` | `UnknownJobError` | No job with this id exists in the jobs directory. |
 | `unknown_operation` | `UnknownOperationError` | No operation is registered under the given name; `valid` lists the registered names. |

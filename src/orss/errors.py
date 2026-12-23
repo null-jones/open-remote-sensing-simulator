@@ -1441,6 +1441,12 @@ class JobNotFinishedError(JobError):
     code = "job_not_finished"
 
 
+class NothingMadeError(JobError):
+    """A dataset build was asked to finish with the images made so far, and there are none."""
+
+    code = "nothing_made"
+
+
 class CorruptJobStateError(JobError):
     """A job's state file is missing, truncated or does not match its schema. The message names
     the file; the job directory is left untouched for inspection."""

@@ -38,6 +38,7 @@ _CONFLICT = (
     "project_busy",
     "dataset_exists",
     "job_not_finished",
+    "nothing_made",
     "idempotency_conflict",
     "patch_test_failed",
     "store_changed",

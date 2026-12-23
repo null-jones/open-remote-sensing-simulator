@@ -179,13 +179,129 @@
         "title": "Change",
         "type": "object"
       },
+      "ChipDetail": {
+        "additionalProperties": false,
+        "properties": {
+          "draw": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DrawnValue"
+            },
+            "title": "Draw",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImageFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "noise": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Renderer noise as a share of the sensor's, worst region.",
+            "title": "Noise"
+          },
+          "noise_over_rule": {
+            "default": false,
+            "title": "Noise Over Rule",
+            "type": "boolean"
+          },
+          "objects": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Objects with boxes, by class.",
+            "title": "Objects",
+            "type": "object"
+          },
+          "objects_list": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ImageObject"
+            },
+            "title": "Objects List",
+            "type": "array"
+          },
+          "recipe": {
+            "title": "Recipe",
+            "type": "string"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "split": {
+            "title": "Split",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "made",
+              "reused",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "split",
+          "recipe",
+          "state",
+          "objects"
+        ],
+        "title": "ChipDetail",
+        "type": "object"
+      },
       "ChipPage": {
+        "additionalProperties": false,
         "properties": {
           "chip_ids": {
+            "description": "The images of this page that have pictures.",
             "items": {
               "type": "string"
             },
             "title": "Chip Ids",
+            "type": "array"
+          },
+          "chips": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ChipSummary"
+            },
+            "title": "Chips",
             "type": "array"
           },
           "next_cursor": {
@@ -201,10 +317,138 @@
           }
         },
         "required": [
-          "chip_ids",
-          "next_cursor"
+          "chip_ids"
         ],
         "title": "ChipPage",
+        "type": "object"
+      },
+      "ChipSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "noise_over_rule": {
+            "default": false,
+            "title": "Noise Over Rule",
+            "type": "boolean"
+          },
+          "objects": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Objects with boxes, by class.",
+            "title": "Objects",
+            "type": "object"
+          },
+          "recipe": {
+            "title": "Recipe",
+            "type": "string"
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "split": {
+            "title": "Split",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "made",
+              "reused",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "split",
+          "recipe",
+          "state",
+          "objects"
+        ],
+        "title": "ChipSummary",
+        "type": "object"
+      },
+      "ClassCount": {
+        "additionalProperties": false,
+        "description": "One class in the images made so far, by split.",
+        "properties": {
+          "area": {
+            "description": "Share of the pixels.",
+            "title": "Area",
+            "type": "number"
+          },
+          "few": {
+            "anyOf": [
+              {
+                "enum": [
+                  "test",
+                  "train"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Few"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "images": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Images",
+            "type": "object"
+          },
+          "objects": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None: no boxes.",
+            "title": "Objects"
+          }
+        },
+        "required": [
+          "id",
+          "images",
+          "area"
+        ],
+        "title": "ClassCount",
         "type": "object"
       },
       "ClassForecast": {
@@ -783,6 +1027,14 @@
             "title": "Class Share",
             "type": "object"
           },
+          "classes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ClassCount"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
           "complete": {
             "title": "Complete",
             "type": "boolean"
@@ -808,6 +1060,12 @@
             "title": "Failures",
             "type": "array"
           },
+          "finishable": {
+            "default": 0,
+            "description": "The images that finishing the set now would keep.",
+            "title": "Finishable",
+            "type": "integer"
+          },
           "first_failed_checks": {
             "default": [],
             "items": {
@@ -823,6 +1081,22 @@
           "job_id": {
             "title": "Job Id",
             "type": "string"
+          },
+          "left_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left S"
+          },
+          "made": {
+            "default": 0,
+            "title": "Made",
+            "type": "integer"
           },
           "near_duplicates": {
             "default": 0,
@@ -1488,6 +1762,46 @@
         "title": "DocumentWrite",
         "type": "object"
       },
+      "DrawnValue": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "title",
+          "value"
+        ],
+        "title": "DrawnValue",
+        "type": "object"
+      },
       "EstimateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2032,6 +2346,25 @@
         "title": "HistoryResult",
         "type": "object"
       },
+      "ImageFile": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bytes"
+        ],
+        "title": "ImageFile",
+        "type": "object"
+      },
       "ImageInfo": {
         "additionalProperties": false,
         "description": "What an image shows. Image pixel ``i`` is centred on source pixel\n``row + i * f + (f - 1) / 2`` (``col`` likewise), ``f`` being ``downsample_factor``; the last\nblock holds only what is left of the window.",
@@ -2141,6 +2474,48 @@
           "height"
         ],
         "title": "ImageInfo",
+        "type": "object"
+      },
+      "ImageObject": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox_px": {
+            "description": "x, y, width, height in pixels.",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Bbox Px",
+            "type": "array"
+          },
+          "class": {
+            "title": "Class",
+            "type": "string"
+          },
+          "inside": {
+            "description": "Share of the object's outline within the image.",
+            "title": "Inside",
+            "type": "number"
+          }
+        },
+        "required": [
+          "class",
+          "bbox_px",
+          "inside"
+        ],
+        "title": "ImageObject",
         "type": "object"
       },
       "ImageSummary": {
@@ -5011,6 +5386,18 @@
         "title": "RendererInfo",
         "type": "object"
       },
+      "ResumeDataset": {
+        "additionalProperties": false,
+        "properties": {
+          "made_only": {
+            "default": false,
+            "title": "Made Only",
+            "type": "boolean"
+          }
+        },
+        "title": "ResumeDataset",
+        "type": "object"
+      },
       "RevisionInfo": {
         "additionalProperties": false,
         "description": "One immutable revision of a document (its record; the text is fetched separately).",
@@ -7237,6 +7624,7 @@
     },
     "/api/v1/jobs/{job_id}/dataset/chips": {
       "get": {
+        "description": "The images made so far (and those that failed), in every state of the build. ``after``\ngives those of higher numbers, which is what is new.",
         "operationId": "listDatasetChips",
         "parameters": [
           {
@@ -7262,6 +7650,80 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "split",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Split"
+            }
+          },
+          {
+            "in": "query",
+            "name": "class",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Class"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
             }
           }
         ],
@@ -7298,6 +7760,68 @@
           }
         },
         "summary": "Chips",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}": {
+      "get": {
+        "description": "One image: what was drawn for it, its objects, noise and files.",
+        "operationId": "getDatasetChip",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chip",
+            "required": true,
+            "schema": {
+              "title": "Chip",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChipDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Chip",
         "tags": [
           "datasets"
         ]
@@ -7365,6 +7889,92 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}/picture.png": {
+      "get": {
+        "description": "One image as a PNG of ``size`` pixels, showing ``layer`` (none, objects, classes,\nmaterials or shadow).",
+        "operationId": "getDatasetChipPicture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chip",
+            "required": true,
+            "schema": {
+              "title": "Chip",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "layer",
+            "required": false,
+            "schema": {
+              "default": "none",
+              "title": "Layer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "default": 128,
+              "title": "Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "The client's copy (If-None-Match) is current."
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Picture",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/dataset/contact-sheet.png": {
       "get": {
         "operationId": "getDatasetContactSheet",
@@ -7413,6 +8023,76 @@
           }
         },
         "summary": "Contact Sheet",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/resume": {
+      "post": {
+        "description": "A new job that renders only what the build has not made, on the document revision it\nwas given; with ``made_only``, none: the set of the images made so far.",
+        "operationId": "resumeDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResumeDataset"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Resume",
         "tags": [
           "datasets"
         ]

@@ -14,21 +14,46 @@ import math
 import re
 import shutil
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from orss import _os
 from orss.errors import (
     InvalidCursorError,
     InvalidJobParametersError,
     InvalidJobRequestError,
+    JobNotFinishedError,
+    NothingMadeError,
     OrssError,
     ProductNotFoundError,
+    ProjectBusyError,
+)
+from orss.services.dataset_sets import dataset_jobs_of, project_sets_locked
+from orss.services.dataset_view import (
+    CHIP_ID,
+    JOURNAL,
+    BuildView,
+    ClassCount,
+    Journal,
+    append_line,
+    class_counts,
+    journal_chain,
+    open_view,
+    read_journal,
+    split_counts,
+    time_left_s,
 )
 from orss.services.jobs.context import JobContext
-from orss.services.jobs.models import CostEstimate, JobInput, JobStatus, OperationSpec
+from orss.services.jobs.models import (
+    ACTIVE_STATES,
+    CostEstimate,
+    JobInput,
+    JobStatus,
+    OperationSpec,
+)
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
 from orss.services.projects import get_document, resolve_in_project
 
@@ -46,11 +71,13 @@ __all__ = [
     "admit_build_dataset",
     "build_project_dataset",
     "chip_picture_png",
+    "chip_seconds",
     "contact_sheet_png",
     "dataset_report",
     "estimate_build_dataset",
     "plan_project_dataset",
     "register_dataset_operation",
+    "resume_dataset",
 ]
 
 OPERATION = "dataset.build"
@@ -66,7 +93,6 @@ _OUTPUT = "dataset"
 _PAGE = 50
 _IDS_PER_CAUSE = 10
 _CAUSES = 5
-_CHIP_ID = re.compile(r"[0-9]{5,6}")
 
 
 class _Model(BaseModel):
@@ -83,6 +109,17 @@ class BuildDatasetParameters(BaseModel):
         default=False,
         description="The user agreed to a build estimated over 24 hours or needing more than "
         "half of the free disk. Ask them first.",
+    )
+    resume_of: str | None = Field(
+        default=None,
+        max_length=64,
+        pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$",
+        description="The build this one goes on from (set by resuming it).",
+    )
+    made_only: StrictBool = Field(
+        default=False,
+        description="Render nothing: finish the set with the images made so far, from the "
+        "first on. Needs resume_of.",
     )
 
 
@@ -153,6 +190,18 @@ class DatasetReport(_Model):
     output: str | None = None
     chip_ids: tuple[str, ...] = ()
     next_cursor: str | None = None
+    made: int = 0
+    finishable: int = Field(
+        default=0, description="The images that finishing the set now would keep."
+    )
+    left_s: float | None = None
+    classes: tuple[ClassCount, ...] = ()
+
+
+def chip_seconds(spec: DatasetSpec, recipe: str) -> float:
+    """The estimated seconds to make one image of ``recipe``."""
+    spp = getattr(spec.samples_per_pixel, recipe)
+    return float(_CHIP_FIXED_S + _CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp)
 
 
 def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[str, int]]:
@@ -160,14 +209,8 @@ def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dic
     from orss.services.datasets import plan_dataset
 
     plan = plan_dataset(spec)
-    pixels = spec.sensor.chip_px**2
     seconds = math.fsum(
-        count
-        * (
-            _CHIP_FIXED_S
-            + _CHIP_S_PER_PIXEL_SAMPLE * pixels * getattr(spec.samples_per_pixel, recipe)
-        )
-        for recipe, count in plan.recipes.items()
+        count * chip_seconds(spec, recipe) for recipe, count in plan.recipes.items()
     )
     return seconds, 2 * plan.bytes, plan.splits, plan.recipes
 
@@ -198,6 +241,8 @@ def estimate_build_dataset(
             basis="order of magnitude only: no dataset is named here; a submitted job states "
             "its own estimate",
         )
+    if parameters.made_only:
+        return CostEstimate(time_s=60.0, confidence="low", basis="nothing is rendered")
     try:
         item = _pinned(inputs)
         seconds, disk, _, _ = estimate_of_spec(_document(root, item.name, item.revision_id))
@@ -277,19 +322,32 @@ def plan_project_dataset(root: str, name: str) -> ProjectDatasetPlan:
     )
 
 
+def _earlier(path: Path, item: JobInput) -> Journal:
+    """The journal of the build that is being finished."""
+    journal = read_journal(path)
+    said = (journal.start.get("dataset"), journal.start.get("revision_id"))
+    if journal.key is None or said != (item.name, item.revision_id):
+        raise NothingMadeError(
+            "the earlier build of this set left no record of its images; resume it instead"
+        )
+    return journal
+
+
 def build_project_dataset(
     parameters: BuildDatasetParameters,
     context: JobContext,
     render: Renderer | None = None,
 ) -> BuildDatasetResult:
     """Build the pinned dataset into the job's output directory."""
-    from orss.services.datasets import build_dataset
+    from orss.services.datasets import build_dataset, finish_dataset
     from orss.services.recipes import asset_library
     from orss.services.run import open_materials
 
     output = context.output_dir
     if output is None:
         raise InvalidJobRequestError("dataset.build needs a project")
+    if parameters.made_only and parameters.resume_of is None:
+        raise InvalidJobRequestError("made_only goes with resume_of")
     root = output.parent.parent
     item = _pinned(context.inputs)
     context.progress.report(0.0, "reading the dataset and the libraries")
@@ -302,17 +360,38 @@ def build_project_dataset(
         context.progress.report(fraction, stage)
         context.progress.log(stage)
 
-    report = build_dataset(
-        spec,
-        context.output_path(_OUTPUT),
-        library=asset_library(None),
-        # without a pack in the environment each run finds its own
-        pack=open_materials(None),
-        cache=cache,
-        render=render,
-        progress=progress,
-        check_cancelled=context.cancel.raise_if_cancelled,
-    )
+    def journal(value: Mapping[str, Any]) -> None:
+        if "start" in value:
+            said = {**value["start"], "dataset": item.name, "revision_id": item.revision_id}
+            value = {"start": said}
+        append_line(context.output_path(JOURNAL), value)
+
+    with _os.stay_awake():
+        if parameters.made_only:
+            assert parameters.resume_of is not None  # noqa: S101 - checked above
+            earlier = _earlier(output.parent / parameters.resume_of / JOURNAL, item)
+            progress(0.0, "finishing the set with the images made so far")
+            report = finish_dataset(
+                spec,
+                context.output_path(_OUTPUT),
+                cache / str(earlier.key),
+                sources=earlier.start.get("sources", {}),
+                warnings=tuple(earlier.start.get("warnings", ())),
+                journal=journal,
+            )
+        else:
+            report = build_dataset(
+                spec,
+                context.output_path(_OUTPUT),
+                library=asset_library(None),
+                # without a pack in the environment each run finds its own
+                pack=open_materials(None),
+                cache=cache,
+                render=render,
+                progress=progress,
+                check_cancelled=context.cancel.raise_if_cancelled,
+                journal=journal,
+            )
     return BuildDatasetResult(
         complete=report.complete,
         for_release=report.for_release,
@@ -333,10 +412,63 @@ DATASET_BUILD_SPEC = OperationSpec(
     description=(
         "Build a dataset of labelled image chips from a saved dataset document (parameter "
         "dataset). Finished chips are kept in the project's cache, so a build that was "
-        "cancelled or failed is submitted again and renders only what is missing."
+        "cancelled or failed is submitted again and renders only what is missing. One build "
+        "runs at a time."
     ),
     needs_dataset=True,
+    one_at_a_time=True,
 )
+
+
+def resume_dataset(runner: JobRunner, job_id: str, *, made_only: bool = False) -> JobStatus:
+    """Go on with the build ``job_id``, on the revision of the document it was given: a new job
+    that renders only the images that are missing. With ``made_only`` it renders none and
+    writes the set of the images made so far, from the first on.
+
+    Raises:
+        UnknownJobError, InvalidJobRequestError: no such dataset build.
+        JobNotFinishedError: the build is still queued or running.
+        ProjectBusyError: another build of the set is.
+        NothingMadeError: ``made_only`` and the first image is not there.
+    """
+    status, _ = _job(runner, job_id)
+    item = next((i for i in status.inputs if i.kind == "dataset"), None)
+    details = runner.inspect(job_id, log_lines=0)
+    if item is None or status.project is None or details.project_root is None:
+        raise InvalidJobRequestError(f"job {job_id!r} cannot be resumed")
+    if status.state in ACTIVE_STATES:
+        raise JobNotFinishedError(f"job {job_id!r} is {status.state}; there is nothing to resume")
+    root = details.project_root
+    with project_sets_locked(root):
+        if any(
+            j.state in ACTIVE_STATES
+            for j in dataset_jobs_of(runner, status.project).get(item.name, [])
+        ):
+            raise ProjectBusyError(f"dataset {item.name!r} is being built already")
+        earlier = job_id
+        # a build that was stopped before it started has no record: go on from the one before
+        for journal in journal_chain(runner, Path(root), status):
+            if journal.key is not None:
+                break
+            found = runner.parameters(earlier).get("resume_of")
+            if not isinstance(found, str):
+                break
+            earlier = found
+        if made_only and not open_view(runner, job_id).finishable:
+            raise NothingMadeError(
+                "no image of this set has been made, so there is nothing to finish"
+            )
+        return runner.submit(
+            OPERATION,
+            {
+                "dataset": item.name,
+                "resume_of": earlier,
+                "made_only": made_only,
+                "confirm_long": True,  # agreed to when the set was started
+            },
+            project=status.project,
+            inputs=[item],
+        )
 
 
 def register_dataset_operation(registry: OperationRegistry = DEFAULT_REGISTRY) -> None:
@@ -426,40 +558,72 @@ def _verdict(
     )
 
 
-def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) -> DatasetReport:
-    """A summary of a ``dataset.build`` job at any moment; ``cursor`` pages the chip ids."""
-    status, folder = _job(runner, job_id)
-    item = next((i for i in status.inputs if i.kind == "dataset"), None)
-    name = item.name if item else ""
-    wanted = 0
-    if item and status.project:
-        root = str(runner.inspect(job_id).project_root)
-        try:
-            wanted = _document(root, item.name, item.revision_id).count
-        except OrssError:
-            wanted = 0
-    if not _finished(folder):
-        if status.state in ("queued", "starting", "running"):
-            done = round(status.progress.fraction * wanted)
-            why = f"still {status.state}: {status.progress.stage or 'waiting'}"
-            step = f"wait: watch job {job_id}"
-        else:
-            done = 0
-            error = f": {status.error.message}" if status.error else ""
-            why = f"the build {status.state}{error}"
-            step = "start the build again; finished chips are kept"
-        return DatasetReport(
-            complete=False,
-            for_release=False,
-            why=why[:600],
-            next_step=step,
-            chips=done,
-            failed=0,
-            job_id=job_id,
-            state=status.state,
-            dataset=name,
-            wanted=wanted,
+def _unfinished(view: BuildView, start: int) -> DatasetReport:
+    """The report of a build that has written no set (yet)."""
+    status = view.status
+    made = sorted(view.made)
+    if status.state in ACTIVE_STATES:
+        why = f"still {status.state}: {status.progress.stage or 'waiting'}"
+        step = f"wait: watch job {status.job_id}"
+    else:
+        error = f": {status.error.message}" if status.error else ""
+        why = f"the build {status.state}{error}"
+        step = "resume it; finished chips are kept"
+    causes: dict[str, list[str]] = {}
+    for key, said in sorted(view.failed.items()):
+        causes.setdefault(said[:200], []).append(key)
+    counts = class_counts(view, made)
+    vehicles = next((c for c in counts if c.id == "vehicle"), None)
+    chips: Counter[str] = Counter()
+    empty: Counter[str] = Counter()
+    for split, count, without in split_counts(view, made):
+        chips[split], empty[split] = count, without
+    splits = {
+        split: SplitSummary(
+            chips=n,
+            vehicles=(vehicles.objects or {}).get(split, 0) if vehicles else 0,
+            chips_without_vehicles=empty[split],
         )
+        for split, n in sorted(chips.items())
+    }
+    total = math.fsum(c.area for c in counts) or 1.0
+    return DatasetReport(
+        complete=False,
+        for_release=False,
+        why=why[:600],
+        next_step=step,
+        chips=len(made),
+        wanted=view.count,
+        failed=len(view.failed),
+        splits=splits,
+        class_share={c.id: round(c.area / total, 4) for c in sorted(counts, key=lambda c: c.id)},
+        failures=tuple(
+            FailureCause(cause=c, count=len(v), ids=tuple(v[:_IDS_PER_CAUSE]))
+            for c, v in sorted(causes.items(), key=lambda kv: -len(kv[1]))[:_CAUSES]
+        ),
+        chip_ids=tuple(made[start : start + _PAGE]),
+        next_cursor=str(start + _PAGE) if start + _PAGE < len(made) else None,
+        job_id=status.job_id,
+        state=status.state,
+        dataset=view.name,
+        made=len(made),
+        finishable=view.finishable,
+        left_s=time_left_s(view),
+        classes=counts,
+    )
+
+
+def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) -> DatasetReport:
+    """A summary of a ``dataset.build`` job at any moment, of the images it has so far;
+    ``cursor`` pages the chip ids."""
+    view = open_view(runner, job_id)
+    status, folder = view.status, view.folder
+    name, wanted = view.name, view.count
+    if cursor is not None and not re.fullmatch(r"[0-9]{1,9}", cursor):
+        raise InvalidCursorError("cursor must be the next_cursor of a previous report")
+    start = 0 if cursor is None else int(cursor)
+    if not view.finished:
+        return _unfinished(view, start)
     check = _json(folder / "check.json")
     manifest = _lines(folder / "manifest.jsonl")
     ids = [line["id"] for line in manifest]
@@ -469,9 +633,6 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
         causes.setdefault(str(failure.get("error", ""))[:200], []).append(
             f"{failure.get('scene', 0):05d}"
         )
-    if cursor is not None and not re.fullmatch(r"[0-9]{1,9}", cursor):
-        raise InvalidCursorError("cursor must be the next_cursor of a previous report")
-    start = 0 if cursor is None else int(cursor)
     why, step = _verdict(folder, check, len(failures), ids)
     classes: Counter[str] = Counter()
     for numbers in check["splits"].values():
@@ -511,6 +672,9 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
         state=status.state,
         dataset=name,
         wanted=wanted,
+        made=len(view.made),
+        finishable=view.finishable,
+        classes=class_counts(view, view.made),
     )
 
 
@@ -531,14 +695,13 @@ def chip_picture_png(runner: JobRunner, job_id: str, chip: str, scale: int = 2) 
     """One chip with its vehicle boxes and masks, enlarged ``scale`` times.
 
     Raises:
-        ProductNotFoundError: there is no such chip in the finished build.
+        ProductNotFoundError: there is no such chip among those made.
     """
     from orss.factory.checks import read_json, read_png
     from orss.factory.chip import draw_overlay
 
-    _, folder = _job(runner, job_id)
-    where = folder / "chips" / chip
-    if not (_CHIP_ID.fullmatch(chip) and _finished(folder) and where.is_dir()):
+    where = open_view(runner, job_id).made.get(chip) if CHIP_ID.fullmatch(chip) else None
+    if where is None:
         raise ProductNotFoundError(
             f"job {job_id!r} has no chip {chip[:20]!r}; get_dataset_report lists the ids"
         )
