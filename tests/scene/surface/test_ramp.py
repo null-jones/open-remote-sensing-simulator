@@ -149,7 +149,7 @@ def test_each_area_has_the_shares_of_its_part() -> None:
         ramp = Ramp(seed, SHARES, areas=areas)
         means.append(
             [
-                ramp.weights(points(20_000, 300.0, number) + (400.0 * i, 0.0)).mean(axis=0)
+                ramp.weights(points(20_000, 300.0, number) + [400.0 * i, 0.0]).mean(axis=0)
                 for i in range(len(PARTS))
             ]
         )

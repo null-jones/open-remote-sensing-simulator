@@ -131,3 +131,24 @@ overlapping boxes first proposed, which did not see ragged outlines).
 
 Rendering the Utrecht ground, 256 x 256 pixels, 16 samples, took 3.3 s against 1.4 s for a plain
 ground (processor time, best of three, load about 100): 2.4 times, within the factor of 6.
+
+## Amendment 2: the layer kind `ramp` (WP-1.13p-1)
+
+**Why.** Grass, fields and worn ground are a few materials that lie in an order: soil inside dry
+grass, dry inside thin. `blend` puts any material beside any other and needs one noise for each.
+The design and its evidence are in [open ground](../design/open-ground.md).
+
+**Format.** `type: ramp` as the `base` of a layered surface or as a layer (with `coverage`,
+`masks` and `name` like any layer): `stops` (2 to 8: a material or class, `share`, optionally
+`brightness` and `semantic_class`), `scales_m`, `mix` (0.02 to 1), `stretch` (1 to 20),
+`direction_deg` and `areas` (outlines with holes, each with `from` and `to`, its part of the
+ramp; the last of overlapping areas counts, and outside all of them the whole ramp is used).
+
+**Weights.** One uniform noise `u` per point. The weight of all stops up to the summed share `c`
+is the conditional distribution of the Plackett copula with odds ratio `1 / mix^2`
+(`orss.scene.surface.ramp`), so weights are at least 0 and sum to 1, and the mean share of each
+stop is its `share` for every `mix`, or a closed-form integral inside an area. Shares over the
+ground are as good as the noise's measured distribution function, about 0.002.
+
+**Cost.** The check counts 0.15 per scale plus 0.1, and areas by edge tests. The Rust tracing
+loop does not trace ramps yet (`ramp covers` in its list of what it does not do).
