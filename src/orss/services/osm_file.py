@@ -22,6 +22,8 @@ from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, dump_yaml
 __all__ = ["OsmSceneFile", "write_osm_scene"]
 
 _SUFFIXES = (".yaml", ".yml", ".json")
+#: a report of at most this many lines is short enough as it is
+_SHORT_LINES = 5
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class OsmSceneFile:
         objects: how many objects the scene has.
         ways: how many ways the extract has.
         report: what was assumed and left out, one line each.
+        brief: the same in a few lines; ``report`` itself if that is already short.
         credit: the attribution duty, from the scene's provenance.
     """
 
@@ -40,6 +43,7 @@ class OsmSceneFile:
     objects: int
     ways: int
     report: tuple[str, ...]
+    brief: tuple[str, ...]
     credit: str
 
 
@@ -134,6 +138,7 @@ def write_osm_scene(
         f"Credit {provenance['attribution']} ({provenance['licence']}, "
         f"{provenance['licence_url']}) wherever you show or share what is made from it."
     )
+    brief = built.report if len(built.report) <= _SHORT_LINES else built.summary
     return OsmSceneFile(
-        target, len(built.document["objects"]), len(extract.ways), built.report, credit
+        target, len(built.document["objects"]), len(extract.ways), built.report, brief, credit
     )

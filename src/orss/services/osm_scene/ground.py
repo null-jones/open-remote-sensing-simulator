@@ -334,6 +334,7 @@ def _classify(
             key = "earth"
         else:
             report.group(f"land uses not drawn: {area.value[:40]!r}", name)
+            report.lost("areas")
             return None
         report.tally("land use areas: surface mix", True, element)
         return category, category, key, {"surface mix"}
@@ -353,6 +354,7 @@ def _classify(
     rank = "leisure" if area.value in _ON_TOP_LEISURE else "park"
     if role is None and area.value not in (*_ON_TOP_LEISURE, "garden", "park", "dog_park"):
         report.group(f"leisure areas not drawn: {area.value[:40]!r}", name)
+        report.lost("areas")
         return None
     report.tally("leisure areas: surface", role is None, element)
     if role is None:
@@ -368,6 +370,7 @@ def _ground_areas(features: Features, out: Layers, report: BuildReport,
         source = area.source
         if _buried(source) or area.parking == "rooftop":
             report.note(f"{source.kind} {source.id}: {area.value} not on the ground, not drawn")
+            report.lost("areas")
             continue
         if area.parking == "multi-storey":  # built as a building
             continue
@@ -409,6 +412,7 @@ def _water(features: Features, out: Layers, report: BuildReport, options: Builde
     for lake in features.water_areas:
         if _buried(lake.source):
             report.group("water areas under the ground, not drawn", _element(lake.source))
+            report.lost("water features")
         else:
             areas.append((lake.source, lake.polygons))
     out.areas("water", "water", areas, "water")
@@ -418,6 +422,7 @@ def _water(features: Features, out: Layers, report: BuildReport, options: Builde
         source = water.source
         if _buried(source):
             report.group("waterways in a culvert, not drawn", _element(source))
+            report.lost("water features")
             continue
         width = water.width_m
         if width is not None and width < assumptions.MIN_LINE_M:
@@ -500,6 +505,7 @@ def _roads(features: Features, out: Layers, report: BuildReport,
         source = road.source
         if _buried(source):
             report.group(f"{road.value[:40]!r} ways in a tunnel, not drawn", _element(source))
+            report.lost("ways in tunnels")
             continue
         width, width_assumed = road_width(road, options, report)
         role, surface_assumed = road_material(road)
@@ -593,7 +599,7 @@ def _aprons(features: Features, out: Layers, report: BuildReport) -> None:
                 lines.append((source, [*ring, ring[0]], width))
     if lines:
         out.lines("aprons", "concrete_paver", lines, "paved", assumes=lambda s: ["paving"])
-        report.note(
+        report.assume(
             f"unmapped ground within {assumptions.APRON_M.value:g} m of {len(shapes)} parking "
             "area(s) and commercial building(s) is assumed paved"
         )

@@ -203,6 +203,7 @@ def _solids(buildings: Sequence[Building], report: BuildReport) -> list[Solid]:
         source = building.source
         if source.underground or source.tunnel:
             report.group("buildings under the ground, not built", _name(source))
+            report.lost("buildings")
             continue
         for number, polygon in enumerate(building.polygons):
             outline = geometry.clean_ring(polygon.outer)
@@ -214,6 +215,7 @@ def _solids(buildings: Sequence[Building], report: BuildReport) -> list[Solid]:
             )
             if isinstance(rings, str):
                 report.group(rings, _name(source))
+                report.lost("buildings")
                 continue
             if rings[2]:
                 report.group(rings[2], _name(source))
@@ -264,8 +266,10 @@ def _stands(solid: Solid, report: BuildReport) -> bool:
     source = solid.building.source
     if solid.top_m > 1000:
         report.note(f"{_name(source)}: height {solid.top_m:g} m is above 1000 m, not built")
+        report.lost("buildings")
     elif solid.top_m - solid.base_m < 0.01:
         report.note(f"{_name(source)}: height {solid.top_m:g} m not above its base, not built")
+        report.lost("buildings")
     else:
         return True
     return False

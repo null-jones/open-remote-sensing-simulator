@@ -16,18 +16,14 @@ orss scene new osm area.osm --bbox 44.9993,-30.0012,45.0007,-29.9988 --seed 7 -o
 ```text
 3 objects from 8 ways
 the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
-1 of 1 buildings: level height assumed
-3 of 3 buildings: roof material assumed
-3 of 3 buildings: wall material assumed
-1 of 1 leisure areas: surface assumed
-1 of 1 parking areas: surface assumed
-2 of 2 roads and paths: surface assumed
-1 of 2 roads and paths: width assumed
+assumed for buildings: level height (1 of 1), roof material (3 of 3), wall material (3 of 3)
+assumed elsewhere: leisure areas surface (1 of 1), parking areas surface (1 of 1), roads and paths surface (2 of 2), roads and paths width (1 of 2)
 unmapped ground within 15 m of 2 parking area(s) and commercial building(s) is assumed paved
+-v lists all 9 lines
 Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
 ```
 
-The report says what the map did not state and ORSS assumed. Read it. The last line is the credit you owe (see below).
+The report says what the map did not state and ORSS assumed, and how much that is mapped is not drawn. Read it; `-v` lists every item. The last line is the credit you owe (see below).
 
 `-o` takes `.json` or `.yaml`; an existing file is replaced only with `--overwrite`. The extract may be OSM XML, `.osm.pbf` or Overpass JSON. A box outside the extract is refused, and `--allow-empty` writes bare ground where nothing is mapped. To change widths and heights (`BuilderOptions`), call `orss.services.osm_scene.scene_from_extract` from Python.
 
