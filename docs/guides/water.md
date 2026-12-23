@@ -41,6 +41,10 @@ overlap or lie outside the outline, and a depth of 0 or less are refused with th
 - Objects in or above the water.
 - Depths from half a millimetre to about 325 m. A deeper bottom is not seen, and a run says so.
 
+Dark strips beside the pool's edges and at steps in a picture are no fault: they are the edge's
+shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
+without a wall.
+
 ## What is not there yet
 
 Asked for, each of these is refused with "not there yet" and is never silently ignored:
