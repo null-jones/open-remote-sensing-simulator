@@ -36,9 +36,9 @@ test.beforeAll(async ({ playwright }) => {
   server = new Server(await freePort(), {}, false);
   await server.start();
   const request = await playwright.request.newContext({ baseURL: server.url });
-  await createProject(request, 'flat');
-  await saveExample(request, 'flat', 'scene', 'flat_site');
-  await saveExample(request, 'flat', 'run', 'flat_site_sentinel2');
+  await createProject(request, 'no-renderer');
+  await saveExample(request, 'no-renderer', 'scene', 'flat_site');
+  await saveExample(request, 'no-renderer', 'run', 'flat_site_sentinel2');
   await request.dispose();
 });
 test.afterAll(async () => {
@@ -54,7 +54,7 @@ test('without a renderer Simulate is off in all three places, with the way out',
   // Still being tried at first: nothing is claimed, and the Studio asks again by itself.
   let asked = 0;
   await answering(page, () => (asked++ === 0 ? null : false));
-  await page.goto(`${server.url}/p/flat/view3d`);
+  await page.goto(`${server.url}/p/no-renderer/view3d`);
   await expect(note(page)).toContainText('No renderer is installed.');
   await expect(simulate(page)).toBeDisabled();
   await expect(note(page)).not.toContainText(COMMAND);
@@ -65,13 +65,13 @@ test('without a renderer Simulate is off in all three places, with the way out',
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(COMMAND);
   await shot(page, '60-no-renderer-set-up');
 
-  await page.goto(`${server.url}/p/flat/documents/run/flat_site_sentinel2`);
+  await page.goto(`${server.url}/p/no-renderer/documents/run/flat_site_sentinel2`);
   await expect(note(page)).toBeVisible();
   await expect(page.getByText('Checked, no problems')).toBeVisible();
   await expect(simulate(page)).toBeDisabled();
   await shot(page, '61-no-renderer-document');
 
-  await page.goto(`${server.url}/p/flat/runs`);
+  await page.goto(`${server.url}/p/no-renderer/runs`);
   await expect(page.getByText('Nothing simulated yet.')).toBeVisible();
   await expect(note(page)).toBeVisible();
   await shot(page, '62-no-renderer-simulate');
@@ -81,7 +81,7 @@ test('a picture already made is still shown, and Full quality is off', async ({
   page,
   request,
 }) => {
-  const submitted = await request.post(`${server.url}/api/v1/projects/flat/jobs`, {
+  const submitted = await request.post(`${server.url}/api/v1/projects/no-renderer/jobs`, {
     data: {
       operation: 'render.run',
       parameters: { preview: true, live_preview: true },
@@ -99,12 +99,12 @@ test('a picture already made is still shown, and Full quality is off', async ({
     )
     .toBe('succeeded');
   await answering(page, () => false);
-  await page.goto(`${server.url}/p/flat/runs/${job_id}`);
+  await page.goto(`${server.url}/p/no-renderer/runs/${job_id}`);
   await expect(note(page)).toBeVisible();
   await expect(fullQuality(page)).toHaveAttribute('aria-disabled', 'true');
   await fullQuality(page).click({ force: true });
-  await expect(page).toHaveURL(`${server.url}/p/flat/runs/${job_id}`);
-  const jobs = await (await request.get(`${server.url}/api/v1/projects/flat/jobs`)).json();
+  await expect(page).toHaveURL(`${server.url}/p/no-renderer/runs/${job_id}`);
+  const jobs = await (await request.get(`${server.url}/api/v1/projects/no-renderer/jobs`)).json();
   expect(jobs.jobs).toHaveLength(1);
   await shot(page, '64-no-renderer-finished');
 });
@@ -112,7 +112,7 @@ test('a picture already made is still shown, and Full quality is off', async ({
 test('a renderer installed meanwhile is noticed when the window gets focus', async ({ page }) => {
   let installed = false;
   await answering(page, () => installed);
-  await page.goto(`${server.url}/p/flat/view3d`);
+  await page.goto(`${server.url}/p/no-renderer/view3d`);
   await expect(note(page)).toBeVisible();
   await expect(simulate(page)).toBeDisabled();
   // On a phone and in the light theme the way out still fits.
