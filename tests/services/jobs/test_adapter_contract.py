@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from orss.errors import (
+    InvalidCursorError,
     InvalidJobParametersError,
     InvalidJobRequestError,
     InvalidProjectError,
@@ -553,7 +554,7 @@ def test_every_listing_page_has_cursor_has_more_and_a_total_when_unfiltered(
 @pytest.mark.parametrize("payload", [b"s2:1", b"1", b":1", b"s1:-1", b"s1:1.5", b"s1:", b"\xff"])
 def test_a_cursor_this_listing_did_not_make_is_refused(runner: JobRunner, payload: bytes) -> None:
     forged = base64.urlsafe_b64encode(payload).decode().rstrip("=")
-    with pytest.raises(InvalidJobRequestError, match="next_cursor"):
+    with pytest.raises(InvalidCursorError, match="next_cursor"):
         runner.list_jobs(cursor=forged)
 
 

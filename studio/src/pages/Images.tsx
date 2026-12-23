@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 
+import { POLL } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { useJobs } from '../lib/jobs';
-import { Viewer } from '../viewer/Viewer';
+import { ACTIVE } from '../lib/states';
+import { Look } from '../look/Look';
+import { markOpened } from '../simulate/opened';
 
 export function Images({ slug, product }: { slug: string; product?: string }) {
   const products = useQuery({
@@ -14,10 +17,10 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       ),
-    refetchInterval: 5_000,
+    meta: POLL,
   });
   const jobs = useJobs(slug).data?.jobs ?? [];
-  const running = jobs.some((j) => ['queued', 'starting', 'running'].includes(j.state)) && (
+  const running = jobs.some((j) => ACTIVE.has(j.state)) && (
     <div className="banner" role="status">
       <span>A run is in progress.</span>
       <Link to={projectHref(slug, 'runs')}>Show it</Link>
@@ -81,7 +84,14 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
   return (
     <>
       {running}
-      <Viewer key={chosen.product_id} slug={slug} products={list} id={chosen.product_id} />
+      {/* Simulate offers full quality first once the quick picture has been looked at. */}
+      <Look
+        key={chosen.product_id}
+        slug={slug}
+        products={list}
+        id={chosen.product_id}
+        onShown={() => markOpened(slug, chosen.product_id)}
+      />
     </>
   );
 }

@@ -13,12 +13,16 @@ const SHOTS =
   process.env['ORSS_SHOTS'] ?? path.resolve(import.meta.dirname, '../test-results/shots');
 const PYTHON = path.join(ROOT, '.venv/bin/python');
 
-/** A journey must not depend on the spectra set up in the developer's shell: a server has them
- * only when the test gives them to it. */
-const NO_SPECTRA = {
-  ORSS_MATERIAL_PACK: undefined,
-  ORSS_OPENSPECLIB_DIR: undefined,
-  ORSS_LEAF_PACK: undefined,
+/** A journey must not depend on the data set up in the developer's shell, nor on what `orss
+ * serve` finds beside a checkout (a variable set to nothing turns that off): a server has
+ * spectra and models only when the test gives them to it. */
+export const NO_DATA = {
+  ORSS_MATERIAL_PACK: '',
+  ORSS_OPENSPECLIB_DIR: '',
+  ORSS_LEAF_PACK: '',
+  ORSS_ASSET_LIBRARY: '',
+  ORSS_SOLAR_SPECTRUM: 'synthetic',
+  ORSS_GAS_TABLE: '',
 };
 
 export const freePort = () =>
@@ -50,8 +54,10 @@ export class Server {
         'serve',
         ...['--workspace', this.workspace, '--port', String(this.port)],
         ...(this.testOperations ? ['--test-operations'] : []),
+        // Another build than studio/dist, so that one can look while others run against that.
+        ...(process.env['ORSS_E2E_STUDIO'] ? ['--studio', process.env['ORSS_E2E_STUDIO']] : []),
       ],
-      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_SPECTRA, ...this.env } },
+      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_DATA, ...this.env } },
     );
     for (let i = 0; i < 600; i += 1) {
       const up = await fetch(`${this.url}/api/v1/info`).then(
@@ -122,6 +128,17 @@ export const test = base.extend<object, { server: Server }>({
   baseURL: async ({ server }, use) => use(server.url),
 });
 
+/** The theme button goes round: system, light, dark. */
+/** The Look page picks three pixels by itself; waits for them, then takes them away. */
+export async function clearStartPins(page: Page) {
+  await expect(page.locator('.look-pins tr')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(page.locator('.look-pins tr')).toHaveCount(0);
+}
+/** Layers, bands, contrast and the other pictures are behind "Display". */
+export const openDisplay = (page: Page) => page.getByRole('button', { name: 'Display' }).click();
+export const nextTheme = (page: Page) => page.getByRole('button', { name: /^Theme:/ }).click();
+
 export const shot = (page: Page, name: string) =>
   page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 
@@ -148,4 +165,32 @@ export async function saveExample(
 export async function endOfLine(page: Page, text: string) {
   await page.locator('.cm-line', { hasText: text }).first().click();
   await page.keyboard.press('End');
+}
+
+/** How far each value cell's middle is from its column header's, at most; and any overlap. */
+export async function alignment(page: Page) {
+  return page.locator('.look-table').evaluate((table) => {
+    const box = (e: Element) => e.getBoundingClientRect();
+    const middle = (e: Element) => box(e).left + box(e).width / 2;
+    const heads = [...table.querySelectorAll('thead th')];
+    let worst = 0;
+    let overflow = 0;
+    // Value cells partly under the held columns or past the frame: a number cut short.
+    let cut = 0;
+    const frame = table.parentElement!.getBoundingClientRect();
+    const from = heads.length ? box(heads[0]!).right : frame.left;
+    const to = heads.length ? box(heads.at(-1)!).left : frame.right;
+    for (const row of table.querySelectorAll('tbody tr')) {
+      const cells = [...row.children];
+      for (let i = 1; i < cells.length - 1; i += 1) {
+        worst = Math.max(worst, Math.abs(middle(cells[i]!) - middle(heads[i]!)));
+        // Text wider than its cell would run into its neighbour.
+        overflow = Math.max(overflow, cells[i]!.scrollWidth - cells[i]!.clientWidth);
+        const cell = box(cells[i]!);
+        if (cell.left < to - 1 && cell.right > to + 1) cut += 1;
+        if (cell.left < from - 1 && cell.right > from + 1) cut += 1;
+      }
+    }
+    return { columns: heads.length - 2, worst, overflow, cut };
+  });
 }

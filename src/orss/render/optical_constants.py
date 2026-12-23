@@ -4,7 +4,7 @@ The reader takes the YAML form of the refractiveindex.info database (M. N. Polya
 Data 11, 94, 2024; CC0 1.0): blocks of ``tabulated nk``, ``tabulated n``, ``tabulated k`` and
 ``formula 5``, wavelengths in micrometres. The file is untrusted: it is size-limited, only
 strings, lists and mappings are built from it, and nothing in it is evaluated. No tables of
-the database are part of this repository (``docs/physics/optics.md``).
+the database are part of this repository (``docs/science/physics/optics.md``).
 """
 
 from __future__ import annotations

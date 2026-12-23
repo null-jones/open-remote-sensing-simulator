@@ -3,7 +3,7 @@
 The pressure and temperature of :func:`standard_profile` are those of the U.S. Standard
 Atmosphere, 1976. Its gas profiles are **parametric approximations chosen by ORSS**, not the
 AFGL profiles of Anderson et al. (1986): no machine-readable copy of that report's tables was
-found on a web page. See ``docs/physics/gas-absorption.md``.
+found on a web page. See ``docs/science/physics/gas-absorption.md``.
 """
 
 from __future__ import annotations

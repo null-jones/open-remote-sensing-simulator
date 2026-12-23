@@ -92,14 +92,27 @@ def to_world(
 
 
 def contains(rings: Rings, points: FloatArray) -> NDArray[np.bool_]:
-    """Which of ``(m, 2)`` points are inside (points on an edge may be either)."""
-    a, b = rings.points, rings.ends
-    x, y = points[:, 0, None], points[:, 1, None]
-    spans = (a[:, 1] > y) != (b[:, 1] > y)
-    # an edge along the line does not span it, so its division by zero is never used
-    with np.errstate(divide="ignore", invalid="ignore"):
-        at = a[:, 0] + (y - a[:, 1]) * ((b[:, 0] - a[:, 0]) / np.where(spans, b[:, 1] - a[:, 1], 1))
-    out: NDArray[np.bool_] = np.count_nonzero(spans & (x < at), axis=1) % 2 == 1
+    """Which of ``(m, 2)`` points are inside (points on an edge may be either).
+
+    Worked in blocks, so that memory does not grow with points times corners; a block is
+    compared only with the edges at its heights, which is quick where the points come in rows.
+    """
+    starts, ends = rings.points, rings.ends
+    out = np.zeros(len(points), bool)
+    size = max(1, _BLOCK // len(starts))
+    for first in range(0, len(points), size):
+        block = points[first : first + size]
+        x, y = block[:, 0, None], block[:, 1, None]
+        level = (np.maximum(starts[:, 1], ends[:, 1]) >= y.min()) & (
+            np.minimum(starts[:, 1], ends[:, 1]) <= y.max()
+        )
+        a, b = starts[level], ends[level]
+        spans = (a[:, 1] > y) != (b[:, 1] > y)
+        # an edge along the line does not span it, so its division by zero is never used
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rise = np.where(spans, b[:, 1] - a[:, 1], 1)
+            at = a[:, 0] + (y - a[:, 1]) * ((b[:, 0] - a[:, 0]) / rise)
+        out[first : first + size] = np.count_nonzero(spans & (x < at), axis=1) % 2 == 1
     return out
 
 

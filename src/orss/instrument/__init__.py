@@ -22,7 +22,7 @@ smile, keystone, pushbroom geometry) are not modelled here.
 
 Random streams (one per detector row and column group, derived from the seed):
 :mod:`orss.instrument.streams`.
-Equations, assumptions and what is not modelled: ``docs/physics/instrument.md``. The sensor
+Equations, assumptions and what is not modelled: ``docs/science/physics/instrument.md``. The sensor
 document models are in :mod:`orss.instrument.spec`; sensor presets are YAML in
 ``spec/presets/``.
 """

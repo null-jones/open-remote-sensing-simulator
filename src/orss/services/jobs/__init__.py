@@ -3,7 +3,7 @@
 Interfaces (CLI, HTTP API, MCP server, Studio) submit a named operation with validated
 parameters and poll for progress, so a language model or a web page is never blocked by a long
 build or render. State is kept on disk, so jobs survive the submitting process. See
-``docs/jobs.md``.
+``docs/guides/jobs.md``.
 """
 
 from orss.services.jobs._layout import PARTIAL_MARKER_NAME

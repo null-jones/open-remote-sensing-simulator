@@ -99,7 +99,8 @@ def run_file(
         progress(0.0, "reading the documents")
     documents = load_run_bundle(Path(run_path))
     require_product(documents, preview=preview)
-    estimate = estimate_run(documents, preview=preview)
+    scene_dir = Path(run_path).parent / documents.run.scene.path.rpartition("/")[0]
+    estimate = estimate_run(documents, preview=preview, scene_dir=scene_dir)
     check_resources(estimate, Path(output_dir).resolve())
     if on_estimate:
         on_estimate(estimate)

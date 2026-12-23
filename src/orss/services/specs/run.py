@@ -4,7 +4,7 @@ A run references its other documents by relative path (resolved against the run
 document's directory) or, for sensors and atmospheres, by preset id. The checks
 that need the referenced documents live in :mod:`orss.services.specs.crosscheck`.
 
-Spectral sampling follows ADR-0001 (docs/adr/0001-render-decomposition.md):
+Spectral sampling follows ADR-0001 (docs/development/adr/0001-render-decomposition.md):
 the renderer computes scene transfer (``K_dir``, ``K_sky``) on a coarse
 *transfer grid* (``transfer_step_nm``), and the at-sensor signal is assembled
 and integrated against the band responses on the finer *spectral grid*
@@ -82,6 +82,13 @@ OutputName = Literal[
     "abundance",
     "shadow_fraction",
     "height",
+    "view_zenith_deg",
+    "view_azimuth_deg",
+    "sun_zenith_deg",
+    "sun_azimuth_deg",
+    "slant_range_m",
+    "gsd_across_m",
+    "gsd_along_m",
 ]
 """Products a run can write. ``instance_id`` is the layer ``instance_mask`` also names."""
 
@@ -302,6 +309,12 @@ class RunSpec(SpecModel):
         "('radiance_noise_560nm' and '..._840nm', or the sensor's nearest wavelengths). Needs at "
         "least 4 samples per pixel. The image is the same with or without it.",
     )
+    noise_independent: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
+        default=False,
+        description="Draw each of the noise estimate's four groups of samples as its own set, so "
+        "that the noise layers are measured and not an upper estimate. The image is a little "
+        "noisier, because the samples of different groups are not stratified together.",
+    )
     surroundings: Surroundings | None = Field(
         default=None,
         description="Surroundings for the adjacency and coupling terms; if omitted, the image's "
@@ -314,7 +327,9 @@ class RunSpec(SpecModel):
         json_schema_extra={"uniqueItems": True},
         description="Products to write, each at most once. 'dn' needs the sensor's "
         "optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each "
-        "pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'.",
+        "pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'. "
+        "Per-pixel geometry on a spherical Earth: 'view_zenith_deg', 'view_azimuth_deg', "
+        "'sun_zenith_deg', 'sun_azimuth_deg', 'slant_range_m', 'gsd_across_m', 'gsd_along_m'.",
     )
 
     @model_validator(mode="after")

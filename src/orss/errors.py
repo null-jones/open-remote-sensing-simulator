@@ -198,7 +198,7 @@ class OrssError(Exception):
     """Base class for all errors raised by ORSS.
 
     Every subclass has a stable machine-readable ``code`` (snake_case; the table is in
-    ``docs/projects.md``) and may carry structured data in :attr:`details`;
+    ``docs/guides/error-codes.md``) and may carry structured data in :attr:`details`;
     :func:`orss.services.errors_info.error_info` turns any of them into a serialisable model.
     """
 
@@ -250,7 +250,9 @@ class MeshFormatError(OrssError, ValueError):
 
 
 class ViewTooLargeError(OrssError, ValueError):
-    """A scene is too large to draw in the 3D view; the message says what to change."""
+    """A scene is too large to draw in the 3D view; the message says what to change. The
+    simulation is not affected.
+    """
 
     code = "view_too_large"
 
@@ -262,7 +264,7 @@ class SceneTooLargeError(OrssError, ValueError):
 
 
 class SceneEmptyError(OrssError, ValueError):
-    """Nothing is mapped where a scene was asked for."""
+    """Nothing is mapped where a scene was asked for. Check the bbox, or allow an empty scene."""
 
     code = "osm_scene_empty"
 
@@ -1117,12 +1119,6 @@ class InvalidArgumentError(InvalidProjectError):
     code = "invalid_argument"
 
 
-class InvalidCursorError(InvalidArgumentError):
-    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
-
-    code = "invalid_cursor"
-
-
 class DocumentEditedError(ProjectError):
     """A file under ``documents/`` was edited by hand, so saving would overwrite the edit.
     Nothing was saved. Take the edit in (``take_in_edits``) or discard it
@@ -1166,8 +1162,8 @@ class ProjectBusyError(ProjectError):
 
 
 class ProjectNotEmptyError(ProjectError):
-    """A project was not deleted because it holds documents or products and the caller did not
-    ask for a forced delete. Nothing was removed."""
+    """A project was not deleted because it holds documents, products or files made by hand, and
+    the caller did not ask for a forced delete. Nothing was removed."""
 
     code = "project_not_empty"
 
@@ -1214,7 +1210,9 @@ class InvalidDocumentNameError(ProjectError, ValueError):
 
 class HandEditNotDiscardableError(ProjectError):
     """A hand edit is not discarded, because that would destroy work no copy can be kept of
-    (or there is no saved revision to put back). The file is left as it is."""
+    (or there is no saved revision to put back). The file is left as it is.
+    Move the file away yourself.
+    """
 
     code = "hand_edit_not_discardable"
 
@@ -1371,6 +1369,12 @@ class InvalidJobRequestError(JobError, ValueError):
     directory, a label, a timeout, a job-state name, a job id that already exists)."""
 
     code = "invalid_request"
+
+
+class InvalidCursorError(InvalidArgumentError, JobError):
+    """A ``cursor`` was not the ``next_cursor`` of a previous page of the same listing."""
+
+    code = "invalid_cursor"
 
 
 class UnknownJobError(JobError):
@@ -1635,6 +1639,18 @@ class OutsideTerrainError(GeoError):
     code = "outside_terrain"
 
 
+class FrameOutsideTerrainError(GeoError):
+    """The camera's frame sees past the ground the elevation file holds."""
+
+    code = "frame_past_terrain"
+
+
+class TerrainUnsupportedError(GeoError):
+    """A terrain scene was given to something that only handles flat ground so far."""
+
+    code = "terrain_unsupported"
+
+
 class OsmError(OrssError, ValueError):
     """An OpenStreetMap extract cannot be read (:mod:`orss.osm`). The message names the file,
     the place in it and what is wrong."""
@@ -1650,13 +1666,15 @@ class OsmFormatError(OsmError):
 
 
 class OsmLimitError(OsmError):
-    """The extract is beyond a limit of :mod:`orss.osm.limits`."""
+    """The extract is beyond a limit of :mod:`orss.osm.limits`. Cut the area into smaller files."""
 
     code = "osm_limit"
 
 
 class OsmIncompleteError(OsmError):
-    """An Overpass reply reports a runtime error or remark, so data may be missing."""
+    """An Overpass reply reports a runtime error or remark, so data may be missing. Run the
+    query again.
+    """
 
     code = "osm_incomplete"
 

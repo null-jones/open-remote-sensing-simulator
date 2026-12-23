@@ -61,7 +61,7 @@ def test_recipe_scenes_pass_the_run_check_with_every_preset(
 
 # Field spectra of vegetation end early (leaves 2400 nm, lawn and pasture 2420 to 2445 nm, dry
 # grassland 2440 nm) and dry grassland also lacks 925 to 950 nm, where Sentinel-2 band 9 reads.
-# A run completes such short stretches by estimate (docs/physics/gap-filling.md); with
+# A run completes such short stretches by estimate (docs/science/physics/gap-filling.md); with
 # strict_spectra it takes a class from the pack only if it covers the sensor's bands.
 SHORT = {
     "generic_vnir_swir_10nm": {"grass_lush", "grass_thin", "grass_dry", "leaves"},

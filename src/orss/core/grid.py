@@ -57,7 +57,7 @@ class SpectralGrid:
     middle of its bin. The bin widths ``w_i = e_{i+1} - e_i`` equal the trapezoid-rule
     weights on the grid, which is why ``sum(f_i * w_i)`` is both the trapezoid integral of
     the piecewise-linear interpolant and the integral of the bin histogram. See
-    ``docs/physics/spectral.md``.
+    ``docs/science/physics/spectral.md``.
 
     Equality and hashing are by value: two grids are equal if they hold the same
     wavelengths exactly.

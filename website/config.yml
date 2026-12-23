@@ -1,0 +1,91 @@
+# The documentation site (Zensical, which reads this MkDocs-style file). scripts/site.py copies it
+# to build/mkdocs.yml and adds the navigation from nav.yml. Build: `mise run site`.
+site_name: ORSS
+site_description: >-
+  Open Remote Sensing Simulator: spectral images of 3D scenes, as a sensor would record them.
+site_url: https://elliej.dev/open-remote-sensing-simulator/
+repo_url: https://github.com/null-jones/open-remote-sensing-simulator
+repo_name: GitHub
+docs_dir: site-src
+site_dir: site
+copyright: Code under Apache-2.0. Pictures on this site are simulated unless they say otherwise.
+
+theme:
+  name: material
+  custom_dir: ../website/overrides
+  language: en
+  # Nothing is fetched from another server: the font is the Studio's (assets/site.css).
+  font: false
+  favicon: assets/brand/favicon.svg
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - content.code.copy
+    - navigation.footer
+    - navigation.sections
+    - navigation.tabs
+    - navigation.top
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme)"
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light theme
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to dark theme
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Follow the system theme
+
+extra:
+  generator: false
+
+extra_css:
+  - assets/katex/katex.min.css
+  - assets/site.css
+extra_javascript:
+  - assets/katex/katex.min.js
+  - assets/katex/auto-render.min.js
+  - assets/math.js
+  - assets/labels.js
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # Heading anchors as GitHub makes them, so one link works in both places.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.magiclink
+  - pymdownx.superfences:
+      custom_fences:
+        - name: math
+          class: arithmatex
+          format:
+            object: pymdownx.arithmatex.arithmatex_fenced_format
+            kwds:
+              mode: generic
+  - pymdownx.tilde
+
+validation:
+  invalid_links: true
+  invalid_link_anchors: true

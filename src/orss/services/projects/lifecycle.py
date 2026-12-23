@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from orss._fsutil import atomic_file, check_hard_links, check_path_arg
 from orss.errors import (
+    InvalidCursorError,
     InvalidProductError,
     InvalidProjectError,
     OrssError,
@@ -105,7 +106,8 @@ def create_project(
         InvalidProjectError: ``name``, ``description`` or ``root`` is invalid (the message names
             the field and what is valid).
         ProjectExistsError: ``root`` is already a project or is a non-empty directory.
-        UnsupportedFileSystemError: the file system has no hard links (see ``docs/projects.md``).
+        UnsupportedFileSystemError: the file system has no hard links (see
+        ``docs/guides/projects.md``).
     """
     try:
         text = check_path_arg(root, "project root")
@@ -208,7 +210,7 @@ def list_project_page(
     size = check_page_limit(limit)
     after = None if cursor is None else decode_cursor(cursor, f"projects:{scope}")
     if after is not None and not isinstance(after, str):
-        raise InvalidProjectError("cursor is malformed; pass back the next_cursor unchanged")
+        raise InvalidCursorError("cursor is malformed; pass back the next_cursor unchanged")
     base = Path(text).resolve()
     if not base.is_dir():
         raise InvalidProjectError("parent is not an existing directory")

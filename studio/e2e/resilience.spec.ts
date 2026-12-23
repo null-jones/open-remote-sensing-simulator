@@ -1,4 +1,4 @@
-import { createProject, endOfLine, expect, saveExample, shot, test } from './server';
+import { createProject, endOfLine, expect, nextTheme, saveExample, shot, test } from './server';
 
 test('the server stops in the middle of an edit and comes back', async ({
   page,
@@ -13,7 +13,9 @@ test('the server stops in the middle of an edit and comes back', async ({
   await page.keyboard.type(' (kept)');
 
   await server.stop();
-  await expect(page.locator('.offline')).toContainText('Server not reachable');
+  await expect(page.locator('.offline')).toContainText(
+    'ORSS isn’t answering. Start orss serve again.',
+  );
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page.locator('.banner.error')).toContainText('cannot be reached');
   await shot(page, '13-server-stopped');
@@ -65,7 +67,7 @@ test('a large project stays usable, in both themes and on a tablet', async ({
   await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
   console.log(`large cube: spectrum after ${Date.now() - started} ms`);
 
-  await page.getByLabel('Theme').selectOption('light');
+  await nextTheme(page);
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await shot(page, '16-viewer-light');
 

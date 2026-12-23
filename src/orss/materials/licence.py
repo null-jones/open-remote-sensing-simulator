@@ -9,7 +9,7 @@ file's definition (``name``, ``text`` and ``url``) is byte for byte the reviewed
 policy stores the SHA-256 of the canonical definition (see :class:`LicenceRefPin`), so a file
 that keeps the name but changes the terms in ``text`` is excluded.
 
-Rules (``docs/physics/materials.md`` section 3 explains them and tabulates the default):
+Rules (``docs/science/physics/materials.md`` section 3 explains them and tabulates the default):
 
 * ``NOASSERTION`` (no licence stated) is never admitted, by any policy.
 * A single licence is admitted when its exact text (identifier, ``+`` and ``WITH``
@@ -462,7 +462,7 @@ def _string_set(values: Iterable[str], name: str) -> frozenset[str]:
 
 #: The default: licences that permit commercial use and redistribution of adapted data
 #: without share-alike, non-commercial or no-derivatives conditions. See
-#: ``docs/physics/materials.md`` section 3 for the reasoning per identifier.
+#: ``docs/science/physics/materials.md`` section 3 for the reasoning per identifier.
 COMMERCIAL_REDISTRIBUTABLE = LicencePolicy(
     name="commercial_redistributable",
     allowed=frozenset(

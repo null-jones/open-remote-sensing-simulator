@@ -3,7 +3,7 @@
 A pack keeps NaN where a spectrum is unmeasured. :func:`bridge_row` estimates the values of a
 short gap or end for one view of the pack (:meth:`~orss.materials.MaterialPack.for_run`, its
 ``bridge`` argument) and says what it did. The method, the limits and the measured errors are in
-``docs/physics/gap-filling.md``; ``validation/gap_filling/measure.py`` repeats them.
+``docs/science/physics/gap-filling.md``; ``validation/gap_filling/measure.py`` repeats them.
 """
 
 from __future__ import annotations

@@ -4,7 +4,7 @@ State lives in a jobs directory (see :mod:`orss.services.jobs._layout`), not in 
 any process that opens the same directory sees and controls the same jobs. Workers are
 detached interpreters started with ``python -m`` (the ``spawn`` model: nothing is inherited
 from the submitting process), so a job survives the process that submitted it. See
-``docs/jobs.md``.
+``docs/guides/jobs.md``.
 
 Thread safety: a :class:`JobRunner` may be shared by threads (an HTTP server's thread pool).
 Every state change happens under the directory's ``flock``, taken on a descriptor of its own per
@@ -22,8 +22,8 @@ by explicit checks where it is parsed (see :func:`orss.services.jobs._text.json_
 Complexity (``n`` jobs in the directory, ``q`` queued, ``r`` running, ``k`` page size):
 ``submit`` O(r) file reads plus O(1) writes (no scan of the queue); ``status`` O(r) reads, plus
 O(q) *file names* (not reads) for a queued job's position; ``list_jobs`` O(n) file names plus
-O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See ``docs/jobs.md``
-for measurements.
+O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See
+``docs/development/jobs-internals.md``.
 """
 
 import bisect
@@ -49,6 +49,7 @@ from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
     IdempotencyConflictError,
+    InvalidCursorError,
     InvalidJobParametersError,
     InvalidJobRequestError,
     InvalidProjectError,
@@ -101,6 +102,7 @@ from orss.services.jobs.models import (
     utc_now,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
+from orss.services.settling import wait_for_data
 
 if TYPE_CHECKING:
     from orss.services.projects import DeleteResult, Workspace
@@ -249,11 +251,19 @@ def _check_states(states: object, allowed: Sequence[str]) -> frozenset[str] | No
     return wanted
 
 
+def _document_kinds() -> str:
+    """The kinds of project document, as a list in a sentence."""
+    from orss.services.projects.models import KIND_DIRECTORIES
+
+    *first, last = KIND_DIRECTORIES
+    return f"{', '.join(first)} or {last}"
+
+
 def _decode_cursor(cursor: object) -> int:
     """The sequence number inside an opaque ``cursor`` of :meth:`JobRunner.list_jobs`."""
-    position = decode_cursor(cursor, _CURSOR_SCOPE, error=InvalidJobRequestError)
+    position = decode_cursor(cursor, _CURSOR_SCOPE)
     if not isinstance(position, int) or position < 0:
-        raise InvalidJobRequestError("cursor must be the next_cursor of a previous listing")
+        raise InvalidCursorError("cursor must be the next_cursor of a previous listing")
     return position
 
 
@@ -289,7 +299,8 @@ class _Scrub:
                 "detail": None if info.detail is None else self.text(info.detail),
                 "details": {key: self.json(item) for key, item in info.details.items()},
                 "field_errors": tuple(
-                    FieldIssue(path=f.path, message=self.text(f.message)) for f in info.field_errors
+                    FieldIssue(path=f.path, message=self.text(f.message), code=f.code)
+                    for f in info.field_errors
                 ),
             }
         )
@@ -316,6 +327,25 @@ def _estimate_of(op: ResolvedOperation, instance: BaseModel, *run: object) -> Co
             f"{type(estimate).__name__}"
         )
     return estimate
+
+
+def _touch(marker: Path) -> None:
+    """Set ``marker``'s time of change to now, creating it; best effort, and never through a
+    link."""
+    with contextlib.suppress(OSError):
+        descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.utime(descriptor)
+        finally:
+            os.close(descriptor)
+
+
+def _admit(
+    op: ResolvedOperation, instance: BaseModel, estimate: CostEstimate | None, root: str | None
+) -> None:
+    """The operation's own refusal of a job that is too costly to start unasked."""
+    if op.admission is not None:
+        op.admission(instance, estimate, root)
 
 
 class JobRunner:
@@ -479,7 +509,12 @@ class JobRunner:
 
     @_guarded
     def estimate(
-        self, operation: str, parameters: Mapping[str, object] | BaseModel | None = None
+        self,
+        operation: str,
+        parameters: Mapping[str, object] | BaseModel | None = None,
+        *,
+        project_root: str | os.PathLike[str] | None = None,
+        run_name: str | None = None,
     ) -> CostEstimate | None:
         """Estimated time and disk of a job, or ``None`` if the operation has no estimator.
 
@@ -487,14 +522,20 @@ class JobRunner:
         operation author's code: if it raises, that is a bug in the operation and the exception
         propagates (an adapter answers it as an internal error, never as a client error).
 
+        With ``project_root`` and ``run_name``, an operation that simulates a run is told which
+        one, as at submit; without them it can give only an order of magnitude.
+
         Raises:
             UnknownOperationError, InvalidJobParametersError: as for :meth:`submit`.
-            InvalidJobRequestError: ``operation`` is not text.
+            InvalidJobRequestError: ``operation`` is not text, or the run cannot be pinned.
         """
         _check_text(operation, "operation")
         op = self._registry.get(operation)
         instance, _ = self._validate_parameters(op, parameters)
-        return _estimate_of(op, instance)
+        if project_root is None or run_name is None or not op.spec.needs_run:
+            return _estimate_of(op, instance)
+        found = self._check_project(project_root, None, (), run_name)
+        return _estimate_of(op, instance, found.root, found.inputs)
 
     @staticmethod
     def _validate_parameters(
@@ -699,6 +740,8 @@ class JobRunner:
         if project_root is None and (area is not None or inputs or run_name is not None):
             raise InvalidJobRequestError("area, inputs and run_name need project or project_root")
         found = self._check_project(project_root, area, inputs, run_name, slug=slug)
+        if op.spec.needs_dataset:
+            found = found._replace(inputs=self._dataset_input(found, data.get("dataset")))
         root, area_name, job_inputs = found.root, found.area, found.inputs
         if op.spec.needs_run and not any(i.kind == "run" for i in job_inputs):
             raise InvalidJobRequestError(
@@ -707,7 +750,12 @@ class JobRunner:
                 field_errors=[("run_name", "required")],
             )
         free_dir = self._check_free_dir(output_dir, check_empty=False)
-        estimate = _estimate_of(op, instance, *((root, job_inputs) if op.spec.needs_run else ()))
+        # the estimate and the worker read the environment, which a starting server may still
+        # be filling
+        wait_for_data()
+        reads_documents = op.spec.needs_run or op.spec.needs_dataset
+        estimate = _estimate_of(op, instance, *((root, job_inputs) if reads_documents else ()))
+        _admit(op, instance, estimate, root)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:
             raise InvalidJobParametersError(
@@ -914,7 +962,7 @@ class JobRunner:
                     for e in exc.errors()
                 )
                 raise InvalidJobRequestError(
-                    f"invalid input: {detail}. Give kind (scene, sensor, atmosphere or run), "
+                    f"invalid input: {detail}. Give kind ({_document_kinds()}), "
                     "name and the 64-hex-digit revision_id",
                     field_errors=[(f"inputs[{index}]", detail)],
                 ) from exc
@@ -940,6 +988,33 @@ class JobRunner:
                 )
             pinned.append(parsed)
         return _ProjectInfo(root, area_name, tuple(pinned), summary.project_id)
+
+    @staticmethod
+    def _dataset_input(found: _ProjectInfo, name: object) -> tuple[JobInput, ...]:
+        """``found``'s inputs with the current revision of the dataset document pinned."""
+        from orss.services.projects import get_document
+
+        if found.root is None or not isinstance(name, str):
+            raise InvalidJobRequestError(
+                "this operation builds a dataset of a project: give project and the "
+                "parameter dataset, the name of a saved dataset document",
+                field_errors=[("parameters.dataset", "required")],
+            )
+        pinned = [i.name for i in found.inputs if i.kind == "dataset"]
+        if pinned:
+            if any(other != name for other in pinned):
+                raise InvalidJobRequestError(
+                    "the parameter dataset and the pinned input name different documents",
+                    field_errors=[("parameters.dataset", "not the pinned dataset")],
+                )
+            return found.inputs
+        try:
+            head = get_document(found.root, "dataset", name).revision
+        except OrssError as exc:
+            raise InvalidJobRequestError(
+                escape_text(exc, 500), field_errors=[("parameters.dataset", "not found")]
+            ) from exc
+        return (*found.inputs, JobInput(kind="dataset", name=name, revision_id=head.revision_id))
 
     def _check_free_dir(self, output_dir: object, *, check_empty: bool) -> str | None:
         if output_dir is None:
@@ -1140,6 +1215,9 @@ class JobRunner:
         """
         _check_text(job_id, "job_id")
         paths = self._store.require_job(job_id)
+        # an ended job keeps no mark: its pictures are gone
+        if self.status(job_id, log_lines=0).state in ("starting", "running"):
+            _touch(paths.preview_asked)
         limits = (
             (paths.preview_state, "preview state", 4 << 20),
             (paths.preview_image, "preview picture", 32 << 20),
@@ -1242,8 +1320,9 @@ class JobRunner:
 
         Raises:
             InvalidJobRequestError: an unknown state name (the message lists the valid ones), a
-                ``limit`` outside 1 to 1000, a malformed ``cursor`` or ``project_root``, or
+                ``limit`` outside 1 to 1000, a malformed ``project_root``, or
                 both ``project`` and ``project_root``.
+            orss.errors.InvalidCursorError: ``cursor`` is not one this listing gave.
             orss.errors.ProjectError: ``project`` is not a valid slug or names no project.
         """
         wanted = _check_states(states, _ALL_STATES)

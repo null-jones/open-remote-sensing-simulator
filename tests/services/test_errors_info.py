@@ -1,6 +1,8 @@
 """WP-1.8c item 9: every error class has a unique, documented, stable code and converts to
 ``ServiceErrorInfo``."""
 
+import contextlib
+import importlib.util
 import inspect
 import json
 import re
@@ -115,13 +117,50 @@ def test_every_class_converts_to_service_error_info(cls: type[OrssError]) -> Non
     json.loads(info.model_dump_json(), parse_constant=lambda c: pytest.fail(c))  # strict JSON
 
 
+def _error_codes_script() -> Any:
+    spec = importlib.util.spec_from_file_location("error_codes", REPO / "scripts/error_codes.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_every_code_is_documented() -> None:
-    text = (REPO / "docs" / "projects.md").read_text("utf-8")
-    missing = [c.code for c in _all_classes() if f"| `{c.code}` |" not in text]
-    assert not missing, f"docs/projects.md does not list the codes {missing}"
-    # A regex backreference left unexpanded once filled ten rows with a literal \2.
-    leftovers = [line for line in text.splitlines() if "\\2" in line or ":mod:" in line]
+    import pkgutil
+
+    import orss
+
+    for module in pkgutil.walk_packages(orss.__path__, "orss."):
+        with contextlib.suppress(ImportError):  # optional components
+            importlib.import_module(module.name)
+
+    def below(cls: type[OrssError]) -> list[type[OrssError]]:
+        return [c for sub in cls.__subclasses__() for c in (sub, *below(sub))]
+
+    ours = [c for c in (OrssError, *below(OrssError)) if c.__module__.startswith("orss.")]
+    codes = {c.code for c in ours if "code" in vars(c) and not issubclass(c, Warning)}
+    text = (REPO / "docs" / "guides" / "error-codes.md").read_text("utf-8")
+    missing = sorted(c for c in codes if f"| `{c}` |" not in text)
+    assert not missing, f"docs/guides/error-codes.md does not list the codes {missing}"
+    listed = text[text.index("\n## ") :]  # after the table of fields
+    rows = [line for line in listed.splitlines() if line.startswith("| `")]
+    assert len(rows) == len(codes)
+    # no reStructuredText left in the page
+    leftovers = [line for line in rows if ":class:" in line or ":" + "mod:" in line or "``" in line]
     assert not leftovers, leftovers
+
+
+def test_the_error_code_page_is_not_stale(tmp_path: Path, capsys: Any) -> None:
+    script = _error_codes_script()
+    page = REPO / "docs" / "guides" / "error-codes.md"
+    assert script.main(["--check"]) == 0, "run: uv run python scripts/error_codes.py"
+    stale = tmp_path / "error-codes.md"
+    stale.write_text(page.read_text("utf-8").replace("revision_conflict", "old_code"), "utf-8")
+    assert script.main(["--check", "--page", str(stale)]) == 1
+    assert "stale" in capsys.readouterr().err
+    assert script.main(["--page", str(stale)]) == 0
+    assert stale.read_bytes() == page.read_bytes()
 
 
 def test_error_info_refuses_a_non_orss_exception() -> None:

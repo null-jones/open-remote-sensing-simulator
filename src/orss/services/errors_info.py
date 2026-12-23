@@ -3,7 +3,7 @@
 :func:`error_info` converts any :class:`orss.errors.OrssError` (project store, specs, product
 I/O, material packs, instrument model, atmosphere, job runner) into a :class:`ServiceErrorInfo`:
 
-* ``code``: the class's stable snake_case ``code`` (the table is in ``docs/projects.md``);
+* ``code``: the class's stable snake_case ``code`` (the table is in ``docs/guides/error-codes.md``);
 * ``message``: what went wrong and what would be valid or what to do next;
 * ``field_errors``: ``(path, message)`` pairs when particular fields are at fault (job
   parameters);

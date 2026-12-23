@@ -728,6 +728,12 @@
       "title": "Noise estimate",
       "type": "boolean"
     },
+    "noise_independent": {
+      "default": false,
+      "description": "Draw each of the noise estimate's four groups of samples as its own set, so that the noise layers are measured and not an upper estimate. The image is a little noisier, because the samples of different groups are not stratified together.",
+      "title": "Noise independent",
+      "type": "boolean"
+    },
     "surroundings": {
       "anyOf": [
         {
@@ -745,7 +751,7 @@
       "default": [
         "radiance"
       ],
-      "description": "Products to write, each at most once. 'dn' needs the sensor's optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'.",
+      "description": "Products to write, each at most once. 'dn' needs the sensor's optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'. Per-pixel geometry on a spherical Earth: 'view_zenith_deg', 'view_azimuth_deg', 'sun_zenith_deg', 'sun_azimuth_deg', 'slant_range_m', 'gsd_across_m', 'gsd_along_m'.",
       "items": {
         "enum": [
           "radiance",
@@ -758,7 +764,14 @@
           "instance_id",
           "abundance",
           "shadow_fraction",
-          "height"
+          "height",
+          "view_zenith_deg",
+          "view_azimuth_deg",
+          "sun_zenith_deg",
+          "sun_azimuth_deg",
+          "slant_range_m",
+          "gsd_across_m",
+          "gsd_along_m"
         ],
         "type": "string"
       },

@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, unwrap } from '../api/client';
 import { createExample, EXAMPLES } from '../lib/example';
+import { infoQuery } from '../lib/info';
 import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
 import { projectHref } from './ui';
 
 export type ExampleName = keyof typeof EXAMPLES;
 
-/** Creates an example project and opens its run document. */
+/** Creates an example project and opens Set up on its run. */
 export function useExample(taken: string[] = []) {
   const client = useQueryClient();
   const once = useOnce();
@@ -16,7 +16,7 @@ export function useExample(taken: string[] = []) {
     mutationFn: (which: ExampleName) => createExample(EXAMPLES[which], taken),
     onSuccess: (slug, which) => {
       void client.invalidateQueries({ queryKey: ['projects'] });
-      navigate(projectHref(slug, 'documents', 'run', EXAMPLES[which].run));
+      navigate(projectHref(slug, 'view3d', 'run', EXAMPLES[which].run));
     },
     onSettled: once.done,
   });
@@ -24,6 +24,4 @@ export function useExample(taken: string[] = []) {
 }
 
 /** Why the server can use no material spectra, or null. */
-export const useServerMaterials = () =>
-  useQuery({ queryKey: ['info'], queryFn: () => unwrap(api.GET('/api/v1/info')) }).data
-    ?.materials_problem ?? null;
+export const useServerMaterials = () => useQuery(infoQuery).data?.materials_problem ?? null;

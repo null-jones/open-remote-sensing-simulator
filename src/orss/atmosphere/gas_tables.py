@@ -52,7 +52,8 @@ OVERHANG_NM = 25.0
 BEYOND_CELL_NM = 1.0
 #: Below the first cell of a table starting at or below 399.5 nm, down to this wavelength, added
 #: cells are clear apart from ozone: what that leaves out changes the two-way transmittance of a
-#: 10 nm band by an estimated 0.1 % at most (``docs/physics/atmosphere.md``, "Near ultraviolet").
+#: 10 nm band by an estimated 0.1 % at most (``docs/science/physics/atmosphere.md``, "Near
+#: ultraviolet").
 CLEAR_FROM_NM = 384.5
 _NEAR_UV_END_NM = 399.5
 #: Terms of the series of the surface-atmosphere coupling factor.

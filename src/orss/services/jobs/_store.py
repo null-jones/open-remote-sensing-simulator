@@ -85,6 +85,7 @@ from orss.services.jobs.models import (
     Problem,
     utc_now,
 )
+from orss.services.settling import settling
 
 _M = TypeVar("_M", bound=BaseModel)
 
@@ -850,7 +851,9 @@ class JobStore:
             if state is not None and state.state in ("starting", "running"):
                 running += 1
         started: list[str] = []
-        if running >= limit:
+        # a job queued before this server started waits for its look at the data, and the
+        # next call starts it
+        if running >= limit or settling():
             return started
         for name in self.entry_names("queued"):
             entry = parse_entry(name)
@@ -1044,7 +1047,7 @@ class JobStore:
 def _remove_preview(paths: JobPaths) -> None:
     """The live picture of an ended job, and what a writer killed half way left of it."""
     leftovers = paths.directory.glob(".preview.*.tmp")
-    for path in (paths.preview_image, paths.preview_state, *leftovers):
+    for path in (paths.preview_image, paths.preview_state, paths.preview_asked, *leftovers):
         with contextlib.suppress(OSError):
             path.unlink()
 

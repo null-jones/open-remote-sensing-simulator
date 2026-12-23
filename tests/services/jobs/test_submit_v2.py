@@ -12,6 +12,7 @@ import pytest
 
 from orss.errors import (
     IdempotencyConflictError,
+    InvalidCursorError,
     InvalidJobParametersError,
     InvalidJobRequestError,
     JobNotFinishedError,
@@ -21,6 +22,7 @@ from orss.errors import (
 from orss.services.jobs import JobInput, JobRunner
 from orss.services.jobs._text import find_nonfinite
 from orss.services.projects import create_project, save_document
+from orss.services.projects.models import KIND_DIRECTORIES
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 QUICK = {"steps": 1, "step_interval_s": 0}
@@ -106,7 +108,7 @@ def test_integers_beyond_2_53_survive_in_python_and_are_documented(
     job = runner.submit("test.stress", {"mode": "huge_int"})
     runner.wait(job.job_id, 60)
     assert runner.result(job.job_id).result == {"text": "", "number": 0.0, "big": 2**70}
-    doc = (Path(__file__).resolve().parents[3] / "docs" / "jobs.md").read_text("utf-8")
+    doc = (Path(__file__).resolve().parents[3] / "docs" / "guides" / "jobs.md").read_text("utf-8")
     assert "2^53" in doc
 
 
@@ -351,10 +353,6 @@ def test_listing_filters_by_project_and_state(
         ({"limit": 0}, "limit"),
         ({"limit": 1001}, "limit"),
         ({"limit": True}, "limit"),
-        ({"cursor": "abc"}, "next_cursor"),
-        ({"cursor": "-3"}, "next_cursor"),
-        ({"cursor": 7}, "next_cursor"),
-        ({"cursor": "c" * 65}, "next_cursor"),
         ({"states": "queued"}, "collection of state names"),
         ({"states": [["queued"]]}, "only text"),
     ],
@@ -364,6 +362,12 @@ def test_listing_arguments_are_validated(
 ) -> None:
     with pytest.raises(InvalidJobRequestError, match=message):
         runner.list_jobs(**kwargs)
+
+
+@pytest.mark.parametrize("cursor", ["abc", "-3", 7, "c" * 65])
+def test_a_bad_listing_cursor_is_invalid_cursor(runner: JobRunner, cursor: Any) -> None:
+    with pytest.raises(InvalidCursorError, match="next_cursor"):
+        runner.list_jobs(cursor=cursor)
 
 
 # ----------------------------------------------------------------------------- item 6: status
@@ -457,3 +461,14 @@ def test_prune_deletes_old_jobs_in_the_chosen_states_only(
         runner.prune(3600, states=["running"])
     with pytest.raises(InvalidJobRequestError, match="older_than_s"):
         runner.prune(-1)
+
+
+def test_the_bad_input_message_names_every_document_kind(
+    runner: JobRunner, project: Path, atmosphere_revision: str
+) -> None:
+    item = {"kind": "mesh", "name": "clear", "revision_id": atmosphere_revision}
+    with pytest.raises(InvalidJobRequestError) as caught:
+        runner.submit("test.sleep_count", QUICK, project_root=project, inputs=[item])
+    hint = str(caught.value).split("Give kind (")[1].split(")")[0]
+    for kind in KIND_DIRECTORIES:
+        assert kind in hint

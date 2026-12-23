@@ -64,6 +64,7 @@ from orss.io.limits import (
     ReadLimits,
     check_layer_size,
     check_writable_layer,
+    metadata_problems,
 )
 from orss.io.product import (
     LAYER_NAME_PATTERN,
@@ -310,7 +311,7 @@ def write_envi(
     (the product's other layers are not), the product's georeference has no ENVI field and is
     refused unless ``drop_georeference=True``, and layers ENVI cannot hold (2-D, bool or a
     dtype other than the six above, a non-ASCII description) are refused. See the table in
-    ``docs/products.md``.
+    ``docs/guides/products.md``.
 
     Args:
         product: must have provenance.
@@ -370,6 +371,8 @@ def write_envi(
     file_dtype = selected.dtype.newbyteorder("<" if byte_order == "little" else ">")
     provenance_bytes = provenance.to_json_bytes()
     provenance_file = selected.name + PROVENANCE_SUFFIX
+    for problem in metadata_problems({provenance_file: len(provenance_bytes)}):
+        raise InvalidProductError(problem.message)
 
     provenance_sha256 = hashlib.sha256(provenance_bytes).hexdigest()
 

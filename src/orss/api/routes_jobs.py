@@ -26,6 +26,7 @@ from orss.services.jobs import (
     JobStatus,
     OperationInfo,
 )
+from orss.services.projects import get_document
 from orss.services.run.picture import picture_version
 from orss.services.run.preview import JobPreview, PreviewStatus, job_preview
 
@@ -46,6 +47,18 @@ def operations(context: ContextDep) -> tuple[OperationInfo, ...]:
 @router.post("/jobs/estimate", operation_id="estimateJob")
 def estimate(body: EstimateRequest, context: ContextDep) -> CostEstimate | None:
     return context.runner.estimate(body.operation, body.parameters)
+
+
+@router.post("/projects/{slug}/runs/{name}/estimate", operation_id="estimateRun")
+def estimate_of_run(
+    slug: str, name: str, body: EstimateRequest, context: ContextDep
+) -> CostEstimate | None:
+    """The estimate of a job on the saved run ``name``: what submitting it would be told."""
+    root = context.project(slug)
+    get_document(root, "run", name)  # a run that is not there is not found, as for its check
+    return context.runner.estimate(
+        body.operation, body.parameters, project_root=root, run_name=name
+    )
 
 
 @router.post("/projects/{slug}/jobs", operation_id="submitJob", status_code=202)
@@ -124,6 +137,7 @@ _PREVIEW = "/projects/{slug}/jobs/{job_id}/preview"
 _VERSION_HEADER = "X-Orss-Preview-Version"
 
 
+@router.head(_PREVIEW, include_in_schema=False)
 @router.get(_PREVIEW, operation_id="getJobPreview")
 def preview(slug: str, job_id: str, context: ContextDep, response: Response) -> PreviewStatus:
     """What the job looks like. Ask again after each `status` event of the job's event stream:
@@ -132,7 +146,6 @@ def preview(slug: str, job_id: str, context: ContextDep, response: Response) -> 
     return _preview(context, slug, job_id).status
 
 
-@router.head(_PREVIEW, include_in_schema=False)
 @router.head(_PREVIEW + ".png", include_in_schema=False)
 @router.get(
     _PREVIEW + ".png",

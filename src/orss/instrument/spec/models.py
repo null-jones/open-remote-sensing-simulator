@@ -6,7 +6,10 @@ Each band has a centre, a full width at half maximum (FWHM) and a shape:
 - ``super_gaussian`` of order n: R(λ) = exp(-ln 2 · |2 (λ - c) / FWHM|ⁿ), flatter
   topped and steeper sided, closer to the filter bands of multispectral imagers.
 
-Both are 1/2 at λ = c ± FWHM/2. A band's *support* at level 2^-L is
+Both are 1/2 at λ = c ± FWHM/2. A band may instead give a tabulated ``response`` (a table of
+wavelength and relative response, linear between entries and zero outside), for a published or
+measured curve; its ``center_nm`` and ``fwhm_nm`` then only label it and must agree with the table.
+A band's *support* at level 2^-L is
 c ± (FWHM/2) · L^(1/n): ±1.5 FWHM for a Gaussian at 2^-9, ±0.66 FWHM for order 8.
 
 A band's full support must lie within 100 to 100 000 nm, the range of a run's spectral grid, so
@@ -15,12 +18,13 @@ a centre must be at least 1.5 FWHM (a Gaussian) from either end; each band's FWH
 
 Angles follow the scene conventions: zenith from the local vertical (geometric),
 azimuth clockwise from north, both in degrees. ``altitude_m`` with
-``view_zenith_deg`` is flat-Earth geometry in v0.
+``view_zenith_deg`` places the camera (spherical Earth for its distance, flat ground).
 """
 
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import AllowInfNan, Field, Strict, model_validator
@@ -56,6 +60,7 @@ __all__ = [
     "BandBlurParts",
     "BandList",
     "BandMtf",
+    "BandResponse",
     "BandShape",
     "Bands",
     "Blur",
@@ -88,6 +93,14 @@ FULL_SUPPORT_LOG2 = 9.0
 """A band's full support reaches down to a response of 2^-9."""
 CORE_SUPPORT_LOG2 = 4.0
 """A band's core support reaches down to a response of 2^-4 (±1 FWHM for a Gaussian)."""
+
+MAX_RESPONSE_SAMPLES = 20_000
+"""Most entries of one tabulated response."""
+MAX_RELATIVE_RESPONSE = 1.0e6
+"""Largest value of a tabulated response; its scale does not matter and 1 at the peak is usual."""
+RESPONSE_LABEL_TOLERANCE = 0.1
+"""How far, as a share of the FWHM, a tabulated band's stated centre and width may be from
+those of its table (half-maximum midpoint and full width at half maximum)."""
 
 MIN_WAVELENGTH_NM = 100.0
 """Shortest wavelength of a run's spectral grid, and so of any band's support."""
@@ -127,11 +140,128 @@ class ResolvedBand:
     name: str | None = None
     path: tuple[str | int, ...] = ()
     native_gsd_m: float | None = None
+    response: "BandResponse | None" = None
 
     def support_nm(self, log2_level: float = FULL_SUPPORT_LOG2) -> tuple[float, float]:
-        """The interval where the response is at least 2^-log2_level, in nm."""
+        """The interval where the response is at least 2^-log2_level, in nm.
+
+        For a tabulated response: from the first to the last wavelength at or above 2^-log2_level
+        of the peak, widened so that each side leaves out at most 2^-(log2_level + 2) of the
+        response's integral (a measured curve has a low floor of leakage that counts).
+        """
+        if self.response is not None:
+            return self.response.support_nm(log2_level)
         half = support_half_width_nm(self.fwhm_nm, self.order, log2_level)
         return self.center_nm - half, self.center_nm + half
+
+
+# --------------------------------------------------------------------------- tabulated response
+
+
+class BandResponse(SpecModel):
+    """A relative spectral response tabulated at wavelengths.
+
+    ``R(λ)`` is linear between the entries and zero outside them; its scale does not matter
+    (band averages are normalised) but 1 at the peak is the usual convention.
+    """
+
+    wavelength_nm: tuple[FiniteFloat, ...] = Field(
+        min_length=2,
+        max_length=MAX_RESPONSE_SAMPLES,
+        description="Wavelengths in nm (vacuum), strictly increasing, 100 to 100 000.",
+    )
+    relative_response: tuple[FiniteFloat, ...] = Field(
+        min_length=2,
+        max_length=MAX_RESPONSE_SAMPLES,
+        description="Response at each wavelength, dimensionless, 0 to 1e6, not all 0.",
+    )
+
+    @model_validator(mode="after")
+    def _check_table(self) -> Self:
+        wl, value = self.wavelength_nm, self.relative_response
+        problem: tuple[str, str] | None = None
+        if len(wl) != len(value):
+            problem = (
+                "relative_response",
+                f"must have one value per wavelength ({len(wl)}); got {len(value)}",
+            )
+        elif any(b <= a for a, b in pairwise(wl)):
+            problem = ("wavelength_nm", "must be strictly increasing")
+        elif wl[0] < MIN_WAVELENGTH_NM or wl[-1] > MAX_WAVELENGTH_NM:
+            problem = (
+                "wavelength_nm",
+                f"must lie between {MIN_WAVELENGTH_NM:g} and {MAX_WAVELENGTH_NM:g} nm; "
+                f"got {wl[0]!r} to {wl[-1]!r}",
+            )
+        elif min(value) < 0 or max(value) <= 0:
+            problem = ("relative_response", "must be 0 or more everywhere and somewhere above 0")
+        elif max(value) > MAX_RELATIVE_RESPONSE:
+            problem = (
+                "relative_response",
+                f"must be at most {MAX_RELATIVE_RESPONSE:g} (the scale does not matter: divide "
+                f"by the peak so that it is 1); got {max(value)!r}",
+            )
+        elif value[0] >= max(value) / 2 or value[-1] >= max(value) / 2:
+            problem = (
+                "relative_response",
+                "must be below half its maximum at both ends, so that the band has a width",
+            )
+        if problem is not None:
+            raise_problems([Problem((problem[0],), IssueCode.INVALID_RANGE, problem[1], None)])
+        return self
+
+    def half_maximum_nm(self) -> tuple[float, float]:
+        """The outermost wavelengths (nm) where the response crosses half its maximum."""
+        return self._crossings(max(self.relative_response) / 2)
+
+    def _crossings(self, level: float) -> tuple[float, float]:
+        wl, value = self.wavelength_nm, self.relative_response
+        above = [i for i, v in enumerate(value) if v >= level]
+        first, last = above[0], above[-1]
+        low, high = wl[first], wl[last]
+        if first > 0:
+            share = (level - value[first - 1]) / (value[first] - value[first - 1])
+            low = wl[first - 1] + share * (wl[first] - wl[first - 1])
+        if last < len(wl) - 1:
+            share = (value[last] - level) / (value[last] - value[last + 1])
+            high = wl[last] + share * (wl[last + 1] - wl[last])
+        return low, high
+
+    def support_nm(self, log2_level: float) -> tuple[float, float]:
+        """See :meth:`ResolvedBand.support_nm`."""
+        wl = self.wavelength_nm
+        low, high = self._crossings(max(self.relative_response) * 2.0**-log2_level)
+        value = self._normalised()
+        areas = [(value[i] + value[i + 1]) / 2 * (wl[i + 1] - wl[i]) for i in range(len(wl) - 1)]
+        allowed = math.fsum(areas) * 2.0 ** -(log2_level + 2)
+        for start, step, end in ((0, 1, 0), (len(areas) - 1, -1, 1)):
+            index, outside = start, 0.0
+            while outside + areas[index] <= allowed:
+                outside += areas[index]
+                index += step
+            if end == 0:
+                low = min(low, wl[index])
+            else:
+                high = max(high, wl[index + 1])
+        return low, high
+
+    def _normalised(self) -> list[float]:
+        """The values divided by the largest, so that sums cannot overflow or underflow."""
+        peak = max(self.relative_response)
+        return [v / peak for v in self.relative_response]
+
+    def coverage(self, lo_nm: float, hi_nm: float) -> float:
+        """The share of the response's integral that lies between ``lo_nm`` and ``hi_nm``."""
+        wl, value = self.wavelength_nm, self._normalised()
+        total = inside = 0.0
+        for i in range(len(wl) - 1):
+            a, b, va, vb = wl[i], wl[i + 1], value[i], value[i + 1]
+            total += (va + vb) / 2 * (b - a)
+            left, right = max(a, lo_nm), min(b, hi_nm)
+            if right > left:
+                slope = (vb - va) / (b - a)
+                inside += (va + slope * ((left + right) / 2 - a)) * (right - left)
+        return inside / total
 
 
 # --------------------------------------------------------------------------- band shapes
@@ -206,6 +336,45 @@ class ListedBand(SpecModel):
         "than the camera's: a whole multiple of it. The band is blurred, averaged over blocks of "
         "that size aligned to the image's top left corner, and repeated on the image grid.",
     )
+    response: Annotated[BandResponse | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Tabulated spectral response of this band, used instead of a shape. "
+        "center_nm and fwhm_nm must then agree with the table (within a tenth of its width).",
+    )
+
+    @model_validator(mode="after")
+    def _check_response(self) -> Self:
+        if self.response is None:
+            return self
+        if self.shape is not None:
+            raise_problems(
+                [
+                    Problem(
+                        ("shape",),
+                        IssueCode.CONFLICTING_FIELDS,
+                        "must be left out when response is given",
+                        None,
+                    )
+                ]
+            )
+        low, high = self.response.half_maximum_nm()
+        allowed = RESPONSE_LABEL_TOLERANCE * (high - low)
+        problems = [
+            Problem(
+                (name,),
+                IssueCode.INVALID_RANGE,
+                f"must be within {allowed:.3g} nm of the response table's {what}, "
+                f"{table:.6g} nm; got {stated!r}",
+                stated,
+            )
+            for name, what, table, stated in (
+                ("center_nm", "half-maximum midpoint", (low + high) / 2, self.center_nm),
+                ("fwhm_nm", "full width at half maximum", high - low, self.fwhm_nm),
+            )
+            if abs(stated - table) > allowed
+        ]
+        raise_problems(problems)
+        return self
 
 
 class BandList(SpecModel):
@@ -225,7 +394,8 @@ class BandList(SpecModel):
         problems = [
             problem
             for index, band in enumerate(self.items)
-            if (
+            if band.response is None
+            and (
                 problem := _centre_problem(
                     ("items", index, "center_nm"),
                     band.center_nm,
@@ -355,7 +525,7 @@ Camera = Annotated[FramingCamera | GsdCamera, Field(discriminator="type")]
 
 
 class Platform(SpecModel):
-    """Where the sensor is and where it looks (flat-Earth geometry in v0)."""
+    """Where the sensor is and where it looks (flat ground in v0)."""
 
     type: Literal["fixed"] = Field(
         default="fixed",
@@ -366,7 +536,7 @@ class Platform(SpecModel):
         ge=0.1,
         le=4.0e7,
         description="Height of the sensor above the scene's ground plane (z = 0) in metres. With "
-        "view_zenith_deg this is flat-Earth geometry in v0.",
+        "view_zenith_deg the distance to the target is that on a spherical Earth.",
     )
     view_zenith_deg: FiniteFloat = Field(
         default=0.0,
@@ -796,6 +966,7 @@ class SensorSpec(SpecModel):
                     b.name,
                     ("bands", "items", i),
                     b.native_gsd_m,
+                    b.response,
                 )
                 for i, b in enumerate(bands.items)
             ]

@@ -1,0 +1,822 @@
+# Spec documents
+
+This page lets you write the YAML files of a simulation and find out what is wrong with them.
+
+## Do this first
+
+Three small files and a check. Nothing is rendered.
+
+Save as `scene.yaml`:
+
+<!-- file: scene.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: asphalt}
+materials:
+  asphalt: {reflectance: 0.08}
+  roof: {reflectance: 0.35}
+objects:
+  hut:
+    geometry: {type: box, size_m: [12, 8, 5]}
+    transform: {translation_m: [0, 0, 2.5]}
+    material: roof
+    semantic_class: building
+    instance_id: 1
+```
+
+Save as `sensor.yaml`:
+
+<!-- file: sensor.yaml -->
+```yaml
+kind: sensor
+schema_version: 0
+bands: {type: regular, start_nm: 450, stop_nm: 900, step_nm: 50, fwhm_nm: 20}
+camera: {type: framing, focal_length_mm: 5.5, pixel_pitch_um: 3.75, columns: 640, rows: 480}
+platform: {altitude_m: 120}
+```
+
+Save as `run.yaml`:
+
+<!-- file: run.yaml -->
+```yaml
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {path: sensor.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+seed: 1
+```
+
+<!-- run -->
+```bash
+orss check run.yaml
+```
+
+<!-- output -->
+```text
+Summary (east, north, up in metres; azimuths clockwise from north)
+  camera: (0, 0, 120), view zenith 0 deg, from azimuth 0 deg, range 120 m
+  image centre on the ground: (0, 0)
+  image: 640 x 480 pixels; top points to azimuth 0.0, right to 90.0
+  pixel on the ground (left-right x top-bottom): centre 0.0818 x 0.0818 m, from 0.0818 x 0.0818 m to 0.0818 x 0.0818 m
+  footprint: top-left (-26.182, 19.636), top-right (26.182, 19.636), bottom-right (26.182, -19.636), bottom-left (-26.182, -19.636)
+  bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
+  spectral grid: 420 to 930 nm, step 1 nm (511 points)
+  transfer grid: 420 to 930 nm, step 5 nm (103 points)
+  sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
+  outputs: radiance
+  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
+Objects: 1 (1 in view, 0 partly, 0 out of view)
+  extent: east -6 to 6, north -4 to 4, up 0 to 5 m
+No geometry problems.
+```
+
+To get the image, `orss run run.yaml --preview -o out` ([running](running.md)). In a checkout, `orss` is `mise exec -- uv run orss`. The atmosphere here is a preset, so there are three files; you can write your own ([Atmosphere](#atmosphere)).
+
+## The documents
+
+| Document | `kind` | Says |
+|---|---|---|
+| [Scene](#scene) | `scene` | Ground, objects, materials, sun |
+| [Sensor](#sensor) | `sensor` | Bands, camera, platform, detector, optics |
+| [Atmosphere](#atmosphere) | `atmosphere` | Air: profile, aerosol, water vapour, ozone |
+| [Run](#run) | `run` | Which three to simulate, with which seed and outputs |
+
+A [dataset](datasets.md) is a fifth kind, with its own page. Every document starts with `kind` and `schema_version: 0`. It may have `metadata` (`name`, `description`, `references`).
+
+You, a language model ([MCP](mcp.md)) and the [Studio](studio.md) edit the same documents. Working examples are in [`examples/`](../../examples/), JSON Schemas in [`schemas/`](../../schemas/).
+
+## Conventions
+
+- **Units are in the names:** `altitude_m`, `center_nm`, `solar_zenith_deg`, `pixel_pitch_um`, `integration_time_s`, `ozone_du`. Reflectance, transmission and efficiency are fractions from 0 to 1.
+- **Frame:** metres east (x), north (y), up (z). The ground is z = 0, or follows [terrain](#terrain).
+- **Azimuths** are degrees clockwise from north (0 north, 90 east). The sun's points from the scene to the sun; the view's from the scene to the sensor.
+- **Zenith angles** are from straight up, below 90 degrees. Above 80 you get a `high_zenith` warning.
+- **Camera distance:** `altitude_m` and `view_zenith_deg` place the camera. Where a round Earth makes the distance more than 0.1 % longer than a flat one, the round one is used; the ground stays flat (or terrain).
+- **Images** are not mirrored: row 0 is the top. At nadir north is up unless [`image_top_azimuth_deg`](#acquisition) turns the image.
+- **Numbers** are numbers: `"1.5"`, `NaN`, infinity and `12.0` for an integer field are refused.
+- **Optional blocks** have defaults. `optics: null` means "use the default".
+
+## Scene
+
+```yaml
+kind: scene
+schema_version: 0
+metadata:
+  name: Car park
+sun:                          # either angles ...
+  type: angles
+  solar_zenith_deg: 50        # 0 (inclusive) to 90 (exclusive)
+  solar_azimuth_deg: 220      # 0 (inclusive) to 360 (exclusive), clockwise from north
+  earth_sun_distance_au: 1.0  # 0.97 to 1.03; default 1.0; irradiance scales as 1/d^2
+ground:
+  type: flat                  # the default; or terrain, see below
+  material: asphalt           # an id from the materials table below
+  semantic_class: road        # default "ground"; the ground's instance id is always 0
+objects:                      # keyed by object id
+  car_1:
+    geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
+    transform:
+      translation_m: [10, 5, 0.75]                # [east, north, up]; boxes are centred, so z = height / 2
+      rotation_deg: [0, 0, 30]                    # about fixed x, then y, then z
+      scale: [1, 1, 1]                            # each > 0
+    material: red_paint
+    semantic_class: vehicle                       # written to the class mask
+    instance_id: 1                                # written to the instance mask; unique, >= 1
+  shed:
+    geometry: {type: mesh, path: meshes/shed.obj} # relative to this file's directory
+    material: white_paint
+    semantic_class: building
+    instance_id: 5
+materials:                    # keyed by material id
+  asphalt:
+    reflectance: {type: constant, value: 0.08}
+  red_paint:
+    reflectance:
+      type: tabulated
+      wavelength_nm: [350, 550, 600, 650, 1100]   # strictly increasing
+      values: [0.05, 0.06, 0.25, 0.55, 0.60]      # one value per wavelength, 0 to 1
+  white_paint:
+    reflectance:
+      type: library
+      spectrum_ids: ["usgs_splib07:paint_white_1", "usgs_splib07:paint_white_2"]
+    brdf: {type: lambertian}                      # the default; the only model in v0
+```
+
+**Geometry** is `box`, `plane`, `sphere`, `cylinder`, `mesh` or `extruded_polygon` (a building). Each object has a `material`, a `semantic_class` (written to the class mask) and an `instance_id` (written to the instance mask). The fields are in [Geometry](#geometry).
+
+**Materials** have a `reflectance`, and a plain number is a flat spectrum: `reflectance: 0.05`. To take measured spectra by class, write:
+
+```yaml
+materials:
+  roof: {reflectance: {type: class, class: roof.clay_tile}}
+```
+
+**Sun** is either angles, as above, or a time and place:
+
+```yaml
+origin: {latitude_deg: 35.2, longitude_deg: -115.6, height_m: 1500}
+sun: {type: time, time_utc: "2024-06-21T19:00:00Z"}
+```
+
+More: [many copies or rows of objects](#scatter), [real terrain](terrain.md), [an OpenStreetMap place](osm.md), [worn and marked surfaces](#layered-surfaces), [ready-made recipes](recipes.md).
+
+## Sensor
+
+Based on [`examples/sensors/airborne_spectrometer.yaml`](../../examples/sensors/airborne_spectrometer.yaml):
+
+```yaml
+kind: sensor
+schema_version: 0
+metadata:
+  name: Airborne VNIR-SWIR spectrometer, 5 nm
+bands:
+  type: regular               # evenly spaced bands
+  start_nm: 400               # first centre
+  stop_nm: 2500               # last centre: start_nm plus a whole number of steps
+  step_nm: 5
+  fwhm_nm: 6
+  shape: {type: gaussian}     # the default
+camera:
+  type: framing
+  focal_length_mm: 60
+  pixel_pitch_um: 30
+  columns: 640                # across track, 1 to 65 536
+  rows: 640                   # along track, 1 to 65 536
+platform:
+  type: fixed                 # the default and only platform in v0
+  altitude_m: 2000            # above the scene's ground plane
+  view_zenith_deg: 10         # 0 (nadir, default) to below 90
+  view_azimuth_deg: 90        # scene-to-sensor direction, clockwise from north; default 0
+detector:                     # optional; defaults (a silicon VNIR class) except where set
+  quantum_efficiency: 0.7     # (0, 1]
+  integration_time_s: 0.01
+  full_well_electrons: 100000
+  read_noise_electrons: 10    # must be below the full well
+  dark_current_electrons_per_s: 10
+  bit_depth: 14               # 1 to 32
+  gain_electrons_per_dn: null # default: full well / (2**bit_depth - 1)
+  bias_dn: null               # offset level in DN, 0 to below the largest DN; default from the dark noise (below)
+  prnu_relative_std: 0        # per-pixel gain non-uniformity, 0 to 0.1; default 0
+  drnu_relative_std: 0        # dark-current non-uniformity (log-normal), 0 to 2; default 0
+  offset_nonuniformity_electrons: 0  # additive per-pixel offset std in e-; default 0
+optics:                       # optional
+  aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
+  transmission: 0.9           # (0, 1]
+  blur: {type: parts, diffraction: true, gaussian_px: 0.3}  # below; left out: none, and the run says so
+```
+
+**Bands** are `regular` (evenly spaced, as above) or a `list`:
+
+```yaml
+bands:
+  type: list
+  items:
+    - {id: red, center_nm: 660, fwhm_nm: 30}
+    - {id: nir, center_nm: 860, fwhm_nm: 40}
+```
+
+**Camera** is `framing` (focal length and pixel pitch, as above) or `gsd` (`gsd_m` and `swath_m`). A framing camera's ground pixel at nadir is `altitude_m × pixel_pitch_um / focal_length_mm / 1000` metres.
+
+**Or use a preset** from a run, `sensor: {preset: <id>}`. List them with `orss presets`.
+
+| Preset | Instrument |
+|---|---|
+| `sentinel2a_msi`, `sentinel2b_msi`, `sentinel2c_msi` | Sentinel-2 MSI |
+| `landsat8_oli` | Landsat 8 OLI |
+| `wyvern_dragonette_001` to `_005` | Wyvern Dragonette |
+| `worldview_legion` | WorldView Legion |
+| `safran_seeing230_ident` | Safran SEEING 230 |
+| `generic_vnir_swir_10nm` | Synthetic: 211 bands, 400 to 2500 nm |
+
+What each preset rests on, and what is assumed, is in [sensor presets](sensors.md) and [below](#preset-sources). The Sentinel-2, Landsat and Legion presets have no aperture, so they cannot output `dn` (raw counts).
+
+## Atmosphere
+
+Use a preset from a run (`atmosphere: {preset: midlatitude_summer_clear}`), or write your own. [`examples/atmospheres/high_altitude_site.yaml`](../../examples/atmospheres/high_altitude_site.yaml):
+
+```yaml
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: High desert site
+model:
+  type: standard_profile
+  profile: us_standard_1976   # tropical | midlatitude_summer | midlatitude_winter |
+                              # subarctic_summer | subarctic_winter | us_standard_1976
+  aerosol_type: desert        # continental (default) | maritime | urban | desert
+  aod_550nm: 0.05             # 0 to 5; default 0.1
+  water_vapour_cm: 0.6        # column above the surface, 0 to 10; default: the profile's
+  ozone_du: 290               # column above the surface, 0 to 1000; default: the profile's
+  surface_elevation_m: 1500   # ground above mean sea level, -500 to 9000;
+                              # or surface_pressure_hpa (300 to 1100), not both
+```
+
+Presets: `midlatitude_summer_clear`, `midlatitude_summer_hazy`, `midlatitude_winter_clear`, `tropical_maritime`, `us_standard_clear` and `none`. `model: {type: none}` means no atmosphere at all.
+
+## Run
+
+[`examples/vehicles_uav.run.yaml`](../../examples/vehicles_uav.run.yaml):
+
+```yaml
+kind: run
+schema_version: 0
+metadata:
+  name: Car park, UAV camera, hazy
+scene: {path: scenes/vehicles.yaml}                 # relative to this file's directory
+sensor: {path: sensors/uav_multispectral.yaml}      # a path ... or {preset: sentinel2a_msi}
+atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and preset
+spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
+transfer_step_nm: 5           # default 5; at least the grid step
+samples_per_pixel: 128        # 1 to 65 536; default 64
+strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
+seed: 7                       # required; 0 to 2**63 - 1
+outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
+```
+
+Only `scene`, `sensor`, `atmosphere` and `seed` are required. The same seed gives the same image.
+
+**Outputs** (default `radiance`):
+
+| Kind | Names |
+|---|---|
+| Image | `radiance`, `dn`, `toa_reflectance`, `surface_reflectance` |
+| Labels | `material_id`, `class_mask`, `instance_mask` (same layer as `instance_id`), `abundance` (material fraction per pixel), `shadow_fraction`, `height` |
+| Geometry per pixel | `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` |
+
+`dn` needs the sensor's `optics.aperture_diameter_mm`.
+
+**Change the time, place or view for one run** with [`acquisition`](#acquisition), without editing the scene or sensor:
+
+```yaml
+acquisition: {time_utc: "2024-06-21T10:30:00Z", view_zenith_deg: 10, view_azimuth_deg: 90}
+```
+
+## Find out what is wrong
+
+`orss check run.yaml` reads all the documents and renders nothing. Every problem is an **issue** that says where it is (`path`) and what would be valid (`message`). Errors stop a run; warnings do not.
+
+A scene with four mistakes:
+
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 123.0, solar_azimuth_deg: 150}
+ground: {material: grass}
+objects:
+  car_1:
+    geometry: {type: box, size_m: [4.5, 1.8]}
+    material: red_pain
+    semantic_class: vehicle
+    instance_id: 1
+    colour: red
+materials:
+  grass: {reflectance: {type: constant, value: 0.2}}
+  red_paint: {reflectance: {type: constant, value: 0.4}}
+```
+
+```json
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, seat, level_with, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
+{"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
+```
+
+
+The camera, footprint and layout warnings `orss check` prints are listed in [Checks before rendering](#checking-a-run-before-rendering). `--plan plan.png` draws a top-down plan and `--json` prints the result for programs.
+
+---
+
+## Reference
+
+[Scene](#scene-fields) · [geometry](#geometry) · [terrain](#terrain) · [materials](#materials-by-class) · [layered surfaces](#layered-surfaces) · [extruded polygons](#extruded-polygons) · [mesh slots](#material-slots-of-a-mesh) · [scatter](#scatter) · [sensor](#sensor-fields) · [atmosphere](#atmosphere-fields) · [run](#run-fields) · [text and paths](#ids-paths-and-text) · [checks across documents](#checks-across-documents) · [before rendering](#checking-a-run-before-rendering) · [issues](#issues) · [reading YAML](#reading-and-writing) · [versions](#versioning-and-additive-growth) · [JSON Schema](#json-schema) · [Python](#python-api)
+
+### Scene fields
+
+| Field | Meaning |
+|---|---|
+| `metadata` | `name` (one line, up to 200 characters), `description` (up to 4000), `references` (up to 50) |
+| `origin` | `latitude_deg`, `longitude_deg`, `height_m` (of the ground above the WGS 84 ellipsoid, default 0). Required for a `time` sun and for terrain |
+| `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
+| `seed` | Seed for random surfaces and per-object draws, default 0 |
+| `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
+| `objects` | By object id, at most 5000 (copies from `scatter` included) |
+| `scatter` | [Many copies](#scatter) |
+| `materials` | By material id, 1 to 1000 |
+| `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
+
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with` and `dirt`.
+
+**Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
+
+```yaml
+objects:
+  hull: {geometry: {type: box, size_m: [10, 3, 2]}, transform: {translation_m: [0, 0, 1]},
+         material: white_paint, semantic_class: boat, instance_id: 7, group: boat_1}
+```
+
+**Transform:** scale, then rotate, then translate. `translation_m: [east, north, up]`, `rotation_deg: [x, y, z]` about the fixed axes, x first (each within ±360), `scale: [x, y, z]`. A positive z rotation turns east towards north, the opposite sense to azimuth. All optional.
+
+**Reflectance** is a spectrum source:
+
+| `type` | Fields | Notes |
+|---|---|---|
+| `constant` | `value` | 0 to 1. A plain number means this |
+| `tabulated` | `wavelength_nm`, `values` | 2 to 10 000 points, wavelengths strictly increasing; linear between, never extrapolated |
+| `library` | `spectrum_ids` | `collection:local_id`, several for a set. Not checked without a material pack (`unverified_reference`) |
+| `class` | `class`, `draw` | [Materials by class](#materials-by-class) |
+
+`brdf` is `{type: lambertian}`, the default and only model.
+
+### Geometry
+
+Primitives are centred on the object's origin. Sizes are above 0 and at most 1 000 000 m.
+
+| `type` | Fields | Shape |
+|---|---|---|
+| `box` | `size_m: [x, y, z]` | Box |
+| `plane` | `size_m: [x, y]` | Rectangle facing up |
+| `sphere` | `radius_m` | Sphere |
+| `cylinder` | `radius_m`, `height_m` | Closed cylinder along z |
+| `mesh` | `path` | `.obj`, `.ply`, `.gltf` or `.glb`, in metres |
+| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m` | [Building](#extruded-polygons). Objects only, not scatter choices |
+
+A box on flat ground has `z` = half its height.
+
+### Terrain
+
+Ground that follows an elevation file. A worked example, and what to credit, is in [a scene on real terrain](terrain.md).
+
+```yaml
+origin: {latitude_deg: 39.95, longitude_deg: -105.29}   # required; no height_m
+ground:
+  type: terrain
+  material: soil
+  elevation:
+    path: dem/USGS_1_n40w106.tif     # beside the scene document, as meshes are
+    sha256: cdc09ccee50f0f4f2c7d69e044f4dc91c667d6563a53bb39462cc3c276e2755f
+    vertical_datum: NAVD88           # and unit: m, when the file does not say
+    unit: m
+    credit: usgs-3dep                # or copernicus-glo-30, or your own text
+```
+
+| Field of `elevation` | Meaning |
+|---|---|
+| `path`, `sha256` | The GeoTIFF and its SHA-256 (`shasum -a 256 <file>`) |
+| `vertical_datum`, `unit` | Needed when the file does not say; the unit is `m` |
+| `credit` | Written to `ATTRIBUTION.md` |
+| `nodata`, `fill_holes_m` | Missing posts: their value, and the widest hole to fill (without it, a missing post that is needed is refused) |
+| `surface` | `smooth` (default) or `facets`, the shape between posts when pixels are smaller than half their spacing |
+| `max_triangles` | Thin the posts to at most this many (default 4 million) |
+| `extent_m` | `[x_min, y_min, x_max, y_max]` that the ground must cover |
+
+**Heights are above the ground** under each thing. `seat` says how an object is put down:
+
+| `seat` | Placed | Default for |
+|---|---|---|
+| `lowest` | Upright on the lowest ground under its footprint | box, cylinder, extruded polygon |
+| `centre` | Upright on the ground under its position | mesh, sphere |
+| `tilt` | Turned to the plane fitted to the ground under it | plane |
+
+`level_with: <object>` puts an object on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+
+In a run:
+
+- `platform.altitude_m` is above the ground at the point looked at. A frame that sees past the file is refused (`frame_past_terrain`).
+- The atmosphere is computed for the mean ground height in view. An explicit `surface_elevation_m` must be within 200 m of it. The summary names bands that are off by more than 1 % elsewhere ([rendering](../science/physics/rendering.md)).
+- The `height` output is above the ground under each point, with a `ground_elevation` layer.
+- Ground towards the sun is read as far as it can shade the image, at most 5 km.
+- `summary.json` has `terrain` and `georeference`. The image is not orthorectified.
+- The 3D view refuses terrain (`terrain_unsupported`).
+
+Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
+
+### Materials by class
+
+```yaml
+materials:
+  roof: {reflectance: {type: class, class: roof.clay_tile, draw: per_scene}}
+  paint: {reflectance: {type: class, class: "paint.automotive.*"}}   # quote the '*'
+```
+
+`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
+
+### Layered surfaces
+
+A material can be a base covered by layers: paint markings, repairs, cracks, stains, dirt, worn grass. Full examples: [`car_park_worn.yaml`](../../examples/scenes/car_park_worn.yaml), [`lawn_worn.yaml`](../../examples/scenes/lawn_worn.yaml). Or let a [recipe](recipes.md) write one.
+
+```yaml
+seed: 11
+materials:
+  asphalt: {reflectance: 0.11}
+  paint: {reflectance: 0.55}
+  grit: {reflectance: 0.22}
+  car_park:
+    type: layered
+    area: {type: rectangle, center_m: [11, 7.8], size_m: [22, 15.6]}   # optional, for checks
+    base: {material: asphalt, brightness: {cv: 0.15, scales_m: [15, 2]}}
+    layers:                    # bottom first
+      - {type: markings, name: bays, material: paint, paint_left: 0.7,
+         strokes: [{type: bays, start_m: [1.4, 0], count: 8}]}
+      - type: noise
+        name: kerb_grit
+        material: grit
+        coverage: 0.3
+        masks: [{type: near_edge, distance_m: 0.3, polygon_m: [[0, 0], [22, 0], [22, 15.6], [0, 15.6]]}]
+```
+
+Each layer covers a fraction of every point and hides that much of what lies below. The fractions add to 1 and are the `abundance` truth. Positions are metres (east, north). Unlike the sun, `rotation_deg`, `start_deg` and `sweep_deg` turn counter-clockwise from **east**.
+
+`base` is one `material` or `class`, or a `blend` of 2 to 8, each with a `share`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
+
+| Layer `type` | Main fields | For |
+|---|---|---|
+| `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
+| `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
+| `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
+| `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
+| `markings` | `strokes`, `wear` or `paint_left` | Paint |
+| `paths` | `polylines_m`, `width_m`, `strength`, `gauge_m` | Tyre tracks, desire lines |
+| `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share` | Oil, litter, weeds |
+
+Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
+
+**Masks** limit where a layer may be. A layer may have up to 8, all of which must hold; `invert` flips one.
+
+| Mask `type` | Covers |
+|---|---|
+| `inside_polygon` | Inside `polygon_m` |
+| `near_edge`, `near_polyline` | Within `distance_m` of a polygon's edge or of lines |
+| `near_footprints`, `near_objects` | Around rectangles, or around objects of `semantic_classes` (not meshes or extruded polygons) |
+| `inside_areas` | Many outlines (`areas`, with holes) and lines with a width (`lines`); at most 20 000 points |
+| `of_layer` | The same region as an earlier layer's masks (`layer`), which may not use `of_layer` |
+
+Further options, all off by default:
+
+| Option | On | Effect |
+|---|---|---|
+| `cluster: {scale_m, contrast}` | noise, patches, spots, linear cracks | Gathers them in some places; mean cover unchanged |
+| `strength` | noise, patches | Below 1, the ground shows through |
+| `grain_m`, `edge_m` | noise; patches, spots | Soft edges that break into grain |
+| `spread`, `modulation` | noise | Cover that varies smoothly, not on or off |
+| `fade_m`, `vary`, `wander_m` | paths | Fading ends, uneven width, a curved track |
+| `semantic_class` | any layer | Labels what the layer covers, for example `road_marking` |
+| `name`, `seed` | any layer | Keeps the random pattern while you tune or insert layers. Changing density or size still moves patches, spots and cracks |
+
+**Checks** report unknown materials, hidden layers, markings outside the surface, brightness above 1 and surfaces too costly to evaluate. A layered surface on anything but a plane or box warns. A class or library spectrum brightened above 1 is an error at `orss run`. Worn surfaces take several times longer to render.
+
+In the product, `abundance` holds each material's fraction, `material_id` the most abundant one, and `surface_reflectance` the mixture. `class_mask` and `instance_id` are the object's or ground's unless a layer has a `semantic_class` ([label masks](running.md)). Programs can read a compiled surface with `orss.scene.layered.compile_scene`.
+
+### Extruded polygons
+
+```yaml
+block:
+  geometry:
+    type: extruded_polygon
+    outer_m: [[0, 0], [20, 0], [20, 8], [8, 8], [8, 20], [0, 20]]
+    holes_m: [[[2, 2], [5, 2], [5, 5], [2, 5]]]   # optional courtyards
+    top_m: 6.2                                    # base_m defaults to 0
+  material: brick
+  slots: {roof: clay_tiles}                       # optional: `walls` and `roof`
+  semantic_class: building
+  instance_id: 1
+```
+
+| Rule | |
+|---|---|
+| Corners | `[x, y]` in the object's frame, either winding; edges may not cross or touch; 1 mm apart at least |
+| Height | `top_m` at least 1 cm above `base_m` |
+| Limits | 2 000 corners and 100 holes and 10 km wide per object; 60 000 corners per scene (a document holds at most 200 000 values, a corner being three) |
+| Layered surfaces | On the roof only. The walls need a `reflectance` material |
+| Overlap check | Judged by footprint: more than 5 cm of shared height and more than 0.5 m² of shared ground (or 10 % of the smaller footprint if less). Tilted polygons are judged by their boxes |
+
+### Material slots of a mesh
+
+```yaml
+objects:
+  car:
+    geometry: {type: mesh, path: meshes/car.glb}
+    slots: {paint: car_paint, glazing: glass}   # slot name in the file: material id
+    material: trim                              # optional: for every other slot
+    semantic_class: vehicle
+    instance_id: 1
+```
+
+A slot is an OBJ `usemtl` or glTF material name (PLY has none). Loading a run checks them: a slot that the file does not have is an error, and so is a slot with no material.
+
+### Scatter
+
+One entry places many copies. Copies are named `cars-0001` and so on.
+
+```yaml
+scatter:
+  cars:
+    count: 200                # or density_per_ha
+    region: {type: rectangle, center_m: [0, 0], size_m: [120, 90], rotation_deg: 0}
+    # or  {type: polygon, vertices_m: [[0, 0], [100, 0], [0, 80]]}
+    min_spacing_m: 5.5
+    rotation_deg: [0, 360]
+    scale: [0.95, 1.05]
+    seed: 7
+    choices:
+      - {geometry: {type: box, size_m: [4.5, 1.8, 1.5]}, material: car_paint,
+         semantic_class: vehicle, weight: 4}
+      - {geometry: {type: box, size_m: [5.2, 2, 2.1]}, material: car_paint,
+         semantic_class: van}
+```
+
+| Field | Meaning |
+|---|---|
+| `count` / `density_per_ha` | One of them (random layout) |
+| `region` | `rectangle` or `polygon` (up to 100 corners) |
+| `min_spacing_m` | Between copies; default the largest footprint; required for a mesh choice |
+| `rotation_deg`, `scale` | Ranges `[min, max]` |
+| `seed` | Default 0 |
+| `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `dirt` |
+| `layout` | `{type: random}` (default) or `rows` |
+
+**Rows** place copies in order, for parked cars, orchards or solar arrays:
+
+```yaml
+    layout:
+      type: rows
+      spacing_along_m: 2.7    # between places in a row
+      spacing_between_m: 5.6  # between rows
+      direction_deg: 0        # counter-clockwise from east
+      aisle_every_rows: 2     # optional, with aisle_width_m
+      aisle_width_m: 6.5
+      headings_deg: [90, -90] # one drawn per copy
+      jitter_m: 0.1
+      jitter_deg: 2
+      empty_fraction: 0.12
+```
+
+Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
+
+Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 5000 objects and copies.
+
+### Sensor fields
+
+| Block | Fields |
+|---|---|
+| `bands` (`list`) | `items` (1 to 4096), each `id`, `center_nm`, `fwhm_nm`, and optionally `name`, `shape`, `response`, `native_gsd_m`; `shape` for all |
+| `bands` (`regular`) | `start_nm`, `stop_nm` (start plus a whole number of steps), `step_nm`, `fwhm_nm`, `shape`. Ids `b001`, `b002`, ... |
+| `camera` (`framing`) | `focal_length_mm`, `pixel_pitch_um`, `columns`, `rows` (1 to 65 536) |
+| `camera` (`gsd`) | `gsd_m`, `swath_m`, `along_track_m` (default: the swath) |
+| `platform` | `altitude_m`, `view_zenith_deg` (default 0), `view_azimuth_deg` (default 0); `type: fixed` |
+| `detector` | `quantum_efficiency`, `integration_time_s`, `full_well_electrons`, `read_noise_electrons`, `dark_current_electrons_per_s`, `bit_depth`, `gain_electrons_per_dn`, `bias_dn`, `prnu_relative_std`, `drnu_relative_std`, `offset_nonuniformity_electrons` |
+| `optics` | `aperture_diameter_mm` (needed for `dn`; f-number at least 0.5), `transmission`, `blur` |
+
+The detector defaults are a generic silicon camera. They are wrong beyond about 1000 nm, so give a short-wave infrared detector its own values. Without `bias_dn` the bias is set so that fewer than 0.5 % of dark pixels read 0; DN 0 means no data ([instrument](../science/physics/instrument.md), section 3b).
+
+**Band shapes** are 1/2 at centre ± FWHM/2:
+
+| `shape` | Meaning |
+|---|---|
+| `{type: gaussian}` | Default |
+| `{type: super_gaussian, order: n}` | 2 to 32; flatter and steeper than a Gaussian. Filter bands are near 8 |
+| `response: {wavelength_nm, relative_response}` | A table of 2 to 20 000 points, zero outside and below half its peak at both ends; instead of `shape`. `center_nm` and `fwhm_nm` must agree with it within a tenth of its width ([spectral](../science/physics/spectral.md)) |
+
+A band must fit between 100 and 100 000 nm down to 2⁻⁹ of its peak, and be at least 0.003 nm wide.
+
+**`native_gsd_m`** is for a band with larger pixels than the camera's (Sentinel-2's 20 and 60 m bands). It must be a whole multiple of the camera's pixel size. The band is averaged over its own pixels and repeated on the image grid; labels stay on the image grid.
+
+**Blur** adds to the pixel's own footprint. Without it the run says there is none ([design](../development/design/sensor-blur.md), [errors](../science/physics/instrument.md)).
+
+| `blur.type` | Fields |
+|---|---|
+| `mtf_at_nyquist` | `across_track`, `along_track`: system MTF at Nyquist, pixel included, above 0 and at most 2/π |
+| `parts` | `diffraction` (needs the aperture), `gaussian_px`, `jitter_px`, `smear_px` (along track); 0 to 16 pixels |
+
+Both take `bands: {id: {...}}` to set one band (`null`: no optical blur) and `mtf_tolerance` (default 0.06): the run warns when the MTF reached differs from the stated one by more.
+
+**Warnings:** view zenith above 80 degrees; dark current filling the full well (`detector_saturation`); full well over gain above the bit depth (`dn_range_exceeded`).
+
+#### Preset sources
+
+Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoints, both with order-8 super-Gaussians. These are nominal shapes, not the measured responses. Preset cameras cover a 256-pixel chip, not the full swath. The details and the files are in [`sensors.md`](sensors.md) and in each preset's own description.
+
+| Preset | Source |
+|---|---|
+| Sentinel-2 | ESA SentiWiki, S2 spectral resolution (reflecting COPE-GSEG-EOPG-TN-15-0007 issue 4.0); MTF measured in flight, ESA L1C Data Quality Report, issue 128.0, Table 9 (B10 is a stand-in) |
+| Landsat 8 | Barsi et al. (2014), *Remote Sensing* 6(10):10232, Table 4; blur derived, not published |
+| Generic | Synthetic, with illustrative blur |
+| Wyvern, Legion, SEEING | Published figures, with detector and shapes assumed |
+
+### Atmosphere fields
+
+| Field of `model` (`standard_profile`) | Meaning |
+|---|---|
+| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110) |
+| `aerosol_type` | `continental` (default), `maritime`, `urban`, `desert` |
+| `aod_550nm` | 0 to 5, default 0.1 |
+| `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
+| `water_vapour_cm` | 0 to 10, above the surface; default the profile's |
+| `ozone_du` | 0 to 1000; default the profile's |
+| `surface_elevation_m` | -500 to 9000, above mean sea level; or `surface_pressure_hpa` (300 to 1100), not both |
+
+With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases take the profile's values. Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
+
+### Run fields
+
+| Field | Meaning |
+|---|---|
+| `scene` | `{path}`, relative to the run's folder |
+| `sensor`, `atmosphere` | `{path}` or `{preset}`, exactly one |
+| `seed` | Required, 0 to 2⁶³ - 1 |
+| `outputs` | Default `[radiance]`, each at most once |
+| `samples_per_pixel` | 1 to 65 536, default 64 |
+| `spectral_grid` | `{start_nm, stop_nm, step_nm}`; default from the sensor |
+| `transfer_step_nm` | Default 5, at least the grid step |
+| `strict_spectra` | `true`: refuse spectra that need estimated values ([gap filling](../science/physics/gap-filling.md)) |
+| `surroundings` | `{reflectance, name}`: the ground outside the image, which lights it. Without it the image's own mean is used, with a warning for small images ([assembly](../science/physics/assembly.md)) |
+| `noise_estimate` | Default `true`: write each pixel's likely noise as layers ([sampling noise](running.md#sampling-noise)) |
+| `noise_independent` | Default `false`: measure the noise instead of overstating it, at a slightly noisier image |
+| `acquisition` | [Below](#acquisition) |
+
+**The spectral grid.** When omitted it runs from the lowest to the highest band support with a step of min(1 nm, narrowest FWHM / 3). Sentinel-2A gives 428 to 2321 nm at 1 nm. More than 100 000 points is an error: give your own grid. How the transfer and spectral grids are used is in [ADR-0001](../development/adr/0001-render-decomposition.md).
+
+#### Acquisition
+
+Every field is optional and overrides the scene or sensor for this run.
+
+```yaml
+acquisition:
+  time_utc: "2024-06-21T10:30:00Z"     # or solar_zenith_deg and solar_azimuth_deg
+  place: {latitude_deg: 51.5, longitude_deg: -0.1, height_m: 40}
+  view_zenith_deg: 10
+  view_azimuth_deg: 90
+  image_top_azimuth_deg: 30            # compass direction of the image's top
+  sensor_altitude_m: 180
+  scene_centre_offset_m: [20, -5]      # [east, north]
+```
+
+`earth_sun_distance_au` may be given with solar angles. Errors: a time with angles or a distance; one angle without the other; a time with no place anywhere; a distance when the scene's sun is a time; `place.height_m` more than 200 m from the atmosphere's `surface_elevation_m`. When the run's sun differs from the scene's, `orss run` warns with both.
+
+### Ids, paths and text
+
+| Thing | Rule |
+|---|---|
+| Ids (material, object, band, class, preset) | 1 to 64 of `a-z 0-9 _ -`, starting with a letter |
+| Spectrum ids | `collection:local_id`, the local id being parts separated by `/`, up to 256 characters, no `..` |
+| Paths | Relative POSIX paths from the folder of the document. No `..`, `~`, URLs, backslashes, leading `.` or Windows device names; up to 1024 characters |
+| `name`, `description` | Any language; at least one visible character; no control or invisible characters |
+
+Errors for paths are `absolute_path`, `url_not_allowed`, `path_traversal` and `invalid_path`. A symbolic link anywhere in a path is refused, and so is a name whose letter case differs from the file's (`path_case_mismatch`). A hard link to a file outside the folder cannot be detected, so do not load files from a folder you do not control.
+
+### Checks across documents
+
+When a run is loaded with its documents:
+
+| Code | Error | Warning |
+|---|---|---|
+| `band_outside_grid` | A band's core (±1 FWHM Gaussian) is outside the grid; a tabulated band has less than 0.999 of its response inside | Its full support (2⁻⁹) is outside |
+| `grid_too_coarse` | Step above half the narrowest FWHM | Step above a third |
+| `spectrum_outside_grid` | A tabulated material misses the bands' cores | It misses part of the grid |
+| `thermal_not_simulated` | A band or the grid ends beyond 2600 nm ([ADR-0007](../development/adr/0007-thermal.md)) | |
+| `missing_dependency` | `dn` without an aperture | |
+| `elevation_mismatch` | | Scene origin and atmosphere surface more than 200 m apart |
+| `aerosol_profile_sensitive` | | Sensor below 3000 m, `aod_550nm` above 0.3, no scale height given: up to 14 % difference |
+
+Choosing a backend can add `not_honoured`, `approximated` and `unsupported_by_backend` ([assembly](../science/physics/assembly.md)).
+
+### Checking a run before rendering
+
+`orss check <run.yaml>` prints the camera, footprint, pixel size, bands, grids, sun and number of camera rays, and these warnings:
+
+| Code | Reported when |
+|---|---|
+| `camera_inside_object`, `object_above_camera` | The camera is inside an object, or an object reaches its height |
+| `below_ground`, `partly_below_ground` | An object is under the ground (partly: more than 2 cm and 2 % of its height) |
+| `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
+| `floating` | A gap over 10 cm and 2 % of the height, with nothing holding it. Aircraft, birds, clouds, vegetation and solar panels on posts are allowed some |
+| `objects_overlap` | Solids reach into each other (more than 5 cm and 10 % of the smaller side; 25 % for meshes) |
+| `nothing_in_view`, `out_of_view` | Objects outside the image |
+| `smaller_than_a_pixel` | An object under one pixel |
+| `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the image's longer side, or under 1/50 of its shorter |
+| `shadow_across_image` | A shadow crosses 90 % of the image and reaches past it |
+| `horizon_in_view`, `sun_below_horizon` | Unbounded footprint; dark image |
+| `frame_past_terrain`, `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the camera sees past the file, looks outside it, or is not above the ground |
+| `buried_by_slope`, `steep_terrain` | Terrain: ground rises over an object, or is steeper than 30 degrees |
+
+Occlusion is not considered, and a mesh counts as its bounding box.
+
+### Issues
+
+| Field | Meaning |
+|---|---|
+| `document` | `scene`, `sensor`, `atmosphere` or `run` (empty if the kind is unknown) |
+| `source` | File path or `preset:<id>` |
+| `path` | JSON Pointer to the value; `""` is the whole document. Very long ones are shortened |
+| `line` | Line in the YAML, or `null` |
+| `severity` | `error` or `warning` |
+| `code` | Stable code ([`IssueCode`](../../src/orss/specs/codes.py)) |
+| `message` | What is valid and what was found (at most 1000 characters) |
+| `value` | The offending value, at most 120 characters |
+
+Issues are sorted by document and path. At most 1000 are returned; the last then says how many more there were.
+
+### Reading and writing
+
+YAML is read safely, with decimal integers only: `no`, `on` and `yes` are strings, `1e3` is a number, dates are strings.
+
+| Refused input | Code |
+|---|---|
+| Over 4 MiB or 200 000 values | `too_large` |
+| Nesting deeper than 32 | `too_deep` |
+| Anchors and aliases | `alias_not_allowed` |
+| Tags other than `!!str` | `tag_not_allowed` |
+| Repeated key; a list or mapping as a key | `duplicate_key`, `invalid_key` |
+| Integer over 30 digits; unpaired surrogate | `number_too_long`, `invalid_unicode` |
+| Empty text or several documents | `not_a_document` |
+| Anything else | `syntax_error` |
+
+ORSS writes documents in one canonical form (fields in order, defaults left out, maps sorted by id). A [project](projects.md#comments-and-layout) keeps the YAML you wrote, comments included.
+
+### Versioning and additive growth
+
+`schema_version` is 0 for all kinds. A new optional field, a new `type`, a new output or a new issue code keeps every valid document valid and does not change the version. A change that would make a valid document invalid or change its meaning increments it and adds a migration (`orss.services.specs.migrations`). There are none yet. An unknown version is refused (`unsupported_version`). How new fields leave old hashes alone is described in `orss.specs.hashing`.
+
+### JSON Schema
+
+```bash
+orss schema export                 # writes schemas/*.schema.json
+orss schema export --out DIR       # somewhere else
+orss schema export --check         # writes nothing; exit 1 if a file is missing, stale or extra
+```
+
+The schemas (JSON Schema 2020-12) give every property a `title` and `description`. They do not express every rule across fields or documents; `orss check` does.
+
+### Python API
+
+```python
+from pathlib import Path
+from orss.services.specs.documents import (
+    check_text,
+    check_file,
+    load_file,
+    dump_text,
+    validate_data,
+)
+from orss.services.specs.crosscheck import load_run_bundle, validate_run_documents
+from orss.services.specs.presets import list_presets, load_preset
+
+result = check_text(text, source="scene.yaml")  # never raises for a bad document
+if not result.ok:  # ok: no errors (warnings allowed)
+    for issue in result.issues:
+        print(issue.to_dict())
+
+scene = load_file(
+    Path("examples/scenes/flat_site.yaml"), "scene"
+)  # raises SpecLoadError / SpecValidationError
+print(dump_text(scene, "yaml"))
+
+bundle = load_run_bundle(Path("examples/flat_site_sentinel2.run.yaml"))
+print(bundle.spectral_grid, bundle.warnings)
+sensor = load_preset("sensor", "sentinel2a_msi")
+print(list_presets("atmosphere"))
+```
+
+`SpecLoadError` and `SpecValidationError` (both `OrssError`) carry the same `issues` list.

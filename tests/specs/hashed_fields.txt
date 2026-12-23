@@ -38,6 +38,8 @@ BandList.shape
 BandList.type
 BandMtf.across_track
 BandMtf.along_track
+BandResponse.relative_response
+BandResponse.wavelength_nm
 Base.blend
 Base.brightness
 Base.class_id
@@ -124,6 +126,16 @@ DirtRange.amount
 DirtRange.brightness
 DirtRange.class_id
 DirtRange.material
+ElevationFile.credit
+ElevationFile.extent_m
+ElevationFile.fill_holes_m
+ElevationFile.max_triangles
+ElevationFile.nodata
+ElevationFile.path
+ElevationFile.sha256
+ElevationFile.surface
+ElevationFile.unit
+ElevationFile.vertical_datum
 ExtrudedPolygon.base_m
 ExtrudedPolygon.holes_m
 ExtrudedPolygon.outer_m
@@ -443,6 +455,10 @@ Surroundings.reflectance
 TabulatedSpectrum.type
 TabulatedSpectrum.values
 TabulatedSpectrum.wavelength_nm
+TerrainGround.elevation
+TerrainGround.material
+TerrainGround.semantic_class
+TerrainGround.type
 Transform.rotation_deg
 Transform.scale
 Transform.translation_m

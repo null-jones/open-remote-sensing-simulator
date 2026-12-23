@@ -201,7 +201,14 @@ def noise_layer_name(wavelength_nm: float) -> str:
     return f"radiance_noise_{wavelength_nm:.0f}nm"
 
 
-def noise_layer_description(wavelength_nm: float) -> str:
+def noise_layer_description(wavelength_nm: float, *, measured: bool = False) -> str:
+    if measured:
+        return (
+            f"Sampling noise: standard error of the radiance at {wavelength_nm:g} nm as a "
+            "fraction of the pixel's radiance, from four independent sets of samples. One "
+            "pixel's value is itself uncertain by about 40 %, and the median of many reads about "
+            "0.89 of the true noise: use medians over many pixels and divide by 0.89."
+        )
     return (
         f"UPPER ESTIMATE of the sampling noise: standard error of the radiance at "
         f"{wavelength_nm:g} nm as a fraction of the pixel's radiance; about 1.5 times the true "
@@ -278,7 +285,11 @@ def _samples_needed(worst: float, samples_per_pixel: int) -> int:
 
 
 def noise_brief(
-    summary: Mapping[str, Mapping[str, Any]], samples_per_pixel: int, *, preview: bool = False
+    summary: Mapping[str, Mapping[str, Any]],
+    samples_per_pixel: int,
+    *,
+    preview: bool = False,
+    measured: bool = False,
 ) -> str | None:
     """:func:`noise_text` in one line, for a terminal."""
     worst = _worst_noise(summary)
@@ -291,8 +302,8 @@ def noise_brief(
     elif needed <= MAX_SAMPLES:
         more = f"; samples_per_pixel: {needed} should bring it to {NOISE_WARNING:.0%}"
     return (
-        f"Shadows are noisy: typically at most {worst:.0%} of radiance there (an upper "
-        f"estimate){more}."
+        f"Shadows are noisy: typically {'about' if measured else 'at most'} {worst:.0%} of "
+        f"radiance there ({'measured' if measured else 'an upper estimate'}){more}."
     )
 
 
@@ -309,6 +320,8 @@ def noise_text(
     summary: Mapping[str, Mapping[str, Any]],
     wavelength_nm: Sequence[float],
     samples_per_pixel: int,
+    *,
+    measured: bool = False,
 ) -> str | None:
     """The key note on noise in shadow, or None where it is small or too few pixels tell."""
     worst = _worst_noise(summary)
@@ -328,9 +341,13 @@ def noise_text(
         if needed <= MAX_SAMPLES
         else f"even {MAX_SAMPLES} samples per pixel would not bring it to {NOISE_WARNING:.0%}"
     )
+    said = (
+        f"their typical (median) sampling noise, measured, is about {levels} of the radiance"
+        if measured
+        else f"an upper estimate of their typical (median) sampling noise is {levels} of the "
+        "radiance (about 1.5 times the true noise in a test scene at 64 samples)"
+    )
     return (
-        f"Pixels in full shadow are noisy: an upper estimate of their typical (median) sampling "
-        f"noise is {levels} of the radiance (about 1.5 times the true noise in a test scene at 64 "
-        f"samples). It is shared between bands, so it can pass for real variation and "
-        f"averaging bands does not remove it; {how}."
+        f"Pixels in full shadow are noisy: {said}. It is shared between bands, so it can pass "
+        f"for real variation and averaging bands does not remove it; {how}."
     )

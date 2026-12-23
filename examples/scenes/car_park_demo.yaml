@@ -5,7 +5,7 @@
 kind: scene
 schema_version: 0
 metadata:
-  name: Car park, measured surroundings and illustrative paints
+  name: Car park, measured surroundings
 sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
 ground: {material: asphalt, semantic_class: road}
 materials:
@@ -21,8 +21,9 @@ materials:
   paint_red:
     reflectance:
       type: tabulated
-      wavelength_nm: [350, 550, 600, 650, 1100]
-      values: [0.05, 0.06, 0.25, 0.55, 0.60]
+      # Held level past 1100 nm, so that any shipped sensor can be tried: illustrative too.
+      wavelength_nm: [350, 550, 600, 650, 1100, 2600]
+      values: [0.05, 0.06, 0.25, 0.55, 0.60, 0.60]
 objects:
   lawn_north:
     geometry: {type: plane, size_m: [300, 34]}

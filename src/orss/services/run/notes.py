@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from orss.atmosphere.sun import solar_position
+from orss.render.assembly import MAX_TRANSFER_VALUE
 from orss.render.setup import sun_angles_deg
 from orss.scene.layered import used_spectra
 from orss.scene.spec import Mesh, Plane, SceneSpec
@@ -26,6 +29,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "ILLUSTRATIVE",
+    "Caveat",
     "assumed_heights_note",
     "brief_notes",
     "key_notes",
@@ -71,6 +75,15 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
     return found
 
 
+@dataclass(frozen=True)
+class Caveat:
+    """One thing that limits a picture: ``code`` says which, for a viewer to title it."""
+
+    code: str
+    text: str
+    severity: Literal["note", "caution"] = "note"
+
+
 def key_notes(
     materials: dict[str, str],
     *,
@@ -80,29 +93,41 @@ def key_notes(
     image_surroundings: bool,
     preview: bool,
     gas_absent: tuple[str, ...] = (),
-) -> tuple[str, ...]:
+) -> tuple[Caveat, ...]:
     """The few things that most limit what the picture and the cube can be used for."""
-    notes = []
+    notes: list[Caveat] = []
+
+    def add(code: str, text: str, severity: Literal["note", "caution"] = "note") -> None:
+        notes.append(Caveat(code, text, severity))
+
     if preview:
-        notes.append("Preview: coarse pixels, few samples; not for measurements.")
+        add("preview", "Preview: coarse pixels, few samples; not for measurements.", "caution")
     illustrative = [n for n, text in materials.items() if text.startswith(ILLUSTRATIVE)]
     if illustrative:
-        notes.append(
-            f"Illustrative spectra, not measurements, for: {', '.join(sorted(illustrative))}."
-        )
+        names = ", ".join(sorted(illustrative))
+        add("typed_spectra", f"Illustrative spectra, not measurements, for: {names}.", "caution")
     if no_gas_absorption:
-        notes.append("No gas absorption: water vapour, oxygen and ozone features are missing.")
+        add(
+            "no_gas_absorption",
+            "No gas absorption: water vapour, oxygen and ozone features are missing.",
+            "caution",
+        )
     if gas_absent:
-        notes.append(f"The gas table lacks: {'; '.join(gas_absent)}.")
+        add("gas_table_gaps", f"The gas table lacks: {'; '.join(gas_absent)}.")
     if synthetic_sun:
-        notes.append("The solar spectrum is synthetic (a black body), not measured.")
+        add(
+            "synthetic_sun",
+            "The solar spectrum is synthetic (a black body), not measured.",
+            "caution",
+        )
     if image_surroundings:
-        notes.append(
+        add(
+            "surroundings",
             "The image's own mean stands in for the surroundings; set run:/surroundings if "
-            "they differ."
+            "they differ.",
         )
     if sun_override:
-        notes.append(f"{sun_override[0].upper()}{sun_override[1:]}.")
+        add("sun_from_run", f"{sun_override[0].upper()}{sun_override[1:]}.")
     return tuple(notes)
 
 
@@ -132,7 +157,7 @@ def opaque_vegetation_text(names: tuple[str, ...]) -> str:
     return (
         f"Check {', '.join(names)}: typed-in spectra on thin surfaces have no transmittance, so "
         "these surfaces are opaque. If they stand for leaves or an open canopy they are far too "
-        "dark in the near infrared; give them a leaf class spectrum (see docs/running.md)."
+        "dark in the near infrared; give them a leaf class spectrum (see docs/guides/running.md)."
     )
 
 
@@ -244,6 +269,37 @@ def brief_notes(
     if surface_reflectance:
         notes.append("surface_reflectance is material albedo: no shadow, shading or slope.")
     return tuple(notes)
+
+
+def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
+    """``(full, brief)`` text about a scene's glass and metal; ``record`` is the run's."""
+    pixels, total = record["pixels"], record["of_pixels"]
+    brief = f"{pixels} of {total} pixels glint."
+    full = [f"{pixels} of {total} pixels glint: brighter than a white matt surface facing the sun."]
+    if pixels and record["saturated_pixels"] is not None:
+        text = f"Of these, {record['saturated_pixels']} saturated the detector."
+        full.append(text)
+        brief += f" {text}"
+    if pixels:
+        full.append("In a pixel that glints the noise estimate can be up to three times too low.")
+    if record["caustic_alpha"] is not None:
+        full.append(
+            "A glint that every sample missed does not show in the noise estimate. Sunlight "
+            "that glass or metal throws onto other surfaces is blurred (roughness "
+            f"{record['caustic_alpha']:g})."
+        )
+    adjacency = record["adjacency"]
+    if adjacency is not None and adjacency["largest_removed_share"] > 0:
+        full.append(
+            "The light from the surroundings leaves out what glints above that: up to "
+            f"{adjacency['largest_removed_share']:.1%} of the image's mean reflected sunlight."
+        )
+        if adjacency["beyond_sum_pixels"]:
+            full.append(
+                f"That share is a lower bound: {adjacency['beyond_sum_pixels']} pixels are "
+                f"brighter than the mean can sum ({MAX_TRANSFER_VALUE:g} per steradian)."
+            )
+    return " ".join(full), brief
 
 
 def assumed_heights_note(scene: SceneSpec) -> str | None:

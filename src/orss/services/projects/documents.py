@@ -26,6 +26,7 @@ from typing import Any, Literal, cast
 
 from orss.errors import (
     InvalidArgumentError,
+    InvalidCursorError,
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
@@ -33,7 +34,6 @@ from orss.errors import (
     SpecError,
     SpecValidationError,
 )
-from orss.scene.catalog import MaterialCatalog
 from orss.scene.spec.models import SceneSpec
 from orss.services._common import (
     BIDI_CHARACTERS,
@@ -46,6 +46,7 @@ from orss.services._common import (
     escape_text,
     has_invisible_characters,
 )
+from orss.services.material_classes import class_catalog
 from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
 from orss.services.projects._store import (
@@ -168,15 +169,6 @@ def _who(author: str, message: str) -> tuple[str, str]:
 # ---------------------------------------------------------------------- validation
 
 
-def _catalog() -> MaterialCatalog:
-    """The material classes of the shipped taxonomy: a scene in a project that names another
-    class is wrong. Spectrum ids are not listed (no pack), so they warn as unverified."""
-    # Imported here: the materials package is heavy and most calls check no scene.
-    from orss.materials.taxonomy import load_taxonomy
-
-    return MaterialCatalog.of(classes=load_taxonomy().classes)
-
-
 def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
     """A warning for every mesh the scene names that is not a file under ``documents/scenes``."""
     if not isinstance(scene, SceneSpec):
@@ -267,7 +259,7 @@ def _reference(
             ],
             path,
         )
-    result = check_text(read_text(layout, head), kind=which, source=path, catalog=_catalog())
+    result = check_text(read_text(layout, head), kind=which, source=path, catalog=class_catalog())
     issues = [*result.issues, *_mesh_issues(layout, result.spec, path)]
     return (result.spec if result.ok else None), issues, path
 
@@ -316,10 +308,10 @@ def _validated(
     source = f"{KIND_DIRECTORIES[kind]}/{name}.yaml"
     if isinstance(content, str | bytes):
         result = check_text(
-            content, text_format=text_format, kind=kind, source=source, catalog=_catalog()
+            content, text_format=text_format, kind=kind, source=source, catalog=class_catalog()
         )
     else:
-        result = check_data(content, kind, source=source, catalog=_catalog())
+        result = check_data(content, kind, source=source, catalog=class_catalog())
     issues = [*result.issues, *_mesh_issues(layout, result.spec, source)]
     if result.spec is not None and result.ok and isinstance(result.spec, RunSpec):
         issues += [
@@ -624,7 +616,8 @@ def list_documents(
     be documents (a symbolic link, a stray file) are in ``problems``.
 
     Raises:
-        InvalidProjectError: ``limit`` is not 1 to 1000, or ``cursor`` is malformed or foreign.
+        InvalidProjectError: ``limit`` is not 1 to 1000.
+        InvalidCursorError: ``cursor`` is malformed or belongs to another listing.
     """
     layout = open_layout(root)
     kinds = [_kind(kind)] if kind is not None else list(KIND_DIRECTORIES)
@@ -642,7 +635,7 @@ def list_documents(
         order = {k: i for i, k in enumerate(KIND_DIRECTORIES)}
         a_kind, _, a_name = str(after).partition("/")
         if a_kind not in order or not a_name:
-            raise InvalidProjectError(
+            raise InvalidCursorError(
                 "cursor is malformed; pass back the next_cursor of a previous page unchanged"
             )
         entries = [e for e in entries if (order[e[0]], e[1]) > (order[a_kind], a_name)]
@@ -676,8 +669,8 @@ def document_history(
     inside it are checked; ``verify_project`` checks the whole chain.
 
     Raises:
-        InvalidProjectError: ``limit`` is not 1 to 1000, or ``cursor`` is malformed or belongs
-            to another document or listing.
+        InvalidProjectError: ``limit`` is not 1 to 1000.
+        InvalidCursorError: ``cursor`` is malformed or belongs to another document or listing.
     """
     layout = open_layout(root)
     doc_kind = _kind(kind)
@@ -688,7 +681,7 @@ def document_history(
     if cursor is not None:
         position = decode_cursor(cursor, scope)
         if isinstance(position, str) or position < 2:
-            raise InvalidProjectError(
+            raise InvalidCursorError(
                 "cursor is malformed; pass back the next_cursor of a previous page unchanged"
             )
         before = position
@@ -1158,7 +1151,7 @@ def _pinned_spec(
             return None, list(exc.issues), f"preset:{preset}"
     if text is None:
         text = read_text(layout, pin.revision)
-    result = check_text(text, kind=which, source=pin.reference, catalog=_catalog())
+    result = check_text(text, kind=which, source=pin.reference, catalog=class_catalog())
     issues = [*result.issues, *_mesh_issues(layout, result.spec, pin.reference)]
     return (result.spec if result.ok else None), issues, pin.reference
 
@@ -1316,7 +1309,7 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
     Problems are listed, not raised: damaged records, files and views, and entries of the
     revision store that cannot be documents (a symbolic link, a stray file). With
     ``repair_views`` an out-of-date or missing ``documents/`` file is rewritten from the
-    current revision (revision data is never changed). See ``docs/projects.md`` for what a
+    current revision (revision data is never changed). See ``docs/guides/projects.md`` for what a
     passing check does and does not prove.
     """
     check_flag(repair_views, "repair_views")

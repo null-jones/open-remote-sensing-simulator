@@ -63,6 +63,7 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     WeightedMaterial,
 )
+from orss.scene.spec.terrain import ElevationFile, Seat, TerrainGround
 from orss.specs.base import (
     FiniteFloat,
     Id,
@@ -84,7 +85,7 @@ from orss.specs.base import (
     suffix_extension,
 )
 from orss.specs.codes import IssueCode, Severity
-from orss.specs.hashing import NOT_IN_IMAGE
+from orss.specs.hashing import NEW_FIELD, NOT_IN_IMAGE, Added
 
 __all__ = [
     "CLASS_PATTERN",
@@ -100,6 +101,7 @@ __all__ = [
     "ClassSpectrum",
     "ConstantSpectrum",
     "Cylinder",
+    "ElevationFile",
     "ExtrudedPolygon",
     "FlatGround",
     "GeodeticOrigin",
@@ -119,12 +121,14 @@ __all__ = [
     "ScatterChoice",
     "SceneObject",
     "SceneSpec",
+    "Seat",
     "SpectrumSource",
     "Sphere",
     "Sun",
     "SunAngles",
     "SunFromTime",
     "TabulatedSpectrum",
+    "TerrainGround",
     "Transform",
 ]
 
@@ -144,6 +148,8 @@ MAX_SLOTS = 256
 """Most material slots one object may map."""
 MAX_SCATTER_ID_CHARS = 58
 """Longest scatter id: its copies are named ``<id>-NNNN``, which must still be an id."""
+MAX_TERRAIN_LATITUDE_DEG = 85.0
+"""Farthest from the equator a terrain scene may be (``orss.geo`` local frames)."""
 HIGH_ZENITH_DEG = 80.0
 """Above this zenith angle plane-parallel geometry degrades: sec(theta) differs from a
 spherical shell by about 2% at 80 degrees and 7.6% at 85 degrees, so a warning is given."""
@@ -678,6 +684,21 @@ class SceneObject(SpecModel):
         "labelled once, and are named by the group. Default: the object is a thing on its own.",
     )
 
+    seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="How the object is put on terrain; flat ground ignores it. 'lowest': "
+        "upright, on the lowest ground under its footprint, so that no corner stands clear "
+        "(default for box, cylinder and extruded_polygon). 'centre': upright, on the ground "
+        "under its position (default for mesh and sphere). 'tilt': turned to the slope under "
+        "it, as a parked vehicle (default for plane).",
+    )
+    level_with: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="On terrain, stand on the same level as this extruded polygon (another part "
+        "of one building): the lowest ground under all of them. It may not itself have "
+        "level_with.",
+    )
+
     dirt: Dirt | None = Field(
         default=None, description="Dirt over this fraction of the object, evenly mixed in."
     )
@@ -720,6 +741,9 @@ class ScatterChoice(SpecModel):
         description="Height of the object's origin above the ground in metres. Default: resting "
         "on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a "
         "plane or mesh).",
+    )
+    seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description="How each copy is put on terrain, as for an object."
     )
 
     @model_validator(mode="after")
@@ -927,13 +951,25 @@ class Scatter(SpecModel):
 class FlatGround(SpecModel):
     """A flat ground plane at z = 0 under the whole scene. Its instance id is 0."""
 
-    type: Literal["flat"] = Field(
-        default="flat", description="Ground model. Only 'flat' exists in v0; terrain will be added."
-    )
+    type: Literal["flat"] = Field(default="flat", description="Ground model: the plane z = 0.")
     material: Id = Field(description="Id of an entry in the scene's materials table.")
     semantic_class: Id = Field(
         default="ground", description="Label class written to the class mask for the ground."
     )
+
+
+def _ground_tag(value: object) -> str:
+    """'flat' unless the entry says otherwise, so that ``type`` stays optional."""
+    if isinstance(value, Mapping):
+        return str(value.get("type", "flat"))[:32]
+    return str(getattr(value, "type", "flat"))
+
+
+Ground = Annotated[
+    Annotated[FlatGround, Tag("flat")] | Annotated[TerrainGround, Tag("terrain")],
+    Discriminator(_ground_tag),
+]
+"""The ground under a scene: the plane z = 0, or terrain from an elevation file."""
 
 
 # --------------------------------------------------------------------------- the document
@@ -1033,6 +1069,105 @@ def surface_parts(
             for number, component in enumerate(blend[:MAX_BLEND]):
                 if isinstance(component, Mapping):
                     yield (*path, "blend", number), component
+
+
+def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
+    """``level_with`` must name another object with an outline that stands on its own level."""
+    problems: list[Problem] = []
+    polygons: list[str] | None = None
+    unknown: list[str] = []
+    for key, obj in entries.items():
+        name = obj.get("level_with")
+        if not isinstance(name, str) or len(problems) > limit:
+            continue
+
+        def refuse(
+            message: str,
+            code: IssueCode,
+            field: str = "level_with",
+            path: tuple[str, str] = ("objects", key),
+            value: str = name,
+        ) -> None:
+            problems.append(Problem((*path, field), code, message, value))
+
+        if polygons is None:
+            polygons = sorted(
+                k
+                for k, o in entries.items()
+                if isinstance(g := o.get("geometry"), Mapping)
+                and g.get("type") == "extruded_polygon"
+                and o.get("level_with") is None
+            )
+        target = entries.get(name)
+        if target is None:
+            unknown.append(name)
+            refuse(
+                f"object {name[:80]!r} is not in objects; name one of the extruded polygons: "
+                f"{name_listing(polygons)}",
+                IssueCode.UNKNOWN_REFERENCE,
+            )
+        elif name == key or target.get("level_with") is not None:
+            refuse(
+                f"{name[:80]!r} has level_with itself or is this object; name the one that the "
+                "others stand level with (no chains)",
+                IssueCode.INVALID_VALUE,
+            )
+        elif name not in polygons:
+            refuse(
+                f"{name[:80]!r} is not an extruded polygon; only an object with an outline can "
+                "give its level",
+                IssueCode.INVALID_VALUE,
+            )
+        if obj.get("seat") not in (None, "lowest"):
+            refuse(
+                "level_with puts the object on a level, so seat must be 'lowest' or omitted",
+                IssueCode.CONFLICTING_FIELDS,
+                "seat",
+            )
+        if obj.get("group") is not None or (target or {}).get("group") is not None:
+            refuse(
+                "cannot be combined with 'group', which is already seated as one thing",
+                IssueCode.CONFLICTING_FIELDS,
+            )
+    return problems
+
+
+def _terrain_problems(data: Mapping[str, Any]) -> list[Problem]:
+    ground = data.get("ground")
+    if not isinstance(ground, Mapping) or ground.get("type") != "terrain":
+        return []
+    origin = data.get("origin")
+    if not isinstance(origin, Mapping):
+        return [
+            Problem(
+                ("origin",),
+                IssueCode.MISSING_DEPENDENCY,
+                "is required with ground.type 'terrain': it places the scene in the elevation "
+                "file; add origin {latitude_deg, longitude_deg}",
+            )
+        ]
+    problems = []
+    if origin.get("height_m") not in (None, 0, 0.0):
+        problems.append(
+            Problem(
+                ("origin", "height_m"),
+                IssueCode.CONFLICTING_FIELDS,
+                "must be omitted with ground.type 'terrain': heights come from the elevation file",
+                origin.get("height_m"),
+            )
+        )
+    latitude = origin.get("latitude_deg")
+    if isinstance(latitude, int | float) and abs(latitude) > MAX_TERRAIN_LATITUDE_DEG:
+        problems.append(
+            Problem(
+                ("origin", "latitude_deg"),
+                IssueCode.OUT_OF_RANGE,
+                f"must be within {MAX_TERRAIN_LATITUDE_DEG:g} degrees of the equator with "
+                f"terrain; got {latitude!r}",
+                latitude,
+            )
+        )
+    return problems
 
 
 def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
@@ -1192,6 +1327,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         )
     ]
     problems += _raw_scatter_problems(data, check_surface)
+    problems += _level_problems(entries, limit - len(problems))
+    problems += _terrain_problems(data)
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:
         problems.append(
@@ -1239,7 +1376,7 @@ class SceneSpec(SpecModel):
         le=MAX_SEED,
         description="Seed of the scene's random surfaces and per-object draws.",
     )
-    ground: FlatGround = Field(description="The ground under the scene.")
+    ground: Ground = Field(description="The ground under the scene.")
     objects: dict[Id, SceneObject] = Field(
         default_factory=dict,
         max_length=MAX_OBJECTS,
@@ -1300,7 +1437,39 @@ class SceneSpec(SpecModel):
         return scene_problems(data, limit)
 
     def spec_warnings(self) -> list[Problem]:
-        """A sun more than 80 degrees from the zenith, and doubtful layered surfaces."""
+        """A sun more than 80 degrees from the zenith, doubtful layered surfaces, and terrain
+        without a credit or with objects on a surface model."""
+        return [*self._terrain_warnings(), *self._other_warnings()]
+
+    def _terrain_warnings(self) -> list[Problem]:
+        if not isinstance(self.ground, TerrainGround):
+            return []
+        credit = self.ground.elevation.credit
+        where = ("ground", "elevation", "credit")
+        if credit is None:
+            return [
+                Problem(
+                    where,
+                    IssueCode.MISSING_CREDIT,
+                    "is missing: say who made the elevation data, 'copernicus-glo-30', "
+                    "'usgs-3dep' or the text to show",
+                    severity=Severity.WARNING,
+                )
+            ]
+        if credit == "copernicus-glo-30" and (self.objects or self.scatter):
+            return [
+                Problem(
+                    where,
+                    IssueCode.SURFACE_MODEL,
+                    "names a surface model: its heights already include buildings and trees, "
+                    "which objects standing on it repeat; prefer bare-earth elevations",
+                    credit,
+                    severity=Severity.WARNING,
+                )
+            ]
+        return []
+
+    def _other_warnings(self) -> list[Problem]:
         if isinstance(self.sun, SunAngles) and self.sun.solar_zenith_deg > HIGH_ZENITH_DEG:
             return [
                 Problem(

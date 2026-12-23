@@ -116,6 +116,38 @@
       "title": "BandMtf",
       "type": "object"
     },
+    "BandResponse": {
+      "additionalProperties": false,
+      "description": "A relative spectral response tabulated at wavelengths.\n\n``R(λ)`` is linear between the entries and zero outside them; its scale does not matter\n(band averages are normalised) but 1 at the peak is the usual convention.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelengths in nm (vacuum), strictly increasing, 100 to 100 000.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 20000,
+          "minItems": 2,
+          "title": "Wavelength (nm)",
+          "type": "array"
+        },
+        "relative_response": {
+          "description": "Response at each wavelength, dimensionless, 0 to 1e6, not all 0.",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 20000,
+          "minItems": 2,
+          "title": "Relative response",
+          "type": "array"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "relative_response"
+      ],
+      "title": "BandResponse",
+      "type": "object"
+    },
     "Detector": {
       "additionalProperties": false,
       "description": "Detector radiometry.\n\nThe defaults describe a generic silicon VNIR area-array detector class; they are\nnot appropriate beyond about 1000 nm, where silicon stops responding, and are\nnot the values of any real instrument.",
@@ -421,6 +453,19 @@
           "default": null,
           "description": "Ground sampling distance at which the sensor records this band, if coarser than the camera's: a whole multiple of it. The band is blurred, averaged over blocks of that size aligned to the image's top left corner, and repeated on the image grid.",
           "title": "Native GSD (m)"
+        },
+        "response": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BandResponse"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tabulated spectral response of this band, used instead of a shape. center_nm and fwhm_nm must then agree with the table (within a tenth of its width).",
+          "title": "Response"
         }
       },
       "required": [
@@ -693,7 +738,7 @@
     },
     "Platform": {
       "additionalProperties": false,
-      "description": "Where the sensor is and where it looks (flat-Earth geometry in v0).",
+      "description": "Where the sensor is and where it looks (flat ground in v0).",
       "properties": {
         "type": {
           "const": "fixed",
@@ -703,7 +748,7 @@
           "type": "string"
         },
         "altitude_m": {
-          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres. With view_zenith_deg this is flat-Earth geometry in v0.",
+          "description": "Height of the sensor above the scene's ground plane (z = 0) in metres. With view_zenith_deg the distance to the target is that on a spherical Earth.",
           "maximum": 40000000.0,
           "minimum": 0.1,
           "title": "Altitude (m)",

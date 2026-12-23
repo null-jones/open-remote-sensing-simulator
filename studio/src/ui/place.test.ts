@@ -11,7 +11,7 @@ const box = (left: number, top: number, width: number, height: number): Box => (
 /** A text of a fixed area: the wider the note, the lower. */
 const heightAt = (width: number) => 40 + 30_000 / width;
 
-// The workspace of docs/design/bench.html: rail, picture, a strip below it, settings on the right.
+// The workspace of docs/development/design/bench.html: rail, picture, a strip below it, settings on the right.
 const layouts = [
   { window: { width: 1440, height: 900 }, picture: box(76, 46, 1048, 686), side: 1124 },
   { window: { width: 1024, height: 768 }, picture: box(74, 46, 664, 566), side: 738 },

@@ -1,6 +1,6 @@
 """The material pack: spectra on one grid, grouped into classes, with full provenance.
 
-Storage is one Parquet file (``docs/physics/materials.md`` section 6): one row per spectrum
+Storage is one Parquet file (``docs/science/physics/materials.md`` section 6): one row per spectrum
 with its metadata and provenance columns and its values on the pack grid
 (``list<float32>``); a small JSON footer under the key ``orss_material_pack`` with the grid,
 selection, licence policy, processing options, class rules, software version, the licence
@@ -347,7 +347,8 @@ class MaterialPack:
     def format_version(self) -> str:
         """The format version of the file this pack was read from; :data:`PACK_FORMAT_VERSION` for
         a pack that was built here. A pack read from an older file of the same major version is
-        upgraded in memory (its new fields filled as ``docs/physics/materials.md`` 6.3 says) and
+        upgraded in memory (its new fields filled as ``docs/science/physics/materials.md`` 6.3 says)
+        and
         :meth:`save` writes the current version: the original is untouched."""
         return self._file_format_version
 
@@ -428,7 +429,7 @@ class MaterialPack:
         (its values are NaN where it is not: check :attr:`PackSpectrum.has_missing`); it ignores
         the measurement scale (a leaf spectrum and a canopy spectrum of one class are equally
         likely); and it is uniform over spectra, which a few large datasets dominate (the default
-        of the sampler is uniform over datasets first, ``docs/physics/materials.md`` 5.4).
+        of the sampler is uniform over datasets first, ``docs/science/physics/materials.md`` 5.4).
 
         The draw is ``members[rng.integers(len(members))]`` over the class's ids in sorted
         order, so the same generator state gives the same spectrum.
@@ -459,6 +460,7 @@ class MaterialPack:
         fill: FillPolicy | str | None = None,
         include_geometry_assumed: bool = True,
         bridge: GapBridge | None = None,
+        hold_beyond_pack: bool = False,
         progress: ProgressCallback | None = None,
     ) -> RunView:
         """The spectra of this pack usable for one run, on the run's grid.
@@ -479,7 +481,7 @@ class MaterialPack:
         of every spectrum is finite and in [0, 1]. Outside them a value may be NaN, and
         :attr:`RunView.has_missing_outside_needed` says so. A renderer that needs a finite
         reflectance at every transfer wavelength (ADR-0001) must pass ``fill=``: the choice is
-        explicit and every filled range is recorded (``docs/physics/materials.md`` 5.3).
+        explicit and every filled range is recorded (``docs/science/physics/materials.md`` 5.3).
 
         Args:
             grid: the run's spectral grid (nm).
@@ -501,6 +503,10 @@ class MaterialPack:
             bridge: None (default: a spectrum not measured over every needed wavelength is left
                 out), or a :class:`~orss.materials.GapBridge` that completes one lacking only a
                 short gap or end and records each stretch (:attr:`ViewSpectrum.bridged`).
+            hold_beyond_pack: False (default: a run grid point outside the pack grid has no
+                value). True gives it the spectrum's value at that end of the pack before the
+                run grid is checked, and records it in :attr:`ViewSpectrum.filled_ranges_nm`.
+                For a transfer grid that reaches past the pack while the bands do not.
             progress: optional ``progress(stage, done, total)`` called while the pack grid is
                 checked and while spectra are resampled (counts of spectra); for long jobs.
 
@@ -521,6 +527,7 @@ class MaterialPack:
             fill=fill,
             include_geometry_assumed=include_geometry_assumed,
             bridge=bridge,
+            hold_beyond_pack=hold_beyond_pack,
             progress=progress,
         )
 
@@ -691,7 +698,8 @@ class MaterialPack:
         1. *Limits* (``limits``), from the footer alone, before any data page is decoded
            (:class:`PackLimitError` names the limit): the footer's size; the rows and the
            decoded value bytes per row group; and, for every column chunk, the number of
-           values it decodes to (read from the footer, see ``docs/physics/materials.md`` 6.5):
+           values it decodes to (read from the footer, see ``docs/science/physics/materials.md``
+           6.5):
            a scalar column has one per spectrum, the spectrum column one per grid point per
            spectrum, a list column at most ``max_list_length`` per spectrum, a string column
            at most ``max_string_bytes`` per string, a section at most ``max_section_bytes``.

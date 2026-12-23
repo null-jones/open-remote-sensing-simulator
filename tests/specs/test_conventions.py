@@ -25,7 +25,10 @@ DIMENSIONLESS = {
     "aod_550nm",  # optical depth
     "scale",  # ratio
     "order",  # super-Gaussian exponent
+    "relative_response",  # relative, peak 1 by convention
     "bit_depth",
+    "max_triangles",  # count
+    "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "columns",
@@ -63,6 +66,26 @@ DIMENSIONLESS = {
     "softness",
     "strength",
     "wear",
+    # the dataset document (WP-2.7): shares and ratios, counts, the two recipes' samples, the
+    # splits' scenes per block, and a range's ends, whose unit the field holding it names
+    "aod_550nm_median",
+    "aod_550nm_sigma_ln",
+    "continental_share",
+    "urban_share",
+    "maritime_share",
+    "empty_share",
+    "uk_share",
+    "offset_share",
+    "f_number",
+    "min",
+    "max",
+    "car_park",
+    "lawn",
+    "train",
+    "val",
+    "test",
+    "test_assets",
+    "year",
 }
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)
@@ -198,7 +221,8 @@ def test_type_tags(model: type[BaseModel]) -> None:
         return
     field = model.model_fields["type"]
     assert get_origin(field.annotation) is typing.Literal
-    if model in UNION_MEMBERS:
+    # flat ground is the default member of its union, so that ``ground`` may leave ``type`` out
+    if model in UNION_MEMBERS and model.__name__ != "FlatGround":
         assert field.is_required(), f"{model.__name__}.type must be required in its union"
     else:
         assert not field.is_required(), f"{model.__name__}.type should default (single variant)"
