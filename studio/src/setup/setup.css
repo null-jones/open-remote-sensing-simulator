@@ -283,6 +283,9 @@ main > .setup {
     fill: currentColor;
     stroke: var(--ui-panel);
     stroke-width: 3;
+    &[data-night] {
+      opacity: 0.35;
+    }
   }
   & text {
     fill: currentColor;

@@ -652,6 +652,14 @@ test('at night Simulate is off and says why (B3)', async ({ page, request }) => 
   await page.goto('/p/su-night');
   await expect(page.getByText('The sun is down at this time')).toBeVisible();
   await expect(simulate(page)).toBeDisabled();
+  // The dial holds the sun at an end of its arc, with no height of its own to contradict.
+  const dial = page.getByRole('slider', { name: 'Time of day' });
+  await expect(dial).toHaveAttribute('aria-valuetext', '23:30 UTC, sun down');
+  await expect(dial.locator('text', { hasText: '°' })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Longitude' })).toHaveAccessibleDescription(
+    'A minus sign or the letter W or E sets the side.',
+  );
+  await still(page, '83-night');
 });
 
 /** The sun's height, degrees, by Cooper's declination and a short equation of time: an estimate

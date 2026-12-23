@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { along, clockOf, daylight, heightAt, timeAt } from './daylight';
+import { along, clockOf, daylight, heightAt, isNight, timeAt } from './daylight';
 
 /** A made-up day: up from `rise` to `set` (minutes), 45 degrees high in between. */
 const day = (rise: number, set: number) =>
@@ -38,5 +38,17 @@ describe('the daylight of a sun path (WP-2.4d)', () => {
   it('covers the whole day where the sun never sets, and is null where it never rises', () => {
     expect(daylight(day(0, 1440))!.length).toBe(1440);
     expect(daylight(day(2000, -1))).toBeNull();
+  });
+});
+
+describe('night', () => {
+  it('is what lies outside the arc by more than a sample', () => {
+    // from 06:00 for twelve hours
+    const arc = { start: 360, length: 720, points: [] };
+    for (const minutes of [360, 720, 1080, 1090, 350]) expect(isNight(arc, minutes)).toBe(false);
+    for (const minutes of [1095, 1410, 0, 345]) expect(isNight(arc, minutes)).toBe(true);
+    // an arc that passes midnight, and a day without night
+    expect(isNight({ start: 1200, length: 600, points: [] }, 60)).toBe(false);
+    expect(isNight({ start: 0, length: 1440, points: [] }, 1400)).toBe(false);
   });
 });

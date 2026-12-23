@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { useLatest } from '../lib/latest';
 import { icons, Info, NumberField, Panel, Value } from '../ui';
@@ -85,12 +85,14 @@ function Angle(props: {
     props.onChange(Math.min(Math.max(next, -props.limit), props.limit));
   };
   const side = hemispheres[value < 0 ? 1 : 0];
+  const how = useId();
   return (
     <span className="setup-angle">
       <span className="ui-field" data-bad={problem ? true : undefined}>
         <input
           aria-label={props.label}
           aria-invalid={problem ? true : undefined}
+          aria-describedby={how}
           title={problem}
           inputMode="decimal"
           autoComplete="off"
@@ -123,6 +125,9 @@ function Angle(props: {
         >
           ° {side}
         </button>
+      </span>
+      <span id={how} className="ui-sr">
+        A minus sign or the letter {hemispheres[1]} or {hemispheres[0]} sets the side.
       </span>
       <span role="alert" className="ui-problem">
         {problem}

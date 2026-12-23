@@ -4,7 +4,16 @@ import { useQuery } from '@tanstack/react-query';
 import { useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import { api, unwrap } from '../api/client';
-import { along, clockOf, daylight, heightAt, minutesOf, timeAt, type Arc } from './daylight';
+import {
+  along,
+  clockOf,
+  daylight,
+  heightAt,
+  isNight,
+  minutesOf,
+  timeAt,
+  type Arc,
+} from './daylight';
 
 const WIDTH = 280;
 const HORIZON = 92;
@@ -46,6 +55,8 @@ export function SunDial(props: {
   const minutes = draft ?? minutesOf(props.time);
   const at = along(arc, minutes);
   const height = heightAt(arc, at);
+  // Held at an end of the arc then, where a height would be wrong.
+  const night = isNight(arc, minutes);
   // Which way one looks at the middle of the day, so that east is on that side's left or right.
   const noon = path.data!.points.reduce((a, b) => (b.zenith_deg < a.zenith_deg ? b : a));
   const north = Math.cos((noon.azimuth_deg * Math.PI) / 180) > 0;
@@ -89,7 +100,7 @@ export function SunDial(props: {
       aria-valuemin={0}
       aria-valuemax={1439}
       aria-valuenow={minutes}
-      aria-valuetext={`${clockOf(minutes)} UTC, sun ${Math.round(height)}° high`}
+      aria-valuetext={`${clockOf(minutes)} UTC, ${night ? 'sun down' : `sun ${Math.round(height)}° high`}`}
       onPointerDown={(e) => {
         if (props.disabled) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -106,11 +117,21 @@ export function SunDial(props: {
         className="setup-dial-path"
         points={arc.points.map((p) => `${x(p.at)},${y(p.height)}`).join(' ')}
       />
-      <line className="setup-dial-ray" x1={x(at)} y1={y(height)} x2={WIDTH / 2} y2={HORIZON} />
-      <circle className="setup-dial-sun" cx={x(at)} cy={y(height)} r="9" />
-      <text x={x(at) + 13} y={y(height) + 4}>
-        {draft === undefined ? `${Math.round(height)}°` : clockOf(draft)}
-      </text>
+      {!night && (
+        <line className="setup-dial-ray" x1={x(at)} y1={y(height)} x2={WIDTH / 2} y2={HORIZON} />
+      )}
+      <circle
+        className="setup-dial-sun"
+        data-night={night || undefined}
+        cx={x(at)}
+        cy={y(height)}
+        r="9"
+      />
+      {(draft !== undefined || !night) && (
+        <text x={x(at) + 13} y={y(height) + 4}>
+          {draft === undefined ? `${Math.round(height)}°` : clockOf(draft)}
+        </text>
+      )}
       <text x={EDGE} y="105" textAnchor="middle">
         {north ? 'W' : 'E'}
       </text>

@@ -51,6 +51,12 @@ export function along(arc: Arc, minutes: number): number {
   return since - arc.length < (DAY - arc.length) / 2 ? 1 : 0;
 }
 
+/** Whether the sun is down at a time: outside the arc by more than the 10 minutes of a sample. */
+export function isNight(arc: Arc, minutes: number): boolean {
+  const since = (minutes - arc.start + DAY) % DAY;
+  return since > arc.length + 10 && since < DAY - 10;
+}
+
 /** The time at a fraction of the arc, to the nearest five minutes. */
 export function timeAt(arc: Arc, at: number): number {
   const held = Math.min(1, Math.max(0, at));
