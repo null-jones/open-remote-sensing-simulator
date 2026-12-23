@@ -106,7 +106,11 @@ class FirstHitSplit:
 def _diffuse(table: MaterialTable) -> NDArray[np.bool_]:
     """Which table rows scatter as one Lambertian lobe without a texture."""
     return np.asarray(
-        (table.kind == 0) & (table.scale_texture < 0) & (table.mix_texture < 0), np.bool_
+        (table.kind == 0)
+        & (table.scale_texture < 0)
+        & (table.tint_texture < 0)
+        & (table.mix_texture < 0),
+        np.bool_,
     )
 
 
@@ -151,7 +155,7 @@ def split_first_hits(
     mixed = {id(entry.materials) for entry in layered.entries if entry.mixed}
     chosen = []  # (positions, rows, fractions) of each surface that can be split
     used: set[int] = set()
-    for at, rows, fractions, _ in parts:
+    for at, rows, fractions, _, _ in parts:
         if id(rows) in mixed:
             continue
         keep = diffuse[picked[at]]

@@ -233,7 +233,9 @@ def white_open_furnace() -> Case:
             np.ones(size[:2], dtype=bool),
         )
 
-    return Case("white_open_furnace", scene, View(12, 12, 0.7), solve)
+    # A white scene lets Russian roulette build rare paths of very large weight (one pixel of
+    # one render in some hundreds); 32 renders keep one of them from hiding a 1 % error.
+    return Case("white_open_furnace", scene, View(12, 12, 0.7), solve, renders=32)
 
 
 def ported_sphere(vertices: int | None = None, solar_zenith_deg: float = 20.0) -> Case:

@@ -203,3 +203,14 @@ In this order; k needs only b and WP-2.7, and can run beside c. **Soonest for th
 
 Includes; blocks; recipes at run time; Parquet as a second format; a database; an editor for tables in
 the Studio; a tile pyramid; higher limits on the document itself; merging hand edits into tables.
+
+## A later step, not built: fewer live objects during an edit
+
+In a warm patch of 5,000 boxes (WP-2.11b2), about half of the 1.6 to 2.1 CPU seconds is two full
+passes of Python's garbage collector. The cache itself holds bytes, which the collector does not
+follow; what it follows is the copies alive during the patch: the model, the filled-in document,
+the patched data, the parsed data, and a second and third model unpickled from the cache. The
+collector is left as it is (it is shared by the whole process). Fewer copies would help: keep a
+scene's parsed data and line numbers apart from its model in the cache, so that the fast edit
+unpickles no model, and let the "did anything change" test reuse the model the patch was
+applied to. Not measured.

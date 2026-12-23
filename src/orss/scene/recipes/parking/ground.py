@@ -38,6 +38,7 @@ from orss.scene.recipes.parking.build import STREET_SIDE_M, pieces
 from orss.scene.recipes.parking.geometry import (
     Polygon,
     add,
+    contains_point,
     left_of,
     overlaps,
     segment_box,
@@ -329,9 +330,8 @@ def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
     return layers
 
 
-def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
-    """Grass off the lot, the roads, the footways and the drives."""
-    c = params.condition
+def off_paving(params: CarParkParams, site: Site) -> list[Document]:
+    """The masks of the ground that is not the lot, a road, a footway or a drive."""
     paved = [
         box_along(w.a, w.b, w.width_m).footprint()
         for w in (*site.roads, *([site.street] if site.street else []))
@@ -348,6 +348,13 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     ]
     if paved:
         outside.append(near_footprints(paved, invert=True))
+    return outside
+
+
+def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """Grass off the lot, the roads, the footways and the drives."""
+    c = params.condition
+    outside = off_paving(params, site)
     turf = _grass.turf(
         use, curve(c, 0.5, 0.7, new=0.3), dry=curve(c, 0.2, 0.45), thatch=curve(c, 0.03, 0.08)
     )
@@ -359,3 +366,57 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
                          masks=outside, warp=(0.25, 1.2))
         )  # fmt: skip
     return layers
+
+
+_MOST_LEAVES = 4000
+"""Dead leaves named in one scene; a layer takes 5000 places."""
+
+
+def tree_litter(
+    params: CarParkParams, site: Site, use: Materials, crowns: list[tuple[Point, float]]
+) -> list[Document]:
+    """The ground under the trees, given as ``(place, crown radius)``: shaded grass (the darkest
+    measured green; the thin grass spectrum is brighter) where the turf had dry grass, a little
+    bare soil and single dead leaves, densest at the trunk and gone before the crown's edge,
+    only in the grass. On average it is no brighter at 560 nm than the turf around it
+    (tests/scene/recipes/parking/test_review.py)."""
+    sizes: dict[int, list[tuple[Point, float]]] = {}
+    for place, radius in crowns:  # a mask reaches one distance: crowns of like size share one
+        sizes.setdefault(int(radius / 1.25), []).append((place, radius))
+    out: list[Document] = []
+    leaves: list[list[float]] = []
+    rng = stream(params.seed, "tree_leaves")
+    grown = [c for c in crowns if not contains_point(site.outline, c[0])]  # in the grass
+    wanted = sum(round(3.0 * math.pi * (0.85 * r) ** 2) for _, r in grown)
+    per_m2 = 3.0 * min(1.0, _MOST_LEAVES / max(wanted, 1))
+    for number, (_, group) in enumerate(sorted(sizes.items()), start=1):
+        reach = mm(0.85 * min(radius for _, radius in group))
+        near = near_footprints(
+            [Box(x, y, 0.02, 0.02, 0.0).footprint() for (x, y), _ in group],
+            distance_m=reach,
+            fade_m=reach,
+        )
+        masks = [near, *off_paving(params, site)]
+        out.append(
+            _grass.noise(f"tree_shade_{number}", use("grass_lush"), 0.8, [0.9, 0.35, 0.12],
+                         softness=1.0, masks=masks)
+        )  # fmt: skip
+        out.append(
+            _grass.noise(f"tree_soil_{number}", use("soil"), 0.05, [0.5, 0.2], softness=0.6,
+                         masks=masks)
+        )  # fmt: skip
+        for (x, y), radius in group:
+            if ((x, y), radius) not in grown:
+                continue
+            # radii drawn so that the leaves per area thin out linearly from the trunk
+            r = reach * rng.beta(2.0, 2.0, round(per_m2 * math.pi * reach**2))
+            a = rng.uniform(0.0, 2 * math.pi, len(r))
+            leaves += [xy(x + u, y + v) for u, v in zip(r * np.cos(a), r * np.sin(a), strict=True)]
+    if leaves:  # at named places: a density would count leaves over the whole scene
+        out.append(
+            {"type": "spots", "name": "tree_leaves", "material": use("thatch"),
+             "centers_m": leaves, "diameter_m": [0.05, 0.14], "strength": [0.6, 1.0],
+             "softness": 0.2, "irregularity": 1.2, "core": 0.0,
+             "masks": off_paving(params, site)}
+        )  # fmt: skip
+    return out

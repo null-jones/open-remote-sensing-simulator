@@ -32,13 +32,21 @@ import json
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property
+from typing import Self
 
 import numpy as np
 import numpy.typing as npt
 
 from orss.errors import InvalidSurfaceParameterError
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import ClassSpectrum, Material, SceneObject, SceneSpec, SpectrumSource
+from orss.scene.smooth import reflectance_of
+from orss.scene.spec.models import (
+    ClassSpectrum,
+    SceneObject,
+    SceneSpec,
+    SpectrumSource,
+    slot_maps,
+)
 from orss.scene.spec.surface_checks import bay_lines
 from orss.scene.spec.surfaces import (
     ArcStroke,
@@ -195,6 +203,16 @@ class CompiledSurface:
     """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
     A material may appear once for each class it is used under."""
 
+    def dirt_apart(self) -> Self:
+        """This dirty surface of a plain material with the dirt as a second entry even when it
+        is made of that material (which :attr:`indices` otherwise lists once)."""
+        return replace(
+            self,
+            indices=(self.indices[0], self.indices[-1]),
+            row_classes=(self.row_classes[0], self.row_classes[-1]),
+            _dirt_row=1,
+        )
+
     def coverages(self, points_m: npt.ArrayLike) -> FloatArray:
         """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
         points = np.asarray(points_m, dtype=np.float64)
@@ -349,8 +367,8 @@ class _Table:
     def add(self, material: str | None, class_id: str | None, factor: float = 1.0) -> int:
         if material is not None:
             entry = self.scene.materials[material]
-            assert isinstance(entry, Material)  # noqa: S101 - checked by the scene model
-            name, spectrum = material, entry.reflectance
+            assert not isinstance(entry, LayeredMaterial)  # noqa: S101 - scene model
+            name, spectrum = material, reflectance_of(entry)
         else:
             assert class_id is not None  # noqa: S101 - checked by the scene model
             name = f"class:{class_id}"
@@ -396,15 +414,16 @@ class _Surface:
             material = getattr(part, "material", None)
             class_id = getattr(part, "class_id", None)
             brightness: Brightness | None = getattr(part, "brightness", None)
+            own: float = getattr(part, "factor", None) or 1.0
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id, label=label))
+                rows.append(self.row(material, class_id, own, label=label))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, 1.0 - spread, label))
-            rows.append(self.row(material, class_id, 1.0 + spread, label))
+            rows.append(self.row(material, class_id, own * (1.0 - spread), label))
+            rows.append(self.row(material, class_id, own * (1.0 + spread), label))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -687,7 +706,8 @@ def brightness_use(
             own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
             if brightness is None or own != material_id:
                 continue
-            if abs(1.0 + float(np.sqrt(3.0)) * brightness.cv - factor) < 1e-12:
+            darker: float = getattr(part, "factor", None) or 1.0
+            if abs(darker * (1.0 + float(np.sqrt(3.0)) * brightness.cv) - factor) < 1e-12:
                 return ("materials", name, *path), brightness.cv
     raise InvalidSurfaceParameterError("material_id", f"is not brightened: {material_id!r}")
 
@@ -698,7 +718,27 @@ def used_spectra(
     """What an expanded scene draws: the ids of the plain materials in use (those of layered
     surfaces and dirt included, sorted), and ``(label, spectrum, path)`` for each class named
     inside a layered surface or as dirt."""
-    used = {scene.ground.material}
+    plain, inline = _walk(scene, {scene.ground.material}, scene.objects)
+    return tuple(sorted(plain)), tuple((label, *found) for label, found in sorted(inline.items()))
+
+
+def class_spectra(scene: SceneSpec) -> dict[str, frozenset[str]]:
+    """For each label class of an expanded scene, the ids and ``class:`` labels (as in
+    :func:`used_spectra`) that its ground and objects draw."""
+    classes = {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
+    found = {}
+    for label in sorted(classes):
+        ground = {scene.ground.material} if label == scene.ground.semantic_class else set()
+        objects = {k: o for k, o in scene.objects.items() if o.semantic_class == label}
+        plain, inline = _walk(scene, ground, objects)
+        found[label] = frozenset(plain) | frozenset(inline)
+    return found
+
+
+def _walk(
+    scene: SceneSpec, used: set[str], objects: Mapping[str, SceneObject]
+) -> tuple[set[str], dict[str, tuple[SpectrumSource, tuple[str | int, ...]]]]:
+    """The plain materials and inline class spectra drawn by ``used`` and ``objects``."""
     inline: dict[str, tuple[SpectrumSource, tuple[str | int, ...]]] = {}
 
     def add(part: object, path: tuple[str | int, ...]) -> None:
@@ -709,10 +749,15 @@ def used_spectra(
         elif class_id is not None:
             inline.setdefault(f"class:{class_id}", (_class_source(class_id), (*path, "class")))
 
-    for key, obj in scene.objects.items():
+    for key, obj in objects.items():
         used.update((obj.slots or {}).values())
+        used.update(
+            d.mix.material for d in slot_maps(scene, obj.detail).values() if d.mix is not None
+        )
         if obj.material is not None:
             used.add(obj.material)
+        if obj.plinth_material is not None:
+            used.add(obj.plinth_material)
         if obj.dirt is not None:
             add(obj.dirt, ("objects", key, "dirt"))
     for name in sorted(used):
@@ -721,8 +766,7 @@ def used_spectra(
             continue
         for path, part in _parts(surface):
             add(part, ("materials", name, *path))
-    plain = tuple(sorted(n for n in used if not isinstance(scene.materials[n], LayeredMaterial)))
-    return plain, tuple((label, *found) for label, found in sorted(inline.items()))
+    return {n for n in used if not isinstance(scene.materials[n], LayeredMaterial)}, inline
 
 
 def _class_source(class_id: str) -> ClassSpectrum:

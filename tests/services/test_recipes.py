@@ -86,3 +86,27 @@ def test_cli_saves_into_a_project(tmp_path: Path) -> None:
         build_app(), ["scene", "new", "lawn", "--project", str(tmp_path / "no"), "--name", "x"]
     )
     assert broken.exit_code == 2
+
+
+def test_review_s3_named_spectra_are_one_note_without_a_pack_and_no_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
+    monkeypatch.delenv("ORSS_OPENSPECLIB_DIR", raising=False)
+    params = {"layout": "roadside", "bays": 24, "seed": 2}
+    built = recipe_document("car_park", params)
+    assert "spectrum_ids" in built.text  # or the case shows nothing
+    assert built.issues == ()
+    assert len(built.notes) == 1
+    root = tmp_path / "demo"
+    create_project(root, "Demo")
+    saved = save_recipe(root, "main", "car_park", params)
+    assert saved.created
+    assert saved.warnings == ()
+    assert built.notes[0] in saved.message
+    result = CliRunner().invoke(build_app(), ["scene", "new", "car-park", "--set",
+                                              "layout=roadside", "--bays", "24",
+                                              "--out", str(tmp_path / "a.yaml")])  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert "warning" not in result.output
+    assert result.output.count("note: some materials") == 1

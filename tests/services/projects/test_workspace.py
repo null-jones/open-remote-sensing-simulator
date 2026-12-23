@@ -179,6 +179,26 @@ def test_outputs_and_cache_count_as_content(ws: Workspace) -> None:
         ws.delete("alpha")
 
 
+@pytest.mark.parametrize(
+    "made", ["documents/scenes/mine.yaml", "documents/loose.yaml", "notes.txt", "photos/a.jpg"]
+)
+def test_files_made_by_hand_are_never_deleted_without_asking(ws: Workspace, made: str) -> None:
+    ws.create("alpha", "Alpha")
+    path = ws.root / "alpha" / made
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("kind: scene\n")
+    with pytest.raises(ProjectNotEmptyError, match=r"1 file\(s\) ORSS did not write"):
+        ws.delete("alpha")
+    assert path.read_text() == "kind: scene\n"
+    assert ws.delete("alpha", force=True).deleted
+
+
+def test_hidden_files_do_not_keep_an_empty_project(ws: Workspace) -> None:
+    ws.create("alpha", "Alpha")
+    (ws.root / "alpha" / "documents" / ".DS_Store").write_text("x")
+    assert ws.delete("alpha").deleted
+
+
 def test_delete_never_follows_links_inside_the_project(ws: Workspace, tmp_path: Path) -> None:
     ws.create("alpha", "Alpha")
     victim = tmp_path / "victim"

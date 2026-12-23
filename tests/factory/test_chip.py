@@ -22,9 +22,10 @@ from PIL import Image
 from orss.core import SpectralGrid
 from orss.errors import OrssError
 from orss.factory import chip as chip_module
+from orss.factory.checks import chip_noise
 from orss.factory.chip import RGB_WHITE, draw_overlay, export_chip
 from orss.factory.labels import CLASSES, SURFACES
-from orss.factory.noise import MEDIAN_OF_TRUE
+from orss.factory.noise import MEDIAN_OF_TRUE, REGIONS
 from orss.instrument import (
     band_set_from_spec,
     detector_parameters_from_spec,
@@ -630,3 +631,19 @@ def test_wp27_vehicles_trees_and_other_objects_have_regions_of_their_own() -> No
     assert band["render_rms"] == pytest.approx(
         math.sqrt((0.01**2 + 0.03**2 + 0.05**2) / 3), rel=1e-3, abs=0
     )
+
+
+def test_a_held_region_is_judged_by_its_root_mean_square() -> None:
+    """The median of the recorded noise reads far too low where few paths carry it, so a region
+    that holds a set back is judged by the root mean square; the others by the median."""
+    under = {"render": 0.005, "render_rms": 0.009, "sensor": 0.01}
+    empty = {"pixels": 0, "bands": {}}
+    noise = dict.fromkeys(REGIONS, empty)
+    noise["sunlit_ground"] = {"pixels": 500, "bands": {"840": under}}
+    noise["trees_and_shrubs"] = {"pixels": 500, "bands": {"840": under}}
+    found = chip_noise({"recipe": "car_park", "noise": noise})
+    assert found.state == "above"
+    assert found.ratios["sunlit_ground"] == (pytest.approx(0.9), "840")
+    assert found.ratios["trees_and_shrubs"] == (pytest.approx(0.5), "840")
+    (line,) = found.lines
+    assert line.startswith("sunlit ground, 840 nm: render 0.0090")

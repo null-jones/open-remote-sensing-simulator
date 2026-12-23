@@ -22,8 +22,10 @@ from orss.errors import (
     UnsafePathError,
 )
 from orss.io import (
+    DEFAULT_READ_LIMITS,
     BandTable,
     LayerKind,
+    Product,
     ReadLimits,
     read_envi,
     read_zarr,
@@ -32,7 +34,7 @@ from orss.io import (
     write_quicklook,
     write_zarr,
 )
-from orss.io.limits import stored_chunk_limit, zstd_compress_bound
+from orss.io.limits import metadata_problems, stored_chunk_limit, zstd_compress_bound
 from orss.io.product import check_layer_metadata
 
 TABLE3 = BandTable((500.0, 600.0, 700.0))
@@ -431,3 +433,82 @@ def test_zarr_writer_refuses_chunks_and_file_counts_the_reader_would_refuse(
     with pytest.raises(InvalidProductError, match=r"ReadLimits.max_layers"):
         write_zarr(many, tmp_path, "s.zarr")  # type: ignore[arg-type]
     _empty(tmp_path)
+
+
+# ---------------------------------------------------------------------- WP-2.15
+
+
+def _big_provenance(product: Any, strings: int) -> Any:
+    """``product`` with a provenance of about ``strings`` MiB."""
+    note = "x" * (1024 * 1024 - 16)
+    provenance = dataclasses.replace(
+        product.provenance, extra={f"n{i}": note for i in range(strings)}
+    )
+    return Product(product.layers, provenance)
+
+
+def test_envi_refuses_a_provenance_its_reader_would_refuse(tmp_path: Path) -> None:
+    product = _big_provenance(make_product(), 17)
+    assert product.provenance is not None
+    assert len(product.provenance.to_json_bytes()) > DEFAULT_READ_LIMITS.max_metadata_bytes
+    with pytest.raises(InvalidProductError, match="max_metadata_bytes"):
+        write_envi(product, "radiance", tmp_path, "big.envi")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_envi_writes_and_reads_a_provenance_at_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    product = make_product()
+    assert product.provenance is not None
+    size = len(product.provenance.to_json_bytes())
+    for limit, ok in ((size, True), (size - 1, False)):
+        limits = dataclasses.replace(DEFAULT_READ_LIMITS, max_metadata_bytes=limit)
+        monkeypatch.setattr(
+            envi_mod, "metadata_problems", lambda found, at=limits: metadata_problems(found, at)
+        )
+        if ok:
+            written = write_envi(product, "radiance", tmp_path, f"{limit}.envi")
+            read_envi(written, limits=limits)
+        else:
+            with pytest.raises(InvalidProductError, match="max_metadata_bytes"):
+                write_envi(product, "radiance", tmp_path, f"{limit}.envi")
+
+
+def test_zarr_checks_the_metadata_before_any_data_is_read_or_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limits = dataclasses.replace(DEFAULT_READ_LIMITS, max_metadata_bytes=100)
+    monkeypatch.setattr(
+        zarr_mod, "metadata_problems", lambda found: metadata_problems(found, limits)
+    )
+    reads: list[str] = []
+
+    def block(shape: tuple[int, ...], dtype: np.dtype[Any]) -> np.ndarray[Any, Any]:
+        reads.append("read")
+        return np.zeros(shape, dtype)
+
+    product = FakeProduct((Source(block=block),))
+    with pytest.raises(InvalidProductError, match="max_metadata_bytes"):
+        write_zarr(product, tmp_path, "s.zarr")
+    assert reads == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_zarr_metadata_is_checked_at_the_size_that_is_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sizes checked beforehand are those of the files the store then holds."""
+    seen: list[dict[str, int]] = []
+
+    def record(found: dict[str, int]) -> list[Any]:
+        seen.append(dict(found))
+        return []
+
+    monkeypatch.setattr(zarr_mod, "metadata_problems", record)
+    product = make_product(georeference=True)
+    store = write_zarr(product, tmp_path, "s.zarr")
+    on_disk = {
+        str(p.relative_to(store)): p.stat().st_size for p in sorted(store.rglob("zarr.json"))
+    }
+    assert seen == [on_disk]

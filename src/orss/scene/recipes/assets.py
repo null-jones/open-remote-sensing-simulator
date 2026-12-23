@@ -7,18 +7,20 @@ so the recipes write ``assets/<category>/<id>/<level>.glb`` and :func:`install_a
 those files there, each checked against the SHA-256 of its manifest, with the asset's
 attribution.
 
-The manifests' surface detail maps have no place in the scene format and are not used.
-Buildings are not read: their windows are in such maps.
+A manifest's surface detail maps are written into the document's ``details`` (one set for each
+model) and copied beside it in ``maps/``; with ``map_max_side`` a map is scaled down first and
+named for it.
 """
 
 import hashlib
+import io
 import math
 import os
 import re
 import secrets
 import stat
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -30,6 +32,8 @@ CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings", "containe
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_ASSET_FILE_BYTES = 64 * 1024 * 1024
 MAX_ASSETS = 2000
+MAX_MAP_BYTES = 16 * 1024 * 1024
+MAX_MAP_SIDE = 4096
 AIRBORNE_PIXEL_M = 0.15
 """Up to this ground pixel the finer level (L1) is used, above it L0 (chosen)."""
 PREFIX = "assets"
@@ -46,9 +50,31 @@ PAINT_COLOURS = (
 _ID = re.compile(r"[a-z0-9_]{1,64}")
 _SLOT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_MAP_NAME = re.compile(r"[A-Za-z0-9_-]{1,128}\.png")
+_SCALED = re.compile(r"(.+)\.([1-9][0-9]{1,3})\.png")
+LEAF_CLASSES = "vegetation.leaf"
+"""Leaves let light through and are never mapped."""
 FINEST_SLACK = 0.75
 """A manifest's ``finest_pixel_m`` is a judgement, not a cliff: an asset is used down to this
 share of it, and the document records that it was (chosen)."""
+
+
+@dataclass(frozen=True)
+class MapFile:
+    """One greyscale map of the library."""
+
+    path: Path
+    sha256: str
+
+
+@dataclass(frozen=True)
+class SlotMaps:
+    """A slot's maps: ``brightness`` with its limit, ``mix`` with its class, or both."""
+
+    mix: MapFile | None = None
+    mix_class: str = ""
+    brightness: MapFile | None = None
+    limit: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -56,6 +82,7 @@ class Slot:
     name: str
     material_class: str
     variants: tuple[str, ...]
+    maps: SlotMaps | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +110,10 @@ class Asset:
     author: str
     licence: str
     source_url: str
+    finest_pixel_maps_m: float | None = None
+    """The finest pixel when drawn with its maps, if the manifest says."""
+    missing_maps: tuple[str, ...] = ()
+    """Map files the manifest names that are not in the library."""
 
     def level_for(self, pixel_m: float) -> str:
         """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists;
@@ -113,6 +144,54 @@ class Asset:
 
     def mesh_path(self, level: str) -> str:
         return f"{PREFIX}/{self.category}/{self.id}.{self.tag}/{level.lower()}.glb"
+
+    def folder(self) -> str:
+        return f"{PREFIX}/{self.category}/{self.id}.{self.tag}"
+
+    def shrinks_maps(self, max_side: int | None) -> bool:
+        """Whether ``max_side`` scales any of its maps down."""
+        if max_side is None:
+            return False
+        return any(
+            _png_side(chosen.path) > max_side
+            for slot in self.slots
+            if slot.maps
+            for chosen in (slot.maps.mix, slot.maps.brightness)
+            if chosen is not None
+        )
+
+    def map_file(self, name: str) -> tuple[bytes, str] | None:
+        """``(bytes, document path)`` of the map called ``name`` in a document: a library map,
+        or one scaled down to the side its name gives. ``None`` if the asset has no such map."""
+        scaled = _SCALED.fullmatch(name)
+        base, side = (f"{scaled[1]}.png", int(scaled[2])) if scaled else (name, None)
+        for slot in self.slots:
+            maps = slot.maps
+            for chosen in (maps.mix, maps.brightness) if maps else ():
+                if chosen is not None and chosen.path.name == base:
+                    return self.map_bytes(chosen, side)
+        return None
+
+    def map_bytes(self, chosen: MapFile, max_side: int | None) -> tuple[bytes, str]:
+        """The map's bytes and the path a document names it by; scaled down (box filter,
+        which keeps the mean) if it is longer than ``max_side``."""
+        try:
+            if chosen.path.stat().st_size > MAX_MAP_BYTES:
+                raise AssetLibraryError(f"asset {self.id!r}: map {chosen.path.name} is too large")
+            data = chosen.path.read_bytes()
+        except OSError as exc:
+            raise AssetLibraryError(
+                f"asset {self.id!r}: map {chosen.path.name} cannot be read ({exc.strerror})"
+            ) from None
+        if hashlib.sha256(data).hexdigest() != chosen.sha256:
+            raise AssetLibraryError(
+                f"asset {self.id!r}: map {chosen.path.name} does not match the SHA-256 of its "
+                "manifest; fetch it again"
+            )
+        name = chosen.path.name
+        if max_side is not None:
+            data, name = _scaled(data, name, max_side)
+        return data, f"{self.folder()}/maps/{name}"
 
     def reference(self) -> str:
         """The attribution as one line of a document's references."""
@@ -156,9 +235,37 @@ class AssetLibrary:
             )
         return cls(found)
 
+    def drawn(self, maps: bool, map_max_side: int | None = None) -> "AssetLibrary":
+        """The library for a scene drawn with the assets' maps or without them: with maps,
+        an asset's ``finest_pixel_maps_m`` is the finest pixel it is judged by, unless
+        ``map_max_side`` scales its maps down, which was not rated."""
+        if not maps:
+            return self
+        return AssetLibrary(
+            {
+                asset_id: replace(a, finest_pixel_m=a.finest_pixel_maps_m)
+                if a.finest_pixel_maps_m is not None and not a.shrinks_maps(map_max_side)
+                else a
+                for asset_id, a in self.assets.items()
+            }
+        )
+
     def get(self, asset_id: str, pixel_m: float) -> Asset | None:
         asset = self.assets.get(asset_id)
         return asset if asset is not None and asset.suits(pixel_m) else None
+
+
+def _png_side(path: Path) -> int:
+    """The longer side of a PNG, from its header; 0 if it is no readable PNG (which reading
+    the map itself refuses)."""
+    try:
+        with path.open("rb") as file:
+            head = file.read(24)
+    except OSError:
+        return 0
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return 0
+    return max(int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big"))
 
 
 def _plain_file(root: Path, path: Path) -> bool:
@@ -230,7 +337,77 @@ def _line(value: object, limit: int) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
 
 
-def _slot(value: object, number: int) -> Slot:
+def _scaled(data: bytes, name: str, side: int) -> tuple[bytes, str]:
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data), formats=("PNG",)) as image:
+            if image.mode != "L" or max(image.size) > MAX_MAP_SIDE:
+                raise AssetLibraryError(f"{name}: not a greyscale map of at most {MAX_MAP_SIDE}")
+            if max(image.size) <= side:
+                return data, name
+            factor = side / max(image.size)
+            size = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
+            out = io.BytesIO()
+            image.resize(size, Image.Resampling.BOX).save(out, "PNG")
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise AssetLibraryError(f"{name}: cannot be read ({str(exc)[:100]})") from None
+    return out.getvalue(), f"{name.removesuffix('.png')}.{side}.png"
+
+
+def _map_file(
+    root: Path, directory: Path, value: object, field: str, missing: list[str]
+) -> MapFile | None:
+    """The one map of a ``maps`` list; ``None`` if it is not one map or its file is not there."""
+    if not isinstance(value, list):
+        raise _FieldError(field, "must be a list")
+    if len(value) != 1:
+        return None  # a scene has one map of a kind on a slot
+    entry = _mapping(value[0], f"{field}.0")
+    relative = PurePosixPath(str(entry.get("file", "")))
+    digest = str(entry.get("sha256", ""))
+    if _SHA256.fullmatch(digest) is None:
+        raise _FieldError(f"{field}.0.sha256", "must be 64 hexadecimal digits")
+    if relative.is_absolute() or _MAP_NAME.fullmatch(relative.name) is None:
+        raise _FieldError(f"{field}.0.file", "must be a relative path to a .png")
+    path = directory.joinpath(*relative.parts)
+    if _plain_file(root, path):
+        return MapFile(path, digest)
+    missing.append(relative.as_posix())
+    return None
+
+
+def _limit(value: object, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value <= 0.3:
+        raise _FieldError(field, "must be a number above 0 and at most 0.3")
+    return float(value)
+
+
+def _slot_maps(
+    root: Path, directory: Path, value: object, where: str, missing: list[str]
+) -> SlotMaps | None:
+    detail = _mapping(value, where)
+    kind = detail.get("kind")
+    if kind == "brightness":
+        found = _map_file(root, directory, detail.get("maps"), f"{where}.maps", missing)
+        limit = _limit(detail.get("limit"), f"{where}.limit")
+        return None if found is None else SlotMaps(brightness=found, limit=limit)
+    if kind != "mix":
+        raise _FieldError(f"{where}.kind", "must be 'brightness' or 'mix'")
+    mix = _map_file(root, directory, detail.get("maps"), f"{where}.maps", missing)
+    if mix is None:
+        return None
+    mix_class = str(detail.get("mix_class", ""))
+    extra = detail.get("brightness")
+    if extra is None:
+        return SlotMaps(mix=mix, mix_class=mix_class)
+    second = _mapping(extra, f"{where}.brightness")
+    shade = _map_file(root, directory, second.get("maps"), f"{where}.brightness.maps", missing)
+    limit = _limit(second.get("limit"), f"{where}.brightness.limit")
+    return SlotMaps(mix, mix_class, shade, 0.0 if shade is None else limit)
+
+
+def _slot(value: object, number: int, root: Path, directory: Path, missing: list[str]) -> Slot:
     where = f"slots.{number}"
     entry = _mapping(value, where)
     name, material = str(entry.get("name", "")), str(entry.get("material_class", ""))
@@ -246,7 +423,11 @@ def _slot(value: object, number: int) -> Slot:
     variants = entry.get("allowed_variants") or []
     if not isinstance(variants, list):
         raise _FieldError(f"{where}.allowed_variants", "must be a list")
-    return Slot(name, material, tuple(map(str, variants)))
+    detail = entry.get("detail")
+    maps = None
+    if detail is not None and not material.startswith(LEAF_CLASSES):
+        maps = _slot_maps(root, directory, detail, f"{where}.detail", missing)
+    return Slot(name, material, tuple(map(str, variants)), maps)
 
 
 def _levels(root: Path, directory: Path, value: object) -> dict[str, Level]:
@@ -279,7 +460,9 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
     if not levels:
         return None
     size = _mapping(loaded.get("dimensions_m"), "dimensions_m")
+    missing: list[str] = []
     finest = loaded.get("finest_pixel_m")
+    fine = loaded.get("finest_pixel_maps_m")
     slots = loaded.get("slots")
     if not isinstance(slots, list) or not 1 <= len(slots) <= 256:
         raise _FieldError("slots", "must list 1 to 256 slots")
@@ -312,10 +495,12 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         width_m=_size(size.get("width_m"), "dimensions_m.width_m"),
         height_m=_size(size.get("height_m"), "dimensions_m.height_m"),
         finest_pixel_m=None if finest is None else _size(finest, "finest_pixel_m"),
-        slots=tuple(_slot(entry, n) for n, entry in enumerate(slots)),
+        finest_pixel_maps_m=None if fine is None else _size(fine, "finest_pixel_maps_m"),
+        slots=tuple(_slot(entry, n, root, directory, missing) for n, entry in enumerate(slots)),
         levels=levels,
         attribution=attribution.read_bytes(),
         manifest=data,
+        missing_maps=tuple(missing),
         author=author,
         licence=licence,
         source_url=url,
@@ -350,6 +535,20 @@ def used_assets(document: Mapping[str, Any], library: AssetLibrary) -> dict[str,
         if asset is not None and path in (asset.mesh_path(n) for n in asset.levels):
             out[path] = asset
     return dict(sorted(out.items()))
+
+
+def _map_paths(document: Mapping[str, Any]) -> list[str]:
+    """Every map path the document's ``details`` and inline ``detail`` entries name."""
+    table = document.get("details")
+    sets: list[object] = list(table.values()) if isinstance(table, Mapping) else []
+    sets += [e.get("detail") for e in (document.get("objects") or {}).values()]
+    paths = []
+    for entry in sets:
+        for slot in entry.values() if isinstance(entry, Mapping) else ():
+            for key in ("mix", "brightness"):
+                if isinstance(held := slot.get(key), Mapping):
+                    paths.append(str((held.get("map") or {}).get("path", "")))
+    return sorted(set(paths))
 
 
 def _source(asset: Asset, level: str) -> bytes:
@@ -428,6 +627,18 @@ def install_assets(
         # a run reads title, author, licence and source from the manifest beside the mesh
         wanted[str(folder / "asset.yaml")] = asset.manifest
         wanted[str(folder / "ATTRIBUTION.md")] = asset.attribution
+        for path in _map_paths(document):
+            if path.startswith(f"{asset.folder()}/maps/") and path not in wanted:
+                found = asset.map_file(path.rsplit("/", 1)[1])
+                if found is not None and found[1] == path:
+                    wanted[path] = found[0]
+                    side = re.search(r"\.(\d+)\.png$", path)
+                    if side:
+                        wanted[f"{asset.folder()}/maps/CHANGES.{side[1]}.txt"] = (
+                            f"Maps named *.{side[1]}.png were scaled down to at most {side[1]} "
+                            "pixels (box filter) from the asset library's by Open Remote "
+                            "Sensing Simulator.\n"
+                        ).encode()
     written = []
     try:
         to_write = []

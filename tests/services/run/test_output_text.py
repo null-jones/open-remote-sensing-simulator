@@ -84,16 +84,16 @@ def test_the_brief_notes_are_short_and_the_most_important_first() -> None:
 
 
 def test_the_brief_noise_note() -> None:
-    split = {"shadowed": {"pixels": 500, "median": [0.06, 0.12]}}
+    split = {"shadowed": {"pixels": 500, "median": [0.02, 0.04], "rms": [0.06, 0.12]}}
     full = noise_brief(split, 64)
     assert full is not None
-    assert "at most 12%" in full
+    assert "about 12% of radiance there (estimated, root mean square)" in full
     assert "samples_per_pixel: 1024 should bring it to 3%" in full
     assert len(full) <= 160
     preview = noise_brief(split, 8, preview=True)
     assert preview is not None
     assert "a full run has more samples" in preview
-    assert noise_brief({"shadowed": {"pixels": 50, "median": [0.5]}}, 64) is None
+    assert noise_brief({"shadowed": {"pixels": 50, "median": [0.5], "rms": [0.5]}}, 64) is None
 
 
 def _case(write_run: RunWriter) -> Path:

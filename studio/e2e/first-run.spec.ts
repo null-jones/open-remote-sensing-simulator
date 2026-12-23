@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import type { Page } from '@playwright/test';
 
-import { expect, freePort, Server, shot, test as base } from './server';
+import { alignment, expect, freePort, Server, shot, test as base, openDisplay } from './server';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const RELEASE = process.env['ORSS_OPENSPECLIB_DIR'] ?? path.join(ROOT, 'data/openspeclib/v0.3.0');
@@ -100,20 +100,17 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('no material spectra are set up');
-    await expect(notice(page)).toContainText('ORSS_OPENSPECLIB_DIR');
+    await expect(notice(page)).toContainText('orss data get openspeclib');
     await shot(page, '30-no-material-spectra');
     // Said on Set up, where the example opens, and beside the run's check too.
     await page.goto(`${server.url}/p/example/documents/run/car_park`);
     await expect(models).toContainText('Cars here are simple shapes.');
 
     await page.goto(`${server.url}/p/example/runs`);
-    await expect(page.getByLabel(/^Run/)).toHaveValue('car_park');
-    await expect(page.getByRole('radio', { name: 'Preview' })).toBeChecked();
-    await expect(page.getByLabel('Operation')).toHaveCount(0);
+    await expect(page.locator('.simulate-stage')).toContainText('Nothing simulated yet.');
+    await page.locator('.simulate-stage').getByRole('link', { name: 'Set up' }).click();
     await expect(notice(page)).toBeVisible();
-    // the time is the range the server gives, not its lower end
-    await expect(page.getByText(/^\d[\d.]*( (s|min|h))? to \d[\d.]* (s|min|h)$/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Start run' })).toBeDisabled();
+    await expect(simulate(page)).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
     await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site_sentinel2/);
@@ -207,13 +204,25 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await expect(page).toHaveURL(/\/runs\/job-/);
     expect(started).toBe(1);
     await expect(page.getByRole('heading', { name: 'Simulate' })).toBeFocused();
-    const job = page.getByTestId('job').filter({ hasText: 'flat_site_sentinel2' });
-    await job.getByRole('link', { name: 'Open image' }).click({ timeout: 240_000 });
+    await page
+      .locator('.simulate-bar')
+      .getByRole('link', { name: 'Look' })
+      .click({ timeout: 240_000 });
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
-    await expect(page.getByRole('button', { name: 'True colour' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    await expect(page.getByRole('radio', { name: 'True colour' })).toBeChecked();
+    // What it was made with, from the run's own record, and three pixels picked from its labels.
+    // The example gives the sun by its angles, so there is no clock time to show.
+    for (const text of ['Flat calibration site', 'Sentinel-2A', 'Sun 55° high', 'clear'])
+      await expect(page.getByTestId('settings')).toContainText(text);
+    await expect(page.locator('.look-pins tr')).toHaveCount(3);
+    await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
+    // Two panels are told apart by what they reflect.
+    for (const name of ['Panel 60 %', 'Panel 5 %'])
+      await expect(page.locator('.look-pins')).toContainText(name);
+    // Its spectra were typed into the scene: each pin says so, by its name where no numbers fit.
+    for (const row of await page.locator('.look-pins tr').all())
+      await expect(row).toContainText('≈');
+    await expect(page.getByLabel('Picked pixel', { exact: true })).toContainText('≈ Not measured');
     await shot(page, '33-flat-site-true-colour');
     // Seen from orbit, haze lifts this dark grass by about 14 %; the 3D view draws the
     // surfaces alone.
@@ -243,21 +252,60 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.getByRole('radio', { name: /^Quick · / })).toBeChecked();
     const clicked = Date.now();
     await simulate(page).click(); // 2
-    const job = page.getByTestId('job').filter({ hasText: 'car_park' });
-    await expect(job.getByRole('progressbar')).toBeVisible();
+    await expect(page.locator('.simulate-bar').getByRole('progressbar')).toBeVisible();
     await shot(page, '31-simulating');
-    const open = job.getByRole('link', { name: 'Open image' });
-    await expect(open).toBeVisible({ timeout: 240_000 });
+    const toLook = page.locator('.simulate-bar').getByRole('link', { name: 'Look' });
+    await expect(toLook).toBeVisible({ timeout: 240_000 });
     console.log(`first picture ${((Date.now() - clicked) / 1000).toFixed(1)} s after Simulate`);
-    await open.click(); // 3
+    await toLook.click(); // 3
     await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
-    await expect(page.getByLabel(/^Image/).first()).toContainText('car_park · ');
+    await expect(page.locator('.look-pins tr')).toHaveCount(3);
+    for (const text of ['Car park', 'Drone camera', 'UTC', 'clear'])
+      await expect(page.getByTestId('settings')).toContainText(text);
+    for (const name of ['Asphalt', 'White', 'grass'])
+      await expect(page.locator('.look-pins')).toContainText(name);
+    // The car's paint was typed in, the grass measured.
+    const pin = page.getByLabel('Picked pixel', { exact: true });
+    await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
+    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
+    await page.locator('.look-pin-row').nth(2).click();
+    await expect(pin).not.toContainText('Not measured');
+    await page.locator('.look-pin-row').nth(1).click();
+    await expect(pin).toContainText('≈ Not measured');
+    // The mark holds in radiance, and stays off the measured grass.
+    await page.getByRole('radio', { name: 'Radiance' }).check({ force: true });
+    await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
+    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
+    await page.getByRole('radio', { name: 'Reflectance' }).check({ force: true });
+    // Numbers stay under their bands whichever labels are on.
+    const labels = page.getByRole('group', { name: 'Label layer' }).getByRole('radio');
+    // None and every layer there is: the loop must not be empty.
+    await expect(labels).toHaveCount(4);
+    for (let layer = 0; layer < (await labels.count()); layer += 1) {
+      await labels.nth(layer).check({ force: true });
+      const found = await alignment(page);
+      expect(found.columns).toBe(5);
+      expect(found.worst).toBeLessThanOrEqual(1);
+      expect(found.overflow).toBeLessThanOrEqual(0);
+      expect(found.cut).toBe(0);
+    }
+    await expect(page.getByLabel('Legend')).not.toContainText('_');
+    await labels.first().check({ force: true });
+    // A band clicked in the reflectance curves is shown as the picture.
+    await page.locator('.chart svg > rect').click({ position: { x: 5, y: 30 } });
+    await expect(page.getByTestId('shown')).toHaveText(/^\d+ nm$/);
+    await page.getByRole('radio', { name: 'True colour' }).check({ force: true });
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await shot(page, '32-after-third-click');
     await page.locator('.stage').click(); // 4
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);
     await shot(page, '32-first-picture');
-    await page.getByText(/^Limits of this picture/).click();
-    await expect(page.locator('.limits')).toContainText('Preview: coarse pixels');
+    await page.getByRole('button', { name: /caveats?, worst/ }).click();
+    await page.locator('summary', { hasText: 'Preview quality' }).click();
+    await expect(page.getByText(/Preview: coarse pixels/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await openDisplay(page);
+    await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Car park.* · /);
 
     // It is this run's product, and its pixels are those of quicklook.png.
     const api = `${server.url}/api/v1/projects/example`;

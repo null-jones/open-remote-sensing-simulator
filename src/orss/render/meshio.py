@@ -458,6 +458,9 @@ class _Gltf:
             tuple(slots),
             tuple(masks),
             np.concatenate([np.full(len(p[1]), p[5]) for p in parts]),
+            None
+            if not textured or all(p[3] is not None for p in parts)
+            else np.concatenate([np.full(len(p[1]), p[3] is not None) for p in parts]),
         )
 
 

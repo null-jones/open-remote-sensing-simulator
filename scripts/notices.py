@@ -13,7 +13,8 @@
 
 Every licence text is read from the installed package; none is written here. It fails for a
 package without a licence text, for a licence that is not allowed (the GPL family included)
-and for a bundled copyleft library, save SciPy's ``libquadmath``, which must be named.
+and for a bundled copyleft library, save SciPy's ``libquadmath``, which must be named. It fails too
+for a bundled library that no text names, unless it is one of the :data:`KNOWN_GAPS`.
 """
 
 from __future__ import annotations
@@ -71,6 +72,18 @@ _NATIVE = re.compile(r"(?i)\.(so|dylib|dll|pyd)(\.[0-9.]+)?$")
 _COPYLEFT = re.compile(r"(?i)\b(A|L)?GPL")
 #: Library names that a licence text calls by their project's name.
 _PARTS_OF = {"brotli": "brotli", "webp": "webp", "sharpyuv": "webp", "hdf": "hdf5", "gcc": "gcc"}
+#: Libraries under Apache-2.0 whose wheel ships no text, and whose own notices neither the wheel
+#: nor PyPI holds (embreex has no sdist there): (package, library stem) to the project's name.
+#: ORSS adds the Apache text, which is its own ``LICENSE``.
+SUPPLIED_APACHE = {("embreex", "embree"): "Embree", ("embreex", "tbb"): "oneTBB"}
+#: Bundled libraries that may, for now, be distributed without a text that names them or without
+#: the text of their licence. Each is an open point before a download is offered (ADR-0008, 4).
+KNOWN_GAPS = {
+    # BSD-3-Clause. Neither google-crc32c's wheel nor its sdist on PyPI holds its text.
+    ("google-crc32c", "crc32c"): "no licence text for libcrc32c",
+    # LGPL-2.1-or-later. SciPy names it but ships no LGPL text: waits for the owner's decision.
+    ("scipy", "quadmath"): "the LGPL's text and source are not included (owner's decision)",
+}
 
 
 @dataclass(frozen=True)
@@ -131,6 +144,32 @@ def allowed(expression: str) -> bool:
     return result and not tokens
 
 
+def library_stem(library: str) -> str:
+    """The project's part of a library's file name: ``libpng16.so.16`` is ``png``."""
+    stem = re.split(r"[-.]", library.lower())[0].removeprefix("lib").removeprefix("scipy_")
+    stem = re.sub(r"[0-9_]+$", "", stem)
+    return next((part for part in _PARTS_OF if stem.startswith(part)), stem)
+
+
+def _named(library: str, texts: str) -> bool:
+    stem = library_stem(library)
+    return not stem or _PARTS_OF.get(stem, stem) in texts
+
+
+def _gap(package: Package, library: str) -> str | None:
+    return KNOWN_GAPS.get((package.name.lower(), library_stem(library)))
+
+
+def known_gaps(packages: Iterable[Package]) -> list[str]:
+    """The entries of :data:`KNOWN_GAPS` that these packages use, for a person to see."""
+    return [
+        f"{p.name} {p.version}: {library}: {reason}"
+        for p in packages
+        for library in p.libraries
+        if (reason := _gap(p, library))
+    ]
+
+
 def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str]:
     """Why these packages may not be distributed as they are; empty if they may."""
     found = []
@@ -145,7 +184,10 @@ def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str
             found.append(f"{label}: licence {p.licence!r} is {kind}")
         if not libraries:
             continue
+        texts = " ".join(text for _, text in p.texts).lower()
         for library in p.libraries:
+            if not _named(library, texts) and _gap(p, library) is None:
+                found.append(f"{label}: bundles {library} and no licence text names it")
             if not library.lower().startswith(APPROVED_LIBRARY[1]):
                 continue
             if p.name.lower() != APPROVED_LIBRARY[0]:
@@ -156,17 +198,11 @@ def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str
 
 
 def unmentioned_libraries(packages: Iterable[Package]) -> list[str]:
-    """Bundled libraries whose name appears in none of the package's licence texts: for a
-    person to look at, as the heuristic cannot tell."""
+    """Bundled libraries whose name appears in none of the package's licence texts."""
     found = []
     for p in packages:
         texts = " ".join(text for _, text in p.texts).lower()
-        for library in p.libraries:
-            stem = re.split(r"[-.]", library.lower())[0].removeprefix("lib").removeprefix("scipy_")
-            stem = re.sub(r"[0-9_]+$", "", stem)
-            stem = next((part for part in _PARTS_OF if stem.startswith(part)), stem)
-            if stem and _PARTS_OF.get(stem, stem) not in texts:
-                found.append(f"{p.name} {p.version}: {library}")
+        found += [f"{p.name} {p.version}: {x}" for x in p.libraries if not _named(x, texts)]
     return found
 
 
@@ -250,12 +286,36 @@ def _licence_of(name: str, meta: metadata.PackageMetadata) -> str:
     return ""
 
 
-def installed_package(name: str) -> Package:
-    """The installed distribution ``name`` with the licence files it shipped."""
+def supplied_texts(name: str, libraries: Iterable[str]) -> list[tuple[str, str]]:
+    """The texts ORSS adds for the libraries of ``name`` in :data:`SUPPLIED_APACHE`."""
+    apache = None
+    found = []
+    for library in sorted(libraries):
+        project = SUPPLIED_APACHE.get((name.lower(), library_stem(library)))
+        if project is None:
+            continue
+        apache = apache or _read(ROOT / "LICENSE")
+        note = (
+            f"The package ships {project} ({library}) and no licence text for it. ORSS adds "
+            f"this one: {project} is distributed under the Apache License 2.0. Neither the "
+            f"package nor PyPI holds {project}'s own copyright and third-party notices."
+        )
+        found.append((f"added by ORSS: {project}", f"{note}\n\n{apache}"))
+    return found
+
+
+def installed_package(name: str, path: list[str] | None = None) -> Package:
+    """The installed distribution ``name`` with the licence files it shipped, from the
+    environment that runs this, or from the ``site-packages`` folders in ``path``."""
     try:
-        found = metadata.distribution(name)
+        if path is None:
+            found = metadata.distribution(name)
+        else:
+            found = next(iter(metadata.distributions(name=name, path=path)), None)
     except metadata.PackageNotFoundError:
-        raise NoticesError(f"{name} is locked but not installed: run mise run setup") from None
+        found = None
+    if found is None:
+        raise NoticesError(f"{name} is locked but not installed: run mise run setup")
     texts, libraries = [], []
     for file in found.files or []:
         parts = file.parts
@@ -272,17 +332,18 @@ def installed_package(name: str) -> Package:
         found.metadata["Name"],
         found.version,
         _licence_of(name, found.metadata),
-        tuple(sorted(texts)),
+        (*sorted(texts), *supplied_texts(name, libraries)),
         tuple(sorted(libraries)),
     )
 
 
-def interpreter_package(stdlib: Path | None = None) -> Package:
+def interpreter_package(stdlib: Path | None = None, version: str = "") -> Package:
     """Python itself, which the folder of a download holds."""
     stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
     licence = stdlib / "LICENSE.txt"
     texts = (("LICENSE.txt", _read(licence)),) if licence.is_file() else ()
-    return Package("interpreter", "CPython", platform.python_version(), "PSF-2.0", texts)
+    version = version or platform.python_version()
+    return Package("interpreter", "CPython", version, "PSF-2.0", texts)
 
 
 # ------------------------------------------------------------------ writing
@@ -332,8 +393,8 @@ def write_all(root: Path, *, check: bool) -> None:
     python = [installed_package(name) for name in locked_names(export_lock(root))]
     packages = [interpreter_package(), *python, *studio]
     _refuse(problems(packages))
-    for note in unmentioned_libraries(python):
-        print(f"look at: a bundled library no licence text names: {note}")  # noqa: T201
+    for gap in known_gaps(python):
+        print(f"known licence gap (ADR-0008, 4): {gap}")  # noqa: T201
     listed = inventory(packages)
     text = render("Third-party software in ORSS", packages, crates_appendix(root))
     if not check:

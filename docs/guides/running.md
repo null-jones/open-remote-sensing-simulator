@@ -15,8 +15,9 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ## Data `orss serve` finds by itself
 
 In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line for each
-kind of data saying what it uses, and `orss doctor` lists the same. Nothing else looks: command-line runs, Python code
-and the tests read only what the environment names.
+kind of data saying what it uses, and `orss doctor` lists the same. `orss run`, `check`, `dataset` and `mcp` find
+the spectra by the same rule (variable, checkout's `data/`, then the data folder of [`orss data get`](data.md));
+the other kinds only `orss serve` finds. Python code reads only what the environment names.
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
@@ -52,7 +53,10 @@ its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=
 never for a release. No material pack comes with it: the flat site and scenes with typed spectra
 work, the car park does not until there are spectra.
 
-`orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
+Spectra fetched with [`orss data get`](data.md) lie in the data folder.
+
+`orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
+running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
 in its data folder, with the same variables winning:
 
 | In the data folder | What |
@@ -67,6 +71,7 @@ in its data folder, with the same variables winning:
 | Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
 | Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
 | Workspace | `~/ORSS` | `~/ORSS` | `~/ORSS` |
+| Log of `orss studio` | `~/Library/Logs/ORSS` | `$XDG_STATE_HOME/orss`, else `~/.local/state/orss` | `%LOCALAPPDATA%\ORSS\logs` |
 
 ## Material packs
 
@@ -128,7 +133,8 @@ These environment variables apply to it:
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
-| `ORSS_SCENE_CACHE_MB` | Memory for the remembered scenes in MB, a whole number, default 128 (an entry takes about five times the size of its text); 0 is off |
+| `ORSS_SCENE_CACHE_MB` | Memory for what is remembered of scene texts, in MB, a whole number, default 128; 0 is off. A text takes its validated scene, its canonical text and that of its entries, and its entry marks: at 5,000 boxes about 14 MB, and 8 MB more for each further version of it |
+| `ORSS_FAST_EDITS` | `off` makes every patch of a scene read and write its whole text; what is stored is the same ([projects](projects.md)) |
 | `ORSS_SURFACE_CACHE` | The calibration tables of layered surfaces are kept and reused, identical to the bit, which saves a few seconds in each new process. A directory, or `off` (`ORSS_TABLE_CACHE=off` turns it off too); default the user's cache folder |
 | `ORSS_SURFACE_CACHE_MB` | Size limit of that cache, default 50 |
 
@@ -179,7 +185,7 @@ looked into), and leaf transmittances are left to the run.
 | File | Contents |
 |---|---|
 | `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
-| `quicklook.png` | The bands nearest 640, 550 and 460 nm as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
+| `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
@@ -224,11 +230,22 @@ as the truth about materials, and `toa_reflectance` or `radiance` for what the s
 the mean over the same camera samples as `radiance` and `abundance`, with layers, mixtures and
 scale maps as those samples saw them (for gloss, the diffuse part; for a leaf, its reflectance).
 
-**One view angle.** The atmosphere is computed for the view angle at the image centre and used for
-every pixel. The run computes the atmosphere again for the view directions of the frame's corners
-and edges and records the largest error for a dark target (reflectance 0.05) near 450 nm in
-`summary.json` (`view_angle_error`); above 1 % it warns and says at which part of the image. Wide
-fields of view in haze are affected most, bright targets and long wavelengths least.
+**View angle over the frame.** A narrow frame (`span (1 + 3 tan z) <= 1`, `span` the largest angle
+in degrees between a pixel's view and the centre's, `z` the centre's view zenith) takes the
+atmosphere at the centre's view for every pixel. A wider one takes it at **each pixel's own view**:
+tables at control points at most 1 degree apart, interpolated from a lattice of views, and blended
+between them. Such a run solves the lattice once instead of the centre view, and writes the number
+of control points and views into the provenance (`view_geometry`). What is still taken at the
+centre's view for the whole frame: the sampling-noise layers, the surroundings' own light, and
+the live picture.
+
+A wide frame falls back to one view, and says so in its warnings, when the atmosphere backend
+computes one view at a time, the aerosol's asymmetry is above 0.85, part of the frame is seen
+beyond 70 degrees, or part of the frame or its blur margin misses the Earth. Where only the blur
+margin is beyond 70 degrees, the margin takes the view at 70. Where one view serves the frame the run
+computes the atmosphere again for the directions of the frame's corners and edges and records the
+largest error for a dark target (reflectance 0.05) near 450 nm in `summary.json`
+(`view_angle_error`); above 1 % it warns.
 
 **Leaves.** A leaf transmits light only if its spectrum is a `library` or `class` spectrum of a
 leaf (`vegetation.leaf_broadleaf`, `vegetation.leaf_grass`, `vegetation.leaf_needle`), it is on a
@@ -241,28 +258,31 @@ opaque by intent.
 
 The image is computed from random light paths, so every pixel carries noise, which falls as one
 over the square root of `samples_per_pixel`. In the car park example at 64 samples the median noise
-of a pixel is 0.47 % in sunlight and, in full shadow (lit only by sky and surroundings), 5.2 % at
-560 nm and 8.6 % at 840 nm, with a 95th percentile of 12.7 %. It is shared between bands (the noise
-at those two wavelengths correlates at 0.88), so in a spectrum it looks like real variation and
-**averaging bands does not remove it**.
+of a pixel is 0.4 to 0.5 % in sunlight and, in full shadow (lit only by sky and surroundings), 2.3 %
+at 560 nm and 4.4 % at 840 nm. It is shared between bands, so in a spectrum it looks like real
+variation and **averaging bands does not remove it**.
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is **usually too high, but can be too low** (in pixels that glint
-it can be up to three times too low: see below); it comes from the scatter of four groups of each
-pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
-the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
-sunlight and 1.6 and 1.5 in partial shadow
-([rendering.md](../science/physics/rendering.md)). Elsewhere it has been below the true error: 0.57 of it
-on a checkerboard aligned with the pixels, and 0.90 in the worn car park's shadow at 8 samples. On worn ground (layered surfaces) it is higher at 560 nm:
-1.9 to 3.5 times the true error in sunlight, more with more samples, so **fewer samples may do
-than the figure suggests**. When the number of samples is not a power of two the
+fraction of that radiance. It comes from the scatter of four groups of each pixel's samples and is
+**no upper bound**. Over a region quote the **root mean square**, which read 1.18 to 1.89 times the
+true noise in every region of its calibration (three scenes, 64 samples), never below. One pixel's
+figure, or a median, can be far too low where few light paths carry the noise (0.28 to 0.39 of the
+truth in the sunlit parts of a building at 840 nm); in pixels that glint it can be up to three
+times too low (see below), and it reads low on a checkerboard aligned with the pixels
+([rendering.md](../science/physics/rendering.md)). When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
-**One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
-pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
-the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
-number is conservative, since it is worked out from an estimate that is high.
+`summary.json` (`sampling_noise`) gives the root mean square and the median for sunlit and for
+shadowed pixels (**prefer the root mean square**), and when the root mean square in shadow is above
+3 % the run says how many samples would bring it down. That number is conservative, since it is
+worked out from a figure that is high. With `noise_independent: true` the layers are measured
+instead, and the note quotes their median.
+
+**Shadow is noisier than sunlight**, and `shadow_splits` in the run document (default 4) buys it
+down: a camera hit that gets no direct sun is followed that many times, for more rays in shadow
+and no change in wholly sunlit pixels ([rendering.md](../science/physics/rendering.md#shadow-split)). 16
+halves the noise in shadow again against 4 and costs more; 1 turns it off.
 
 The image is the same with or without the estimate; `noise_estimate: false` in the run document
 only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.
@@ -318,6 +338,8 @@ job's log. The extra camera samples are at most 1 % of the run's (the first pass
 up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
 pass would add a good part to it. `orss run` on the command line makes none. The pictures are
 without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
+They also use the atmosphere of the view at the frame's centre, so where the finished product gives
+each pixel its own view (a wide frame), the edges of the live picture differ from it.
 
 ## From Python
 
@@ -337,8 +359,9 @@ print("\n".join(report.lines()))
 - Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.
-- Surfaces in a scene are Lambertian, and leaves also transmit. Layered surfaces (wear, patches,
-  damage) are rendered. Gloss, glass and bare metal cannot yet be written in a scene.
+- Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
+  bare metal ([specs.md](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
+  damage) are rendered. Glossy paint cannot yet be written in a scene.
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([specs.md](specs.md)).

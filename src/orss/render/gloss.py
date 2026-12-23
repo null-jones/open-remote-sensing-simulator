@@ -26,9 +26,7 @@ __all__ = ["diffuse_table", "lobe_albedo"]
 
 #: Table points, uniform in ``sqrt(mu)`` (the albedo varies fastest near grazing).
 TABLE_SIZE = 128
-#: Added to the tabulated albedo against the error of quadrature and interpolation. It covers
-#: that error except near ``alpha`` 0.063, where the quadrature is up to 0.0035 low (see
-#: :func:`lobe_albedo`).
+#: Added to the tabulated albedo, above the error of quadrature and interpolation.
 MARGIN = 1.0e-3
 
 
@@ -36,14 +34,18 @@ def lobe_albedo(alpha: float, mu: np.ndarray) -> tuple[NDArray[np.float64], NDAr
     """``(E_white, E_schlick)`` of the lobe at view cosines ``mu``: its directional albedo with
     ``F = 1`` and with ``F = (1 - o.h)^5``, so ``E(f0) = f0 E_white + (1 - f0) E_schlick``.
 
-    Midpoint quadrature over the distribution of visible normals, where the integrand is
-    ``F G1(i)`` and bounded (Heitz, JCGT 7(4), 2018; sampled as spherical caps, Dupuy and
-    Benyoub, CGF 42(8), 2023). Error up to 0.0035 in ``E_white`` near ``alpha`` 0.063 (too
-    low; too high by up to 0.0026 elsewhere). With ``f0 = 1`` and a white substrate the albedo
-    then reaches 1.0025; for paint, ``f0`` about 0.04, the error is about 1e-4.
+    Quadrature over the distribution of visible normals, where the integrand is ``F G1(i)``
+    and bounded (Heitz, JCGT 7(4), 2018; sampled as spherical caps, Dupuy and Benyoub, CGF
+    42(8), 2023): 256 Gauss-Legendre points, clustered at both ends, by 128 in azimuth. At
+    small ``alpha`` what is lost below the horizon lies in the last few thousandths of the
+    first number, which equally spaced points miss. Error below 5e-5 for ``alpha`` in
+    [0.01, 1] at any angle.
     """
     a2 = alpha**2
-    u = ((np.arange(128) + 0.5) / 128)[:, None]
+    x, w = np.polynomial.legendre.leggauss(256)
+    t = (x + 1) / 2
+    u = (t * t * (3 - 2 * t))[:, None]
+    weight_u = w / 2 * 6 * t * (1 - t)
     phi = (np.arange(128) + 0.5) * np.pi / 128  # the other half circle is its mirror image
     cos_phi, sin_phi = np.cos(phi), np.sin(phi)
     white = np.empty(len(mu))
@@ -62,8 +64,8 @@ def lobe_albedo(alpha: float, mu: np.ndarray) -> tuple[NDArray[np.float64], NDAr
         cos_i = 2 * oh * hz / length - m
         g1 = 2.0 / (1.0 + np.sqrt(1.0 + a2 * (1.0 / np.maximum(cos_i, 1e-6) ** 2 - 1.0)))
         weight = np.where(cos_i > 0, g1, 0.0)
-        white[k] = weight.mean()
-        schlick[k] = (weight * np.clip(1 - oh, 0, 1) ** 5).mean()
+        white[k] = weight.mean(1) @ weight_u
+        schlick[k] = (weight * np.clip(1 - oh, 0, 1) ** 5).mean(1) @ weight_u
     return white, schlick
 
 

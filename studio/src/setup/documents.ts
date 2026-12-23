@@ -101,6 +101,12 @@ export function useStored(slug: string, kind: Kind, name: string | undefined) {
   });
 }
 
+/** What a document says now, changes on their way included: ahead of what is on the screen. */
+export function useStoredNow(slug: string) {
+  const client = useQueryClient();
+  return (kind: Kind, name: string) => client.getQueryData<Stored>(key(slug, kind, name))?.data;
+}
+
 /** A JSON merge patch (RFC 7386) applied to plain data, to show a change before it is saved. */
 export function merged(target: unknown, patch: unknown): unknown {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch;
