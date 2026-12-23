@@ -143,7 +143,7 @@ def test_c6_c5_ending_without_success_leaves_no_picture(
 ) -> None:
     job_id = submit(client, then=then)
     live(client, job_id)
-    assert files(server, job_id) == ["preview.json", "preview.png"]
+    assert files(server, job_id) == ["preview.asked", "preview.json", "preview.png"]
     output = Path(server.app.state.context.runner.inspect(job_id).output_dir)
     assert not list(output.glob("*preview*")), "never in the output"
     # what a writer killed half way would leave

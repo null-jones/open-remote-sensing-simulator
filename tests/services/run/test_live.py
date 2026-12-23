@@ -871,6 +871,9 @@ def test_c6_live_preview_off_makes_no_picture(ample_path: Path, tmp_path: Path) 
         def publish_preview(self, image: bytes, state: str) -> None:
             self.pictures += 1
 
+        def preview_asked_age_s(self) -> float | None:
+            return None
+
     for on in (False, True):
         progress, out = Progress(), tmp_path / f"out-{on}"
         out.mkdir()

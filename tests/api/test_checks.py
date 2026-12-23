@@ -291,8 +291,10 @@ def test_a_run_too_large_only_at_full_quality_keeps_its_preview(
     checked = client.get(f"{RUN}/check")
     assert checked.status_code == 200, checked.text
     qualities = checked.json()["qualities"]
-    assert qualities["preview"] == {"can_run": True, "reason": None}
+    assert (qualities["preview"]["can_run"], qualities["preview"]["reason"]) == (True, None)
+    assert qualities["preview"]["columns"] > 0
     assert qualities["full"]["can_run"] is False
+    assert qualities["full"]["columns"] is None, "no size or time for what cannot run"
     for part in ("layer 'radiance'", "layer 'surface_reflectance'", "for one layer"):
         assert part in qualities["full"]["reason"]
     assert qualities["full"]["reason"].endswith("A preview of this run is possible.")

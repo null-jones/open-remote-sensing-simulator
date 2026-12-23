@@ -1163,7 +1163,9 @@ class JobRunner:
         """
         _check_text(job_id, "job_id")
         paths = self._store.require_job(job_id)
-        _touch(paths.preview_asked)
+        # an ended job keeps no mark: its pictures are gone
+        if self.status(job_id, log_lines=0).state in ("starting", "running"):
+            _touch(paths.preview_asked)
         limits = (
             (paths.preview_state, "preview state", 4 << 20),
             (paths.preview_image, "preview picture", 32 << 20),
