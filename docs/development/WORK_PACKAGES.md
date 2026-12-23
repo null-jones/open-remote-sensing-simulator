@@ -146,6 +146,7 @@ The repository becomes public, with a documentation site on GitHub Pages, downlo
 | WP-2.13e Sensors | Wyvern Dragonette (published spectral responses, MIT), WorldView Legion and Safran Seeing 230 Ident as presets; every figure with its public source, everything assumed marked as assumed | none | A |
 | WP-2.13f Complex scenes | Several large, varied scenes from recipes and the asset library, each run with several sensors, with time and memory recorded | 1.13h, 1.13j, 1.13m, 1.15d and 2.10b for the final look; 1.17 for the largest | B, and pictures seen by the orchestrator |
 | WP-2.13g Showcase | Beautiful, honest renders of those scenes for the README and the site: true colour, infrared, labels, spectra, the same place by several sensors | e, f | orchestrator |
+| WP-2.14a to k Releases | The packages of [ADR-0008](adr/0008-releases.md), section 7. a (an `orss` that works when installed) first; e (Windows) once the repository is public | see there | see there |
 
 **Deferred until after M2:** editing by dragging in the 3D view, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
 

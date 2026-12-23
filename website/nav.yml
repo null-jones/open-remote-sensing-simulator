@@ -52,6 +52,7 @@
         - "0005 View geometry": 0005-view-geometry-over-the-frame.md
         - "0006 Rust core": 0006-rust-rendering-core.md
         - "0007 Thermal": 0007-thermal.md
+        - "0008 Releases": 0008-releases.md
     - Designs:
         - Studio: design/README.md
         - Extruded polygons: extruded-polygons.md

@@ -60,9 +60,11 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 * Each slot takes the material of the class in the manifest; slots that allow any car paint get
   the car's colour. The document's `references` name every asset with author and licence, and a
   run carries the credits on (see `docs/guides/running.md`).
-* `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail (L1 up to
-  0.15 m, else L0). An asset is used down to 0.75 of its `finest_pixel_m`, which is a judgement
-  and no cliff; the description names those used below it. Finer than that it is left out.
+* `pixel_m` is the ground pixel the scene is meant for. It chooses the level of detail of
+  vehicles and other models (L1 up to 0.15 m, else L0); plants are always L1, because their L0
+  covers more ground at every pixel size (on a grove, 6 % more tree pixels and 2 to 4 % more
+  shadow). An asset is used down to 0.75 of its `finest_pixel_m`, which is a judgement and no
+  cliff; the description names those used below it. Finer than that it is left out.
 * Every footprint stays within its bay's width; long vehicles may stick up to 0.7 m into the
   aisle. Models that cannot are not parked (on the 2.4 m `uk` bay that leaves out the widest
   vans, whose width includes the mirrors). Kinds
