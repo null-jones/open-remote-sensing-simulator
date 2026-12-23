@@ -34,7 +34,6 @@ __all__ = [
     "check_output",
     "move_results",
     "recover_output",
-    "release_lock",
     "replace_output",
     "staging_directory",
     "stop_on_sigterm",
@@ -171,9 +170,12 @@ def _remove_written(directory: Path, files: frozenset[str]) -> None:
 def _set_apart(staging: Path, finished: Path) -> None:
     """Rename a finished run to a name that no cleanup removes."""
     try:
+        release_lock(staging)  # here, so that no caller can forget it: Windows needs it
         _os.replace(staging, finished)
-    except OSError as exc:
+    except BaseException as exc:
         _KEPT.add(staging)
+        if not isinstance(exc, OSError):
+            raise
         raise RunOutputError(
             f"the run finished, but its results could not be moved; they are kept in {staging} "
             f"({exc.strerror or exc})"

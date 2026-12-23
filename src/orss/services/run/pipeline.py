@@ -119,7 +119,6 @@ from orss.services.run.output import (
     check_output,
     move_results,
     recover_output,
-    release_lock,
     replace_output,
     staging_directory,
     sweep_dead_runs,
@@ -337,7 +336,6 @@ def execute_run(
     stem = "" if into_existing else f".{output.name}"
     with staging_directory(place / f"{stem}.partial-{token}") as staging:
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order, live)
-        release_lock(staging)
         late = list(recovered)
         if into_existing:
             names = (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME)

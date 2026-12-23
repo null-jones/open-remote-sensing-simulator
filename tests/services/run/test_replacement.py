@@ -11,7 +11,7 @@ from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
 
 from orss import _os
 from orss.errors import RunOutputError
-from orss.services.run import run_file
+from orss.services.run import output, run_file
 from orss.services.run.output import (
     MARKER,
     move_results,
@@ -100,6 +100,53 @@ def test_results_that_cannot_even_be_renamed_stay_where_they_are(
         run()
     assert (staging / "data").read_text() == "new"
     assert str(staging) in str(caught.value)
+
+
+@pytest.mark.parametrize("move", ["replace", "job"])
+def test_the_run_lock_is_let_go_before_anything_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str
+) -> None:
+    """Windows cannot rename a folder that holds an open lock file."""
+
+    def released(descriptor: int) -> bool:
+        os.close(descriptor)
+        return True
+
+    real = _os.replace
+
+    def replace(source: Any, target: Any, **more: Any) -> None:
+        if Path(source) in output._HELD:
+            raise PermissionError(13, "the lock in it is open")
+        real(source, target, **more)
+
+    monkeypatch.setattr(_os, "release_for_move", released)
+    monkeypatch.setattr(_os, "replace", replace)
+    out = tmp_path / "out"
+    out.mkdir()
+    staging = tmp_path / ".out.partial-1"
+    with staging_directory(staging):
+        (staging / "data").write_text("new")
+        if move == "replace":
+            replace_output(staging, out, "1", overwrite=False)
+        else:
+            move_results(staging, out, "1", ["data"])
+    assert (out / "data").read_text() == "new"
+
+
+def test_an_interrupt_while_the_results_are_set_apart_keeps_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / ".out.partial-1"
+    _fail_replace(monkeypatch, lambda source, _: source == staging, KeyboardInterrupt())
+
+    def run() -> None:
+        with staging_directory(staging):
+            (staging / "data").write_text("new")
+            replace_output(staging, tmp_path / "out", "1", overwrite=False)
+
+    with pytest.raises(KeyboardInterrupt):
+        run()
+    assert (staging / "data").read_text() == "new"
 
 
 def test_results_of_a_job_that_cannot_be_moved_are_kept(
