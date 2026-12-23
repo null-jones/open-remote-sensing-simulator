@@ -5056,6 +5056,17 @@
             "description": "Triangles drawn, every copy counted.",
             "title": "Triangles",
             "type": "integer"
+          },
+          "water": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewWater"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The scene's water, if it has any."
           }
         },
         "required": [
@@ -5067,6 +5078,7 @@
           "bounds_max_m",
           "objects",
           "ground",
+          "water",
           "camera",
           "sun",
           "textures",
@@ -5965,6 +5977,81 @@
           "texel_cm"
         ],
         "title": "ViewTexture",
+        "type": "object"
+      },
+      "ViewWater": {
+        "additionalProperties": false,
+        "properties": {
+          "level_m": {
+            "title": "Level M",
+            "type": "number"
+          },
+          "outline": {
+            "description": "False: the water covers everything.",
+            "title": "Outline",
+            "type": "boolean"
+          },
+          "zones": {
+            "description": "The bottom everywhere no zone says otherwise first, then each zone.",
+            "items": {
+              "$ref": "#/components/schemas/ViewWaterZone"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "level_m",
+          "outline",
+          "zones"
+        ],
+        "title": "ViewWater",
+        "type": "object"
+      },
+      "ViewWaterZone": {
+        "additionalProperties": false,
+        "properties": {
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The colour of the water as seen over this bottom, #rrggbb (sRGB): an estimate for looking at, not the simulation.",
+            "title": "Colour"
+          },
+          "depth_m": {
+            "title": "Depth M",
+            "type": "number"
+          },
+          "material": {
+            "description": "The bottom's material.",
+            "title": "Material",
+            "type": "string"
+          },
+          "no_colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why there is no colour, or a placeholder grey.",
+            "title": "No Colour"
+          }
+        },
+        "required": [
+          "depth_m",
+          "material",
+          "colour",
+          "no_colour"
+        ],
+        "title": "ViewWaterZone",
         "type": "object"
       }
     }
