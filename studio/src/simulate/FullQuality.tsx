@@ -6,6 +6,10 @@ import { Failure } from '../components/ui';
 import { Button, Info } from '../ui';
 import { timeRange } from './state';
 
+/** The server's reason as a sentence of its own. */
+const sentence = (text: string) =>
+  `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
+
 export function FullQuality(props: { slug: string; run: string; stamp: string; main: boolean }) {
   const full = useSimulate(props.slug, props.run, props.stamp, false, true, 'full');
   const note = useId();
@@ -13,7 +17,8 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
   // A run that can no longer be checked (its file is gone) offers nothing.
   if (full.unchecked) return null;
   const quality = report?.qualities.full;
-  const refused = report ? (report.materials_problem ?? quality?.reason ?? undefined) : undefined;
+  const why = report ? (report.materials_problem ?? quality?.reason ?? undefined) : undefined;
+  const refused = why && sentence(why);
   const cost =
     quality?.can_run && quality.columns && quality.rows && quality.time_s && quality.time_max_s
       ? `${quality.columns} × ${quality.rows} · ${timeRange(quality.time_s, quality.time_max_s)}`
@@ -36,7 +41,7 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
           <span id={note} className="ui-sr">
             {refused}
           </span>
-          <Info title="why not full quality" severity="caution">
+          <Info title="Full quality" severity="caution">
             <p>{refused}</p>
           </Info>
         </>

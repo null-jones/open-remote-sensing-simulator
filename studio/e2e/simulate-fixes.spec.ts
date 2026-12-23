@@ -41,7 +41,7 @@ test('full quality: beside a quick picture, main once it was looked at, and it r
   const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
   try {
     const slug = await createExample(page.request, server.url);
-    await quickRun(page, server.url, slug);
+    const quick = await quickRun(page, server.url, slug);
     await expect(stageArea(page).getByText('Quick')).toBeVisible();
     await expect(full(page)).toContainText(/1280 × 960 · (about )?[\d.]+( to [\d.]+)? (s|min|h)/);
     // Not looked at yet: Look is the one main button.
@@ -65,16 +65,17 @@ test('full quality: beside a quick picture, main once it was looked at, and it r
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // By keyboard: a full run is really submitted, and shown.
-    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/jobs'));
     await full(page).focus();
     await page.keyboard.press('Enter');
-    expect((await sent).postDataJSON()).toMatchObject({
-      operation: 'render.run',
-      parameters: { preview: false },
-      run_name: 'car_park_demo',
-    });
+    await expect(page).toHaveURL(new RegExp(`/p/${slug}/runs/(?!${quick})[^/]+$`));
+    const full_run = page.url().split('/').at(-1)!;
     await expect(picture(page)).toHaveAttribute('aria-label', 'Picture so far', {
       timeout: 300_000,
+    });
+    // It is a full run that was submitted: the whole camera, not the quick one.
+    const preview = `${server.url}/api/v1/projects/${slug}/jobs/${full_run}/preview`;
+    expect(await (await page.request.get(preview)).json()).toMatchObject({
+      live: { quick: false, image_width: 1280, image_height: 960 },
     });
     await expect(stageArea(page).getByText('Quick')).toHaveCount(0);
     await shot(page, '93-simulate-full-running');
@@ -115,8 +116,8 @@ test('full quality that cannot run is off, and says why', async ({ page }) => {
     page.on('request', (r) => r.method() === 'POST' && r.url().endsWith('/jobs') && (posted += 1));
     await full(page).focus();
     await page.keyboard.press('Enter');
-    await bar(page).getByRole('button', { name: 'About why not full quality' }).click();
-    await expect(page.getByRole('group', { name: 'why not full quality' })).toContainText(
+    await bar(page).getByRole('button', { name: 'About Full quality' }).click();
+    await expect(page.getByRole('group', { name: 'Full quality', exact: true })).toContainText(
       /memory|disk/i,
     );
     expect(posted).toBe(0);
