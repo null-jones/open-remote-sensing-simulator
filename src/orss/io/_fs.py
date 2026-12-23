@@ -345,7 +345,7 @@ def atomic_directory(
         _fsync_tree(tmp)
         _commit_directory(tmp, target, overwrite=overwrite, replaceable=accept)
     except BaseException as exc:
-        shutil.rmtree(tmp, ignore_errors=True)
+        _os.remove_tree(tmp, ignore_errors=True)
         wrapped = _wrap(exc, target)
         if wrapped is exc:
             raise
@@ -357,7 +357,10 @@ def _remove_backup(backup: Path, target: Path) -> None:
     """Delete the backup directory; if any of it cannot be removed, raise
     :class:`ProductWriteError` naming what is left (never report success for it)."""
     problems: list[BaseException] = []
-    shutil.rmtree(backup, onexc=lambda _func, _path, exc: problems.append(exc))
+    try:
+        _os.remove_tree(backup)  # waits for a file that is still open (Windows)
+    except OSError:  # remove what can be, and record what cannot
+        shutil.rmtree(backup, onexc=lambda _func, _path, exc: problems.append(exc))
     try:
         os.lstat(backup)
     except FileNotFoundError:

@@ -49,7 +49,7 @@ def _check_target(target: Path, *, overwrite: bool) -> None:
 def _commit(temporary: Path, target: Path, *, overwrite: bool) -> None:
     if overwrite:
         _check_target(target, overwrite=True)
-        temporary.replace(target)
+        _os.replace(temporary, target)
         return
     try:
         os.link(temporary, target)
@@ -67,10 +67,10 @@ def _commit(temporary: Path, target: Path, *, overwrite: bool) -> None:
             raise
         # A file system without hard links: not atomic against another creator of the name.
         _check_target(target, overwrite=False)
-        temporary.rename(target)
+        _os.rename(temporary, target)
         return
     with contextlib.suppress(OSError):  # committed already; a stray temporary is only clutter
-        temporary.unlink()
+        _os.remove_file(temporary)
 
 
 def atomic_write(target: Path, write: Callable[[BinaryIO], None], *, overwrite: bool) -> None:
@@ -92,7 +92,7 @@ def atomic_write(target: Path, write: Callable[[BinaryIO], None], *, overwrite: 
         _commit(temporary, target, overwrite=overwrite)
     except BaseException as exc:
         with contextlib.suppress(OSError):
-            temporary.unlink()
+            _os.remove_file(temporary)
         if isinstance(exc, OrssError) or not isinstance(exc, OSError | pa.ArrowException):
             raise
         raise PackWriteError(f"cannot write {_os.shown(target)}: {exc}") from exc

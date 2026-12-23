@@ -114,9 +114,9 @@ def _write_atomic(path: Path, data: bytes) -> None:
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
-        Path(temporary).replace(path)
+        _os.replace(temporary, path)
     except OSError as exc:
-        Path(temporary).unlink(missing_ok=True)
+        _os.remove_file(Path(temporary), missing_ok=True)
         raise SchemaExportError(f"cannot write {path}: {exc.strerror or exc}") from None
 
 

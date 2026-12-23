@@ -597,10 +597,10 @@ def _put(target: Path, data: bytes, name: str) -> bool:
         except OSError:  # a file system without hard links
             if not _differs(target, data, name):
                 return False
-            part.replace(target)
+            _os.replace(part, target)
         return True
     finally:
-        part.unlink(missing_ok=True)
+        _os.remove_file(part, missing_ok=True)
 
 
 def install_assets(

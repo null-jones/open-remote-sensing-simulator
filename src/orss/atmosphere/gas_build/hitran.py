@@ -114,7 +114,7 @@ class HitranClient:
                 with part.open("wb") as out:
                     while chunk := response.read(_CHUNK):
                         out.write(chunk)
-            part.replace(target)  # type: ignore[arg-type]
+            _os.replace(part, target)  # type: ignore[arg-type]
             return b"", ""
         except urllib.error.HTTPError as exc:
             try:
