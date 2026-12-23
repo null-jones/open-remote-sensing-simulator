@@ -285,7 +285,7 @@ def test_a_file_named_by_many_entries_is_read_hashed_and_parsed_once(
 
 
 def test_entries_of_one_file_are_each_checked_for_choices_and_ids(tmp_path: Path) -> None:
-    entry = write(tmp_path, PLACES.replace("a1,", "a" * 58 + ","))
+    entry = write(tmp_path, PLACES.replace("a1,", "a" * 57 + ","))
     narrow = copy.deepcopy(entry)
     narrow["choices"] = narrow["choices"][:1]  # no 'car'
     long = "long" + "g" * 20
