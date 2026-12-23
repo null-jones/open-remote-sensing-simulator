@@ -16,11 +16,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from tests.geo.tiff_writer import GeoTiff
 from typer.testing import CliRunner
 
 from orss.cli.main import app
 from orss.materials.taxonomy import load_taxonomy
-from tests.geo.tiff_writer import GeoTiff
 
 REPO = Path(__file__).resolve().parents[1]
 BLOCK = re.compile(
