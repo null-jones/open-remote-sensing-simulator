@@ -373,23 +373,36 @@ _REFLECTANCE_HELP = (
     "a number from 0 to 1 (a constant reflectance, for example 0.05) or a mapping with a 'type' "
     "of 'constant', 'tabulated', 'library' or 'class'"
 )
+_INTERIOR_HELP = (
+    "a number from 0 to 1 (a constant reflectance, for example 0.05) or a mapping with a 'type' "
+    "of 'constant' or 'tabulated'"
+)
 
 
 def _number_means_constant(value: object) -> object:
     """``reflectance: 0.05`` is ``{type: constant, value: 0.05}``."""
+    return _constant_shorthand(value, _REFLECTANCE_HELP)
+
+
+def _interior_shorthand(value: object) -> object:
+    """``interior: 0.05``, as for a reflectance; no library or class spectrum stands here."""
+    return _constant_shorthand(value, _INTERIOR_HELP)
+
+
+def _constant_shorthand(value: object, help_text: str) -> object:
     if isinstance(value, int | float) and not isinstance(value, bool):
         if not 0 <= value <= 1:
             shown = repr(value)[:40]
             raise custom_error(
                 IssueCode.OUT_OF_RANGE,
-                f"must be {_REFLECTANCE_HELP}; reflectance is a fraction, not a percentage "
+                f"must be {help_text}; reflectance is a fraction, not a percentage "
                 f"(5% is 0.05); got {shown}",
             )
         return {"type": "constant", "value": value}
     if not isinstance(value, Mapping | SpecModel):
         raise custom_error(
             IssueCode.WRONG_TYPE,
-            f"must be {_REFLECTANCE_HELP}; got {type(value).__name__} {str(value)[:60]!r}",
+            f"must be {help_text}; got {type(value).__name__} {str(value)[:60]!r}",
         )
     return value
 
@@ -456,7 +469,7 @@ class GlassMaterial(SpecModel):
     interior: Annotated[
         ConstantSpectrum | TabulatedSpectrum,
         Field(discriminator="type"),
-        BeforeValidator(_number_means_constant),
+        BeforeValidator(_interior_shorthand),
     ] = Field(
         default=ConstantSpectrum(type="constant", value=0.05),
         description="Diffuse reflectance behind the pane: a number (0.05) or a table.",
@@ -492,6 +505,8 @@ def _material_tag(value: object) -> str:
         "base" in value or "layers" in value or value.get("type") == "layered"
     ):
         return "layered"
+    if isinstance(value, Mapping) and "type" in value and "reflectance" not in value:
+        return "unknown"  # a misspelt type: no tag of the union, so the message names them
     return "spectrum"
 
 
@@ -500,7 +515,12 @@ AnyMaterial = Annotated[
     | Annotated[LayeredMaterial, Tag("layered")]
     | Annotated[GlassMaterial, Tag("glass")]
     | Annotated[MetalMaterial, Tag("metal")],
-    Discriminator(_material_tag),
+    Discriminator(
+        _material_tag,
+        custom_error_type="invalid_material_type",
+        custom_error_message="unknown material type; the types are 'glass', 'metal' and "
+        "'layered', and a material given by its 'reflectance' has no 'type'",
+    ),
 ]
 """A material of the table: one spectrum (:class:`Material`), a layered surface, glass or
 bare metal."""

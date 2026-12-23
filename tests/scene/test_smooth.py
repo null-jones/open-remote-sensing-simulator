@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 from tests.render.render_helpers import settings, small_camera
 
 from orss.render.materials import SPECULAR, Specular
@@ -209,3 +210,17 @@ def test_a_layered_hit_split_over_its_diffuse_materials_keeps_its_glass() -> Non
         sky = tile.transfer(grid).k_sky[0][..., 1]
         want = tile.truth.material_abundance @ np.array([values[n] for n in names])
         assert sky.mean() == pytest.approx(want.mean(), abs=0.004)
+
+
+def test_a_wrong_interior_is_offered_only_what_it_can_be() -> None:
+    with pytest.raises(ValidationError) as refused:
+        SceneSpec.model_validate(scene({"a": {"type": "glass", "interior": 1.2}}))
+    message = str(refused.value)
+    assert "'constant' or 'tabulated'" in message
+    assert "library" not in message
+    assert "class" not in message.split("materials.a")[1]
+
+
+def test_a_misspelt_material_type_is_told_the_types() -> None:
+    with pytest.raises(ValidationError, match=r"'glass', 'metal' and 'layered'"):
+        SceneSpec.model_validate(scene({"a": {"type": "glas"}}))
