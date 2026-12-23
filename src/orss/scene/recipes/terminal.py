@@ -247,6 +247,28 @@ def _quay(yard: Yard, params: ContainerTerminalParams) -> None:
                      "vehicle", paint=f"car_{paint}")  # fmt: skip
 
 
+def _set_down(yard: Yard, params: ContainerTerminalParams) -> None:
+    """Boxes a crane has set on the apron, and a truck or two waiting by them."""
+    rng = stream(params.seed, "set_down")
+    for crane_x in CRANES_M:
+        for side, share in ((1.0, 0.85), (-1.0, 0.4)):
+            for row in range(3):
+                if rng.random() > share * min(1.0, 1.25 * params.fill):
+                    continue
+                x = crane_x + side * 17.0 + float(rng.normal(0.0, 0.8))
+                y = -96.0 + 3.6 * row + float(rng.normal(0.0, 0.15))
+                heading = float(rng.normal(0.0, 1.5))
+                for tier in range(min(params.max_tiers, 2 if rng.random() < 0.25 else 1)):
+                    colour = _choose(rng, CONTAINER_COLOURS)
+                    yard.add("iso_container_40ft", x, y, heading, "container",
+                             z=tier * CONTAINER_HEIGHT_M,
+                             paint=f"{colour}/{_wear(rng, params.condition)}")  # fmt: skip
+        if rng.random() < 0.8 * params.traffic:
+            truck = str(rng.choice(_TRUCKS[:3]))
+            yard.add(truck, crane_x + 16.0 + float(rng.uniform(-6, 6)), -80.0,
+                     float(rng.normal(0.0, 3.0)), "vehicle", paint="car_white")  # fmt: skip
+
+
 def _traffic(yard: Yard, params: ContainerTerminalParams) -> None:
     rng = stream(params.seed, "traffic")
     paints = (("white", 0.55), ("silver", 0.15), ("blue", 0.12), ("red", 0.08), ("grey", 0.1))
@@ -431,6 +453,7 @@ def terminal_layout(
     yard = Yard()
     _stacks(yard, params)
     _quay(yard, params)
+    _set_down(yard, params)
     _traffic(yard, params)
     _depot(yard, params)
     _fence(yard)
@@ -473,7 +496,20 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
         layers.append(layer)
 
     apron = _rectangle(-half, QUAY_EDGE_M, half, APRON_NORTH_M)
-    area("apron", use("concrete"), apron, brightness=curve(c, 0.1, 0.16, 0.04))
+    area("apron", use("concrete"), apron, brightness=curve(c, 0.05, 0.08, 0.02))
+    # the joints of the quay's concrete slabs
+    joints: list[Document] = [
+        {"type": "segment", "start_m": xy(float(x), QUAY_EDGE_M + 0.9),
+         "end_m": xy(float(x), APRON_NORTH_M), "width_m": 0.08}
+        for x in np.arange(-half + 3.0, half, 6.0)
+    ]  # fmt: skip
+    joints += [
+        {"type": "segment", "start_m": xy(-half, float(y)), "end_m": xy(half, float(y)),
+         "width_m": 0.08}
+        for y in np.arange(QUAY_EDGE_M + 6.9, APRON_NORTH_M - 1.0, 6.0)
+    ]  # fmt: skip
+    layers.append({"type": "markings", "name": "slab_joints", "strokes": joints,
+                   "material": use.tone("joint", "concrete", "asphalt_dark", 0.6)})  # fmt: skip
     yard_box = _rectangle(-half, APRON_NORTH_M, half, FENCE_NORTH_M)
     if c > 0:
         area("yard_blotches", use.tone("asphalt_pale", "asphalt_aged", "concrete", 0.45), yard_box,
@@ -495,8 +531,9 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
              coverage=curve(c, 0.45, 0.7, 0.05), scales=(5.0, 1.2, 0.3), softness=1.0)  # fmt: skip
     if c > 0:
         layers.append(
-            {"type": "patches", "name": "patches", "material": use("asphalt_dark"),
-             "coverage": round(curve(c, 0.07, 0.18), 4), "size_m": [1.0, 9.0],
+            {"type": "patches", "name": "patches",
+             "material": use.tone("patch", "asphalt_aged", "asphalt_dark", 0.55),
+             "coverage": round(curve(c, 0.035, 0.1), 4), "size_m": [1.0, 9.0],
              "aspect_min": 0.25, "ragged_m": 0.1, "masks": [yard_box]}
         )  # fmt: skip
         layers.append(
