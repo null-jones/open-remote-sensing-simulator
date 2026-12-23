@@ -166,9 +166,10 @@ A large run is written as it is rendered. When its scratch files would pass 8 GB
 writes `radiance`, tiles are assembled as they come and go straight into the product, with no
 scratch files. A run that states its `surroundings` gives the same values (to
 1 part in a million) and digital numbers. One that does not is lit by a first, smaller pass
-over the frame (at full size for a scene with glass or metal): its radiance differs from the
-whole-image way by less than 1 part in 1000, the same way everywhere, and `summary.json`
-states the most it can be off (`surroundings_first_pass`). It needs the disk the product takes and memory that grows by
+over the frame (at full size for a scene with glass or metal): its radiance differs slightly from
+the whole-image way (at most 2 parts in 10 000 in the cases measured), the same way everywhere.
+`summary.json` states the most it can be off (`surroundings_first_pass`), and warns above 1 part
+in 1000 of a band's mean. It needs the disk the product takes and memory that grows by
 8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
 2048 x 1024 pixels and 2.0 GB for 2048 x 4096. With 5 bands from 450 to 2200 nm (363 transfer
 nodes), 4 samples and no stated surroundings, 2048 x 1024 pixels peaked at 2.6 GB (the check
