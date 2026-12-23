@@ -17,6 +17,8 @@
 
 <p align="center">There is no release yet: <a href="#run-it-from-source">run it from source</a>. The releases page holds only data files, which ORSS fetches itself.</p>
 
+<p align="center"><sub>When there is one: the Mac download, <code>ORSS-macos-arm64.dmg</code>, holds an application (Apple silicon, macOS 14 or later). It is not signed or notarised, so macOS will refuse it the first time; <a href="#opening-orss-on-a-mac">what to do, and why</a>.</sub></p>
+
 ![A car park seen from above, simulated by ORSS: parked box-shaped cars, worn asphalt, grass, trees and shadows](docs/images/car-park-simulated.png)
 
 *Simulated by ORSS from a car park that it generates. The cars are simple shapes.*
@@ -34,6 +36,16 @@
 - **Works from** a browser Studio, the command line, an HTTP API, and an MCP server for language models.
 
 It does not yet do: pushbroom cameras, thermal, LiDAR, SAR, glossy surfaces or GPU rendering, and there is no single command that builds a training dataset. A download brings the spectra, the measured sun and the gas table it needs; a source checkout fetches them with one command. [What is computed, and what is validated](docs/science/README.md).
+
+## Opening ORSS on a Mac
+
+No release is out yet; this is what the first one needs. ORSS is **not signed with an Apple Developer ID and not notarised**, because the project does not pay for an Apple developer membership. macOS therefore cannot tell who made it and says it could not check it for malicious software. That is true: the check has not been made. To open it anyway:
+
+1. Open `ORSS-macos-arm64.dmg` and drag ORSS to Applications.
+2. Double-click ORSS there. In the message, choose **Done**.
+3. Open System Settings, **Privacy & Security**, scroll down, choose **Open Anyway** and confirm. macOS asks this once.
+
+Do not turn Gatekeeper or another protection off for it. You can compare the download with `SHA256SUMS` on the release page. ORSS has no Dock icon: it opens in your browser, a second double-click brings you back to it, and **Quit ORSS** in the Studio ends it. It does not run from the disk image; it asks to be moved to Applications.
 
 ## Run it from source
 

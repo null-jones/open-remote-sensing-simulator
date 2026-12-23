@@ -7,7 +7,7 @@ mise run studio-setup
 mise run release-folder
 ```
 
-The result is in `build/release/`: the folder `orss/`, the archive `ORSS-<system>.tar.gz` (Windows: `.zip`) and its `.sha256`. It runs where it is put. It can be moved, renamed or made read-only.
+The result is in `build/release/`: the folder `orss/`, the download `ORSS-<system>.tar.gz` (Windows: `.zip`; macOS: `.dmg`, and `ORSS.app` beside it) and its `.sha256`. It runs where it is put. It can be moved, renamed or made read-only.
 
 | Command | Does |
 |---|---|
@@ -17,13 +17,42 @@ The result is in `build/release/`: the folder `orss/`, the archive `ORSS-<system
 
 The folder holds no data: nothing is written into it, and the workspace (`~/ORSS`), data, caches and logs are in the user's own folders ([ADR-0008, 6.4](adr/0008-releases.md#64-where-things-live)).
 
-## What the first download shows on macOS
+## The macOS application
 
-Nothing is published yet. The folder is **not signed or notarised**, so on a Mac that received the archive through a browser, mail or AirDrop, expect macOS to say that Apple cannot check it for malicious software, and to refuse it. The way past is System Settings, Privacy & Security, **Open Anyway**, after a first try. We have **not tried a downloaded copy**: what exactly macOS shows for a folder of this kind, and whether it asks once or for each of its programs and libraries, is not known. A folder built on the same Mac is not affected. Signing is a later package (WP-2.14g), and until then a download should say this beside its link. Do not turn a protection of the system off.
+`ORSS-macos-arm64.dmg` holds `ORSS.app`, a link to Applications and, while it is unsigned, `Read me first.txt`. The application is the release folder under `Contents/Resources/orss` (nothing twice), a small compiled program (`packaging/macos/stub.c`), a start script (`packaging/macos/launch.py`), the icon made from the logo and `Info.plist`. `scripts/mac_app.py` puts it together.
 
 | | |
 |---|---|
-| Systems | macOS on Apple silicon (14 or later), Linux x86_64 (glibc 2.28 or later), Windows x64. It is built for the system the command runs on. On Windows the launchers are `orss.cmd` and `orss-studio.cmd`; **no Windows folder has been built yet** |
+| Double-click | the program runs `orss studio` in a process of its own, waits for the browser to be opened and ends. A second double-click opens the running Studio. **Quit ORSS** in the Studio ends it |
+| Dock | no icon (`LSUIElement`): nothing bounces and nothing can be "not responding". The browser is the window |
+| Where it runs | from Applications or any folder that stays, also with spaces and accents. From the disk image, or from the copy macOS makes of a quarantined download ("translocation"), it says to move it to Applications and starts nothing, because jobs need a path that stays |
+| If it cannot start | a macOS dialog with a sentence and the log: `~/Library/Logs/ORSS/app.log` (and `studio.log`) |
+| What it needs | nothing: no Python, git or developer tools. The smoke test forbids starting any of them |
+| macOS | 14 or later, measured from every binary in the application; the build fails if one needs a newer system than the pages say |
+
+**Format.** The smallest of those measured, for the application of 2026-12-23 (about 10,000 files), in MB:
+
+| | zlib (UDZO) | LZFSE (ULFO) | LZMA (ULMO) |
+|---|---|---|---|
+| HFS+ volume | 165 | 146 | **117** |
+| APFS volume | 211 | 194 | 173 |
+
+A `zip` was 155 and a `tar.gz` 145. The limit is 150. The 187 MB of an earlier try with LZMA was the volume's format: the same files on an APFS volume came out 47 to 66 MB larger at every compression (why was not looked into). A disk image was chosen over a zip also because a zip is unpacked where it was downloaded, and macOS runs a quarantined application from a temporary copy there. The image is not reproducible byte for byte, unlike the other archives.
+
+**Unsigned, and what that means for a user.** The application is signed *ad hoc*: `codesign --verify --deep --strict` passes, which shows the files are the ones that were signed, not who made them. `spctl --assess` answers `rejected`. On a downloaded copy macOS says it cannot check it for malicious software; the way past is System Settings, Privacy & Security, **Open Anyway**, after a first try (the README says so). This has **not been tried with a downloaded copy**. Do not turn a protection off.
+
+**Signing and notarisation, when the owner decides on the cost** (99 USD a year, [ADR-0008, section 5](adr/0008-releases.md#5-trust)). Everything comes from variables; no secret is in the repository:
+
+| Variable | What |
+|---|---|
+| `ORSS_SIGN_IDENTITY` | the "Developer ID Application: …" identity in the keychain. Every binary is signed with it, then the application, with the hardened runtime and `packaging/macos/entitlements.plist` |
+| `ORSS_NOTARY_PROFILE` | a profile stored with `xcrun notarytool store-credentials`. The image is then sent for notarisation and stapled |
+
+In the workflow this needs a step that imports the certificate into a temporary keychain from repository secrets, which is not written. None of it has been tried with a real identity, so the entitlements may need more.
+
+| | |
+|---|---|
+| Systems | macOS on Apple silicon (14 or later, as an application), Linux x86_64 (glibc 2.28 or later), Windows x64. It is built for the system the command runs on. On Windows the launchers are `orss.cmd` and `orss-studio.cmd`; **no Windows folder has been built yet** |
 | Needs | the pinned [Rust toolchain](rust.md), a network for the first build |
 | Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
 | Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
@@ -76,10 +105,12 @@ A rehearsal is about **30 to 40 minutes** from start to end (the check and the b
 ### The smoke test
 
 ```bash
-python scripts/smoke_release.py build/release/ORSS-macos-arm64.tar.gz --expect-version 0.1.0.dev0
+python scripts/smoke_release.py build/release/ORSS-macos-arm64.dmg --expect-version 0.1.0.dev0
 ```
 
 It needs Python 3.10 or later (the system's Python of macOS is older). It compares the archive with its `.sha256` (and, in the workflow, the sum of the build), unpacks it into a path with spaces and an accent, refuses links that leave the folder, and checks that `LICENSE`, `NOTICE`, `COMMIT.txt` and `THIRD-PARTY-NOTICES.txt` are there and that the last one names every installed package. Then it cuts the network, and with an empty home and the folder read-only (macOS and Linux): `orss --version`; a preview of the car park, with the data of the folder, its mean radiance in each band against `scripts/smoke_reference.json`; `orss-studio`, its page, and a quit. Nothing in the folder may have changed. The run has `ORSS_CORE=rust`, so a folder whose compiled core does not load fails instead of falling back to Python. A program that takes longer than 300 s is ended with everything it started. The largest offset of each band is printed every time.
+
+**On macOS** the archive is the disk image: the smoke test mounts it, copies `ORSS.app` out as a drag does, runs all of the above on the folder inside, and then checks the application: `codesign --verify --deep --strict` (before and after), what `spctl` answers, two starts by its program (the second opens the running Studio), Quit and no process left, the sentence shown from the read-only image, and a sentence for a missing start script, a missing Python and a workspace that is a file. No developer tool can be started during the test (`sandbox-exec` refuses them). It does not click anything: a real double-click and the look of the dialog are for a person.
 
 **The network** is cut by `sandbox-exec` (macOS), a network namespace (Linux, needs `sudo`) or a firewall rule for the folder's `python.exe` (Windows, needs an administrator). A probe first reaches an outside address without the isolation, so that a machine that reaches nothing cannot pass, and then fails to reach it inside. `--isolate none` leaves the network as it is.
 

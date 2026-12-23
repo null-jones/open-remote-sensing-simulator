@@ -29,9 +29,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 #: The files of one release, one for each system.
-ARCHIVES = ("ORSS-linux-x64.tar.gz", "ORSS-macos-arm64.tar.gz", "ORSS-windows-x64.zip")
+ARCHIVES = ("ORSS-linux-x64.tar.gz", "ORSS-macos-arm64.dmg", "ORSS-windows-x64.zip")
 WINDOWS_ARCHIVE = "ORSS-windows-x64.zip"
 NO_WINDOWS = "There is no Windows file in this release."
+#: What the release page says about opening the macOS application, which is not signed.
+MACOS = (
+    "**macOS** (Apple silicon, 14 or later): open `ORSS-macos-arm64.dmg`, drag ORSS to "
+    "Applications and open it. ORSS is not signed with an Apple Developer ID and not "
+    "notarised (the project does not pay for one yet), so macOS refuses it the first time. "
+    "Choose Done, then open System Settings, Privacy & Security, and choose **Open Anyway**. "
+    "Do not turn Gatekeeper off."
+)
 SUMS = "SHA256SUMS"
 #: What may be given as a version: it becomes part of a tag, a title and a file name.
 _VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(?:(?:a|b|rc|\.dev)\d{1,4})?")
@@ -166,6 +174,7 @@ def notes(version: str, root: Path = ROOT, *, windows: bool = True, repository: 
     )
     if not windows:
         head = f"{head}\n\n**{NO_WINDOWS}**"
+    head = f"{head}\n\n{MACOS}"
     if repository:
         head = f"{head}\n\n{how_to_verify(repository)}"
     try:

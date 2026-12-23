@@ -270,7 +270,7 @@ def test_the_steps_of_the_draft_are_exactly_these() -> None:
             "run": """\
 sha256sum -c SHA256SUMS
 built() { grep -qxF "$2  $1" SHA256SUMS || { echo "$1 is not what its build made"; exit 1; }; }
-built ORSS-macos-arm64.tar.gz "$SHA_MACOS"
+built ORSS-macos-arm64.dmg "$SHA_MACOS"
 built ORSS-linux-x64.tar.gz "$SHA_LINUX"
 if [ "$WINDOWS" = true ]; then
   built ORSS-windows-x64.zip "$SHA_WINDOWS"
@@ -359,7 +359,7 @@ def test_the_assembling_is_exactly_this() -> None:
         == """\
 uv export --locked --no-dev --extra solar --format cyclonedx1.5 \\
   --output-file "release/ORSS-$VERSION.cdx.json"
-flags=(--expect "ORSS-macos-arm64.tar.gz=$SHA_MACOS" --expect "ORSS-linux-x64.tar.gz=$SHA_LINUX")
+flags=(--expect "ORSS-macos-arm64.dmg=$SHA_MACOS" --expect "ORSS-linux-x64.tar.gz=$SHA_LINUX")
 if [ "$WINDOWS" = true ]; then
   flags+=(--expect "ORSS-windows-x64.zip=$SHA_WINDOWS")
 else
@@ -444,7 +444,7 @@ def test_the_draft_compares_the_files_with_what_the_builds_stated(
     tmp_path: Path, windows: str, change: str, passes: bool
 ) -> None:
     names = {
-        "SHA_MACOS": "ORSS-macos-arm64.tar.gz",
+        "SHA_MACOS": "ORSS-macos-arm64.dmg",
         "SHA_LINUX": "ORSS-linux-x64.tar.gz",
         "SHA_WINDOWS": "ORSS-windows-x64.zip",
     }
