@@ -46,507 +46,200 @@ False /platform/altitude_m must be between 0.1 and 40000000 m; got -5
 
 A bad document is a result, not an exception: nothing is saved and `issues` says why. The second save that worked is revision 2. Run it in an empty folder; `ws.create` refuses a project that exists.
 
-## Details
+## Common tasks
 
-`orss.services.projects` manages projects; the command line, HTTP API, MCP server and Studio use the same functions. Every function returns a frozen pydantic model, and every error is an `orss.errors` class with a stable `code` ([Error codes](#error-codes)) and a message that says what to do next. An `OSError` becomes `ProjectIOError`; messages never contain an absolute server path. Programming errors (`TypeError`, `ValueError`, pydantic `ValidationError`, `RecursionError` from the library itself) are not converted.
+`root` is a project folder (`ws.path("survey-1")`). Kinds are `scene`, `sensor`, `atmosphere`, `run` and [`dataset`](datasets.md); a document is named by kind and name (`[a-z0-9][a-z0-9_-]{0,63}`).
 
-**Flags are booleans.** `force`, `dry_run`, `repair_views`, `filled` and `create` must be exactly `True` or `False`.
+| I want to | Call |
+|---|---|
+| Save a new version | `save_document(root, kind, name, text, base_revision=...)` |
+| Read the current one | `get_document(root, kind, name)`: `text` and `data` |
+| See earlier versions | `document_history(root, kind, name)` |
+| Compare two | `diff_documents(root, kind, name, 1, 2)` |
+| Go back | `restore_revision(root, kind, name, 1, base_revision=...)` |
+| Change a few fields | `patch_document(root, kind, name, patch)` |
+| Try it without saving | add `dry_run=True` |
+| List documents | `list_documents(root)` |
+| Check the project is not damaged | `verify_project(root)` |
 
-**Interfaces address projects through a [workspace](#workspaces), never by a path a client typed.**
+Import them from `orss.services.projects`.
 
-## Layout
+**Save.** Every save of changed text makes a new revision. Saving an existing document needs `base_revision`, the revision you started from. If someone else saved in between, you get `RevisionConflictError` and nothing is written: read the document again, apply your change, and save with the new base. Saving unchanged text does nothing.
+
+**Run documents** name the other documents by path relative to `documents/`: `scenes/<name>.yaml`, `sensors/<name>.yaml`, `atmospheres/<name>.yaml` (a sensor or atmosphere may be a preset). Save those first: a run whose scene is missing is refused.
+
+**Patch.** A patch is a JSON Patch (RFC 6902) list, or with `patch_format="merge_patch"` a JSON Merge Patch:
+
+```json
+[{"op": "replace", "path": "/seed", "value": 99},
+ {"op": "add", "path": "/outputs/-", "value": "material_id"}]
+```
+
+It applies to the document with every default filled in, so you can replace a field the text leaves out. Comments are kept. A bad path raises `PatchPathError`, which lists what exists there.
+
+**Edit a file by hand?** See [hand edits](#hand-edits).
+
+**From a browser or a model** (HTTP, MCP, Studio), projects are reached by a short name in one [workspace](#workspaces), never by a path the client types.
+
+---
+
+## Reference
+
+[Layout](#layout) · [revisions](#revisions) · [comments](#comments-and-layout) · [hand edits](#hand-edits) · [conflicts](#concurrency-and-conflicts) · [patches](#edit-operations-for-language-models) · [results](#results) · [listings](#pagination) · [workspaces](#workspaces) · [trust](#what-a-reader-trusts) · [functions](#functions) · [error codes](#error-codes)
+
+### Layout
 
 ```
 my_project/
-  project.yaml                           manifest (kind, schema_version, project_id, name, ...)
-  documents/
-    scenes/flat_site.yaml                current text of each document (a view, see below)
-    sensors/  atmospheres/  runs/
+  project.yaml                      manifest (kind, schema_version, project_id, name, description, created_utc)
+  documents/                        current text of each document, a copy for people
+    scenes/ sensors/ atmospheres/ runs/ datasets/
   revisions/
-    objects/<sha256>.yaml                immutable stored text, named by the SHA-256 of its bytes
-    scenes/flat_site/000001.json         one append-only record per revision
-                     000002.json  ...
-    sensors/  atmospheres/  runs/
-  outputs/                               products written by jobs
-  cache/                                 regenerable data (atmosphere tables, ...)
+    objects/<sha256>.yaml           stored texts, never changed
+    <kind>s/<name>/000001.json ...  one record per revision
+  outputs/                          products written by jobs
+  cache/                            data that can be rebuilt
 ```
 
-**File-system requirement.** Revision records are created with an exclusive hard link (see
-[Concurrency](#concurrency-and-conflicts)), so the project must live on a file system that supports
-hard links (ext4, XFS, APFS, NTFS, most others), not on a FAT/exFAT volume or a network share
-without link support. `create_project` checks this and raises `UnsupportedFileSystemError`; a save
-on such a file system raises the same error instead of falling back to a rename that could overwrite
-a concurrent save's record.
+- The **revisions are the truth.** `documents/` is rewritten by every save and never read back. `verify_project(root, repair_views=True)` rewrites a stale or missing copy.
+- The file system must support hard links (not FAT, exFAT, or a network share without them), else `UnsupportedFileSystemError`.
+- Jobs get paths with `resolve_in_project(root, area, relative)`, where `area` is `outputs` or `cache`. Each part of `relative` is `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`; `..`, absolute paths, symbolic links and hard-linked files are refused (`UnsafePathError`).
+- `documents`, `revisions`, `outputs` and `cache` must not be symbolic links (`UnsafePathError`).
+- Windows device names (`con`, `nul`, ...) are not document names.
 
-`project.yaml` is written last, so a directory that has one is a complete project. Its fields:
-`kind: project`, `schema_version: 0`, `project_id` (32 hex characters), `name`, `description`,
-`created_utc`. Unknown fields are refused.
+### Revisions
 
-* The **revisions are the source of truth.** `documents/` holds the current text for people and
-  tools that want a plain file; it is derived from the newest revision and is rewritten by every
-  save. `get_document` never reads it. `verify_project(root, repair_views=True)` rewrites a missing
-  or stale one.
-* Nothing under `revisions/` is ever modified or deleted by the store.
-* Jobs write under `outputs/` and `cache/` and must obtain paths from
-  `resolve_in_project(root, "outputs", "run_1/radiance.zarr")`.
-
-### Names and paths
-
-Every path is resolved inside the project root; nothing is created by resolving.
-
-* **Document names**: `[a-z0-9][a-z0-9_-]{0,63}`. Lowercase ASCII only, so names cannot collide on
-  case-insensitive file systems (macOS, Windows) or after Unicode normalisation (`é` as one code
-  point or two). Windows device names (`con`, `nul`, `com1`, ...) are refused.
-* **Project paths** (`resolve_in_project(root, area, relative)`): `area` is `outputs` or `cache`
-  only (anything else is `InvalidProjectError`). The project is opened first (manifest and layout
-  checked, so an area directory that is a symbolic link is refused). `relative` uses POSIX `/`
-  separators, each component `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`, not ending in `.`, not a Windows
-  device name (with or without an extension). Absolute paths, drive letters, `~`, `..`, empty
-  components, backslashes, NUL bytes and non-ASCII are refused. The existing part of the path is
-  walked with `lstat`; refused are a symbolic link anywhere in it, a **hard-linked file** (link count
-  above one: another name for data that may live outside the project), a file where a directory is
-  needed, a device, socket or pipe, and a name that differs from an existing entry only in letter
-  case. At most 16 components and 1024 characters. The checks are done with `lstat` and every
-  failure is an `OrssError`: `UnsafePathError` for a path problem, `ProjectIOError` when the file
-  system refuses (permission denied); a raw `PermissionError` or `ENAMETOOLONG` never escapes.
-* The project's own directories (`documents`, `revisions`, `outputs`, `cache`, the per-document
-  revision directories, `revisions/objects`) and `project.yaml` must not be symbolic links.
-  Opening a project whose layout contains one raises `UnsafePathError`.
-
-Each document's revision directory also holds `.ids/<revision id>` files (the revision's number),
-so a full id is found by reading one record. They are hints only: the record is read and its id
-compared, a missing or wrong hint falls back to reading the history, and `verify_project` ignores
-them.
-
-## Documents
-
-Kinds: `scene`, `sensor`, `atmosphere`, `run`. A document is identified by `(kind, name)`.
-
-A run document refers to the other documents by path **relative to `documents/`**:
-`scenes/<name>.yaml`, `sensors/<name>.yaml`, `atmospheres/<name>.yaml` (a sensor or atmosphere may
-instead name a preset). Saving a run validates it against the *current* revisions of those documents
-with the same cross-document rules as `orss.services.specs.crosscheck`, so a run cannot be saved while
-its scene is missing:
-
-```
-sensor: no sensor document 'uav'; save it first. Saved sensors: none   (/sensor/path, reference_not_found)
-```
-
-Save the scene, sensor and atmosphere first, then the run.
-
-## Revisions
-
-Every successful save of changed content appends a revision:
-
-| field | meaning |
+| Field | Meaning |
 |---|---|
 | `number` | 1, 2, 3, ... per document |
-| `revision_id` | SHA-256 of the record itself (including `parent_id` and the two hashes) |
-| `parent_id` | `revision_id` of the previous revision; `null` for number 1 |
-| `content_hash` | SHA-256 of the canonical form (UTF-8 YAML): the **meaning** of the document |
-| `text_hash` | SHA-256 of the **stored text**, comments and layout included; names the content file |
-| `size_bytes` | bytes of the stored text |
-| `timestamp_utc`, `author`, `message` | when (UTC, injectable clock), who, why |
-| `restored_from` | for a restore, the `revision_id` whose content was copied |
-| `record_version` | format version of the record: 1, or 2 when the stored text is not the canonical form (the record then holds `text_hash`); a record with a higher version than the reader knows gives `UnsupportedProjectVersionError` ("written by a newer ORSS, upgrade"), not "damaged". A manifest with a higher `schema_version` does the same. |
+| `revision_id` | SHA-256 of the record |
+| `parent_id` | Previous revision's id; `null` for number 1 |
+| `content_hash` | SHA-256 of what the document **means** (defaults left out, fixed order, no comments) |
+| `text_hash` | SHA-256 of the **text**, comments included |
+| `size_bytes` | Size of the text |
+| `timestamp_utc`, `author`, `message` | When, who, why. `author`: one line, at most 200 characters; `message`: at most 2000. Control and direction-override characters are refused |
+| `restored_from` | For a restore, the revision copied |
+| `record_version` | 1, or 2 when `text_hash` differs from `content_hash`. A higher version than this ORSS reads raises `UnsupportedProjectVersionError` |
 
-Every timestamp, in results and on disk, is an ISO 8601 UTC string in a field named `*_utc`.
-`author` is one line (at most 200 characters) and `message` at most 2000 characters; control
-characters, line and paragraph separators and bidirectional controls (U+202A-202E, U+2066-2069,
-U+200E/F, U+061C) are refused (a message may contain newlines and tabs).
+A revision is named by number (`3`), by full `revision_id`, or by at least 8 hex characters of it.
 
-* The stored text is the text as it was written, with its comments and layout; see
-  [Comments and layout](#comments-and-layout). A save whose stored text equals the current one
-  creates **no revision**: the result has `created: false` and the message
-  `No change: ... no revision was created.`
-* A revision is referred to by number (`3`, `"3"`: ASCII digits only), by `revision_id`, or by a prefix
-  of at least 8 hexadecimal characters (case-insensitive). A prefix that matches several revisions is
-  refused ("matches several; give more"). A save compares its base with the current revision first,
-  so a number or a full id costs the same at 100,000 revisions as at 3 (a prefix has to check
-  ambiguity and reads the history).
-* **Size.** The canonical YAML of a document can be longer than the text it was given as
-  (compact JSON gains indentation and `- `). A canonical form over the 4 MiB document limit is
-  refused with a `too_large` issue before anything is stored, in `save_document`,
-  `patch_document` (reported as an invalid result) and `restore_revision`, whatever the size of
-  the text: it is what a save falls back to.
-* **The view.** Once the revision record is linked the save has succeeded. If `documents/` cannot be
-  updated afterwards (disk full, read-only, a directory where the file should be) the result's
-  `warnings` (`issues` for a patch) holds a `view_not_updated` warning and nothing is raised;
-  `get_document` is unaffected and `verify_project(root, repair_views=True)` repairs the view.
-* Every read verifies the record's own hash, its place in the sequence, and the content file's
-  SHA-256, and `document_history` also verifies each parent link. Damage raises
-  `CorruptRevisionError` naming the file; nothing is repaired silently. `verify_project` lists all
-  problems without raising.
-* `diff_documents` returns `changes` (each `added` / `removed` / `changed` value with an RFC 6901
-  JSON Pointer; arrays are compared by index) and a `unified_diff` of the stored texts, so a
-  change of comments or layout shows there and only there. `identical` says whether the two mean
-  the same, `text_identical` whether the texts are the same. By default `changes` compares the
-  canonical forms, where a field at its default is absent; `filled=True` compares the
-  forms with every default filled in, so its pointers are exactly what `patch_document` addresses.
-* `get_document` returns `text` (the stored YAML, exactly) and `data` (the same document as plain
-  data with every default filled in, the form a patch addresses). If the stored text no longer
-  validates under today's rules `data` is null and `data_issues` says why.
-* `restore_revision` appends a **new** revision with the old text, comments included (it is
-  validated again, so a run is checked against today's documents). History is never rewritten.
+- A save that changes nothing returns `created: false`. A canonical form over 4 MiB is refused (`too_large`).
+- If `documents/` cannot be updated after a save, the save still counts, and the result warns `view_not_updated`.
+- Every read checks hashes; damage raises `CorruptRevisionError`. `verify_project` lists the problems instead of raising.
+- `get_document` returns `data: null` and `data_issues` when stored text no longer validates.
+- `diff_documents` returns `changes` (JSON Pointers to added, removed or changed values) and a `unified_diff` of the texts. `filled=True` compares with every default filled in.
 
-## Comments and layout
+### Comments and layout
 
-People and language models write these documents, and use comments to say why a number was
-chosen or which spectra are illustrative. So a revision keeps **the text**, while everything that
-asks what a document *is* uses its **meaning**.
+A revision keeps your text as written, comments included (line ends become `\n`). `patch_document` rewrites only the parts that change. `restore_revision` restores the old text.
 
-**What is stored and hashed.** The content file is the text. `text_hash` is its SHA-256.
-`content_hash` is the SHA-256 of the *canonical form* of the validated document (defaults left
-out, fixed key order, no comments). Caching, provenance and "did the meaning change" use
-`content_hash`: a comment-only edit is a new revision, visible in history and in the diff, with
-the same `content_hash`. "Is there anything to save" uses `text_hash`. The canonical form is
-not stored separately; `orss.services.specs.documents.dump_text` of the validated document
-produces it (for the hashes, the size limit, the `changes` of a diff and the fallback below).
-Revisions written before the text was kept have the canonical form as their text: they have no
-`text_hash` in the record (it is then `content_hash`) and open unchanged. A record that does
-hold a `text_hash` is `record_version` 2, so an older ORSS says "upgrade" rather than "damaged".
+Saving a Python mapping or JSON has no comments to keep: if it means the same as the current revision the old text stays, else the canonical form is stored with a `comments_not_kept` warning.
 
-**Which calls keep what.**
+A comment moves with the entry it belongs to (the lines right above it, or at the end of its line) and is removed with it. A header followed by a blank line, or starting on line 1, stays. The full rules are in the `orss.services.specs.layout` docstring.
 
-| edit | stored text |
-|---|---|
-| `save_document` with YAML text, `take_in_edits` | the text as given; only line ends become `\n`, a final newline is added and a byte-order mark dropped |
-| `patch_document`, draft patches | the current text with only the patched parts rewritten |
-| `restore_revision` | the text of that revision |
-| `save_document` with a mapping or JSON text | these hold no comments. If they mean what the current revision means, its text stays; otherwise the canonical form, with a `comments_not_kept` warning if comments were replaced |
+Comments are limited like the rest of the document ([ids, paths and text](specs.md#ids-paths-and-text)). Control, zero-width (except the joiner in emoji), bidirectional, tag, private-use and line-separator characters are refused. Treat comments as data, never as instructions.
 
-**Validated once.** A scene text is validated once per process (the API server, the MCP server
-and one command line run are each a process): opening, checking and patching reuse what was
-found, and each caller gets its own copy. Meshes and material packs are read after that, on every
-call, so a changed file is seen. Patching a document that the process has read validates two
-texts, the patched data and the edited text; `ORSS_SCENE_CACHE=off` switches the memory off
-([running](running.md)).
+### Hand edits
 
-**Never a different meaning.** A text that was not validated exactly as it will be stored
-(normalised or patched) is parsed and validated again first; unless its canonical form is that of
-the validated document, the canonical form is stored instead and the result carries a
-`comments_not_kept` warning. The comments are still in the earlier revisions.
+People edit `documents/*.yaml`. Nothing reads those files, and nothing overwrites your edit:
 
-**Which comment belongs to an entry** (it moves with the entry, and is removed with it): the
-comment lines directly above it with no blank line between and indented no further than it; the
-comment at the end of its line or lines; comment lines inside its value and, after it, those
-indented further than it. Every other comment, such as a section heading followed by a blank
-line, belongs to no entry and stays where it is. In a flow collection a comment after a comma
-on the same line belongs to the item before the comma, one on its own line to the item after
-it, and one on the bracket's line to the bracket.
+- If a file's content is no revision of its document, `save_document`, `patch_document` and `restore_revision` raise `DocumentEditedError` (when they would change something), and the file is left alone.
+- `take_in_edits(root, kind, name, author=..., message=...)` saves your text as a new revision.
+- `discard_document_edit(root, kind, name)` puts the current revision back, keeping a copy of your text in `revisions/objects`. If no copy can be kept (too big, unreadable, never saved), it raises `hand_edit_not_discardable`.
+- A file holding an *earlier* revision is replaced by the next save, with a `view_replaced` warning.
+- `file_edits(root)` lists files that differ from their current revision (at most 100).
 
-The first key of a document follows the same rule: a comment block that touches it is its own,
-and one followed by a blank line is the header. Removing `sun:` here removes `why 35`, and the
-licence stays:
+### Concurrency and conflicts
 
-```yaml
-# Licence: CC0.
+Saves are safe from several processes on one machine's local file system, without a lock: of two writers, one wins and the other gets `RevisionConflictError`. It is not safe across machines on a network share.
 
-# why 35: noon
-sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
-```
+A save without `base_revision` of an existing document is a conflict, even if the content equals the current one. The message and `details` (`current_revision_id`, `current_number`) say what to re-read. `patch_document` without `base_revision` retries on its own (up to 5 times).
 
-One exception, since losing a licence or title is worse than keeping a stale line: a block that
-starts on the first line of the file stays even if it touches the first key. Removing `sun:`
-here keeps the title:
+### Edit operations for language models
 
-```yaml
-# Noon over the test site
-sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 180}
-```
-
-Emptying a list or mapping loses the comments inside it, with a `comments_not_kept` warning.
-Comments may hold a zero-width joiner (it is part of many emoji); values may not.
-
-**Patches.** Only what the patch changes is written anew, in the canonical style (in braces
-where the neighbouring entries are). Replacing a mapping or list keeps the text of every part
-that stays the same. `move` takes the entry's comments with it (but not into a `[...]` or
-`{...}` collection, which has no place for them); `copy` writes the value without them. A field
-the text leaves at its default is written when a patch changes it, and removing it changes
-nothing. A patch that does not change the meaning does nothing at all. A value written over
-several lines that is replaced takes the new value's form.
-
-**The text is untrusted.** The limits of [specs.md](specs.md) apply to it, comments included
-(size, depth, value count; no anchors, aliases, tags or duplicate keys). Since comments are now
-returned to readers, a text may hold no control, zero-width, bidirectional, tag, private-use or
-line-separator character that its values do not have (`invalid_unicode`, with the line).
-Comments are stored data, never instructions, like names and messages.
-
-The editor is our own (`orss.services.specs.layout`), built on the node positions of the parser
-that reads the documents. `ruamel.yaml` round-trip mode was tried and not used: loading and
-saving the example documents unchanged rewrote 20 of their lines, and removing a list item left
-its comment above the wrong item.
-
-
-## Hand edits
-
-People edit `documents/*.yaml`. Those files are a view: nothing reads them, but nothing
-overwrites an edit either.
-
-* A file whose content is **no revision of its document** (or a file for a document never saved)
-  makes `save_document`, `patch_document` and `restore_revision` of that document raise
-  `DocumentEditedError`. Nothing is saved and the file is untouched.
-* `take_in_edits(root, kind, name, *, author, message)` validates the file and saves it as a new
-  revision, as written (see [Comments and layout](#comments-and-layout)); an edit of comments
-  alone too. An invalid file is a result with issues and stays as it is.
-* `discard_document_edit(root, kind, name)` puts the current revision back into the file, keeping
-  the discarded bytes in `revisions/objects`. A file of which no copy can be kept (over the size
-  limit, or unreadable), or one never saved as a document, is left as it is
-  (`hand_edit_not_discardable`).
-* A file holding an **earlier** revision's content (a view left behind by a failed write, or an
-  old copy put back by hand) loses nothing when replaced: the next save replaces it and says so
-  with a `view_replaced` warning.
-* `file_edits(root)` lists every file that does not hold its current revision.
-
-`runs_using(root, kind, name)` names the runs that refer to a document, so that an interface can
-check them after an edit. `snapshot_run` returns the warnings of the pinned set in `warnings`, and
-when it fails its issues include the warnings too.
-
-## Concurrency and conflicts
-
-Saves are safe from any number of processes. A revision record is created with an exclusive hard
-link (`orss._fsutil.atomic_file(..., overwrite=False)`): of two writers racing for revision `N+1`
-exactly one succeeds. That is the compare-and-swap on the parent revision, and it needs no lock.
-
-Every save of an existing document must name the revision it was based on (`base_revision`). If that
-is not the current revision, nothing is saved and `RevisionConflictError` is raised, **even when the
-content equals the current revision** (without a base the save does not know what it is overwriting);
-a save with the right base and unchanged content is the no-op `created: false`; its message,
-`current_revision_id` and `current_number` name the revision to re-read:
-
-```
-scene 'flat' has changed: this save was based on base_revision 1, but the current revision is
-3f9c... (number 2, by 'claude' at 2026-01-02T03:04:07.000000Z). Nothing was saved. Re-read the
-document, apply your change and save again with base_revision='3f9c...'
-```
-
-A model should then call `get_document`, redo its change on the new text, and save again. (For an
-edit expressed as a patch, `patch_document` always applies to the current revision, so a conflict
-only occurs if someone saves between its read and its commit; retry the same call.) Creating a
-document that already exists, or saving one without `base_revision`, is also a conflict, never an
-overwrite.
-
-## Dry run, snapshots
-
-* `save_document(..., dry_run=True)` validates and reports without writing: the result has
-  `dry_run: true`, `valid`, every error and warning in `issues` (an invalid document is reported there,
-  not raised) and says which revision number it would create. A wrong `base_revision` still raises
-  the conflict.
-* `snapshot_run(root, run_name)` returns a `RunSnapshot`: the run document's current revision and, for
-  its `scene`, `sensor` and `atmosphere`, a `PinnedReference` (`source: "document"` with the pinned
-  `RevisionInfo`, or `source: "preset"` with the preset id). The job runner records it (`submit(..., run_name=...)`); the pinned
-  revisions are immutable, so `get_document(root, kind, name, revision=<revision_id>)` returns the
-  exact input later whatever has been saved since. The snapshot is retaken if the run changes while
-  it is being read.
-
-## Pagination
-
-Listings are bounded so one call cannot return a whole large store. Every listing takes
-keyword-only `limit` (1 to 1000, default 50) and `cursor` (default `None`). The result has its
-items under `projects`, `documents` or `revisions`, `has_more`, and `next_cursor`: an **opaque**
-string (pass it back unchanged; `None` on the last page). A malformed cursor, or one made for
-another listing (another kind filter, another document, `list_projects` against a workspace) is an
-`InvalidProjectError` saying so. Problems found while listing are structured
-`Problem(code, message, path)` objects, never prose to parse.
-
-| call | order | `total` |
-|---|---|---|
-| `document_history(root, kind, name, *, limit, cursor)` | newest first | yes |
-| `list_documents(root, kind=None, *, limit, cursor)` | kind (scene, sensor, atmosphere, run), then name | yes |
-| `list_projects(parent, *, limit, cursor)` | directory name | yes |
-| `Workspace.list(*, limit, cursor)` | slug (only directories whose names are valid slugs) | yes |
-
-`list_projects` skips directories that are not projects **before** the limit is applied, so empty
-directories cannot hide a project. Listings read only each document's newest record (`revision_count`
-is its number), so their cost does not grow with histories; `document_history` reads only the page
-and one record more (to check the parent link at its edge). A document whose records are damaged is
-listed with `problem` set (and no revision) instead of failing the call, and entries of the revision
-store that cannot be documents (a symbolic link, a stray file, a bad name) are reported in
-`problems`; hidden entries such as `.DS_Store` are ignored. `verify_project` checks everything.
-
-## Workspaces
-
-```python
-ws = Workspace("/srv/orss/projects", create=True)  # the operator configures one root
-ws.create("survey-1", "Survey 1")  # slug: [a-z0-9][a-z0-9_-]{0,63}
-root = ws.path("survey-1")  # validated, inside the root, a real project
-save_document(root, "scene", "flat", text)
-ws.list(limit=20)
-ws.describe("survey-1")
-ws.delete("survey-1")  # empty only
-ws.delete("survey-1", force=True)  # with content: only after the user agreed
-```
-
-A slug is the project's directory name inside the workspace (not the manifest's random
-`project_id`). Slugs are lowercase ASCII, not a Windows device name; `..`, separators, absolute
-paths and NUL cannot be spelled. A project that is a symbolic link, or not a project, is refused. The
-HTTP and MCP adapters take a slug from the client, call `Workspace.path(slug)` and pass the result to
-the document functions; **they must never accept a directory path from a client.** `delete` refuses a
-project that holds documents or anything in `outputs/` or `cache/` (`ProjectNotEmptyError` says what
-it holds) unless `force=True` (exactly `True`; `"false"` is refused). The directory is renamed to a hidden
-sibling first and counted *there*, so nothing can be added between the check and the removal: a
-save that returned before the rename is counted (the delete is refused and the project renamed
-back), and a save that had not returned fails with `ProjectNotFoundError` (a save checks, after
-writing its record, that the project is still where it was) instead of succeeding and vanishing.
-The optional `busy(slug) -> bool` hook (the job runner supplies it) is called after the rename and
-before the removal; if it returns true the project is renamed back and `ProjectBusyError`
-(`project_busy`) is raised. Removal does not follow links. Deletion is permanent. A workspace
-returns no server paths: results carry the `slug` (`root` is the empty string).
-
-Jobs follow the same rule: an adapter makes its runner with `JobRunner.for_workspace(ws)` (jobs
-directory `<root>/.orss-jobs`) and submits with `project="<slug>"` and, to pin a run,
-`run_name="main"`; see [jobs.md](jobs.md#submitting). `project_root=` and `output_dir=` take
-directories and are for library callers only.
-
-## What a reader trusts
-
-* **The head.** The current revision is the highest-numbered record in
-  `revisions/<kind>/<name>/`, read together with its content file and checked against its hash.
-  `documents/` is never trusted: it is a convenience copy, and a rollback of the store (restoring an
-  older backup over it) shows only as `documents/` being newer than, or different from, the head
-  (`verify_project` reports a stale view).
-* **What verification proves.** Every record's hash covers its fields and parent id; every content
-  file's SHA-256 is its name. `verify_project` therefore detects accidental damage and edits that
-  forget to recompute hashes. It does **not** detect an attacker who rewrites records *and*
-  recomputes every hash after the edit, nor one who appends a forged suffix of revisions with valid
-  hashes (a chain has no signature or external anchor), nor a rollback to an older consistent
-  state. Treat a project directory as trusted storage; protect it with file permissions and backups.
-* **Concurrency** is safe across processes on one machine's local file system (see above), not across
-  machines over a network share.
-
-## Edit operations for language models
-
-`patch_document(root, kind, name, patch, patch_format=..., dry_run=..., base_revision=...)` applies a
-patch to the current revision, validates the result and either saves it or returns the issues.
-
-The patch addresses the document **with every default filled in** (fields that are optional and
-unset appear as `null`), so a field the text leaves out can still be replaced, for
-example `/samples_per_pixel`. The patch edits the text, keeping comments and layout
-([Comments and layout](#comments-and-layout)).
-
-**JSON Patch (RFC 6902)**: a list of `add`, `remove`, `replace`, `move`, `copy`, `test` operations.
-The call as a model would make it:
-
-```json
-{
-  "tool": "patch_document",
-  "arguments": {
-    "root": "/work/survey",
-    "kind": "run",
-    "name": "main",
-    "patch": [
-      {"op": "replace", "path": "/seed", "value": 99},
-      {"op": "add", "path": "/outputs/-", "value": "material_id"}
-    ],
-    "author": "claude",
-    "message": "new seed, add the material map"
-  }
-}
-```
-
-Result (abridged): `{"valid": true, "saved": true, "changed": true, "revision": {"number": 2, ...},
-"issues": [], "text": "kind: run\n..."}`.
-
-**JSON Merge Patch (RFC 7386)**: an object merged recursively; `null` deletes a key; a list replaces
-the whole list. It cannot set a value to `null`; use JSON Patch for that.
+`patch_document(root, kind, name, patch, patch_format="json_patch", dry_run=False, base_revision=None, author=..., message=...)` applies the patch to the current revision, validates it, and saves it or returns the issues.
 
 ```json
 {"tool": "patch_document",
  "arguments": {"root": "/work/survey", "kind": "run", "name": "main",
                "patch_format": "merge_patch",
-               "patch": {"samples_per_pixel": 128, "metadata": {"name": "Higher quality"}}}}
+               "patch": {"samples_per_pixel": 128}}}
 ```
 
-**Dry run**: `"dry_run": true` returns the would-be document (`document`, `text`) and `issues`, and
-saves nothing, whether valid or not.
-
-**Invalid result.** Nothing is saved; `valid` is false and `issues` use the format of
-`orss.specs.issues.Issue` (`document`, `source`, `path`, `line`, `severity`, `code`, `message`,
-`value`). `document` holds the patched data so the next patch can correct it:
-
-```json
-{"valid": false, "saved": false,
- "issues": [{"severity": "error", "path": "/samples_per_pixel", "code": "out_of_range",
-             "message": "must be between 1 and 65536; got 0", "value": 0, ...}]}
-```
-
-**A path that does not exist** raises `PatchPathError` naming the operation and path and listing
-what exists at its parent:
-
-```
-operation 0 (replace): path '/sead' does not exist: no key 'sead'; (the document root) is an
-object with keys: 'kind', 'schema_version', 'metadata', 'scene', 'sensor', 'atmosphere',
-'spectral_grid', 'transfer_step_nm', 'samples_per_pixel', 'strict_spectra', 'seed',
-'outputs'
-```
-
-Array paths report the valid indexes (`/bands is an array of 3 items; valid indexes are 0-2`); use
-`-` as the last token of an `add` to append. The error also carries the data for programs
-(`op_index`, `op`, `path`, `existing`) in `details`.
-
-**Limits.** A patch is untrusted input and is bounded before anything is copied: at most 500
-operations; patch values are plain JSON (objects with string keys, arrays, strings, finite numbers,
-booleans, null) no deeper than 32 levels; and the patched document must stay within 200,000 values
-and 4 MiB after *every* operation, so repeated `copy` cannot multiply a document into gigabytes.
-Anything else is `InvalidPatchError` naming the operation. A patch given as text is strict JSON (no
-`NaN`/`Infinity`, no duplicate keys). JSON Pointers follow RFC 6901: `~` must be followed by `0` or
-`1` (`~2` and a trailing `~` are errors) and indexes are decimal without leading zeros. A `test` operation that does not match raises
-`PatchTestFailedError` (`true` does not equal `1`). A malformed patch raises `InvalidPatchError` with
-an example of the right shape. A patch that changes nothing creates no revision.
-
-## Strict JSON results
-
-The JSON form of every result is strict: no `NaN` or `Infinity` (documents cannot hold them) and no
-integer outside +-(2^53 - 1), which a JavaScript client would silently round. A document may contain
-such an integer (a `seed` up to 2^63 - 1); it is kept exactly in the stored text, and in the
-result fields that carry document data (`DocumentContent.data`, `PatchResult.document`,
-`Change.before`/`after`) it is given as its decimal string, with the JSON Pointer of each such value
-in `stringified_integers`.
-
-## Results for invalid content
-
-`save_document`, `patch_document` and `restore_revision` agree: content that does not validate is
-a **result** (`valid=False`, `created`/`saved` false, `revision=None`, every problem in `issues`),
-not an exception, so an interface reads one shape for every edit. Malformed arguments, a stale
-`base_revision`, a bad patch path and a damaged project still raise. A no-op returns the head
-revision (`created=False` / `saved=False, changed=False`). `snapshot_run` raises
-`SpecValidationError` when the pinned set is inconsistent (it applies the same cross-document
-rules as saving a run) and `RevisionConflictError` if the documents keep changing.
-
-## Functions
-
-An interface needs only `orss.services` for these, and `orss.errors` for the exceptions.
-
-| function | returns |
+| Rule | |
 |---|---|
-| `create_project(root, name, description="", *, clock, id_factory)` | `ProjectSummary` |
-| `open_project(root)` | `ProjectSummary` |
-| `list_projects(parent, *, limit, cursor)` | `ProjectList` (unreadable projects are listed in `problems`; `has_more`, `next_cursor`) |
-| `describe_project(root)` | `ProjectDescription`: manifest, layout, documents, counts |
-| `save_document(root, kind, name, content, *, base_revision, author, message, text_format, dry_run, clock)` | `SaveResult` |
-| `get_document(root, kind, name, revision=None)` | `DocumentContent` (`text` and `data`) |
+| Merge patch | Objects merge; `null` deletes a key; a list replaces the list. It cannot set `null` |
+| JSON Patch | `add`, `remove`, `replace`, `move`, `copy`, `test`; `-` appends to a list |
+| Limits | 500 operations; values 32 levels deep; the result within 200 000 values and 4 MiB after every operation |
+| Errors | `InvalidPatchError` (malformed), `PatchPathError` (no such path), `PatchTestFailedError` |
+| Dry run | Returns `document`, `text` and `issues`; saves nothing |
+
+### Results
+
+Functions return frozen pydantic models (a few return tuples or paths). Errors are `orss.errors` classes with a stable [code](#error-codes); an `OSError` becomes `ProjectIOError`. Flags such as `force` and `dry_run` must be exactly `True` or `False`.
+
+Invalid content is a **result**, not an exception: `valid=False`, `revision=None`, every problem in `issues` (the form in [issues](specs.md#issues)). Bad arguments, a stale base, a bad patch path and a damaged project raise. `snapshot_run` raises `SpecValidationError` when the run's documents do not fit together.
+
+Results in JSON hold no `NaN` or `Infinity`, and integers beyond 2⁵³ - 1 (such as a large `seed`) are given as strings, listed in `stringified_integers`.
+
+`snapshot_run(root, run_name)` returns the run's current revision and, for its scene, sensor and atmosphere, the pinned revision or preset. A job records it, so the exact input can be read later with `get_document(..., revision=...)`.
+
+### Pagination
+
+Listings take `limit` (1 to 1000, default 50) and `cursor`, and return `has_more` and `next_cursor` (pass it back unchanged). A wrong cursor raises `InvalidCursorError`.
+
+| Call | Order |
+|---|---|
+| `document_history` | Newest first |
+| `list_documents` | Kind (scene, sensor, atmosphere, run, dataset), then name |
+| `list_projects`, `Workspace.list` | Directory name |
+
+A damaged document is listed with `problem` set.
+
+### Workspaces
+
+```python
+ws = Workspace("/srv/orss/projects", create=True)  # one folder the operator chooses
+ws.create("survey-1", "Survey 1")  # slug: [a-z0-9][a-z0-9_-]{0,63}
+root = ws.path("survey-1")
+ws.list(limit=20)
+ws.describe("survey-1")
+ws.delete("survey-1")  # only if empty
+ws.delete("survey-1", force=True)  # deletes its content for good
+```
+
+The HTTP and MCP servers take a slug from the client and call `ws.path(slug)`; they never accept a directory path. `delete` without `force` refuses a project with documents, files you put there yourself, or anything in `outputs/` or `cache/` (`ProjectNotEmptyError`); a `busy(slug)` hook can refuse while a job is running (`ProjectBusyError`). Results give the `slug`, never a server path.
+
+A job runner uses the same rule: `JobRunner.for_workspace(ws)` and `project="<slug>"` ([jobs](jobs.md#submitting)).
+
+### What a reader trusts
+
+The current revision is the highest-numbered record. `verify_project` catches accidental damage and edits that forget the hashes. It does **not** catch someone who rewrites records and recomputes every hash, adds a forged revision, or rolls the store back to an older state. Protect a project folder with file permissions and backups.
+
+### Functions
+
+| Function | Returns |
+|---|---|
+| `create_project(root, name, description="")` | `ProjectSummary` |
+| `open_project(root)`, `describe_project(root)` | `ProjectSummary`, `ProjectDescription` |
+| `list_projects(parent, *, limit, cursor)` | `ProjectList` (unreadable ones in `problems`) |
+| `save_document(root, kind, name, content, *, base_revision, author, message, text_format, dry_run)` | `SaveResult` |
+| `get_document(root, kind, name, revision=None)` | `DocumentContent` |
 | `list_documents(root, kind=None, *, limit, cursor)` | `DocumentList` |
-| `document_history(root, kind, name, *, limit, cursor)` | `HistoryResult`, newest first |
+| `document_history(root, kind, name, *, limit, cursor)` | `HistoryResult` |
 | `diff_documents(root, kind, name, from_revision, to_revision=None, *, filled=False)` | `DiffResult` |
+| `restore_revision(root, kind, name, revision, *, base_revision, author, message)` | `SaveResult` |
+| `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message)` | `PatchResult` |
 | `snapshot_run(root, run_name)` | `RunSnapshot` |
-| `candidate_run(root, run_name, overrides)` | a run's texts and warnings with some documents' text replaced; nothing saved |
-| `restore_revision(root, kind, name, revision, *, base_revision, author, message, clock)` | `SaveResult` |
-| `patch_document(root, kind, name, patch, *, patch_format, base_revision, dry_run, author, message, clock)` | `PatchResult` |
+| `candidate_run(root, run_name, overrides)` | A run's texts and warnings with some replaced; nothing saved |
+| `take_in_edits`, `discard_document_edit`, `file_edits` | [Hand edits](#hand-edits) |
+| `runs_using(root, kind, name)` | The runs that name a document |
 | `verify_project(root, *, repair_views=False)` | `VerifyResult` |
-| `resolve_in_project(root, area, relative)` | `Path` inside the project (`area`: `outputs` or `cache`) |
-| `Workspace(root, create=False)`: `create`, `open`, `path`, `describe`, `list`, `delete(slug, *, force=False, busy=None)` | see [Workspaces](#workspaces) |
+| `resolve_in_project(root, area, relative)` | A `Path` inside the project |
 
-## Error codes
+### Error codes
 
-Every `OrssError` subclass has a stable snake_case `code` (a class attribute that is never
-changed once released) and may carry structured data in `details`.
-`orss.services.errors_info.error_info(exc)` converts any of them to a `ServiceErrorInfo`: `code`,
-`message`, `error_type`, `field_errors` (job parameters), `issues` (a spec error's problems in the
-`IssueInfo` format), `valid` (accepted names) and `details`. Examples: a `revision_conflict` has
-`details.current_revision_id` and `details.current_number`; a `patch_path` has `op_index`, `op`,
-`path` and `existing` (the keys, or `"0-N"`, found at the path's parent); an
-`unsupported_project_version` has `found` and `supported`. An adapter maps `code` to its transport
-(an HTTP status, an MCP error) in one table and never parses messages.
+Every error has a stable `code` and may carry `details`. `orss.services.errors_info.error_info(exc)` turns any of them into `code`, `message`, `error_type`, `field_errors`, `issues`, `valid` and `details`. Adapters map `code` to a status; never parse messages.
 
 **Base and cross-cutting**
 
@@ -576,7 +269,7 @@ changed once released) and may carry structured data in `details`.
 | `project_error` | `ProjectError` | Base class for errors raised by the project store (`orss.services.projects`). |
 | `project_exists` | `ProjectExistsError` | A project cannot be created because the directory is already a project or is not empty. |
 | `project_io` | `ProjectIOError` | The operating system refused or failed a file operation inside a project (permission denied, disk full, read-only file system, a directory where a file should be). |
-| `project_not_empty` | `ProjectNotEmptyError` | A project was not deleted because it holds documents or products and the caller did not ask for a forced delete. |
+| `project_not_empty` | `ProjectNotEmptyError` | A project was not deleted because it holds documents, products or files made by hand, and the caller did not ask for a forced delete. |
 | `project_not_found` | `ProjectNotFoundError` | There is no project at the given directory (no `project.yaml`). |
 | `revision_conflict` | `RevisionConflictError` | A save was based on a revision that is no longer the document's current one (or named no base for an existing document). |
 | `revision_not_found` | `RevisionNotFoundError` | The document has no revision matching the given number, id or id prefix. |
@@ -658,6 +351,8 @@ changed once released) and may carry structured data in `details`.
 | `elevation_hash` | `ElevationHashError` | An elevation file is not the one whose SHA-256 was given. |
 | `elevation_limit` | `ElevationLimitError` | Reading an elevation file, or the part asked for, would exceed a size limit. |
 | `gas_error` | `GasError` | Base class for errors of the gas-absorption modules (`orss.atmosphere.gas`). |
+| `frame_past_terrain` | `FrameOutsideTerrainError` | The camera sees past the ground the elevation file holds. |
+| `terrain_unsupported` | `TerrainUnsupportedError` | A terrain scene was given to something that handles flat ground only. |
 | `geo_error` | `GeoError` | A georeferencing request cannot be carried out. |
 | `invalid_gas_argument` | `InvalidGasArgumentError` | An argument of a gas-absorption function has the wrong type, shape or value. |
 | `invalid_gas_profile` | `InvalidGasProfileError` | An atmospheric profile is inconsistent or cannot be scaled as requested. |
@@ -775,16 +470,16 @@ changed once released) and may carry structured data in `details`.
 | `collection_format` | `CollectionFormatError` | An OpenSpecLib collection file does not conform to OpenSpecLib Format v1. |
 | `duplicate_collection` | `DuplicateCollectionError` | Two input files hold the same OpenSpecLib collection id (one collection is one file). |
 | `invalid_build_request` | `InvalidBuildRequestError` | A material-pack build request (selection, processing options, class rules, licence policy) is invalid or does not parse. |
-| `invalid_run_request` | `InvalidRunRequestError` | The arguments of :meth:`~orss.materials.MaterialPack.for_run` (the run grid, the needed wavelengths, the ranges to leave out or the fill option) are invalid or cannot be met: for example a needed range outside the pack's grid or the run grid, or nothing left to need. |
+| `invalid_run_request` | `InvalidRunRequestError` | The arguments of `MaterialPack.for_run` (the run grid, the needed wavelengths, the ranges to leave out or the fill option) are invalid or cannot be met: for example a needed range outside the pack's grid or the run grid, or nothing left to need. |
 | `invalid_selection` | `InvalidSelectionError` | A selection, licence policy, class rule or processing option is invalid. |
 | `material_error` | `MaterialError` | Base class for errors raised by the material-pack builder (`orss.materials`). |
 | `material_pack_format` | `MaterialPackFormatError` | A material pack file is malformed, inconsistent or fails its content checksum. |
 | `mixed_scale` | `MixedScaleError` | A class holds spectra of more than one measurement scale (`sample` and `canopy`) and the caller chose neither a scale nor mixing. |
 | `pack_exists` | `PackExistsError` | Saving a material pack would overwrite an existing file and `overwrite` is False. |
-| `pack_integrity` | `PackIntegrityError` | A pack file's content hash is not the `expected_sha256` the caller passed to :meth:`~orss.materials.MaterialPack.load`: it is not the pack the caller meant to read. |
+| `pack_integrity` | `PackIntegrityError` | A pack file's content hash is not the `expected_sha256` the caller passed to `MaterialPack.load`: it is not the pack the caller meant to read. |
 | `pack_licence` | `PackLicenceError` | A spectrum in a pack file is not admitted by the pack's recorded licence policy, its recorded licence basis is not what that policy returns, or the caller's policy refuses it. |
 | `pack_limit` | `PackLimitError` | A pack file is larger than a `PackLimits` bound; it was refused before its data was decoded. |
-| `pack_not_found` | `PackNotFoundError` | There is no pack file at the path given to :meth:`~orss.materials.MaterialPack.load`. |
+| `pack_not_found` | `PackNotFoundError` | There is no pack file at the path given to `MaterialPack.load`. |
 | `pack_version` | `PackVersionError` | A pack file declares a format version this reader does not read. |
 | `pack_write` | `PackWriteError` | Saving a material pack failed in the file system (missing directory, a directory where the file should go, permissions, a full disk). |
 | `sampling` | `SamplingError` | Class sampling cannot be done as asked: invalid options or weights, or a class with no usable spectrum. |

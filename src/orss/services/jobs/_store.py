@@ -1008,7 +1008,7 @@ class JobStore:
 def _remove_preview(paths: JobPaths) -> None:
     """The live picture of an ended job, and what a writer killed half way left of it."""
     leftovers = paths.directory.glob(".preview.*.tmp")
-    for path in (paths.preview_image, paths.preview_state, *leftovers):
+    for path in (paths.preview_image, paths.preview_state, paths.preview_asked, *leftovers):
         with contextlib.suppress(OSError):
             path.unlink()
 

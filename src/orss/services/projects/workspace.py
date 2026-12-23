@@ -36,7 +36,7 @@ from orss.errors import (
 from orss.services._common import DEFAULT_PAGE, check_flag
 from orss.services.projects._guard import public
 from orss.services.projects._paths import WINDOWS_DEVICE_NAMES
-from orss.services.projects._store import Clock, open_layout, scan_documents
+from orss.services.projects._store import Clock, Layout, open_layout, scan_documents
 from orss.services.projects.lifecycle import (
     _count,
     create_project,
@@ -53,6 +53,30 @@ from orss.services.projects.models import (
 )
 
 __all__ = ["SLUG_PATTERN", "Workspace", "check_slug"]
+
+_OWN_ENTRIES = frozenset({"project.yaml", "documents", "revisions", "outputs", "cache"})
+
+
+def _files_by_hand(layout: Layout) -> int:
+    """How many files a project holds that are in none of its records: a document typed into
+    ``documents/`` and never saved through ORSS, notes, a folder of the user's own. Hidden files
+    (``.DS_Store``) do not count; links are counted, never followed."""
+    saved = {
+        Path("documents", directory, f"{name}.yaml")
+        for kind, directory in KIND_DIRECTORIES.items()
+        for name in scan_documents(layout, kind)[0]
+    }
+    found = 0
+    for place, folders, files in os.walk(layout.root):
+        here = Path(place).relative_to(layout.root)
+        if here == Path():
+            folders[:] = [f for f in folders if f == "documents" or f not in _OWN_ENTRIES]
+            files = [f for f in files if f not in _OWN_ENTRIES]
+        links = [f for f in folders if Path(place, f).is_symlink()]
+        folders[:] = [f for f in folders if not f.startswith(".")]
+        found += sum(1 for f in (*files, *links) if not f.startswith(".") and here / f not in saved)
+    return found
+
 
 SLUG_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _SLUG_TEXT = (
@@ -276,11 +300,14 @@ class Workspace:
                 documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
                 outputs = _count(trash / "outputs")
                 cache = _count(trash / "cache")
-                if (documents or outputs or cache) and not force:
+                by_hand = _files_by_hand(layout)
+                if (documents or outputs or cache or by_hand) and not force:
+                    others = f" and {by_hand} file(s) ORSS did not write" if by_hand else ""
                     raise ProjectNotEmptyError(
                         f"project {slug!r} holds {documents} document(s), {outputs} entr(ies) in "
-                        f"outputs/ and {cache} in cache/; deleting it is permanent. Nothing was "
-                        "deleted. Pass force=True (after the user has agreed) to delete it anyway"
+                        f"outputs/ and {cache} in cache/{others}; deleting it is permanent. "
+                        "Nothing was deleted. Pass force=True (after the user has agreed) to "
+                        "delete it anyway"
                     )
                 if busy is not None and busy(slug):
                     raise ProjectBusyError(
