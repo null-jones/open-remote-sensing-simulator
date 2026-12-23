@@ -142,10 +142,10 @@ def test_library_models_take_the_paint_of_each_box(tmp_path: Path) -> None:
     for name, length in (("iso_container_20ft", 6.058), ("iso_container_40ft", 12.192)):
         add_asset(root, "containers", name, (length, 2.438, 2.591), 0.05, [shell, hardware])
     roof = {"name": "roof", "material_class": "roof.metal_sheet"}
-    add_asset(root, "buildings", "warehouse_metal_roof", (13.4, 33.8, 11.1), 0.1, [roof])
+    add_asset(root, "buildings", "warehouse_metal_roof", (13.4, 33.8, 11.1), 0.3, [roof])
     library = AssetLibrary.open([root])
 
-    document = container_terminal(library, seed=1)
+    document = container_terminal(library, seed=1, pixel_m=0.1)  # finer than the shed's 0.3
     spec_of(document)
     boxes = [o for o in document["objects"].values() if o["semantic_class"] == "container"]
     assert all(o["geometry"]["type"] == "mesh" for o in boxes)

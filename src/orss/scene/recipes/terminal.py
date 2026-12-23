@@ -675,10 +675,9 @@ def _container_paint(use: Materials, paint: str) -> str:
 def _object(
     place: Placement, library: AssetLibrary | None, pixel_m: float, use: Materials
 ) -> Document:
-    asset = None if library is None else library.get(place.asset, pixel_m)
-    if library is not None and place.asset == SHIP:
-        # the only ship there is: used below its finest pixel too, which the document records
-        asset = library.assets[SHIP]
+    # any real model beats a box, so one is used below its finest pixel too (the document records
+    # which are stretched)
+    asset = None if library is None else library.assets.get(place.asset)
     paint = place.paint
     roof = None
     if paint is not None and paint.startswith("roof_"):
