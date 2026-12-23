@@ -18,6 +18,7 @@ from orss.atmosphere.gas_build.hitran import HitranClient
 from orss.io import _fs
 from orss.scene.recipes import assets
 from orss.services.specs.schema_export import export_json_schemas
+from orss.services.studio import Instance, Record
 
 
 @pytest.fixture
@@ -68,7 +69,16 @@ def _overwrite_a_product(folder: Path) -> None:
             (tmp / "data").write_text("x")
 
 
-@pytest.mark.parametrize("write", [_schemas, _download, _asset, _overwrite_a_product])
+def _studio_record(folder: Path) -> None:
+    instance = Instance(folder / "workspace", folder=folder)
+    for _ in range(2):
+        instance.write(Record(8000, "token"))
+    instance.forget()
+
+
+@pytest.mark.parametrize(
+    "write", [_schemas, _download, _asset, _overwrite_a_product, _studio_record]
+)
 def test_a_held_file_does_not_fail_the_write(
     held: None, tmp_path: Path, write: Callable[[Path], None]
 ) -> None:

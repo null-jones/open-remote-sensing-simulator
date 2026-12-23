@@ -15,7 +15,8 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import httpx
 import pytest
@@ -211,7 +212,7 @@ def test_only_a_private_route_is_given_the_ticket_and_no_route_the_token(
         else:
             assert given.startswith("file:")
             assert "token" not in given
-            page = Path(unquote(urlsplit(given).path))
+            page = Path(url2pathname(urlsplit(given).path))
             assert page.parent == instance.folder
             assert "http://127.0.0.1:8000/?token=" in page.read_text()
     assert TOKEN not in "".join(lines)
@@ -251,6 +252,9 @@ class Home:
         )
         self.env = kept | {
             "HOME": str(path),
+            # Windows reads the home and the data folders from these.
+            "USERPROFILE": str(path),
+            "LOCALAPPDATA": str(path / "AppData" / "Local"),
             "BROWSER": f"{shlex.quote(sys.executable)} {shlex.quote(str(browser))} %s",
             "ORSS_TABLE_CACHE": "off",
             "ORSS_PACK_CACHE": str(path / "packs"),
@@ -302,7 +306,7 @@ class Home:
         """Do what a browser does with ``url``: an address, or the file that forwards to one."""
         page = None
         if url.startswith("file:"):
-            page = Path(unquote(urlsplit(url).path))
+            page = Path(url2pathname(urlsplit(url).path))
             found = re.search(r'href="([^"]+)"', page.read_text())
             assert found is not None
             url = found[1]
@@ -473,11 +477,57 @@ def test_a_start_that_fails_gives_the_reason_and_the_log(home: Home) -> None:
     assert "Traceback" in log.read_text()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="one process cannot send Ctrl+C to another on Windows; what it does in the server "
+    "is tried by test_an_interrupted_server_leaves_no_record",
+)
 def test_interrupting_it_leaves_no_record(home: Home) -> None:
     process = home.start("--no-browser", "--port", "0")
     process.send_signal(signal.SIGINT)
     process.wait(30)
     assert [p for p in home.path.rglob("studio/*") if p.suffix == ".json"] == []
+
+
+def test_an_interrupted_server_leaves_no_record(
+    instance: Instance, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl+C raises KeyboardInterrupt out of the server's run, on every system."""
+
+    def interrupted(*_: object, **__: object) -> None:
+        assert instance.read() is not None
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(launcher.server.Server, "run", interrupted)
+    for name in ("use_found_data", "warm_material_library", "start_renderer_check"):
+        monkeypatch.setattr(launcher, name, lambda *_: None)
+    with listening_socket(0) as sock, pytest.raises(KeyboardInterrupt):
+        launcher._serve(
+            instance,
+            tmp_path / "workspace",
+            sock,
+            studio_dir=None,
+            test_operations=False,
+            browse=False,
+            log=None,
+            say=lambda line: None,
+        )
+    assert instance.read() is None
+
+
+def test_folders_without_a_file_number_are_still_two(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A FAT drive or a share may number every file 0: two workspaces must not share a record."""
+    real = Path.stat
+
+    def numberless(self: Path, **kwargs: Any) -> os.stat_result:
+        found = real(self, **kwargs)
+        return os.stat_result((found.st_mode, 0, found.st_dev, *found[3:10]))
+
+    monkeypatch.setattr(Path, "stat", numberless)
+    one, two = (Instance(tmp_path / name, folder=tmp_path / "state") for name in ("a", "b"))
+    assert one.record_path != two.record_path
 
 
 @pytest.mark.parametrize(("choice", "state"), [("stop", "cancelled"), ("keep", "succeeded")])

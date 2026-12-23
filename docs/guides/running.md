@@ -373,6 +373,8 @@ keep workspaces and outputs near the root of a drive. What differs:
   renderer is reported as such.
 - Windows does not pass on a variable that is set to nothing, so `ORSS_ASSET_LIBRARY=` and its
   like do not mean "none" there: it is as if the variable were not set.
+- Ctrl+C in the terminal stops `orss studio` as elsewhere. Closing the window or ending the
+  process leaves its record behind, which the next start removes.
 - A folder cannot be synced to disk, so after a power failure a file just renamed into place may
   be missing. A power failure is the only way to lose it.
 - A file that another program has open cannot be replaced or removed at once, so ORSS tries for
