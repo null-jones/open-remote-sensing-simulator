@@ -234,8 +234,9 @@ centre's view for the whole frame: the sampling-noise layers, the surroundings' 
 the live picture.
 
 A wide frame falls back to one view, and says so in its warnings, when the atmosphere backend
-computes one view at a time, the aerosol's asymmetry is above 0.85, or part of the frame or its
-blur margin is seen beyond 70 degrees or misses the Earth. Where one view serves the frame the run
+computes one view at a time, the aerosol's asymmetry is above 0.85, part of the frame is seen
+beyond 70 degrees, or part of the frame or its blur margin misses the Earth. Where only the blur
+margin is beyond 70 degrees, the margin takes the view at 70. Where one view serves the frame the run
 computes the atmosphere again for the directions of the frame's corners and edges and records the
 largest error for a dark target (reflectance 0.05) near 450 nm in `summary.json`
 (`view_angle_error`); above 1 % it warns.

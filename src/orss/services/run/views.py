@@ -54,7 +54,11 @@ def frame_views(plan: RunPlan) -> tuple[FrameViews | None, str | None]:
     except OutsideAnalyticValidityError:
         return None, "part of the frame misses the Earth"
     if not np.all(seen_zenith <= MAX_ZENITH_DEG):
-        return None, f"part of the frame is seen at more than {MAX_ZENITH_DEG:g} degrees"
+        frame = control_directions(render_camera(plan.camera))[2]
+        if not np.all(frame <= MAX_ZENITH_DEG):
+            return None, f"part of the frame is seen at more than {MAX_ZENITH_DEG:g} degrees"
+        # only the margin traced for the blur is: its light counts for little in the frame
+        seen_zenith = np.minimum(seen_zenith, MAX_ZENITH_DEG)
     camera = render_camera(plan.camera)
     centre = (camera.view_zenith_deg, camera.view_azimuth_deg % 360.0)
     sun = setup.geometry.solar_azimuth_deg

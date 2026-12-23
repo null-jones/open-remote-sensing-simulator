@@ -20,7 +20,7 @@ from orss.instrument import band_radiance
 from orss.io import Provenance, read_zarr
 from orss.render.assembly import ReflectanceBackground, assemble_block, environment_from
 from orss.render.transfer import TransferBlock
-from orss.render.view_geometry import pixel_geometry
+from orss.render.view_geometry import control_directions, pixel_geometry
 from orss.services.atmosphere import AtmosphereSetup
 from orss.services.run import load_run, run_file
 from orss.services.run import plan as plan_module
@@ -156,6 +156,26 @@ def test_a_wide_blurred_run_takes_the_views_over_its_margin(
         write_run, tmp_path / "out", sensor, samples_per_pixel=512, surroundings=around
     )
     assert provenance.extra["blur"]
+    _against_each_pixels_own_view(radiance, run, [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)], 1e-2)
+
+
+def test_a_blur_margin_beyond_70_degrees_does_not_cost_the_frame_its_views(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """The frame's corners are at 67 degrees, those of the margin traced for the blur at 77;
+    the margin takes the view at 70. 1 percent as for the other wide runs."""
+    sensor = _drone(8, 7.0)
+    sensor["platform"]["view_zenith_deg"] = 55.0
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 0.8}
+    around = {"name": "same", "reflectance": REFLECTANCE}
+    radiance, provenance, warnings, run = _run(
+        write_run, tmp_path / "out", sensor, samples_per_pixel=512, surroundings=around
+    )
+    assert provenance.extra["view_geometry"]["atmosphere_path"].startswith("each pixel")
+    assert not any("one view is used" in text for text in warnings)
+    bundle, _ = load_run(run)
+    traced = renderer_module.render_camera(plan_module.plan_run(bundle, run.parent).traced_camera)
+    assert control_directions(traced)[2].max() > 70.0  # the margin really is beyond
     _against_each_pixels_own_view(radiance, run, [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)], 1e-2)
 
 
