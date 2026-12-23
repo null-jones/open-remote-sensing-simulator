@@ -818,5 +818,9 @@ test('About gives the version and the licences, and cannot quit `orss serve`', a
   ]);
   await expect(notices.locator('body')).toContainText('react-dom');
   await expect(notices.locator('body')).toContainText('Source Sans 3');
+  // WP-2.14n2: what comes with ORSS, and its terms, are named in the dialog and in the file.
+  await expect(about).toContainText('spectra, sun, gas table');
+  await expect(notices.locator('body')).toContainText('Data that comes with ORSS');
+  await expect(notices.locator('body')).toContainText('TSIS-1 Hybrid Solar Reference Spectrum');
   await still(page, 'about-serve');
 });

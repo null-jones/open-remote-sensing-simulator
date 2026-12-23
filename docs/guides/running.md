@@ -21,10 +21,10 @@ in the main checkout), the data folder, then what came with ORSS. Each says what
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
-| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
+| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs (a git worktree without one looks in the main checkout), else the `data-v1` files fetched or brought | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
 | Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
-| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
-| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout; else the one fetched or brought | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
+| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout; else the one fetched or brought | `ORSS_GAS_TABLE` |
 
 The sun, the gas table and the models are opened beside the start. Pages answer at once, but a
 job, or the car park example, waits until that is done, so that the same click gives the same
@@ -50,10 +50,9 @@ A wheel built with `uv build` after `mise run studio-build` holds the Web Studio
 documents and the presets, and depends on Embree (where Embree has wheels: not Windows or Linux
 on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install the wheel from
 its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
-never for a release. No material pack comes with it: the flat site and scenes with typed spectra
-work, the car park does not until there are spectra.
-
-Spectra fetched with [`orss data get`](data.md) lie in the data folder.
+never for a release. No data comes in the wheel: the flat site and scenes with typed spectra
+work, and [`orss data get`](data.md) fetches the spectra, the sun and the gas table into the data
+folder. The download of ORSS (the release folder) brings them.
 
 `orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
 running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
@@ -63,6 +62,7 @@ in its data folder, with the same variables winning:
 |---|---|
 | `openspeclib/vX.Y.Z/` | an OpenSpecLib release |
 | `packs/reflectance.parquet`, `packs/leaves.parquet` | saved material packs |
+| `data-v1/` | what `orss data get` fetched of this data release |
 | `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
 | `assets/` | a model library |
 
