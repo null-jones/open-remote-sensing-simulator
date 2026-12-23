@@ -7,8 +7,8 @@ the run, or taken from a first pass (:mod:`~orss.services.run.first_pass`). Tile
 gathered into
 blocks of a tile's rows and one column group of the detector (256 columns, so that its noise
 is drawn as for the whole image), assembled with the same functions as a small run's strips
-and given to :func:`~orss.io.open_zarr_writer`. The picture and the noise summary are then
-read back a few rows at a time.
+and given to :func:`~orss.io.open_zarr_writer`. The picture, the noise summary and the first
+pass's error are then read back a row of chunks at a time.
 
 What is still held for every pixel: two masks of the accumulator, which pixels are in shadow
 and the 8-bit picture.
@@ -17,8 +17,8 @@ and the 8-bit picture.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor, wait
+import math
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -26,22 +26,35 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orss.errors import RenderError
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io import Layer, Provenance, ZarrWriter, open_zarr_writer
 from orss.render.assembly import Environment, EnvironmentAccumulator
-from orss.render.renderer import NoiseSamples, relative_standard_error
-from orss.render.transfer import TransferBlock
-from orss.render.view_assembly import ViewAssembler
 from orss.services.run import pipeline as run_pipeline
 from orss.services.run.accuracy import SHADOWED, SUNLIT, assembly_factors, noise_layer_name
 from orss.services.run.by_rows import noise_summary_by_rows, picture_by_rows
 from orss.services.run.colour import irradiance_factor, quicklook_bands
-from orss.services.run.estimate import STRIP_BYTES, VIEW_LAYERS
+from orss.services.run.estimate import (
+    DARK_SAMPLE_PIXELS,
+    STRIP_BYTES,
+    VIEW_LAYERS,
+    first_pass_size,
+)
 from orss.services.run.first_pass import FirstPass, error_bound, run_first_pass
 from orss.services.run.live import PreviewSink, live_preview
 from orss.services.run.plan import RunPlan
 from orss.services.run.renderer import RenderTile, Window
 from orss.services.run.streamed_blur import BlurredRows
+from orss.services.run.tiles import (
+    TRUTH_LAYERS,
+    put_noise,
+    put_transfer,
+    relative_noise,
+    trace_tiles,
+    transfer_block,
+    truth_key,
+    view_assembler,
+)
 
 __all__ = ["execute_streamed"]
 
@@ -54,11 +67,6 @@ class _Block:
     truth: dict[str, NDArray[Any]]
     noise: NDArray[np.float32] | None  # (rows, cols, groups, 1 + bases, K)
     missing: int
-
-
-def _truth_key(name: str) -> str:
-    """The renderer's name of a truth array."""
-    return name if name == "surface_reflectance" else run_pipeline._TRUTH_LAYERS[name][0]
 
 
 class _Run:
@@ -75,18 +83,7 @@ class _Run:
         self.rows, self.columns = plan.camera.rows, plan.camera.columns
         #: rows of a block: a tile's
         self.height = height
-        self.assembler = None
-        if made.views is not None:
-            views = made.views
-            self.assembler = ViewAssembler(
-                made.nodes,
-                made.tables,
-                environment,
-                views.u,
-                views.v,
-                views.zenith_deg,
-                views.azimuth_deg,
-            )
+        self.assembler = view_assembler(made.nodes, made.tables, made.views, environment)
         self.factor = irradiance_factor(plan, made.tables)
         self.dn_seed = np.random.SeedSequence([plan.bundle.run.seed, 0x444E])
         self.noise_factors = None
@@ -102,7 +99,7 @@ class _Run:
         needed = set(made.outputs)
         if self.views_wanted:
             needed |= {"height"} if plan.ground is None else {"height", "ground_elevation"}
-        self.truth_names = sorted(needed & set(run_pipeline._TRUTH_LAYERS))
+        self.truth_names = sorted(needed & set(TRUTH_LAYERS))
         if "surface_reflectance" in made.outputs:
             self.truth_names.append("surface_reflectance")
 
@@ -125,9 +122,9 @@ class _Run:
         truth = {}
         materials = len(plan.scene.labels.materials)
         for name in self.truth_names:
-            if name in run_pipeline._TRUTH_LAYERS:
+            if name in TRUTH_LAYERS:
                 shape = (*frame, materials) if name == "abundance" else frame
-                truth[name] = empty(shape, run_pipeline._TRUTH_LAYERS[name][1])
+                truth[name] = empty(shape, TRUTH_LAYERS[name][1])
         layers = run_pipeline._layers(plan, cubes, truth, made.outputs)
         if made.noise_nm:
             layers += run_pipeline._noise_layers(
@@ -144,10 +141,8 @@ class _Run:
         channels = 1 + len(self.made.tables.sky_bases)
         truth: dict[str, NDArray[Any]] = {}
         for name in self.truth_names:
-            dtype = (
-                np.float32 if name == "surface_reflectance" else run_pipeline._TRUTH_LAYERS[name][1]
-            )
-            truth[name] = np.empty((*shape, *tile.truth[_truth_key(name)].shape[2:]), dtype)
+            dtype = np.float32 if name == "surface_reflectance" else TRUTH_LAYERS[name][1]
+            truth[name] = np.empty((*shape, *tile.truth[truth_key(name)].shape[2:]), dtype)
         noise = None
         if tile.noise is not None:
             groups, k = len(tile.noise.k_dir), tile.noise.k_dir.shape[-1]
@@ -165,21 +160,15 @@ class _Run:
             slice(top - window.row, bottom - window.row),
             slice(left - window.column, right - window.column),
         )
-        rendered = tile.transfer
-        block.transfer[(*into, 0)] = rendered.k_dir[of]
-        for j, k_sky in enumerate(rendered.k_sky):
-            block.transfer[(*into, 1 + j)] = k_sky[of]
+        put_transfer(block.transfer, tile.transfer, into, of)
         if block.noise is not None:
             assert tile.noise is not None  # noqa: S101 - every tile of a run has it
-            block.noise[(*into, slice(None), 0)] = np.moveaxis(tile.noise.k_dir, 0, 2)[of]
-            block.noise[(*into, slice(None), slice(1, None))] = np.moveaxis(
-                tile.noise.k_sky, (0, 1), (2, 3)
-            )[of]
+            put_noise(block.noise, tile.noise, into, of)
             self.note_shadows(
                 (slice(top, bottom), slice(left, right)), tile.truth["shadow_fraction"][of]
             )
         for name, array in block.truth.items():
-            array[into] = tile.truth[_truth_key(name)][of]
+            array[into] = tile.truth[truth_key(name)][of]
         block.missing -= (bottom - top) * (right - left)
 
     def note_shadows(self, where: tuple[slice, slice], shadow_fraction: NDArray[Any]) -> None:
@@ -189,10 +178,7 @@ class _Run:
     def noise_values(self, noise: NDArray[np.float32]) -> dict[str, NDArray[np.float32]]:
         """The noise layers from estimates ``(rows, cols, groups, 1 + bases, K)``."""
         assert self.noise_factors is not None  # noqa: S101 - made with noise_nm
-        sun, sky, offset = self.noise_factors
-        moved = np.moveaxis(noise, (2, 3), (0, 1))
-        estimates = NoiseSamples(np.asarray(self.made.noise_nm), moved[:, 0], moved[:, 1:])
-        error = relative_standard_error(estimates, sun=sun, sky=sky, offset=offset)
+        error = relative_noise(noise, self.noise_factors, self.made.noise_nm)
         return {
             noise_layer_name(wavelength): np.asarray(error[:, :, i], np.float32)
             for i, wavelength in enumerate(self.made.noise_nm)
@@ -230,14 +216,7 @@ class _Run:
     def _write_strip(self, writer: ZarrWriter, at: Window, block: _Block, names: set[str]) -> None:
         plan = self.plan
         where = (slice(at.row, at.row + at.rows), slice(at.column, at.column + at.columns))
-        part = np.asarray(block.transfer, dtype=np.float64)
-        transfer = TransferBlock(
-            wavelength_nm=plan.transfer_nm,
-            k_dir=part[:, :, 0],
-            k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
-            row_offset=at.row,
-            col_offset=at.column,
-        )
+        transfer = transfer_block(block.transfer, plan.transfer_nm, at.row, at.column)
         cubes = run_pipeline._strip_cubes(
             plan,
             transfer,
@@ -264,30 +243,25 @@ def _render(
     tell: run_pipeline.Progress,
     check_cancelled: Callable[[], None] | None,
     tile_order: run_pipeline.TileOrder | None,
+    begin: float,
 ) -> None:
-    """Every tile traced and handed to ``take``."""
+    """Every tile traced and handed to ``take``; progress runs from ``begin`` to 0.95."""
     renderer = run.made.renderer
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
-    workers = renderer.workers
-    pool = ThreadPoolExecutor(workers)
-    try:
-        for start in range(0, len(order), workers):
-            tell(
-                0.1 + 0.85 * start / len(order),
-                f"rendering and writing tile {start + 1} of {len(order)}",
-            )
-            group = order[start : start + workers]
-            pending = [pool.submit(render, window) for window in group]
-            while check_cancelled and wait(pending, timeout=0.2).not_done:
-                check_cancelled()
-            for window, future in zip(group, pending, strict=True):
-                tile = future.result()
-                largest = np.fmax.reduce(tile.transfer.k_sky[0], axis=None, initial=1.0)
-                run.k_iso_max = max(run.k_iso_max, float(largest))
-                take(window, tile)
-    finally:
-        pool.shutdown(cancel_futures=True)
+
+    def measured(window: Window, tile: RenderTile) -> None:
+        largest = np.fmax.reduce(tile.transfer.k_sky[0], axis=None, initial=1.0)
+        run.k_iso_max = max(run.k_iso_max, float(largest))
+        take(window, tile)
+
+    def before(done: int) -> None:
+        tell(
+            begin + (0.95 - begin) * done / len(order),
+            f"rendering and writing tile {done + 1} of {len(order)}",
+        )
+
+    trace_tiles(render, order, renderer.workers, check_cancelled, measured, before)
 
 
 class _Columns:
@@ -326,6 +300,16 @@ class _Columns:
                     run.write(self.writer, at, self.blocks.pop((i, j)), self.names)
 
 
+def _require_streamable(plan: RunPlan) -> None:
+    """Refuse a run without a radiance layer: the picture, the noise figures and the first
+    pass's error are read back from it."""
+    if "radiance" not in run_pipeline._outputs(plan):
+        raise RenderError(
+            "this run cannot be assembled as its tiles come: it does not write radiance, which "
+            "its picture is made from. This is a fault in the simulator."
+        )
+
+
 def execute_streamed(
     plan: RunPlan,
     staging: Path,
@@ -336,7 +320,12 @@ def execute_streamed(
     tile_order: run_pipeline.TileOrder | None,
     sink: PreviewSink | None,
 ) -> run_pipeline.RunReport:
-    """The whole of a streamed run, into ``staging``."""
+    """The whole of a streamed run, into ``staging``.
+
+    Raises:
+        RenderError: a plan that cannot be assembled tile by tile.
+    """
+    _require_streamable(plan)
     with live_preview(plan, sink, check_cancelled) as live:
         made = run_pipeline._prepare(plan, clock, tell, check_cancelled)
         renderer = made.renderer
@@ -344,9 +333,27 @@ def execute_streamed(
             (plan.camera.rows, plan.camera.columns), diffuse_limit=plan.diffuse_limit
         )
         first = None
+        #: where the progress of the run's own tiles begins
+        begin = 0.1
         if plan.surroundings is None:
-            tell(0.08, "first pass: the light of the surroundings")
-            first = run_first_pass(plan, made, check_cancelled)
+            small = first_pass_size(
+                plan.camera.rows,
+                plan.camera.columns,
+                plan.samples_per_pixel,
+                plan.diffuse_limit is not None,
+            )
+            traced_camera = plan.traced_camera
+            samples = traced_camera.rows * traced_camera.columns * plan.samples_per_pixel
+            share = math.prod(small) / (math.prod(small) + samples)
+            begin = 0.1 + 0.85 * share
+
+            def first_tile(done: int, total: int) -> None:
+                tell(
+                    0.1 + (begin - 0.1) * done / total,
+                    f"first pass, the light of the surroundings: tile {done + 1} of {total}",
+                )
+
+            first = run_first_pass(plan, made, check_cancelled, first_tile)
             environment = first.environment
         else:  # stated: nothing is taken from the accumulator
             environment = run_pipeline._environment(plan, made.tables, accumulator)
@@ -369,7 +376,7 @@ def execute_streamed(
                 gathered = _Columns(run, writer, set(names), accumulator)
             else:
                 gathered = BlurredRows(run, writer, set(names), accumulator, plan.blur)
-            _render(run, render, gathered.take, tell, check_cancelled, tile_order)
+            _render(run, render, gathered.take, tell, check_cancelled, tile_order, begin)
             clock.lap("render")
             if live is not None:
                 live.stage("finishing")
@@ -383,8 +390,47 @@ def execute_streamed(
     return report
 
 
-#: Above this share of a band's mean radiance the first pass's error is said as a warning.
+#: Above this share of a dark pixel's radiance the first pass's error is said as a warning.
 _SURROUNDINGS_WARNING = 1e-3
+#: A dark pixel of a band: this percentile of its radiance.
+_DARK_PERCENTILE = 1.0
+
+
+def _chunk_windows(writer: ZarrWriter, name: str, run: _Run) -> Iterator[tuple[slice, slice]]:
+    """The layer's chunks, row by row: reading by them decodes each once."""
+    height, width = writer.chunks(name)[:2]
+    for top in range(0, run.rows, height):
+        for left in range(0, run.columns, width):
+            yield (
+                slice(top, min(run.rows, top + height)),
+                slice(left, min(run.columns, left + width)),
+            )
+
+
+def _mean_and_dark_radiance(
+    run: _Run, writer: ZarrWriter
+) -> tuple[NDArray[np.float64], NDArray[np.float64], int]:
+    """Of the written radiance, per band: the mean and the dark percentile, and the step of the
+    pixels the latter was taken from."""
+    every = max(1, math.ceil(math.sqrt(run.rows * run.columns / DARK_SAMPLE_PIXELS)))
+    bands = run.plan.band_set.n_bands
+    total = np.zeros(bands)
+    sample = np.empty(
+        (len(range(0, run.rows, every)), len(range(0, run.columns, every)), bands), np.float32
+    )
+    for rows, cols in _chunk_windows(writer, "radiance", run):
+        found = writer.read_block("radiance", rows, cols)
+        total += found.sum(axis=(0, 1), dtype=np.float64)
+        taken = found[-rows.start % every :: every, -cols.start % every :: every]
+        top, left = -(-rows.start // every), -(-cols.start // every)
+        sample[top : top + taken.shape[0], left : left + taken.shape[1]] = taken
+    dark = np.percentile(sample.reshape(-1, bands), _DARK_PERCENTILE, axis=0)
+    return total / (run.rows * run.columns), np.asarray(dark, np.float64), every
+
+
+def _shares(bound: NDArray[np.float64], of: NDArray[np.float64]) -> NDArray[np.float64]:
+    """``bound / of``; 0 where there is nothing to be off by (also where ``of`` is zero)."""
+    return np.where(bound > 0, bound / np.where(of > 0, of, np.finfo(np.float64).tiny), 0.0)
 
 
 def _first_pass_record(
@@ -392,24 +438,13 @@ def _first_pass_record(
     writer: ZarrWriter,
     accumulator: EnvironmentAccumulator,
     first: FirstPass,
-    step: int,
+    names: tuple[str, ...],
 ) -> tuple[dict[str, Any], str | None]:
     """What the first pass was and how far off it can have left the radiance, and the warning
     if that is much."""
     plan, made = run.plan, run.made
     true = accumulator.finalize(made.tables, image_extent_m=plan.image_extent_m)
-    assembler = None
-    if made.views is not None:
-        views = made.views
-        assembler = ViewAssembler(
-            made.nodes,
-            made.tables,
-            true,
-            views.u,
-            views.v,
-            views.zenith_deg,
-            views.azimuth_deg,
-        )
+    assembler = view_assembler(made.nodes, made.tables, made.views, true)
     bound = error_bound(
         plan,
         made.tables,
@@ -417,13 +452,9 @@ def _first_pass_record(
         (replace(true, image_shape=run.environment.image_shape), assembler),
         run.k_iso_max,
     )
-    total = np.zeros(plan.band_set.n_bands)
-    for start in range(0, run.rows, step):
-        found = writer.read_block("radiance", slice(start, start + step))
-        total += found.sum(axis=(0, 1), dtype=np.float64)
-    mean = total / (run.rows * run.columns)
-    share = bound / np.where(mean > 0, mean, np.inf)
-    largest = float(share.max())
+    mean, dark, every = _mean_and_dark_radiance(run, writer)
+    share, dark_share = _shares(bound, mean), _shares(bound, dark)
+    largest, largest_dark = float(share.max()), float(dark_share.max())
     record = {
         "rows": first.rows,
         "columns": first.columns,
@@ -431,13 +462,23 @@ def _first_pass_record(
         "radiance_error_bound_w_m2_sr_nm": [float(v) for v in bound],
         "of_band_mean_radiance": [float(v) for v in share],
         "largest_of_band_mean_radiance": largest,
+        "dark_pixel_radiance_w_m2_sr_nm": [float(v) for v in dark],
+        "of_dark_pixel_radiance": [float(v) for v in dark_share],
+        "largest_of_dark_pixel_radiance": largest_dark,
+        "dark_pixel": f"the 1st percentile of the band, over every pixel step of {every} each way",
     }
+    if "dn" in names:
+        record["digital_numbers"] = (
+            "where the radiance differs at all from that of the whole image held at once, the "
+            "noise is drawn anew: the same statistics, not the same numbers"
+        )
     note = None
-    if largest > _SURROUNDINGS_WARNING:
+    if largest_dark > _SURROUNDINGS_WARNING:
         note = (
-            "Surroundings: this large picture was lit by the mean of a smaller first pass; "
-            f"its radiance may be off by up to {largest:.2%} of a band's mean, the same way "
-            "everywhere. State `surroundings` in the run to avoid it."
+            "Surroundings: this large picture was lit by the mean of a smaller first pass; the "
+            f"radiance of a dark pixel (dark water, say) may be off by up to {largest_dark:.2%} "
+            f"of its own value ({largest:.2%} of a band's mean). State `surroundings` in the "
+            "run to avoid it."
         )
     return record, note
 
@@ -453,11 +494,10 @@ def _finish(
     first: FirstPass | None,
     commit: Callable[[Provenance, dict[str, Any] | None], None],
 ) -> run_pipeline.RunReport:
-    """What needs the whole image, read back from the store a few rows at a time."""
+    """What needs the whole image, read back from the store a row of chunks at a time."""
     plan, made = run.plan, run.made
     rows, columns = run.rows, run.columns
     clipped = accumulator.clipped()
-    step = max(1, STRIP_BYTES // (columns * plan.band_set.n_bands * 4))
     chosen = quicklook_bands(plan)
     factor = run.factor[chosen]
 
@@ -468,27 +508,29 @@ def _finish(
     glinting = None if clipped is None else clipped.glinting
     # the pixels that set the stretch: all of them if every one glints
     left_out = None if glinting is None or glinting.all() or not glinting.any() else glinting
-    white, quicklook = picture_by_rows(reflectance, (rows, columns), left_out, step)
+    white, quicklook = picture_by_rows(
+        reflectance, (rows, columns), left_out, writer.chunks("radiance")[0]
+    )
     stretch = run_pipeline._stretch(plan, chosen, factor, white, left_out is not None)
 
     saturated = None
     if glinting is not None and "saturated" in names:
         saturated = 0
-        for start in range(0, rows, step):
-            strip = slice(start, start + step)
-            mask = writer.read_block("saturated", strip)
-            saturated += int((mask.any(axis=-1) & glinting[strip]).sum())
+        for where in _chunk_windows(writer, "saturated", run):
+            mask = writer.read_block("saturated", *where)
+            saturated += int((mask.any(axis=-1) & glinting[where]).sum())
     split = None
     if made.noise_nm:
 
         def layer(name: str) -> Callable[[slice], NDArray[Any]]:
             return lambda strip: writer.read_block(name, strip)
 
+        layers = [noise_layer_name(w) for w in made.noise_nm]
         split = noise_summary_by_rows(
-            [layer(noise_layer_name(w)) for w in made.noise_nm],
+            [layer(name) for name in layers],
             run.category,
             ("sunlit", "shadowed"),
-            step,
+            writer.chunks(layers[0])[0],
         )
     described = run_pipeline._Simulated(
         made.tables,
@@ -504,7 +546,7 @@ def _finish(
         None,
         clipped,
     )
-    record = None if first is None else _first_pass_record(run, writer, accumulator, first, step)
+    record = None if first is None else _first_pass_record(run, writer, accumulator, first, names)
     return run_pipeline._describe(
         plan,
         described,
@@ -518,4 +560,5 @@ def _finish(
         split,
         commit,
         record,
+        streamed=True,
     )

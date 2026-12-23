@@ -1,4 +1,5 @@
-"""Execute a resolved run: render tile by tile, assemble in two passes, write the product.
+"""The parts of a run, and the run that holds the whole image: render tile by tile, assemble in
+two passes, write the product (:mod:`~orss.services.run.execute` chooses the way).
 
 The radiance cube on the spectral grid is never held whole. Transfer tiles and the band cubes
 go to memory-mapped scratch files inside a staging directory; the output appears only when the
@@ -10,15 +11,13 @@ render (first pass of the assembly), assembly and instrument in full-width strip
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import math
-import os
-import secrets
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
-from concurrent.futures import ThreadPoolExecutor, wait
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -32,7 +31,7 @@ from orss import __version__, _os, rust_core
 from orss.atmosphere.model import AtmosphereTables
 from orss.atmosphere.views import ViewNode, interpolate_tables
 from orss.core import SpectralGrid
-from orss.errors import RenderError, RunOutputError, RunResourceError
+from orss.errors import ProductWriteError, RenderError, RunResourceError
 from orss.instrument import (
     NO_DATA_DN,
     DetectorParameters,
@@ -51,7 +50,6 @@ from orss.render.assembly import (
     assemble_block,
     environment_from,
 )
-from orss.render.renderer import NoiseSamples, relative_standard_error
 from orss.render.transfer import TransferBlock
 from orss.render.view_assembly import ViewAssembler
 from orss.render.view_geometry import (
@@ -99,7 +97,7 @@ from orss.services.run.estimate import (
     memory_budget_bytes,
 )
 from orss.services.run.fills import fill_brief, fill_note
-from orss.services.run.live import LivePreview, PreviewSink, live_preview
+from orss.services.run.live import LivePreview
 from orss.services.run.materials import used_constants
 from orss.services.run.notes import (
     ILLUSTRATIVE,
@@ -117,19 +115,29 @@ from orss.services.run.output import (
     PRODUCT_NAME,
     QUICKLOOK_NAME,
     SUMMARY_NAME,
-    check_output,
-    move_results,
-    recover_output,
-    replace_output,
-    staging_directory,
-    sweep_dead_runs,
     written_files,
 )
 from orss.services.run.plan import RunPlan
 from orss.services.run.product import free_disk_bytes
-from orss.services.run.renderer import Renderer, RenderRequest, Window, render_camera
+from orss.services.run.renderer import (
+    Renderer,
+    RenderRequest,
+    RenderTile,
+    Window,
+    render_camera,
+)
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 from orss.services.run.terrain import credit_notice
+from orss.services.run.tiles import (
+    TRUTH_LAYERS,
+    put_noise,
+    put_transfer,
+    relative_noise,
+    trace_tiles,
+    transfer_block,
+    truth_key,
+    view_assembler,
+)
 from orss.services.run.views import FrameViews, frame_views
 
 __all__ = [
@@ -138,7 +146,6 @@ __all__ = [
     "SUMMARY_NAME",
     "RunReport",
     "check_resources",
-    "execute_run",
 ]
 
 #: What a layer is, where its name could be taken for something else.
@@ -290,66 +297,6 @@ class _Clock:
         self.seconds["total"] = round(time.perf_counter() - self._start, 3)
 
 
-def execute_run(
-    plan: RunPlan,
-    output_dir: str | os.PathLike[str],
-    *,
-    overwrite: bool = False,
-    into_existing: bool = False,
-    progress: Progress | None = None,
-    check_cancelled: Callable[[], None] | None = None,
-    tile_order: TileOrder | None = None,
-    live: PreviewSink | None = None,
-) -> RunReport:
-    """Run a plan and write its products.
-
-    Args:
-        plan: from :func:`~orss.services.run.plan.plan_run`.
-        output_dir: a new or empty directory, or with ``overwrite`` an earlier run's.
-        into_existing: keep ``output_dir`` itself (a job's directory) and move the results into
-            it, the summary last, instead of renaming a finished directory into place.
-        progress: called with a fraction in [0, 1] and what is happening.
-        check_cancelled: called at least every few tenths of a second between tiles, strips and
-            while the atmosphere is computed; raises to stop the run.
-        tile_order: reorders the render tiles (the result does not depend on it).
-        live: where to send pictures of the run while it works (see
-            :mod:`orss.services.run.live`); None: none are made.
-            The products are the same bytes with or without.
-
-    Raises:
-        RunOutputError: the output directory is in use, or there is not enough disk or memory.
-    """
-    output = Path(output_dir).resolve()
-    recovered: list[str] = []
-    if not into_existing:
-        recovered = recover_output(output)
-        try:
-            check_output(output, overwrite)
-        except RunOutputError as exc:
-            if not recovered:
-                raise
-            raise RunOutputError(f"{exc} ({'; '.join(recovered)})") from exc
-        sweep_dead_runs(output.parent, output.name)
-    check_resources(plan.estimate, output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_hex(4)
-    place = output if into_existing else output.parent
-    stem = "" if into_existing else f".{output.name}"
-    with staging_directory(place / f"{stem}.partial-{token}") as staging:
-        report = _execute(plan, staging, output, progress, check_cancelled, tile_order, live)
-        late = list(recovered)
-        if into_existing:
-            names = (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME)
-            move_results(staging, output, token, names)
-        elif kept := replace_output(staging, output, token, overwrite):
-            late.append(kept)
-        if late:
-            report = replace(report, warnings=(*report.warnings, *late), late_warnings=tuple(late))
-    if progress:
-        progress(1.0, "done")
-    return report
-
-
 def _interruptible[T](work: Callable[[], T], check: Callable[[], None] | None) -> T:
     """``work()``, calling ``check`` while it runs. When ``check`` raises, the work is left to
     finish on a thread that does not keep the process alive."""
@@ -378,18 +325,6 @@ def _memmap(path: Path, dtype: Any, shape: tuple[int, ...]) -> NDArray[Any]:
     return np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
 
 
-_TRUTH_LAYERS = {
-    # output name: (renderer key, dtype, kind, unit, nodata)
-    "instance_mask": ("instance_id", np.int32, LayerKind.MASK, "1", -1),
-    "class_mask": ("class_index", np.int16, LayerKind.MASK, "1", -1),
-    "material_id": ("material_index", np.int16, LayerKind.MASK, "1", -1),
-    "abundance": ("abundance", np.float32, LayerKind.TRUTH, "1", None),
-    "shadow_fraction": ("shadow_fraction", np.float32, LayerKind.TRUTH, "1", None),
-    "height": ("height_m", np.float32, LayerKind.TRUTH, "m", None),
-    "ground_elevation": ("ground_elevation_m", np.float32, LayerKind.TRUTH, "m", None),
-}
-
-
 @dataclass(frozen=True)
 class _Simulated:
     """What the slow part made, still on disk in the scratch directory."""
@@ -410,41 +345,6 @@ class _Simulated:
     shadow_fraction: NDArray[np.float32] | None
     #: what the adjacency mean left out of glints; None for a scene without glass or metal
     clipped: ClippedTransfer | None = None
-
-
-def _execute(
-    plan: RunPlan,
-    staging: Path,
-    output: Path,
-    progress: Progress | None,
-    check_cancelled: Callable[[], None] | None,
-    tile_order: TileOrder | None,
-    sink: PreviewSink | None,
-) -> RunReport:
-    clock = _Clock()
-
-    def tell(fraction: float, stage: str) -> None:
-        if check_cancelled:
-            check_cancelled()
-        if progress:
-            progress(fraction, stage)
-
-    if plan.estimate.streamed:
-        # Imported here: it is built from this module's parts.
-        from orss.services.run.streamed import execute_streamed
-
-        return execute_streamed(
-            plan, staging, output, clock, tell, check_cancelled, tile_order, sink
-        )
-    scratch = staging / "scratch"
-    scratch.mkdir()
-    with live_preview(plan, sink, check_cancelled) as live:
-        made = _simulate(plan, scratch, clock, tell, check_cancelled, tile_order, live)
-        tell(0.95, "writing")
-        report = _write(plan, made, staging, output, clock)
-    del made  # its arrays are mapped from the scratch files
-    _os.remove_tree(scratch)
-    return report
 
 
 @dataclass(frozen=True)
@@ -546,11 +446,7 @@ def _simulate(
         live.stage("finishing")
 
     environment = _environment(plan, tables, accumulator)
-    assembler = None
-    if views is not None:
-        assembler = ViewAssembler(
-            nodes, tables, environment, views.u, views.v, views.zenith_deg, views.azimuth_deg
-        )
+    assembler = view_assembler(nodes, tables, views, environment)
     if plan.blur is None:
         spectral = _assemble(
             plan, tables, environment, assembler, transfer, truth, scratch, outputs, tell
@@ -614,16 +510,13 @@ def _noise(
     scratch: Path,
 ) -> NDArray[np.float32]:
     """Standard error of the radiance relative to it, strip by strip."""
-    sun, sky, offset = assembly_factors(tables, environment, plan.transfer_nm, wavelength_nm)
+    factors = assembly_factors(tables, environment, plan.transfer_nm, wavelength_nm)
     rows, columns = plan.camera.rows, plan.camera.columns
     out = _memmap(scratch / "noise.npy", np.float32, (rows, columns, len(wavelength_nm)))
     step = max(1, STRIP_BYTES // (samples.transfer[0].size * 8))
     for start in range(0, rows, step):
-        # (rows, cols, groups, channels, K) -> (groups, channels, rows, cols, K)
-        part = np.moveaxis(np.asarray(samples.transfer[start : start + step]), (2, 3), (0, 1))
-        estimates = NoiseSamples(np.asarray(wavelength_nm), part[:, 0], part[:, 1:])
-        out[start : start + step] = relative_standard_error(
-            estimates, sun=sun, sky=sky, offset=offset
+        out[start : start + step] = relative_noise(
+            samples.transfer[start : start + step], factors, wavelength_nm
         )
     return out
 
@@ -687,6 +580,18 @@ def _write(
     )
 
 
+@contextlib.contextmanager
+def _writing(output: Path) -> Iterator[None]:
+    """A full disk, or another refusal of the operating system, as the product's own error."""
+    try:
+        yield
+    except OSError as exc:
+        raise ProductWriteError(
+            f"writing the run's results for {_os.shown(output)} failed: "
+            f"{exc.strerror or exc}; nothing was written"
+        ) from exc
+
+
 def _describe(
     plan: RunPlan,
     made: _Simulated,
@@ -700,10 +605,12 @@ def _describe(
     noise_split: dict[str, dict[str, Any]] | None,
     write_product: Callable[[Provenance, dict[str, Any] | None], None],
     first_pass: tuple[dict[str, Any], str | None] | None = None,
+    streamed: bool = False,
 ) -> RunReport:
     """The picture, the product (by ``write_product``) and, last, the summary."""
     environment = made.environment
-    Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
+    with _writing(output):
+        Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
     materials = material_sources(plan.bundle)
     provenance = _provenance(plan, made, labels, stretch, materials)
@@ -733,7 +640,8 @@ def _describe(
         data_files=_data_files(plan, made),
     )
     if credit:
-        (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8", newline="\n")
+        with _writing(output):
+            (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8", newline="\n")
     warnings = _warning_texts(plan, environment) + _flat_earth_warnings(plan)
     if made.one_view_reason is not None:
         warnings.append(
@@ -839,7 +747,9 @@ def _describe(
         "sampling_noise": sampling_noise,
         **({} if glint is None else {"glint": glint}),
         **({} if first_pass is None else {"surroundings_first_pass": first_pass[0]}),
-        # only for a blurred run, so that an unblurred summary is as before
+        # only for a run written as its tiles came, and only for a blurred run, so that other
+        # summaries are as before
+        **({"streamed": True} if streamed else {}),
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
@@ -851,9 +761,10 @@ def _describe(
     intersector = made.renderer.provenance().get("intersector")
     if intersector == "embree-instanced":
         summary["intersector"] = intersector
-    (staging / SUMMARY_NAME).write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
-    )
+    with _writing(output):
+        (staging / SUMMARY_NAME).write_text(
+            json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
     clock.lap("writing")
     clock.total()
     return RunReport(
@@ -897,8 +808,8 @@ def _render(
     needed = set(outputs)
     if outputs & set(VIEW_LAYERS):
         needed |= {"height"} if plan.ground is None else {"height", "ground_elevation"}
-    for name in sorted(needed & set(_TRUTH_LAYERS)):
-        _, dtype, *_ = _TRUTH_LAYERS[name]
+    for name in sorted(needed & set(TRUTH_LAYERS)):
+        _, dtype, *_ = TRUTH_LAYERS[name]
         shape = (rows, columns, materials) if name == "abundance" else (rows, columns)
         truth[name] = _memmap(scratch / f"{name}.npy", dtype, shape)
     if "surface_reflectance" in outputs:
@@ -911,49 +822,38 @@ def _render(
     order = tiles if tile_order is None else list(tile_order(tiles))
     workers = renderer.workers
     render = renderer.render if live is None else live.watch(renderer.render)
-    pool = ThreadPoolExecutor(workers)
-    try:
-        for start in range(0, len(order), workers):
-            tell(
-                0.1 + 0.7 * start / len(order),
-                f"rendering tile {start + 1} of {len(order)}",
-            )
-            group = order[start : start + workers]
-            pending = [pool.submit(render, window) for window in group]
-            while check_cancelled and wait(pending, timeout=0.2).not_done:
-                check_cancelled()
-            for window, future in zip(group, pending, strict=True):
-                tile = future.result()
-                block = tile.transfer
-                where = _slices(window)
-                transfer[(*where, 0)] = block.k_dir
-                for j, k_sky in enumerate(block.k_sky):
-                    transfer[(*where, 1 + j)] = k_sky
-                if tile.noise is not None:
-                    direct, sky = tile.noise.k_dir, tile.noise.k_sky
-                    if noise is None:
-                        split = (*traced, len(direct), 1 + bases, direct.shape[-1])
-                        noise = _NoiseScratch(
-                            _memmap(scratch / "noise_transfer.npy", np.float32, split),
-                            _memmap(scratch / "shadow.npy", np.float32, (rows, columns)),
-                        )
-                    noise.transfer[(*where, slice(None), 0)] = np.moveaxis(direct, 0, 2)
-                    noise.transfer[(*where, slice(None), slice(1, None))] = np.moveaxis(
-                        sky, (0, 1), (2, 3)
-                    )
-                # the surroundings and the truth are the frame's own
-                cropped = frame.crop(window, tile)
-                if cropped is None:
-                    continue
-                inside, framed = _slices(cropped[0]), cropped[1]
-                accumulator.add(framed.transfer)
-                if noise is not None:
-                    noise.shadow_fraction[inside] = framed.truth["shadow_fraction"]
-                for name, array in truth.items():
-                    key = name if name == "surface_reflectance" else _TRUTH_LAYERS[name][0]
-                    array[inside] = framed.truth[key]
-    finally:
-        pool.shutdown(cancel_futures=True)
+
+    def take(window: Window, tile: RenderTile) -> None:
+        nonlocal noise
+        where = _slices(window)
+        put_transfer(transfer, tile.transfer, where)
+        if tile.noise is not None:
+            if noise is None:
+                groups, k = len(tile.noise.k_dir), tile.noise.k_dir.shape[-1]
+                noise = _NoiseScratch(
+                    _memmap(
+                        scratch / "noise_transfer.npy",
+                        np.float32,
+                        (*traced, groups, 1 + bases, k),
+                    ),
+                    _memmap(scratch / "shadow.npy", np.float32, (rows, columns)),
+                )
+            put_noise(noise.transfer, tile.noise, where)
+        # the surroundings and the truth are the frame's own
+        cropped = frame.crop(window, tile)
+        if cropped is None:
+            return
+        inside, framed = _slices(cropped[0]), cropped[1]
+        accumulator.add(framed.transfer)
+        if noise is not None:
+            noise.shadow_fraction[inside] = framed.truth["shadow_fraction"]
+        for name, array in truth.items():
+            array[inside] = framed.truth[truth_key(name)]
+
+    def before(done: int) -> None:
+        tell(0.1 + 0.7 * done / len(order), f"rendering tile {done + 1} of {len(order)}")
+
+    trace_tiles(render, order, workers, check_cancelled, take, before)
     return transfer, truth, accumulator, noise
 
 
@@ -1052,14 +952,8 @@ def _assemble(
     step = max(1, STRIP_BYTES // (columns * plan.grid.size * 8 * 4))
     for start in range(0, rows, step):
         tell(0.8 + 0.15 * start / rows, f"assembling rows {start + 1} to {min(rows, start + step)}")
-        part = np.asarray(transfer[start : start + step], dtype=np.float64)
-        block = TransferBlock(
-            wavelength_nm=plan.transfer_nm,
-            k_dir=part[:, :, 0],
-            k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
-            row_offset=start,
-        )
-        where = slice(start, start + part.shape[0])
+        block = transfer_block(transfer[start : start + step], plan.transfer_nm, start)
+        where = slice(start, start + block.k_dir.shape[0])
         seen = truth["surface_reflectance"][where] if "surface_reflectance" in cubes else None
         made = _strip_cubes(
             plan, block, tables, environment, assembler, seen, factor, set(cubes), dn_seed
@@ -1091,10 +985,10 @@ def _strip_cubes(
     radiance = _radiance(block, tables, environment, assembler)
     # Rounding can leave a value an ulp below zero where nothing is lit.
     radiance = np.where(radiance < 0.0, 0.0, radiance)
-    means = np.asarray(_band_mean(radiance, plan), dtype=np.float32)
-    out: dict[str, NDArray[Any]] = {"radiance": means}
+    means = _band_mean(radiance, plan)
+    out: dict[str, NDArray[Any]] = {"radiance": np.asarray(means, dtype=np.float32)}
     if "toa_reflectance" in wanted:
-        out["toa_reflectance"] = np.asarray(_band_mean(radiance, plan) * factor, dtype=np.float32)
+        out["toa_reflectance"] = np.asarray(means * factor, dtype=np.float32)
     if "surface_reflectance" in wanted and surface_seen is not None:
         out["surface_reflectance"] = np.asarray(
             _band_mean(_to_grid(surface_seen, plan), plan), dtype=np.float32
@@ -1169,13 +1063,7 @@ def _assemble_blurred(
     whole = dataclasses.replace(environment, image_shape=(traced_rows, traced_columns))
     for start in range(0, traced_rows, step):
         tell(0.8 + 0.1 * start / traced_rows, "assembling")
-        part = np.asarray(transfer[start : start + step], dtype=np.float64)
-        block = TransferBlock(
-            wavelength_nm=plan.transfer_nm,
-            k_dir=part[:, :, 0],
-            k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
-            row_offset=start,
-        )
+        block = transfer_block(transfer[start : start + step], plan.transfer_nm, start)
         radiance = _radiance(block, tables, whole, assembler)
         radiance = np.where(radiance < 0.0, 0.0, radiance)
         where = slice(start, start + radiance.shape[0])
@@ -1458,7 +1346,7 @@ def _layers(
                     copy=False,
                 )
             )
-    for name, (_, _, kind, unit, nodata) in _TRUTH_LAYERS.items():
+    for name, (_, _, kind, unit, nodata) in TRUTH_LAYERS.items():
         if name in truth and name in outputs:
             layers.append(Layer(name, truth[name], kind, unit, None, nodata, copy=False))
     return tuple(layers)

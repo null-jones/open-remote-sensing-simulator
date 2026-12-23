@@ -36,6 +36,7 @@ from orss.services.run import pipeline as run_pipeline
 from orss.services.run.estimate import STRIP_BYTES
 from orss.services.run.renderer import RenderTile, Window
 from orss.services.run.spatial import Frame
+from orss.services.run.tiles import TRUTH_LAYERS, put_noise, truth_key
 
 if TYPE_CHECKING:
     from orss.services.run.streamed import _Run
@@ -131,8 +132,7 @@ class BlurredRows:
             if name == "surface_reflectance":
                 truth[name] = np.asarray(tile.truth[name], np.float32)
             else:
-                source, dtype = run_pipeline._TRUTH_LAYERS[name][:2]
-                truth[name] = np.asarray(tile.truth[source]).astype(dtype)
+                truth[name] = np.asarray(tile.truth[truth_key(name)]).astype(TRUTH_LAYERS[name][1])
         if run.made.noise_nm:
             run.note_shadows(where, tile.truth["shadow_fraction"])
         values = {**truth, **run.view_values(where, truth)}
@@ -193,8 +193,7 @@ class BlurredRows:
             run_pipeline._require_finite("radiance", row.sharp[part, columns], block.row_offset)
         if row.noise is not None:
             assert tile.noise is not None  # noqa: S101 - every tile of a run has it
-            row.noise[:, columns, :, 0] = np.moveaxis(tile.noise.k_dir, 0, 2)
-            row.noise[:, columns, :, 1:] = np.moveaxis(tile.noise.k_sky, (0, 1), (2, 3))
+            put_noise(row.noise, tile.noise, (slice(None), columns))
         row.missing -= window.rows * window.columns
 
     def _write_ready(self) -> None:

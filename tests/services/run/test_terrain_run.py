@@ -31,7 +31,8 @@ from orss.scene.placement import SEATING_BYTES
 from orss.services.geometry import check_run_file
 from orss.services.run import live, pipeline, terrain
 from orss.services.run.estimate import RunEstimate, estimate_run
-from orss.services.run.pipeline import PRODUCT_NAME, check_resources, execute_run
+from orss.services.run.execute import execute_run
+from orss.services.run.pipeline import PRODUCT_NAME, check_resources
 from orss.services.run.plan import RunPlan, load_run, plan_run
 from orss.services.run.renderer import PathHistoryBackend
 

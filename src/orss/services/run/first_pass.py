@@ -16,7 +16,6 @@ surroundings, so the difference made by two environments is, for any pixel with
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -29,6 +28,8 @@ from orss.render.view_assembly import ViewAssembler
 from orss.services.run import pipeline as run_pipeline
 from orss.services.run.estimate import first_pass_size
 from orss.services.run.plan import RunPlan
+from orss.services.run.renderer import RenderTile, Window
+from orss.services.run.tiles import trace_tiles
 
 __all__ = ["FirstPass", "Means", "error_bound", "run_first_pass"]
 
@@ -58,8 +59,10 @@ def run_first_pass(
     plan: RunPlan,
     made: run_pipeline._Prepared,
     check_cancelled: Callable[[], None] | None,
+    tell: Callable[[int, int], None] | None = None,
 ) -> FirstPass:
-    """Render the frame small and take its mean transfer as the surroundings."""
+    """Render the frame small and take its mean transfer as the surroundings. ``tell`` is given
+    the number of tiles done and of all of them, before each group of tiles."""
     frame = (plan.camera.rows, plan.camera.columns)
     rows, columns, spp = first_pass_size(
         *frame, plan.samples_per_pixel, plan.diffuse_limit is not None
@@ -75,16 +78,15 @@ def run_first_pass(
     accumulator = EnvironmentAccumulator((rows, columns), diffuse_limit=plan.diffuse_limit)
     windows = renderer.windows()
     workers = made.renderer.workers
-    pool = ThreadPoolExecutor(workers)
-    try:
-        for start in range(0, len(windows), workers):
-            pending = [pool.submit(renderer.render, w) for w in windows[start : start + workers]]
-            while check_cancelled and wait(pending, timeout=0.2).not_done:
-                check_cancelled()
-            for future in pending:
-                accumulator.add(future.result().transfer)
-    finally:
-        pool.shutdown(cancel_futures=True)
+
+    def take(window: Window, tile: RenderTile) -> None:
+        accumulator.add(tile.transfer)
+
+    def before(done: int) -> None:
+        if tell is not None:
+            tell(done, len(windows))
+
+    trace_tiles(renderer.render, windows, workers, check_cancelled, take, before)
     # as the environment of a small run, from these means
     environment = accumulator.finalize(
         made.tables,

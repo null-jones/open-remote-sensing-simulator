@@ -99,6 +99,7 @@ def install(probe: Probe) -> None:
     import orss.render.split as split
     import orss.render.terrain as terrain
     import orss.render.tracer as tracer
+    import orss.services.run.execute as execute
     import orss.services.run.pipeline as pipeline
     import orss.services.run.plan as plan
 
@@ -148,4 +149,4 @@ def install(probe: Probe) -> None:
     p(pipeline, "_render", "files")
     p(pipeline, "_write", "files")
     p(pipeline, "_simulate", "atmosphere")
-    p(pipeline, "execute_run", "files")
+    p(execute, "execute_run", "files")
