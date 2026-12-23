@@ -348,9 +348,7 @@ base('what is missing has the button where it is missing', async ({ page }) => {
     // The page updates by itself.
     await expect(spectraNote(page)).toHaveCount(0, { timeout: 60_000 });
     if (real) await expect(view.getByText('Colours missing')).toHaveCount(0, { timeout: 90_000 });
-    await expect(sunNote(page)).toContainText(
-      real ? 'No measured sun or gas bands.' : 'No measured sun.',
-    );
+    await expect(sunNote(page)).toContainText(real ? 'Sun and gas missing.' : 'No measured sun.');
     await expect(sunNote(page).getByRole('button', { name: /^Get data · / })).toBeVisible();
     await looks(page, 'd2-sun');
     await sunNote(page)
@@ -501,7 +499,7 @@ base('everything came with the application: nothing to get, and it is said', asy
     await looks(page, 'd7-included-about');
 
     // What only experts need is folded away, each with a button of its own.
-    const extra = about.getByRole('listitem').filter({ hasText: /OpenSpecLib|Serdyuchenko/i });
+    const extra = about.locator('details li');
     await expect(extra.first()).toBeHidden();
     await about.getByText('Extras').click();
     await expect(extra).toHaveCount(2);

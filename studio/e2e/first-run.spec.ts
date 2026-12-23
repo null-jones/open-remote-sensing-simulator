@@ -264,18 +264,20 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
       await expect(page.getByTestId('settings')).toContainText(text);
     for (const name of ['Asphalt', 'White', 'grass'])
       await expect(page.locator('.look-pins')).toContainText(name);
-    // The car's paint was typed in, the grass measured.
+    // The car's paint was typed in, the grass measured. By name: which pin is which comes from
+    // the scene, and changes with it.
     const pin = page.getByLabel('Picked pixel', { exact: true });
-    await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
-    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
-    await page.locator('.look-pin-row').nth(2).click();
+    const row = (name: string) => page.locator('.look-pins tr', { hasText: name });
+    await expect(row('White')).toContainText('≈');
+    await expect(row('grass')).not.toContainText('≈');
+    await row('grass').locator('.look-pin-row').click();
     await expect(pin).not.toContainText('Not measured');
-    await page.locator('.look-pin-row').nth(1).click();
+    await row('White').locator('.look-pin-row').click();
     await expect(pin).toContainText('≈ Not measured');
     // The mark holds in radiance, and stays off the measured grass.
     await page.getByRole('radio', { name: 'Radiance' }).check({ force: true });
-    await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
-    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
+    await expect(row('White')).toContainText('≈');
+    await expect(row('grass')).not.toContainText('≈');
     await page.getByRole('radio', { name: 'Reflectance' }).check({ force: true });
     // Numbers stay under their bands whichever labels are on.
     const labels = page.getByRole('group', { name: 'Label layer' }).getByRole('radio');

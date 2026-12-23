@@ -11,7 +11,7 @@ export function SunAndGas() {
   return (
     <div className="notice row" role="note" aria-label="Sun and gases">
       <span>
-        {sun && gas ? 'No measured sun or gas bands.' : sun ? 'No measured sun.' : 'No gas bands.'}
+        {sun && gas ? 'Sun and gas missing.' : sun ? 'No measured sun.' : 'No gas bands.'}
       </span>
       <span className="ui ui-row data-actions">
         <GetData kinds={['sun', 'gas']} />
