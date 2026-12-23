@@ -95,9 +95,12 @@ OLI_TABLE4 = {
 EXPECTED = {
     "generic_vnir_swir_10nm",
     "landsat8_oli",
+    "safran_seeing230_ident",
     "sentinel2a_msi",
     "sentinel2b_msi",
     "sentinel2c_msi",
+    "worldview_legion",
+    *(f"wyvern_dragonette_00{n}" for n in range(1, 6)),
 }
 
 
@@ -120,6 +123,8 @@ def test_preset_validates_and_cites_its_source(preset_id: str) -> None:
     assert spec.metadata.name
     assert spec.metadata.references
     text = preset_text(preset_id)
+    if preset_id.startswith(("wyvern", "safran", "worldview")):
+        return  # test_public_presets.py says what these must say
     if preset_id.startswith("generic"):
         assert "no external source" in text
     else:

@@ -9,10 +9,12 @@
 - Guides:
     - Overview: guides/README.md
     - Web Studio: studio.md
+    - Sensor presets: sensors.md
     - Products: products.md
     - Datasets and image chips: datasets.md
     - Recipes: recipes.md
-    - Scenes from OpenStreetMap: osm.md
+    - A scene from OpenStreetMap: osm.md
+    - A scene on real terrain: terrain.md
     - Projects: projects.md
     - Jobs: jobs.md
     - Asset library: ASSET_LIBRARY.md

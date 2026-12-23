@@ -143,6 +143,22 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
             raise typer.Exit(code=1)
 
     @app.command()
+    def presets(
+        as_json: Annotated[
+            bool, typer.Option("--json", help="Print the list as JSON for machines.")
+        ] = False,
+    ) -> None:
+        """List the sensor and atmosphere presets, for `{preset: <id>}` in a run."""
+        from orss.services.catalog import list_all_presets
+
+        found = list_all_presets()
+        if as_json:
+            typer.echo(json.dumps([{"kind": p.kind, "id": p.id} for p in found], indent=2))
+        else:
+            for preset in found:
+                typer.echo(f"{preset.kind}  {preset.id}")
+
+    @app.command()
     def check(
         run: Annotated[Path, typer.Argument(help="The run document (run.yaml).")],
         plan: Annotated[
