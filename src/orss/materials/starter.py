@@ -29,6 +29,7 @@ import pyarrow.parquet as pq
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from orss import _os
 from orss.core import SpectralGrid
 from orss.errors import StarterPackDataError
 from orss.materials._build_entry import build_pack
@@ -209,7 +210,8 @@ def _collection_paths(folder: Path, collections: list[str]) -> list[Path]:
     missing = [p.name for p in paths if not p.is_file()]
     if missing:
         raise StarterPackDataError(
-            f"the OpenSpecLib folder {str(folder)!r} lacks {missing}. The starter pack is built "
+            f"the OpenSpecLib folder {_os.shown(folder)} lacks {missing}. The starter pack "
+            "is built "
             "from the OpenSpecLib v0.3.0 collection files: download them from the releases of "
             "https://github.com/null-jones/openspeclib into one folder, then pass it to "
             f"starter_pack(folder) or set {OPENSPECLIB_DIR_VARIABLE}."
@@ -254,7 +256,8 @@ def _listed(full: MaterialPack, wanted: dict[str, str], folder: Path) -> Materia
     )
     if wrong:
         raise StarterPackDataError(
-            f"{len(wrong)} of the {len(wanted)} starter spectra are missing from {str(folder)!r} "
+            f"{len(wrong)} of the {len(wanted)} starter spectra are missing from "
+            f"{_os.shown(folder)} "
             f"or are not in their class (for example {wrong[:5]}); the starter pack is defined "
             "against OpenSpecLib v0.3.0"
         )

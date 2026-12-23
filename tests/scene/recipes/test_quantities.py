@@ -38,7 +38,7 @@ def test_remaining_paint_matches_the_request(left: float) -> None:
 
 @pytest.mark.parametrize("wanted", [0.25, 1.0, 1.8])
 def test_crack_length_per_area_matches_the_request(wanted: float) -> None:
-    # The quantity is cracked area over crack width; see car_park._CRACK_AREA.
+    # The quantity is cracked area over crack width; see aisle._CRACK_AREA.
     found = []
     for seed in seeds(2, 8):
         document = car_park(bays=40, crack_m_per_m2=wanted, seed=seed, patch_share=0)
@@ -99,19 +99,60 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     new = set(layers(car_park(condition=0.0)))
     assert new == {
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
-        "verge",
+        # grass outside the lot is never one flat mixture
+        "verge", "verge_drier", "verge_edge",
+        # sound asphalt is not flat: paving passes and drawn-out bands show from the first day
+        "paving_strips", "bands_dark",
     }  # fmt: skip
     assert layers(car_park(condition=0.0))["bay_lines"]["paint_left"] == 1.0
     old = set(layers(car_park(condition=1.0)))
     assert {
-        "tyre_tracks", "drip_line", "oil_drips", "oil_stains", "patches", "trench", "cracks",
-        "cracks_sealed", "fatigue", "slabs_replaced", "foot_grime", "kerb_dirt", "silt", "dirt",
+        "tyre_tracks", "drip_line", "oil_drips", "oil_stains", "patches", "cracks",
+        "cracks_sealed", "fatigue", "slabs_replaced", "kerb_dirt", "dirt",
         "weeds", "litter", "verge_soil", "desire_path",
     } <= old  # fmt: skip
     assert all("dirt" not in o for o in car_park(condition=0.0)["objects"].values())
     assert any("dirt" in o for o in car_park(condition=1.0)["objects"].values())
-    assert set(layers(lawn(condition=0.0))) == {"mowing", "walks", "walk_joints"}
+    assert set(layers(lawn(condition=0.0))) == {
+        "mowing",
+        "walks",
+        "walk_joints",
+        "streaks_pale",
+        "streaks_dark",
+        "swathes_pale",
+        "swathes_dark",  # turf is never flat
+    }
     assert {
-        "weeds", "bare_patches", "trampled", "under_trees", "desire_margin", "desire_lines",
+        "weeds", "bare_straw", "bare_patches", "trampled", "under_trees", "desire_margin",
+        "desire_lines",
         "edge_wear", "overgrowth", "litter",
     } <= set(layers(lawn(condition=1.0)))  # fmt: skip
+
+
+def test_new_asphalt_has_soft_tone_and_paving_strips() -> None:
+    document = car_park(condition=0.0)
+    surface = document["materials"]["pavement"]
+    tone = surface["base"]["brightness"]
+    assert tone["cv"] >= 0.02  # the round part; the bands below carry the rest
+    assert max(tone["scales_m"]) <= 8.0
+    assert min(tone["scales_m"]) >= 1.0
+    strips = layers(document)["paving_strips"]
+    assert strips["fade_m"] > 0  # joints fade out along their length
+    long = [line for line in strips["polylines_m"] if line[-1][0] - line[0][0] > 21.0]
+    middles = np.sort([np.mean([p[1] for p in line]) for line in long])
+    passes = [g.mean() for g in np.split(middles, np.flatnonzero(np.diff(middles) > 2.0) + 1)]
+    assert np.ptp(np.diff(passes)) > 0.6  # passes of different widths do not repeat regularly
+    sway = [np.ptp([p[1] for p in line]) for line in strips["polylines_m"] if len(line) > 6]
+    assert 0.1 < np.median(sway) < 0.7  # a few decimetres over 10 to 20 m
+
+
+def test_soft_bands_run_along_the_aisles_four_to_eight_times_as_long_as_wide() -> None:
+    surface = layers(car_park(condition=0.3))
+    for name in ("bands_dark",):
+        band = surface[name]
+        ends = [(line[0], line[-1]) for line in band["polylines_m"]]
+        along, across = np.abs(np.diff(np.asarray(ends), axis=1))[:, 0].T
+        ratio = along / band["width_m"]
+        assert ratio.min() >= 4.3  # 5 to 8 before the wander moves the ends apart
+        assert ratio.max() <= 8.6
+        assert np.median(across / along) < np.tan(np.radians(5.0))

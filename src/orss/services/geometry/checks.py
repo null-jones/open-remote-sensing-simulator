@@ -20,8 +20,8 @@ from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
-from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import SceneSpec, TerrainGround
+from orss.scene.scatter import Bounds, Tables, expand_scatter
+from orss.scene.spec.models import SceneSpec, TableLayout, TerrainGround
 from orss.scene.terrain import coarse_shoulder, post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
@@ -115,6 +115,8 @@ class _Found:
     problems: list[GeometryProblem]
     flagged: dict[str, list[str]]
     """Thing to the codes of the problems that name it."""
+    tabled: frozenset[str] = frozenset()
+    """Things placed by a row of a table: they are moved there, not in the document."""
 
     def add(
         self,
@@ -350,7 +352,15 @@ def _overlapping(
         ]
         deepest = found_pairs[0]
         examples.append(
-            _how_to_part(items, mover, other, parts, float(reach[deepest]), float(shared[deepest]))
+            _how_to_part(
+                items,
+                mover,
+                other,
+                parts,
+                float(reach[deepest]),
+                float(shared[deepest]),
+                in_table=mover in found.tabled,
+            )
         )
     names = list(dict.fromkeys(name for pair in pairs for name in pair))
     found.add(
@@ -372,6 +382,7 @@ def _how_to_part(
     parts: Sequence[tuple[int, int]],
     reach: float,
     shared_m2: float = math.nan,
+    in_table: bool = False,
 ) -> str:
     """Which to move, which way and how far, so that the meeting parts (``(mover's, other's)``)
     come apart. The distance separates their world-aligned boxes, so it is enough for turned
@@ -392,7 +403,8 @@ def _how_to_part(
     where = ""
     if not grouped:
         now = float(items.translation[a, axis])
-        where = f" (translation_m {'x' if axis == 0 else 'y'} {_n(now)} to {_n(now + sign * need)})"
+        field = ("x_m", "y_m")[axis] if in_table else f"translation_m {'xy'[axis]}"
+        where = f" ({field} {_n(now)} to {_n(now + sign * need)}{' in its table' * in_table})"
     top = float(high[b, 2] - low[a, 2])
     approx = " (approximate: mesh bounding box)" if MESH in (items.kind[a], items.kind[b]) else ""
     how = f"overlap by {_n(reach)} m{approx}"
@@ -640,6 +652,8 @@ def check_geometry(
     mesh_bounds: Mapping[str, Bounds] | None = None,
     scatter_ids: Collection[str] = (),
     terrain: TerrainSurface | None = None,
+    tables: Tables | None = None,
+    table_ids: Collection[str] = (),
 ) -> GeometryReport:
     """Layout warnings for a scene, and with a ``sensor`` for what its camera sees.
 
@@ -652,6 +666,9 @@ def check_geometry(
             :func:`orss.services.specs.crosscheck.read_mesh_extents`). Objects with a mesh
             that is missing from it are left out, and the report says so.
         scatter_ids: scatter entries already expanded into ``scene``.
+        tables: the rows of each table entry that is not expanded yet (see
+            :func:`orss.services.specs.tables.read_tables`).
+        table_ids: the table entries among ``scatter_ids``.
 
     Returns:
         Counts, the extent of the objects and the problems (:data:`CONTACT_TOLERANCE_M` and the
@@ -664,9 +681,13 @@ def check_geometry(
     meshes = mesh_bounds or {}
     if scene.scatter:
         scatter_ids = tuple(scene.scatter)
-        scene = expand_scatter(scene, meshes)
+        table_ids = tuple(
+            name for name, e in scene.scatter.items() if isinstance(e.layout, TableLayout)
+        )
+        scene = expand_scatter(scene, meshes, tables)
     items = instances_of(scene, meshes)
-    found = _Found([], {})
+    # A copy is ``<entry>-<number or row id>``, and neither of those holds a '-'.
+    found = _Found([], {}, frozenset(n for n in scene.objects if n.rpartition("-")[0] in table_ids))
     notes: list[str] = []
     missing = len(scene.objects) - len(items)
     if missing:

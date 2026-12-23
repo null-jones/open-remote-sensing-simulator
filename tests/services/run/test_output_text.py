@@ -136,14 +136,16 @@ def test_the_command(
     runner = CliRunner()
     done = runner.invoke(app, ["run", run, "-o", str(tmp_path / "a")])
     assert done.exit_code == 0, done.output
+    assert "Data: no gas table" in done.stderr  # which data the run used
     assert done.stdout.rstrip().splitlines()[-1].startswith("Picture: ")
     assert "Warnings (" not in done.stdout
     if terminal:
         assert "\r[" in done.stderr
-        assert done.stderr.count("\n") <= 2  # the estimate, redrawn line left clean
+        # the sun, the gas table, the estimate and the redrawn line, left clean
+        assert done.stderr.count("\n") <= 4
     else:
         assert "\r" not in done.stderr
-        assert 3 <= done.stderr.count("\n") <= 14
+        assert 3 <= done.stderr.count("\n") <= 16
     quiet = runner.invoke(app, ["run", run, "-o", str(tmp_path / "b"), "--quiet"])
     assert "[" not in quiet.stderr
     verbose = runner.invoke(app, ["run", run, "-o", str(tmp_path / "c"), "-q", "--verbose"])

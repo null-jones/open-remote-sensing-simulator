@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orss import rust_core
+from orss import _os, rust_core
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
@@ -263,8 +263,8 @@ def memory_budget(settings: RenderSettings) -> int:
     if settings.memory_budget_bytes:
         return settings.memory_budget_bytes
     try:
-        physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
-    except (AttributeError, OSError, ValueError):  # pragma: no cover - not POSIX
+        physical = _os.physical_memory_bytes()
+    except (AttributeError, OSError, ValueError):  # pragma: no cover - it cannot be told
         physical = 8 * 2**30
     return int(min(physical // 4, 2 * 2**30))
 

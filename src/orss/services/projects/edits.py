@@ -11,7 +11,13 @@ import os
 import re
 from dataclasses import dataclass
 
-from orss.errors import DocumentNotFoundError, HandEditNotDiscardableError, OrssError
+from orss import _os
+from orss.errors import (
+    DocumentEditedError,
+    DocumentNotFoundError,
+    HandEditNotDiscardableError,
+    OrssError,
+)
 from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
 from orss.services.projects._store import (
@@ -156,6 +162,14 @@ class FileEditContent:
     """The current text still validates, so it can be restored over another revision."""
 
 
+def _peek(layout: Layout, kind: DocumentKind, name: str) -> bytes | None:
+    """:func:`read_view` for showing and refusing: ``None`` for a file that cannot be read."""
+    try:
+        return read_view(layout, kind, name)
+    except DocumentEditedError:
+        return None
+
+
 @public
 def file_edit_content(root: str | os.PathLike[str], kind: str, name: str) -> FileEditContent:
     """What :func:`take_in_edits` would make of the file under ``documents/``.
@@ -169,10 +183,10 @@ def file_edit_content(root: str | os.PathLike[str], kind: str, name: str) -> Fil
     head = head_revision(layout, doc_kind, name)
     state = view_state(layout, doc_kind, name, head)
     path = layout.documents_dir(doc_kind) / f"{name}.yaml"
-    data = read_view(layout, doc_kind, name)
+    data = _peek(layout, doc_kind, name)
     if state is None:
         # A file that is there and cannot be read differs for all anyone knows.
-        if data is not None or path.is_symlink() or not path.is_file():
+        if data is not None or _os.is_link_path(path) or not path.is_file():
             raise DocumentNotFoundError(
                 f"the file of the {doc_kind} document {name!r} has no hand edit"
             )
@@ -339,10 +353,10 @@ def discard_document_edit(root: str | os.PathLike[str], kind: str, name: str) ->
 def _require_keepable(layout: Layout, kind: DocumentKind, name: str) -> None:
     """Refuse to discard a file of which no copy can be kept, or that was never saved."""
     path = layout.documents_dir(kind) / f"{name}.yaml"
-    if path.is_symlink() or not path.is_file():
+    if _os.is_link_path(path) or not path.is_file():
         return
     shown = _path(kind, name)
-    data = read_view(layout, kind, name)
+    data = _peek(layout, kind, name)
     if data is None or len(data) > MAX_DOCUMENT_BYTES:
         why = "cannot be read" if data is None else f"is over {MAX_DOCUMENT_BYTES} bytes"
         raise HandEditNotDiscardableError(

@@ -21,11 +21,21 @@ _STATE = {
     "installed": "there",
     "partial": "partly there",
     "missing": "missing",
-    "elsewhere": "not looked for",
+    "included": "included with ORSS",
+    "elsewhere": "in use from elsewhere",
+}
+_HEADINGS = {
+    "fetch": "Fetched by `orss data get`",
+    "build": "Comes with ORSS; `orss data get NAME` builds it here with your own HITRAN key",
+    "manual": "Fetch these yourself",
 }
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
 _YES = typer.Option("--yes", "-y", help="Do not ask first.")
 _NAME = typer.Argument(help="A name from `orss data list`.")
+_SOME_NAME = typer.Argument(help="A name from `orss data list`; without one, all that is missing.")
+
+
+_IMPORT_HINT = "Or fetch the files on another computer and use `orss data import`."
 
 
 def _mb(size: int) -> str:
@@ -47,20 +57,24 @@ def _status(catalogue: Catalogue | None, name: str) -> DataStatus:
 
 def _lines(found: tuple[DataStatus, ...]) -> list[str]:
     lines = []
-    for kind in ("fetch", "manual"):
-        lines.append(
-            "Fetched by `orss data get NAME`" if kind == "fetch" else "Fetch these yourself"
-        )
-        for status in (s for s in found if s.kind == kind):
+    for kind in ("fetch", "build", "manual"):
+        of_kind = [s for s in found if s.kind == kind]
+        if not of_kind:
+            continue
+        lines.append(_HEADINGS[kind])
+        for status in of_kind:
             size = "" if status.bytes is None else f"  {_mb(status.bytes)}"
-            used = status.in_use is not None and status.state != "installed"
-            state = "in use from elsewhere" if used else _STATE[status.state]
+            state = _STATE[status.state]
+            if status.kind == "manual" and status.in_use is not None:
+                state = "in use from elsewhere"
             lines.append(f"  {status.name}  {state}{size}  {status.title}")
             lines.append(f"      for: {status.purpose}")
             if status.in_use is not None:
                 lines.append(f"      in use: {status.in_use} ({status.in_use_from})")
-            if kind == "fetch":
+            if kind != "manual":
                 lines.append(f"      licence: {status.licence}")
+                if status.notice:
+                    lines.append(f"      notice: {status.notice}")
                 lines.append(f"      data folder: {status.path}")
             else:
                 lines.append(f"      from: {status.page}")
@@ -93,6 +107,8 @@ def _run(work: Callable[[], None]) -> None:
         raise typer.Exit(code=1) from None
     except (DataError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
+        if getattr(exc, "reason", "") == "unreachable":
+            typer.echo(_IMPORT_HINT, err=True)
         raise typer.Exit(code=2) from None
     except KeyboardInterrupt:
         typer.echo("\ninterrupted; what was downloaded is kept, run again to go on", err=True)
@@ -113,6 +129,13 @@ def _progress() -> tuple[Callable[[DataProgress], None], ProgressLine]:
     return show, console_line
 
 
+#: two lines, for a gas table that cannot be built without a key
+KEY_HELP = (
+    "No HITRAN key: register (free) at https://hitran.org and copy the key from your profile page."
+    "\nSave it in ~/.config/orss/hitran_api_key and run: chmod 600 ~/.config/orss/hitran_api_key"
+)
+
+
 def _finish(status: DataStatus, as_json: bool, *, installed: bool) -> None:
     if as_json:
         typer.echo(json.dumps(_as_dict(status), indent=2))
@@ -120,10 +143,119 @@ def _finish(status: DataStatus, as_json: bool, *, installed: bool) -> None:
         where = f"in {status.path}"
         said = f"Installed {status.name}" if installed else f"{status.name} is already"
         typer.echo(f"{said} {where}")
-        typer.echo(
-            "`orss run` and `orss serve` find it without a setting; restart a server that is "
-            "running."
+        typer.echo("`orss run` and `orss serve` find it without a setting; a running server too.")
+
+
+def _describe(status: DataStatus, replaces: tuple[str, ...]) -> None:
+    """What, from where, under what terms, how much and where to, before it is asked."""
+    typer.echo(f"{status.name}: {status.title}. {status.purpose}", err=True)
+    typer.echo(f"  from: {status.page}", err=True)
+    typer.echo(f"  terms: {status.licence}", err=True)
+    for file in status.files:
+        typer.echo(f"  {file.file}: {file.licence}", err=True)
+    if replaces:
+        typer.echo(f"  replaces: {', '.join(replaces)}", err=True)
+    if status.kind == "build":
+        size = f"about {_mb(status.bytes or 0)}, about {status.minutes} minutes to build"
+    else:
+        size = (
+            f"{_mb(status.bytes or 0)}, {_mb((status.bytes or 0) - status.present_bytes)} to fetch"
         )
+    typer.echo(f"  size: {size}", err=True)
+    typer.echo(f"  goes to: {status.path}", err=True)
+
+
+def _get(catalogue: Catalogue | None, name: str | None, *, yes: bool, as_json: bool) -> None:
+    """Everything missing, or one data set. Exit 2 if anything failed."""
+    from orss.services.data import load_catalogue, plan_install
+    from orss.services.data_setup import (
+        SetupProgress,
+        data_listing,
+        fetch_data,
+        hitran_key_problem,
+        is_built,
+        plan_setup,
+    )
+
+    catalogue = catalogue or load_catalogue()
+    names = None if name is None else [name]
+    builds = {b.name for b in catalogue.built if b.ready is None}
+    plan = plan_setup(names, catalogue, build=name is not None)
+    listed = data_listing(catalogue)
+    # a gas table that is not here is not built unasked
+    absent = ("missing", "partial")
+    lacking = [s for s in listed if s.name in builds and s.state in absent]
+    todo = []
+    for status in plan:
+        replaces: tuple[str, ...] = ()
+        if status.name in builds:
+            if is_built(status.name, catalogue):
+                continue
+        else:
+            found = plan_install(status.name, catalogue)
+            if not found.needed:
+                continue  # by checksum: nothing to ask about
+            replaces = found.replaces
+            status = dataclasses.replace(
+                status, present_bytes=(status.bytes or 0) - found.fetch_bytes
+            )
+        todo.append((status, replaces))
+    for status, replaces in todo:
+        _describe(status, replaces)
+    if todo:
+        typer.echo("citations: orss data list --json", err=True)
+        total = sum((s.bytes or 0) - (0 if s.kind == "build" else s.present_bytes) for s, _ in todo)
+        typer.echo(f"total to fetch: {_mb(max(total, 0))}", err=True)
+        if not yes:
+            _confirm("Download?", "nothing was downloaded")
+    show = ProgressLine(
+        lambda text: typer.echo(text, nl=False, err=True),
+        terminal=typer.get_text_stream("stderr").isatty(),
+    )
+
+    def progress(p: SetupProgress) -> None:
+        show(p.fraction, p.text)
+
+    try:
+        done = fetch_data(names, catalogue, progress=progress, build=name is not None)
+    finally:
+        show.clear()
+    asked = {s.name for s, _ in todo}
+    now = {s.name: s for s in data_listing(catalogue)}
+    if as_json and name is not None and done.ok:
+        typer.echo(json.dumps(_as_dict(now[name]), indent=2))
+    elif as_json:
+        typer.echo(json.dumps([dataclasses.asdict(i) for i in done.items], indent=2))
+    else:
+        for item in done.items:
+            if item.outcome == "failed":
+                typer.echo(f"{item.name}: failed", err=True)
+                typer.echo(f"error: {item.detail}", err=True)
+            elif item.name in asked:
+                typer.echo(f"Installed {item.name} in {now[item.name].path}")
+            elif name is not None:
+                typer.echo(f"{item.name} is already in {now[item.name].path}")
+        if name is None and not todo:
+            typer.echo("Everything ORSS can fetch is here.")
+        if name is None and lacking:
+            typer.echo(
+                f"Not included, and not fetched: {', '.join(s.title for s in lacking)}. "
+                f"`orss data get {lacking[0].name}` builds it."
+            )
+            if hitran_key_problem() is not None:
+                typer.echo(KEY_HELP)
+        if done.items and done.ok:
+            typer.echo(
+                "`orss run` and `orss serve` find it without a setting; a running server too."
+            )
+    failed = [i for i in done.items if i.outcome == "failed"]
+    if any(i.reason == "unreachable" for i in failed):
+        typer.echo(_IMPORT_HINT, err=True)
+    if any(i.name in builds for i in failed) and (problem := hitran_key_problem()):
+        typer.echo(f"{problem}\n{KEY_HELP}", err=True)
+    if failed:
+        typer.echo("Run the same command again to go on with what failed.", err=True)
+        raise typer.Exit(code=2)
 
 
 def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> None:
@@ -147,39 +279,13 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
 
     @data_app.command("get")
     def get_command(
-        name: Annotated[str, _NAME],
+        name: Annotated[str | None, _SOME_NAME] = None,
         yes: Annotated[bool, _YES] = False,
         as_json: Annotated[bool, _JSON] = False,
     ) -> None:
-        """Download a data set, after saying from where, how much and under what licence."""
+        """Get data, after saying what, from where, how much and under what terms."""
 
-        def work() -> None:
-            from orss.services.data import get_data, plan_install
-
-            status = _status(catalogue, name)
-            # by checksum, not by size: nothing is downloaded that was not asked about
-            plan = plan_install(name, catalogue)
-            if plan.needed:
-                typer.echo(f"{status.title}: {status.purpose}", err=True)
-                typer.echo(f"from: {status.page}", err=True)
-                for file in status.files:
-                    typer.echo(f"  {file.file}: {file.licence}", err=True)
-                typer.echo("citations: orss data list --json", err=True)
-                if plan.replaces:
-                    typer.echo(f"replaces: {', '.join(plan.replaces)}", err=True)
-                typer.echo(f"size: {_mb(status.bytes or 0)}, {_mb(plan.fetch_bytes)} to fetch",
-                           err=True)  # fmt: skip
-                typer.echo(f"goes to: {plan.path}", err=True)
-                if not yes:
-                    _confirm("Download?", "nothing was downloaded")
-            show, line = _progress()
-            try:
-                done = get_data(name, catalogue, progress=show)
-            finally:
-                line.clear()
-            _finish(done, as_json, installed=plan.needed)
-
-        _run(work)
+        _run(lambda: _get(catalogue, name, yes=yes, as_json=as_json))
 
     @data_app.command("import")
     def import_command(

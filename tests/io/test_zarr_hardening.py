@@ -511,6 +511,9 @@ def read_in_subprocess(*stores: Path) -> tuple[list[str], int]:
     return outcomes, int(growth)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_b2_memory_baseline_legitimate_read_grows_nothing(tmp_path: Path) -> None:
     """B2: control for the measurement below: a normal read adds far less than the bound."""
     store = write_zarr(make_product(), tmp_path, "ok.zarr")
@@ -536,6 +539,9 @@ BOMB_FRAMES = [
 ]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_b2_decoding_memory_is_bounded_by_the_declared_chunk_size(tmp_path: Path) -> None:
     """B2(b) (WP-1.7i item 13: one subprocess reads all five bombs, was five): the peak
     resident memory (ru_maxrss) of reading chunks of 120 declared bytes does not grow past 12 MiB
@@ -900,6 +906,8 @@ def test_review_plain_file_is_not_a_product(tmp_path: Path) -> None:
     with pytest.raises(CorruptProductError, match="not a directory"):
         read_zarr(f)
     fifo = tmp_path / "fifo.zarr"
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(fifo)
     with pytest.raises(UnsafePathError, match="special file"):  # WP-1.7i item 6
         read_zarr(fifo)

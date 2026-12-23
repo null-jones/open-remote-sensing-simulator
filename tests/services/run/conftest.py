@@ -101,7 +101,7 @@ def plate_scene(reflectance: float = 0.3) -> dict[str, Any]:
 
 def files_of(directory: Path) -> dict[str, bytes]:
     return {
-        str(p.relative_to(directory)): p.read_bytes()
+        p.relative_to(directory).as_posix(): p.read_bytes()
         for p in sorted(directory.rglob("*"))
         if p.is_file()
     }

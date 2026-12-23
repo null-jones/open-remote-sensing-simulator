@@ -17,7 +17,8 @@ from typing import Literal
 
 from pydantic import JsonValue, ValidationError
 
-from orss.errors import JobCancelledError, JobError, SpecError, UnsafeJobOutputError
+from orss import _os
+from orss.errors import DataError, JobCancelledError, JobError, SpecError, UnsafeJobOutputError
 from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import MAX_OUTCOME_BYTES, JobRecord, OutcomeFile
 from orss.services.jobs._project import current_project_id
@@ -60,7 +61,11 @@ def _failure(exc: BaseException) -> JobErrorInfo:
             for i in [i for i in exc.issues if i.is_error][:_MAX_ISSUES]
         )
     return JobErrorInfo(
-        code="disk_full" if _disk_full(exc) else "operation_failed",
+        code="disk_full"
+        if _disk_full(exc)
+        else exc.code
+        if isinstance(exc, DataError)
+        else "operation_failed",
         message=f"{type(exc).__name__}: {exc}",
         field_errors=issues,
         exception_type=type(exc).__name__,
@@ -92,7 +97,7 @@ def prepare_output_dir(record: JobRecord, jobs_root: Path) -> tuple[Path | None,
         if str(expected) != record.output_dir:
             raise UnsafeJobOutputError(
                 f"output directory {record.output_dir!r} does not match the project layout "
-                f"{str(expected)!r}"
+                f"{_os.shown(expected)}"
             )
         if record.project_id is not None and current_project_id(record.project_root) != (
             record.project_id
@@ -113,7 +118,7 @@ def prepare_output_dir(record: JobRecord, jobs_root: Path) -> tuple[Path | None,
                 "of its own"
             )
     except BaseException:
-        os.close(fd)
+        _os.close(fd)
         raise
     return path, fd
 
@@ -140,6 +145,10 @@ def run_job(jobs_dir: str, job_id: str, lock_fd: int | None = None) -> int:
     error: JobErrorInfo | None = None
     fd: int | None = None
     try:
+        if "ORSS_FOUND" in os.environ:  # data may have been fetched since the server started
+            from orss.services.find_data import refresh_data
+
+            refresh_data()
         operation = resolve_spec(record.operation)
         parameters = operation.parameters_model.model_validate(record.parameters)
         output_dir, fd = prepare_output_dir(record, store.root)
@@ -172,7 +181,7 @@ def run_job(jobs_dir: str, job_id: str, lock_fd: int | None = None) -> int:
     finally:
         if fd is not None:
             with contextlib.suppress(OSError):
-                os.close(fd)
+                _os.close(fd)
     outcome = OutcomeFile(kind=kind, result=result, error=error, finished_utc=utc_now())
     text = outcome.model_dump_json()
     if len(text.encode("utf-8")) > MAX_OUTCOME_BYTES:

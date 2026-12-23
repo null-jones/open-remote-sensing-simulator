@@ -246,16 +246,17 @@ def _object_path(scene: SceneSpec, expanded: SceneSpec, pointer: str | None, mes
         pointer = f"/objects/{named[1]}"
     parts = pointer.split("/")
     if len(parts) > 2 and parts[1] == "objects" and parts[2] not in scene.objects:
-        for name in sorted(scene.scatter or {}, key=len, reverse=True):
-            if parts[2].startswith(name):
-                copy = expanded.objects.get(parts[2])
-                if "detail" not in parts or copy is None:
-                    return f"/scatter/{name}"
-                for number, choice in enumerate(scene.scatter[name].choices):
-                    if (choice.geometry, choice.detail) == (copy.geometry, copy.detail):
-                        rest = "/".join(parts[3:])
-                        return f"/scatter/{name}/choices/{number}/{rest}"
+        # A copy is ``<entry>-<number or row id>``, and neither of those holds a '-'.
+        name = parts[2].rpartition("-")[0]
+        if name in (scene.scatter or {}):
+            copy = expanded.objects.get(parts[2])
+            if "detail" not in parts or copy is None:
                 return f"/scatter/{name}"
+            for number, choice in enumerate(scene.scatter[name].choices):
+                if (choice.geometry, choice.detail) == (copy.geometry, copy.detail):
+                    rest = "/".join(parts[3:])
+                    return f"/scatter/{name}/choices/{number}/{rest}"
+            return f"/scatter/{name}"
     return pointer
 
 
@@ -290,19 +291,19 @@ def materials_problem() -> str | None:
             with Path(pack).open("rb") as handle:
                 magic = handle.read(4)
         except OSError as exc:
-            return f"the file {MATERIAL_PACK_VARIABLE} names cannot be read ({exc.strerror})"
-        return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
+            return f"the configured material pack cannot be read ({exc.strerror})"
+        return None if magic == b"PAR1" else "the configured material pack is not a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
+        return "no material spectra are set up; surfaces take their measured reflectance from them"
     if not Path(folder).is_dir():
-        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
+        return "the configured spectral library folder does not exist"
     try:
         starter_sources()
     except StarterPackDataError:
         names = sorted(f"{n}.parquet" for n in load_starter_definition().collections)
         lacking = [n for n in names if not (Path(folder) / n).is_file()]
-        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names lacks {', '.join(lacking)}"
+        return f"the configured spectral library folder lacks {', '.join(lacking)}"
     return None
 
 
@@ -639,7 +640,7 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
     """``(name, copies, triangles)`` of the largest set of like objects: a scatter entry, a
     group, or objects whose names differ only in a number."""
     found: dict[str, tuple[int, int]] = {}
-    scattered = sorted(document.scatter or {}, key=len, reverse=True)
+    scattered = document.scatter or {}
     stored = plan_storage(
         [len(m.faces) for m in scene.meshes],
         [i.mesh for i in scene.instances],
@@ -652,7 +653,7 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
         written = document.objects.get(name)
         if written is not None and written.group:
             key = written.group
-        elif written is None and (entry := next((s for s in scattered if name.startswith(s)), "")):
+        elif written is None and (entry := name.rpartition("-")[0]) in scattered:
             key = entry
         else:
             key = re.sub(r"[-_ ]?\d+$", "", name) or name
@@ -720,12 +721,7 @@ def plan_run(
         detector = detector_parameters_from_spec(sensor)
 
     if solar_1au is None:
-        sun = open_solar()
-        solar_1au = sun.spectrum
-        if sun.note:
-            warnings.append(
-                Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
-            )
+        solar_1au = open_solar().spectrum
     ground = _ground(bundle, base, scene_dir, camera, blur.margin(camera.rows, camera.columns))
     seen = bundle
     if ground is not None:

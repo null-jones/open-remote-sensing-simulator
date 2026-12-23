@@ -418,7 +418,7 @@ def _verdict(
     if check.get("warnings"):
         return (
             "every check passed, but every chip is limited: " + "; ".join(check["warnings"]),
-            "set ORSS_SOLAR_SPECTRUM and ORSS_GAS_TABLE for the server and build again",
+            "fetch the measured sun and the gas table and build again",
         )
     return (
         "complete and every check passed",

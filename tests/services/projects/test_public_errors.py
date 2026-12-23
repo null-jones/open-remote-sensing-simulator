@@ -194,7 +194,7 @@ CASES: dict[str, tuple[Case, type[OrssError]]] = {
     "content_not_text": (lambda r, t: save_document(r, "scene", "x", 12), OrssError),  # type: ignore[arg-type]
 }
 
-_NEEDS_UNPRIVILEGED = os.geteuid() == 0
+_NEEDS_UNPRIVILEGED = not hasattr(os, "geteuid") or os.geteuid() == 0
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -207,7 +207,7 @@ def test_every_failure_is_an_orss_error(root: Path, scene_text: str, name: str) 
     assert str(info.value)
 
 
-@pytest.mark.skipif(_NEEDS_UNPRIVILEGED, reason="root ignores directory permissions")
+@pytest.mark.skipif(_NEEDS_UNPRIVILEGED, reason="root and Windows ignore directory permissions")
 @pytest.mark.parametrize(
     "operation",
     ["save", "list", "describe", "verify", "history", "list_cursor"],

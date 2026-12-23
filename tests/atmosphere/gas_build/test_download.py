@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -29,6 +30,7 @@ def test_a_missing_key_says_how_to_make_the_file(tmp_path: Path) -> None:
         hitran.read_api_key({}, tmp_path / "absent")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no mode to open to others")
 def test_a_key_file_others_can_read_is_refused(key_file: Path) -> None:
     key_file.chmod(0o644)
     with pytest.raises(GasBuildError, match="other users"):
@@ -125,6 +127,9 @@ def test_unsafe_file_names_are_refused(tmp_path: Path) -> None:
         client.cia_file("../x.cia", tmp_path / "x")
 
 
+CIA_TEXT = f"{'O2-Air':>20}{1000:10}{2000:10}{2:7}{296:7}\n1000.0 1.0e-46\n2000.0 1.0e-46\n"
+
+
 class FakeClient:
     def __init__(self, records) -> None:
         self.records = records
@@ -142,7 +147,7 @@ class FakeClient:
 
     def cia_file(self, name: str, target: Path) -> None:
         self.calls.append(name)
-        target.write_text("x")
+        target.write_text(CIA_TEXT)
 
 
 @pytest.mark.usefixtures("fake_hapi")
@@ -251,3 +256,65 @@ def test_the_command_reports_a_missing_key_and_fails(
     monkeypatch.setenv("HOME", str(tmp_path))
     assert command.main(["--data-dir", str(tmp_path / "data")]) == 1
     assert "no HITRAN API key" in capsys.readouterr().err
+
+
+class Response(io.BytesIO):
+    """A body with the headers a server sends."""
+
+    def __init__(self, body: bytes, **headers: str) -> None:
+        super().__init__(body)
+        self.headers = {k.replace("_", "-"): v for k, v in headers.items()}
+
+
+@pytest.mark.parametrize(
+    ("body", "headers", "said"),
+    [
+        (b"x" * 40, {"Content_Length": "100"}, "cut off"),
+        (b"<html>sign in</html>", {"Content_Type": "text/html"}, "web page"),
+        (b"  <!DOCTYPE html>", {}, "web page"),
+    ],
+    ids=["cut", "page-by-type", "page-by-content"],
+)
+def test_a_cut_off_file_or_a_web_page_is_refused(
+    tmp_path: Path, body: bytes, headers: dict[str, str], said: str
+) -> None:
+    """WP-2.14l AC3: nothing is left under the name."""
+    client = hitran.HitranClient(lambda: KEY, lambda url: Response(body, **headers))
+    with pytest.raises(GasBuildError, match=said):
+        client.cia_file("O2-air_2024.cia", tmp_path / "a.cia")
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_file_above_the_size_limit_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l AC3: a file as long as announced but larger than any HITRAN sends."""
+    monkeypatch.setattr(hitran, "MAX_DOWNLOAD_BYTES", 10)
+    client = hitran.HitranClient(lambda: KEY, lambda url: io.BytesIO(b"x" * 11))
+    with pytest.raises(GasBuildError, match="larger than"):
+        client.cia_file("O2-air_2024.cia", tmp_path / "a.cia")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.usefixtures("fake_hapi")
+@pytest.mark.parametrize("name", ["H2O.data", "O2-air_2024.cia"])
+def test_a_bad_file_is_deleted_and_not_recorded(tmp_path: Path, records, name: str) -> None:
+    """WP-2.14l AC3: the next run asks for it again."""
+
+    class Bad(FakeClient):
+        def transitions(self, iso_ids, low, high, results_dir, target):  # type: ignore[no-untyped-def]
+            super().transitions(iso_ids, low, high, results_dir, target)
+            if target.name == name:
+                target.write_text("cut short\n")
+
+        def cia_file(self, wanted: str, target: Path) -> None:
+            super().cia_file(wanted, target)
+            if wanted == name:
+                target.write_text("")
+
+    with pytest.raises(GasBuildError):
+        lines.download_all(tmp_path, Bad(records), lambda _: None)
+    assert not (tmp_path / name).exists()
+    assert name not in lines.read_manifest(tmp_path)["files"]
+    lines.download_all(tmp_path, FakeClient(records), lambda _: None)
+    assert name in lines.read_manifest(tmp_path)["files"]

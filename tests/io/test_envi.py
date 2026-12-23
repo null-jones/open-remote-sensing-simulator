@@ -704,7 +704,10 @@ def test_missing_parent_directory(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_read_only_parent_directory(tmp_path: Path) -> None:
     """WP-1.7 AC6: a read-only directory gives ProductWriteError and leaves nothing behind."""
     target = tmp_path / "ro"

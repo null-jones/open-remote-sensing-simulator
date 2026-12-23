@@ -343,7 +343,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
 | `seed` | Seed for random surfaces and per-object draws, default 0 |
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
-| `objects` | By object id, at most 5000 (copies from `scatter` included) |
+| `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
@@ -627,7 +627,7 @@ scatter:
 | `rotation_deg`, `scale` | Ranges `[min, max]` |
 | `seed` | Default 0 |
 | `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `dirt` |
-| `layout` | `{type: random}` (default) or `rows` |
+| `layout` | `{type: random}` (default), `rows` or [`table`](#tables-of-places) |
 
 **Rows** place copies in order, for parked cars, orchards or solar arrays:
 
@@ -647,7 +647,82 @@ scatter:
 
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
-Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 5000 objects and copies.
+Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+
+#### Tables of places
+
+Places that are mapped or measured (from a GIS, a survey, a script) can come from a CSV file
+beside the scene, one object a row:
+
+<!-- file: places.csv -->
+```csv
+id,choice,x_m,y_m,heading_deg
+v1,van,12.3,-4.2,87.5
+v2,van,18.9,-4.0,92
+c1,car,-8,6.5,0
+```
+
+The header is exactly `id,choice,x_m,y_m,heading_deg`: a unique id of lower-case letters, digits
+and `_` (the copy is named `<entry>-<id>`), the `name` of one of the entry's choices, metres east
+and north, and degrees counter-clockwise from east. This checks the file and copies it beside the
+scene under a name that holds its hash:
+
+<!-- run -->
+```bash
+orss scene import-table places.csv --beside .
+```
+
+<!-- output -->
+```text
+wrote tables/places.80622cfe04487d65.csv: 3 places; choices: car, van
+layout: {type: table, path: tables/places.80622cfe04487d65.csv, sha256: 80622cfe04487d65fd3f884899315460ebeb8cc3de35aa2c3303f9eb24f593a2}
+```
+
+Put the printed `layout` in a scatter entry. It needs no `region`, and every choice a `name`:
+
+<!-- file: yard.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: soil}
+materials: {soil: {reflectance: 0.2}, paint: {reflectance: 0.5}}
+scatter:
+  yard:
+    layout: {type: table, path: tables/places.80622cfe04487d65.csv, sha256: 80622cfe04487d65fd3f884899315460ebeb8cc3de35aa2c3303f9eb24f593a2}
+    choices:
+      - {name: van, geometry: {type: box, size_m: [5.2, 2, 2.1]}, material: paint, semantic_class: van}
+      - {name: car, geometry: {type: box, size_m: [4.5, 1.8, 1.5]}, material: paint, semantic_class: car}
+```
+
+<!-- run -->
+```python
+from pathlib import Path
+
+from orss.services.specs.crosscheck import expand_scene
+from orss.services.specs.documents import load_file
+
+for name, obj in expand_scene(load_file(Path("yard.yaml")), Path(".")).objects.items():
+    print(name, obj.instance_id, obj.semantic_class)
+```
+
+<!-- output -->
+```text
+yard-c1 3 car
+yard-v1 1 van
+yard-v2 2 van
+```
+
+- `count`, `density_per_ha`, `min_spacing_m`, `rotation_deg`, `scale` and `weight` do not apply.
+- Rows are placed as written and may overlap; random and `rows` entries keep clear of them.
+- Instance ids follow the order of the rows: reordering the file renumbers the instance mask.
+- The scene's input hash covers the path and the SHA-256, so renaming the file or changing its
+  line ends changes the hash, though not the pixels.
+- A table is never edited in place: change a copy and import it again. It gets a new name, so old
+  revisions of the scene still find their table. No file is ever overwritten.
+- The file is read when a run is checked or loaded, as meshes are. It is refused if missing,
+  linked, changed (the SHA-256 differs), over 32 MB a scene, or wrong in any value, which names
+  the row and column.
 
 ### Sensor fields
 
@@ -779,6 +854,7 @@ When a run is loaded with its documents:
 | `spectrum_outside_grid` | A tabulated material misses the bands' cores | It misses part of the grid |
 | `thermal_not_simulated` | A band or the grid ends beyond 2600 nm ([ADR-0007](../development/adr/0007-thermal.md)) | |
 | `missing_dependency` | `dn` without an aperture | |
+| `missing_spectra` | a run of measured materials with no spectra installed | |
 | `elevation_mismatch` | | Scene origin and atmosphere surface more than 200 m apart |
 | `aerosol_profile_sensitive` | | Sensor below 3000 m, `aod_550nm` above 0.3, no scale height given: up to 14 % difference |
 
