@@ -572,7 +572,8 @@ def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
 
 def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]) -> None:
     """WP-0.1 AC7: no continue-on-error, and no `if:` except those of the two macOS jobs
-    (the check: asked for; the wheel, WP-1.16b: asked for, or a pull request changes the core)."""
+    (the check: asked for; the wheel, WP-1.16b: asked for, or a pull request that changes the
+    Rust core)."""
     for name, workflow in all_workflows.items():
         entries = _walk(workflow)
         assert not [path for path, key, _ in entries if key == "continue-on-error"]
