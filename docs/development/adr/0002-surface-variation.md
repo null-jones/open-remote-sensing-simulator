@@ -114,7 +114,7 @@ a load average of about 260, so high):
 The Studio editor's own display time was not measured. Larger places should, later, keep their
 outlines in a file beside the scene, checked by hash like meshes, which several layers can name.
 
-The cost check adds 0.03 s per million points (measured 0.01 to 0.05 on a busy machine) for each edge or line piece that a point may be
+The flat sum adds 0.03 s per million points (measured 0.01 to 0.05 on a busy machine; the charge of amendment 2 adds 0.01) for each edge or line piece that a point may be
 tested against where the mask is busiest, and refuses over 2 000 (this replaces the count of
 overlapping boxes first proposed, which did not see ragged outlines).
 
@@ -131,3 +131,28 @@ overlapping boxes first proposed, which did not see ragged outlines).
 
 Rendering the Utrecht ground, 256 x 256 pixels, 16 samples, took 3.3 s against 1.4 s for a plain
 ground (processor time, best of three, load about 100): 2.4 times, within the factor of 6.
+
+## Amendment 2: what ground is charged (WP-1.13q)
+
+**Why.** The check added every layer up as if each were everywhere: the ground of the container
+terminal was charged 29 s per million points of the 30 allowed and takes about 3 s.
+
+**The charge** (`orss.scene.spec.surface_cost`, seconds per million points, one core):
+
+1. Every layer costs a little for being there, and the base what its spectra cost.
+2. A layer costs its work (by kind, and its masks) only where its masks and listed shapes can be.
+3. Where they can be is read from the boxes of their outlines and lines, never by evaluating.
+4. The charge is that of the dearest place: the cell of a grid where the work adds up most.
+5. A surface is refused only if this **and** the older flat sum are both above 30 s.
+
+Rule 5 keeps every document accepted before accepted: the charge is higher than the flat sum for
+dense cracks, patches and spots, which the flat sum undercharged up to tenfold. The corners of
+`inside_polygon` and `near_edge` masks are charged everywhere, because they are tried at every
+point. The flat sum still steers recipes, the 3D view's textures and the run estimate, so scenes
+and pictures are unchanged. `scripts/ground_cost.py` measures 36 grounds beside both figures.
+
+**Known slack.** A layer under others that cover half or more is evaluated at few points, and the
+charge does not know it. The dearest place can be several times dearer than the mean over a large
+ground, and it is the dearest place that is charged.
+
+**A new layer kind** needs one entry each in `LAYER_WORK` and `ADVICE` and a run of the script.
