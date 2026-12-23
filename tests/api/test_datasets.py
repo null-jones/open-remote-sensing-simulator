@@ -244,7 +244,7 @@ def test_wp27_limited_inputs_are_not_for_release(
     assert not result["for_release"]
     assert not report["for_release"]
     assert "the sun is a synthetic" in report["why"]
-    assert "ORSS_SOLAR_SPECTRUM" in report["next_step"]
+    assert "fetch the measured sun" in report["next_step"]
 
 
 def test_wp27_the_parameter_and_the_pinned_dataset_must_agree(api: httpx.Client) -> None:

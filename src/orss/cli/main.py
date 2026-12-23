@@ -104,10 +104,12 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def _take_data(run_path: Path | None = None, *, say_spectra: bool = True) -> None:
+def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: bool = True) -> None:
     """Use the data ``orss serve`` would (:func:`use_data`) and say which sun and gas table, and
     which spectra if the run at ``run_path`` takes any."""
     lines = use_data()
+    if not say:
+        return
     spectra = say_spectra
     if spectra and run_path is not None:
         from orss.services.run.plan import run_needs_spectra
@@ -315,7 +317,7 @@ def build_app(
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
-        _take_data(run_file_path, say_spectra=pack is None)
+        _take_data(run_file_path, say_spectra=pack is None, say=not quiet)
         try:
             with stop_on_sigterm():
                 report = run_file(
