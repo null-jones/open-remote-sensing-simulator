@@ -29,7 +29,7 @@ park chip at 64 samples and one lawn chip at 32 (dataset seed 2027, scenes 1 and
 shadow split, 2026-12-23). The lawn's shade and trees are older, from 8 renders per sample count
 judged by a typical pixel, as such regions still are. With blur the same car park chip needs about
 85 samples for its vehicles. The terminal's figures are from four chips of
-examples/datasets/terminal.yaml (dataset seed 1) at 64 samples with the default blur,
+the guide's 0.3 to 0.5 m terminal document (dataset seed 1) at 64 samples with the default blur,
 2026-12-23. See docs/guides/datasets.md. Measure it again when the renderer's
 noise changes.
 """

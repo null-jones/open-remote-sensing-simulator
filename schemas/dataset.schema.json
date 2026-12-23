@@ -868,7 +868,7 @@
           "type": "integer"
         },
         "terminal": {
-          "default": 64,
+          "default": 32,
           "description": "Samples per pixel of container terminals.",
           "maximum": 4096,
           "minimum": 4,

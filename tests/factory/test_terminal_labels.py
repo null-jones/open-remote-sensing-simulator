@@ -1,5 +1,6 @@
 """WP-2.13k: labels and draws of container terminal training sets."""
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +17,7 @@ from orss.scene.recipes import container_terminal
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services.datasets import load_dataset, plan_dataset
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "datasets"
+GUIDE = Path(__file__).resolve().parents[2] / "docs" / "guides" / "datasets.md"
 
 
 def _terminals(**values: object) -> DatasetSpec:
@@ -152,9 +153,11 @@ def test_wp213k_a_wrong_terminal_field_is_named(bad: dict[str, object], where: s
         load_dataset(text)
 
 
-@pytest.mark.parametrize(("name", "gsd"), [("terminal", (0.3, 0.5)), ("terminal_5m", (5.0, 5.0))])
-def test_wp213k_the_example_documents_plan(name: str, gsd: tuple[float, float]) -> None:
-    spec = load_dataset((EXAMPLES / f"{name}.yaml").read_text(encoding="utf-8"))
+@pytest.mark.parametrize(("number", "gsd"), [(0, (0.3, 0.5)), (1, (5.0, 5.0))])
+def test_wp213k_the_guide_documents_plan(number: int, gsd: tuple[float, float]) -> None:
+    blocks = re.findall(r"```yaml\n(.*?)```", GUIDE.read_text(encoding="utf-8"), re.DOTALL)
+    documents = [b for b in blocks if "name: Container terminal chips" in b]
+    spec = load_dataset(documents[number])
     assert (spec.view.gsd_m.min, spec.view.gsd_m.max) == gsd
     plan = plan_dataset(spec)
     assert plan.recipes == {"terminal": spec.count}

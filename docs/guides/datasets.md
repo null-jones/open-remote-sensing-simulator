@@ -245,13 +245,61 @@ chips without vehicles, and the green part of the grass.
 ## Container terminals
 
 `terminal.share` turns that share of the train, val and test scenes into container terminals
-(the `container_terminal` recipe). `examples/datasets/terminal.yaml` is a whole set at 0.3 to
-0.5 m, `terminal_5m.yaml` one at 5 m (the Dragonette's ground pixel, with the generic five
-bands, not the satellite's). Seed, sun, air, `fill`, `max_tiers`, `traffic`, `ship_share` and
+(the `container_terminal` recipe). Two whole documents, at 0.3 to 0.5 m and at 5 m (the
+Dragonette's ground pixel, with the generic five bands, not the satellite's):
+
+```yaml
+# A training set of container terminals seen by a small aerial camera at 0.3 to 0.5 m.
+kind: dataset
+schema_version: 0
+metadata:
+  name: Container terminal chips
+  description: Container terminals at 0.3 to 0.5 m ground pixel.
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal:
+  share: 1
+view:
+  gsd_m: {min: 0.3, max: 0.5}
+  # far enough from the middle of the yard that chips also show the quay, the ship and the gate
+  offset_share: 0.45
+sensor:
+  altitude_m: 2000
+```
+
+```yaml
+# Container terminals at 5 m ground pixel, the scale of the Dragonette satellites, with the
+# generic five-band camera (not the Dragonette's bands). Each chip is 640 m across.
+kind: dataset
+schema_version: 0
+metadata:
+  name: Container terminal chips at 5 m
+  description: Container terminals at 5 m ground pixel.
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal:
+  share: 1
+  surroundings_m: 600
+view:
+  gsd_m: {min: 5, max: 5}
+  off_nadir_deg: {min: 0, max: 10}
+  offset_share: 0.1
+sensor:
+  altitude_m: 10000
+  chip_px: 128
+```
+
+Seed, sun, air, `fill`, `max_tiers`, `traffic`, `ship_share` and
 wear vary; with `surroundings_m` 200 to 700 there is land beyond the terminal.
 
 ```bash
-orss dataset build examples/datasets/terminal.yaml --out terminals
+orss dataset build terminal.yaml --out terminals   # the first document above
 ```
 
 The classes are those of the table above: `ground` is the quay and the yards, `vegetation`
