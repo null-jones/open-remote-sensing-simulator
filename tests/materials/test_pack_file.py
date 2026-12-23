@@ -33,7 +33,7 @@ from orss.errors import MaterialPackFormatError, PackVersionError
 from orss.materials import MaterialPack, build_pack
 from orss.materials.pack import PACK_FOOTER_KEY, PACK_FORMAT_VERSION, SpectrumRecord
 
-DOCS = Path(__file__).parents[2] / "docs" / "physics" / "materials.md"
+DOCS = Path(__file__).parents[2] / "docs" / "science" / "physics" / "materials.md"
 
 
 @pytest.fixture(scope="module")
@@ -136,7 +136,8 @@ def tiny_pack() -> MaterialPack:
     return MaterialPack(SpectralGrid(np.array([500.0, 600.0, 700.0])), values, records, metadata)
 
 
-#: SHA-256 of ``tiny_pack()`` by the encoding of docs/physics/materials.md section 6.4, computed
+#: SHA-256 of ``tiny_pack()`` by the encoding of docs/science/physics/materials.md section 6.4,
+#: computed
 #: by ``packfile.reference_hash`` (an independent implementation) and recorded here as a literal.
 TINY_PACK_SHA256 = "fea26bed62ae17e281e08863873c749ffb32ddebc59afa2d7899f02a83245a77"
 

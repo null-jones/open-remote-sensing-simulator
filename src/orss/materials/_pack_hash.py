@@ -1,4 +1,4 @@
-"""The content hash of a pack (docs/physics/materials.md section 6.4)."""
+"""The content hash of a pack (docs/science/physics/materials.md section 6.4)."""
 
 from __future__ import annotations
 
@@ -138,7 +138,7 @@ def content_sha256_of(
     sections: Mapping[str, bytes],
     names: Sequence[str] = RECORD_NAMES,
 ) -> str:
-    """SHA-256 of the pack's content (``docs/physics/materials.md`` section 6.4).
+    """SHA-256 of the pack's content (``docs/science/physics/materials.md`` section 6.4).
 
     The digest covers, as framed parts: a domain string; the canonical JSON of the footer
     without ``content_sha256``; the canonical JSON of each section; the grid (float64 little

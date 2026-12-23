@@ -94,7 +94,7 @@ def independent_lacks_water_bands(row: dict[str, Any]) -> bool:
 
 
 def independent_is_laboratory(row: dict[str, Any]) -> bool:
-    """The rule written again from the description in docs/physics/materials.md 2."""
+    """The rule written again from the description in docs/science/physics/materials.md 2."""
     venue = (row.get("measurement_venue") or "").strip().lower()
     kind = row.get("measurement_instrument_type")
     lab = row.get("measurement_laboratory")

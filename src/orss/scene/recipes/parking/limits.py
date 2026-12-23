@@ -5,12 +5,14 @@ from orss.scene.recipes._common import Document
 from orss.scene.recipes.assets import Asset, AssetLibrary
 
 MAX_TRIANGLES = 20_000_000
-"""Triangles over all objects, counting every instance (``render.intersect``)."""
+"""Triangles of all objects: every instance of a vehicle or building, each plant's mesh once
+(the renderer holds at most this many, ``render.intersect``)."""
 
 
 def within_triangles(objects: dict[str, Document], library: AssetLibrary | None) -> int:
     """Swap meshes for their coarser level, the heaviest first, until the scene fits; returns
-    how many triangles the objects then have (by the manifests' counts).
+    how many triangles then count against the limit (by the manifests' counts). Plants are
+    never coarsened.
 
     Raises:
         InvalidRecipeParameterError: the coarsest levels are still over the limit.
@@ -30,7 +32,12 @@ def within_triangles(objects: dict[str, Document], library: AssetLibrary | None)
 
     def held(path: str) -> int:
         asset, level = paths[path]
-        return asset.levels[level].triangles * len(meshes[path])
+        count, triangles = len(meshes[path]), asset.levels[level].triangles
+        # a large scene stores a repeated plant once and places it (render.intersect), and
+        # plants keep their finer level, so they are counted as they are stored
+        if asset.category == "vegetation" and count > 1:
+            return triangles + count
+        return triangles * count
 
     total = sum(held(path) for path in meshes)
     for path in sorted(meshes, key=lambda p: (-held(p), p)):
@@ -52,6 +59,6 @@ def within_triangles(objects: dict[str, Document], library: AssetLibrary | None)
 
 
 def _coarser(asset: Asset, level: str) -> str | None:
-    if level != "L1" or "L0" not in asset.levels:
+    if asset.category == "vegetation" or level != "L1" or "L0" not in asset.levels:
         return None
     return "L0" if asset.levels["L0"].triangles < asset.levels["L1"].triangles else None

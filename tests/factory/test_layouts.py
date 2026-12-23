@@ -73,7 +73,7 @@ def _car_park(bays: int, standard: str) -> list[np.ndarray]:
 
 @pytest.mark.parametrize("standard", ["uk", "us"])
 def test_wp27_overlap_the_default_splits_do_not_separate_layouts(standard: str) -> None:
-    """docs/datasets.md: every val and test car park has all its bays on a training one.
+    """docs/guides/datasets.md: every val and test car park has all its bays on a training one.
     WP-1.13k (layout variety) is meant to bring this to half or less."""
     pattern = interleaved((14, 2, 2, 2))
     of: dict[str, list[int]] = {}

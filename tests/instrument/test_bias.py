@@ -309,7 +309,8 @@ def test_golden_detect_output_for_fixed_seeds() -> None:
     instrument domain constant ``0x4F525353494E5354``, frame noise is addressed by column group
     (``(4, frame, row, group, component)``, group 0 for these 6 columns) and the number of
     entropy words is appended to the seed's entropy, so the same seeds draw different numbers
-    (``docs/physics/instrument.md``, section 3a); the model is unchanged, so only the realisation
+    (``docs/science/physics/instrument.md``, section 3a); the model is unchanged, so only the
+    realisation
     moved. The new constants were taken from this run after the derivation oracle in
     ``test_streaming.py`` (literal keys) reproduced the streams independently.
 
@@ -318,7 +319,7 @@ def test_golden_detect_output_for_fixed_seeds() -> None:
     ``Generator``s. WP-1.6b derives an independent stream per detector row from the seed, the
     frame and the row (and the three noise components and the three maps get separate keys), so
     the same seeds now give different numbers: the old hash cannot be kept, and the new one is
-    the value of the new, block-size-independent scheme (``docs/physics/instrument.md``,
+    the value of the new, block-size-independent scheme (``docs/science/physics/instrument.md``,
     section 3). The hash changes again only if the derivation, the draw order within a row or
     the algorithm changes, which must be a deliberate decision: then update the constants below
     and say so in the commit. Cross-platform: the draws come from PCG64 and are bit-exact; the

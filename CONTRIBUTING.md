@@ -1,6 +1,6 @@
 # Contributing to ORSS
 
-Thank you for helping. This page covers setup, the project tasks, branch and commit conventions, and how to run the optional test groups. The binding conventions for code (units, determinism, tests, licences) are in [CLAUDE.md](CLAUDE.md); the design is in [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md).
+Thank you for helping. This page covers setup, the project tasks, branch and commit conventions, and how to run the optional test groups. The binding conventions for code (units, determinism, tests, licences) are in [CLAUDE.md](CLAUDE.md); the design is in [docs/development/DEVELOPMENT_PLAN.md](docs/development/DEVELOPMENT_PLAN.md).
 
 ## Setup
 
@@ -15,7 +15,7 @@ mise run check      # lint, format check, type check and tests
 mise run doctor     # Python, platform and optional components
 ```
 
-`mise run setup` runs `mise install` and `uv sync --locked`, so your environment matches `uv.lock` exactly; where a Rust toolchain is there it also builds the optional [Rust core](docs/rust.md). If `mise run check` passes on your machine it should pass in CI, which runs the same two commands (plus the [render job](#renderer-tests)).
+`mise run setup` runs `mise install` and `uv sync --locked --inexact`, which installs what `uv.lock` records for development (Embree and the NetCDF reader among it) and removes nothing, so an extra you added (`render` for Mitsuba, `gas-table`) stays. A package that is no longer locked, or an extra you have not asked for again, keeps its old version; delete `.venv` and run setup to start clean; where a Rust toolchain is there it also builds the optional [Rust core](docs/development/rust.md). If `mise run check` passes on your machine it should pass in CI, which runs the same two commands (plus the [render job](#renderer-tests)).
 
 ### Running ad hoc commands
 
@@ -44,7 +44,7 @@ Alternatively, [activate mise](https://mise.jdx.dev/getting-started.html#activat
 | `mise run check-docs` | `lint`, `fmt-check` and the tests that read documentation |
 | `mise run check` | `lint`, `fmt-check`, `typecheck`, `test` and `rust-check`, in that order. Must pass before you open a pull request |
 | `mise run rust-check` | rustfmt, clippy and `cargo test` of the Rust core; skipped, and said so, without its toolchain |
-| `mise run rust-wheel` | Build, check, install and test the `orss-core` wheel ([docs/rust.md](docs/rust.md)) |
+| `mise run rust-wheel` | Build, check, install and test the `orss-core` wheel ([docs/development/rust.md](docs/development/rust.md)) |
 | `mise run doctor` | `orss doctor`: Python, platform and optional components (Mitsuba, libRadtran, CUDA) |
 | `mise run clean` | Remove caches, coverage and build outputs (keeps `.venv`) |
 
@@ -96,7 +96,7 @@ CI does not have the OpenSpecLib release, so these tests can break unnoticed. **
 
 ### Renderer tests
 
-Mitsuba is optional: `uv sync --extra render` installs it, and `mise run setup` removes it again. `mise run test-render` needs an LLVM shared library; if Dr.Jit does not find it, set `DRJIT_LIBLLVM_PATH`. CI runs this in the `render (ubuntu)` job.
+Embree comes with the development packages; Mitsuba is optional: `uv sync --inexact --extra render` installs it. `mise run test-render` needs an LLVM shared library; if Dr.Jit does not find it, set `DRJIT_LIBLLVM_PATH`. CI runs this in the `render (ubuntu)` job.
 
 Markers are strict: a typo in a marker name is an error. Coverage is measured on every run; when you run a subset, add `--no-cov` to skip the 90% threshold. Under mise, `COVERAGE_RCFILE` points coverage at the root `pyproject.toml`, so its settings apply even when you run pytest from a subdirectory.
 
@@ -107,6 +107,10 @@ Markers are strict: a typo in a marker name is an error. Coverage is measured on
 - Keep commits small and focused. Each should leave `mise run check` passing.
 - Pull requests target `main`. CI runs `mise run check` on Ubuntu for every pull request (`mise run check-docs` if only documentation changed: Markdown at the root, or Markdown and images under `docs/` and `spikes/`); a macOS run is available on manual dispatch from the Actions tab.
 
+## Licence and file headers
+
+Contributions are under Apache-2.0, the project's licence ([LICENSE](LICENSE)). Source files carry no licence or copyright header; [NOTICE](NOTICE) covers them. Third-party code, data or fonts added to the repository keep their own notices and are listed in `NOTICE`. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+
 ## How work is organised
 
-ORSS is developed in work packages with testable acceptance criteria ([docs/WORK_PACKAGES.md](docs/WORK_PACKAGES.md)) and reviewed for scientific accuracy, code quality and robustness ([docs/ORCHESTRATION.md](docs/ORCHESTRATION.md)). Each acceptance criterion has a test whose docstring names it, for example `"""WP-0.1 AC5: ..."""`.
+ORSS is developed in work packages with testable acceptance criteria ([docs/development/WORK_PACKAGES.md](docs/development/WORK_PACKAGES.md)) and reviewed for scientific accuracy, code quality and robustness ([docs/development/ORCHESTRATION.md](docs/development/ORCHESTRATION.md)). Each acceptance criterion has a test whose docstring names it, for example `"""WP-0.1 AC5: ..."""`.

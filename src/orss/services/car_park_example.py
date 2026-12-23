@@ -17,6 +17,7 @@ from orss.scene.recipes.assets import AssetLibrary
 from orss.services.catalog import get_example
 from orss.services.projects import save_document
 from orss.services.recipes import asset_library, recipe_document, save_recipe
+from orss.services.settling import wait_for_data
 
 __all__ = ["CarParkExample", "save_car_park_example"]
 
@@ -74,6 +75,7 @@ def save_car_park_example(
     Raises:
         RevisionConflictError: the project already holds one of the documents.
     """
+    wait_for_data()  # for the server's look at the asset library
     message = "From the car park example"
     sensor = get_example("sensor", SENSOR).text
     if not scene_only:

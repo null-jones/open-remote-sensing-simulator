@@ -40,7 +40,7 @@ Public API::
     # Services build packs from JSON (a BuildRequest, with a JSON Schema):
     pack = build_pack(paths, grid, request={"selection": {"categories": ["soil"]}})
 
-Rules, thresholds and their justification: ``docs/physics/materials.md``.
+Rules, thresholds and their justification: ``docs/science/physics/materials.md``.
 
 Constants:
 
