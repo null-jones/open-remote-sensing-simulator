@@ -80,6 +80,7 @@ DIMENSIONLESS = {
     "empty_share",
     "uk_share",
     "ship_share",
+    "quay_share",
     "offset_share",
     "f_number",
     "min",

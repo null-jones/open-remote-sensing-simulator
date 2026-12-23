@@ -399,6 +399,7 @@ def _make_chip(
             image_id=draw.index,
             input_hash=made.input_hash,
             sources=sources,
+            extent=documents.extent,
         )
         if record:
             written = work / "hashes.json"
@@ -838,5 +839,20 @@ def _split_file_problems(folder: Path, chips: dict[str, Path]) -> list[str]:
     return [
         f"annotations/{split}.json is not what the chips give"
         for split in sorted(wanted.keys() | found.keys())
-        if wanted.get(split) != found.get(split)
+        if not _same_annotations(found.get(split), wanted.get(split))
     ]
+
+
+def _same_annotations(found: Any, wanted: dict[str, Any] | None) -> bool:
+    """Whether a split's file holds the chips' images and annotations. Its categories may be
+    the first of today's, as a set made before a category was added has."""
+    if wanted is None or not isinstance(found, dict):
+        return False
+    categories = found.get("categories")
+    return bool(
+        set(found) == set(wanted)
+        and all(found[k] == wanted[k] for k in ("images", "annotations"))
+        and isinstance(categories, list)
+        and bool(categories)
+        and categories == wanted["categories"][: len(categories)]
+    )

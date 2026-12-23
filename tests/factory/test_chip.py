@@ -625,6 +625,7 @@ def test_wp27_vehicles_trees_and_other_objects_have_regions_of_their_own() -> No
         "sunlit_ground": 1,
         "shadowed_ground": 0,
         "vehicles": 1,
+        "containers": 0,
         "trees_and_shrubs": 3,
         "other_objects": 1,
     }

@@ -43,16 +43,19 @@ _SHEET_MOST = 40
 _SHEET_PX = 256
 
 LIMITS = (
-    "Nothing beyond the site: outside it is bare ground of one material.",
+    "Nothing beyond the site: outside a car park or lawn it is bare ground of one material; "
+    "outside a container terminal the ground has no class and no surface.",
     "Seasons move the sun and the air only; plants look the same all year.",
     "Car paint and glass are flat; the turf's blotches are uniform.",
     "The look of a car park near condition 0.9 is not checked against photographs.",
     "Surfaces are Lambertian; the surroundings are one mean reflectance; the ground is flat.",
     "Bright litter under trees is labelled grass or vegetation.",
-    "Only car parks, lawns and a container terminal. Hand-drawn (illustrative) spectra stand in "
+    "Only car parks, lawns and container terminals. Hand-drawn (illustrative) spectra stand in "
     "for several materials. Nothing is validated against field data.",
     "Thin lines rarely have the largest share of a pixel, so mask_surface.png mostly lacks "
     "them; abundance.npy keeps their share.",
+    "abundance.npy and mask_surface.png are by surface, not by class: water and containers' "
+    "paint have their own, but hulls and glass are among other. No shares by class are given.",
 )
 
 
@@ -390,6 +393,59 @@ def _blur_line(spec: DatasetSpec) -> str:
     return text
 
 
+def _class_counts(splits: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Annotations and pixel shares of each class by split."""
+    names = sorted(
+        {n for numbers in splits.values() for n in numbers["class_share"]},
+        key=CLASSES.index,
+    )
+    counted = [n for n in INSTANCE_CLASSES if any(s["instances"][n] for s in splits.values())]
+    return [
+        "Annotated objects by class, and the share of the pixels of each class:",
+        "",
+        "| class | " + " | ".join(splits) + " |",
+        "|---" * (len(splits) + 1) + "|",
+        *[
+            f"| {n} (objects) | "
+            + " | ".join(str(s["instances"][n]) for s in splits.values())
+            + " |"
+            for n in counted
+        ],
+        *[
+            f"| {n} | "
+            + " | ".join(f"{s['class_share'].get(n, 0.0):.4f}" for s in splits.values())
+            + " |"
+            for n in names
+        ],
+    ]
+
+
+def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    """How far val and test scenes are unseen layouts, for the recipes in the set."""
+    recipes = {r["recipe"] for r in records}
+    lines = []
+    if "car_park" in recipes:
+        lines += [
+            "Val, test and test_assets car parks are not unseen layouts: the recipe builds "
+            "every car park from the same grid of bays, so every val and test car park has all "
+            "of its bays on bays of one training car park (test_assets: 98 % or more). See "
+            "docs/guides/datasets.md.",
+            "",
+        ]
+    if "terminal" in recipes:
+        lines += [
+            "Val and test terminals have block grids of their own, and their own aisles, ship, "
+            "cranes and warehouse side, but the same quay line, perimeter road, fence, gate and "
+            "public road at the same places as every terminal: measured over 100 scenes of the "
+            "guide's documents, " + _TERMINAL_SHARED + " See docs/guides/datasets.md.",
+            "",
+        ]
+    return lines
+
+
+_TERMINAL_SHARED = "TO_BE_MEASURED."
+
+
 def noise_summary(report: Mapping[str, Any]) -> str:
     """What keeps a set from release, in words; empty if nothing does."""
     noise, chips = report["noise"], _plural(report["chips"], "chip")
@@ -455,15 +511,14 @@ def card(
         f"{_plural(numbers['vehicles'], 'vehicle annotation')}"
         for split, numbers in report["splits"].items()
     ]
+    lines += ["", *_class_counts(report["splits"])]
     lines += [
         "",
-        "Held-out vehicle models (test_assets only): " + ", ".join(spec.held_out_assets) + ".",
+        "Held-out vehicle models (test_assets only): "
+        + (", ".join(spec.held_out_assets) or "none")
+        + ".",
         "",
-        "Val, test and test_assets car parks are not unseen layouts: the recipe builds every "
-        "car park from the same grid of bays, so every val and test car park has all of its "
-        "bays on bays of one training car park (test_assets: 98 % or more). See "
-        "docs/guides/datasets.md.",
-        "",
+        *(_layout_notes(records)),
         *_quality(records, report),
         "## Labels",
         "",

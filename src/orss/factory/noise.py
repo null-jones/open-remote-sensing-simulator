@@ -46,7 +46,16 @@ __all__ = [
 
 NOISE_LIMIT = 0.85
 """The most the recorded renderer noise may be of the sensor's."""
-REGIONS = ("sunlit_ground", "shadowed_ground", "vehicles", "trees_and_shrubs", "other_objects")
+REGIONS = (
+    "sunlit_ground",
+    "shadowed_ground",
+    "vehicles",
+    "containers",
+    "trees_and_shrubs",
+    "other_objects",
+)
+"""``containers`` have a region of their own: dark paints and thin edges make them noisier than
+the roofs and kerbs they would otherwise hide among."""
 HELD = {
     "car_park": ("sunlit_ground", "shadowed_ground", "vehicles"),
     "lawn": ("sunlit_ground",),

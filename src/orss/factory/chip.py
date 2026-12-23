@@ -15,7 +15,7 @@ import json
 import math
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +98,20 @@ def _load(
     return layers, extra, centres, made
 
 
+def _beyond(
+    camera: Camera, extent: Sequence[tuple[float, float, float, float]]
+) -> NDArray[np.bool_]:
+    """Pixels whose centre sees ground outside every rectangle ``(west, south, east, north)``."""
+    columns, rows = np.meshgrid(np.arange(camera.cols) + 0.5, np.arange(camera.rows) + 0.5)
+    origin, direction = camera.rays(columns, rows)
+    ground = origin - direction * (origin[..., 2] / direction[..., 2])[..., None]
+    x, y = ground[..., 0], ground[..., 1]
+    inside = np.zeros(x.shape, bool)
+    for west, south, east, north in extent:
+        inside |= (x >= west) & (x <= east) & (y >= south) & (y <= north)
+    return ~inside
+
+
 def _camera(extra: Mapping[str, Any]) -> Camera:
     camera, place = extra["camera"], extra["acquisition"]
     east, north = place["scene_centre_offset_m"]
@@ -174,14 +188,16 @@ def _noise(
     shadow = layers["shadow_fraction"]
     instance = layers["instance_mask"]
     ground, vehicle = instance == 0, np.isin(instance, vehicle_ids)
+    container = (classes == CLASSES.index("container")) & ~ground & ~vehicle
     # a region of their own: far noisier than roofs and kerbs, which would hide them
     plants = np.isin(classes, [CLASSES.index("tree"), CLASSES.index("shrub")]) & ~ground
     where = {
         "sunlit_ground": ground & (shadow <= _SUNLIT),
         "shadowed_ground": ground & (shadow >= _SHADOWED),
         "vehicles": vehicle,
+        "containers": container,
         "trees_and_shrubs": plants & ~vehicle,
-        "other_objects": (instance > 0) & ~vehicle & ~plants,
+        "other_objects": (instance > 0) & ~vehicle & ~plants & ~container,
     }
     out: dict[str, Any] = {}
     for name in REGIONS:
@@ -309,6 +325,7 @@ def export_chip(
     image_id: int = 0,
     input_hash: str | None = None,
     sources: Mapping[str, str] | None = None,
+    extent: Sequence[tuple[float, float, float, float]] | None = None,
 ) -> dict[str, Any]:
     """Write the chip of the run in ``run_dir`` into the new folder ``out``.
 
@@ -329,6 +346,9 @@ def export_chip(
             ``chip.json`` says ``view_and_sun_verified: false``.
 
         sources: what cites the sun and the gas table, added to ``ATTRIBUTION.md``.
+        extent: the ground the scene describes, as rectangles (west, south, east, north),
+            metres; ground seen outside them has no class and no surface
+            (:data:`~orss.factory.labels.NO_LABEL`, zero abundance).
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
@@ -379,6 +399,11 @@ def export_chip(
         class_map(layers["class_mask"], labels["class_mask"]), surfaces, ground
     )
     instance = np.maximum(layers["instance_mask"], 0).astype(np.uint16)
+    if extent is not None:
+        beyond = ground & _beyond(camera, extent)
+        classes[beyond] = NO_LABEL
+        surfaces[beyond] = NO_LABEL
+        grouped[beyond] = 0.0
     annotated = [
         _annotation(v, image_id, *_vehicle(v.name, scene))
         for v in vehicle_labels(instance, scene, assets_dir, camera)

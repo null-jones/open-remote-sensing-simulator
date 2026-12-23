@@ -1013,6 +1013,14 @@
           "title": "Ship share",
           "type": "number"
         },
+        "quay_share": {
+          "default": 0.3,
+          "description": "Share of each split's scenes whose picture is aimed at the berth, with a ship in it (if ship_share is above 0): the first of every split, so that each has ships.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Quay share",
+          "type": "number"
+        },
         "surroundings_m": {
           "default": 0.0,
           "description": "Land beyond the terminal on each side: 0 (none) or 200 to 700. Chips that reach past the terminal, such as at 5 m, need it.",

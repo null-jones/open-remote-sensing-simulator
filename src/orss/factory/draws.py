@@ -18,6 +18,7 @@ import numpy as np
 from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
 from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
+from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 
 __all__ = [
     "AirDraw",
@@ -31,7 +32,7 @@ __all__ = [
 ]
 
 _SCENE, _SPLIT = 0, 1
-_LAYOUT, _NUMBERS, _SUN, _AIR, _VIEW, _RECIPE_SEED, _RENDER_SEED, _RECIPE, _EMPTY = range(9)
+_LAYOUT, _NUMBERS, _SUN, _AIR, _VIEW, _RECIPE_SEED, _RENDER_SEED, _RECIPE, _EMPTY, _SITE = range(10)
 _SUMMER = range(4, 10)  # north of the equator; the other months south of it
 _TROPIC_DEG = 23.44
 _SEASONS = ("winter", "spring", "summer", "autumn")
@@ -68,6 +69,9 @@ class ViewDraw:
     view_azimuth_deg: float
     image_top_azimuth_deg: float
     offset_share: tuple[float, float]
+    at_quay: bool = False
+    """A terminal aimed at its berth: the centre moves by ``offset_share`` of the image's width
+    from the ship (or the empty berth) at the quay edge."""
 
 
 @dataclass(frozen=True)
@@ -114,12 +118,28 @@ def _condition(rng: np.random.Generator, span: Range) -> float:
     return round(float(rng.uniform(span.min, span.max)), 2)
 
 
-def split_of(spec: DatasetSpec, index: int) -> str:
-    """The split of scene ``index``: its place in a shuffle of its block of scene numbers."""
+def _block(spec: DatasetSpec, index: int) -> tuple[int, int, list[str]]:
+    """The number of the block of ``index``, its place in it and the block's splits in order."""
     labels = [name for name, n in zip(SPLITS, spec.splits.counts(), strict=True) for _ in range(n)]
     block, place = divmod(index, len(labels))
     order = np.random.default_rng(_sequence(spec, _SPLIT, block)).permutation(len(labels))
-    return labels[int(order[place])]
+    return block, place, [labels[int(i)] for i in order]
+
+
+def split_of(spec: DatasetSpec, index: int) -> str:
+    """The split of scene ``index``: its place in a shuffle of its block of scene numbers."""
+    _, place, labels = _block(spec, index)
+    return labels[place]
+
+
+def _at_quay(spec: DatasetSpec, index: int) -> bool:
+    """Whether this is one of the ``terminal.quay_share`` of its split's scenes that look at
+    the berth: counted along the split's scenes, so that the first is one."""
+    block, place, labels = _block(spec, index)
+    split = labels[place]
+    rank = block * labels.count(split) + labels[:place].count(split)
+    share = spec.terminal.quay_share
+    return math.ceil((rank + 1) * share - 1e-9) > math.ceil(rank * share - 1e-9)
 
 
 def _bay_counts(spec: DatasetSpec, split: str) -> list[int]:
@@ -164,14 +184,24 @@ def _lawn(spec: DatasetSpec, index: int) -> dict[str, object]:
     }
 
 
-def _terminal(spec: DatasetSpec, index: int) -> dict[str, object]:
+def _terminal_sites(spec: DatasetSpec, split: str) -> list[int]:
+    """The block grids that only ``split`` uses."""
+    pattern = interleaved(spec.splits.counts())
+    return [i for i in range(len(TERMINAL_SITES)) if pattern[i % len(pattern)] == split]
+
+
+def _terminal(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
     layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
     t = spec.terminal
+    sites = _terminal_sites(spec, split)
     return {
+        "layout": "varied",
+        "site": sites[int(_stream(spec, index, _SITE).integers(len(sites)))],
         "fill": _uniform(layout, t.fill),
         "max_tiers": int(layout.integers(t.max_tiers.min, t.max_tiers.max + 1)),
         "traffic": _uniform(layout, t.traffic),
-        "ship": bool(layout.random() < t.ship_share),
+        "ship": bool(layout.random() < t.ship_share)
+        or (_at_quay(spec, index) and t.ship_share > 0),
         "surroundings_m": t.surroundings_m,
         "condition": _condition(numbers, t.condition),
         "seed": _seed(spec, index, _RECIPE_SEED),
@@ -261,12 +291,14 @@ def draw_scene(spec: DatasetSpec, index: int) -> SceneDraw:
         _season(sun.time_utc, sun.latitude_deg),
         _lawn(spec, index)
         if recipe == "lawn"
-        else _terminal(spec, index)
+        else _terminal(spec, index, split)
         if recipe == "terminal"
         else _car_park(spec, index, split),
         sun,
         _air(spec, index, sun.time_utc, sun.latitude_deg),
-        _view(spec, index),
+        replace(_view(spec, index), at_quay=True)
+        if recipe == "terminal" and _at_quay(spec, index)
+        else _view(spec, index),
         getattr(spec.samples_per_pixel, recipe),
         _seed(spec, index, _RENDER_SEED),
     )
@@ -295,7 +327,7 @@ def describe(draw: SceneDraw) -> str:
             f"{air.water_vapour_cm} cm",
             f"  pixel {view.gsd_m} m, off nadir {view.off_nadir_deg} from azimuth "
             f"{view.view_azimuth_deg}, image top {view.image_top_azimuth_deg}, centre moved "
-            f"{view.offset_share}",
+            f"{view.offset_share}" + (" at the quay" if view.at_quay else ""),
             f"  seeds: recipe {draw.parameters['seed']}, render {draw.render_seed}; "
             f"{draw.samples_per_pixel} samples",
         ]

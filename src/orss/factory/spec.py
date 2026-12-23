@@ -17,6 +17,7 @@ from pydantic import AllowInfNan, Field, Strict, model_validator
 
 from orss.instrument.spec.models import BandList, Blur, Detector, PartsBlur
 from orss.scene.recipes import CarParkParams
+from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 from orss.specs.base import (
     Metadata,
     Problem,
@@ -251,6 +252,12 @@ class Terminals(SpecModel):
     )
     traffic: Range = _span(0.3, 1.5, "Trucks, cars and fork-lifts relative to usual.")
     ship_share: Share = Field(default=0.75, description="Share with a ship at the berth.")
+    quay_share: Share = Field(
+        default=0.3,
+        description="Share of each split's scenes whose picture is aimed at the berth, with a "
+        "ship in it (if ship_share is above 0): the first of every split, so that each has "
+        "ships.",
+    )
     surroundings_m: Number = Field(
         default=0.0,
         description="Land beyond the terminal on each side: 0 (none) or 200 to 700. Chips that "
@@ -584,6 +591,19 @@ class DatasetSpec(SpecModel):
                 )
             )
         # every split that has car parks needs a site of its own
+        if self.terminal.share > 0:
+            pattern = interleaved(self.splits.counts())
+            found = {pattern[i % len(pattern)] for i in range(len(TERMINAL_SITES))}
+            if missing := sorted(set(pattern) - found - {"test_assets"}):
+                problems.append(
+                    Problem(
+                        ("splits",),
+                        IssueCode.OUT_OF_RANGE,
+                        f"a block has too many scenes for the {len(TERMINAL_SITES)} terminal "
+                        f"sites: none for {', '.join(missing)}; use smaller numbers",
+                        len(pattern),
+                    )
+                )
         if self.lawn.share + self.terminal.share < 1 or self.splits.test_assets:
             pattern = interleaved(self.splits.counts())
             count = len(bay_sites(self.car_park.bays.min, self.car_park.bays.max))

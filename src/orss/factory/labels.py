@@ -89,14 +89,28 @@ _ALIASES = {
 INSTANCE_CLASSES = ("vehicle", "container", "ship", "crane", "truck")
 """Classes whose objects are annotated one by one; COCO category ids are the positions + 1."""
 
-SURFACES = ("asphalt", "concrete", "paint", "grass", "soil", "foliage", "roof", "other")
-"""Surface ids of ``mask_surface`` and the order of the abundance layers."""
+SURFACES = (
+    "asphalt",
+    "concrete",
+    "paint",
+    "grass",
+    "soil",
+    "foliage",
+    "roof",
+    "other",
+    "water",
+    "container",
+)
+"""Surface ids of ``mask_surface`` and the order of the abundance layers. ``paint`` is the paint
+of markings, ``container`` the paint of a container's shell. New ones go to the end, so that old
+ids keep their meaning."""
 
 NO_LABEL = 255
 MIN_VISIBLE_PX = 20
 """Vehicles with fewer visible pixels are marked ``iscrowd``."""
 
 _SUPERSAMPLE = 4
+_CELL_KEY = 1 << 32  # more cells than any picture and its surroundings are high
 # Material names without the ``illustrative_`` prefix of hand-drawn spectra and the ``matte_``
 # prefix of glass drawn by a map. Cracks, their sealant and oil lie on the pavement and count as
 # it; grime does on the ground only. Recipes derive names by these beginnings, too.
@@ -113,13 +127,15 @@ _SURFACE_OF = {
     "other": ("aluminium", "bark", "brick", "car_black", "car_blue", "car_brown", "car_dirt",
               "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
               "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber",
-              "side_window", "water", "windscreen"),
+              "side_window", "windscreen"),
+    "water": ("water",),
 }  # fmt: skip
 _BEGINNINGS = {
     "asphalt": ("asphalt_", "crack_"),
     "roof": ("roof_", "house_roof_", "home_roof_", "far_roof_", "sheet_"),
     "foliage": ("plant_",),
-    "other": ("wall_", "house_wall_", "home_wall_", "box_"),  # box_: painted containers
+    "other": ("wall_", "house_wall_", "home_wall_"),
+    "container": ("box_",),  # painted containers
 }
 _SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
 _SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance
@@ -223,12 +239,58 @@ def _area(filled: NDArray[np.bool_]) -> NDArray[np.float32]:
     return np.where(filled, np.where(inner, 1.0, 0.5), 0.0).astype(np.float32)
 
 
+def _cargo_of(
+    scene: SceneSpec, files: AssetFiles, loaded: dict[str, TriangleMesh], ship: str
+) -> list[int]:
+    """The instance ids of the containers that stand on the ship called ``ship``: their places
+    lie within the ship's length and width."""
+    mesh, size = _mesh(scene, ship, files, loaded)
+    matrix = transform_matrix(
+        scene.objects[ship].transform.translation_m,
+        scene.objects[ship].transform.rotation_deg,
+        scene.objects[ship].transform.scale,
+    )
+    matrix[:, :3] *= size
+    placed = mesh.vertices @ matrix[:, :3].T + matrix[:, 3]
+    angle = np.radians(scene.objects[ship].transform.rotation_deg[2])
+    turn = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    hull = placed[:, :2] @ turn.T
+    low, high = hull.min(axis=0), hull.max(axis=0)
+    found = []
+    for obj in scene.objects.values():
+        if obj.semantic_class == "container" and obj.instance_id is not None:
+            at = turn @ np.array(obj.transform.translation_m[:2])
+            if np.all((at >= low) & (at <= high)):
+                found.append(obj.instance_id)
+    return found
+
+
+def _distinct(triangles: NDArray[np.float64]) -> NDArray[np.int64]:
+    """The triangles ``(n, 3, 2)`` rounded to whole cells, one of each that round alike (in any
+    order of their corners), as ``(m, 6)`` of x, y per corner. Most triangles of a detailed
+    model are far smaller than a cell."""
+    cells = np.rint(triangles).astype(np.int64)
+    keys = cells[:, :, 0] * _CELL_KEY + cells[:, :, 1]
+    order = np.argsort(keys, axis=1)
+    rows = np.arange(len(cells))[:, None]
+    _, first = np.unique(keys[rows, order], axis=0, return_index=True)
+    found: NDArray[np.int64] = cells[first].reshape(-1, 6)
+    return found
+
+
 def silhouettes(
-    scene: SceneSpec, assets_dir: Path, camera: Camera, instance_ids: list[int]
+    scene: SceneSpec,
+    assets_dir: Path,
+    camera: Camera,
+    instance_ids: list[int],
+    with_them: Mapping[int, list[int]] | None = None,
 ) -> dict[int, Silhouette]:
     """The unobstructed silhouette of each instance: its triangles, placed as the scene places
     them, projected and filled (at 4 times the resolution, over an area that holds all of
-    them, also where it lies outside the image)."""
+    them, also where it lies outside the image).
+
+    ``with_them`` names, by instance, more instances whose triangles belong to its silhouette.
+    """
     files = AssetFiles(assets_dir)
     loaded: dict[str, TriangleMesh] = {}
     out = {}
@@ -238,7 +300,8 @@ def silhouettes(
             named.setdefault(obj.instance_id, []).append((name, obj))
     for wanted in instance_ids:
         polygons = []
-        for name, obj in named.get(wanted, []):
+        together = [wanted, *((with_them or {}).get(wanted, []))]
+        for name, obj in [entry for number in together for entry in named.get(number, [])]:
             mesh, size = _mesh(scene, name, files, loaded)
             t = obj.transform
             matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
@@ -252,8 +315,8 @@ def silhouettes(
         high = np.ceil(triangles.max(axis=(0, 1))).astype(int)
         canvas = Image.new("1", (int(high[0] - low[0]) + 1, int(high[1] - low[1]) + 1))
         draw = ImageDraw.Draw(canvas)
-        for triangle in triangles - low:
-            draw.polygon([(float(x), float(y)) for x, y in triangle], fill=1)
+        for triangle in _distinct(triangles - low).tolist():
+            draw.polygon(triangle, fill=1)
         covered = _area(np.asarray(canvas))
         x0, y0 = -low
         width, height = camera.cols * _SUPERSAMPLE, camera.rows * _SUPERSAMPLE
@@ -292,7 +355,9 @@ def uncompressed_rle(mask: NDArray[np.bool_]) -> dict[str, list[int]]:
 class VehicleLabel:
     """One object of :data:`INSTANCE_CLASSES` that the chip shows. ``visible_fraction`` is the
     visible pixels over the whole unobstructed silhouette, so it falls with cover by other objects
-    and with the image edge; ``inside_fraction`` is the part of that silhouette within the image."""
+    and with the image edge; ``inside_fraction`` is the part of that silhouette within the image.
+    A ship's silhouette and visible pixels include the containers that stand on it, which are
+    part of what it carries, not cover; its box, mask and ``visible_px`` are its own pixels."""
 
     instance_id: int
     name: str
@@ -318,12 +383,22 @@ def vehicle_labels(
         if obj.semantic_class in INSTANCE_CLASSES
     }
     present = sorted(set(np.unique(instance_mask).tolist()) & set(named))
-    found = silhouettes(scene, assets_dir, camera, present)
+    files, loaded = AssetFiles(assets_dir), dict[str, TriangleMesh]()
+    cargo = {
+        i: _cargo_of(scene, files, loaded, named[i])
+        for i in present
+        if scene.objects[named[i]].semantic_class == "ship"
+    }
+    found = silhouettes(scene, assets_dir, camera, present, cargo)
     out = []
     for instance in present:
         mask = instance_mask == instance
         rows, columns = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
         count = int(mask.sum())
+        # a ship's own cargo is not cover: what shows of the ship and its boxes together
+        seen = count
+        if aboard := cargo.get(instance):
+            seen += int(np.isin(instance_mask, aboard).sum())
         whole = found[instance]
         inside = min(whole.inside_px / whole.full_px, 1.0)
         out.append(
@@ -338,7 +413,7 @@ def vehicle_labels(
                 ),
                 uncompressed_rle(mask),
                 count,
-                round(min(count / whole.full_px, 1.0), 4),
+                round(min(seen / whole.full_px, 1.0), 4),
                 round(inside, 4),
                 inside < _WHOLE,
                 count < MIN_VISIBLE_PX,
