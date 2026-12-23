@@ -157,6 +157,7 @@ def test_cancelling_a_succeeded_job_changes_nothing(runner: JobRunner) -> None:
     assert not (runner.jobs_dir / job.job_id / "cancel_requested").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no sessions or process groups")
 def test_supervisor_and_worker_are_session_leaders_and_run_with_p_before_m(
     runner: JobRunner, wait_for_start: Wait
 ) -> None:

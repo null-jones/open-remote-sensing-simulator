@@ -443,3 +443,12 @@ def test_what_the_dataset_build_asks(windows: Any, tmp_path: Path) -> None:
     fd = os.open(tmp_path / "b", os.O_RDWR)
     windows.remove_locked(fd, tmp_path / "b")
     assert not (tmp_path / "b").exists()
+
+
+def test_paths_in_messages(windows: Any) -> None:
+    path = r"C:\Users\me\jobs"
+    assert windows.shown(path) == "'" + path + "'"
+    for said in (repr(path + r"\j1"), path + r"\j1", "C:/Users/me/jobs/j1"):
+        assert "<jobs>" in windows.replace_path(said, path, "<jobs>"), said
+        assert "Users" not in windows.replace_path(said, path, "<jobs>")
+    assert _os.shown(Path("/a")) == "'/a'"

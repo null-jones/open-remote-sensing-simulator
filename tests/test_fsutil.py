@@ -152,7 +152,7 @@ def test_read_untrusted_bounds_and_refusals(tmp_path: Path) -> None:
 def test_check_path_arg_refuses_unusable_paths(value: object) -> None:
     with pytest.raises(InvalidProductError):
         _fsutil.check_path_arg(value, "root")
-    assert _fsutil.check_path_arg(Path("a") / "x", "root") == "a/x"
+    assert _fsutil.check_path_arg(Path("a") / "x", "root") == str(Path("a") / "x")
 
 
 # ---------------------------------------------------------------------- WP-1.8f item 10

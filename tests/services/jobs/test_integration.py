@@ -140,7 +140,8 @@ def test_durable_writes_sync_the_file_and_the_directory_progress_writes_do_not(
     real = os.fsync
     monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd))[1])
     fsutil.atomic_write(tmp_path, "d.txt", b"x", overwrite=True)
-    assert len(synced) == 2  # the file, then the directory
+    # the file, then the directory; Windows cannot sync a directory
+    assert len(synced) == (1 if sys.platform == "win32" else 2)
     synced.clear()
     fsutil.atomic_write(tmp_path, "n.txt", b"x", overwrite=True, durable=False)
     assert synced == []

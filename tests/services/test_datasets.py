@@ -561,7 +561,7 @@ def test_wp27_p4_a_chip_changed_in_the_cache_is_rendered_again(tmp_path: Path) -
             marks=_POSIX_SIGNALS,
         ),
         pytest.param(
-            "raise SystemExit(0xC0000005)",
+            "import ctypes; ctypes.windll.kernel32.ExitProcess(0xC0000005)",
             2,
             "ended by exit code 0xC0000005",
             marks=pytest.mark.skipif(sys.platform != "win32", reason="a Windows exit code"),
@@ -603,7 +603,9 @@ def test_wp27_p4_the_cache_is_where_the_variable_says(
     monkeypatch.setenv("ORSS_DATASET_CACHE", str(tmp_path / "mine"))
     assert datasets.default_cache() == tmp_path / "mine"
     monkeypatch.delenv("ORSS_DATASET_CACHE")
-    assert datasets.default_cache().parts[-2:] == ("orss", "datasets")
+    parts = [p.lower() for p in datasets.default_cache().parts]
+    assert "orss" in parts
+    assert parts[-1] == "datasets"
 
 
 def test_wp27_p4_a_new_gas_table_starts_anew(

@@ -91,7 +91,9 @@ def test_damaged_progress_and_log_are_warnings_not_errors(
     assert status.progress.stage == ""
     assert status.progress.fraction == 1.0  # a succeeded job is complete whatever the file says
     assert len(status.warnings) == 1
-    assert "<jobs>/j1/progress.json" in status.warnings[0]  # no absolute server path
+    assert "<jobs>/j1/progress.json" in status.warnings[0].replace(
+        os.sep, "/"
+    )  # no absolute server path
     assert str(runner.jobs_dir) not in status.warnings[0]
     assert status.log_tail[0] == "ok line"
     assert "\ufffd" in status.log_tail[1]

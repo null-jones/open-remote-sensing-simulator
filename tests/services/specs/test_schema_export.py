@@ -243,6 +243,7 @@ def test_cli_schema_help() -> None:
 def test_other_commands_do_not_load_the_spec_models(args: list[str], allowed: set[str]) -> None:
     """WP-1.2: `orss --version` and `orss doctor` import no spec module (typer itself imports
     pydantic when running a command, so pydantic is allowed for doctor only)."""
+    import os
     import subprocess
     import sys
 
@@ -255,7 +256,15 @@ def test_other_commands_do_not_load_the_spec_models(args: list[str], allowed: se
         "loaded |= {m.split('.')[0] for m in sys.modules if m.split('.')[0] in roots}\n"
         "print('LOADED=' + ','.join(sorted(loaded)), file=sys.stderr)\n"
     )
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    # the environment is given in full: a child that only inherits it loses, on Windows, the
+    # variables set to nothing that switch the data search off
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=dict(os.environ),
+    )
     line = next(x for x in out.stderr.splitlines() if x.startswith("LOADED="))
     loaded = set(filter(None, line.removeprefix("LOADED=").split(",")))
     assert loaded <= allowed

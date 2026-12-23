@@ -61,7 +61,7 @@ def test_locks_exclude_each_other_and_are_given_up_on_close(tmp_path: Path) -> N
 def test_a_locked_file_can_still_be_read_and_written(tmp_path: Path) -> None:
     """The pack cache writes how far a build is into the file whose lock the builder holds."""
     path = tmp_path / "lock"
-    holder = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    holder = _os.open(path, os.O_RDWR | os.O_CREAT, 0o644)  # binary on Windows
     try:
         assert _os.lock(holder)
         _os.pwrite(holder, b"0.5000\n", 0)

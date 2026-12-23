@@ -434,7 +434,7 @@ def test_every_submit_argument_an_adapter_forwards_is_safe(
     for job in ws_runner.list_jobs(limit=1000).jobs:
         ws_runner.wait(job.job_id, 60)
     after = _tree(workspace.root)
-    new = {p for p in after - before if not p.startswith("site/outputs/job-")}
+    new = {p for p in after - before if not Path(p).as_posix().startswith("site/outputs/job-")}
     assert new == set()
     assert not (tmp_path / "x").exists()
 

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import UnsafeJobOutputError
 from orss.services.jobs import JobRunner, JobStatus, _child
 from orss.services.jobs._layout import PARTIAL_MARKER_NAME
@@ -218,7 +219,7 @@ def test_context_checks_and_plain_names(tmp_path: Path, victim: Path) -> None:
         with pytest.raises(UnsafeJobOutputError, match="no output directory"):
             bare.output_path("a")
     finally:
-        os.close(fd)
+        _os.close(fd)
 
 
 def test_a_context_without_a_descriptor_still_refuses_links(tmp_path: Path) -> None:
@@ -314,6 +315,7 @@ def test_free_output_dir_rules(
     home = tmp_path / "home" / "me"
     home.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # the home directory on Windows
     nonempty = tmp_path / "full"
     nonempty.mkdir()
     (nonempty / "f").write_text("x")
@@ -371,7 +373,7 @@ def test_safedir_helpers(tmp_path: Path, victim: Path) -> None:
         write_file_atomic_in(fd, "x.json", "2")
         assert (tmp_path / "a" / "b" / "x.json").read_text() == "2"
     finally:
-        os.close(fd)
+        _os.close(fd)
     with pytest.raises(FileNotFoundError):
         open_chain(tmp_path.resolve() / "nope")
     with pytest.raises(UnsafeJobOutputError, match="must be absolute"):

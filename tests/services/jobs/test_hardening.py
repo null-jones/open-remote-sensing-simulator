@@ -348,6 +348,8 @@ def test_the_cancel_grace_is_neither_ignored_nor_exceeded_by_much(
 ) -> None:
     """Both enforcers: the supervisor (alive) and a status call (supervisor killed). Not before
     the grace, and within grace + the SIGTERM wait + a margin ten times as large."""
+    if who == "status" and sys.platform == "win32":
+        pytest.skip("on Windows the worker ends with its supervisor, so no grace runs out")
     grace = 1.5
     job = runner.submit(
         "test.sleep_count",
@@ -502,7 +504,7 @@ def test_output_subdir_creates_a_real_directory_and_writes_through_its_descripto
         with pytest.raises(UnsafeJobOutputError, match="closed"):
             sub.fd  # noqa: B018
     finally:
-        os.close(fd)
+        _os.close(fd)
 
 
 @pytest.mark.parametrize("name", ["../x", "a/b", "", "..", ".", "a\x00", "x" * 200, 5])
@@ -518,7 +520,7 @@ def test_output_subdir_refuses_names_that_are_not_plain(tmp_path: Path, name: An
                 with pytest.raises(UnsafeJobOutputError, match="plain name"):
                     method(name)
     finally:
-        os.close(fd)
+        _os.close(fd)
 
 
 def test_output_subdir_refuses_a_link_a_file_and_a_replaced_directory(tmp_path: Path) -> None:
@@ -541,13 +543,17 @@ def test_output_subdir_refuses_a_link_a_file_and_a_replaced_directory(tmp_path: 
             sub.check()
         with pytest.raises(UnsafeJobOutputError, match="no longer the directory"):
             _ = sub.path
-        os.close(sub.open("still-in-moved"))  # the descriptor still writes into the real one
-        assert (out / "moved" / "still-in-moved").is_file()
+        if sys.platform == "win32":  # no directory descriptor: the path is checked instead
+            with pytest.raises(OSError, match="moved or replaced"):
+                sub.open("still-in-moved")
+        else:
+            os.close(sub.open("still-in-moved"))  # the descriptor still writes into the real one
+            assert (out / "moved" / "still-in-moved").is_file()
         assert list(victim.iterdir()) == []
         sub.close()
         sub.close()  # twice is fine
     finally:
-        os.close(fd)
+        _os.close(fd)
 
 
 def test_output_subdir_needs_an_output_directory(tmp_path: Path) -> None:
