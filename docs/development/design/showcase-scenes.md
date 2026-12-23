@@ -20,7 +20,7 @@ per copy; limit 20 million). Object limit on main: 5,000 (large-scenes work rais
 
 | # | Scene | Ground size | Objects | Triangles placed / stored | On main today |
 |---|---|---|---|---|---|
-| 1 | Container terminal with quay | 424 x 262 m | 2,700 to 3,400 | 100 M / under 1 M | **built** |
+| 1 | Container terminal with quay | 424 x 262 m | 2,700 to 3,300 | 400 M / 1.2 M | **built** |
 | 2 | Airfield apron and hangars | 420 x 300 m | about 250 | 5 M / 1 M | no: aircraft not imported |
 | 3 | Town quarter from map-like streets on hills | 500 x 500 m | about 3,000 | 300 M / 5 M | no |
 | 4 | Industrial site | 320 x 240 m | about 900 | 20 M / 2 M | partly |
