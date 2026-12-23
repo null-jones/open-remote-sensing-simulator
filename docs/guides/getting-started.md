@@ -27,7 +27,9 @@ mise run studio-build
 
 ## 2. Get the spectra
 
-The car park takes its materials from [OpenSpecLib release v0.3.0](https://github.com/null-jones/openspeclib/releases/tag/v0.3.0). Download these files from that page into `data/openspeclib/v0.3.0/` inside the checkout (git ignores it):
+The quickest way is `mise exec -- uv run orss data get openspeclib` ([data on request](data.md)), which fetches, checks and places them; then go to step 3 and leave out the `export` in step 4.
+
+By hand instead: the car park takes its materials from [OpenSpecLib release v0.3.0](https://github.com/null-jones/openspeclib/releases/tag/v0.3.0). Download these files from that page into `data/openspeclib/v0.3.0/` inside the checkout (git ignores it):
 
 | File | Size |
 |---|---|
@@ -79,7 +81,7 @@ cp ~/orss-workspace/example/documents/runs/car_park.yaml ~/orss-first-run/car_pa
 mise exec -- uv run orss run ~/orss-first-run/car_park.run.yaml --preview -o ~/orss-first-run/car_park
 ```
 
-The command line, unlike the server, reads the spectra only where a variable says, so keep the `export`. `example` is the name of the car park's project folder in a new workspace.
+The command line, unlike the server, does not look in the checkout's `data/`, so keep the `export` (not needed after `orss data get`). `example` is the name of the car park's project folder in a new workspace.
 
 After about 40 seconds you see `Simulated preview: 320 x 240 pixels, 5 bands`, a list headed **Before you rely on this picture**, and the paths of the cube (`product.zarr`) and the picture (`quicklook.png`). With only the spectra beside the checkout, the picture is the one you saw in the Studio.
 

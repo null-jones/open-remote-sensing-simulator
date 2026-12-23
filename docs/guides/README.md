@@ -5,6 +5,7 @@ Start with [getting started](getting-started.md): from a fresh clone to a pictur
 | I want to | Read |
 |---|---|
 | Work in the browser | [Web Studio](studio.md) |
+| Get the measured spectra and other data | [Data on request](data.md) |
 | Run a simulation from the command line | [Running a simulation](running.md) |
 | Describe my own sensor, scene, air or run | [Spec documents](specs.md), and [working examples](../../examples/README.md) |
 | See what ships as a sensor, and what in each is assumed | [Sensor presets](sensors.md) |
