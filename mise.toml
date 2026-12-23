@@ -188,6 +188,17 @@ description = "Playwright journeys against a real `orss serve` (needs Google Chr
 dir = "studio"
 run = "pnpm run e2e"
 
+# Third-party notices of what is distributed (scripts/notices.py).
+[tasks.notices]
+description = "Write the third-party notices and their committed list; fails on a licence problem"
+depends = ["studio-build"]
+run = "uv run --locked python scripts/notices.py"
+
+[tasks.notices-check]
+description = "Check licences, and that the committed list and the Studio's notices are current"
+depends = ["studio-build"]
+run = "uv run --locked python scripts/notices.py --check"
+
 # The documentation site (website/, scripts/site.py). Its dependencies are the uv group `docs`
 # and KaTeX from website/pnpm-lock.yaml; `setup` installs neither.
 [tasks.site-setup]

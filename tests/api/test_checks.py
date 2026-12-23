@@ -302,6 +302,55 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
     assert second["text"] == "# a note\n" + saved
 
 
+def test_estimate_and_bands_of_a_saved_run(client: httpx.Client, run: None) -> None:
+    times = client.get(f"{RUN}/estimate").json()
+    for quality in ("preview", "full"):
+        t = times[quality]
+        assert 0 < t["low_s"] < t["typical_s"] < t["high_s"]
+    # Full quality traces eight times the samples of a preview.
+    assert times["full"]["low_s"] > times["preview"]["low_s"]
+    # Sentinel-2's pixel is 10 m; a preview keeps the ground and takes at most 320 pixels a side.
+    assert times["full_gsd_m"] == pytest.approx(10.0, rel=1e-3, abs=0)
+    assert times["preview_gsd_m"] >= times["full_gsd_m"]
+
+    bands = client.get(f"{RUN}/bands").json()["bands"]
+    # Sentinel-2 MSI has 13 bands; B4, red, is centred near 665 nm (ESA, S2 spectral responses).
+    assert len(bands) == 13
+    centres = [b["center_nm"] for b in bands]
+    assert centres == sorted(centres)
+    assert bands[3] == {"id": "b04", "center_nm": 664.6, "fwhm_nm": 31}
+
+
+def test_every_band_of_a_spectrometer_is_given(client: httpx.Client, project: str) -> None:
+    put(client, "scene", "flat_site", example("scenes/flat_site.yaml"))
+    put(client, "sensor", "airborne_spectrometer", example("sensors/airborne_spectrometer.yaml"))
+    put(
+        client,
+        "run",
+        "s2",
+        example("flat_site_sentinel2.run.yaml").replace(
+            "{preset: sentinel2a_msi}", "{path: sensors/airborne_spectrometer.yaml}"
+        ),
+    )
+    bands = client.get(f"{RUN}/bands").json()["bands"]
+    # 400 to 2500 nm every 5 nm: more than the 32 that a run's summary lists.
+    assert [b["center_nm"] for b in bands] == [400.0 + 5 * k for k in range(421)]
+
+
+def test_estimate_of_a_broken_or_absent_run_says_why(client: httpx.Client, project: str) -> None:
+    assert client.get(f"{RUN}/estimate").status_code == 404
+    assert client.get(f"{RUN}/bands").status_code == 404
+
+
+def test_the_sun_path_of_a_day(client: httpx.Client) -> None:
+    query = "date=2024-12-21&latitude_deg=80&longitude_deg=0"
+    night = client.get(f"sun-path?{query}").json()
+    assert night["polar"] == "night"
+    assert len(night["points"]) == 145
+    bad = client.get("sun-path?date=2024-12-21&latitude_deg=91&longitude_deg=0")
+    assert bad.status_code == 422
+
+
 def test_a_run_too_large_only_at_full_quality_keeps_its_preview(
     client: httpx.Client, run: None
 ) -> None:

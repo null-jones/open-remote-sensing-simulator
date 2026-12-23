@@ -3,6 +3,14 @@
 The Studio is the browser interface of ORSS: projects, documents, runs and the image viewer.
 `orss serve` serves it with the API, on your own machine.
 
+The build also writes the licence notices of everything it put into the pages
+(`studio/dist/THIRD-PARTY-NOTICES.txt`, linked at the foot of the rail), and fails for a package
+without a licence text or under a licence that is not allowed. `mise run notices` writes the
+notices of a whole download (Python, its packages, the Rust crates and the Studio) to
+`build/notices/` and the committed list `third_party/inventory.tsv`; `mise run notices-check`
+fails if either is out of date. Both read what is installed, so run them on each platform a
+download is built for.
+
 ## Start it
 
 With [mise](https://mise.jdx.dev) and git installed, copy:
@@ -31,7 +39,7 @@ Studio has not been built, run `mise run studio-build` and reload. Port 8000 tak
 ## The stages
 
 The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
-at its foot, **Documents**. Set up shows the 3D view, Simulate the runs, Look the images and
+at its foot, **Documents**. Set up shows the scene and its controls ([below](#set-up)), Simulate the runs, Look the images and
 Documents the editor. The rail shows what the server says about the work: the line between two
 stages fills when the earlier one is done, a running simulation shows its percentage (with
 several, the oldest one that runs), **failed** says the last run failed, and **changed** under
@@ -50,11 +58,38 @@ the system does not show, then the other, then the system's again; its tooltip s
 **Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
 reached.
 
+## Set up
+
+The picture is the 3D view of the run shown. Beside it: **Light** (time, date and place, or the
+sun's two angles, whichever the documents use; with a time and a place, a dial shows the sun's arc
+that day, and dragging it or the arrow keys choose the time), **Air** and the sensor's **Bands**. Below it:
+**Scene** and **Sensor** cards. The faint grid on the ground is the sensor's pixels (the middle
+20 by 20 of a large image). On a phone each is one row that opens in place.
+
+Choosing a card or a value saves it in the documents at once; **Undo** takes it back, and a
+change made elsewhere meanwhile is never written over; Ctrl+Z (Cmd+Z) takes back the last
+choice. A shipped scene or sensor is copied into the project when first chosen. Another sensor
+flies at its own altitude, and a satellite looks straight down; the run's spectral grid, and raw
+numbers if the sensor cannot give them, go with the old one. Going back to a sensor gives it
+everything the switch changed (altitude, grid, view angles, outputs), field by field, except what
+somebody has edited since. This is remembered while the page is open: a reload forgets it.
+
+A minus typed in latitude or longitude means south or west; the letter beside the field switches
+sides. **Simulate** waits for changes still being saved, and is off while the sun is down. A new,
+empty project, new ones included, opens here and offers the three scenes to start from.
+
+A scene card shows a simulated picture (your own scenes: the last one made). A sensor card,
+marked *Preview*, is 48 m of ground seen from above and averaged to that sensor's pixel: no air,
+blur or noise. Beside them, how many pixels a 4.5 m car takes at the chosen quality.
+
+**Quick** or **Full**, with the time expected, then **Simulate**. Quick is chosen until the
+project has its first picture; after that the last choice stays.
+
 ## First run
 
 1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It
    opens in Set up.
-2. **Simulate**, top right: a preview of the saved run.
+2. **Simulate**: a quick picture.
 3. **Open image** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack: an OpenSpecLib release in

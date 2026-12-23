@@ -1,0 +1,372 @@
+"""Writes the third-party notices for what ORSS distributes, and checks them (WP-2.14d).
+
+``python scripts/notices.py studio``
+    The notices of the built Studio, from the list of packages the bundle really holds
+    (``studio/dist/bundle-packages.json``, written by the build), into
+    ``studio/dist/THIRD-PARTY-NOTICES.txt``. The build runs it, so it needs only Python.
+``python scripts/notices.py [--check]``
+    Everything a download holds: Python, the locked Python packages with the extras of a
+    download, the Rust crates and the Studio. Writes ``build/notices/THIRD-PARTY-NOTICES.txt``
+    and ``third_party/inventory.tsv``; with ``--check`` it writes nothing and fails if the
+    committed inventory or the Studio's notices are out of date. Needs the locked environment,
+    so it describes the platform it runs on: run it on each platform a download is built for.
+
+Every licence text is read from the installed package; none is written here. It fails for a
+package without a licence text, for a licence that is not allowed (the GPL family included)
+and for a bundled copyleft library, save SciPy's ``libquadmath``, which must be named.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import re
+import subprocess
+import sys
+import sysconfig
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from importlib import metadata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STUDIO_NOTICES = "THIRD-PARTY-NOTICES.txt"
+MODULES = "bundle-packages.json"
+INVENTORY = Path("third_party/inventory.tsv")
+#: The extras the downloads hold (ADR-0008, 1.3). ``core`` is our own wheel: see the crates.
+EXTRAS = ("core", "solar")
+#: The platforms a download is built for, as environment markers. Windows is not yet one.
+TARGETS = (
+    {"sys_platform": "darwin", "platform_machine": "arm64"},
+    {"sys_platform": "linux", "platform_machine": "x86_64"},
+)
+ALLOWED = frozenset(
+    {
+        "0BSD",
+        "Apache-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "CC0-1.0",
+        "ISC",
+        "MIT",
+        "MIT-0",
+        "MIT-CMU",
+        "OFL-1.1",
+        "PSF-2.0",
+        "Zlib",
+    }
+)
+#: For packages whose metadata names no licence expression, read from their licence text.
+IDENTIFIED = {"embreex": "BSD-2-Clause", "scipy": "BSD-3-Clause"}
+_CLASSIFIERS = {
+    "MIT License": "MIT",
+    "ISC License (ISCL)": "ISC",
+    "Apache Software License": "Apache-2.0",
+}
+#: The one approved copyleft library: (package, library file).
+APPROVED_LIBRARY = ("scipy", "libquadmath")
+_LICENCE_FILE = re.compile(r"(?i)^(licen[cs]es?|copying|notice|authors)([._-].*)?$")
+_NATIVE = re.compile(r"(?i)\.(so|dylib|dll|pyd)(\.[0-9.]+)?$")
+_COPYLEFT = re.compile(r"(?i)\b(A|L)?GPL")
+#: Library names that a licence text calls by their project's name.
+_PARTS_OF = {"brotli": "brotli", "webp": "webp", "sharpyuv": "webp", "hdf": "hdf5", "gcc": "gcc"}
+
+
+@dataclass(frozen=True)
+class Package:
+    """One distributed thing with the licence texts it ships."""
+
+    ecosystem: str
+    name: str
+    version: str
+    licence: str
+    texts: tuple[tuple[str, str], ...]
+    libraries: tuple[str, ...] = ()
+    """Native libraries bundled with it, by file name."""
+
+
+class NoticesError(Exception):
+    """The notices cannot be written, or are not in order."""
+
+
+def allowed(expression: str) -> bool:
+    """Whether an SPDX licence expression can be met with allowed licences alone. One that
+    cannot be read is not."""
+    tokens = re.findall(r"\(|\)|[A-Za-z0-9.+-]+", expression)
+
+    def take(word: str) -> bool:
+        if tokens and tokens[0].upper() == word:
+            tokens.pop(0)
+            return True
+        return False
+
+    def either() -> bool:
+        found = both()
+        while take("OR"):
+            found = both() or found
+        return found
+
+    def both() -> bool:
+        found = one()
+        while take("AND"):
+            found = one() and found
+        return found
+
+    def one() -> bool:
+        word = tokens.pop(0)  # IndexError: an operand is missing
+        if word == "(":
+            found = either()
+            tokens.pop(0)
+            return found
+        if take("WITH"):
+            tokens.pop(0)
+            return False  # an exception to a licence is judged when it turns up
+        return word in ALLOWED
+
+    try:
+        result = either()
+    except IndexError:
+        return False
+    return result and not tokens
+
+
+def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str]:
+    """Why these packages may not be distributed as they are; empty if they may."""
+    found = []
+    for p in packages:
+        label = f"{p.ecosystem} {p.name} {p.version}"
+        if not any(text.strip() for _, text in p.texts):
+            found.append(f"{label}: ships no licence text")
+        if not p.licence:
+            found.append(f"{label}: states no licence")
+        elif not allowed(p.licence):
+            kind = "a GPL-family licence" if _COPYLEFT.search(p.licence) else "not an allowed one"
+            found.append(f"{label}: licence {p.licence!r} is {kind}")
+        if not libraries:
+            continue
+        for library in p.libraries:
+            if not library.lower().startswith(APPROVED_LIBRARY[1]):
+                continue
+            if p.name.lower() != APPROVED_LIBRARY[0]:
+                found.append(f"{label}: bundles {library} (LGPL); only SciPy's is approved")
+            elif not any(f"Name: {APPROVED_LIBRARY[1]}" in text for _, text in p.texts):
+                found.append(f"{label}: bundles {library} and its licence text does not name it")
+    return found
+
+
+def unmentioned_libraries(packages: Iterable[Package]) -> list[str]:
+    """Bundled libraries whose name appears in none of the package's licence texts: for a
+    person to look at, as the heuristic cannot tell."""
+    found = []
+    for p in packages:
+        texts = " ".join(text for _, text in p.texts).lower()
+        for library in p.libraries:
+            stem = re.split(r"[-.]", library.lower())[0].removeprefix("lib").removeprefix("scipy_")
+            stem = re.sub(r"[0-9_]+$", "", stem)
+            stem = next((part for part in _PARTS_OF if stem.startswith(part)), stem)
+            if stem and _PARTS_OF.get(stem, stem) not in texts:
+                found.append(f"{p.name} {p.version}: {library}")
+    return found
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+
+
+# ------------------------------------------------------------------ the Studio
+
+
+def studio_packages(studio: Path) -> list[Package]:
+    """The npm packages in the built Studio, and its font."""
+    listing = studio / "dist" / MODULES
+    if not listing.is_file():
+        raise NoticesError(f"no {listing.name} in studio/dist: build the Studio first")
+    found = []
+    for folder in json.loads(_read(listing)):
+        manifest = json.loads(_read(studio / folder / "package.json"))
+        licence = manifest.get("license")
+        texts = tuple(
+            (f.name, _read(f))
+            for f in sorted((studio / folder).iterdir())
+            if f.is_file() and (_LICENCE_FILE.match(f.name) or "licen" in f.name.lower())
+        )
+        found.append(
+            Package(
+                "npm",
+                manifest["name"],
+                manifest["version"],
+                licence if isinstance(licence, str) else "",
+                texts,
+            )
+        )
+    font = studio / "src" / "ui" / "fonts" / "OFL.txt"
+    if font.is_file():
+        texts = (("OFL.txt", _read(font)),)
+        found.append(Package("font", "Source Sans 3 (renamed subset)", "-", "OFL-1.1", texts))
+    return sorted(set(found), key=lambda p: (p.ecosystem, p.name, p.version))
+
+
+# ------------------------------------------------------------------ Python
+
+
+def locked_names(export: str) -> list[str]:
+    """The distributions of ``uv export`` that some target platform installs."""
+    from packaging.requirements import Requirement
+
+    names = []
+    for line in export.splitlines():
+        if not line or line.startswith(("#", " ", ".", "-")):
+            continue
+        requirement = Requirement(line.split("\\")[0].strip())
+        marker = requirement.marker
+        wanted = marker is None or any(marker.evaluate(dict(target)) for target in TARGETS)
+        if wanted and requirement.name != "orss-core":
+            names.append(requirement.name)
+    return names
+
+
+def export_lock(root: Path) -> str:
+    command = ["uv", "export", "--locked", "--offline", "--no-dev", "--no-emit-project"]
+    command += ["--no-hashes", *(f"--extra={extra}" for extra in EXTRAS)]
+    done = subprocess.run(  # noqa: S603 - a fixed command
+        command, cwd=root, capture_output=True, text=True, check=False
+    )
+    if done.returncode != 0:
+        raise NoticesError(f"uv export failed: {done.stderr.strip()}")
+    return done.stdout
+
+
+def _licence_of(name: str, meta: metadata.PackageMetadata) -> str:
+    if expression := meta.get("License-Expression"):
+        return expression
+    if name in IDENTIFIED:
+        return IDENTIFIED[name]
+    if (field := (meta.get("License") or "").strip()) in ALLOWED:
+        return field
+    for classifier in meta.get_all("Classifier") or []:
+        if classifier.startswith("License ::"):
+            return _CLASSIFIERS.get(classifier.split(" :: ")[-1], "")
+    return ""
+
+
+def installed_package(name: str) -> Package:
+    """The installed distribution ``name`` with the licence files it shipped."""
+    try:
+        found = metadata.distribution(name)
+    except metadata.PackageNotFoundError:
+        raise NoticesError(f"{name} is locked but not installed: run mise run setup") from None
+    texts, libraries = [], []
+    for file in found.files or []:
+        parts = file.parts
+        in_info = any(part.endswith(".dist-info") for part in parts)
+        licence = _LICENCE_FILE.match(file.name) or (in_info and "licenses" in parts)
+        if licence and file.suffix not in (".py", ".pyc"):
+            path = Path(str(file.locate()))
+            if path.is_file():
+                texts.append((file.as_posix(), _read(path)))
+        elif _NATIVE.search(file.name) and any(p.endswith((".libs", ".dylibs")) for p in parts):
+            libraries.append(file.name)
+    return Package(
+        "python",
+        found.metadata["Name"],
+        found.version,
+        _licence_of(name, found.metadata),
+        tuple(sorted(texts)),
+        tuple(sorted(libraries)),
+    )
+
+
+def interpreter_package(stdlib: Path | None = None) -> Package:
+    """Python itself, which the folder of a download holds."""
+    stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
+    licence = stdlib / "LICENSE.txt"
+    texts = (("LICENSE.txt", _read(licence)),) if licence.is_file() else ()
+    return Package("interpreter", "CPython", platform.python_version(), "PSF-2.0", texts)
+
+
+# ------------------------------------------------------------------ writing
+
+
+def inventory(packages: Sequence[Package]) -> str:
+    """The committed list: what is distributed, and under which licence."""
+    lines = ["ecosystem\tname\tversion\tlicence"]
+    lines += sorted(f"{p.ecosystem}\t{p.name}\t{p.version}\t{p.licence}" for p in packages)
+    return "\n".join(lines) + "\n"
+
+
+def render(title: str, packages: Sequence[Package], appendix: str = "") -> str:
+    """The notices file: a list, then each package's licence texts as it shipped them."""
+    rule = "=" * 79
+    out = [title, "", "Each entry holds the licence files of the package as it ships them.", ""]
+    out += [f"  {p.name} {p.version}  [{p.licence}]" for p in packages]
+    for p in packages:
+        out += ["", rule, f"{p.name} {p.version}  [{p.licence}]", rule]
+        for file, text in p.texts:
+            out += ["", f"--- {file} ---", "", text.strip("\n")]
+    if appendix:
+        out += ["", rule, appendix.strip("\n")]
+    return "\n".join(out) + "\n"
+
+
+def _refuse(found: list[str]) -> None:
+    if found:
+        raise NoticesError("\n".join(found))
+
+
+def write_studio(root: Path) -> None:
+    studio = root / "studio"
+    packages = studio_packages(studio)
+    _refuse(problems(packages))
+    text = render("Third-party software in the ORSS Web Studio", packages)
+    (studio / "dist" / STUDIO_NOTICES).write_text(text, encoding="utf-8")
+
+
+def crates_appendix(root: Path) -> str:
+    folder = root / "rust" / "python"
+    return "\n\n".join(_read(folder / name) for name in ("THIRD-PARTY-NOTICES.md", "LICENSE"))
+
+
+def write_all(root: Path, *, check: bool) -> None:
+    studio = studio_packages(root / "studio")
+    python = [installed_package(name) for name in locked_names(export_lock(root))]
+    packages = [interpreter_package(), *python, *studio]
+    _refuse(problems(packages))
+    for note in unmentioned_libraries(python):
+        print(f"look at: a bundled library no licence text names: {note}")  # noqa: T201
+    listed = inventory(packages)
+    text = render("Third-party software in ORSS", packages, crates_appendix(root))
+    if not check:
+        (root / INVENTORY).write_text(listed, encoding="utf-8")
+        out = root / "build" / "notices"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / STUDIO_NOTICES).write_text(text, encoding="utf-8")
+        return
+    stale = []
+    if not (root / INVENTORY).is_file() or _read(root / INVENTORY) != listed:
+        stale.append(f"{INVENTORY} is out of date: run `mise run notices` and commit it")
+    shipped = root / "studio" / "dist" / STUDIO_NOTICES
+    expected = render("Third-party software in the ORSS Web Studio", studio)
+    if not shipped.is_file() or _read(shipped) != expected:
+        stale.append("studio/dist's notices are out of date: build the Studio again")
+    _refuse(stale)
+
+
+def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("what", nargs="?", choices=("all", "studio"), default="all")
+    parser.add_argument("--check", action="store_true", help="write nothing")
+    options = parser.parse_args(argv)
+    try:
+        if options.what == "studio":
+            write_studio(root)
+        else:
+            write_all(root, check=options.check)
+    except NoticesError as error:
+        print(f"notices:\n{error}", file=sys.stderr)  # noqa: T201
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

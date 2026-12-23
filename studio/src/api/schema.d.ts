@@ -658,6 +658,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/runs/{name}/bands": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bands
+         * @description Every band of the sensor a saved run uses.
+         */
+        get: operations["getRunBands"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/check": {
         parameters: {
             query?: never;
@@ -685,7 +705,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Times
+         * @description How long a saved run is expected to take, at preview and at full quality.
+         */
+        get: operations["getRunEstimate"];
         put?: never;
         /**
          * Estimate Of Run
@@ -784,6 +808,23 @@ export interface paths {
         };
         /** Schema */
         get: operations["getSchema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sun-path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Path */
+        get: operations["getSunPath"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1160,6 +1201,8 @@ export interface components {
         Example: {
             /** Kind */
             kind: string;
+            /** Nadir Gsd M */
+            nadir_gsd_m?: number | null;
             /** Name */
             name: string;
             /** Path */
@@ -2144,6 +2187,8 @@ export interface components {
              * @enum {string}
              */
             kind: "sensor" | "atmosphere";
+            /** Nadir Gsd M */
+            nadir_gsd_m?: number | null;
             /** Text */
             text: string;
         };
@@ -2523,6 +2568,20 @@ export interface components {
              */
             timestamp_utc: string;
         };
+        /** RunBand */
+        RunBand: {
+            /** Center Nm */
+            center_nm: number;
+            /** Fwhm Nm */
+            fwhm_nm: number;
+            /** Id */
+            id: string;
+        };
+        /** RunBands */
+        RunBands: {
+            /** Bands */
+            bands: components["schemas"]["RunBand"][];
+        };
         /**
          * RunReport
          * @description A run's summary and geometry checks at the revisions in ``inputs``.
@@ -2593,6 +2652,15 @@ export interface components {
             spectral_grid: components["schemas"]["Grid"];
             sun: components["schemas"]["SunSummary"] | null;
             transfer_grid: components["schemas"]["Grid"];
+        };
+        /** RunTimes */
+        RunTimes: {
+            full: components["schemas"]["TimeRange"];
+            /** Full Gsd M */
+            full_gsd_m: number;
+            preview: components["schemas"]["TimeRange"];
+            /** Preview Gsd M */
+            preview_gsd_m: number;
         };
         /**
          * SaveResult
@@ -2784,6 +2852,35 @@ export interface components {
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
         };
+        /** SunPath */
+        SunPath: {
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Latitude Deg */
+            latitude_deg: number;
+            /** Longitude Deg */
+            longitude_deg: number;
+            /** Points */
+            points: components["schemas"]["SunPoint"][];
+            /** Polar */
+            polar: ("day" | "night") | null;
+            /** Sunrise Utc */
+            sunrise_utc: string | null;
+            /** Sunset Utc */
+            sunset_utc: string | null;
+        };
+        /** SunPoint */
+        SunPoint: {
+            /** Azimuth Deg */
+            azimuth_deg: number;
+            /** Time Utc */
+            time_utc: string;
+            /** Zenith Deg */
+            zenith_deg: number;
+        };
         /** SunSummary */
         SunSummary: {
             /** Shadow Azimuth Deg */
@@ -2794,6 +2891,18 @@ export interface components {
             solar_azimuth_deg: number;
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
+        };
+        /**
+         * TimeRange
+         * @description Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.
+         */
+        TimeRange: {
+            /** High S */
+            high_s: number;
+            /** Low S */
+            low_s: number;
+            /** Typical S */
+            typical_s: number;
         };
         /** ViewCamera */
         ViewCamera: {
@@ -4260,7 +4369,9 @@ export interface operations {
     };
     createCarParkExample: {
         parameters: {
-            query?: never;
+            query?: {
+                scene_only?: boolean;
+            };
             header?: never;
             path: {
                 slug: string;
@@ -4912,6 +5023,47 @@ export interface operations {
             };
         };
     };
+    getRunBands: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunBands"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getRunCheck: {
         parameters: {
             query?: never;
@@ -4931,6 +5083,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getRunEstimate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunTimes"];
                 };
             };
             /** @description The request was refused. */
@@ -5212,6 +5405,48 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getSunPath: {
+        parameters: {
+            query: {
+                date: string;
+                latitude_deg: number;
+                longitude_deg: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SunPath"];
                 };
             };
             /** @description The request was refused. */

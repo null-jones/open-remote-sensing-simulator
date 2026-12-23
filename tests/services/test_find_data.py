@@ -79,17 +79,89 @@ def package(tmp_path: Path) -> Path:
     return _checkout(tmp_path / "work" / "orss")
 
 
+def _installed(tmp_path: Path) -> Path:
+    """``orss/__init__.py`` of an installed package."""
+    package = tmp_path / "lib" / "site-packages" / "orss"
+    package.mkdir(parents=True)
+    return package / "__init__.py"
+
+
 def test_only_a_source_checkout_is_looked_in(
     tmp_path: Path, package: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    installed = tmp_path / "lib" / "site-packages" / "orss"
-    installed.mkdir(parents=True)
+    """A checkout's ``data`` is read only when ORSS runs from that checkout."""
+    monkeypatch.setattr(finding, "data_dir", lambda: tmp_path / "userdata")
+    _release(package.parents[2], "v0.3.0")
     other = _checkout(tmp_path / "other")
     _project(tmp_path / "other", "not-orss")
     monkeypatch.chdir(package.parents[2])  # where one is does not count
-    assert find_data({}, installed / "__init__.py") is None
-    assert find_data({}, other) is None
+    for elsewhere in (_installed(tmp_path), other):
+        found = find_data({}, elsewhere)
+        assert found is not None
+        assert found.environment() == {}
     assert find_data({}, package) is not None
+
+
+def test_an_installed_orss_looks_in_its_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14a: spectra, saved packs, the sun, the gas table and models are found there."""
+    data = tmp_path / "userdata"
+    monkeypatch.setattr(finding, "data_dir", lambda: data)
+    release = _release(tmp_path, "v0.3.0")
+    data.mkdir()
+    (tmp_path / "data").rename(data / "data")
+    (data / "data" / "openspeclib").rename(data / "openspeclib")
+    release = data / "openspeclib" / release.name
+    (data / "packs").mkdir()
+    (data / "packs" / "reflectance.parquet").write_bytes(b"PAR1")
+    (data / "packs" / "leaves.parquet").write_bytes(b"PAR1")
+    for relative in ("solar", "hitran"):
+        (data / relative).mkdir()
+    sun = data / finding._SUN_FILE.removeprefix("data/")
+    sun.write_bytes(b"sun")
+    gas = data / finding._GAS_FILE.removeprefix("data/")
+    gas.write_bytes(b"gas")
+    monkeypatch.setattr(finding.importlib.util, "find_spec", lambda name: object())
+    make_library(data / "assets")
+    (data / "assets").chmod((data / "assets").stat().st_mode & ~0o022)
+    installed = _installed(tmp_path)
+    found = find_data({}, installed, load=False)
+    assert found is not None
+    assert found.environment() == {
+        "ORSS_MATERIAL_PACK": str(data / "packs" / "reflectance.parquet"),
+        "ORSS_LEAF_PACK": str(data / "packs" / "leaves.parquet"),
+        "ORSS_OPENSPECLIB_DIR": str(release),
+        "ORSS_ASSET_LIBRARY": str((data / "assets").resolve()),
+        "ORSS_SOLAR_SPECTRUM": str(sun),
+        "ORSS_GAS_TABLE": str(gas),
+    }
+    assert [line.startswith("Data: ") for line in found.lines()] == [True] * 6
+
+
+def test_the_environment_wins_over_the_data_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "userdata"
+    (data / "packs").mkdir(parents=True)
+    (data / "packs" / "reflectance.parquet").write_bytes(b"PAR1")
+    (data / "assets").mkdir()
+    monkeypatch.setattr(finding, "data_dir", lambda: data)
+    switched = dict.fromkeys(
+        (
+            "ORSS_MATERIAL_PACK",
+            "ORSS_LEAF_PACK",
+            "ORSS_ASSET_LIBRARY",
+            "ORSS_SOLAR_SPECTRUM",
+            "ORSS_GAS_TABLE",
+        ),
+        "",
+    )
+    found = find_data(switched, _installed(tmp_path))
+    assert found is not None
+    assert found.environment() == {}
+    monkeypatch.setattr(finding, "data_dir", lambda: None)
+    assert find_data({}, _installed(tmp_path / "again")) is None
 
 
 def test_the_highest_complete_release_is_used(package: Path) -> None:

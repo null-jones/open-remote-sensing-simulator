@@ -41,8 +41,32 @@ does not load or its checksum does not hold, if it has no ozone, or if it does n
 A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
 models are outside this repository, so they are used only if that folder's `pyproject.toml`
 names the `orss-assets` package, the library loads, and the folder, its `assets` and its
-`pyproject.toml` belong to you (or root) and nobody else can write to them. An installed ORSS,
-which is not a checkout, looks nowhere.
+`pyproject.toml` belong to you (or root) and nobody else can write to them.
+
+## An installed ORSS
+
+A wheel built with `uv build` after `mise run studio-build` holds the Web Studio, the example
+documents and the presets, and depends on Embree (where Embree has wheels: not Windows or Linux
+on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install the wheel from
+its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
+never for a release. No material pack comes with it: the flat site and scenes with typed spectra
+work, the car park does not until there are spectra.
+
+`orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
+in its data folder, with the same variables winning:
+
+| In the data folder | What |
+|---|---|
+| `openspeclib/vX.Y.Z/` | an OpenSpecLib release |
+| `packs/reflectance.parquet`, `packs/leaves.parquet` | saved material packs |
+| `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
+| `assets/` | a model library |
+
+| Folder | macOS | Linux | Windows (ORSS does not run there yet) |
+|---|---|---|---|
+| Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
+| Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
+| Workspace | `~/ORSS` | `~/ORSS` | `~/ORSS` |
 
 ## Material packs
 
