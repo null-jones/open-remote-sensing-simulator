@@ -250,12 +250,18 @@ def _licence_of(name: str, meta: metadata.PackageMetadata) -> str:
     return ""
 
 
-def installed_package(name: str) -> Package:
-    """The installed distribution ``name`` with the licence files it shipped."""
+def installed_package(name: str, path: list[str] | None = None) -> Package:
+    """The installed distribution ``name`` with the licence files it shipped, from the
+    environment that runs this, or from the ``site-packages`` folders in ``path``."""
     try:
-        found = metadata.distribution(name)
+        if path is None:
+            found = metadata.distribution(name)
+        else:
+            found = next(iter(metadata.distributions(name=name, path=path)), None)
     except metadata.PackageNotFoundError:
-        raise NoticesError(f"{name} is locked but not installed: run mise run setup") from None
+        found = None
+    if found is None:
+        raise NoticesError(f"{name} is locked but not installed: run mise run setup")
     texts, libraries = [], []
     for file in found.files or []:
         parts = file.parts
@@ -277,12 +283,13 @@ def installed_package(name: str) -> Package:
     )
 
 
-def interpreter_package(stdlib: Path | None = None) -> Package:
+def interpreter_package(stdlib: Path | None = None, version: str = "") -> Package:
     """Python itself, which the folder of a download holds."""
     stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
     licence = stdlib / "LICENSE.txt"
     texts = (("LICENSE.txt", _read(licence)),) if licence.is_file() else ()
-    return Package("interpreter", "CPython", platform.python_version(), "PSF-2.0", texts)
+    version = version or platform.python_version()
+    return Package("interpreter", "CPython", version, "PSF-2.0", texts)
 
 
 # ------------------------------------------------------------------ writing
