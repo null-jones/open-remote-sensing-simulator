@@ -564,7 +564,7 @@ def test_ci_render_job_installs_llvm_and_renders(
 
 
 def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
-    """WP-0.1 AC7: the macOS job runs only when asked for in a manual run, with the same steps as Ubuntu."""
+    """WP-0.1 AC7: macOS runs only when asked for in a manual run, with Ubuntu's steps."""
     macos = _check_job(workflow, "macos")
     assert macos["if"].replace(" ", "") == MACOS_CONDITION.replace(" ", "")
     assert macos["steps"] == _check_job(workflow, "ubuntu")["steps"]
