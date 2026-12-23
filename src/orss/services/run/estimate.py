@@ -458,12 +458,16 @@ def estimate_run(
         # float32; a pushbroom's is one row, which is nothing beside it
         detector, per_pixel = bundle.sensor.detector, 0
         if "dn" in outputs and isinstance(bundle.sensor.camera, FramingCamera):
-            per_pixel = 4 * bands * sum(
-                figure > 0
-                for figure in (
-                    detector.prnu_relative_std,
-                    detector.drnu_relative_std,
-                    detector.offset_nonuniformity_electrons,
+            per_pixel = (
+                4
+                * bands
+                * sum(
+                    figure > 0
+                    for figure in (
+                        detector.prnu_relative_std,
+                        detector.drnu_relative_std,
+                        detector.offset_nonuniformity_electrons,
+                    )
                 )
             )
         if blur.is_identity:  # the blocks in work: a tile's rows and a column group
