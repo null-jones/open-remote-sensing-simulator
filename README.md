@@ -6,7 +6,7 @@ ORSS computes the spectral images that an airborne or satellite camera would rec
 
 ![Spectra of four pixels, 450 to 900 nm: grass, concrete, asphalt and a blue car](docs/images/car-park-spectra.svg)
 
-Both pictures are simulated, from the car park that ORSS generates. The spectra are from [the getting-started path](docs/getting-started.md); the grass uses a measured spectrum, the other three use typed-in curves.
+Both pictures are simulated, from the car park that ORSS generates. The spectra are from [the getting-started path](docs/guides/getting-started.md); the grass uses a measured spectrum, the other three use typed-in curves.
 
 **Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 
@@ -18,7 +18,7 @@ Both pictures are simulated, from the car park that ORSS generates. The spectra 
 - **Outputs**: radiance, digital numbers, reflectance, and labels such as class, instance, material abundance, shadow and height.
 - **Interfaces**: command line, Web Studio, HTTP API, and an MCP server for language models.
 
-The renderer is ORSS's own path tracer on Intel Embree. It passes [27 tests on scenes whose answers are known](docs/validation/l1-report.md); that tests the arithmetic, not realism.
+The renderer is ORSS's own path tracer on Intel Embree. It passes [27 tests on scenes whose answers are known](docs/science/validation/l1-report.md); that tests the arithmetic, not realism.
 
 ## What does not work yet
 
@@ -29,7 +29,7 @@ The renderer is ORSS's own path tracer on Intel Embree. It passes [27 tests on s
 - One command that builds a whole training dataset.
 - Pushbroom cameras, thermal, LiDAR, SAR, and GPU rendering.
 
-[running.md](docs/running.md#limits) says more about what limits an image.
+[running.md](docs/guides/running.md#limits) says more about what limits an image.
 
 ## Install and start
 
@@ -45,26 +45,26 @@ mise run studio-setup
 mise run studio-build
 ```
 
-The car park example needs measured material spectra, about 150 MB that are not part of this repository. Put [these five files](docs/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/`, then:
+The car park example needs measured material spectra, about 150 MB that are not part of this repository. Put [these five files](docs/guides/getting-started.md#2-get-the-spectra) in `data/openspeclib/v0.3.0/`, then:
 
 ```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace
 ```
 
-Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**. The server finds the spectra by itself, and the asset library if its repository is checked out beside this one, and says what it found ([details](docs/running.md#data-orss-serve-finds-by-itself)).
+Open <http://127.0.0.1:8000/>. Without the spectra, choose **Flat site example**. The server finds the spectra by itself, and the asset library if its repository is checked out beside this one, and says what it found ([details](docs/guides/running.md#data-orss-serve-finds-by-itself)).
 
 `mise run doctor` reports what is installed, `mise run check` runs the tests, and `mise exec -- uv run orss --help` lists the commands.
 <!-- getting-started:end -->
 
-The [getting-started page](docs/getting-started.md) walks from here to a picture and a spectrum, in the Studio and on the command line.
+The [getting-started page](docs/guides/getting-started.md) walks from here to a picture and a spectrum, in the Studio and on the command line.
 
 ## Where to go next
 
 | You are | Start with |
 |---|---|
-| A remote-sensing scientist who wants to simulate a sensor | [Describing sensors, scenes and atmospheres](docs/specs.md) |
-| A machine-learning engineer who wants labelled images | [Datasets and image chips](docs/datasets.md) |
-| Using a language model | [The MCP server](docs/mcp.md) |
+| A remote-sensing scientist who wants to simulate a sensor | [Describing sensors, scenes and atmospheres](docs/guides/specs.md) |
+| A machine-learning engineer who wants labelled images | [Datasets and image chips](docs/guides/datasets.md) |
+| Using a language model | [The MCP server](docs/guides/mcp.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Every page is listed in the [documentation index](docs/README.md).
@@ -73,10 +73,10 @@ Every page is listed in the [documentation index](docs/README.md).
 
 The code is under [Apache-2.0](LICENSE). Data keeps its source's licence, and every output records the spectra it used and their licences.
 
-- **Spectra** come from [OpenSpecLib](https://github.com/null-jones/openspeclib), which you download. The material packs ORSS builds from it include spectra under the ECOSTRESS Spectral Library's own terms of use, which ask for a citation, and SLUM spectra under MPL-2.0. A pack records both notices; keep them if you pass a pack on. A pack that holds SLUM spectra is itself a file covered by MPL-2.0. See [materials](docs/physics/materials.md).
+- **Spectra** come from [OpenSpecLib](https://github.com/null-jones/openspeclib), which you download. The material packs ORSS builds from it include spectra under the ECOSTRESS Spectral Library's own terms of use, which ask for a citation, and SLUM spectra under MPL-2.0. A pack records both notices; keep them if you pass a pack on. A pack that holds SLUM spectra is itself a file covered by MPL-2.0. See [materials](docs/science/physics/materials.md).
 - **ORSS bundles no HITRAN lines and no TSIS-1 HSRS solar spectrum.** Each user fetches those.
-- **3D models** are in a separate [asset library](docs/ASSET_LIBRARY.md), private at present. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.
+- **3D models** are in a separate [asset library](docs/development/ASSET_LIBRARY.md), private at present. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.
 
 ## How this project is developed
 
-ORSS is built by AI development agents working on small work packages, reviewed independently before they merge. See [ORCHESTRATION.md](docs/ORCHESTRATION.md).
+ORSS is built by AI development agents working on small work packages, reviewed independently before they merge. See [ORCHESTRATION.md](docs/development/ORCHESTRATION.md).

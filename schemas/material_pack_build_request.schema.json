@@ -379,7 +379,7 @@
     },
     "ProcessingRequest": {
       "additionalProperties": false,
-      "description": "Thresholds of the processing rules (see :class:`orss.materials.ProcessingOptions`; the\ndefaults are justified in docs/physics/materials.md section 4).",
+      "description": "Thresholds of the processing rules (see :class:`orss.materials.ProcessingOptions`; the\ndefaults are justified in docs/science/physics/materials.md section 4).",
       "properties": {
         "max_gap_nm": {
           "default": 10.0,
@@ -461,7 +461,7 @@
           "type": "number"
         },
         "sunlit_water_bands_nm": {
-          "description": "[low_nm, high_nm] water-vapour bands marked missing in spectra measured under sunlight (a convention; see docs/physics/materials.md). [] turns the rule off.",
+          "description": "[low_nm, high_nm] water-vapour bands marked missing in spectra measured under sunlight (a convention; see docs/science/physics/materials.md). [] turns the rule off.",
           "items": {
             "items": {
               "type": "number"

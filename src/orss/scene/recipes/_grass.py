@@ -2,7 +2,7 @@
 
 Turf is one blend of thick grass, thin grass, dry grass and thatch that mixes everywhere in
 the given shares, so that dry ground is a change of mixture and not a solid blotch of another
-material. The airborne images in docs/recipes.md show turf this way: little contrast at
+material. The airborne images in docs/guides/recipes.md show turf this way: little contrast at
 metres, more at decimetres.
 """
 

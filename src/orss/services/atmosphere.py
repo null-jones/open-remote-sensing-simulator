@@ -3,7 +3,7 @@
 Nothing a document asks for is dropped silently: what the chosen backend cannot honour or
 replaces becomes a warning :class:`~orss.specs.issues.Issue` (carried into the product's
 provenance), and a request whose result would be meaningless is refused with a
-:class:`~orss.errors.SpecValidationError`. ``docs/physics/assembly.md`` has the field table.
+:class:`~orss.errors.SpecValidationError`. ``docs/science/physics/assembly.md`` has the field table.
 """
 
 from __future__ import annotations

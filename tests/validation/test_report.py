@@ -275,8 +275,8 @@ def test_no_path_user_name_or_address_of_this_machine_is_written(tmp_path):
 
 def test_scrubbing_keeps_the_sense_of_a_message():
     """F: units and names survive; only paths, names and addresses go."""
-    text = "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/specs.md at 0x7f00deadbeef"
-    assert scrub(text) == "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/specs.md at 0x..."
+    text = "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/guides/specs.md at 0x7f00deadbeef"
+    assert scrub(text) == "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/guides/specs.md at 0x..."
     assert scrub(f"{REPO}/validation/l1/cases.py") == "<repository>/validation/l1/cases.py"
 
 

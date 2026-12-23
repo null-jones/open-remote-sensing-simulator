@@ -9,7 +9,7 @@ Only the standard library. The pin is ``ORSS_RUST_VERSION`` in mise.toml. A tool
 for in the main checkout's ``data/toolchains``, which every git worktree shares (or in the folder
 ``ORSS_RUST_TOOLCHAINS`` names), then on PATH; it is used only if its compiler is the pinned
 version. Nothing but ``install`` downloads a toolchain. Without one, ``build`` and ``check`` say
-so in one line and succeed, unless ``ORSS_REQUIRE_RUST`` is 1 (as in CI). docs/rust.md.
+so in one line and succeed, unless ``ORSS_REQUIRE_RUST`` is 1 (as in CI). docs/development/rust.md.
 """
 
 import os
@@ -106,7 +106,7 @@ def _say(text: str) -> None:
 def _toolchain_or_skip(what: str, environ: Mapping[str, str]) -> dict[str, str] | None:
     env = find_toolchain(ROOT, environ)
     if env is None:
-        message = f"no Rust {pinned_version()} toolchain, {what} (docs/rust.md)"
+        message = f"no Rust {pinned_version()} toolchain, {what} (docs/development/rust.md)"
         if environ.get("ORSS_REQUIRE_RUST") == "1":
             raise SystemExit(f"rust: {message}; ORSS_REQUIRE_RUST is 1")
         _say(message)
@@ -170,7 +170,7 @@ def install(environ: Mapping[str, str]) -> None:
         options = ["--profile", "minimal", "--component", "rustfmt,clippy"]
         _run(["rustup", "toolchain", "install", pinned_version(), *options], env)
         return
-    raise SystemExit("rust: no rustup found; see docs/rust.md")
+    raise SystemExit("rust: no rustup found; see docs/development/rust.md")
 
 
 def missing_notices(wheel: Path) -> list[str]:

@@ -1,6 +1,6 @@
 """Radiance assembly: scene transfer plus atmosphere tables give at-sensor radiance.
 
-Implements ADR-0001, Amendment 1 as corrected on 2026-12-21 (``docs/physics/assembly.md``)::
+Implements ADR-0001, Amendment 1 as corrected on 2026-12-21 (``docs/science/physics/assembly.md``)::
 
     L_surf    = E_dir K_dir + sum_j E_sky_j K_sky_j
     <L_surf>  = E_dir <K_dir> + sum_j E_sky_j <K_sky_j>

@@ -2,7 +2,7 @@
 
 Oracles: the tier and scale tables are written out here by hand from the review's text (the
 tests do not read them from the implementation); resampling counts and ranges are worked out
-from the rule of ``docs/physics/materials.md`` 4.5; the bandpass conversions are the
+from the rule of ``docs/science/physics/materials.md`` 4.5; the bandpass conversions are the
 closed-form ``lambda = 1e7 / nu``; the previous format is a file written by the 2.0.0 code
 (``fixtures/pack_2_0_0.parquet``) with the values the 2.0.0 code reported (``.json``).
 """

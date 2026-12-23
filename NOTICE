@@ -7,7 +7,7 @@ This file lists third-party material that is in the repository or in what is bui
 Packages installed as dependencies keep their own licences and are not listed here.
 
 Font
-  studio/src/ui/fonts/orss-bench-sans.woff2, also embedded in docs/design/bench.html, is a
+  studio/src/ui/fonts/orss-bench-sans.woff2, also embedded in docs/development/design/bench.html, is a
   renamed Latin subset of Source Sans 3, Copyright 2023 Adobe, under the SIL Open Font
   License 1.1. Its text is in studio/src/ui/fonts/OFL.txt.
 
@@ -26,5 +26,5 @@ Rust crates
   licences in rust/python/THIRD-PARTY-NOTICES.md.
 
 Pictures
-  The design pictures in docs/design/ show third-party 3D models, credited in
-  docs/design/README.md.
+  The design pictures in docs/development/design/ show third-party 3D models, credited in
+  docs/development/design/README.md.

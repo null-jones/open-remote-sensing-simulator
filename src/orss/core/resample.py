@@ -15,7 +15,7 @@ The two functions answer different questions and are not interchangeable:
 
 Both write NaN for target wavelengths they cannot reach without extrapolating, and both
 follow the core NaN rule: an output is NaN if and only if a NaN input has positive weight
-in it. ``docs/physics/spectral.md`` has the equations and a worked example.
+in it. ``docs/science/physics/spectral.md`` has the equations and a worked example.
 """
 
 from __future__ import annotations

@@ -129,7 +129,7 @@ BLIND_SPOTS = (
     Note(
         "The meaning of the scene document",
         "The expected values and the renderer read object positions and the camera from the "
-        "same document. Image orientation is now defined in docs/specs.md and checked at "
+        "same document. Image orientation is now defined in docs/guides/specs.md and checked at "
         "nadir; if another part of the specification is ambiguous, both could agree on a "
         "reading users do not expect.",
         ("tests/render/test_camera.py::test_top_is_north_and_right_is_east_at_nadir",),
@@ -186,12 +186,13 @@ OTHER_MEANS = (
         "Comparison with Mitsuba's own renderer",
         "A scene with a box and a panel on reflecting ground. The test accepts a difference of "
         "up to 0.3% in the image mean, up to 2% in blocks of pixels, and |z| below 5; "
-        "docs/STATUS.md (row WP-1.5) records agreement within 0.1%.",
+        "docs/development/STATUS.md (row WP-1.5) records agreement within 0.1%.",
         ("tests/render/test_mitsuba_path.py::test_radiance_agrees_with_mitsubas_path_integrator",),
     ),
     Note(
         "Noise against repeated renders",
-        "docs/physics/rendering.md, section 'Noise', records how noise falls with more samples "
+        "docs/science/physics/rendering.md, section 'Noise', records how noise falls with more "
+        "samples "
         "(one 10 m pixel over buildings: 0.14% at 4096 samples).",
     ),
 )

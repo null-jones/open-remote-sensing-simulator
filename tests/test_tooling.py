@@ -679,7 +679,7 @@ def _changes(mise: dict[str, Any], repo: Path, event: str, base: str, env: dict[
     ("paths", "expected"),
     [
         (["README.md"], "docs"),
-        (["docs/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
+        (["docs/science/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
         (["src/orss/core/grid.py"], "code"),
         (["README.md", "src/orss/core/grid.py"], "code"),
         (["tests/fixtures/readme.md"], "code"),

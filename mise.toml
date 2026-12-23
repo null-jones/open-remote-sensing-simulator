@@ -12,7 +12,7 @@ node = "24.24.0"
 pnpm = "12.30.1"
 
 [env]
-# The one pin of the Rust toolchain (rust/, docs/rust.md). It is not under [tools]: `mise install`
+# The one pin of the Rust toolchain (rust/, docs/development/rust.md). It is not under [tools]: `mise install`
 # must never download Rust. scripts/rust.py reads it and uses a toolchain only if it is this one.
 ORSS_RUST_VERSION = "1.100.1"
 # rustup must not fetch a toolchain because a command names one (`cargo +1.100.1`).

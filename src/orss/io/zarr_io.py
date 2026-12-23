@@ -478,7 +478,8 @@ def write_zarr(
     bytes, entries in the store, number of layers), naming the limit. Every block a source
     returns is checked against the requested shape and the layer's declared dtype (never
     converted), and the number of samples written against the layer's shape.
-    ``overwrite=True`` replaces only a store the reader would read (see ``docs/products.md``).
+    ``overwrite=True`` replaces only a store the reader would read (see
+    ``docs/guides/products.md``).
 
     Raises:
         MissingProvenanceError, InvalidProductError (including a source that lies about its

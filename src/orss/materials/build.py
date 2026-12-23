@@ -413,7 +413,8 @@ def build_pack(
     order, the quantity, geometry, category and name filters, the licence policy, the scale,
     constant-value and out-of-range checks, the marking of untrustworthy samples as missing,
     the narrow-gap fill, resampling onto ``grid``, and the coverage floor
-    (``docs/physics/materials.md`` section 4). A spectrum that is only partly measured is kept
+    (``docs/science/physics/materials.md`` section 4). A spectrum that is only partly measured is
+    kept
     when its measured share of the grid span reaches ``processing.min_measured_fraction``: its
     pack values are NaN where it is not measured and its record says where. Spectra that fail
     are listed in :attr:`MaterialPack.exclusions` with a reason code.

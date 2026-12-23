@@ -45,7 +45,7 @@ orss = "orss.cli.main:main"
 Repository = "https://github.com/null-jones/open-remote-sensing-simulator"
 
 [project.optional-dependencies]
-# The compiled rendering core (rust/, docs/rust.md). Optional: without it orss uses its Python
+# The compiled rendering core (rust/, docs/development/rust.md). Optional: without it orss uses its Python
 # version. The version is always exactly that of orss.
 core = ["orss-core==0.1.0.dev0"]
 gas-table = [
