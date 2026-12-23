@@ -75,6 +75,31 @@ class Histories:
         self._buffer: list[tuple[np.ndarray, ...]] = []
         self._buffered = 0
 
+    @classmethod
+    def from_merged(
+        cls,
+        n_pixels: int,
+        n_channels: int,
+        *,
+        key: NDArray[np.uint64],
+        symbols: np.ndarray,
+        length: NDArray[np.int32],
+        pixel: NDArray[np.int64],
+        pair_key: NDArray[np.uint64],
+        weight: NDArray[np.float64],
+        n_records: int,
+    ) -> Histories:
+        """Histories merged elsewhere (the Rust loop): distinct multisets sorted by ``key``
+        with their ``symbols`` and ``length``, and the distinct (pixel, key) pairs with their
+        summed ``weight`` ``(pairs, n_channels)``, as :meth:`compact` leaves them."""
+        out = cls(n_pixels, n_channels)
+        out.key, out.symbols, out.length = key, symbols, length
+        out.pixel, out.pair_key, out.weight = pixel, pair_key, weight
+        out._pair_hash = pair_key + out._salt[pixel]
+        out.n_records = n_records
+        out.peak_bytes = out.nbytes
+        return out
+
     def add(
         self,
         pixel: np.ndarray,

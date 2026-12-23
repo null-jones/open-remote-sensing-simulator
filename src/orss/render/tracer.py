@@ -290,12 +290,19 @@ class _Recorder:
         if self.spectra is None:
             return None
         n_virtual, channels, n_wl = self.sums.shape
-        # equal for a power of two; otherwise the group is the sample number modulo the groups
-        of_group = np.arange(samples_per_pixel) % self.groups
-        scale = samples_per_pixel / np.bincount(of_group, minlength=self.groups)
         sums = self.sums.reshape(n_virtual // self.groups, self.groups, channels, n_wl)
-        out: FloatArray = np.moveaxis(sums * scale[None, :, None, None], (1, 2, 0), (0, 1, 2))
-        return out
+        return group_estimates(sums, samples_per_pixel)
+
+
+def group_estimates(sums: FloatArray, samples_per_pixel: int) -> FloatArray:
+    """The sums of the records of each group, ``(pixels, groups, channels, wavelengths)``, as
+    ``(groups, channels, pixels, wavelengths)`` whole estimates from one group each."""
+    groups = sums.shape[1]
+    # equal for a power of two; otherwise the group is the sample number modulo the groups
+    of_group = np.arange(samples_per_pixel) % groups
+    scale = samples_per_pixel / np.bincount(of_group, minlength=groups)
+    out: FloatArray = np.moveaxis(sums * scale[None, :, None, None], (1, 2, 0), (0, 1, 2))
+    return out
 
 
 class _Tracer:

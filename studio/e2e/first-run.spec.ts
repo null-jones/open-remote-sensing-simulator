@@ -89,19 +89,16 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await page.getByRole('button', { name: 'Car park example' }).click();
     await expect(page).toHaveURL(/\/view3d\/run\/car_park/);
     await expect(notice(page)).toContainText('This scene needs material spectra.');
-    // No asset library here: said in one line, with the way to get one behind the mark.
+    // No asset library here: said in one line, and nothing to set.
     const models = page.getByRole('note', { name: 'Vehicle models' });
-    await expect(models).toContainText('Cars here are simple shapes.');
-    await expect(models).not.toContainText('ORSS_ASSET_LIBRARY');
-    await models.getByRole('button', { name: 'About Vehicle models' }).click();
-    await expect(models).toContainText('ORSS_ASSET_LIBRARY');
-    // The note's text stands over the one above it until it is closed.
-    await page.keyboard.press('Escape');
+    await expect(models).toHaveText('Cars here are simple shapes.');
     await expect(simulate(page)).toBeDisabled();
-    await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
-    await expect(notice(page)).toContainText('no material spectra are set up');
-    await expect(notice(page)).toContainText('orss data get openspeclib');
+    // The button gets them (data.spec.ts); no command and no variable is named.
+    await expect(notice(page).getByRole('button', { name: /^Get data · / })).toBeVisible();
+    await notice(page).getByRole('button', { name: 'About Data' }).click();
+    await expect(notice(page)).not.toContainText(/orss |ORSS_/);
     await shot(page, '30-no-material-spectra');
+    await page.keyboard.press('Escape');
     // Said on Set up, where the example opens, and beside the run's check too.
     await page.goto(`${server.url}/p/example/documents/run/car_park`);
     await expect(models).toContainText('Cars here are simple shapes.');
@@ -157,14 +154,17 @@ base('with an asset library the cars are its models', async ({ page }) => {
   }
 });
 
-base('a release folder without its files is named before the run', async ({ page }) => {
+base('a release folder without its files stops the run', async ({ page }) => {
   const server = await served({ ...NO_PACK, ORSS_OPENSPECLIB_DIR: ROOT });
   try {
     await page.goto(server.url);
     await page.getByRole('button', { name: 'Car park example' }).click();
+    // Spectra named by the server's own setting cannot be got over: said, without the setting.
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('lacks ');
     await expect(notice(page)).toContainText('.parquet');
+    await expect(notice(page)).not.toContainText(/ORSS_|orss /);
+    await expect(notice(page).getByRole('button', { name: /^Get data/ })).toHaveCount(0);
     await expect(simulate(page)).toBeDisabled();
   } finally {
     await server.stop();
@@ -264,18 +264,20 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
       await expect(page.getByTestId('settings')).toContainText(text);
     for (const name of ['Asphalt', 'White', 'grass'])
       await expect(page.locator('.look-pins')).toContainText(name);
-    // The car's paint was typed in, the grass measured.
+    // The car's paint was typed in, the grass measured. By name: which pin is which comes from
+    // the scene, and changes with it.
     const pin = page.getByLabel('Picked pixel', { exact: true });
-    await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
-    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
-    await page.locator('.look-pin-row').nth(2).click();
+    const row = (name: string) => page.locator('.look-pins tr', { hasText: name });
+    await expect(row('White')).toContainText('≈');
+    await expect(row('grass')).not.toContainText('≈');
+    await row('grass').locator('.look-pin-row').click();
     await expect(pin).not.toContainText('Not measured');
-    await page.locator('.look-pin-row').nth(1).click();
+    await row('White').locator('.look-pin-row').click();
     await expect(pin).toContainText('≈ Not measured');
     // The mark holds in radiance, and stays off the measured grass.
     await page.getByRole('radio', { name: 'Radiance' }).check({ force: true });
-    await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
-    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
+    await expect(row('White')).toContainText('≈');
+    await expect(row('grass')).not.toContainText('≈');
     await page.getByRole('radio', { name: 'Reflectance' }).check({ force: true });
     // Numbers stay under their bands whichever labels are on.
     const labels = page.getByRole('group', { name: 'Label layer' }).getByRole('radio');
@@ -303,7 +305,10 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await page.getByRole('button', { name: /caveats?, worst/ }).click();
     await page.locator('summary', { hasText: 'Preview quality' }).click();
     await expect(page.getByText(/Preview: coarse pixels/)).toBeVisible();
+    // The pointer away first: left over the mark, it opens the note again, over what comes next.
+    await page.mouse.move(0, 0);
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('group', { name: 'Caveats' })).toBeHidden();
     await openDisplay(page);
     await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Car park.* · /);
 

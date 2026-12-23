@@ -9,13 +9,15 @@ use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use orss_kernel::noise::{self, Fractal, Levels, Octave};
-use pyo3::buffer::PyBuffer;
+use pyo3::buffer::{Element, PyBuffer};
 use pyo3::create_exception;
 use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
 // Arguments: kind ("input" or "panic"), the parameter and what would be valid.
 create_exception!(orss_core, CoreError, PyValueError);
+// A tile of the tracing loop would hold more than its budget.
+create_exception!(orss_core, BudgetError, CoreError);
 
 /// An octave: key, cos/scale, sin/scale, the two offsets, amplitude.
 type OctaveRow = (u64, f64, f64, f64, f64, f64);
@@ -31,20 +33,38 @@ fn octaves(rows: Vec<OctaveRow>) -> Vec<Octave> {
     rows.into_iter().map(octave).collect()
 }
 
-fn input_error(parameter: &str, requirement: &str) -> PyErr {
+mod scene;
+mod tile;
+mod tracing;
+
+pub(crate) fn core_error(error: orss_kernel::Error) -> PyErr {
+    if error == orss_kernel::Error::Budget {
+        return BudgetError::new_err((
+            "input",
+            error.parameter().to_owned(),
+            error.requirement().to_owned(),
+        ));
+    }
+    input_error(error.parameter(), error.requirement())
+}
+
+pub(crate) fn input_error(parameter: &str, requirement: &str) -> PyErr {
     CoreError::new_err(("input", parameter.to_owned(), requirement.to_owned()))
 }
 
-fn zeros(len: usize) -> PyResult<Vec<f64>> {
+pub(crate) fn zeros<T: Clone + Default>(len: usize) -> PyResult<Vec<T>> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(len)
         .map_err(|_| PyMemoryError::new_err("the Rust core could not allocate its copy"))?;
-    values.resize(len, 0.0);
+    values.resize(len, T::default());
     Ok(values)
 }
 
-fn copy_in(py: Python<'_>, buffer: &PyBuffer<f64>) -> PyResult<Vec<f64>> {
+pub(crate) fn copy_in<T: Element + Clone + Default>(
+    py: Python<'_>,
+    buffer: &PyBuffer<T>,
+) -> PyResult<Vec<T>> {
     let mut values = zeros(buffer.item_count())?;
     buffer.copy_to_slice(py, &mut values)?;
     Ok(values)
@@ -64,14 +84,14 @@ fn message_of(panic: &(dyn Any + Send)) -> String {
 }
 
 /// Runs `work` without the interpreter lock; a panic becomes a `CoreError`.
-fn detached<T: Send>(
+pub(crate) fn detached<T: Send>(
     py: Python<'_>,
     work: impl FnOnce() -> Result<T, orss_kernel::Error> + Send,
 ) -> PyResult<T> {
     let outcome = py.detach(|| catch_unwind(AssertUnwindSafe(work)));
     match outcome {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(input_error(error.parameter(), error.requirement())),
+        Ok(Err(error)) => Err(core_error(error)),
         Err(panic) => Err(CoreError::new_err((
             "panic",
             String::new(),
@@ -167,9 +187,12 @@ fn python_version() -> String {
 fn orss_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", python_version())?;
     m.add("CoreError", m.py().get_type::<CoreError>())?;
+    m.add("BudgetError", m.py().get_type::<BudgetError>())?;
     m.add_function(wrap_pyfunction!(fractal, m)?)?;
     m.add_function(wrap_pyfunction!(uniform, m)?)?;
     m.add_function(wrap_pyfunction!(warp, m)?)?;
     m.add_function(wrap_pyfunction!(_panic, m)?)?;
+    tracing::register(m)?;
+    scene::register(m)?;
     Ok(())
 }

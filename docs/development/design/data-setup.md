@@ -28,7 +28,8 @@ One release `data-v1` in the simulator's repository, not marked "latest", so the
 - **Release folder:** the build fetches these files by the checksums in `data_catalogue.yaml` into `orss/data/`.
 - **pip:** the wheel carries only the catalogue. The Studio's first-start button gets the same files into the user's data folder. The table would fit under PyPI's 100 MB (F5), but then it could not be taken out alone.
 - **Models:** release `models-v1`, two archives per model: `<id>.base.zip` (manifest, attribution, L0, maps) and `<id>.l1.zip` (finer level): 206 files, under GitHub's 1000 per release (F5). **The asset repository can stay private for this.**
-- **Who wins:** a setting, then the user's data folder, then the packaged files. A table one built oneself is therefore used.
+- **Who wins:** a setting, then a file the user put in the data folder (`solar/`, `hitran/`, `packs/`), then what ORSS fetched of this data release (`data-v1/`), then the packaged files. A table one built oneself is therefore used. A gas table that cannot be used is passed over for the next, and the start says so.
+- **Updating:** the application's own files are used before older fetched ones, because each ORSS looks only in the data folder of the release it was built with (`data-v1/` now). Files fetched by an earlier ORSS stay on the disk unused; they were never chosen by the user. A file the user did choose (a variable, or one put into `solar/`, `hitran/` or `packs/`) still wins over a newer packaged one.
 - **Versions:** a data release never changes; a correction is `data-v2`. Each ORSS version names exact files and sums, so an old version keeps working. Sums come from the code, never from the network.
 - **Taking something out:** one file, one catalogue entry, one notice. ORSS then runs without it and says so.
 
@@ -61,6 +62,17 @@ All 27 models that a car park can draw from come to 81 MB (L0) or 109 MB (L1); o
 | WP-2.14k Models by need | 1. Recipes choose from the index. 2. Only missing models are fetched, each checked against its manifest. 3. The same seed gives the same scene whether models were there or fetched. 4. Cancelling leaves no half model | question 2, m | B, security |
 
 Fallbacks: the sun from LASP at the same checksum, and the packs built from OpenSpecLib. For the gas table, building it with one's own HITRAN account stays documented.
+
+## WP-2.14l acceptance criteria
+
+Tests name them as "WP-2.14l AC1" and so on. The Studio's side is WP-2.14m.
+
+1. **One command.** `orss data get` without a name fetches everything that is missing or damaged (compared by checksum) and that ORSS can fetch: one list (what, size, source, licence or terms), one total, one question, one progress display. What is there is not fetched again. One failure does not stop the others; the summary says what is there, what failed and what to do; the exit code is not 0 if anything failed. `orss data get NAME` does the same for one.
+2. **From the publisher.** The measured sun and the ozone file are fetched by the user's computer from their publishers, or from another listed address of the same checksum. Hosts are a list; no redirect leaves it. The terms are shown before.
+3. **The gas table.** It comes with the application or is a ready-made file named in the catalogue. Until then, and for experts, `orss data get gas-table` fetches the ozone file, fetches the lines from HITRAN with the user's own key, builds with progress and an estimate, goes on after an interruption, checks the table and puts it where ORSS looks. A cut-off or unusable file is never recorded as good. Without a key it says how to get one and goes on with the rest. The key is read only from `HITRAN_API_KEY` or the mode-600 file, sent only to hitran.org, and never printed, logged, stored or put in an error text. `orss data remove` deletes what a build left.
+4. **A job over HTTP.** The data can be listed with states and sizes, fetched (all or some, by name only), followed and cancelled, one fetch at a time, behind the same protection as other routes, with no local path in an answer. A running server, its job processes and the MCP server use new data without a restart. No MCP tool downloads.
+5. **Lookup and messages.** `run`, `check`, `dataset`, `mcp` and `serve` take the data in one order: variable, checkout's `data/`, data folder, what came with ORSS; an empty variable means none, and nothing is read from the current directory. A run records and says which sun and gas table it used. What the service layer says about missing data names no command or variable, and tells switched off, missing and rejected apart; the command line and the MCP server add the remedy.
+6. **Guide.** "Get the data" (`docs/guides/data.md`) gives the one command.
 
 ## Questions for the owner
 

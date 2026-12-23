@@ -218,6 +218,8 @@ def _studio(root: Path, *, licence: str = "MIT", text: bool = True) -> Path:
     (studio / "dist" / notices.MODULES).write_text('["node_modules/made-up"]')
     (studio / "src" / "ui" / "fonts").mkdir(parents=True)
     (studio / "src" / "ui" / "fonts" / "OFL.txt").write_text("font licence")
+    (root / notices.DATA_NOTICES).mkdir(parents=True)
+    (root / notices.DATA_NOTICES / "made.NOTICE.txt").write_text("made-up data terms")
     return studio
 
 
@@ -225,7 +227,12 @@ def test_the_studios_notices_hold_what_the_bundle_holds(tmp_path: Path) -> None:
     studio = _studio(tmp_path)
     assert notices.main(["studio"], tmp_path) == 0
     written = (studio / "dist" / notices.STUDIO_NOTICES).read_text()
-    for part in ("made-up 2.0  [MIT]", "Copyright (c) Nobody", "font licence"):
+    for part in (
+        "made-up 2.0  [MIT]",
+        "Copyright (c) Nobody",
+        "font licence",
+        "made-up data terms",
+    ):
         assert part in written
 
 

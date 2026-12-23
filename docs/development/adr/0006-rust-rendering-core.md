@@ -260,8 +260,16 @@ in `embree_c.py` (`max_isa=avx2` on x86, room for a `RayHit16` behind `rtcOcclud
 owned by each call), and the core needs no `unsafe`. Layer fractions and picks (d2) are handed
 back in the same way, as material and position, until layers are in Rust.
 
+**Detail maps moved from d3 to d2** (2026-12-23), because the worn car park, on which d2 is to be
+proved, carries texture maps and would otherwise stay in the Python tracer whole.
+
+**Measured after d2** (2026-12-23, `Renderer.trace_tile`, CPU time, seven alternating pairs, load
+15 to 24): the lawn 2.1 times faster and the worn car park 1.7 times. Embree takes 4 % and 15 % of
+the loop's time there, below the quarter that would call for a native intersector (WP-1.16e); the
+fractions and picks asked of Python take 55 % and 63 %, which is what c1 removes.
+
 **Other features.** Gloss and glint (d3) are ported; glint adds up to two occlusion batches a
-bounce. Detail maps (d3) are textures passed once as tables. The random streams of WP-1.10h make
+bounce. Detail maps (d2) are textures passed once as tables. The random streams of WP-1.10h make
 every number a hash of (key, pixel, sample, bounce, purpose), which the core computes itself; the
 sky importance table is built in Python and passed in.
 
@@ -281,7 +289,7 @@ histories interface should be agreed with WP-1.17.
 | Level | Test | Tolerance and reason |
 |---|---|---|
 | Fields | every layer kind and every scene of the gallery, 10⁵ points, Rust against Python | 1e-12 absolute; the experiment had 3.3e-16 |
-| Paths | same seed: hits, material rows, weights and history keys of each path | histories equal in at least 99.9 % of paths, their weights to 1e-5 relative (float32). Rounding can turn a comparison, after which a path goes its own way; every other difference is a fault |
+| Paths | same seed: hits, material rows, weights and history keys of each path | histories equal in at least 99.9 % of paths, their weights to 1e-5 relative (float32) plus 1e-7 absolute, because the rounding of a cosine is absolute and at grazing angles it is most of the weight. Rounding can turn a comparison, after which a path goes its own way; every other difference is a fault |
 | Images | paired seeds, 16 independent pairs from `SeedSequence`, for every pixel block and wavelength | \|z\| < 5 for the mean of the differences, and at most 0.1 % of the image mean |
 | Truth | abundance, shadow, instance, noise estimate | as paths |
 | Physics | the L1 validation, closed forms and Mitsuba comparisons, run with either core | as today |

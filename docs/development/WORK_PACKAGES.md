@@ -31,8 +31,8 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 | WP-1.16c1 Layered surfaces: noise covers, paths, masks, markings, mixtures (**paused** on `wp/1.16c1-layers`: too little gain over Python with Rust noise, see ADR-0006, decision 6) | `CompiledSurface.weights` uses Rust where it knows every layer of a surface, Python otherwise; within 1e-12 on the gallery's scenes at 10⁵ points; same bytes on 1, 4 and 8 threads; the lawn's layered time in a run at least 3 times less | b | B |
 | WP-1.16c2 Layered surfaces: spots, cracks, patches, clusters, tile shapes | As c1 for every remaining layer kind; tiles kept within a byte limit; hostile parameters give errors. **Stop** if the worn car park's layered time falls by less than 3 times | c1 | B |
 | WP-1.16d1 Loop: plain scenes | In this order, each with its own equality test: random streams, nets, camera rays, sun and sky sampling; hit data; Lambertian and leaf throughput and light records; path histories; noise groups and truth sums. Rays answered by Python's intersector in batches. Equality as in ADR-0006 ("The loop: WP-1.16d"): same bytes for random numbers, symbols and path keys; histories equal for at least 99.9 % of paths, weights within 1e-5 relative; \|z\| < 5 on 16 paired seeds; cancelling and live picture as before. For thermal later ([ADR-0007](adr/0007-thermal.md)) the interface keeps signed record weights, any number of channels and more than one record store per trace. The hit point and the lit flag stay available at every vertex. **Stop** if the car park demo's loop is less than 2.5 times faster | 1.16b on main; 1.10h, 1.13h, 1.14d, 1.15c, 1.18 merged | A |
-| WP-1.16d2 Loop: layered scenes | Split of the camera hit, surface shares; layer fractions and picks are handed back to Python until layers are in Rust. Proof as d1 on the lawn and the worn car park | d1 | A |
-| WP-1.16d3 Loop: gloss, glass and metal, glint, detail maps, cut-outs, terrain | Proof as d1 for every material; the list of unsupported features is empty. The interface still keeps signed record weights, any number of channels and more than one record store per trace. The hit point and the lit flag stay available at every vertex ([ADR-0007](adr/0007-thermal.md)). While porting detail maps: merge the scale_texture and tint_texture of MaterialTable, which differ only in which spectrum they scale, and give the 5-tuple `Part` of the layered surfaces named fields | d2 | A |
+| WP-1.16d2 Loop: layered scenes | Split of the camera hit, surface shares; layer fractions and picks are handed back to Python until layers are in Rust; detail maps (bilinear sampling; scale, tint and mix maps in scatter and truth; "under map" entries), brought forward from d3 because the worn car park carries them and would otherwise stay in the Python tracer whole. Proof as d1 on the lawn and the worn car park | d1 | A |
+| WP-1.16d3 Loop: gloss, glass and metal, glint, cut-outs, terrain, unusual skies | Proof as d1 for every material; the list of unsupported features is empty. The interface still keeps signed record weights, any number of channels and more than one record store per trace. The hit point and the lit flag stay available at every vertex ([ADR-0007](adr/0007-thermal.md)). Also: merge the scale_texture and tint_texture of MaterialTable, which differ only in which spectrum they scale, and give the 5-tuple `Part` of the layered surfaces named fields | d2 | A |
 | WP-1.16e Native ray hits | **Only if** ray hits take over a quarter of the CPU time after d **and** a prototype is at least 1.5 times faster than Embree on the grove's rays (ADR-0006, decision 1). Same hits as Embree within stated tolerances on hostile and real meshes, several levels of instances, no slower than Embree through Python | d2 | B |
 | WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
 
@@ -408,9 +408,37 @@ In the order of work; the numbers are names and stay as they are.
 | 4 | Scenes and truth: OpenUSD contract and schema, mesh import, geodata scene builder, target library, BRDF models, vegetation, truth layers; L3 (RAMI/ROMC) | M4 |
 | 5 | Dataset factory: randomisation, batch runs, ML dataset writers, STAC; L5 real-data comparison; L6 train-on-synthetic pilot | M5 (optical v1.0) |
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
-| 9 | Water and bathymetry (owner's request of 2026-12-21; since 2026-12-23 before thermal and the active sensors): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
+| 9 | Water and bathymetry (owner's request of 2026-12-21; since 2026-12-23 before thermal and the active sensors): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) and WP-8 below | M9 |
 | 7 | Thermal infrared, 3 to 14 µm: WP-6.1 to WP-6.17, listed in [ADR-0007, section 9](adr/0007-thermal.md#9-packages) | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
+
+## Water and bathymetry (WP-8, milestone M9)
+
+Design, criteria and planted faults: [ADR-0009](adr/0009-water.md) (proposed). About a day each, in this order. Data D1 to D8 wait for the owner's approval; until then the packages use values marked illustrative.
+
+| Package | Acceptance in short | Needs |
+|---|---|---|
+| WP-8.0 Design | ADR-0009 and [water.md](../science/physics/water.md), after scientific review | none |
+| WP-8.1a Closed-form column | Water that only absorbs, behind the final interface; Beer–Lambert | 8.0 |
+| WP-8.2 Flat water in the tracer | Reflection, refracted ray, level bottom; Fresnel, absorption and furnace cases; other scenes unchanged to the byte | 8.1a |
+| WP-8.3 Water in documents and Studio | `water` block and presets, old hashes unchanged; a pool over sand seen in the Studio at 1, 3 and 10 m | 8.2 |
+| WP-8.1b Solver | Scattering behind the same interface; Mobley 1 and 6, furnace, bounce order | 8.1a |
+| WP-8.4a Reference tracer, flat | Agrees with 8.1b at sun 30° and 60°; table of sideways spread with its own test | 8.1b |
+| WP-8.5 Constituents | Fresh and sea water, minerals, algae, cyanobacteria with vacuoles, dissolved matter; Secchi depth and `Kd(490)` | 8.3, 8.1b; D2–D4, D8 |
+| WP-8.6 Truth layers | Depth seen and depth below, bottom elevation with datum, glint, water-leaving light, bottom share; parts add up within 1e-6 | 8.3, 8.1b |
+| WP-8.7 Wind and glint | Cox–Munk glint within 1 %, second water hit, whitecaps, warnings and refusals | 8.2 |
+| WP-8.8 Waves | Wave spectrum and swell; slope variance independent of pixel size within 2 % | 8.7 |
+| WP-8.9 Depth grids and shore | Slope, grid, datum, tide, outline, shoreline; tilted bottom within 3 % to 20° | 8.3, 8.1b |
+| WP-8.10 Benthic cover | Layered bottoms; edges within 0.06 of the contrast | 8.4a, 8.9; D5–D7 |
+| WP-8.4b Reference tracer, waves and walls | Reference images of rough water, ships, walls and edges | 8.4a, 8.8 |
+| WP-8.11 Shadows and walls | Ship shadow within 0.03 (clear) and 0.15 (coastal) of open water; the upward ray | 8.4b, 8.10 |
+| WP-8.13 Scum | Patches of floating cyanobacteria as a surface material | 8.5 |
+| WP-8.14 Studio and guide | Water panel, presets, depth views, warnings, limits in plain words | 8.6, 8.10 |
+| WP-8.15 Validation report | All cases of ADR-0009, section 9 | 8.5, 8.8 |
+| WP-8.16 Bathymetry study | Known depth recovered in clear water, lost in turbid water, where predicted | 8.6, 8.10, 8.15 |
+| WP-8.12 Focus | Light focused by waves on the bottom, seen at 0.05 m pixels | 8.8, 8.9 |
+| WP-8.18 Layers in depth | Up to 8 layers of different content | 8.5 |
+| WP-8.17 Rust | The water parts of the loop, with the proofs of ADR-0006 | 1.16d3, 8.16 |
 
 ## Backlog
 

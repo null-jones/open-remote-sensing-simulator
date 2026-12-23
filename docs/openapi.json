@@ -269,6 +269,238 @@
         "title": "CostEstimate",
         "type": "object"
       },
+      "DataFile": {
+        "additionalProperties": false,
+        "description": "One file of a data set.",
+        "properties": {
+          "bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "citation": {
+            "title": "Citation",
+            "type": "string"
+          },
+          "fallback": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallback",
+            "type": "array"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "url",
+          "bytes",
+          "sha256",
+          "licence",
+          "citation"
+        ],
+        "title": "DataFile",
+        "type": "object"
+      },
+      "DataItem": {
+        "description": "One data set and what of it is here. No local path is given.",
+        "properties": {
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot be fetched here.",
+            "title": "Blocked"
+          },
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Size; for a build, about what it downloads.",
+            "title": "Bytes"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DataFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "in_use_from": {
+            "default": "",
+            "description": "Why that data is used: a variable, ...",
+            "title": "In Use From",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "fetch",
+              "build",
+              "manual"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "licence": {
+            "description": "Licence or terms, to show before fetching.",
+            "title": "Licence",
+            "type": "string"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "About how long a build takes.",
+            "title": "Minutes"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needed": {
+            "description": "Whether fetching everything missing would get it.",
+            "title": "Needed",
+            "type": "boolean"
+          },
+          "notice": {
+            "default": "",
+            "description": "The notice and citation the data carries.",
+            "title": "Notice",
+            "type": "string"
+          },
+          "optional": {
+            "description": "No normal run needs it; never counted as needed.",
+            "title": "Optional",
+            "type": "boolean"
+          },
+          "page": {
+            "description": "The publisher's page.",
+            "title": "Page",
+            "type": "string"
+          },
+          "present_bytes": {
+            "title": "Present Bytes",
+            "type": "integer"
+          },
+          "provides": {
+            "anyOf": [
+              {
+                "enum": [
+                  "spectra",
+                  "sun",
+                  "gas"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a simulation gets from it.",
+            "title": "Provides"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "installed",
+              "included",
+              "elsewhere",
+              "partial",
+              "missing"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "title",
+          "purpose",
+          "state",
+          "needed",
+          "optional",
+          "bytes",
+          "present_bytes",
+          "licence",
+          "page"
+        ],
+        "title": "DataItem",
+        "type": "object"
+      },
+      "DataListing": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DataItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fetch that is queued or running."
+          },
+          "total_bytes": {
+            "description": "About what fetching everything missing downloads.",
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_bytes",
+          "job"
+        ],
+        "title": "DataListing",
+        "type": "object"
+      },
       "DatasetReport": {
         "additionalProperties": false,
         "description": "A summary of bounded size. The first four fields are the answer.",
@@ -989,6 +1221,22 @@
           "ids"
         ],
         "title": "FailureCause",
+        "type": "object"
+      },
+      "FetchData": {
+        "additionalProperties": false,
+        "properties": {
+          "names": {
+            "description": "Empty: everything that is missing.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 16,
+            "title": "Names",
+            "type": "array"
+          }
+        },
+        "title": "FetchData",
         "type": "object"
       },
       "FieldError": {
@@ -5728,6 +5976,98 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/data": {
+      "get": {
+        "operationId": "listData",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataListing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Listing",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/api/v1/data/fetch": {
+      "post": {
+        "operationId": "fetchData",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchData"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Fetch",
+        "tags": [
+          "data"
+        ]
+      }
+    },
     "/api/v1/examples": {
       "get": {
         "operationId": "listExamples",
