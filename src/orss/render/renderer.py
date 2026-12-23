@@ -148,6 +148,10 @@ _FRAME_POINTS = 257
 _PROCESS_BYTES = 800 * 2**20
 #: tracing state of one tile per pixel of it, bytes
 _TRACE_BYTES_PER_PIXEL = 3_000
+#: ... and per pixel, sample of a batch and way a camera hit is followed, if every hit is split
+_TRACE_BYTES_PER_PATH = 640
+#: the most that building a net takes while it is built, per pixel and point
+_NET_BUILD_BYTES = 70
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
@@ -273,12 +277,16 @@ def tile_bytes(
     (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    # the random permutations of the three nets; glass or metal adds a fourth
-    sampler = (8 if specular else 6) * settings.samples_per_pixel
+    points = 1 << max(settings.samples_per_pixel - 1, 0).bit_length()
+    # two bytes a point for the order of each net: three, one more for glass or metal and one
+    # for layered ground
+    sampler = 2 * (3 + specular + bool(spectra_per_hit)) * points
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
     # as if every camera hit of a batch were in shadow and so followed ``shadow_splits`` ways
-    trace = _TRACE_BYTES_PER_PIXEL * settings.shadow_splits
+    paths = min(settings.samples_per_pixel, settings.samples_per_batch) * settings.shadow_splits
+    trace = max(_TRACE_BYTES_PER_PIXEL, _TRACE_BYTES_PER_PATH * paths)
+    trace += _NET_BUILD_BYTES * points  # one net is built at a time
     return pixels * (trace + sampler + split + values)
 
 

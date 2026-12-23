@@ -89,7 +89,8 @@ class ScrambledNet:
         # an unrestricted random permutation for each pixel: nets whose indices are linked
         # (an XOR, or even a nested scramble) pair their points less like independent ones
         ranked = mix(base[:, None] + GOLDEN * np.arange(2, self.size + 2, dtype=np.uint64))
-        self.order = _shuffled(ranked)
+        # two bytes a sample (at most 65 536): what a tile holds of each net
+        self.order = _shuffled(ranked).astype(np.uint16)
 
     def points(self, pixel: np.ndarray, sample: np.ndarray) -> NDArray[np.float32]:
         """``(n, 2)`` points in [0, 1) for sample number ``sample`` of ``pixel``."""

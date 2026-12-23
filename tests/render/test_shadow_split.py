@@ -6,6 +6,7 @@ the split (the same expectation), and the split's own promise that nothing else 
 
 from __future__ import annotations
 
+import tracemalloc
 from typing import Any
 
 import numpy as np
@@ -225,3 +226,35 @@ def test_glass_and_metal_keep_their_mean_and_do_not_depend_on_tiles() -> None:
             error = np.sqrt((a.var(0, ddof=1) + b.var(0, ddof=1)) / len(a))
             z = (a.mean(0) - b.mean(0)) / np.maximum(error, 1e-9 + 1e-4 * np.abs(b.mean(0)))
             assert np.abs(z).max() < 5, (values, z)
+
+
+@pytest.mark.parametrize(("side", "samples", "splits"), [(48, 16, 1), (48, 16, 16), (8, 4096, 4)])
+def test_the_memory_estimate_holds_when_every_hit_is_split(
+    side: int, samples: int, splits: int
+) -> None:
+    """A tile wholly in shadow (under a roof wider than the view), and one with many samples:
+    Python's peak allocation while tracing it (tracemalloc; NumPy's arrays are counted) is
+    within ``tile_bytes``, and the estimate is no more than four times it."""
+    built = parts_scene(
+        [(box_mesh(), transform_matrix((0.0, -30.0, 40.0), (0, 0, 0), (400.0, 2.0, 80.0)), [0])],
+        [Lambertian(curve("w", 0.5, 0.5, 0.5))],
+        Lambertian(curve("g", 0.3, 0.3, 0.3)),
+    )
+    renderer = Renderer(
+        built,
+        small_camera(side, side, 0.3),
+        50.0,
+        180.0,
+        settings=settings(
+            seed=1, samples_per_pixel=samples, tile_size=side, shadow_splits=splits, workers=1
+        ),
+    )
+    estimate = tile_bytes(renderer.settings, side, side, 1, 0)
+    tracemalloc.start()
+    try:
+        tile = renderer.trace_tile((0, 0, side, side))
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert np.all(tile.truth.shadow_fraction == 1)
+    assert estimate / 4 < peak < estimate
