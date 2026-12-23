@@ -26,6 +26,7 @@ from typing import Any, Literal, cast
 
 from orss.errors import (
     InvalidArgumentError,
+    InvalidCursorError,
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
@@ -623,7 +624,8 @@ def list_documents(
     be documents (a symbolic link, a stray file) are in ``problems``.
 
     Raises:
-        InvalidProjectError: ``limit`` is not 1 to 1000, or ``cursor`` is malformed or foreign.
+        InvalidProjectError: ``limit`` is not 1 to 1000.
+        InvalidCursorError: ``cursor`` is malformed or belongs to another listing.
     """
     layout = open_layout(root)
     kinds = [_kind(kind)] if kind is not None else list(KIND_DIRECTORIES)
@@ -641,7 +643,7 @@ def list_documents(
         order = {k: i for i, k in enumerate(KIND_DIRECTORIES)}
         a_kind, _, a_name = str(after).partition("/")
         if a_kind not in order or not a_name:
-            raise InvalidProjectError(
+            raise InvalidCursorError(
                 "cursor is malformed; pass back the next_cursor of a previous page unchanged"
             )
         entries = [e for e in entries if (order[e[0]], e[1]) > (order[a_kind], a_name)]
@@ -675,8 +677,8 @@ def document_history(
     inside it are checked; ``verify_project`` checks the whole chain.
 
     Raises:
-        InvalidProjectError: ``limit`` is not 1 to 1000, or ``cursor`` is malformed or belongs
-            to another document or listing.
+        InvalidProjectError: ``limit`` is not 1 to 1000.
+        InvalidCursorError: ``cursor`` is malformed or belongs to another document or listing.
     """
     layout = open_layout(root)
     doc_kind = _kind(kind)
@@ -687,7 +689,7 @@ def document_history(
     if cursor is not None:
         position = decode_cursor(cursor, scope)
         if isinstance(position, str) or position < 2:
-            raise InvalidProjectError(
+            raise InvalidCursorError(
                 "cursor is malformed; pass back the next_cursor of a previous page unchanged"
             )
         before = position
