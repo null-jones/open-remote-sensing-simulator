@@ -23,13 +23,22 @@ __all__ = ["INSTALL", "RendererState", "check_renderer", "renderer_state", "star
 _CHECKOUT = Path(orss.__file__).resolve().parents[1].name == "src"
 
 
+#: The third-party renderers, with the version ranges of the ``render`` extra in pyproject.toml.
+#: No command installs ORSS itself from a package index: it is not published there, so anyone
+#: could register its name.
+_REQUIREMENTS = {"embreex": "embreex>=4.4.0.post1", "mitsuba": "mitsuba==3.9.1"}
+_ORSS_AGAIN = "install ORSS again from where you got it"
+
+
 def _install_command(checkout: bool) -> str:
-    return "mise run setup" if checkout else "pip install 'orss[render]'"
+    return "mise run setup" if checkout else f"pip install '{_REQUIREMENTS['embreex']}'"
 
 
-def _reinstall_command(checkout: bool, module: str) -> str:
+def _reinstall_command(checkout: bool, module: str) -> str | None:
+    """None when no command is safe: a broken ``orss`` or ``orss_core`` outside a checkout."""
     if not checkout:
-        return f"pip install --force-reinstall {module}"
+        requirement = _REQUIREMENTS.get(module)
+        return None if requirement is None else f"pip install --force-reinstall '{requirement}'"
     extra = " --extra render" if module == "mitsuba" else ""
     return f"mise exec -- uv sync --locked --inexact{extra} --reinstall-package {module}"
 
@@ -80,11 +89,12 @@ def _tried(probes: Probes, module: str) -> RendererState | None:
         return None
     lines = result.stderr.strip().splitlines()
     command = _reinstall_command(_CHECKOUT, module)
+    repair = f"Reinstall it with: {command}" if command else f"Please {_ORSS_AGAIN}"
     return RendererState(
         False,
         "renderer_broken",
-        "The renderer is installed but cannot be imported (`orss doctor` says why). Reinstall "
-        f"it with: {command}, then restart orss serve.",
+        "The renderer is installed but cannot be imported (`orss doctor` says why). "
+        f"{repair}, then restart orss serve.",
         command,
         reason=lines[-1] if lines else f"exit code {result.returncode}",
     )
