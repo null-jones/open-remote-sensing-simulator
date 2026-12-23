@@ -15,8 +15,8 @@ export function MaterialsNotice({ problem }: { problem: string }) {
         <Info title="Material spectra">
           <p>Here, {problem}.</p>
           <p>
-            Start the server with <code>ORSS_MATERIAL_PACK</code> (a saved pack) or{' '}
-            <code>ORSS_OPENSPECLIB_DIR</code> (an OpenSpecLib release). The flat site needs neither.
+            Get them (148 MB) in a terminal with <code>orss data get openspeclib</code>, then start
+            ORSS again. The flat site needs none.
           </p>
         </Info>
       </span>

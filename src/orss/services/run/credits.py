@@ -19,7 +19,7 @@ import yaml
 
 from orss.io import SpectrumSource, group_sources
 from orss.scene.recipes.assets import load_manifest
-from orss.scene.spec.models import Mesh, SceneProvenance, SceneSpec
+from orss.scene.spec.models import Mesh, SceneProvenance, SceneSpec, slot_maps
 from orss.services.specs.files import FileProblem, read_relative_file
 
 __all__ = [
@@ -90,14 +90,15 @@ def _manifest(data: bytes | None) -> tuple[str, Mapping[str, Any]]:
 
 
 def asset_credits(scene: SceneSpec, directory: Path) -> tuple[AssetCredit, ...]:
-    """The credits of the meshes of ``scene``, whose paths start at ``directory``."""
-    folders = sorted(
-        {
-            obj.geometry.path.rpartition("/")[0]
-            for obj in scene.objects.values()
-            if isinstance(obj.geometry, Mesh)
-        }
-    )
+    """The credits of the meshes and maps of ``scene``, whose paths start at ``directory``."""
+    paths = [o.geometry.path for o in scene.objects.values() if isinstance(o.geometry, Mesh)]
+    paths += [
+        chosen.path
+        for obj in scene.objects.values()
+        for entry in slot_maps(scene, obj.detail).values()
+        for _, chosen in entry.maps()
+    ]
+    folders = sorted({path.rpartition("/")[0] for path in paths})
     found = []
     for folder in folders[:MAX_CREDITS]:
         prefix = f"{folder}/" if folder else ""
@@ -132,11 +133,12 @@ def attribution_text(
     assets: Sequence[AssetCredit],
     spectra: Sequence[SpectrumSource],
     notices: Sequence[object],
+    constants: Sequence[tuple[str, str]] = (),
     data: SceneProvenance | None = None,
     elevation: tuple[str, str] | None = None,
 ) -> str:
     """The Markdown that goes beside a run's picture; empty if there is nobody to credit."""
-    if not (assets or spectra or notices or data or elevation):
+    if not (assets or spectra or notices or constants or data or elevation):
         return ""
     lines = [
         "# Attribution",
@@ -176,6 +178,16 @@ def attribution_text(
             f"- {citation} Licence: {licence}. Spectra: {', '.join(ids)}."
             for citation, licence, ids in group_sources(spectra)
         ]
+    if constants:
+        lines += [
+            "",
+            "## Optical constants of glass and metals",
+            "",
+            "From the refractiveindex.info database (M. N. Polyanskiy, Sci. Data 11, 94, 2024), "
+            "CC0 1.0.",
+            "",
+        ]
+        lines += [f"- {what}: {citation}." for what, citation in constants]
     if notices:
         lines += ["", "## Notices of the spectral libraries"]
         for notice in notices:

@@ -56,7 +56,7 @@ Paths are under `/api/v1`; `P` is `/projects/{slug}`.
 
 **Ask `GET /info` first.** `renderer.can_simulate` is `true`, `false`, or `null` while the server is still trying (ask again in a second). When `false`, `code` is `renderer_missing` or `renderer_broken`, and `message` and `command` say what to do. `materials_problem` says why spectra cannot be used, or is `null`.
 
-**Errors** are `code`, `message`, `error_type`, `issues`, `field_errors`, `valid` and `details`. Switch on `code`:
+**Errors** are `code`, `message`, `error_type`, `issues`, `field_errors`, `valid` and `details`. Switch on `code` ([all codes](error-codes.md)):
 
 | Status | Meaning |
 |---|---|
@@ -148,7 +148,7 @@ While `render.run` works, the server has a picture of the whole frame.
 | `stage` | `coarse`, `rendering`, `finishing` |
 | `tiles`, `tile_px`, `tile_columns`, `tile_rows` | Each tile `coarse` or `finished`, in pixels of the simulated image (`image_width` x `image_height`; the picture is `width` x `height`, at most 1024) |
 | `tiles_done`/`tiles_total`, `samples_done`/`samples_total`, `preview_samples` | Progress |
-| `noise` | Relative standard error near 550 nm (upper estimate), if the run estimates noise |
+| `noise` | Estimate of the relative standard error near 550 nm (root mean square), if the run estimates noise |
 | `seconds_left` | Rough; `null` until a tenth is done and while finishing |
 | `white`, `version`, `updated_utc` | Stretch white level, version, time |
 | `without_blur` | The live picture does not show the sensor's blur, so the final one is less sharp |

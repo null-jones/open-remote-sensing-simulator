@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import inspect
+import io
 import json
 import math
 import shutil
@@ -11,6 +13,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +21,7 @@ from typing import Any
 import numpy as np
 import pytest
 import yaml
+from PIL import Image
 from tests.materials.viewkit import Spec, make_pack
 from tests.services.run.conftest import RunWriter, files_of, plate_scene, sensor_document
 from tests.services.run.test_chain import DETECTOR, EVERYTHING, busy_scene, labels_of, layers
@@ -653,16 +657,14 @@ def _view(write_run: RunWriter, out: Path, pixels: int, atmosphere: str) -> dict
     return _summary(out)
 
 
-def test_a_wide_view_in_haze_warns_of_the_one_view_angle(
+def test_only_a_frame_with_one_view_reports_the_one_view_angle(
     write_run: RunWriter, tmp_path: Path
 ) -> None:
-    """512 m seen from 600 m reaches 30 degrees off the centre line in the corners."""
+    """512 m seen from 600 m reaches 30 degrees off the centre line in the corners: each pixel
+    has its own view and there is no one-view error to report; 8 m from 500 m has one view."""
     wide = _view(write_run, tmp_path / "wide", 64, "midlatitude_summer_hazy")
-    found = wide["view_angle_error"]
-    assert abs(found["error"]) > 0.01
-    assert found["view_zenith_deg"] > 25
-    for text in (wide["warnings"], wide["key_warnings"]):
-        assert any("one view angle" in t.lower() for t in text)
+    assert wide["view_angle_error"] is None
+    assert not any("one view" in t.lower() for t in wide["warnings"])
     narrow = write_run(
         plate_scene(0.05),
         sensor_document(pixels=16),
@@ -769,6 +771,36 @@ def test_the_view_angle_bound_agrees_with_an_independent_solution(
     assert max(found) == pytest.approx(highest, abs=0.3)
     if lowest is not None:
         assert min(found) == pytest.approx(lowest, abs=0.3)
+
+
+def test_the_memory_estimate_counts_the_pixels_of_the_maps(
+    tmp_path: Path, write_run: RunWriter
+) -> None:
+    case = tmp_path / "case"
+    case.mkdir()
+    corners = "v -2 -2 1\nv 2 -2 1\nv 2 2 1\nv -2 2 1\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+    (case / "quad.obj").write_text(corners + "usemtl face\nf 1/1 2/2 3/3 4/4\n")
+    picture = io.BytesIO()
+    Image.new("L", (64, 32), 40).save(picture, "PNG")
+    (case / "map.png").write_bytes(picture.getvalue())
+    sha256 = hashlib.sha256(picture.getvalue()).hexdigest()
+    scene = plate_scene()
+    material = next(iter(scene["materials"]))
+    scene.setdefault("objects", {})["mapped"] = {
+        "geometry": {"type": "mesh", "path": "quad.obj"},
+        "slots": {"face": material},
+        "detail": {
+            "face": {
+                "brightness": {"max_change": 0.2, "map": {"path": "map.png", "sha256": sha256}}
+            }
+        },
+        "semantic_class": "building",
+        "instance_id": 7,
+    }
+    bundle = load_run_bundle(_small(write_run, scene))
+    assert bundle.map_pixels == 64 * 32
+    without = replace(bundle, map_pixels=0)
+    assert estimate_run(bundle).memory_bytes - estimate_run(without).memory_bytes == 64 * 32
 
 
 def test_a_bundle_with_a_thermal_band_is_refused_when_planned(write_run: RunWriter) -> None:

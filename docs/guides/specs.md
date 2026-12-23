@@ -161,7 +161,7 @@ origin: {latitude_deg: 35.2, longitude_deg: -115.6, height_m: 1500}
 sun: {type: time, time_utc: "2024-06-21T19:00:00Z"}
 ```
 
-More: [many copies or rows of objects](#scatter), [real terrain](terrain.md), [an OpenStreetMap place](osm.md), [worn and marked surfaces](#layered-surfaces), [ready-made recipes](recipes.md).
+More: [many copies or rows of objects](#scatter), [real terrain](terrain.md), [an OpenStreetMap place](osm.md), [glass and bare metal](#glass-and-bare-metal), [worn and marked surfaces](#layered-surfaces), [ready-made recipes](recipes.md).
 
 ## Sensor
 
@@ -271,6 +271,7 @@ atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and pr
 spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
 transfer_step_nm: 5           # default 5; at least the grid step
 samples_per_pixel: 128        # 1 to 65 536; default 64
+shadow_splits: 4              # 1, 2, 4, 8 or 16; default 4 (below)
 strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
 seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
@@ -318,7 +319,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, seat, level_with, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, detail, semantic_class, instance_id, group, seat, plinth_material, level_with, dirt", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -347,7 +348,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
-An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with` and `dirt`.
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
 
 **Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
 
@@ -419,8 +420,32 @@ ground:
 | `lowest` | Upright on the lowest ground under its footprint | box, cylinder, extruded polygon |
 | `centre` | Upright on the ground under its position | mesh, sphere |
 | `tilt` | Turned to the plane fitted to the ground under it | plane |
+| `drape` | Base and top follow the ground, for kerbs, walls and hedges | never |
+| `plinth` | Upright, its floor at the median ground height under it, on a plinth down to the lowest ground (`plinth_material`, or else the walls') | buildings of the `car_park` and `lawn` recipes |
 
-`level_with: <object>` puts an object on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+`top_m` of a building counts from the lowest ground it meets, or from the floor on a `plinth`. `drape` takes an upright box or extruded polygon, not in a `group` or `level_with`; the `car_park` recipe sets it on kerbs and islands, and `tilt` on cars. Flat paint (tarmac, markings, tracks) belongs in [layered surfaces](#layered-surfaces), not in objects.
+
+`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+
+#### Levelled ground
+
+`ground.graded` lists areas cut and filled for what is built on them:
+
+```yaml
+ground:
+  type: terrain
+  # material, elevation ...
+  graded:
+    - outer_m: [[725, -192], [771, -192], [771, -164], [725, -164]]
+      max_slope_percent: 5     # 0-15; default 5
+      batter_percent: 50       # the bank back to the natural ground; default 50 (1 up in 2)
+```
+
+- Inside the outline the ground is one plane: the natural ground's best fit, no steeper than `max_slope_percent`, cutting about as much as it fills.
+- A level shoulder 3 m wide runs round it. A smooth mesh is split fine enough that a check and a run level the same ground; on a mesh that stays coarser (`surface: facets`, or `max_triangles` reached) the shoulder is a cell's diagonal wide, and both say so.
+- A bank at `batter_percent` returns to the natural ground. It is rounded and slightly irregular, so locally up to 1.2 times as steep.
+- A later area may not move the ground of an earlier one by more than 2 cm.
+- A bank that runs off the elevation file is refused. `check` states each area's largest cut and fill.
 
 In a run:
 
@@ -441,7 +466,32 @@ materials:
   paint: {reflectance: {type: class, class: "paint.automotive.*"}}   # quote the '*'
 ```
 
-`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. A misspelt class is only found when a material pack is available.
+`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it, or with `--pack` on `orss check` and `orss run`. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
+
+### Glass and bare metal
+
+```yaml
+materials:
+  windscreen: {type: glass, thickness_mm: 5}
+  window:     {type: glass, glass: green}
+  greenhouse: {type: glass, glass: low_iron, roughness: 0.03, interior: 0.2}
+  roof:       {type: metal, metal: aluminium, roughness: 0.25}
+```
+
+| Field | Values | Default |
+|---|---|---|
+| `glass.glass` | `clear`, `low_iron`, `green`, `grey` (soda-lime, Rubin 1985) | `clear` |
+| `glass.thickness_mm` | above 0, at most 100 | 4 |
+| `glass.interior` | reflectance behind the pane: a number or a `tabulated` spectrum | 0.05 |
+| `glass.roughness` | 0, or 0.01 to 1 (GGX alpha) | 0.01 |
+| `metal.metal` | `aluminium`, `stainless_steel`, `chromium`, `iron` | required |
+| `metal.roughness` | 0, or 0.01 to 1 | 0.2 |
+
+They work wherever a material id does, layers and dirt included. A bare metal is right only for polished, unweathered metal; no recipe or model uses one unless a document asks. Weathered metal (galvanised steel, rust, anodised or oxidised sheet) is a known gap: keep it a measured spectrum, as painted metal. The optical constants are tables of the package ([optics](../science/physics/optics.md)); a run cites them in `ATTRIBUTION.md`. A sensor band outside a table (green glass below 320 nm, stainless steel above 2500 nm) is refused. In `surface_reflectance` and the 3D view the material stands as its reflectance at normal incidence (glass: pane and interior).
+
+**Roughness.** Float glass is very flat: a specification for solar-mirror glass allows about ±1 mrad of slope (Sandia report CSP-1598, seen only in a search summary), against the 4.7 mrad radius of the sun. The default of 0.01, the smallest rough value, is a choice and not a measurement, probably rougher than flat window glass: a flat window larger than a pixel then glints several times too dim, over a wider range of angles. `roughness` can be set. Use 0 for a mirror-flat pane, which glints only at the exact angle.
+
+**Assumed, not measured:** 4 mm for windows, 5 mm for windscreens, green car side windows. The recipes use these only with `glossy: true` ([recipes](recipes.md)).
 
 ### Layered surfaces
 
@@ -477,9 +527,11 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
-| `markings` | `strokes`, `wear` or `paint_left` | Paint |
+| `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
 | `paths` | `polylines_m`, `width_m`, `strength`, `gauge_m` | Tyre tracks, desire lines |
-| `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share` | Oil, litter, weeds |
+| `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share`, `factor` | Oil, litter, weeds |
+
+`factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
 
 Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 
@@ -668,13 +720,23 @@ With neither, the surface is at the scene origin's height, else sea level. Carbo
 | `seed` | Required, 0 to 2⁶³ - 1 |
 | `outputs` | Default `[radiance]`, each at most once |
 | `samples_per_pixel` | 1 to 65 536, default 64 |
+| `shadow_splits` | 1, 2, 4 (default), 8 or 16: how often a camera hit in shadow is followed ([below](#shadow-splits)) |
 | `spectral_grid` | `{start_nm, stop_nm, step_nm}`; default from the sensor |
 | `transfer_step_nm` | Default 5, at least the grid step |
 | `strict_spectra` | `true`: refuse spectra that need estimated values ([gap filling](../science/physics/gap-filling.md)) |
 | `surroundings` | `{reflectance, name}`: the ground outside the image, which lights it. Without it the image's own mean is used, with a warning for small images ([assembly](../science/physics/assembly.md)) |
 | `noise_estimate` | Default `true`: write each pixel's likely noise as layers ([sampling noise](running.md#sampling-noise)) |
-| `noise_independent` | Default `false`: measure the noise instead of overstating it, at a slightly noisier image |
+| `noise_independent` | Default `false`: measure the noise instead of estimating it high over a region, at a slightly noisier image |
 | `acquisition` | [Below](#acquisition) |
+
+#### Shadow splits
+
+`shadow_splits` follows a camera hit that gets no direct sun (it faces away, or something is in the
+way) that many times, each with its share of the weight
+([rendering.md](../science/physics/rendering.md#shadow-split)). It buys less noise in shadow for
+more rays there and changes nothing in pixels that are wholly sunlit; 1 turns it off. Like
+`strict_spectra`, it is left out of the input hash at the value that means "as before it existed",
+which here is 1, not the default.
 
 **The spectral grid.** When omitted it runs from the lowest to the highest band support with a step of min(1 nm, narrowest FWHM / 3). Sentinel-2A gives 428 to 2321 nm at 1 nm. More than 100 000 points is an error: give your own grid. How the transfer and spectral grids are used is in [ADR-0001](../development/adr/0001-render-decomposition.md).
 

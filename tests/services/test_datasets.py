@@ -677,7 +677,7 @@ def test_wp27_p4_only_bands_with_an_estimate_are_judged(
     render: list[float | None], says: list[str]
 ) -> None:
     bands = {
-        name: {"render": value, "sensor": 0.01}
+        name: {"render": value, "render_rms": value, "sensor": 0.01}
         for name, value in zip(("475", "560"), render, strict=True)
     }
 
@@ -691,7 +691,10 @@ def test_wp27_p4_only_bands_with_an_estimate_are_judged(
 def test_wp27_p4_the_card_names_completed_spectra_and_their_error() -> None:
     fill = {"spectrum_id": "a:1", "quantity": "reflectance", "range_nm": [860.0, 880.0]}
     leaf = {"spectrum_id": "b:2", "quantity": "transmittance", "range_nm": [360.0, 400.0]}
-    bands = {"560": {"render": 0.02, "sensor": 0.02}, "475": {"render": None, "sensor": 0.01}}
+    bands = {
+        "560": {"render": 0.02, "render_rms": 0.02, "sensor": 0.02},
+        "475": {"render": None, "render_rms": None, "sensor": 0.01},
+    }
     chip = {
         **noise_chip("lawn", sunlit_ground=(400, bands), other_objects=(400, bands)),
         "samples_per_pixel": 16,
@@ -784,11 +787,11 @@ def test_wp27_the_report_says_the_samples_each_recipe_needs(
 ) -> None:
     ids = [f"{i:05d}" for i in range(len(ratios))]
     for key, (recipe, region, ratio), count in zip(ids, ratios, samples, strict=True):
-        quiet = {"560": {"render": 0.001, "sensor": 0.01}}
+        quiet = {"560": {"render": 0.001, "render_rms": 0.001, "sensor": 0.01}}
         noise = {name: {"pixels": 1000, "bands": quiet} for name in REGIONS}
         noise[region] = {
             "pixels": 1000,
-            "bands": {"560": {"render": 0.01 * ratio, "sensor": 0.01}},
+            "bands": {"560": {"render": 0.01 * ratio, "render_rms": 0.01 * ratio, "sensor": 0.01}},
         }
         folder = tmp_path / "chips" / key
         folder.mkdir(parents=True)

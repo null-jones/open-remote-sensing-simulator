@@ -44,7 +44,7 @@ def hill(folder: Path) -> str:
 
 
 def assert_classes_exist(document: str) -> None:
-    """``check`` without a material pack does not know a misspelt class, but ``run`` does."""
+    """Every class a guide's file names exists, also in files that no command checks."""
     for name in re.findall(r"class: ([a-z_]+\.[a-z0-9_]+)", document):
         assert name in load_taxonomy().classes, name
 

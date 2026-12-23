@@ -1,7 +1,8 @@
 """Finding spectra, models, the measured sun and the gas table by itself.
 
-``orss serve`` uses what is found and ``orss doctor`` reports it; nothing else calls this, so
-library code, command-line runs and the tests read only what their environment names.
+``orss serve`` uses what is found and ``orss doctor`` reports it. ``run``, ``check``,
+``dataset`` and ``mcp`` take the spectra by the same rule (:func:`use_spectra`). Library code
+reads only what its environment names.
 
 The rules (WP-2.0f, 2.0g, 2.14a):
 
@@ -10,6 +11,8 @@ The rules (WP-2.0f, 2.0g, 2.14a):
   folder instead (:func:`orss._folders.data_dir`): ``openspeclib/vX.Y.Z``, ``solar/``,
   ``hitran/gas_table.npz``, ``assets/`` and saved packs in ``packs/reflectance.parquet`` and
   ``packs/leaves.parquet``.
+* Spectra, one rule: what a variable says, else the checkout's ``data/`` (for a worktree, then
+  the main checkout's), else the data folder, where ``orss data get`` puts them.
 * A variable that is set, even to nothing, wins: with ``ORSS_ASSET_LIBRARY`` set no models are
   looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra, and so
   for ``ORSS_SOLAR_SPECTRUM`` and ``ORSS_GAS_TABLE``.
@@ -52,6 +55,7 @@ __all__ = [
     "Finding",
     "Findings",
     "components",
+    "data_in_use",
     "doctor_report",
     "find_data",
     "gas_table_problem",
@@ -59,6 +63,7 @@ __all__ = [
     "library_loads",
     "sun_problem",
     "use_found_data",
+    "use_spectra",
 ]
 
 ASSET_VARIABLE = "ORSS_ASSET_LIBRARY"
@@ -436,6 +441,8 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
         relative = f"packs/{file}.parquet"
         if variable in environ:
             packs[variable] = _switched(variable, environ)
+        elif RELEASE_VARIABLE in environ:  # a variable wins over what is saved here
+            packs[variable] = Finding(variable, note=f"not looked for: {RELEASE_VARIABLE} is set")
         elif (data / relative).is_file():
             packs[variable] = Finding(variable, data / relative, note="in the data folder")
         else:
@@ -493,7 +500,64 @@ def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
         release = _newest_release(checkout / "data" / "openspeclib")
         if release is not None:
             return Finding(RELEASE_VARIABLE, release, note=note)
+    fetched = _fetched_release()
+    if fetched is not None:
+        return Finding(RELEASE_VARIABLE, fetched, note="in the data folder")
     return Finding(RELEASE_VARIABLE, note="no complete release in data/openspeclib")
+
+
+def _fetched_release() -> Path | None:
+    data = data_dir()
+    return None if data is None else _newest_release(data / "openspeclib")
+
+
+def use_spectra(
+    environ: MutableMapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+) -> tuple[str, ...]:
+    """For a command that is not the server: put into ``environ`` the spectra that ``orss
+    serve`` would use (the same :func:`find_data`), and return a line for each."""
+    environ = os.environ if environ is None else environ
+    findings = find_data(environ, package_file, load=False)
+    if findings is None:
+        return ()
+    lines = []
+    for name, finding in (
+        ("material pack", findings.pack),
+        ("leaf pack", findings.leaves),
+        ("spectra", findings.spectra),
+    ):
+        if finding is not None and finding.path is not None:
+            environ[finding.variable] = str(finding.path)
+            lines.append(_line(name, finding))
+    return tuple(lines)
+
+
+def data_in_use(
+    environ: Mapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+) -> dict[str, tuple[str, str]]:
+    """``{"spectra" | "sun" | "gas": (path, why that one)}`` of what is used now: what a
+    variable names, else what :func:`find_data` finds. A kind with nothing has no entry."""
+    environ = os.environ if environ is None else environ
+    findings = find_data(environ, package_file, load=False)
+    if findings is None:
+        return {}
+    used = {}
+    for kind, variables, finding in (
+        ("spectra", (PACK_VARIABLE, RELEASE_VARIABLE), findings.pack),
+        ("spectra", (RELEASE_VARIABLE,), findings.spectra),
+        ("sun", (SUN_VARIABLE,), findings.sun),
+        ("gas", (GAS_VARIABLE,), findings.gas),
+    ):
+        if kind in used:
+            continue
+        named = next((v for v in variables if environ.get(v)), None)
+        if named is not None:
+            used[kind] = (environ[named], f"set by {named}")
+        elif finding is not None and finding.path is not None:
+            used[kind] = (str(finding.path), finding.note or "the checkout's data/")
+    return used
 
 
 def _data_file(root: Path, relative: str) -> Finding | None:

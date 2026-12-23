@@ -15,12 +15,6 @@ export const InfoIcon = icon(
     <path d="M8 7v4.500M8 4.300v1.500" />
   </>,
 );
-export const LicenceIcon = icon(
-  <>
-    <circle cx="8" cy="8" r="6.5" />
-    <path d="M10 6.200a2.600 2.600 0 1 0 0 3.600" />
-  </>,
-);
 export const CautionIcon = icon(<path d="M8 1.800L15 14H1zM8 6v4M8 11.500v1.200" />);
 export const StopIcon = icon(
   <path d="M5 1.500h6L14.500 5v6L11 14.500H5L1.500 11V5zM8 4.500v4.500M8 10.500v1.200" />,

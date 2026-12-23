@@ -63,7 +63,13 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     WeightedMaterial,
 )
-from orss.scene.spec.terrain import ElevationFile, Seat, TerrainGround
+from orss.scene.spec.terrain import (
+    ElevationFile,
+    GradedArea,
+    RigidSeat,
+    Seat,
+    TerrainGround,
+)
 from orss.specs.base import (
     FiniteFloat,
     Id,
@@ -106,6 +112,7 @@ __all__ = [
     "FlatGround",
     "GeodeticOrigin",
     "Geometry",
+    "GradedArea",
     "LambertianBrdf",
     "LibrarySpectrum",
     "Material",
@@ -373,23 +380,36 @@ _REFLECTANCE_HELP = (
     "a number from 0 to 1 (a constant reflectance, for example 0.05) or a mapping with a 'type' "
     "of 'constant', 'tabulated', 'library' or 'class'"
 )
+_INTERIOR_HELP = (
+    "a number from 0 to 1 (a constant reflectance, for example 0.05) or a mapping with a 'type' "
+    "of 'constant' or 'tabulated'"
+)
 
 
 def _number_means_constant(value: object) -> object:
     """``reflectance: 0.05`` is ``{type: constant, value: 0.05}``."""
+    return _constant_shorthand(value, _REFLECTANCE_HELP)
+
+
+def _interior_shorthand(value: object) -> object:
+    """``interior: 0.05``, as for a reflectance; no library or class spectrum stands here."""
+    return _constant_shorthand(value, _INTERIOR_HELP)
+
+
+def _constant_shorthand(value: object, help_text: str) -> object:
     if isinstance(value, int | float) and not isinstance(value, bool):
         if not 0 <= value <= 1:
             shown = repr(value)[:40]
             raise custom_error(
                 IssueCode.OUT_OF_RANGE,
-                f"must be {_REFLECTANCE_HELP}; reflectance is a fraction, not a percentage "
+                f"must be {help_text}; reflectance is a fraction, not a percentage "
                 f"(5% is 0.05); got {shown}",
             )
         return {"type": "constant", "value": value}
     if not isinstance(value, Mapping | SpecModel):
         raise custom_error(
             IssueCode.WRONG_TYPE,
-            f"must be {_REFLECTANCE_HELP}; got {type(value).__name__} {str(value)[:60]!r}",
+            f"must be {help_text}; got {type(value).__name__} {str(value)[:60]!r}",
         )
     return value
 
@@ -422,23 +442,95 @@ class Material(SpecModel):
     )
 
 
+Roughness = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
+
+
+def _roughness(value: float) -> float:
+    if 0.0 < value < 0.01:
+        raise custom_error(
+            IssueCode.OUT_OF_RANGE,
+            "must be 0 (perfectly smooth) or from 0.01 to 1: between the two the reflection "
+            f"and the sun's disc are of like width, "
+            f"which the renderer cannot sample; got {value:g}",
+        )
+    return value
+
+
+_ROUGHNESS_HELP = (
+    "GGX roughness alpha of the surface: 0 (perfectly smooth) or from 0.01 (nearly smooth) to "
+    "1 (matt)."
+)
+
+
+class GlassMaterial(SpecModel):
+    """A pane of soda-lime glass over a dark interior: Fresnel reflection, absorption in the
+    glass, and what comes back from behind it. Rays do not pass through."""
+
+    type: Literal["glass"] = Field(description="Selects glass.")
+    glass: Literal["clear", "low_iron", "green", "grey"] = Field(
+        default="clear", description="Which glass (measured by Rubin, 1985)."
+    )
+    thickness_mm: float = Field(
+        default=4.0, gt=0.0, le=100.0, allow_inf_nan=False, description="Thickness of the pane."
+    )
+    interior: Annotated[
+        ConstantSpectrum | TabulatedSpectrum,
+        Field(discriminator="type"),
+        BeforeValidator(_interior_shorthand),
+    ] = Field(
+        default=ConstantSpectrum(type="constant", value=0.05),
+        description="Diffuse reflectance behind the pane: a number (0.05) or a table.",
+    )
+    roughness: Roughness = Field(default=0.01, description=_ROUGHNESS_HELP)
+
+    _checked = field_validator("roughness")(_roughness)
+
+
+class MetalMaterial(SpecModel):
+    """A clean bare metal: Fresnel reflection from its optical constants. Not for painted,
+    weathered or rusted metal, which are spectra."""
+
+    type: Literal["metal"] = Field(description="Selects bare metal.")
+    metal: Literal["aluminium", "stainless_steel", "chromium", "iron"] = Field(
+        description="Which metal. Iron stands in for bare steel."
+    )
+    roughness: Roughness = Field(default=0.2, description=_ROUGHNESS_HELP)
+
+    _checked = field_validator("roughness")(_roughness)
+
+
 def _material_tag(value: object) -> str:
     """Which kind of material a document entry is: a mapping with 'base' or 'layers', or of
     type 'layered', is a layered surface."""
     if isinstance(value, LayeredMaterial):
         return "layered"
+    if isinstance(value, GlassMaterial | MetalMaterial):
+        return value.type
+    if isinstance(value, Mapping) and value.get("type") in ("glass", "metal"):
+        return str(value["type"])
     if isinstance(value, Mapping) and (
         "base" in value or "layers" in value or value.get("type") == "layered"
     ):
         return "layered"
+    if isinstance(value, Mapping) and "type" in value and "reflectance" not in value:
+        return "unknown"  # a misspelt type: no tag of the union, so the message names them
     return "spectrum"
 
 
 AnyMaterial = Annotated[
-    Annotated[Material, Tag("spectrum")] | Annotated[LayeredMaterial, Tag("layered")],
-    Discriminator(_material_tag),
+    Annotated[Material, Tag("spectrum")]
+    | Annotated[LayeredMaterial, Tag("layered")]
+    | Annotated[GlassMaterial, Tag("glass")]
+    | Annotated[MetalMaterial, Tag("metal")],
+    Discriminator(
+        _material_tag,
+        custom_error_type="invalid_material_type",
+        custom_error_message="unknown material type; the types are 'glass', 'metal' and "
+        "'layered', and a material given by its 'reflectance' has no 'type'",
+    ),
 ]
-"""A material of the table: one spectrum (:class:`Material`) or a layered surface."""
+"""A material of the table: one spectrum (:class:`Material`), a layered surface, glass or
+bare metal."""
 
 
 # --------------------------------------------------------------------------- geometry
@@ -593,12 +685,145 @@ SlotName = Name
 """A material slot of a mesh: the name of an OBJ ``usemtl`` or glTF material."""
 
 
+MAX_DETAIL_SETS = 2000
+MAX_BRIGHTNESS_LIMIT = 0.3
+"""Largest relative change a brightness map may make (the asset library's limit)."""
+
+
+class DetailMap(SpecModel):
+    """A greyscale image over a mesh's texture coordinates, next to the scene document."""
+
+    path: RelativePath = Field(
+        description="Relative POSIX path to an 8-bit single-channel PNG of at most 4096 pixels "
+        "on a side, resolved against the scene document's directory. Not read during validation."
+    )
+    sha256: str = Field(
+        pattern=r"^[0-9a-f]{64}$",
+        description="SHA-256 of the file, 64 lower-case hex digits; another file is refused.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _check_extension(cls, value: str) -> str:
+        if suffix_extension(value) != ".png":
+            raise custom_error(
+                IssueCode.UNSUPPORTED_FILE_TYPE, f"must end in .png; got {value[:120]!r}"
+            )
+        return value
+
+
+class MixDetail(SpecModel):
+    """A second material over part of a slot."""
+
+    material: Id = Field(
+        description="The second material (with a 'reflectance'): for windows, doors and trim."
+    )
+    map: DetailMap = Field(
+        description="For the level v of a point, v/255 of its area is the second material, the "
+        "rest the slot's own."
+    )
+
+
+class BrightnessDetail(SpecModel):
+    """A slot's own material, lighter and darker from place to place."""
+
+    max_change: FiniteFloat = Field(
+        gt=0,
+        le=MAX_BRIGHTNESS_LIMIT,
+        description="Largest relative change b: the reflectance is multiplied at every "
+        "wavelength by 1 + b (v - 128) / 127 for the map's level v, and by no more than keeps "
+        "it at or below 1.",
+    )
+    map: DetailMap = Field(description="The greyscale image of the levels v.")
+
+
+class SlotDetail(SpecModel):
+    """What maps say about the surface of one material slot. They are sampled with the mesh's
+    texture coordinates, repeating outside 0 to 1. Give ``mix``, ``brightness``, or both; the
+    brightness applies to the slot's own material and not to the ``mix`` one."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"anyOf": [{"required": ["mix"]}, {"required": ["brightness"]}]}
+    )
+
+    mix: MixDetail | None = Field(default=None, description="A second material by area.")
+    brightness: BrightnessDetail | None = Field(
+        default=None, description="Changes of brightness of the slot's own material."
+    )
+
+    @model_validator(mode="after")
+    def _check_kind(self) -> Self:
+        if self.mix is None and self.brightness is None:
+            raise_problems(
+                [
+                    Problem(
+                        ("mix",),
+                        IssueCode.REQUIRED,
+                        "give 'mix: {material, map}' (a second material by area), 'brightness: "
+                        "{max_change, map}' (lighter and darker by at most max_change), or both",
+                    )
+                ]
+            )
+        return self
+
+    def maps(self) -> tuple[tuple[str, DetailMap], ...]:
+        """``(field, map)`` for each map named."""
+        named = (("mix", self.mix), ("brightness", self.brightness))
+        return tuple((field, held.map) for field, held in named if held is not None)
+
+
+NO_MAPS = "none"
+"""``detail: none`` (an object) and ``details: none`` (the scene): drawn without maps."""
+
+SlotMaps = Annotated[dict[SlotName, SlotDetail], Field(min_length=1, max_length=MAX_SLOTS)]
+"""``{slot name: its maps}``."""
+
+
+def _table_or_name(value: object) -> str:
+    return "name" if isinstance(value, str) else "table"
+
+
+ObjectDetail = Annotated[
+    Annotated[SlotMaps, Tag("table")] | Annotated[Id, Tag("name")],
+    Discriminator(_table_or_name),
+]
+
+_DETAIL_HELP = (
+    "For a mesh with texture coordinates only: maps over the surface of named material slots, "
+    "as {brick: {mix: {material: glass, map: {path: maps/brick.png, sha256: ...}}}}, or the "
+    "name of a set in the scene's 'details', or 'none' for no maps."
+)
+
+
+def slot_maps(scene: "SceneSpec", detail: object) -> Mapping[str, SlotDetail]:
+    """The maps an object (or scatter choice) with this ``detail`` is drawn with."""
+    if scene.details == NO_MAPS or detail is None or detail == NO_MAPS:
+        return {}
+    if isinstance(detail, str):
+        assert isinstance(scene.details, dict)  # noqa: S101 - checked with the references
+        found = scene.details[detail]
+        assert isinstance(found, dict)  # noqa: S101
+        return found
+    assert isinstance(detail, dict)  # noqa: S101
+    return detail
+
+
 def _surface_problems(
     geometry: object,
     material: str | None,
     slots: Mapping[str, str] | None,
     drawn: bool = False,
+    detail: object = None,
 ) -> list[Problem]:
+    if detail not in (None, NO_MAPS) and not isinstance(geometry, Mesh):
+        return [
+            Problem(
+                ("detail",),
+                IssueCode.CONFLICTING_FIELDS,
+                "detail applies only to geometry of type 'mesh' (it is looked up by the "
+                "mesh's texture coordinates); remove detail",
+            )
+        ]
     if slots is not None and isinstance(geometry, ExtrudedPolygon):
         unknown = [
             Problem(
@@ -668,6 +893,9 @@ class SceneObject(SpecModel):
         max_length=MAX_SLOTS,
         description=_SLOTS_HELP,
     )
+    detail: Annotated[ObjectDetail | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description=_DETAIL_HELP
+    )
     semantic_class: Id = Field(
         description="Label class written to the class mask, for example 'vehicle' (id rule)."
     )
@@ -690,7 +918,16 @@ class SceneObject(SpecModel):
         "upright, on the lowest ground under its footprint, so that no corner stands clear "
         "(default for box, cylinder and extruded_polygon). 'centre': upright, on the ground "
         "under its position (default for mesh and sphere). 'tilt': turned to the slope under "
-        "it, as a parked vehicle (default for plane).",
+        "it, as a parked vehicle (default for plane). 'drape': the base and top follow the "
+        "ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat "
+        "paint belongs in the layers of the ground's material instead). 'plinth': a building "
+        "on a slope, upright at the median ground height under it, with a plinth down to the "
+        "lowest ground (upright box or extruded_polygon only).",
+    )
+    plinth_material: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Material of the plinth of seat 'plinth' (a plain material, not a layered "
+        "surface); default: the object's material, or that of its walls.",
     )
     level_with: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
@@ -705,7 +942,9 @@ class SceneObject(SpecModel):
 
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
-        raise_problems(_surface_problems(self.geometry, self.material, self.slots))
+        raise_problems(
+            _surface_problems(self.geometry, self.material, self.slots, detail=self.detail)
+        )
         return self
 
 
@@ -729,6 +968,9 @@ class ScatterChoice(SpecModel):
         description="Instead of 'material': each copy draws one of these by weight (from the "
         "scene seed, the scatter seed and the copy's id).",
     )
+    detail: Annotated[ObjectDetail | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description=_DETAIL_HELP
+    )
     dirt: DirtRange | None = Field(
         default=None, description="Dirt on each copy, an amount drawn from the range."
     )
@@ -742,14 +984,18 @@ class ScatterChoice(SpecModel):
         "on the ground (half the height for a box or cylinder, the radius for a sphere, 0 for a "
         "plane or mesh).",
     )
-    seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(
+    seat: Annotated[RigidSeat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None, description="How each copy is put on terrain, as for an object."
     )
 
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
         problems = _surface_problems(
-            self.geometry, self.material, self.slots, self.materials is not None
+            self.geometry,
+            self.material,
+            self.slots,
+            self.materials is not None,
+            self.detail,
         )
         if self.material is not None and self.materials is not None:
             problems.append(
@@ -1095,7 +1341,11 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
                 k
                 for k, o in entries.items()
                 if isinstance(g := o.get("geometry"), Mapping)
-                and g.get("type") == "extruded_polygon"
+                # or a building box on its plinth, for the plant on its roof
+                and (
+                    g.get("type") == "extruded_polygon"
+                    or (g.get("type") == "box" and o.get("seat") == "plinth")
+                )
                 and o.get("level_with") is None
             )
         target = entries.get(name)
@@ -1128,6 +1378,87 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
             refuse(
                 "cannot be combined with 'group', which is already seated as one thing",
                 IssueCode.CONFLICTING_FIELDS,
+            )
+    return problems
+
+
+def _drape_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
+    """``seat: drape`` is for an upright solid with walls, on its own."""
+    problems: list[Problem] = []
+    levels = {o.get("level_with") for o in entries.values() if isinstance(o.get("level_with"), str)}
+    for key, obj in entries.items():
+        if obj.get("seat") != "drape" or len(problems) > limit:
+            continue
+
+        def refuse(
+            message: str, *path: str, code: IssueCode = IssueCode.CONFLICTING_FIELDS
+        ) -> None:
+            problems.append(Problem(("objects", key, *path), code, message))  # noqa: B023
+
+        geometry = obj.get("geometry")
+        kind = geometry.get("type") if isinstance(geometry, Mapping) else None
+        if kind not in (None, "box", "extruded_polygon"):
+            refuse(
+                "'drape' follows the ground with a solid's base and top: use it on a box or an "
+                "extruded_polygon. Flat paint belongs in the layers of the ground's material, "
+                "which lie on any ground",
+                "seat",
+                code=IssueCode.INVALID_VALUE,
+            )
+        transform = obj.get("transform")
+        turn = transform.get("rotation_deg") if isinstance(transform, Mapping) else None
+        if isinstance(turn, list | tuple) and any(turn[:2]):
+            refuse(
+                "a draped object stands upright: only the rotation about z may be non-zero",
+                "transform",
+                "rotation_deg",
+            )
+        if obj.get("group") is not None:
+            refuse("a draped object follows the ground by itself: omit group or seat", "group")
+        if obj.get("level_with") is not None or key in levels:
+            refuse("a draped object has no one level: omit level_with or seat", "seat")
+    return problems
+
+
+def _plinth_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
+    """``seat: plinth`` is for an upright solid with walls; ``plinth_material`` goes with it."""
+    problems: list[Problem] = []
+    # a plinth also serves the parts joined to it by level_with or group
+    plinths = {key for key, o in entries.items() if o.get("seat") == "plinth"}
+    groups = {entries[k].get("group") for k in plinths} - {None}
+    for key, obj in entries.items():
+        if len(problems) > limit:
+            break
+
+        def refuse(message: str, code: IssueCode, *path: str) -> None:
+            problems.append(Problem(("objects", key, *path), code, message))  # noqa: B023
+
+        joined = obj.get("level_with") in plinths or obj.get("group") in groups
+        if obj.get("plinth_material") is not None and key not in plinths and not joined:
+            refuse(
+                "applies only with seat: plinth (this object's, or that of the one it stands "
+                "level with); add it or remove plinth_material",
+                IssueCode.CONFLICTING_FIELDS,
+                "plinth_material",
+            )
+        if key not in plinths:
+            continue
+        geometry = obj.get("geometry")
+        kind = geometry.get("type") if isinstance(geometry, Mapping) else None
+        if kind not in (None, "box", "extruded_polygon"):
+            refuse(
+                "'plinth' is for buildings: use it on a box or an extruded_polygon",
+                IssueCode.INVALID_VALUE,
+                "seat",
+            )
+        transform = obj.get("transform")
+        turn = transform.get("rotation_deg") if isinstance(transform, Mapping) else None
+        if isinstance(turn, list | tuple) and any(turn[:2]):
+            refuse(
+                "an object on a plinth stands upright: only the rotation about z may be non-zero",
+                IssueCode.CONFLICTING_FIELDS,
+                "transform",
+                "rotation_deg",
             )
     return problems
 
@@ -1178,6 +1509,15 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     after ``limit`` + 1 problems.
     """
     problems: list[Problem] = []
+    table = data.get("details")
+    if isinstance(table, Mapping) and NO_MAPS in table:
+        problems.append(
+            Problem(
+                ("details", NO_MAPS),
+                IssueCode.INVALID_VALUE,
+                "'none' is reserved (it switches maps off): give the set another name",
+            )
+        )
     materials = data.get("materials")
     known = (
         sorted(k for k in materials if isinstance(k, str)) if isinstance(materials, Mapping) else []
@@ -1215,7 +1555,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         if (
             isinstance(name, str)
             and isinstance(entry, Mapping)
-            and _material_tag(entry) != ("spectrum")
+            and _material_tag(entry) == "layered"
         ):
             problems.append(
                 Problem(
@@ -1237,6 +1577,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         dirt = obj.get("dirt")
         if isinstance(dirt, Mapping):
             check_plain((*path, "dirt", "material"), dirt.get("material"))
+        if obj.get("plinth_material") is not None:
+            check_plain((*path, "plinth_material"), obj.get("plinth_material"))
         slots = obj.get("slots")
         if isinstance(slots, Mapping):
             for slot, name in slots.items():
@@ -1244,6 +1586,57 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                     return
                 if isinstance(slot, str):
                     check_material((*path, "slots", slot), name)
+        detail = obj.get("detail")
+        if isinstance(detail, str):  # a set of the scene's, unless maps are off
+            sets = data.get("details")
+            if detail == NO_MAPS or sets == NO_MAPS:
+                detail = None
+            elif isinstance(sets, Mapping) and isinstance(sets.get(detail), Mapping):
+                detail = sets[detail]
+            else:
+                named_sets = sorted(k for k in sets or () if isinstance(k, str))
+                there = name_listing(named_sets) if named_sets else "none: 'details' has none"
+                problems.append(
+                    Problem(
+                        (*path, "detail"),
+                        IssueCode.UNKNOWN_REFERENCE,
+                        f"no set {detail[:80]!r} in 'details'; the sets there are {there}",
+                        detail,
+                    )
+                )
+                detail = None
+        if isinstance(detail, Mapping):
+            for slot, entry in detail.items():
+                if len(problems) > limit:
+                    return
+                if not isinstance(slot, str) or not isinstance(entry, Mapping):
+                    continue
+                mix = entry.get("mix")
+                if isinstance(mix, Mapping):
+                    check_plain((*path, "detail", slot, "mix", "material"), mix.get("material"))
+                # the slot's own material, however it is given
+                named = slots.get(slot) if isinstance(slots, Mapping) else None
+                named = named if named is not None else obj.get("material")
+                candidates = [named] if named is not None else []
+                if isinstance(drawn, list | tuple):
+                    candidates += [
+                        d.get("material")
+                        for d in drawn[:MAX_SCATTER_CHOICES]
+                        if isinstance(d, Mapping)
+                    ]
+                for name in candidates:
+                    held = materials.get(name) if isinstance(materials, Mapping) else None
+                    if isinstance(held, Mapping) and _material_tag(held) != "spectrum":
+                        problems.append(
+                            Problem(
+                                (*path, "detail", slot),
+                                IssueCode.INVALID_VALUE,
+                                f"slot {slot[:80]!r} has the material {name[:80]!r} (layered, "
+                                "glass or metal); a map needs one with a 'reflectance'",
+                                name,
+                            )
+                        )
+                        break
 
     def check_walls(key: str, obj: Mapping[str, Any]) -> None:
         geometry, slots = obj.get("geometry"), obj.get("slots")
@@ -1255,7 +1648,7 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         if (
             isinstance(name, str)
             and isinstance(entry, Mapping)
-            and _material_tag(entry) != ("spectrum")
+            and _material_tag(entry) == "layered"
         ):
             problems.append(
                 Problem(
@@ -1328,6 +1721,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     ]
     problems += _raw_scatter_problems(data, check_surface)
     problems += _level_problems(entries, limit - len(problems))
+    problems += _drape_problems(entries, limit - len(problems))
+    problems += _plinth_problems(entries, limit - len(problems))
     problems += _terrain_problems(data)
     sun = data.get("sun")
     if isinstance(sun, Mapping) and sun.get("type") == "time" and data.get("origin") is None:
@@ -1341,6 +1736,17 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
             )
         )
     return problems
+
+
+SceneDetails = Annotated[
+    Annotated[
+        dict[Id, SlotMaps],
+        Field(max_length=MAX_DETAIL_SETS),
+        Tag("table"),
+    ]
+    | Annotated[Literal["none"], Tag("name")],
+    Discriminator(_table_or_name),
+]
 
 
 class SceneSpec(SpecModel):
@@ -1390,6 +1796,12 @@ class SceneSpec(SpecModel):
         "'<id>-0001', ... and get instance ids above the largest one in objects.",
         json_schema_extra=_table_schema,
     )
+    details: Annotated[SceneDetails | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Named sets of slot maps ('detail' of an object may name one), one for each "
+        "model; or 'none' to draw the whole scene without maps.",
+        json_schema_extra=_table_schema,
+    )
     materials: dict[Id, AnyMaterial] = Field(
         min_length=1,
         max_length=MAX_MATERIALS,
@@ -1423,6 +1835,11 @@ class SceneSpec(SpecModel):
     @classmethod
     def _sorted(cls, value: dict[str, Any]) -> dict[str, Any]:
         return dict(sorted(value.items()))
+
+    @field_validator("details")
+    @classmethod
+    def _sorted_sets(cls, value: object) -> object:
+        return dict(sorted(value.items())) if isinstance(value, dict) else value
 
     @model_validator(mode="after")
     def _check_references(self) -> Self:

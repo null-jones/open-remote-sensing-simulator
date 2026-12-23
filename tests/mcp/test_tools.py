@@ -639,3 +639,11 @@ def test_a_huge_tabulated_response_is_an_issue(call: Call) -> None:
     )
     assert "internal_error" not in str(reply.data)
     assert "at most 1e+06" in str(reply.data) + str(reply.blocks)
+
+
+def test_a_cursor_that_is_too_long_is_an_invalid_cursor_too(project: Call) -> None:
+    refused = project("open_project", cursor="c" * 501)
+    assert refused.data["error"]["code"] == "invalid_cursor"
+    # the schema still says how long one may be, and other mistakes are still the schema's
+    other = project("open_project", cursor=5)
+    assert other.data["error"]["code"] == "invalid_arguments"

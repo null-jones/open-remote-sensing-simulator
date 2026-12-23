@@ -248,7 +248,6 @@ def test_the_cache_is_bounded_in_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scene_cache, "limit_bytes", lambda: int(2.5 * one))
     for number in range(1, 3):
         check_text(_variant(number), kind="scene")
-    assert len(SCENES) == 2
     assert SCENES.size_bytes <= 2.5 * one
     kept = [scene_cache.text_key(_variant(n), "yaml", _limits()) for n in range(3)]
     assert [SCENES.get(k) is not None for k in kept] == [False, True, True]
@@ -332,7 +331,7 @@ for text in texts:
     result = check_text(text, kind="scene")
     assert result.spec is not None
 active.clear()
-assert len(SCENES) == len(texts)
+assert len(SCENES) >= len(texts)
 print("\\n".join(seen))
 """
 

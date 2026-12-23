@@ -10,14 +10,18 @@ from typing import Any, Literal
 
 from orss.atmosphere.sun import solar_position
 from orss.render.assembly import MAX_TRANSFER_VALUE
+from orss.render.optical_constants import NAMED_CONSTANTS
 from orss.render.setup import sun_angles_deg
 from orss.scene.layered import used_spectra
+from orss.scene.smooth import constants_name
 from orss.scene.spec import Mesh, Plane, SceneSpec
 from orss.scene.spec.models import (
     ClassSpectrum,
     ConstantSpectrum,
+    GlassMaterial,
     LibrarySpectrum,
     Material,
+    MetalMaterial,
     SunAngles,
     TabulatedSpectrum,
 )
@@ -61,6 +65,15 @@ def _describe(source: SpectrumSpec) -> str:
     return f"library: {', '.join(source.spectrum_ids)} of the material pack"
 
 
+def _describe_smooth(material: GlassMaterial | MetalMaterial) -> str:
+    what = NAMED_CONSTANTS[constants_name(material)].label
+    if isinstance(material, GlassMaterial):
+        what = f"{material.thickness_mm:g} mm pane of {what}"
+    else:
+        what = f"clean {what}"
+    return f"{what}, roughness {material.roughness:g}, from measured optical constants"
+
+
 def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
@@ -69,6 +82,13 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
         for name in used_materials(scene)
         if isinstance(material := scene.materials[name], Material)
     }
+    found.update(
+        {
+            name: _describe_smooth(material)
+            for name in used_materials(scene)
+            if isinstance(material := scene.materials[name], GlassMaterial | MetalMaterial)
+        }
+    )
     found.update({label: _describe(source) for label, source, _ in used_spectra(scene)[1]})
     if bundle.run.surroundings is not None:
         found["(surroundings)"] = _describe(bundle.run.surroundings.reflectance)
@@ -287,6 +307,11 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
             "that glass or metal throws onto other surfaces is blurred (roughness "
             f"{record['caustic_alpha']:g})."
+        )
+    if record.get("glass_by_diffuse"):
+        full.append(
+            "Glass throws rare bright single pixels on nearby surfaces; the noise estimate "
+            "shows them only where one landed."
         )
     adjacency = record["adjacency"]
     if adjacency is not None and adjacency["largest_removed_share"] > 0:

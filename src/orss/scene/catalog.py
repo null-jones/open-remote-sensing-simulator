@@ -3,11 +3,12 @@
 A :class:`MaterialCatalog` lists the classes and spectrum ids of a material pack,
 or the classes of a taxonomy. Without one, library ids cannot be checked and each
 material using them gets an ``unverified_reference`` warning; class materials are
-accepted on their syntax alone.
+accepted on their syntax alone. :func:`orss.services.material_classes.class_catalog`
+is the catalog the services check with when no pack is at hand.
 """
 
 import difflib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,26 +16,78 @@ from orss.scene.spec.models import surface_parts
 from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
 
-__all__ = ["MaterialCatalog", "catalog_problems"]
+__all__ = ["ClassNames", "MaterialCatalog", "catalog_problems", "surroundings_problems"]
 
 _MAX_SUGGESTED = 50
 
 
 @dataclass(frozen=True, slots=True)
 class MaterialCatalog:
-    """What a taxonomy or material pack holds; ``None`` means "not known, do not check"."""
+    """What a taxonomy or material pack holds; ``None`` means "not known, do not check".
+
+    ``more_classes`` names further classes and is called only for a name that ``classes``
+    does not hold (it may have to read a pack). ``where`` is a sentence for the error
+    message that says where the list of classes is.
+    """
 
     classes: frozenset[str] | None = None
     spectrum_ids: frozenset[str] | None = None
+    more_classes: Callable[[], Iterable[str]] | None = None
+    where: str = ""
 
     @classmethod
     def of(
-        cls, *, classes: Iterable[str] | None = None, spectrum_ids: Iterable[str] | None = None
+        cls,
+        *,
+        classes: Iterable[str] | None = None,
+        spectrum_ids: Iterable[str] | None = None,
+        more_classes: Callable[[], Iterable[str]] | None = None,
+        where: str = "",
     ) -> "MaterialCatalog":
         """A catalog from any iterables; for a pack pass ``pack.classes`` and ``pack.ids``."""
         return cls(
             None if classes is None else frozenset(classes),
             None if spectrum_ids is None else frozenset(spectrum_ids),
+            more_classes,
+            where,
+        )
+
+
+class ClassNames:
+    """Looks class names up in one catalog, suggesting near ones for those it does not hold."""
+
+    def __init__(self, catalog: MaterialCatalog) -> None:
+        self._catalog = catalog
+        self._all: list[str] | None = None
+        self._searches = 0
+
+    def _everything(self) -> list[str]:
+        if self._all is None:
+            more = self._catalog.more_classes
+            names = set(self._catalog.classes or ()) | set(more() if more else ())
+            self._all = sorted(names)
+        return self._all
+
+    def unknown(self, wanted: str) -> str | None:
+        """What is wrong with the class or pool ``wanted``; ``None`` if it exists (or if the
+        catalog does not know the classes)."""
+        base = self._catalog.classes
+        if base is None or wanted in base:
+            return None
+        pool = wanted.removesuffix("*") if wanted.endswith(".*") else None
+        if pool is not None and any(c.startswith(pool) for c in base):
+            return None
+        classes = self._everything()
+        if wanted in classes or (pool is not None and any(c.startswith(pool) for c in classes)):
+            return None
+        self._searches += 1
+        hint = "."
+        if self._searches <= _MAX_SUGGESTED and (near := _close(wanted, classes)):
+            hint = f"; did you mean {name_listing(near)}?"
+        where = f" {self._catalog.where}" if self._catalog.where else ""
+        return (
+            f"there is no material class {wanted[:80]!r}{hint} Classes are "
+            f"{name_listing(classes)}.{where}"
         )
 
 
@@ -78,6 +131,28 @@ def _spectra(
                     yield from named((table, key, "choices", index, "dirt"), choice.get("dirt"))
 
 
+def _class_problems(
+    names: ClassNames, path: tuple[str | int, ...], spectrum: Mapping[str, Any]
+) -> list[Problem]:
+    wanted = spectrum.get("class")
+    if not isinstance(wanted, str) or (message := names.unknown(wanted)) is None:
+        return []
+    return [Problem((*path, "class"), IssueCode.UNKNOWN_REFERENCE, message, wanted)]
+
+
+def surroundings_problems(
+    data: Mapping[str, Any], catalog: MaterialCatalog | None
+) -> list[Problem]:
+    """An unknown class as the surroundings' reflectance in raw run data."""
+    surroundings = data.get("surroundings")
+    if catalog is None or not isinstance(surroundings, Mapping):
+        return []
+    spectrum = surroundings.get("reflectance")
+    if not isinstance(spectrum, Mapping) or spectrum.get("type") != "class":
+        return []
+    return _class_problems(ClassNames(catalog), ("surroundings", "reflectance"), spectrum)
+
+
 def catalog_problems(
     data: Mapping[str, Any], catalog: MaterialCatalog | None, limit: int = 1000
 ) -> list[Problem]:
@@ -89,31 +164,14 @@ def catalog_problems(
     if not isinstance(materials, Mapping):
         return []
     catalog = catalog or MaterialCatalog()
-    classes = None if catalog.classes is None else sorted(catalog.classes)
+    names = ClassNames(catalog)
     problems: list[Problem] = []
     searches = 0
     for path, spectrum in _spectra(data, materials):
         if len(problems) > limit:
             break
-        if spectrum.get("type") == "class" and classes is not None:
-            wanted = spectrum.get("class")
-            if not isinstance(wanted, str) or wanted in catalog.classes:  # type: ignore[operator]
-                continue
-            if wanted.endswith(".*") and any(c.startswith(wanted[:-1]) for c in classes):
-                continue
-            searches += 1
-            hint = ""
-            if searches <= _MAX_SUGGESTED and (near := _close(wanted, classes)):
-                hint = f"; did you mean {name_listing(near)}?"
-            problems.append(
-                Problem(
-                    (*path, "class"),
-                    IssueCode.UNKNOWN_REFERENCE,
-                    f"there is no material class {wanted[:80]!r}{hint} Classes are "
-                    f"{name_listing(classes)}",
-                    wanted,
-                )
-            )
+        if spectrum.get("type") == "class":
+            problems += _class_problems(names, path, spectrum)
         elif spectrum.get("type") == "library":
             ids = spectrum.get("spectrum_ids")
             if not isinstance(ids, list | tuple):

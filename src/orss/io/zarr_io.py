@@ -39,16 +39,18 @@ import weakref
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import zarr
 from numpy.typing import NDArray
+from zarr.abc.store import Store
 from zarr.codecs import BytesCodec, Crc32cCodec, ZstdCodec
 from zarr.core.buffer import Buffer, BufferPrototype
 from zarr.core.buffer.core import default_buffer_prototype
-from zarr.storage import LocalStore
+from zarr.storage import LocalStore, MemoryStore
 
 from orss import _os
 from orss.errors import (
@@ -508,14 +510,32 @@ def write_zarr(
     }
     target = resolve_target(directory, name)  # before the commit: nothing can fail after it
     _refuse_source_overwrite(product, target)
+    declare = partial(_declare_store, attributes=group_attrs, layers=product.layers, plan=plan)
+    _check_metadata_sizes(declare(MemoryStore()))
     with atomic_directory(
         target.parent, name, overwrite=overwrite, replaceable=_replaceable_store
     ) as tmp:
-        store = LocalStore(tmp)
-        group = zarr.open_group(store=store, mode="w-", zarr_format=3, attributes=group_attrs)
-        for layer in product.layers:
+        _, arrays = declare(LocalStore(tmp))
+        for layer, array in zip(product.layers, arrays, strict=True):
             dtype, chunks = plan[layer.name]
-            array = group.create_array(
+            _copy_layer(layer, array, chunks, dtype)
+    return target
+
+
+def _declare_store(
+    store: Store,
+    *,
+    attributes: dict[str, Any],
+    layers: Sequence[LayerSource],
+    plan: Mapping[str, tuple[np.dtype[Any], tuple[int, ...]]],
+) -> tuple[zarr.Group, list[zarr.Array[Any]]]:
+    """The group and the empty arrays of a product in ``store``: its metadata, no data."""
+    group = zarr.open_group(store=store, mode="w-", zarr_format=3, attributes=attributes)
+    arrays = []
+    for layer in layers:
+        dtype, chunks = plan[layer.name]
+        arrays.append(
+            group.create_array(
                 name=layer.name,
                 shape=layer.shape,
                 chunks=chunks,
@@ -528,11 +548,20 @@ def write_zarr(
                 dimension_names=("row", "col", "band")[: len(layer.shape)],
                 config={"write_empty_chunks": True},
             )
-            _copy_layer(layer, array, chunks, dtype)
-        written = ["zarr.json", *(f"{n}/zarr.json" for n in product.names)]
-        for problem in metadata_problems({n: (tmp / n).stat().st_size for n in written}):
-            raise InvalidProductError(problem.message)
-    return target
+        )
+    return group, arrays
+
+
+def _check_metadata_sizes(declared: tuple[zarr.Group, list[zarr.Array[Any]]]) -> None:
+    """Refuse a ``zarr.json`` larger than a reader accepts, at the size it will be stored."""
+    group, arrays = declared
+    prototype = default_buffer_prototype()
+    sizes = {"zarr.json": len(group.metadata.to_buffer_dict(prototype)["zarr.json"])}
+    for array in arrays:
+        key = f"{array.basename}/zarr.json"
+        sizes[key] = len(array.metadata.to_buffer_dict(prototype)["zarr.json"])
+    for problem in metadata_problems(sizes):
+        raise InvalidProductError(problem.message)
 
 
 # ---------------------------------------------------------------------- reading

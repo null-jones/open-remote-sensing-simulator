@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from orss.errors import (
+    InvalidCursorError,
     InvalidJobParametersError,
     InvalidJobRequestError,
     OrssError,
@@ -468,11 +469,9 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
         causes.setdefault(str(failure.get("error", ""))[:200], []).append(
             f"{failure.get('scene', 0):05d}"
         )
-    try:
-        start = 0 if cursor is None else int(cursor)
-    except ValueError:
-        raise InvalidJobRequestError("cursor must be one a report gave") from None
-    start = max(0, start)
+    if cursor is not None and not re.fullmatch(r"[0-9]{1,9}", cursor):
+        raise InvalidCursorError("cursor must be the next_cursor of a previous report")
+    start = 0 if cursor is None else int(cursor)
     why, step = _verdict(folder, check, len(failures), ids)
     classes: Counter[str] = Counter()
     for numbers in check["splits"].values():

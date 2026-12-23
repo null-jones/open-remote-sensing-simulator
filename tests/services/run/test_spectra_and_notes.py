@@ -15,6 +15,7 @@ from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
 from orss.io import read_zarr
 from orss.materials import MaterialPack
+from orss.render.materials import constant_curve
 from orss.scene.spec import ClassSpectrum
 from orss.services.run import open_materials, run_file
 from orss.services.run.api import default_output_dir
@@ -337,3 +338,17 @@ def test_a_spectrum_that_ends_before_the_pack_is_recorded_as_held_from_its_own_e
     spectra.spectrum(pack.records[1].spectrum_id)
     (held,) = [f for f in spectra.gap_fills if f["method"] == "end_value_held"]
     assert held["range_nm"] == [940.0, 1020.0]
+
+
+def test_the_whole_spectrum_is_the_same_whatever_the_run_asks_for(pack: MaterialPack) -> None:
+    """What caps a brightness map must not depend on the run's wavelengths."""
+    spectrum_id = pack.records[0].spectrum_id
+    found = []
+    for needed_nm in ((450.0, 500.0), (450.0, 900.0)):
+        grid_nm = np.arange(needed_nm[0], needed_nm[1] + 1.0, 10.0)
+        spectra = RunSpectra(grid_nm, pack, [needed_nm], lambda: None)
+        found.append(spectra.whole(spectra.spectrum(spectrum_id)))
+    np.testing.assert_array_equal(found[0].wavelength_nm, pack.grid.wavelength_nm)
+    np.testing.assert_array_equal(found[0].values, found[1].values)
+    grey = constant_curve(0.5)
+    assert spectra.whole(grey) is grey

@@ -23,7 +23,7 @@ def nothing_set(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_nothing_is_set() -> None:
-    assert materials_problem() == "no material spectra are set up"
+    assert str(materials_problem()).startswith("no material spectra are set up (`orss data get")
 
 
 def test_a_saved_pack_must_be_a_readable_pack_file(
@@ -63,7 +63,7 @@ def test_the_surroundings_alone_can_ask_for_a_pack() -> None:
         reflectance=ClassSpectrum.model_validate({"type": "class", "class": "vegetation.grass"})
     )
     plain.bundle.run.surroundings = around
-    assert materials_needed_problem(cast(RunCheck, plain)) == "no material spectra are set up"
+    assert str(materials_needed_problem(cast(RunCheck, plain))).startswith("no material spectra")
 
 
 def test_only_the_simulation_needs_a_run() -> None:

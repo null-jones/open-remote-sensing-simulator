@@ -23,6 +23,8 @@ from orss.errors import (
     RenderError,
     RunOutputError,
     SpecValidationError,
+    TerrainBankError,
+    TerrainError,
 )
 from orss.io import read_zarr
 from orss.scene.placement import SEATING_BYTES
@@ -524,6 +526,8 @@ def test_s6_the_farther_end_of_the_relief_and_the_height_over_the_mean(
         seen.append(bundle)
 
     monkeypatch.setattr(pipeline, "view_angle_error", recording)
+    # the frame is wide enough for a view in each pixel, which takes no one-view error figure
+    monkeypatch.setattr(pipeline, "frame_views", lambda _: (None, None))
     scene = _scene(sha, hut=False, surface="facets")
     sensor = sensor_document(pixels=64, gsd_m=1.0, altitude_m=300.0)
     plan = _plan(write_run, scene, sensor=sensor, atmosphere="us_standard_clear")
@@ -537,6 +541,8 @@ def test_s6_the_farther_end_of_the_relief_and_the_height_over_the_mean(
     # the accuracy figures are worked out for the camera's height over that mean, too
     (used,) = seen
     assert used.acquisition.sensor_altitude_m == pytest.approx(ground.sensor_height_m)
+    # and so are the tables of every view
+    assert plan.atmosphere.geometry.sensor_altitude_m == pytest.approx(ground.sensor_height_m)
     assert ground.sensor_height_m < 299.0
 
 
@@ -606,6 +612,17 @@ def test_a_blurred_run_needs_ground_for_its_margin_too(
     assert "frame_past_terrain" in codes
 
 
+def test_an_oblique_view_is_meshed_round_what_it_sees(write_run: RunWriter, tmp_path: Path) -> None:
+    sha = _dem(tmp_path / "case", _plane(0.0))
+    # 2 km up and 40 degrees off: the camera is 1.7 km to the south of what it looks at
+    sensor = sensor_document(altitude_m=2000.0, view_zenith_deg=40.0, view_azimuth_deg=180.0)
+    plan = _plan(write_run, _scene(sha, hut=False), sensor=sensor)
+    assert plan.ground is not None
+    y = plan.ground.surface.vertices_m[..., 1]
+    assert -500.0 < y.min() < -150.0
+    assert 150.0 < y.max() < 500.0
+
+
 def test_the_view_layers_of_a_terrain_run_are_measured_to_the_ground(
     write_run: RunWriter, tmp_path: Path
 ) -> None:
@@ -638,3 +655,86 @@ def test_the_view_layers_of_a_terrain_run_are_measured_to_the_ground(
     )
     assert "height" not in layers
     assert "ground_elevation" not in layers
+
+
+def _graded(sha: str, *boxes: tuple[float, float, float, float], **extra: Any) -> Any:
+    scene = _scene(sha, hut=False)
+    scene["ground"]["graded"] = [
+        {"outer_m": [[a, b], [c, b], [c, d], [a, d]], **extra} for a, b, c, d in boxes
+    ]
+    return scene
+
+
+@pytest.mark.parametrize("at", [(-20.0, -20.0, 20.0, 20.0), (340.0, -30.0, 400.0, 30.0)])
+def test_b2_a_bank_longer_than_what_was_read_makes_more_be_read(
+    write_run: RunWriter, tmp_path: Path, at: tuple[float, float, float, float]
+) -> None:
+    # 19 % ground and a 1 in 4 bank: it takes about 150 m to close, well over the 30 m read
+    # round the pad; the second pad is outside what the camera needs
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    scene = _graded(sha, at, batter_percent=25)
+    run = write_run(scene, outputs=_OUTPUTS, name="case")
+    assert not [p for p in check_run_file(run).geometry.problems if p.code.startswith("terrain")]
+    plan = _plan(write_run, scene)
+    assert plan.ground is not None
+    assert plan.ground.surface.earthworks_m[0][1] > 1.0
+
+
+def test_b2_a_bank_that_runs_off_the_file_is_refused(write_run: RunWriter, tmp_path: Path) -> None:
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    scene = _graded(sha, (680.0, -30.0, 740.0, 30.0), batter_percent=25)
+    with pytest.raises(TerrainBankError, match="elevation file"):
+        _plan(write_run, scene)
+
+
+def test_s2_check_and_run_refuse_areas_that_move_each_other(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    scene = _graded(sha, (-40.0, -15.0, 0.0, 15.0), (-10.0, -15.0, 30.0, 15.0))
+    with pytest.raises(TerrainError, match=r"ground\.graded\.1.*ground\.graded\.0"):
+        check_run_file(write_run(scene, outputs=_OUTPUTS, name="case"))
+    with pytest.raises(TerrainError, match=r"ground\.graded\.1.*ground\.graded\.0"):
+        _plan(write_run, scene)
+
+
+def test_check_states_the_cut_and_fill_of_each_area(write_run: RunWriter, tmp_path: Path) -> None:
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    run = write_run(_graded(sha, (-20.0, -20.0, 20.0, 20.0)), outputs=_OUTPUTS, name="case")
+    notes = check_run_file(run).geometry.notes
+    (said,) = [n for n in notes if n.startswith("ground.graded.0 cuts")]
+    # 14 % more than the 5 % allowed over the 20 m to the edge, and the shoulder of 22 m
+    cut = float(said.split("cuts up to ")[1].split(" m")[0])
+    assert 3.0 < cut < 8.0
+
+
+def test_s1_ground_outside_the_mesh_that_hides_the_sky_is_said(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    east_m = (np.arange(101) - 50.0) * _EAST_M
+    sha = _dem(tmp_path / "case", 100.0 + np.maximum(east_m - 300.0, 0.0))
+    scene = _scene(sha, hut=False, zenith=20.0, azimuth=90.0)  # a sunlit floor
+    plan = _plan(write_run, scene)
+    assert plan.ground is not None
+    assert plan.ground.hidden_sky > 0.02
+    (said,) = [w for w in plan.ground.warnings if "hides up to" in w.message]
+    assert "ground.elevation.extent_m" in said.message
+    scene = _scene(sha, hut=False, zenith=20.0, azimuth=90.0, extent_m=[-100, -600, 780, 600])
+    _dem(tmp_path / "wide", 100.0 + np.maximum(east_m - 300.0, 0.0))
+    plan = _plan(write_run, scene, "wide")
+    assert plan.ground is not None
+    assert plan.ground.hidden_sky < 0.02
+
+
+def test_s6_a_hill_towards_an_oblique_camera_is_kept(write_run: RunWriter, tmp_path: Path) -> None:
+    # the camera is 800 m east and 460 m up at 60 degrees; a 260 m ridge stands 400 m east,
+    # farther than the 200 m of margin from the target, and hides it
+    east_m = (np.arange(101) - 50.0) * _EAST_M
+    ridge = 100.0 + np.where(np.abs(east_m - 400.0) < 40.0, 260.0, 0.0)
+    sha = _dem(tmp_path / "case", ridge)
+    sensor = sensor_document(altitude_m=460.0, view_zenith_deg=60.0, view_azimuth_deg=90.0)
+    plan = _plan(write_run, _scene(sha, hut=False, surface="facets"), sensor=sensor)
+    assert plan.ground is not None
+    assert plan.ground.surface.vertices_m[..., 0].max() > 420.0
+    ground_m = _layers(plan, tmp_path / "out")["ground_elevation"]
+    assert np.median(ground_m) > 150.0  # the ridge's face, not the floor behind it

@@ -64,8 +64,8 @@ def test_the_noise_layers_agree_with_the_scatter_of_independent_runs(
     write_run: RunWriter, tmp_path: Path
 ) -> None:
     """Oracle: the standard deviation of the radiance over runs with independent seeds. The
-    layer's root mean square over the sunlit and over the shadowed pixels must be above it (an
-    upper estimate) by a bounded factor: this fails if the estimates of one pixel are filed
+    layer's root mean square over the sunlit and over the shadowed pixels must be above it by a
+    bounded factor: this fails if the estimates of one pixel are filed
     under another, or if the factors that turn transfer into radiance are not those of the
     assembly."""
     seeds = [int(s.generate_state(1)[0]) for s in np.random.SeedSequence(20261221).spawn(12)]
@@ -98,8 +98,8 @@ def test_the_noise_layers_agree_with_the_scatter_of_independent_runs(
         for band in range(2):
             truth = math.sqrt(np.mean(scatter[chosen, band] ** 2))
             said = math.sqrt(np.mean(claimed[chosen, band] ** 2))
-            # An upper estimate: never under the true scatter here (it read 1.6 to 3.1 times
-            # it), and not so far over that the factors or the pixels could be wrong.
+            # Its root mean square is not under the true scatter, and not so far over that
+            # the factors or the pixels could be wrong.
             assert 1.0 < said / truth < 4.5, (band, said, truth)
     # the case tells the two apart, so that a wrong layout could not pass
     assert claimed[dark].mean() > 3 * claimed[lit].mean()
@@ -117,15 +117,15 @@ def test_the_layers_the_summary_and_the_note(write_run: RunWriter, tmp_path: Pat
     for name in ("radiance_noise_560nm", "radiance_noise_840nm"):
         layer = product[name]
         assert layer.unit == "1"
-        assert layer.description.startswith("UPPER ESTIMATE")
-        assert "uncertain by about 40 %" in layer.description
+        assert layer.description.startswith("Estimate of the sampling noise")
+        assert "root mean square" in layer.description
         assert _read(out, name).shape == (24, 24)
     summary = _summary(out)
     noise = summary["sampling_noise"]
     assert noise["wavelength_nm"] == [560.0, 840.0]
     assert noise["samples_per_pixel"] == 8
     assert noise["shadowed"]["pixels"] >= 100
-    assert max(noise["shadowed"]["median"]) > NOISE_WARNING
+    assert max(noise["shadowed"]["rms"]) > NOISE_WARNING
     assert max(noise["sunlit"]["median"]) < min(noise["shadowed"]["median"])
     (note,) = [n for n in summary["key_warnings"] if "full shadow are noisy" in n]
     assert "samples per pixel (samples_per_pixel) should bring it to 3%" in note
@@ -223,6 +223,6 @@ def test_independent_noise_is_the_scatter_of_independent_runs(
         assert abs(float(said.mean() - true)) < 5 * error
     product = read_zarr(out / "product.zarr")
     assert product["radiance_noise_560nm"].description.startswith("Sampling noise")
-    assert _summary(out)["sampling_noise"]["upper_estimate"] is False
+    assert _summary(out)["sampling_noise"]["measured"] is True
     notes = [n for n in _summary(out)["key_warnings"] if "full shadow are noisy" in n]
     assert all("measured" in n for n in notes)

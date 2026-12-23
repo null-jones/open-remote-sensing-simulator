@@ -29,9 +29,10 @@ When the run omits ``spectral_grid`` it is derived from the sensor
 preset sensor's band is not covered, one more issue at the run's grid states the
 range needed, since a preset cannot be edited. Library spectra are checked when
 material packs are built, or here when a material catalog is given. Mesh files
-are opened only for objects that map material slots.
+are opened only for objects that map material slots or have detail maps.
 """
 
+import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,7 +41,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.errors import SpecError, SpecLoadError, SpecValidationError
+from orss.errors import RenderError, SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
@@ -56,7 +57,16 @@ from orss.scene.mesh_slots import (
     slot_problems,
 )
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import Material, Mesh, SceneSpec, TabulatedSpectrum
+from orss.scene.spec.models import (
+    GlassMaterial,
+    Material,
+    Mesh,
+    MetalMaterial,
+    SceneSpec,
+    SlotDetail,
+    TabulatedSpectrum,
+    slot_maps,
+)
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -322,6 +332,9 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     for name, material in scene.materials.items():
         if len(issues) > MAX_ISSUES:
             break
+        if isinstance(material, GlassMaterial | MetalMaterial):
+            issues += _optical_range_issues(name, material, need_low, need_high)
+            continue
         if not isinstance(material, Material):
             continue  # a layered surface names materials of this table, checked on their own
         spectrum = material.reflectance
@@ -350,6 +363,34 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
             )
         )
     return issues
+
+
+def _optical_range_issues(
+    name: str, material: GlassMaterial | MetalMaterial, need_low: float, need_high: float
+) -> list[Issue]:
+    """Optical constants are never extrapolated, so the sensor's bands must lie within them."""
+    # here, not at the top: it loads NumPy, which checking other documents does without
+    from orss.scene.smooth import constants_name, optical_grid
+
+    grid = optical_grid(constants_name(material))
+    low, high = float(grid[0]), float(grid[-1])
+    what = constants_name(material).replace("_", " ")
+    if isinstance(material, GlassMaterial) and isinstance(material.interior, TabulatedSpectrum):
+        inside = material.interior.wavelength_nm
+        low, high = max(low, inside[0]), min(high, inside[-1])
+    if low <= need_low and high >= need_high:
+        return []
+    return [
+        Issue(
+            "scene",
+            json_pointer(["materials", name]),
+            IssueCode.SPECTRUM_OUTSIDE_GRID,
+            f"material {name!r} ({what}) is known from {_up(low)} to {_down(high)} nm but the "
+            f"sensor's bands need {_down(need_low)} to {_up(need_high)} nm; spectra are never "
+            "extrapolated: use bands inside that range or another material",
+            name,
+        )
+    ]
 
 
 def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
@@ -453,6 +494,26 @@ class RunBundle:
     expanded_scene: SceneSpec
     """The scene to render: scatter placed, copies kept out of every object."""
     warnings: tuple[Issue, ...] = ()
+    map_pixels: int = 0
+    """Pixels of the distinct maps (``detail``) of the scene to render, from their headers."""
+
+
+def _map_pixels(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
+    """The pixels of the distinct maps the scene's objects name (files already checked)."""
+    from orss.render.detail import png_shape  # imports NumPy: only a scene with maps pays
+
+    paths = {
+        chosen.sha256: chosen.path
+        for item in scene.objects.values()
+        for entry in slot_maps(scene, item.detail).values()
+        for _, chosen in entry.maps()
+    }
+    total = 0
+    for path in paths.values():
+        relative = f"{scene_dir}/{path}" if scene_dir else path
+        height, width = png_shape(read_relative_file(base_dir, relative, 64))
+        total += height * width
+    return total
 
 
 def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> list[Issue]:
@@ -469,9 +530,80 @@ def check_mesh_slots(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> l
         for k, entry in scene.scatter.items()
         for i, c in enumerate(entry.choices)
     ]
+    details: list[tuple[tuple[str | int, ...], object, Mapping[str, SlotDetail] | None]] = [
+        (("objects", k), o.geometry, slot_maps(scene, o.detail)) for k, o in scene.objects.items()
+    ]
+    details += [
+        (("scatter", k, "choices", i), c.geometry, slot_maps(scene, c.detail))
+        for k, entry in scene.scatter.items()
+        for i, c in enumerate(entry.choices)
+    ]
     wanted = [(where, g.path) for where, g, slots in surfaces if slots and isinstance(g, Mesh)]
+    wanted += [(where, g.path) for where, g, maps in details if maps and isinstance(g, Mesh)]
     meshes, issues = _read_meshes(wanted, read_mesh_slots, base_dir, scene_dir)
+    issues += _map_file_issues(details, base_dir, scene_dir)
     return [*issues, *issues_from_problems(slot_problems(scene, meshes), "scene")]
+
+
+def _map_file_issues(
+    details: Sequence[tuple[tuple[str | int, ...], object, Mapping[str, SlotDetail] | None]],
+    base_dir: Path,
+    scene_dir: str,
+) -> list[Issue]:
+    """Maps that cannot be read, are not the files the document names by their hash, or are
+    not 8-bit greyscale PNGs by their header. The pixels are checked when the scene is
+    built."""
+    found: dict[str, str | None] = {}  # path -> SHA-256, None if it cannot be read
+    issues: list[Issue] = []
+    budget = MAX_TOTAL_MESH_BYTES
+    for where, _, detail in details:
+        named = [
+            (slot, field, chosen)
+            for slot, entry in (detail or {}).items()
+            for field, chosen in entry.maps()
+        ]
+        for slot, field, chosen in named:
+            if len(issues) > MAX_ISSUES:
+                return issues
+            path = chosen.path
+            pointer = json_pointer((*where, "detail", slot, field, "map"))
+            if path not in found:
+                found[path] = None
+                limit = min(MAX_MESH_BYTES, budget)
+                try:
+                    relative = f"{scene_dir}/{path}" if scene_dir else path
+                    data = read_relative_file(base_dir, relative, limit + 1)
+                except FileProblem as problem:
+                    message = problem.message
+                    if path.startswith("assets/"):
+                        message += (
+                            "; the maps of a library asset come with its third-party files: "
+                            "fetch them in the asset library ('orss-assets import') and generate "
+                            "the scene again"
+                        )
+                    issues.append(Issue("scene", pointer, problem.code, message, path))
+                    continue
+                if len(data) > limit:
+                    message = f"the map is larger than can be read ({MAX_MESH_BYTES} bytes a file)"
+                    issues.append(Issue("scene", pointer, IssueCode.TOO_MANY, message, path))
+                    continue
+                budget -= len(data)
+                found[path] = hashlib.sha256(data).hexdigest()
+                from orss.render.detail import png_shape  # imports NumPy, as above
+
+                try:
+                    png_shape(data)
+                except RenderError as exc:
+                    message = f"the map {exc}"
+                    issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))
+            sha256 = found[path]
+            if sha256 is not None and sha256 != chosen.sha256:
+                message = (
+                    f"the file has SHA-256 {sha256}, not the {chosen.sha256} named here; "
+                    "use that file, or put this file's hash in the document"
+                )
+                issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))
+    return issues
 
 
 def _read_meshes[T](
@@ -614,7 +746,12 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
     except SpecLoadError as exc:
         raise SpecLoadError(with_source(exc.issues, run_source)) from None
     run_result = check_data(
-        parsed.data, "run", lines=parsed.lines, source=run_source, _from_text=True
+        parsed.data,
+        "run",
+        lines=parsed.lines,
+        source=run_source,
+        catalog=catalog,
+        _from_text=True,
     )
     if not run_result.ok or not isinstance(run_result.spec, RunSpec):
         raise SpecValidationError(run_result.issues)
@@ -673,6 +810,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
                 effective_acquisition(run.acquisition, scene, sensor),
                 expanded,
                 tuple(_sorted(issues)),
+                _map_pixels(expanded, base_dir, scene_dir),
             )
     raise SpecValidationError(_sorted(issues))
 

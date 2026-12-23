@@ -8,7 +8,7 @@ import pytest
 from tests.render.render_helpers import WL, curve, parts_scene, settings, small_camera
 
 from orss.atmosphere.discrete_ordinates import default_backend
-from orss.atmosphere.model import AtmosphereState, SunViewGeometry
+from orss.atmosphere.model import AtmosphereState, IsotropicSky, SunViewGeometry
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.core import SpectralGrid
 from orss.render import tracer
@@ -23,10 +23,11 @@ pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 class Independent:
     """What the nets should pair like: each stratified by itself, in an unrelated random order."""
 
-    def __init__(self, rng, n_pixels, samples):
-        self.net = ScrambledNet(rng, n_pixels, samples)
+    def __init__(self, key, pixels, samples, net):
+        self.net = ScrambledNet(key, pixels, samples, net)
         size = self.net.size
-        self.order = rng.permuted(np.tile(np.arange(size), (n_pixels, 1)), axis=1)
+        rng = np.random.default_rng([key, net])
+        self.order = rng.permuted(np.tile(np.arange(size), (len(pixels), 1)), axis=1)
 
     def points(self, pixel, sample):
         return self.net.points(pixel, self.order[pixel, sample])
@@ -34,8 +35,7 @@ class Independent:
 
 def occupied(make, nets: int, cells: int, pixels: int = 400, samples: int = 64) -> np.ndarray:
     """For each pixel: how many cells of the joint grid of ``nets`` nets hold a sample."""
-    rng = np.random.default_rng(11)
-    built = [make(rng, pixels, samples) for _ in range(nets)]
+    built = [make(11, np.arange(pixels), samples, net) for net in range(nets)]
     out = np.empty(pixels)
     for p in range(pixels):
         pixel, sample = np.full(samples, p), np.arange(samples)
@@ -61,12 +61,16 @@ def test_sky_samples_are_stratified_in_zenith_and_azimuth():
 
     sky = SkyImportance([Uniform()])
     for seed in range(5):
-        net = ScrambledNet(np.random.default_rng(seed), 1, 64)
+        net = ScrambledNet(seed, np.arange(1), 64, 2)
         direction, _ = sky.sample(net.points(np.zeros(64, int), np.arange(64)))
         azimuth = np.degrees(np.arctan2(direction[:, 0], direction[:, 1])) % 360
         # 64 strata of 5.6 degrees: none of 16 sectors can be empty
         assert len(np.unique((azimuth // 22.5).astype(int))) == 16
-        rows = np.bincount((direction[:, 2] * 8).astype(int), minlength=8)
+        # where each direction's zenith falls in the density's own distribution: 8 in each eighth
+        height = direction[:, 2].astype(np.float64) * sky.n_mu
+        row = np.minimum(height.astype(int), sky.n_mu - 1)
+        below = sky.row_cumulative[row] + (height - row) * sky.row_probability[row]
+        rows = np.bincount((below * 8).astype(int), minlength=8)
         assert np.array_equal(rows, np.full(8, 8))
 
 
@@ -145,8 +149,8 @@ def test_noise_falls_with_the_samples_and_the_mean_stays(sky, monkeypatch):
     assert ratio > 7.0, ratio
 
     class Random:
-        def __init__(self, rng, n_pixels, samples):
-            self.rng = rng
+        def __init__(self, key, pixels, samples, net):
+            self.rng = np.random.default_rng([key, net])
 
         def points(self, pixel, sample):
             return self.rng.random((len(pixel), 2), dtype=np.float32)
@@ -179,10 +183,40 @@ def test_sub_nets_calibrate_the_estimate(sky):
     assert np.all(np.abs(estimated / observed - 1) < 0.2), estimated / observed
 
 
-def test_the_default_estimate_is_an_upper_one(sky):
-    estimated, observed = estimated_and_observed(sky, 64, 100)
-    ratio = np.median(estimated) / np.median(observed)
-    assert 0.8 < ratio < 3.0, ratio
+def test_the_default_estimate_reads_close_over_a_sunlit_region() -> None:
+    """Sunlit ground between two walls, whose noise is from the sky's and the next direction:
+    the root mean square of the estimate over 144 pixels and 48 renders reads 1.35 times the
+    scatter of those renders with the noise groups linked, and 2.1 times without, so this
+    fails if the linking is lost."""
+    walls = [
+        (box_mesh(), transform_matrix((0.0, y, 1.0), (0, 0, 0), (40.0, 0.4, 2.0)), [0])
+        for y in (-3.0, 3.0)
+    ]
+    built = parts_scene(
+        walls,
+        [Lambertian(curve("w", 0.5, 0.5, 0.5))],
+        Lambertian(curve("g", 0.3, 0.3, 0.3)),
+    )
+    images, estimates = [], []
+    for seed in np.random.SeedSequence(8).generate_state(48):
+        renderer = Renderer(
+            built,
+            small_camera(12, 12, 0.25),
+            30.0,
+            90.0,
+            sky_bases=[IsotropicSky()],
+            settings=settings(seed=int(seed), samples_per_pixel=64, noise_wavelength_nm=(550.0,)),
+        )
+        (tile,) = renderer.tiles()
+        assert np.all(tile.truth.shadow_fraction == 0)
+        k = tile.transfer(WL[:2])
+        images.append(0.3 * k.k_dir[..., 0] + 0.1 * k.k_sky[0][..., 0] + 0.01)
+        error = relative_standard_error(tile.noise, sun=[0.3], sky=[[0.1]], offset=0.01)
+        estimates.append(error[..., 0])
+    images, estimates = np.stack(images), np.stack(estimates)
+    observed = images.std(0, ddof=1) / images.mean(0)
+    ratio = np.median(np.sqrt((estimates**2).mean(0))) / np.median(observed)
+    assert 0.8 < ratio < 1.7, ratio
 
 
 @pytest.mark.parametrize("spp", [1, 7, 64])
@@ -231,7 +265,7 @@ def is_a_net(points: np.ndarray) -> bool:
 
 @pytest.mark.parametrize("spp", [4, 16, 64, 256])
 def test_each_noise_group_is_a_net_over_the_pixel(spp):
-    net = ScrambledNet(np.random.default_rng(2), 20, spp)
+    net = ScrambledNet(2, np.arange(20), spp, 0)
     for p in range(20):
         pixel, sample = np.full(spp, p), np.arange(spp)
         group = tracer.noise_groups(net, pixel, sample, 4, spp)
@@ -242,7 +276,7 @@ def test_each_noise_group_is_a_net_over_the_pixel(spp):
 
 
 def test_other_sample_counts_group_by_sample_number():
-    net = ScrambledNet(np.random.default_rng(2), 1, 7)
+    net = ScrambledNet(2, np.arange(1), 7, 0)
     sample = np.arange(7)
     group = tracer.noise_groups(net, np.zeros(7, int), sample, 4, 7)
     assert np.array_equal(group, sample % 4)

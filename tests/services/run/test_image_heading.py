@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -122,5 +123,9 @@ def test_wp27_p1_a_run_without_a_heading_hashes_as_before(
     for acquisition in ({}, {"view_zenith_deg": 0.0}):
         path = _run(write_run, f"hash{len(acquisition)}", **acquisition)
         bundle, pack = load_run(path)
-        plan = plan_run(bundle, path.parent, pack=pack)
+        # WP-1.10h: without the shadow split a run is what it was before the setting, and hashes
+        # so; the default (4) is another image and hashes as another run
+        plain = bundle.run.model_copy(update={"shadow_splits": 1})
+        plan = plan_run(replace(bundle, run=plain), path.parent, pack=pack)
         assert plan.input_hash == HASH_BEFORE[len(acquisition)]
+        assert plan_run(bundle, path.parent, pack=pack).input_hash != HASH_BEFORE[len(acquisition)]

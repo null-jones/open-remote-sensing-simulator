@@ -433,11 +433,11 @@ def test_wp27_p4_the_same_picture_is_one_within_two_levels_also_turned(
 
 
 def noise_record(recipe: str, pixels: int, ratio: float, region: str) -> dict[str, Any]:
-    quiet = {"560": {"render": 0.001, "sensor": 0.01}}
+    quiet = {"560": {"render": 0.001, "render_rms": 0.001, "sensor": 0.01}}
     noise = {name: {"pixels": 1000, "bands": quiet} for name in REGIONS}
     noise[region] = {
         "pixels": pixels,
-        "bands": {"560": {"render": 0.01 * ratio, "sensor": 0.01}},
+        "bands": {"560": {"render": 0.01 * ratio, "render_rms": 0.01 * ratio, "sensor": 0.01}},
     }
     return {"recipe": recipe, "noise": noise}
 
@@ -468,15 +468,17 @@ def test_wp27_p4_unknown_noise_is_counted_apart_from_too_much(copy: Path) -> Non
 
     def silent(v: dict[str, Any]) -> None:
         for band in v["noise"]["sunlit_ground"]["bands"].values():
-            band["render"] = None
+            band["render"] = band["render_rms"] = None
 
     def loud(v: dict[str, Any]) -> None:
-        v["noise"]["sunlit_ground"]["bands"]["560"]["render"] = 0.5
-        v["noise"]["sunlit_ground"]["bands"]["475"]["render"] = None
+        bands = v["noise"]["sunlit_ground"]["bands"]
+        bands["560"]["render"] = bands["560"]["render_rms"] = 0.5
+        bands["475"]["render"] = bands["475"]["render_rms"] = None
 
     def without_475(v: dict[str, Any]) -> None:
         for region in v["noise"].values():
-            region["bands"]["475"]["render"] = None
+            band = region["bands"]["475"]
+            band["render"] = band["render_rms"] = None
 
     edit(copy / "chips" / keys[0] / "chip.json", silent)
     edit(copy / "chips" / keys[1] / "chip.json", loud)
@@ -496,11 +498,11 @@ def test_wp27_p4_unknown_noise_is_counted_apart_from_too_much(copy: Path) -> Non
 @pytest.mark.parametrize(
     ("recipe", "samples", "says"),
     [
-        ("lawn", 8, "noisier than the rule allows: sunlit ground (needs about 16)"),
+        ("lawn", 8, "noisier than the rule allows: sunlit ground (needs about 28)"),
         ("lawn", 32, "noisier than the rule allows: shadowed ground (needs about 1800, accepted)"),
         ("lawn", 4096, "no region noisier"),
-        ("car_park", 160, "noisier than the rule allows: shadowed ground (needs about 260)"),
-        ("car_park", 260, "no region noisier"),
+        ("car_park", 160, "noisier than the rule allows: vehicles (needs about 370)"),
+        ("car_park", 370, "no region noisier"),
     ],
 )
 def test_wp27_p4_plan_says_whether_the_noise_rule_is_likely_met(
