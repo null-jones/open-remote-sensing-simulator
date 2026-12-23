@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from 'react';
 
-import { IconButton } from './Button';
+import { Button, IconButton } from './Button';
 import { CloseIcon, StopIcon, TickIcon } from './icons';
 
-export type Toast = { id: number; text: string; bad: boolean };
+export type Toast = {
+  id: number;
+  text: string;
+  bad: boolean;
+  /** One thing to do about the news, such as taking it back. */
+  action?: { label: string; run: () => void };
+};
 
 const STAY_MS = 6_000;
 
@@ -32,13 +38,20 @@ export function createToasts() {
       );
   };
   return {
-    show(text: string, { bad = false } = {}) {
-      const toast = { id: next++, text, bad };
+    show(text: string, { bad = false, action }: Partial<Pick<Toast, 'bad' | 'action'>> = {}) {
+      const toast = { id: next++, text, bad, action };
       set([...list.filter((t) => t.text !== text), toast].slice(-3));
       start(toast);
       return toast.id;
     },
     close,
+    /** Everything goes, bad news too: it was about something that is no longer shown. */
+    clear() {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+      held = false;
+      set([]);
+    },
     /** While the pointer or the focus is on the toasts, none leaves. */
     hold(on: boolean) {
       held = on;
@@ -72,6 +85,17 @@ export function Toasts({ store = toasts }: { store?: ReturnType<typeof createToa
         <div key={toast.id} className="ui-toast" data-bad={toast.bad || undefined}>
           {toast.bad ? <StopIcon /> : <TickIcon />}
           <span>{toast.text}</span>
+          {toast.action && (
+            <Button
+              onClick={() => {
+                toast.action!.run();
+                store.close(toast.id);
+                store.hold(false);
+              }}
+            >
+              {toast.action.label}
+            </Button>
+          )}
           <IconButton
             label="Dismiss"
             icon={<CloseIcon />}

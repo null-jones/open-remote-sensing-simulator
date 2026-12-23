@@ -66,9 +66,14 @@ class ServerSettings:
 
 
 def default_studio_dir() -> Path | None:
-    """``studio/dist`` of a source checkout; ``None`` for an installed package."""
-    root = Path(orss.__file__).parents[2]
-    return root / "studio" / "dist" if (root / "pyproject.toml").is_file() else None
+    """``studio/dist`` of a source checkout, else the pages in the installed package;
+    ``None`` for a package built without them."""
+    package = Path(orss.__file__).parent
+    root = package.parents[1]
+    if (root / "pyproject.toml").is_file():
+        return root / "studio" / "dist"
+    pages = package / "studio_dist"
+    return pages if (pages / "index.html").is_file() else None
 
 
 def _serve_studio(app: FastAPI, directory: Path | None) -> None:

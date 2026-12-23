@@ -1,6 +1,6 @@
 """Framing cameras, orthographic or perspective.
 
-Orientation (docs/specs.md): row 0 is the top of the image, columns run to the right, never
+Orientation (docs/guides/specs.md): row 0 is the top of the image, columns run to the right, never
 mirrored. The top points towards ``heading_deg`` (azimuth, clockwise from north) as nearly as
 the boresight allows; with heading 0 at nadir, up is north and right is east.
 

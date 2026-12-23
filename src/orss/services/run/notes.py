@@ -134,7 +134,7 @@ def opaque_vegetation_text(names: tuple[str, ...]) -> str:
     return (
         f"Check {', '.join(names)}: typed-in spectra on thin surfaces have no transmittance, so "
         "these surfaces are opaque. If they stand for leaves or an open canopy they are far too "
-        "dark in the near infrared; give them a leaf class spectrum (see docs/running.md)."
+        "dark in the near infrared; give them a leaf class spectrum (see docs/guides/running.md)."
     )
 
 

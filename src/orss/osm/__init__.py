@@ -3,7 +3,7 @@ immutable form, with the attribution and licence notice carried along, and turni
 into the features of a scene in local metres (:func:`features_from_extract`).
 
 Files are untrusted: DTDs are refused and every size is limited (:mod:`orss.osm.limits`).
-Nothing is downloaded. See ``docs/osm.md``.
+Nothing is downloaded. See ``docs/guides/osm.md``.
 """
 
 from orss.osm.features import (

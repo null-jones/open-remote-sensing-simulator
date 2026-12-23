@@ -40,6 +40,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   direction,
   legend,
+  onlyTooSmall,
+  pixelLines,
   sunDirection,
   toWorld,
   verticalFovDeg,
@@ -104,6 +106,8 @@ export class Stage {
   private scene = new Scene();
   private content = new Group();
   private marks = new Group();
+  /** With the details open, what is merely small is outlined too. */
+  private allMarks = false;
   private selection = new Group();
   private footprint = new Group();
   private surround = new Group();
@@ -125,6 +129,9 @@ export class Stage {
   private frame = 0;
   private generation = 0;
   view: View = 'orbit';
+  /** The reader has turned, moved or zoomed the camera: a change of size then leaves it. */
+  private moved = false;
+  private aspectDrawn = 0;
   /** Times a frame has been drawn (for tests). */
   frames = 0;
   lastFrameMs = 0;
@@ -445,6 +452,21 @@ export class Stage {
     if (!corners) return;
     const points = [...corners, corners[0]!].map((c) => toWorld([c[0], c[1], 0], info.origin_m));
     this.footprint.add(this.line(points, 0xffd000));
+    const { columns, rows } = info.camera!;
+    const ends = pixelLines(corners, columns, rows).map(
+      (p) => new Vector3(...toWorld([p[0], p[1], 0], info.origin_m)),
+    );
+    const grid = new LineSegments(
+      new BufferGeometry().setFromPoints(ends),
+      new LineBasicMaterial({
+        color: 0xffd000,
+        transparent: true,
+        opacity: 0.35,
+        depthTest: false,
+      }),
+    );
+    grid.renderOrder = 2;
+    this.footprint.add(grid);
   }
 
   /** The oriented box of one copy, as edges. */
@@ -469,11 +491,23 @@ export class Stage {
     return lines;
   }
 
+  markAll(on: boolean) {
+    if (on === this.allMarks) return;
+    this.allMarks = on;
+    if (!this.info) return;
+    this.marks.clear();
+    this.drawMarks();
+    this.render();
+  }
+
   private drawMarks() {
     const standIns = this.copies.filter((c) => c.extras.placeholder);
     for (const copy of standIns.slice(0, MAX_STAND_IN_OUTLINES))
       this.marks.add(this.outline(copy, STAND_IN));
-    const bad = new Set(this.info!.objects.filter((o) => o.problems.length).map((o) => o.id));
+    const flagged = this.info!.objects.filter(
+      (o) => o.problems.length && (this.allMarks || !onlyTooSmall(o.problems)),
+    );
+    const bad = new Set(flagged.map((o) => o.id));
     const seen = new Set<string>();
     for (const copy of this.copies) {
       if (!bad.has(copy.extras.id) || seen.has(copy.extras.id)) continue;
@@ -637,9 +671,9 @@ export class Stage {
     this.canvas.dataset['view'] = view;
     this.resize(false);
     if (same && view !== 'sensor') return this.render();
+    this.moved = false;
     this.controls?.dispose();
     this.controls = undefined;
-    const { box, centre, radius } = this.bounds();
     if (view === 'sensor') {
       const camera = info.camera!;
       const position = new Vector3(...toWorld(camera.position_m, info.origin_m));
@@ -653,26 +687,7 @@ export class Stage {
       this.render();
       return;
     }
-    const target = new Vector3(centre.x, 0, centre.z);
-    if (view === 'top') {
-      const span = box.getSize(new Vector3());
-      const half = Math.max(span.z / 2, span.x / 2 / this.aspect(), 3) * 1.15;
-      this.fitOrtho(half);
-      this.ortho.zoom = 1;
-      this.ortho.up.set(0, 0, -1); // north is up the screen
-      this.ortho.position.set(target.x, box.max.y + radius * 4, target.z);
-      this.ortho.lookAt(target);
-    } else {
-      this.persp.fov = 40;
-      this.persp.aspect = this.aspect();
-      this.persp.up.set(0, 1, 0);
-      const away = radius / Math.sin((20 * Math.PI) / 180) / Math.min(1, this.aspect());
-      // From the south and a little west, looking north.
-      const from = new Vector3(-0.25, 0.7, 0.67).normalize();
-      this.persp.position.copy(centre).addScaledVector(from, away);
-      this.persp.lookAt(centre);
-      target.copy(centre);
-    }
+    const target = this.aim();
     const controls = new OrbitControls(this.camera, this.canvas);
     controls.target.copy(target);
     controls.maxPolarAngle = Math.PI / 2 - 0.02;
@@ -681,9 +696,128 @@ export class Stage {
     if (view === 'top') controls.mouseButtons = { LEFT: 2, MIDDLE: 1, RIGHT: 2 };
     controls.update();
     controls.addEventListener('change', () => this.render());
+    // A click that only picks an object starts and ends where it was.
+    let from = '';
+    const pose = () => [...this.camera.position, ...controls.target, this.ortho.zoom].join(' ');
+    controls.addEventListener('start', () => (from = pose()));
+    controls.addEventListener('end', () => (this.moved ||= pose() !== from));
     this.controls = controls;
     this.depthRange();
     this.render();
+  }
+
+  /** Put the camera of the orbit or top view where the whole of what is pictured fills it.
+   * Returns what is looked at. */
+  private aim() {
+    const info = this.info!;
+    const { box, centre, radius } = this.bounds();
+    const target = new Vector3(centre.x, 0, centre.z);
+    if (this.view === 'top') {
+      const span = box.getSize(new Vector3());
+      const half = Math.max(span.z / 2, span.x / 2 / this.aspect(), 3) * 1.15;
+      this.fitOrtho(half);
+      this.ortho.zoom = 1;
+      this.ortho.up.set(0, 0, -1); // north is up the screen
+      this.ortho.position.set(target.x, box.max.y + radius * 4, target.z);
+      this.ortho.lookAt(target);
+      return target;
+    }
+    this.persp.fov = 40;
+    this.persp.aspect = this.aspect();
+    this.persp.up.set(0, 1, 0);
+    const away = radius / Math.sin((20 * Math.PI) / 180) / Math.min(1, this.aspect());
+    // From the south and a little west, looking north.
+    const from = new Vector3(-0.25, 0.7, 0.67).normalize();
+    // The camera's frame, as far as it lies on the scene: a camera looking near the horizon
+    // sees kilometres of ground, which would leave the scene a dot.
+    const corners = info.camera?.footprint_m?.map((c) => {
+      const point = new Vector3(...toWorld([c[0], c[1], 0], info.origin_m));
+      point.x = Math.min(Math.max(point.x, box.min.x), box.max.x);
+      point.z = Math.min(Math.max(point.z, box.min.z), box.max.z);
+      return point;
+    });
+    if (corners) {
+      const seen = new Box3().setFromPoints(corners).getSize(new Vector3());
+      const all = box.getSize(new Vector3());
+      // A frame that only grazes the scene says nothing about where to look.
+      if (seen.x > all.x / 4 && seen.z > all.z / 4) return this.fit(corners, from, away);
+    }
+    this.persp.position.copy(centre).addScaledVector(from, away);
+    this.persp.lookAt(centre);
+    return centre;
+  }
+
+  /** The scene from straight above in natural colour, north up: `widthM` metres of ground
+   * around the middle of its objects, as a picture of `width` by `height` pixels. */
+  topView(widthM: number, width: number, height: number): HTMLCanvasElement | undefined {
+    const info = this.info;
+    if (!info) return;
+    const middle = (axis: 0 | 1) => {
+      const values = info.objects.map((o) => o.center_m[axis]).sort((a, b) => a - b);
+      return values[values.length >> 1] ?? 0;
+    };
+    const centre = new Vector3(...toWorld([middle(0), middle(1), 0], info.origin_m));
+    const { box, radius } = this.bounds();
+    const half = widthM / 2;
+    const camera = new OrthographicCamera(
+      -half,
+      half,
+      (half * height) / width,
+      (-half * height) / width,
+      0.1,
+      radius * 10 + box.max.y,
+    );
+    camera.up.set(0, 0, -1);
+    camera.position.set(centre.x, box.max.y + radius * 4, centre.z);
+    camera.lookAt(centre.x, 0, centre.z);
+    const overlays = [this.pins, this.marks, this.selection, this.footprint];
+    const seen = overlays.map((g) => g.visible);
+    overlays.forEach((g) => (g.visible = false));
+    const mode = this.mode;
+    this.setMode('natural');
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(width, height, false);
+    this.renderer.render(this.scene, camera);
+    const picture = document.createElement('canvas');
+    Object.assign(picture, { width, height });
+    picture.getContext('2d')!.drawImage(this.canvas, 0, 0, width, height);
+    overlays.forEach((g, i) => (g.visible = seen[i]!));
+    this.setMode(mode);
+    // Back as it was, before the browser shows a frame.
+    this.resize(false);
+    this.draw();
+    return picture;
+  }
+
+  /** Looking from direction `from`, so near that the points (the frame of what is pictured) take
+   * 80 % of the picture's width, or of its height if that comes first. Returns what is looked at. */
+  private fit(points: Vector3[], from: Vector3, away: number) {
+    const centre = new Box3().setFromPoints(points).getCenter(new Vector3());
+    const target = centre.clone();
+    let distance = away;
+    for (let step = 0; step < 8; step += 1) {
+      this.persp.position.copy(target).addScaledVector(from, distance);
+      this.persp.lookAt(target);
+      this.persp.updateMatrixWorld();
+      this.persp.updateProjectionMatrix();
+      const seen = new Box3().setFromPoints(points.map((p) => p.clone().project(this.persp)));
+      const size = seen.getSize(new Vector3());
+      const middle = seen.getCenter(new Vector3());
+      // What is in the middle of the picture moves to the middle of the frame.
+      const half = distance * Math.tan((this.persp.fov * Math.PI) / 360);
+      const right = new Vector3().setFromMatrixColumn(this.persp.matrixWorld, 0);
+      const up = new Vector3().setFromMatrixColumn(this.persp.matrixWorld, 1);
+      target
+        .addScaledVector(right, middle.x * half * this.persp.aspect)
+        .addScaledVector(up, middle.y * half);
+      // The picture is 2 wide and 2 high in these units.
+      const fill = Math.max(size.x / 1.6, size.y / 1.6);
+      if (!Number.isFinite(fill) || fill <= 0) break;
+      distance *= fill;
+    }
+    this.persp.position.copy(target).addScaledVector(from, distance);
+    this.persp.lookAt(target);
+    return target;
   }
 
   private fitOrtho(halfHeight: number) {
@@ -707,6 +841,7 @@ export class Stage {
         this.selection.add(this.pin(o.center_m[0], o.center_m[1], SELECT).lines);
     const box = new Box3().setFromObject(this.selection);
     if (box.isEmpty() || !this.controls) return this.render();
+    this.moved = true;
     const centre = box.getCenter(new Vector3());
     // Some of what is around them too, so that one can see where they are.
     const radius = Math.max(box.getSize(new Vector3()).length() / 2, 2) * 1.6;
@@ -778,12 +913,18 @@ export class Stage {
   resize(redraw = true) {
     const { clientWidth: width, clientHeight: height } = this.canvas;
     if (!width || !height) return;
+    const changed = this.canvas.width !== 0 && this.aspectDrawn !== width / height;
+    this.aspectDrawn = width / height;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height, false);
     if (this.view === 'orbit') {
       this.persp.aspect = width / height;
       this.persp.updateProjectionMatrix();
     } else if (this.view === 'top') this.fitOrtho(this.ortho.top);
+    if (changed && !this.moved && this.controls && this.view !== 'sensor') {
+      this.controls.target.copy(this.aim());
+      this.controls.update();
+    }
     if (redraw) this.render();
   }
 
@@ -868,6 +1009,7 @@ export class Stage {
 
   // Keyboard moves.
   orbit(azimuth: number, polar: number) {
+    this.moved = true;
     const controls = this.controls;
     if (!controls || this.view === 'top') return this.pan(-azimuth * 5, polar * 5);
     const offset = this.camera.position.clone().sub(controls.target);
@@ -888,6 +1030,7 @@ export class Stage {
 
   /** Move the view by a share of its height: positive right and up. */
   pan(right: number, up: number) {
+    this.moved = true;
     const controls = this.controls;
     if (!controls) return;
     const scale = this.overlay().metresPerPixel * this.canvas.clientHeight;
@@ -902,6 +1045,7 @@ export class Stage {
   }
 
   zoom(factor: number) {
+    this.moved = true;
     const controls = this.controls;
     if (!controls) return;
     if (this.view === 'top') {

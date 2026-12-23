@@ -2,7 +2,9 @@
 
 import json
 import threading
+import tomllib
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
@@ -106,7 +108,48 @@ def test_the_real_trial(module: str) -> None:
 
 def test_the_commands_fit_how_orss_was_installed() -> None:
     assert renderer._install_command(True) == "mise run setup"
-    assert renderer._install_command(False) == "pip install 'orss[render]'"
     assert "--extra render" in renderer._reinstall_command(True, "mitsuba")
     assert "--extra" not in renderer._reinstall_command(True, "embreex")
-    assert renderer._reinstall_command(False, "mitsuba") == "pip install --force-reinstall mitsuba"
+    assert renderer._reinstall_command(False, "mitsuba") == (
+        "pip install --force-reinstall 'mitsuba==3.9.1'"
+    )
+    assert renderer._reinstall_command(False, "orss") is None
+    assert renderer._reinstall_command(False, "orss_core") is None
+
+
+def test_the_versions_named_are_those_of_pyproject() -> None:
+    project = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text("utf-8"))
+    named = renderer._REQUIREMENTS
+    assert [named["mitsuba"]] == project["project"]["optional-dependencies"]["render"]
+    declared = {entry.split(";")[0] for entry in project["project"]["dependencies"]}
+    assert named["embreex"] in declared
+
+
+@pytest.mark.parametrize(
+    ("system", "machine", "module"),
+    [
+        ("linux", "x86_64", "embreex"),
+        ("win32", "AMD64", "embreex"),
+        ("darwin", "arm64", "embreex"),
+        ("linux", "aarch64", "mitsuba"),
+        ("win32", "ARM64", "mitsuba"),
+    ],
+)
+def test_the_renderer_named_has_a_wheel_there(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str, module: str
+) -> None:
+    monkeypatch.setattr(renderer.sys, "platform", system)
+    monkeypatch.setattr(renderer.platform, "machine", lambda: machine)
+    assert renderer._install_command(False) == f"pip install '{renderer._REQUIREMENTS[module]}'"
+
+
+def test_a_broken_orss_module_is_not_reinstalled_from_an_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(renderer, "_CHECKOUT", False)
+    monkeypatch.setattr(renderer, "_IMPORTS", {"orss_core": "import orss_core"})
+    state = renderer._tried(_Machine("orss_core", error="boom").probes, "orss_core")
+    assert state is not None
+    assert state.command is None
+    assert "install ORSS again from where you got it" in str(state.message)
+    assert "pip" not in str(state.message)

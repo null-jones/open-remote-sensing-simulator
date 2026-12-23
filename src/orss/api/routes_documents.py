@@ -68,11 +68,13 @@ def create_project(body: ProjectCreate, context: ContextDep) -> ProjectSummary:
 @router.post(
     "/projects/{slug}/examples/car-park", operation_id="createCarParkExample", status_code=201
 )
-def create_car_park_example(slug: str, context: ContextDep) -> CarParkExample:
+def create_car_park_example(
+    slug: str, context: ContextDep, scene_only: bool = False
+) -> CarParkExample:
     # Imported here: recipes need numpy, which opening the server does not.
     from orss.services.car_park_example import save_car_park_example
 
-    written = save_car_park_example(context.project(slug), author="studio")
+    written = save_car_park_example(context.project(slug), author="studio", scene_only=scene_only)
     return CarParkExample(run=written.run, vehicle_models=written.vehicle_models)
 
 

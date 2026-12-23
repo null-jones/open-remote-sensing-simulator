@@ -4,7 +4,7 @@ State lives in a jobs directory (see :mod:`orss.services.jobs._layout`), not in 
 any process that opens the same directory sees and controls the same jobs. Workers are
 detached interpreters started with ``python -m`` (the ``spawn`` model: nothing is inherited
 from the submitting process), so a job survives the process that submitted it. See
-``docs/jobs.md``.
+``docs/guides/jobs.md``.
 
 Thread safety: a :class:`JobRunner` may be shared by threads (an HTTP server's thread pool).
 Every state change happens under the directory's ``flock``, taken on a descriptor of its own per
@@ -22,7 +22,8 @@ by explicit checks where it is parsed (see :func:`orss.services.jobs._text.json_
 Complexity (``n`` jobs in the directory, ``q`` queued, ``r`` running, ``k`` page size):
 ``submit`` O(r) file reads plus O(1) writes (no scan of the queue); ``status`` O(r) reads, plus
 O(q) *file names* (not reads) for a queued job's position; ``list_jobs`` O(n) file names plus
-O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See ``docs/jobs.md``
+O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See
+``docs/guides/jobs.md``
 for measurements.
 """
 
