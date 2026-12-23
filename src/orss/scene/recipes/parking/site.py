@@ -86,6 +86,8 @@ class Run:
     s0: float
     s1: float
     angle: int = 90
+    depth_m: float | None = None
+    """This row's bay length, where it differs from the others'."""
 
 
 @dataclass(frozen=True)
@@ -240,7 +242,7 @@ def fill(
         given = 0
         while True:
             kind: Kind = "parallel" if parallel else "car"
-            w, d = width, depth
+            w, d = width, depth if run.depth_m is None else run.depth_m
             if parallel:
                 d, w = dims.parallel_m
             elif wanted:

@@ -79,7 +79,7 @@ export interface Facts {
   left?: Figure;
   /** Light paths per pixel: the mean over the whole picture, and what a finished tile has. */
   paths?: { done: number; total: number };
-  /** Upper estimate of the noise of the finished part, percent, and at which wavelength. */
+  /** Estimate of the noise of the finished part, percent, and at which wavelength. */
   noise?: { percent: number; wavelength_nm: number };
 }
 

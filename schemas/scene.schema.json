@@ -1778,6 +1778,57 @@
       "title": "GlassMaterial",
       "type": "object"
     },
+    "GradedArea": {
+      "additionalProperties": false,
+      "description": "Ground levelled for something built on it, such as a car park or a yard: cut into the\nslope on one side and filled on the other. Inside the outline the ground is one plane, the\none that fits the natural ground best, no steeper than ``max_slope_percent``; outside it a\nbank at ``batter_percent`` runs back to the natural ground. What is painted on it belongs in\nthe layers of the ground's material.",
+      "properties": {
+        "outer_m": {
+          "description": "Corners [x, y] of the outline in the scene's frame, metres, in order round the boundary (either way). Edges may not cross or touch.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 201,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "max_slope_percent": {
+          "default": 5.0,
+          "description": "Steepest the graded plane may be, percent (rise over run); 0 is level. Car parks are built at about 1 to 5.",
+          "maximum": 15,
+          "minimum": 0,
+          "title": "Max slope percent",
+          "type": "number"
+        },
+        "batter_percent": {
+          "default": 50.0,
+          "description": "Slope of the bank between the graded plane and the natural ground, percent: 50 is 1 up in 2 along. The shoulder and the toe are rounded, and the toe is uneven, which makes the bank up to 1.2 times as steep here and there.",
+          "maximum": 200,
+          "minimum": 10,
+          "title": "Batter percent",
+          "type": "number"
+        }
+      },
+      "required": [
+        "outer_m"
+      ],
+      "title": "GradedArea",
+      "type": "object"
+    },
     "InsideAreasMask": {
       "additionalProperties": false,
       "anyOf": [
@@ -4503,7 +4554,9 @@
               "enum": [
                 "lowest",
                 "centre",
-                "tilt"
+                "tilt",
+                "drape",
+                "plinth"
               ],
               "type": "string"
             },
@@ -4512,8 +4565,24 @@
             }
           ],
           "default": null,
-          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane).",
+          "description": "How the object is put on terrain; flat ground ignores it. 'lowest': upright, on the lowest ground under its footprint, so that no corner stands clear (default for box, cylinder and extruded_polygon). 'centre': upright, on the ground under its position (default for mesh and sphere). 'tilt': turned to the slope under it, as a parked vehicle (default for plane). 'drape': the base and top follow the ground, as a kerb, wall or hedge does (upright box or extruded_polygon only; flat paint belongs in the layers of the ground's material instead). 'plinth': a building on a slope, upright at the median ground height under it, with a plinth down to the lowest ground (upright box or extruded_polygon only).",
           "title": "Seat"
+        },
+        "plinth_material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Material of the plinth of seat 'plinth' (a plain material, not a layered surface); default: the object's material, or that of its walls.",
+          "title": "Plinth material"
         },
         "level_with": {
           "anyOf": [
@@ -5275,6 +5344,16 @@
           "$ref": "#/$defs/ElevationFile",
           "description": "The elevation file.",
           "title": "Elevation"
+        },
+        "graded": {
+          "default": [],
+          "description": "Areas where the ground is levelled, applied in the order given.",
+          "items": {
+            "$ref": "#/$defs/GradedArea"
+          },
+          "maxItems": 100,
+          "title": "Graded",
+          "type": "array"
         }
       },
       "required": [

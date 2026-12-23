@@ -461,6 +461,7 @@ def _simulate(
             sky_bases=tables.sky_bases,
             wavelength_nm=plan.transfer_nm,
             samples_per_pixel=plan.samples_per_pixel,
+            shadow_splits=plan.bundle.run.shadow_splits,
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
@@ -1161,7 +1162,7 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
         "wavelength_nm": list(made.noise_nm),
         "samples_per_pixel": plan.samples_per_pixel,
         "unit": "standard error as a fraction of the pixel's radiance",
-        "upper_estimate": not plan.bundle.run.noise_independent,
+        "measured": plan.bundle.run.noise_independent,
         **split,
     }
     return record, noise_text(

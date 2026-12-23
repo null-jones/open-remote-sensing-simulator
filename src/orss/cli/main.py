@@ -22,11 +22,18 @@ from rich.text import Text
 
 from orss import __version__
 from orss._folders import workspace_dir
+from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
-from orss.services.find_data import doctor_report, in_checkout, use_found_data
+from orss.services.find_data import (
+    doctor_report,
+    in_checkout,
+    use_found_data,
+    use_spectra,
+)
 
 if TYPE_CHECKING:
+    from orss.services.data import Catalogue
     from orss.services.run.estimate import RunEstimate
 
 __all__ = ["app", "build_app", "main", "render_report"]
@@ -97,11 +104,29 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
+def _take_spectra(run_path: Path | None = None, *, say: bool = True) -> None:
+    """Use the spectra ``orss serve`` would (:func:`use_spectra`), and say which if the run at
+    ``run_path`` takes any."""
+    lines = use_spectra()
+    if not (lines and say):
+        return
+    if run_path is not None:
+        from orss.services.run.plan import run_needs_spectra
+
+        if not run_needs_spectra(run_path):
+            return
+    for line in lines:
+        typer.echo(line, err=True)
+
+
+def build_app(
+    collect: ReportCollector = doctor_report, catalogue: "Catalogue | None" = None
+) -> typer.Typer:
     """Build the ``orss`` Typer application.
 
     ``collect`` produces the environment report for ``orss doctor``; tests pass
-    a fake so results do not depend on the host.
+    a fake so results do not depend on the host. ``catalogue`` replaces the data sets of
+    ``orss data``; only code can give one.
     """
     app = typer.Typer(
         name="orss",
@@ -167,6 +192,9 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         plan: Annotated[
             Path | None, typer.Option("--plan", help="Write a top-down plan PNG to this file.")
         ] = None,
+        pack: Annotated[
+            Path | None, typer.Option("--pack", help="Material pack; default as for orss run.")
+        ] = None,
         as_json: Annotated[
             bool, typer.Option("--json", help="Print the result as JSON for machines.")
         ] = False,
@@ -174,16 +202,20 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         """Say what a run will see and warn about layout mistakes, without rendering.
 
         Exits 0 whether or not there are geometry warnings, 1 when the documents are not valid
-        and 2 when the plan cannot be written.
+        and 2 when the pack cannot be read or the plan cannot be written.
         """
-        from orss.errors import SpecError
+        from orss.errors import OrssError, SpecError
         from orss.services.geometry import check_run_file, render_check
 
+        _take_spectra(run, say=pack is None)
         try:
-            result = check_run_file(run)
+            result = check_run_file(run, pack)
         except SpecError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=1) from None
+        except (OrssError, OSError) as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=2) from None
         console = Console()
         if as_json:
             typer.echo(json.dumps(result.to_dict(), indent=2))
@@ -267,6 +299,7 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
+        _take_spectra(run_file_path, say=pack is None)
         try:
             with stop_on_sigterm():
                 report = run_file(
@@ -592,11 +625,22 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         except OrssError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
+        _take_spectra(say=False)
         server.log_to_stderr()
         if http:
             server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
         else:
             server.run_stdio(opened)
+
+    data_app = typer.Typer(
+        name="data",
+        help="Data ORSS can use: see what is there and fetch it (docs/guides/data.md).",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(data_app)
+    add_data_commands(data_app, catalogue)
 
     return app
 
@@ -765,6 +809,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 if not quiet:
                     typer.echo(message, err=True)
 
+            _take_spectra(say=pack is None)
             spec = load_dataset(document.read_bytes())
             report = build_dataset(
                 spec,
@@ -844,6 +889,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             from orss.services.recipes import asset_library
             from orss.services.run import open_materials
 
+            _take_spectra(say=pack is None)
             written = dataset_chip(
                 load_dataset(document.read_bytes()),
                 index,
@@ -878,6 +924,11 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             bool,
             typer.Option("--allow-empty", help="Write bare ground where nothing is mapped."),
         ] = False,
+        verbose: Annotated[
+            bool,
+            typer.Option("--verbose", "-v", help="Every line of what was assumed and left out."),
+        ] = False,
+        assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
 
@@ -886,6 +937,7 @@ def _add_osm_command(new_app: typer.Typer) -> None:
         """
         from orss.errors import InvalidGeoValueError, OrssError, OsmFileError
         from orss.services.osm_file import write_osm_scene
+        from orss.services.recipes import asset_library
 
         try:
             parts = bbox.split(",")
@@ -904,6 +956,7 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 out,
                 overwrite=overwrite,
                 allow_empty=allow_empty,
+                library=asset_library(assets),
             )
         except OsmFileError as exc:
             typer.echo(f"error: {exc}", err=True)
@@ -916,8 +969,10 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             raise typer.Exit(code=2) from None
         console = Console()
         _print_plain(console, f"{made.objects} objects from {made.ways} ways")
-        for line in made.report:
+        for line in made.report if verbose else made.brief:
             _print_plain(console, line)
+        if not verbose and made.brief != made.report:
+            _print_plain(console, f"-v lists all {len(made.report)} lines")
         _print_plain(console, made.credit)
         typer.echo(f"wrote {made.path}", err=True)
 

@@ -8,6 +8,7 @@ exactly what was validated, the canonical form is stored in its place.
 """
 
 import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -19,14 +20,17 @@ from orss.services.projects._store import (
     read_text,
 )
 from orss.services.projects.models import DocumentKind, IssueInfo
+from orss.services.specs import scene_cache
 from orss.services.specs.documents import AnySpec, TextFormat, check_text, dump_text
 from orss.services.specs.layout import comment_lines
-from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
+from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, to_plain
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
 __all__ = [
     "Content",
+    "as_it_stands",
+    "canonical_form",
     "comments_emptied_warning",
     "comments_lost_warning",
     "meaning_hash",
@@ -106,16 +110,48 @@ def comments_emptied_warning(kind: str) -> IssueInfo:
     )
 
 
-def says(text: str, kind: DocumentKind, canonical: str) -> bool:
-    """Whether reading ``text`` back gives the document whose canonical form is ``canonical``."""
+def canonical_form(spec: AnySpec) -> str:
+    """What the canonical YAML of ``spec`` is written from, as one comparable string: equal
+    forms give equal YAML, and comparing forms is many times faster than writing it.
+
+    :func:`dump_text` is a function of :func:`to_plain`'s data alone: of the order of the keys,
+    the types of the values and how each float is written. JSON keeps all of these apart
+    (``1`` and ``1.0``, ``0.0`` and ``-0.0``, ``true`` and ``1``).
+    """
+    return json.dumps(to_plain(spec))
+
+
+def says(text: str, kind: DocumentKind, spec: AnySpec) -> bool:
+    """Whether reading ``text`` back gives a document with the canonical form of ``spec``."""
     if len(text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         return False
-    spec = check_text(text, kind=kind).spec
-    return spec is not None and dump_text(spec) == canonical
+    read = check_text(text, kind=kind).spec
+    return read is not None and canonical_form(read) == canonical_form(spec)
 
 
 def _has_comments(text: str) -> bool:
     return next(comment_lines(text), None) is not None
+
+
+def _remember(kind: DocumentKind, text: str | bytes, canonical: str) -> None:
+    if kind == "scene":
+        scene_cache.remember_canonical(text, canonical)
+
+
+def as_it_stands(
+    kind: DocumentKind, name: str, spec: AnySpec, read: AnySpec, text: str
+) -> Content | None:
+    """What to store for ``text``, whose reading ``read`` was validated, if it says ``spec``
+    and can be stored as it stands; else ``None``, and :func:`prepare` decides."""
+    if canonical_form(read) != canonical_form(spec):
+        return None
+    canonical = dump_text(spec)
+    if canonical_size_issue(kind, name, canonical) is not None or normalise_text(text) != text:
+        return None
+    if _hidden_character(kind, text, canonical) is not None:
+        return None
+    _remember(kind, text, canonical)
+    return Content(text, canonical)
 
 
 def prepare(
@@ -141,13 +177,19 @@ def prepare(
     """
     if spec is None:
         return None
-    canonical = dump_text(spec)
+    written = isinstance(content, str | bytes) and text_format == "yaml"
+    # ``spec`` is what reading ``content`` gives if that is text, so what was written for the
+    # same text before is what would be written now.
+    remembered = None
+    if written and edited is None and kind == "scene":
+        assert isinstance(content, str | bytes)  # noqa: S101
+        remembered = scene_cache.remembered_canonical(content)
+    canonical = dump_text(spec) if remembered is None else remembered
     too_large = canonical_size_issue(kind, name, canonical)
     if too_large is not None:
         issues.append(too_large)
         return None
     head = head_revision(layout, kind, name)
-    written = isinstance(content, str | bytes) and text_format == "yaml"
     if written or edited is not None:
         source = content if edited is None else edited
         assert isinstance(source, str | bytes)  # noqa: S101
@@ -157,7 +199,11 @@ def prepare(
             issues.append(hidden)
             return None
         # Text that was validated as it stands needs no second reading.
-        if text == content or says(text, kind, canonical):
+        if text == content or says(text, kind, spec):
+            _remember(kind, text, canonical)
+            if written and edited is None:
+                assert isinstance(content, str | bytes)  # noqa: S101
+                _remember(kind, content, canonical)
             return Content(text, canonical)
         why = "the text would not read back as the document that was validated"
         lost = _has_comments(text)
@@ -165,7 +211,8 @@ def prepare(
         previous = None if head is None else read_text(layout, head)
         # What the current text means as it is read now: a default may have changed since it
         # was saved, and then the recorded hash is of another document.
-        if previous is not None and says(previous, kind, canonical):
+        if previous is not None and says(previous, kind, spec):
+            _remember(kind, previous, canonical)
             return Content(previous, canonical)
         why = (
             "the layout of the current text cannot be edited"

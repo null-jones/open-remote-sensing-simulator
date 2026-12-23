@@ -71,10 +71,12 @@ from orss.services.projects._store import (
 )
 from orss.services.projects.content import (
     Content,
+    as_it_stands,
     comments_emptied_warning,
     prepare,
     says,
 )
+from orss.services.projects.fastedit import edit_one_entry
 from orss.services.projects.models import (
     KIND_DIRECTORIES,
     Change,
@@ -104,7 +106,6 @@ from orss.services.specs.documents import (
     TextFormat,
     check_data,
     check_text,
-    dump_text,
     parse_text,
 )
 from orss.services.specs.presets import load_preset
@@ -997,9 +998,15 @@ def _patch_once(
     spec, issues = _validated(layout, doc_kind, name, patched, "yaml")
     edited: Content | None = None
     if spec is not None:
-        if says(head_text, doc_kind, dump_text(spec)):
+        if says(head_text, doc_kind, spec):
             edited = Content(head_text, head_text)
-        else:
+        elif (
+            doc_kind == "scene"
+            and patch_format == "json_patch"
+            and (quick := edit_one_entry(head_text, patch, current)) is not None
+        ):
+            edited = as_it_stands(doc_kind, name, spec, quick[1].spec, quick[0])
+        if edited is None:
             emptied: list[bool] = []
             new_text = patch_text(
                 head_text, patch, current, patch_format=patch_format, emptied=emptied

@@ -24,7 +24,7 @@ from pydantic import ValidationError
 from starlette.applications import Starlette
 
 from orss import __version__
-from orss.errors import OrssError
+from orss.errors import InvalidCursorError, OrssError
 from orss.mcp import content, results
 from orss.mcp.tools import DEFAULT_AUTHOR, TOOLS, Context, ToolSpec
 from orss.services.dataset_jobs import register_dataset_operation
@@ -105,6 +105,13 @@ async def call_tool(
     try:
         parsed = spec.arguments.model_validate(arguments)
     except ValidationError as exc:
+        # too long a cursor is a bad cursor like any other, not a mistake in the arguments
+        if all(e["loc"] == ("cursor",) and e["type"] == "string_too_long" for e in exc.errors()):
+            return results.service_error(
+                InvalidCursorError(
+                    "cursor is too long; pass back the next_cursor of a previous page unchanged"
+                )
+            )
         return results.invalid_arguments(name, exc, list(spec.arguments.model_fields))
     if spec.waiter is not None:
         try:

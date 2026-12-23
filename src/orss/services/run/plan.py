@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -81,6 +82,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_needs_spectra",
     "spectra_issues",
 ]
 
@@ -179,6 +181,17 @@ class RunPlan:
         return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
 
 
+def _without_seating(scene: dict[str, Any]) -> None:
+    """Drop what only says how an object stands on terrain: flat ground is rendered the same
+    with and without it, so a flat scene hashes as it did before recipes wrote it."""
+    objects = list((scene.get("objects") or {}).values())
+    for entry in (scene.get("scatter") or {}).values():
+        objects += entry.get("choices") or []
+    for entry in objects:
+        for name in ("seat", "level_with", "plinth_material"):
+            entry.pop(name, None)
+
+
 def _input_hash(
     bundle: RunBundle,
     files: Mapping[str, str],
@@ -191,6 +204,8 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = hashed_form(spec, INPUT_HASH)
+        if spec is bundle.scene and bundle.scene.ground.type == "flat":
+            _without_seating(data)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
@@ -236,6 +251,19 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     return pointer
 
 
+def run_needs_spectra(run_path: str | os.PathLike[str]) -> bool:
+    """Whether the run takes spectra from a material pack; ``False`` for documents that are
+    not valid, which the run itself reports."""
+    try:
+        bundle = load_run_bundle(Path(run_path))
+    except (OrssError, OSError):
+        return False
+    surroundings = bundle.run.surroundings
+    return needs_pack(
+        bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
+    )
+
+
 def materials_problem() -> str | None:
     """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
 
@@ -258,7 +286,7 @@ def materials_problem() -> str | None:
         return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up"
+        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
     if not Path(folder).is_dir():
         return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
     try:
@@ -412,21 +440,25 @@ def _run_spectra(
 
 
 def spectra_issues(
-    bundle: RunBundle, *, preview: bool = False, preview_settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    preview_settings: PreviewSettings | None = None,
+    pack: MaterialPack | None = None,
 ) -> tuple[Issue, ...]:
     """Why :func:`plan_run` would refuse this run for its spectra; empty if it would not.
 
     The same calls the run makes, without the renderer: the surroundings, then every material of
-    the scene, against the configured pack. Says nothing where there is no pack to hand (a run
-    without one is refused for that, see :func:`materials_problem`, and a starter pack that is
-    not built yet is not built here). Spectra of leaf transmittance are not looked at.
+    the scene, against ``pack``, else the configured one. Says nothing where there is no pack to
+    hand (a run without one is refused for that, see :func:`materials_problem`, and a starter
+    pack that is not built yet is not built here). Spectra of leaf transmittance are not looked at.
     """
     surroundings = bundle.run.surroundings
     source = None if surroundings is None else surroundings.reflectance
     if not needs_pack(bundle.expanded_scene, source):
         return ()
     try:
-        pack = pack_to_hand()
+        pack = pack or pack_to_hand()
     except (OrssError, OSError):
         return ()  # materials_problem, or the run, says what is wrong with it
     if pack is None:
@@ -733,7 +765,13 @@ def plan_run(
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
     traced = backend.memory_bytes(
-        compiled, traced_image, samples, SKY_BASES, transfer_nm.size, noise_nm
+        compiled,
+        traced_image,
+        samples,
+        SKY_BASES,
+        transfer_nm.size,
+        noise_nm,
+        shadow_splits=run.shadow_splits,
     )
     estimate = replace(
         estimate,
