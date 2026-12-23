@@ -68,7 +68,12 @@ source, neither tied to a grid:
 **The measured sun (`solar_file.py`).** A run reads the TSIS-1 Hybrid Solar Reference Spectrum,
 version 2 (Coddington et al. 2021, doi:10.1029/2020GL091709; data doi:10.25980/ta3f-7h90; 0.1 nm
 samples of `Vacuum Wavelength` and `SSI` at 1 AU, 202 to 2730 nm), if the user has it: see
-`ORSS_SOLAR_SPECTRUM` in `docs/guides/running.md`. It is not bundled (no licence statement was found).
+`ORSS_SOLAR_SPECTRUM` in `docs/guides/running.md`. It is under
+CC BY 4.0, which LASP states on the data set's page in LISIRD
+(`https://lasp.colorado.edu/lisird/data/tsis1_hsrs_p1nm`, tab Acknowledgments; read
+2026-12-23). The file is version 2, described by Coddington et al. 2023, Earth and Space
+Science 10, e2022EA002637, doi:10.1029/2022EA002637; ORSS passes it on unchanged in data
+release `data-v1`, with that citation.
 Its wavelengths are vacuum ones, as ORSS's and the gas table's are. Checked against independent
 figures: the Ca II, H-alpha and Ca-triplet cores lie within 0.04 nm of the published air
 wavelengths converted to vacuum; box means over the Landsat 7 ETM+ band limits are within 4 % of

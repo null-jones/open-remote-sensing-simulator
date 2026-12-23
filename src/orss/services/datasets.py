@@ -17,8 +17,6 @@ import shutil
 import sys
 import tempfile
 import time
-import zipfile
-import zlib
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -27,12 +25,11 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from pydantic import ValidationError
 
 from orss import _os, rust_core
 from orss._folders import cache_dir
-from orss.errors import OrssError, SpecValidationError
+from orss.errors import GasError, OrssError, SpecValidationError
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import (
     damaged_files,
@@ -51,6 +48,7 @@ from orss.instrument.spec.models import SensorSpec
 from orss.materials.pack import MaterialPack
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.scene.spec.models import SceneSpec
+from orss.services.data_files import gas_record, sun_record
 from orss.services.file_lock import held
 from orss.services.specs.serialization import dump_yaml, parse_yaml
 from orss.specs.issues import issues_from_validation_error
@@ -298,26 +296,19 @@ def _file_sha256(path: str) -> str:
 def _sources(pack: MaterialPack | None, leaves: MaterialPack | None) -> dict[str, str]:
     """The inputs of every chip that are not in the chips, with what cites them, for the
     dataset card."""
+    from orss.atmosphere.gas import load_gas_table
     from orss.services.solar import open_solar
 
-    sun = open_solar().spectrum.label
-    if "TSIS" in sun:
-        sun += " (Coddington et al. 2021, doi:10.1029/2020GL091709)"
+    spectrum = open_solar().spectrum
+    record = sun_record(spectrum.label, spectrum.is_synthetic)
+    sun = spectrum.label if record is None else record.line()
     gas = os.environ.get("ORSS_GAS_TABLE")
     terms = "none (no gas absorption beyond the atmosphere model's)"
     if gas:
-        terms = f"{Path(gas).name}, SHA-256 {_file_sha256(gas)}"
         try:
-            with np.load(gas, allow_pickle=False) as table:
-                said = json.loads(str(table["metadata"]))["source_terms"]
-        except (
-            OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error,
-        ):  # fmt: skip
-            said = "Its file does not say what it was made from"
-        # HITRAN's terms are for whoever builds a table, not for a card
-        terms += ". " + str(said).split(" HITRAN's terms")[0].rstrip(".")
-        if "HITRAN" in terms and "107949" not in terms:
-            terms += ". Gordon et al. 2022, doi:10.1016/j.jqsrt.2021.107949"
+            terms = gas_record(load_gas_table(gas)).line()
+        except (GasError, OSError):
+            terms = f"a file that cannot be read, SHA-256 {_file_sha256(gas)}"
     return {
         "Sun spectrum": sun,
         "Gas absorption table": terms,

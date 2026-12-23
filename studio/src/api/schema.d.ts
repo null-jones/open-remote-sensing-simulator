@@ -1229,6 +1229,11 @@ export interface components {
              */
             notice: string;
             /**
+             * Optional
+             * @description No normal run needs it; never counted as needed.
+             */
+            optional: boolean;
+            /**
              * Page
              * @description The publisher's page.
              */

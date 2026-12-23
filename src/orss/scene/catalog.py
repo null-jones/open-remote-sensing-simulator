@@ -27,13 +27,16 @@ class MaterialCatalog:
 
     ``more_classes`` names further classes and is called only for a name that ``classes``
     does not hold (it may have to read a pack). ``where`` is a sentence for the error
-    message that says where the list of classes is.
+    message that says where the list of classes is. ``absent`` says which data files of a
+    pack are not installed, and ``lost_classes`` which classes have no spectrum for that.
     """
 
     classes: frozenset[str] | None = None
     spectrum_ids: frozenset[str] | None = None
     more_classes: Callable[[], Iterable[str]] | None = None
     where: str = ""
+    lost_classes: frozenset[str] = frozenset()
+    absent: str = ""
 
     @classmethod
     def of(
@@ -43,6 +46,8 @@ class MaterialCatalog:
         spectrum_ids: Iterable[str] | None = None,
         more_classes: Callable[[], Iterable[str]] | None = None,
         where: str = "",
+        lost_classes: Iterable[str] = (),
+        absent: str = "",
     ) -> "MaterialCatalog":
         """A catalog from any iterables; for a pack pass ``pack.classes`` and ``pack.ids``."""
         return cls(
@@ -50,6 +55,8 @@ class MaterialCatalog:
             None if spectrum_ids is None else frozenset(spectrum_ids),
             more_classes,
             where,
+            frozenset(lost_classes),
+            absent,
         )
 
 
@@ -77,6 +84,9 @@ class ClassNames:
         pool = wanted.removesuffix("*") if wanted.endswith(".*") else None
         if pool is not None and any(c.startswith(pool) for c in base):
             return None
+        lost = self._catalog.lost_classes
+        if wanted in lost or (pool is not None and any(c.startswith(pool) for c in lost)):
+            return f"material class {wanted[:80]!r} has no spectrum here. {self._catalog.absent}"
         classes = self._everything()
         if wanted in classes or (pool is not None and any(c.startswith(pool) for c in classes)):
             return None
@@ -85,9 +95,10 @@ class ClassNames:
         if self._searches <= _MAX_SUGGESTED and (near := _close(wanted, classes)):
             hint = f"; did you mean {name_listing(near)}?"
         where = f" {self._catalog.where}" if self._catalog.where else ""
+        absent = f" {self._catalog.absent}" if self._catalog.absent else ""
         return (
             f"there is no material class {wanted[:80]!r}{hint} Classes are "
-            f"{name_listing(classes)}.{where}"
+            f"{name_listing(classes)}.{where}{absent}"
         )
 
 
@@ -206,7 +217,8 @@ def catalog_problems(
                         IssueCode.UNKNOWN_REFERENCE,
                         f"there is no spectrum {spectrum_id[:80]!r} in the material "
                         f"pack{hint} Give an id 'collection:local_id' that the pack holds, or "
-                        "bind a material class {type: class, class: ...}",
+                        "bind a material class {type: class, class: ...}"
+                        + (f". {catalog.absent}" if catalog.absent else ""),
                         spectrum_id,
                     )
                 )
