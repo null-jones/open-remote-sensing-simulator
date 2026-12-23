@@ -40,7 +40,14 @@ from orss.scene.recipes.assets import AssetLibrary, install_assets, used_assets
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
 from orss.services import data
-from orss.services.data import Cancelled, Catalogue, DataFile, DataProgress, Progress, load_catalogue
+from orss.services.data import (
+    Cancelled,
+    Catalogue,
+    DataFile,
+    DataProgress,
+    Progress,
+    load_catalogue,
+)
 from orss.services.projects import get_document, open_project
 
 __all__ = [
@@ -56,8 +63,7 @@ __all__ = [
 ]
 
 BASE_URL = (
-    "https://github.com/null-jones/open-remote-sensing-simulator/releases/download/"
-    f"{RELEASE}/"
+    f"https://github.com/null-jones/open-remote-sensing-simulator/releases/download/{RELEASE}/"
 )
 _PIECE_BYTES = 1 << 16
 _FREE_MARGIN_BYTES = 100_000_000
@@ -140,9 +146,9 @@ def _scene(
     root: str | os.PathLike[str], scene: str, revision: str | None = None
 ) -> Mapping[str, object]:
     found = get_document(root, "scene", scene, revision)
-    if found.data is None:
+    if not isinstance(found.data, dict):
         raise AssetLibraryError(f"the scene {scene!r} does not validate; see its problems first")
-    return found.data  # type: ignore[no-any-return]
+    return found.data
 
 
 def _lacking(
@@ -205,9 +211,15 @@ def scene_models(
         size = sum(a.bytes for a in _missing(entry, fine, folder))
         found.append(
             NeededModel(
-                model_id, entry.name, entry.category, fine, size,
-                entry.author, entry.licence, entry.source_url,
-            )  # fmt: skip
+                model_id,
+                entry.name,
+                entry.category,
+                fine,
+                size,
+                entry.author,
+                entry.licence,
+                entry.source_url,
+            )
         )
     return SceneModels(tuple(found))
 

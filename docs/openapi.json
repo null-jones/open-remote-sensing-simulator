@@ -1209,6 +1209,51 @@
         "title": "FetchData",
         "type": "object"
       },
+      "FetchModels": {
+        "additionalProperties": false,
+        "description": "Either ``project`` and ``scene``, or ``models``.",
+        "properties": {
+          "fine": {
+            "default": false,
+            "title": "Fine",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Models",
+            "type": "array"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene"
+          }
+        },
+        "title": "FetchModels",
+        "type": "object"
+      },
       "FieldError": {
         "additionalProperties": false,
         "description": "One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.",
@@ -3008,6 +3053,91 @@
           "building"
         ],
         "title": "MaterialLibraryState",
+        "type": "object"
+      },
+      "ModelNeeded": {
+        "description": "A published model a scene names and lacks.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "download_bytes": {
+            "description": "0 if it is on this computer already.",
+            "title": "Download Bytes",
+            "type": "integer"
+          },
+          "fine": {
+            "description": "The finer level (L1) is needed too.",
+            "title": "Fine",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "fine",
+          "download_bytes",
+          "author",
+          "licence",
+          "source_url"
+        ],
+        "title": "ModelNeeded",
+        "type": "object"
+      },
+      "ModelsNeeded": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fetch of models that is queued or running."
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelNeeded"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "total_bytes": {
+            "description": "What fetching them downloads.",
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "models",
+          "total_bytes",
+          "job"
+        ],
+        "title": "ModelsNeeded",
         "type": "object"
       },
       "NoiseEstimate": {
@@ -6966,6 +7096,121 @@
         "summary": "Material Library",
         "tags": [
           "view3d"
+        ]
+      }
+    },
+    "/api/v1/models/fetch": {
+      "post": {
+        "operationId": "fetchModels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchModels"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Fetch",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/needed": {
+      "get": {
+        "description": "The published models the scene names and lacks, and what fetching them downloads.",
+        "operationId": "listNeededModels",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Project",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scene",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Scene",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsNeeded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Needed",
+        "tags": [
+          "models"
         ]
       }
     },

@@ -301,9 +301,7 @@ def save_recipe(
     return saved
 
 
-def _not_fetched(
-    document: Mapping[str, object], library: AssetLibrary, folder: Path
-) -> set[str]:
+def _not_fetched(document: Mapping[str, object], library: AssetLibrary, folder: Path) -> set[str]:
     """The ids of published models whose meshes are not beside the document."""
     return {
         asset.id

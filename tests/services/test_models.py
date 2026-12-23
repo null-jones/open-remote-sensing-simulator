@@ -71,9 +71,7 @@ def cache(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def published(
-    index: ModelIndex, cache: Path, monkeypatch: pytest.MonkeyPatch
-) -> AssetLibrary:
+def published(index: ModelIndex, cache: Path, monkeypatch: pytest.MonkeyPatch) -> AssetLibrary:
     """The test index as the published models of this process."""
     monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
     monkeypatch.delenv("ORSS_PUBLISHED_MODELS", raising=False)
@@ -229,14 +227,11 @@ def test_needed_then_fetched(
     by_id = {m.id: m for m in needed.models}
     assert any(m.category == "vehicles" for m in needed.models)
     for model in needed.models:
-        fine = model.category == "vegetation" or pixel_m <= 0.15
         entry = models.shipped_index().get(model.id)
         assert entry is not None
         assert entry.l1 is not None
-        assert model.fine == (fine and model.category != "buildings" or model.fine)
+        assert model.fine == (model.category == "vegetation" or pixel_m <= 0.15)
         assert model.download_bytes == entry.base.bytes + (entry.l1.bytes if model.fine else 0)
-        if model.category == "vehicles":
-            assert model.fine == (pixel_m <= 0.15)
         assert model.licence == "CC-BY-4.0"
     assert needed.total_bytes == sum(m.download_bytes for m in needed.models)
 
@@ -312,9 +307,7 @@ def test_cancelling_leaves_no_half_model(
     assert (cache / "vehicles/suv_compact/third_party/l1.glb").is_file()
 
 
-def test_a_cut_off_download_goes_on(
-    published: AssetLibrary, server: Script, cache: Path
-) -> None:
+def test_a_cut_off_download_goes_on(published: AssetLibrary, server: Script, cache: Path) -> None:
     server.plan["suv_compact.base.zip"] = ["cut:100"]
     with pytest.raises(DataDownloadError):
         _fetch(server, {"suv_compact": False})
@@ -347,9 +340,7 @@ def test_fine_added_to_a_model_already_there(
     assert not server.requests
 
 
-def test_no_room(
-    published: AssetLibrary, server: Script, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_no_room(published: AssetLibrary, server: Script, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(1, 1, 0))
     with pytest.raises(DataSpaceError):
         _fetch(server, {"suv_compact": False})

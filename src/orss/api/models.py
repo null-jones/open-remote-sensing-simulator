@@ -1,6 +1,6 @@
 """Request bodies, and the few responses that are the adapter's own."""
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -10,6 +10,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    model_validator,
 )
 
 from orss.services.data import DataFile
@@ -210,6 +211,42 @@ class DataListing(BaseModel):
     items: tuple[DataItem, ...]
     total_bytes: int = Field(description="About what fetching everything missing downloads.")
     job: JobStatus | None = Field(description="The fetch that is queued or running.")
+
+
+class ModelNeeded(BaseModel):
+    """A published model a scene names and lacks."""
+
+    id: str
+    name: str
+    category: str
+    fine: bool = Field(description="The finer level (L1) is needed too.")
+    download_bytes: int = Field(description="0 if it is on this computer already.")
+    author: str
+    licence: str
+    source_url: str
+
+
+class ModelsNeeded(BaseModel):
+    models: tuple[ModelNeeded, ...]
+    total_bytes: int = Field(description="What fetching them downloads.")
+    job: JobStatus | None = Field(description="The fetch of models that is queued or running.")
+
+
+class FetchModels(_Body):
+    """Either ``project`` and ``scene``, or ``models``."""
+
+    project: str | None = Field(default=None, max_length=64)
+    scene: str | None = Field(default=None, max_length=64)
+    models: list[str] = Field(default_factory=list, max_length=200)
+    fine: bool = False
+
+    @model_validator(mode="after")
+    def _one(self) -> Self:
+        if (self.scene is None) == (not self.models) or (self.scene is None) != (
+            self.project is None
+        ):
+            raise ValueError("give either project and scene, or models")
+        return self
 
 
 class FetchData(_Body):
