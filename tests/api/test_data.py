@@ -69,6 +69,7 @@ def _set(source: Script, name: str, folder: str, *names: str) -> dict[str, objec
         "folder": folder,
         "page": "https://example.invalid/page",
         "licence": "made up",
+        "provides": {"openspeclib": "spectra", "solar": "sun"}.get(name),
         "files": [_file(source, n, CONTENT[n]) for n in names],
     }
 
@@ -93,6 +94,7 @@ def catalogue(source: Script) -> Catalogue:
                     "file": "gas_table.npz",
                     "page": "https://example.invalid/gas",
                     "licence": "made up",
+                    "provides": "gas",
                     "download_bytes": 10,
                     "minutes": 1,
                 }
@@ -106,7 +108,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, catalogue: Catalogue) 
     found = tmp_path / "data"
     for module in (data, data_setup):
         monkeypatch.setattr(module, "load_catalogue", lambda: catalogue)
-    for module in (data, data_setup, find_data):
+    for module in (data, find_data):
         monkeypatch.setattr(module, "data_dir", lambda: found)
     monkeypatch.setattr(settling, "_current", None)
     monkeypatch.setattr(find_data, "_checkout", lambda _: None)  # as an installed ORSS

@@ -47,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import orss
 from orss._folders import data_dir, included_dir
 from orss._fsutil import FILE_NAME_PATTERN, atomic_write, try_lock
+from orss.atmosphere.gas_build.lines import read_manifest
 from orss.errors import (
     DataBusyError,
     DataCancelledError,
@@ -54,6 +55,7 @@ from orss.errors import (
     DataError,
     DataSpaceError,
     DataVerificationError,
+    GasBuildError,
     OrssError,
     UnknownDataError,
 )
@@ -69,6 +71,7 @@ __all__ = [
     "InstallPlan",
     "ManualData",
     "Removal",
+    "data_root",
     "get_data",
     "import_data",
     "list_data",
@@ -359,7 +362,7 @@ class Removal:
     kept: tuple[str, ...]
 
 
-def _root(root: Path | None) -> Path:
+def data_root(root: Path | None) -> Path:
     found = root or data_dir()
     if found is None:
         raise DataError("no home directory is known, so there is no data folder to use")
@@ -544,7 +547,7 @@ def list_data(
         DataError: no data folder is known.
     """
     catalogue = catalogue or load_catalogue()
-    found = _root(root)
+    found = data_root(root)
     used = data_in_use()
     listed = [
         *(_status(d, found) for d in catalogue.datasets),
@@ -558,7 +561,7 @@ def mark_changed(root: Path | None = None) -> None:
     """Note that data was installed or removed, so that a running server looks again
     (:func:`orss.services.find_data.refresh_data`). Never raises: the data is in place."""
     with contextlib.suppress(OSError, OrssError):
-        folder = _root(root)
+        folder = data_root(root)
         folder.mkdir(parents=True, exist_ok=True)
         atomic_write(
             folder, CHANGE_MARK, secrets.token_hex(8).encode(), overwrite=True, allow_hidden=True
@@ -574,7 +577,7 @@ def _mode(path: Path) -> int | None:
 
 
 @contextlib.contextmanager
-def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
+def _alone(name: str, folder: Path) -> Iterator[None]:
     """Be the only process that writes or removes this data set."""
     for path in (folder, _partial(folder)):
         if path.is_symlink():
@@ -587,9 +590,7 @@ def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
     folder.parent.mkdir(parents=True, exist_ok=True)
     descriptor = try_lock(folder.with_name(f".{folder.name}.lock"))
     if descriptor is None:
-        raise DataBusyError(
-            f"another orss process is working on {dataset.name}; wait for it to finish"
-        )
+        raise DataBusyError(f"another orss process is working on {name}; wait for it to finish")
     try:
         yield
     finally:
@@ -898,7 +899,7 @@ def _install(
     folder, report)`` leaving a verified file in the hidden folder."""
     folder = _folder(dataset, root)
     try:
-        with _alone(dataset, folder):
+        with _alone(dataset.name, folder):
             _check_in_the_way(dataset, folder)
             staged = _partial(folder)
             done = 0
@@ -946,7 +947,7 @@ def plan_install(
         UnknownDataError, DataError: as :func:`get_data`.
     """
     dataset = (catalogue or load_catalogue()).get(name)
-    folder = _folder(dataset, _root(root))
+    folder = _folder(dataset, data_root(root))
     staged = _partial(folder)
     fetch, needed, replaces = 0, False, []
     try:
@@ -1026,7 +1027,7 @@ def get_data(
             )
         part.replace(staged / file.file)
 
-    return _install(dataset, _root(root), fetch, progress=progress, cancelled=cancelled)
+    return _install(dataset, data_root(root), fetch, progress=progress, cancelled=cancelled)
 
 
 def import_data(
@@ -1052,7 +1053,7 @@ def import_data(
     """
     catalogue = catalogue or load_catalogue()
     dataset = catalogue.get(name)
-    found = _root(root)
+    found = data_root(root)
     if not source.is_dir():
         names = ", ".join(f.file for f in dataset.files)
         raise DataError(f"{source} is not a folder; give the folder that holds {names}")
@@ -1129,6 +1130,74 @@ def _sort_for_removal(dataset: DataSet, folder: Path) -> tuple[list[Path], list[
     return delete, keep
 
 
+def _built(catalogue: Catalogue, name: str) -> BuiltData | None:
+    return next((b for b in catalogue.built if b.name == name), None)
+
+
+def _built_for_removal(built: BuiltData, folder: Path) -> tuple[list[Path], list[Path]]:
+    """What making ``built`` leaves in ``folder``: the table, its reports, the downloaded
+    line and collision files the manifest lists (one that differs from it is kept), and the
+    unfinished parts."""
+    delete: list[Path] = []
+    keep: list[Path] = []
+    try:
+        listed = read_manifest(folder)["files"]
+        names = [built.file, "held_out.npz", "accuracy.txt", "build"]
+        if listed:
+            names.append("manifest.json")
+        for name in names:
+            if _mode(folder / name) is not None:
+                delete.append(folder / name)
+        for name, entry in listed.items():
+            if not FILE_NAME_PATTERN.fullmatch(name):
+                continue
+            path = folder / name
+            mode = _mode(path)
+            if mode is not None:
+                ours = stat.S_ISREG(mode) and _sha256(path, None) == entry.get("sha256")
+                (delete if ours else keep).append(path)
+            for extra in (f"{name}.part", f"{name}.extension", f"{Path(name).stem}.header"):
+                if (extra != f"{Path(name).stem}.header" or name.endswith(".data")) and _mode(
+                    folder / extra
+                ) is not None:
+                    delete.append(folder / extra)
+    except OSError as exc:
+        raise DataError(f"cannot read {folder}: {exc.strerror or exc}") from None
+    except GasBuildError as exc:
+        raise DataError(str(exc)) from None
+    return delete, keep
+
+
+def _remove_built(built: BuiltData, root: Path) -> Removal:
+    folder = (root / built.folder).resolve()
+    if not folder.is_dir():
+        return Removal(folder, (), ())
+    removed: list[str] = []
+    lock = try_lock(root / ".fetch.lock")  # no build or fetch at the same time
+    if lock is None:
+        raise DataBusyError("data is being fetched already; wait for it to finish or cancel it")
+    try:
+        with _alone(built.name, root / built.folder):
+            delete, keep = _built_for_removal(built, folder)
+            for path in delete:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+                removed.append(path.name)
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+    except OSError as exc:
+        raise DataError(
+            f"cannot remove {built.name} from {folder}: {exc.strerror or exc}"
+        ) from None
+    finally:
+        os.close(lock)
+    if removed:
+        mark_changed(root)
+    return Removal(folder, tuple(removed), tuple(p.name for p in keep))
+
+
 def plan_removal(
     name: str, catalogue: Catalogue | None = None, *, root: Path | None = None
 ) -> Removal:
@@ -1137,8 +1206,13 @@ def plan_removal(
     Raises:
         UnknownDataError, DataError: as :func:`get_data`.
     """
-    dataset = (catalogue or load_catalogue()).get(name)
-    folder = _folder(dataset, _root(root))
+    catalogue = catalogue or load_catalogue()
+    if built := _built(catalogue, name):
+        folder = (data_root(root) / built.folder).resolve()
+        delete, keep = _built_for_removal(built, folder)
+        return Removal(folder, tuple(p.name for p in delete), tuple(p.name for p in keep))
+    dataset = catalogue.get(name)
+    folder = _folder(dataset, data_root(root))
     try:
         delete, keep = _sort_for_removal(dataset, folder)
     except OSError as exc:
@@ -1156,14 +1230,17 @@ def remove_data(
         UnknownDataError, DataBusyError: as :func:`get_data`.
         DataError: a file cannot be deleted, or a link is in place of the set's folder.
     """
-    dataset = (catalogue or load_catalogue()).get(name)
-    folder = _folder(dataset, _root(root))
+    catalogue = catalogue or load_catalogue()
+    if built := _built(catalogue, name):
+        return _remove_built(built, data_root(root))
+    dataset = catalogue.get(name)
+    folder = _folder(dataset, data_root(root))
     removed: list[str] = []
     keep: list[Path] = []
     if not folder.parent.is_dir():
         return Removal(folder, (), ())
     try:
-        with _alone(dataset, folder):
+        with _alone(dataset.name, folder):
             delete, keep = _sort_for_removal(dataset, folder)
             for path in delete:
                 path.unlink()

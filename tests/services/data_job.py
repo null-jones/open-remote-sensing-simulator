@@ -13,7 +13,7 @@ def fetch_job(parameters: data_jobs.FetchParameters, context: JobContext) -> dat
     catalogue = Catalogue.model_validate_json(os.environ["ORSS_TEST_CATALOGUE"])
     root = Path(os.environ["ORSS_TEST_DATA_DIR"])
     data_setup.load_catalogue = data.load_catalogue = lambda: catalogue  # type: ignore[assignment]
-    for module in (data_setup, data, find_data):
+    for module in (data, find_data):
         module.data_dir = lambda: root  # type: ignore[attr-defined]
     find_data._checkout = lambda _: None
     return data_jobs.fetch_job(parameters, context)

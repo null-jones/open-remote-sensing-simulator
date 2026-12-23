@@ -76,6 +76,7 @@ def _catalogue(source: Script, *, ready: dict[str, object] | None = None) -> Cat
                     "page": "https://example.invalid/gas",
                     "licence": "made up",
                     "needs": ["ozone"],
+                    "provides": "gas",
                     "download_bytes": 1000,
                     "minutes": 30,
                     "ready": ready,
@@ -88,7 +89,7 @@ def _catalogue(source: Script, *, ready: dict[str, object] | None = None) -> Cat
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     found = tmp_path / "data"
-    for module in (data, data_setup, find_data):
+    for module in (data, find_data):
         monkeypatch.setattr(module, "data_dir", lambda: found)
     monkeypatch.setattr(find_data, "_checkout", lambda _: None)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -201,9 +202,9 @@ def test_building_when_asked_checks_and_runs_again(root: Path, catalogue: Catalo
     refused = data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=old)
     assert "not used" in refused.items[-1].detail
     done = data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=_build)
-    assert _outcomes(done) == {"gas-table": "fetched"}
+    assert _outcomes(done) == {"ozone": "present", "gas-table": "fetched"}
     present = data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=broken)
-    assert _outcomes(present) == {"gas-table": "present"}
+    assert _outcomes(present) == {"ozone": "present", "gas-table": "present"}
 
 
 def test_cancelled_and_one_at_a_time(root: Path, catalogue: Catalogue) -> None:
@@ -286,11 +287,11 @@ def test_get_without_a_name(source: Script, root: Path, catalogue: Catalogue) ->
     source.plan["a.bin"] = ["status:500"]
     failed = run(app, ["data", "get"], input="y\n")
     assert failed.exit_code == 2
-    assert "packs: failed" in failed.stdout
+    assert "packs: failed" in failed.stderr
     assert "go on" in failed.stderr
     done = run(app, ["data", "get", "--yes"])
     assert done.exit_code == 0, done.output
-    assert "packs: installed" in done.stdout
+    assert "Installed packs" in done.stdout
     assert "No HITRAN key" in done.stdout  # the table is not here and there is no key
     nothing = run(app, ["data", "get"])
     assert (nothing.exit_code, "Everything ORSS can fetch is here" in nothing.stdout) == (0, True)
