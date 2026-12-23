@@ -1,11 +1,9 @@
 """The dataset folder made from finished chips: annotations per split, manifest, contact
 sheet and card."""
 
-import ctypes
 import json
 import os
 import shutil
-import sys
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -13,6 +11,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
+from orss import _os
 from orss.factory.checks import (
     file_digests,
     is_for_release,
@@ -58,7 +57,9 @@ LIMITS = (
 
 
 def _write_json(path: Path, value: Any) -> None:
-    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
 
 
 def _link(source: str, target: str) -> None:
@@ -66,16 +67,6 @@ def _link(source: str, target: str) -> None:
         os.link(source, target)
     except OSError:  # another file system, or one without hard links
         shutil.copy2(source, target)
-
-
-def _copy(source: str, target: str) -> None:
-    """A copy of its own, as a copy-on-write clone where the file system can (APFS; Btrfs
-    and XFS through ``copy_file_range``)."""
-    if sys.platform == "darwin":
-        clone = getattr(ctypes.CDLL(None, use_errno=True), "clonefile", None)
-        if clone is not None and clone(os.fsencode(source), os.fsencode(target), 0) == 0:
-            return
-    shutil.copy2(source, target)  # uses copy_file_range or sendfile on Linux
 
 
 def split_annotations(chips: Mapping[str, Path]) -> dict[str, dict[str, Any]]:
@@ -157,15 +148,15 @@ def assemble(
         shutil.copytree(
             folder,
             linked[key],
-            copy_function=_link if link else _copy,
+            copy_function=_link if link else _os.clone_or_copy,
             ignore=shutil.ignore_patterns(".*"),
         )
     for split, coco in split_annotations(linked).items():
         _write_json(out / "annotations" / f"{split}.json", coco)
-    with (out / "manifest.jsonl").open("w", encoding="utf-8") as manifest:
+    with (out / "manifest.jsonl").open("w", encoding="utf-8", newline="\n") as manifest:
         for key, folder in linked.items():
             manifest.write(json.dumps(manifest_entry(key, folder), sort_keys=True) + "\n")
-    with (out / "failures.jsonl").open("w", encoding="utf-8") as failed:
+    with (out / "failures.jsonl").open("w", encoding="utf-8", newline="\n") as failed:
         for failure in failures:
             failed.write(json.dumps(failure, sort_keys=True) + "\n")
     report = set_report(spec, linked)
@@ -177,7 +168,7 @@ def assemble(
     if linked:
         contact_sheet(linked).save(out / "contact_sheet.png")
     (out / CARD_NAME).write_text(
-        card(spec, linked, report, sources or {}, warnings), encoding="utf-8"
+        card(spec, linked, report, sources or {}, warnings), encoding="utf-8", newline="\n"
     )
     return report
 

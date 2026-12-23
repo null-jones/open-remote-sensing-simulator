@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orss import _os
 from orss._folders import cache_dir
 
 __all__ = ["Arrays", "cache_root", "cached_in", "limit_bytes"]
@@ -70,7 +71,7 @@ def _checksum(arrays: Arrays) -> NDArray[np.uint8]:
 
 def _read(path: Path) -> Arrays | None:
     try:
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or _os.is_link_path(path):
             return None
         # opened here: numpy leaves a file it cannot parse open
         with path.open("rb") as source, np.load(source, allow_pickle=False) as found:
@@ -93,7 +94,7 @@ def _write(path: Path, arrays: Arrays) -> None:
     try:
         with os.fdopen(handle, "wb") as out:
             np.savez(out, **arrays, **{_DIGEST: _checksum(arrays)})  # type: ignore[arg-type]
-        Path(name).replace(path)
+        _os.replace(name, path)
     finally:
         with contextlib.suppress(OSError):
             Path(name).unlink()

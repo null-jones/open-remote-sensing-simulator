@@ -7,7 +7,6 @@ the fixture's teardown; nothing is signalled by name.
 
 import contextlib
 import errno
-import fcntl
 import os
 import signal
 import subprocess
@@ -21,12 +20,14 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.jobs import _store as store_module
 from orss.services.jobs._layout import StateFile
 from orss.services.jobs._store import JobStore
 
 Prepare = Callable[..., Any]
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # Windows: any signal ends a process
 QUICK = {"steps": 1, "step_interval_s": 0}
 LONG = {"steps": 100_000, "step_interval_s": 0.05}
 
@@ -36,8 +37,7 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
     procs: list[subprocess.Popen[bytes]] = []
     yield procs
     for proc in procs:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)  # only if it leads its own group
+        _os.signal_group_leader(proc.pid, force=True)
         with contextlib.suppress(ProcessLookupError):
             proc.kill()  # these pids are processes this fixture started
         proc.wait(timeout=10)
@@ -45,17 +45,36 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
             proc.stdout.close()
 
 
+_HOLD_ON_WINDOWS = """
+import sys, time
+from pathlib import Path
+from orss import _os
+_os.adopt_lock(int(sys.argv[2]), Path(sys.argv[1]))
+time.sleep(600)
+"""
+
+
+def _hold_on_windows(path: Path, fd: int) -> "subprocess.Popen[bytes]":
+    """Windows cannot pass the lock on: the sleeping process takes it itself."""
+    with _os.open_append(path.parent / "holder.log") as log:
+        command = [sys.executable, "-P", "-c", _HOLD_ON_WINDOWS, str(path)]
+        return _os.spawn_with_lock(command, fd, path, log=log, cwd=path.parent)
+
+
 def hold_lock(
     path: Path, procs: list[subprocess.Popen[bytes]], *, new_session: bool = True
 ) -> subprocess.Popen[bytes]:
     """Start a sleeping process that holds ``flock`` on ``path`` (as a job's worker does)."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    proc = subprocess.Popen(
-        [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
-        pass_fds=(fd,),
-        start_new_session=new_session,
-    )
+    _os.lock(fd, blocking=True)
+    if sys.platform == "win32":
+        proc = _hold_on_windows(path, fd)
+    else:
+        proc = subprocess.Popen(
+            [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
+            pass_fds=(fd,),
+            start_new_session=new_session,
+        )
     os.close(fd)
     procs.append(proc)
     return proc
@@ -72,7 +91,7 @@ def test_starting_is_written_before_the_supervisor_is_spawned(
         seen.append(JobStore(kwargs["cwd"].parent).read_state(job_id).state)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(store_module.subprocess, "Popen", spying)
+    monkeypatch.setattr(_os.subprocess, "Popen", spying)
     runner = make_runner()
     job = runner.submit("test.sleep_count", QUICK)
     assert seen == ["starting"]
@@ -85,7 +104,7 @@ def test_a_spawn_failure_ends_the_job_failed_and_never_leaves_it_starting(
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise OSError(errno.EAGAIN, "cannot fork")
 
-    monkeypatch.setattr(store_module.subprocess, "Popen", refuse)
+    monkeypatch.setattr(_os.subprocess, "Popen", refuse)
     runner = make_runner()
     job = runner.submit("test.sleep_count", QUICK)
     assert job.state == "failed"
@@ -284,6 +303,8 @@ def quick_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return _os.is_group_leader(pid)  # there it says whether the process runs
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -291,6 +312,10 @@ def alive(pid: int) -> bool:
     return True
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a job ends with its supervisor: no operation is left to enforce a deadline on",
+)
 @pytest.mark.parametrize("observer", ["status", "list_jobs", "wait"])
 def test_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
     runner: JobRunner,
@@ -308,7 +333,7 @@ def test_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
     started = runner.inspect(job.job_id)
     assert started.supervisor_pid is not None
     assert started.worker_pid is not None
-    os.kill(started.supervisor_pid, signal.SIGKILL)  # a process this test started
+    os.kill(started.supervisor_pid, _KILL)  # a process this test started
     poll(lambda: not _supervisor_lock_held(runner, job.job_id))
     runner.cancel(job.job_id)
 
@@ -409,6 +434,7 @@ def test_a_process_that_is_not_a_session_leader_is_never_signalled(
     assert proc.poll() is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="there are no process groups")
 def test_killpg_is_not_even_called_for_a_pid_that_is_not_a_group_leader(
     runner: JobRunner,
     prepare: Prepare,
@@ -442,11 +468,14 @@ def test_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_finalise
     assert first.state == "running"
     state = settle(runner, "j1")
     assert (state.state, state.cancel_mode) == ("cancelled", "hard_deadline")
-    assert proc.wait(timeout=10) == -signal.SIGTERM
+    assert proc.wait(timeout=10) == (1 if sys.platform == "win32" else -signal.SIGTERM)
     assert runner.status("j1").state == "cancelled"
     time.sleep(0)  # (no timing assertion: the process is already reaped by wait())
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="SIGTERM cannot be ignored: ending a process is immediate"
+)
 def test_sigterm_ignored_escalates_to_sigkill(
     runner: JobRunner,
     prepare: Prepare,
@@ -455,7 +484,7 @@ def test_sigterm_ignored_escalates_to_sigkill(
 ) -> None:
     paths = prepare(runner.jobs_dir, "j1", state="running", grace_s=0.1)
     fd = os.open(paths.worker_lock, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    _os.lock(fd, blocking=True)
     stubborn = subprocess.Popen(
         [
             sys.executable,

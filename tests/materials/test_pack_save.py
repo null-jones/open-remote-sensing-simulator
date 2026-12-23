@@ -43,6 +43,20 @@ def test_save_writes_a_loadable_pack_and_leaves_only_it(tmp_path: Path, pack: Ma
     assert MaterialPack.load(path) == pack
 
 
+def test_replacing_a_pack_waits_for_a_reader_that_holds_it(
+    tmp_path: Path, pack: MaterialPack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14e: a direct replace fails on Windows while the pack is open; `orss._os` waits."""
+    path = pack.save(tmp_path / "a.parquet")
+
+    def refuse(*_: object) -> None:
+        raise PermissionError(errno.EACCES, "in use")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    pack.save(path, overwrite=True)
+    assert entries(tmp_path) == ["a.parquet"]
+
+
 def test_a_name_created_between_the_check_and_the_commit_is_not_overwritten(
     tmp_path: Path, pack: MaterialPack, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -142,7 +156,10 @@ def test_a_symbolic_link_as_target_is_refused_and_not_followed(
     assert not (tmp_path / "nowhere").exists()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_a_read_only_directory_is_the_packages_error_with_the_cause(
     tmp_path: Path, pack: MaterialPack
 ) -> None:
@@ -176,7 +193,7 @@ def test_a_failure_while_writing_is_wrapped_with_its_cause_and_leaves_nothing(
     if where == "fsync":
         monkeypatch.setattr(os, "fsync", fail)
     elif where == "replace":
-        monkeypatch.setattr(Path, "replace", fail)
+        monkeypatch.setattr(os, "replace", fail)
         overwrite = True
     elif where == "link":
         monkeypatch.setattr(os, "link", fail)

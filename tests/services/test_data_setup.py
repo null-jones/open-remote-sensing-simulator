@@ -3,7 +3,10 @@
 import errno
 import hashlib
 import io
+import json
 import logging
+import os
+import time
 import urllib.error
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -20,8 +23,9 @@ from orss.atmosphere.gas import load_gas_table, save_gas_table
 from orss.atmosphere.gas_build import build, hitran, lines
 from orss.cli.main import build_app
 from orss.errors import DataBusyError, DataCancelledError, GasBuildError, UnknownDataError
-from orss.services import data, data_setup, find_data
+from orss.services import data, data_jobs, data_setup, datasets, find_data
 from orss.services.data import Catalogue
+from orss.services.jobs._child import _failure
 from orss.services.run.pipeline import _gas_record
 
 KEY = "secret-key-0123456789-abcdef"
@@ -76,6 +80,7 @@ def _catalogue(source: Script, *, ready: dict[str, object] | None = None) -> Cat
                     "page": "https://example.invalid/gas",
                     "licence": "made up",
                     "needs": ["ozone"],
+                    "provides": "gas",
                     "download_bytes": 1000,
                     "minutes": 30,
                     "ready": ready,
@@ -88,7 +93,7 @@ def _catalogue(source: Script, *, ready: dict[str, object] | None = None) -> Cat
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     found = tmp_path / "data"
-    for module in (data, data_setup, find_data):
+    for module in (data, find_data):
         monkeypatch.setattr(module, "data_dir", lambda: found)
     monkeypatch.setattr(find_data, "_checkout", lambda _: None)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -201,9 +206,9 @@ def test_building_when_asked_checks_and_runs_again(root: Path, catalogue: Catalo
     refused = data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=old)
     assert "not used" in refused.items[-1].detail
     done = data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=_build)
-    assert _outcomes(done) == {"gas-table": "fetched"}
+    assert _outcomes(done) == {"ozone": "present", "gas-table": "fetched"}
     present = data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=broken)
-    assert _outcomes(present) == {"gas-table": "present"}
+    assert _outcomes(present) == {"ozone": "present", "gas-table": "present"}
 
 
 def test_cancelled_and_one_at_a_time(root: Path, catalogue: Catalogue) -> None:
@@ -286,11 +291,11 @@ def test_get_without_a_name(source: Script, root: Path, catalogue: Catalogue) ->
     source.plan["a.bin"] = ["status:500"]
     failed = run(app, ["data", "get"], input="y\n")
     assert failed.exit_code == 2
-    assert "packs: failed" in failed.stdout
+    assert "packs: failed" in failed.stderr
     assert "go on" in failed.stderr
     done = run(app, ["data", "get", "--yes"])
     assert done.exit_code == 0, done.output
-    assert "packs: installed" in done.stdout
+    assert "Installed packs" in done.stdout
     # the table is not here: how to build it is named, the key only where it is built
     assert "--build" in done.stdout
     assert "HITRAN key" not in done.stdout
@@ -369,3 +374,113 @@ def test_get_with_the_shipped_catalogue_offers_data_v1_and_no_key(
     wrong = CliRunner().invoke(build_app(), ["data", "get", "solar", "--build"])
     assert wrong.exit_code == 1
     assert "--build needs" in wrong.stderr
+
+
+def test_a_damaged_installed_file_is_repaired_and_said_so(
+    source: Script, root: Path, catalogue: Catalogue
+) -> None:
+    """WP-2.14l AC1: getting everything compares checksums, by name or not."""
+    assert data_setup.fetch_data(["packs"], catalogue).ok
+    for names in (None, ["packs"]):
+        (root / "packs" / "a.bin").write_bytes(bytes(len(CONTENT["a.bin"])))
+        assert [s.name for s in data_setup.plan_setup(names, catalogue)] == ["packs"]
+        assert _outcomes(data_setup.fetch_data(names, catalogue)) == {"packs": "fetched"}
+        assert (root / "packs" / "a.bin").read_bytes() == CONTENT["a.bin"]
+
+
+def test_a_damaged_ozone_file_is_found_before_the_build(root: Path, catalogue: Catalogue) -> None:
+    """WP-2.14l AC3."""
+    assert data_setup.fetch_data(["ozone"], catalogue).ok
+    (root / "ozone" / "o3.dat").write_bytes(bytes(len(OZONE)))
+    seen: list[bytes] = []
+
+    def builder(directory: Path, *rest: object) -> None:
+        seen.append((root / "ozone" / "o3.dat").read_bytes())
+        _write_table(directory)
+
+    assert data_setup.fetch_data(["gas-table"], catalogue, build=True, builder=builder).ok
+    assert seen == [OZONE]
+
+
+def test_what_a_build_left_can_be_removed(root: Path, catalogue: Catalogue) -> None:
+    """WP-2.14l AC3: the table and the lines the manifest lists; anything else is kept."""
+    folder = root / "hitran"
+    _write_table(folder)
+    for name, text in (("H2O.data", "lines"), ("mine.txt", "mine")):
+        (folder / name).write_text(text)
+    (folder / "H2O.header").write_text("{}")
+    (folder / "build").mkdir()
+    listed = {"H2O.data": {"sha256": hashlib.sha256(b"lines").hexdigest()}}
+    (folder / "manifest.json").write_text(json.dumps({"files": listed}))
+    app = build_app(catalogue=catalogue)
+    done = CliRunner().invoke(app, ["data", "remove", "gas-table", "--yes"])
+    assert done.exit_code == 0, done.output
+    assert [p.name for p in folder.iterdir()] == ["mine.txt"]
+
+
+def test_a_table_of_no_bytes_is_not_a_crash(root: Path, catalogue: Catalogue) -> None:
+    """WP-2.14l AC4: a cut-off copy is listed as it is, with no notice."""
+    (root / "hitran").mkdir(parents=True)
+    (root / "hitran" / TABLE).write_bytes(b"")
+    (status,) = [s for s in data.list_data(catalogue) if s.name == "gas-table"]
+    assert status.notice == ""
+    assert CliRunner().invoke(build_app(catalogue=catalogue), ["data", "list"]).exit_code == 0
+
+
+def test_a_folder_in_the_way_of_the_change_mark_fails_nothing(
+    root: Path, catalogue: Catalogue
+) -> None:
+    """WP-2.14l AC4."""
+    (root / ".changed").mkdir(parents=True)
+    assert data_setup.fetch_data(["packs"], catalogue).ok
+
+
+def test_cancel_is_seen_while_the_server_has_not_answered(
+    source: Script, root: Path, catalogue: Catalogue
+) -> None:
+    """WP-2.14l AC4."""
+    source.plan["a.bin"] = ["slow:20"]
+    began = time.monotonic()
+    with pytest.raises(DataCancelledError):
+        data_setup.fetch_data(["packs"], catalogue, cancelled=lambda: time.monotonic() > began + 1)
+    assert time.monotonic() - began < 10
+
+
+def test_a_job_keeps_the_code_of_a_data_error_and_gives_no_path(root: Path) -> None:
+    """WP-2.14l AC4."""
+    assert _failure(DataBusyError("busy")).code == "data_busy"
+    said = data_jobs._without_paths(f"cannot write {root / 'x'} or {Path.home() / 'y'}")
+    assert str(root) not in said
+    assert str(Path.home()) not in said
+
+
+def test_a_key_file_is_read_with_a_mark_and_never_waited_on(tmp_path: Path) -> None:
+    """WP-2.14l AC3."""
+    path = tmp_path / "key"
+    path.write_bytes(b"\xef\xbb\xbf" + KEY.encode() + b"\n")
+    path.chmod(0o600)
+    assert hitran.read_api_key({}, path) == KEY
+    path.write_text("short")
+    with pytest.raises(GasBuildError, match=r"key in .*key") as caught:
+        hitran.read_api_key({}, path)
+    assert "short" not in str(caught.value)
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(tmp_path / "pipe", 0o600)
+        with pytest.raises(GasBuildError, match="not a plain file"):
+            hitran.read_api_key({}, tmp_path / "pipe")
+
+
+def test_switched_off_missing_and_rejected_are_told_apart(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l AC5: the sentences name no variable or command; the command line adds them."""
+    monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", "")
+    said = {kind: (state, text) for kind, state, text in datasets.input_gaps()}
+    assert (said["sun"][0], said["gas"][0]) == ("off", "missing")
+    (root / "hitran").mkdir(parents=True)
+    (root / "hitran" / TABLE).write_bytes(b"junk")
+    states = {kind: state for kind, state, _ in datasets.input_gaps()}
+    assert states["gas"] == "rejected"
+    for text in datasets.input_warnings():
+        assert "ORSS_" not in text
+        assert "orss " not in text

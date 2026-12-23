@@ -10,6 +10,7 @@ from typing import Literal
 import numpy as np
 from pydantic import Field
 
+from orss.scene.recipes import _grass
 from orss.scene.recipes._common import (
     Document,
     Materials,
@@ -28,11 +29,6 @@ LINE_M = 0.1
 
 KERB_HEIGHT_M = 0.12
 
-BROKEN = 0.25
-
-CRACK_AREA = 0.71
-"""Area of a crack field over width times its nominal length: its cracks taper to their ends,
-and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 to 6 m)."""
 
 MAX_BAYS = 400
 
@@ -151,32 +147,135 @@ def paint_arrow(x: float, y: float, heading: float) -> Document:
 
 def wear_ageing(params: CarParkParams) -> float:
     """How far the asphalt has weathered from dark (0) towards pale (1)."""
-    return pick(params.ageing, params.condition, 0.3, 0.7)
+    # aged asphalt levels off: from condition 0.6 cracks, patches and stains carry the rest
+    return pick(params.ageing, min(params.condition, 0.6), 0.55, 0.8)
+
+
+_MEASURED_ASPHALT = {
+    "slum:A009_sw": 0.072,
+    "slum:A010_sw": 0.084,
+    "slum:A006_sw": 0.102,
+    "slum:A008_sw": 0.125,
+    "slum:A004_sw": 0.161,
+    "slum:A005_sw": 0.168,
+    "slum:A002_sw": 0.176,
+    "slum:A001_sw": 0.196,
+}
+"""Measured asphalts of the starter pack by their reflectance at 550 nm (OpenSpecLib v0.3.0),
+darkest first: the hand-drawn tones of a lot take the nearest of them."""
+
+
+def _measured_tones(use: Materials) -> bool:
+    """Whether the asphalt's tones are measured spectra chosen here, not classes the person
+    named."""
+    return use.measured and not (use.named("asphalt_dark") or use.named("asphalt_aged"))
+
+
+def _spectrum(ageing: float, factor: float) -> str:
+    """The measured asphalt nearest the hand-drawn tone ``factor`` times that of a surface
+    weathered by ``ageing``; brighter than the surface's own for ``factor`` above 1 and darker
+    below, where there is one."""
+    dark = Materials.drawn_at("asphalt_dark", 550.0)
+    level = dark + ageing * (Materials.drawn_at("asphalt_aged", 550.0) - dark)
+
+    def nearest(wanted: float, among: list[str]) -> str:
+        return min(among, key=lambda i: abs(_MEASURED_ASPHALT[i] - wanted))
+
+    base = nearest(level, list(_MEASURED_ASPHALT))
+    if factor == 1.0:
+        return base
+    beyond = [
+        i for i, r in _MEASURED_ASPHALT.items()
+        if (r - _MEASURED_ASPHALT[base]) * (factor - 1.0) > 0
+    ]  # fmt: skip
+    return nearest(level * factor, beyond) if beyond else base
+
+
+def tone_strength(use: Materials, ageing: float, factor: float) -> float:
+    """The share of a layer's strength that gives a measured tone the step from the surface
+    that the hand-drawn tone has (``factor`` times the surface): measured asphalts lie further
+    apart than the hand-drawn tones."""
+    if not _measured_tones(use):
+        return 1.0
+    base = _MEASURED_ASPHALT[_spectrum(ageing, 1.0)]
+    step = _MEASURED_ASPHALT[_spectrum(ageing, factor)] / base - 1.0
+    return min(1.0, abs((factor - 1.0) / step)) if step else 1.0
+
+
+def asphalt_tone(use: Materials, name: str, ageing: float, factor: float = 1.0) -> str:
+    """The material of one tone of a lot's asphalt: ``factor`` times the surface's own, which
+    weathering moves from the dark to the aged spectrum. With ``spectra: measured`` it is a
+    measured asphalt, or the class the person named."""
+    if _measured_tones(use):
+        return use.listed(name, _spectrum(ageing, factor))
+    if use.measured:
+        aged = ageing >= 0.58 if factor == 1.0 else factor > 1.0
+        return use("asphalt_aged" if aged else "asphalt_dark")
+    return use.tone(name, "asphalt_dark", "asphalt_aged", ageing, factor)
 
 
 def asphalt_surface(use: Materials, ageing: float) -> str:
-    if use.measured:
-        return use("asphalt_aged" if ageing >= 0.5 else "asphalt_dark")
-    return use.tone("asphalt", "asphalt_dark", "asphalt_aged", ageing)
-
-
-def paler_asphalt(use: Materials, ageing: float) -> str:
-    """Polished by wheels."""
-    if use.measured:
-        return use("asphalt_aged")
-    return use.tone("asphalt_polished", "asphalt_dark", "asphalt_aged", ageing, 1.15)
+    return asphalt_tone(use, "asphalt", ageing)
 
 
 def patch_asphalt(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
-    if use.measured:
-        return use("asphalt_dark")
-    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.90)
+    return asphalt_tone(use, "asphalt_patch", ageing, 0.85)
+
+
+def dirt_layers(
+    params: CarParkParams,
+    use: Materials,
+    kerb_lines: list[list[list[float]]],
+    off: list[Document] | None = None,
+) -> list[Document]:
+    """Dirt, weeds and litter of a lot: along ``kerb_lines`` (polylines in metres) and over the
+    ground, the field dirt kept off where the masks ``off`` do not hold. Every car park layout
+    uses these; their noise has only the scales that can be seen, for the scene checker charges
+    each."""
+    c = params.condition
+    layers: list[Document] = []
+
+    def near_kerb(distance: float, fade: float) -> list[Document]:
+        return [{"type": "near_polyline", "polylines_m": kerb_lines, "distance_m": distance,
+                 "fade_m": fade}]  # fmt: skip
+
+    edge = pick(params.kerb_dirt, c, 0.30, 0.70)
+    if edge > 0:
+        layers.append(
+            _grass.noise("kerb_dirt", use("dirt"), edge, [2.0, 0.4, 0.08],
+                   masks=near_kerb(0.6, 0.4))
+        )  # fmt: skip
+    field = pick(params.dirt, c, 0.02, 0.08)
+    if field > 0:
+        layers.append(
+            {**_grass.noise("dirt", use("grime"), min(field, 0.98), [3.0, 0.6], masks=off),
+             "spread": 1.5, "modulation": {"scale_m": 11.0, "contrast": 1.0}}
+        )  # fmt: skip
+    weeds = pick(params.weeds, c, 0.08, 0.35)
+    if weeds > 0:
+        layers.append(
+            _grass.noise("weeds", use("weeds"), weeds, [1.0, 0.15], softness=0.3,
+                   masks=near_kerb(0.3, 0.1))
+        )  # fmt: skip
+    litter = pick(params.litter_per_100m2, c, 0.2, 1.0)
+    if litter > 0:
+        layers.append(
+            {"type": "spots", "name": "litter", "material": use("litter"),
+             "density_per_m2": round(litter / 100.0, 6), "diameter_m": [0.06, 0.25],
+             "strength": [0.7, 1.0], "softness": 0.1, "irregularity": 1.4, "core": 0.0}
+        )  # fmt: skip
+    return layers
 
 
 def crack_fill(use: Materials, ageing: float) -> str:
     """The shaded inside of a crack."""
-    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.55)
+    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.62)
+
+
+def deep_crack_fill(use: Materials, ageing: float) -> str:
+    """A crack that wheels keep open and dirty."""
+    return use.tone("crack_deep", "asphalt_dark", "asphalt_aged", ageing, 0.5)
 
 
 def oil_drips(params: CarParkParams, use: Materials, stains: list[list[float]]) -> list[Document]:
@@ -185,11 +284,11 @@ def oil_drips(params: CarParkParams, use: Materials, stains: list[list[float]]) 
     size = curve(params.condition, 0.35, 0.6, new=0.15)
     return [
         {"type": "spots", "name": "oil_drips", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.12, 0.35], "softness": 1.0,
-         "droplets": 16, "scatter_m": 0.25},
+         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.1, 0.3], "softness": 1.0,
+         "droplets": 6, "scatter_m": 0.25},
         {"type": "spots", "name": "oil_stains", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.5, 0.95], "softness": 0.6,
-         "droplets": 6, "scatter_m": 0.15},
+         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.3, 0.9], "softness": 0.85,
+         "droplets": 3, "scatter_m": 0.15},
     ]  # fmt: skip
 
 

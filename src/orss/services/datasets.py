@@ -27,7 +27,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from orss import rust_core
+from orss import _os, rust_core
+from orss._folders import cache_dir
 from orss.errors import GasError, OrssError, SpecValidationError
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import (
@@ -59,6 +60,7 @@ __all__ = [
     "build_dataset",
     "check_dataset",
     "dataset_chip",
+    "input_gaps",
     "input_warnings",
     "load_dataset",
     "noise_outlook",
@@ -229,22 +231,39 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
     )
 
 
-def input_warnings() -> tuple[str, ...]:
-    """What is wrong with the inputs of every chip a build would make now."""
+_SUN_GAP = {
+    "off": "the measured solar spectrum is switched off",
+    "missing": "the measured solar spectrum is not here",
+    "rejected": "the measured solar spectrum that is here cannot be used",
+}
+_GAS_GAP = {
+    "off": "the gas table is switched off",
+    "missing": "the gas table is not here",
+    "rejected": "the gas table that is here cannot be used (damaged, or an old build)",
+}
+
+
+def input_gaps() -> tuple[tuple[str, str, str], ...]:
+    """``("sun" | "gas", "off" | "missing" | "rejected", sentence)`` for each input of a build
+    that is not there, so that an interface can add what to do."""
+    from orss.services.find_data import data_absence
     from orss.services.solar import open_solar
 
-    found = []
+    found: list[tuple[str, str, str]] = []
     if open_solar().spectrum.is_synthetic:
-        found.append(
-            "the sun is a synthetic black body, not a measurement: the measured solar "
-            "spectrum is not here"
-        )
+        state = data_absence("sun")
+        said = f"the sun is a synthetic black body, not a measurement: {_SUN_GAP[state]}"
+        found.append(("sun", state, said))
     if not os.environ.get("ORSS_GAS_TABLE"):
-        found.append(
-            "no gas absorption: water vapour and oxygen bands are missing, for want of the "
-            "gas table"
-        )
+        state = data_absence("gas")
+        said = f"no gas absorption, so water vapour and oxygen bands are missing: {_GAS_GAP[state]}"
+        found.append(("gas", state, said))
     return tuple(found)
+
+
+def input_warnings() -> tuple[str, ...]:
+    """What is wrong with the inputs of every chip a build would make now."""
+    return tuple(said for *_, said in input_gaps())
 
 
 @lru_cache(maxsize=1)
@@ -332,29 +351,17 @@ def default_cache() -> Path:
     """``$ORSS_DATASET_CACHE``, else the user's cache directory."""
     if given := os.environ.get("ORSS_DATASET_CACHE"):
         return Path(given).expanduser()
-    if sys.platform == "darwin":
-        base = Path.home() / "Library" / "Caches"
-    else:
-        base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return base / "orss" / "datasets"
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    if (base := cache_dir()) is None:
+        raise OrssError("no home directory; set ORSS_DATASET_CACHE to a folder for the chips")
+    return base / "datasets"
 
 
 def _remove_abandoned(folder: Path, prefix: str) -> None:
     """The folders ``<prefix><pid>-...`` of builds that were killed."""
     for work in folder.glob(f"{glob.escape(prefix)}*"):
         pid = work.name[len(prefix) :].split("-")[0]
-        if pid.isdigit() and not _alive(int(pid)):
-            shutil.rmtree(work, ignore_errors=True)
+        if pid.isdigit() and not _os.process_alive(int(pid)):
+            _os.remove_tree(work, ignore_errors=True)
 
 
 def _left(seconds: float) -> str:
@@ -378,8 +385,8 @@ def _make_chip(
     """Make the chip's folder ``out``, whole or not at all; with ``record`` also the hashes of
     its files beside it (:func:`~orss.factory.checks.hash_record`)."""
     documents = scene_documents(spec, draw, library)
-    with tempfile.TemporaryDirectory(prefix=f".work-{os.getpid()}-", dir=out.parent) as folder:
-        work = Path(folder)
+    work = Path(tempfile.mkdtemp(prefix=f".work-{os.getpid()}-", dir=out.parent))
+    try:
         made = render(documents, work, library=library, pack=pack, check_cancelled=check_cancelled)
         chip = work / "chip"
         export_chip(
@@ -397,8 +404,11 @@ def _make_chip(
         if record:
             written = work / "hashes.json"
             written.write_text(json.dumps(file_digests(chip)), encoding="utf-8")
-            written.replace(hash_record(out))
-        chip.rename(out)
+            _os.replace(written, hash_record(out))
+        _os.rename(chip, out)
+        del made  # it may map files in the work folder
+    finally:
+        _os.remove_tree(work, ignore_errors=True)
 
 
 def dataset_chip(
@@ -461,7 +471,7 @@ class BuildReport:
 def _destination(out: str | os.PathLike[str], cache: Path) -> Path:
     """``out`` resolved, refused where writing a dataset there would harm something."""
     given = Path(out)
-    if given.is_symlink():
+    if _os.is_link_path(given):
         raise OrssError(f"{given} is a link; name the folder itself")
     target = given.resolve()
     if target == Path.cwd().resolve():
@@ -484,10 +494,10 @@ def _move_into_place(staging: Path, target: Path) -> Path:
     final = target
     for number in range(2, 1000):
         try:
-            if final.is_dir() and not final.is_symlink():
+            if final.is_dir() and not _os.is_link_path(final):
                 final.rmdir()  # only an empty one
             if not os.path.lexists(final):
-                staging.rename(final)
+                _os.rename(staging, final)
                 return final
         except OSError as exc:
             if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
@@ -647,7 +657,7 @@ def _build(
                     reused += 1
                     continue
                 tell(index, f"chip {index + 1} in the cache was changed; rendering it again")
-                shutil.rmtree(chip)
+                _os.remove_tree(chip)
             need = 2 * _chip_bytes(spec)
             if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
                 stopped = f"under {need / 1e6:.0f} MB of disk was free"
@@ -731,7 +741,7 @@ def _build(
         staging.chmod(0o755)
         written = _move_into_place(staging, target)
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _os.remove_tree(staging, ignore_errors=True)
     if written != target:
         tell(spec.count, f"{target} was filled meanwhile; written to {written}")
     tell(spec.count, "written")

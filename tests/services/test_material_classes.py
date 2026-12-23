@@ -200,12 +200,15 @@ def test_a_recipe_takes_a_class_of_the_users_own_pack(
     assert isinstance(materials, dict)
     assert CUSTOM in {m.get("reflectance", {}).get("class") for m in materials.values()}
     # The class is known. What the pack lacks is said at once, not only when the run starts:
-    # the two asphalts the recipe names by id.
-    errors = {(i.path, i.value) for i in built.issues if i.severity == "error"}
-    assert errors == {
-        ("/materials/asphalt_dark/reflectance/spectrum_ids/0", "slum:A009_sw"),
-        ("/materials/asphalt_aged/reflectance/spectrum_ids/0", "slum:A002_sw"),
+    # every spectrum the recipe names by id: the asphalts and the soil
+    named = {
+        (f"/materials/{name}/reflectance/spectrum_ids/0", m["reflectance"]["spectrum_ids"][0])
+        for name, m in materials.items()
+        if m.get("reflectance", {}).get("type") == "library"
     }
+    assert {name.split("/")[2] for name, _ in named} >= {"asphalt", "asphalt_polished"}
+    errors = {(i.path, i.value) for i in built.issues if i.severity == "error"}
+    assert errors == named
 
 
 def test_the_command_refuses_it_too(tmp_path: Path) -> None:

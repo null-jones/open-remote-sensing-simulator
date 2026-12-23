@@ -15,7 +15,7 @@ datasets:
   - name: spectra
     provides: spectra
     title: material spectra (starter pack)
-    purpose: measured reflectances and leaf transmittances; the car park and other library materials need them
+    purpose: material spectra, as for the car park
     folder: data-v1/packs
     page: https://github.com/null-jones/open-remote-sensing-simulator/releases/tag/data-v1
     licence: "mixed, by file (public domain, CC BY, ODC-By, CC0, MPL-2.0, ECOSTRESS terms); see each notice"
@@ -71,7 +71,7 @@ datasets:
   - name: solar
     provides: sun
     title: TSIS-1 HSRS measured solar spectrum
-    purpose: a measured sun; without it runs use a black body sun and say so
+    purpose: a measured sun, else a black body
     folder: data-v1/solar
     page: https://doi.org/10.25980/ta3f-7h90
     licence: "CC BY 4.0"
@@ -93,7 +93,7 @@ datasets:
     provides: spectra
     optional: true
     title: OpenSpecLib 0.3.0 material spectra
-    purpose: every spectrum of the library, to build packs of your own (runs do not need it)
+    purpose: to build your own packs
     folder: openspeclib/v0.3.0
     page: https://github.com/null-jones/openspeclib/releases/tag/v0.3.0
     licence: mixed, by file (public domain, CC BY, MPL-2.0, ECOSTRESS terms, EcoSIS per dataset)
@@ -130,8 +130,9 @@ datasets:
         citation: "Kokaly, R.F. et al., 2017. USGS Spectral Library Version 7: U.S. Geological Survey Data Series 1035. https://doi.org/10.3133/ds1035"
   - name: ozone
     title: Serdyuchenko-Gorshelev ozone cross-sections
-    purpose: ozone in a gas table you build yourself
+    purpose: to build your own gas table
     folder: ozone
+    optional: true
     page: https://doi.org/10.5281/zenodo.5793207
     licence: "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)"
     files:
@@ -145,7 +146,7 @@ built:
   - name: gas-table
     provides: gas
     title: gas absorption table, calculated from HITRAN lines
-    purpose: gas absorption bands; without it runs have none and say so
+    purpose: gas absorption bands
     folder: hitran
     file: gas_table.npz
     page: https://hitran.org

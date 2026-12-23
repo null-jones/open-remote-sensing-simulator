@@ -40,6 +40,8 @@ from pathlib import Path, PurePosixPath
 from types import ModuleType
 from typing import Any
 
+from orss import _os
+
 ROOT = Path(__file__).resolve().parents[1]
 
 PYTHON_VERSION = "3.12.16"
@@ -329,9 +331,9 @@ def fetch_data_file(file: DataFile, cache: Path) -> Path:
             continue
         problem = _difference(partial, file)
         if problem is None:
-            partial.replace(path)
+            _os.replace(partial, path)
             return path
-        partial.unlink()
+        _os.remove_file(partial)
         failed.append(f"{url}: {problem}")
     raise ReleaseError(f"{file.name} cannot be had:\n" + "\n".join(failed))
 

@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from orss import _os
 from orss._fsutil import atomic_write
+from orss.atmosphere.gas_build.cia import read_cia
 from orss.atmosphere.gas_build.hitran import HitranClient, NoLinesError
 from orss.errors import GasBuildError
 
@@ -168,7 +170,7 @@ def _extend(
     entry = manifest["files"][name]
     target = directory / name
     piece = directory / f"{name}.extension"
-    piece.unlink(missing_ok=True)
+    _os.remove_file(piece, missing_ok=True)
     report(f"{molecule.name}: requesting {low:g} to {high:g} cm-1 to extend the file")
     added = 0
     try:
@@ -176,14 +178,18 @@ def _extend(
     except NoLinesError:
         report(f"{molecule.name}: HITRAN has no lines in {low:g} to {high:g} cm-1")
     else:
-        _check_lines(piece, molecule, low, high)
+        try:
+            _check_lines(piece, molecule, low, high)
+        except GasBuildError:
+            _os.remove_file(piece)
+            raise
         old = target.read_text(encoding="ascii").splitlines()
         have = set(old)
         new = [r for r in piece.read_text(encoding="ascii").splitlines() if r and r not in have]
         added = len(new)
         records = sorted(old + new, key=lambda record: float(record[3:15]))
         atomic_write(directory, name, ("\n".join(records) + "\n").encode(), overwrite=True)
-    piece.unlink(missing_ok=True)
+    _os.remove_file(piece, missing_ok=True)
     asked = entry["requested_cm1"]
     entry["requested_cm1"] = [min(asked[0], low), max(asked[1], high)]
     rows, first, last = _check_lines(target, molecule, *entry["requested_cm1"])
@@ -254,7 +260,7 @@ def download_all(
         try:
             rows, low, high = _check_lines(target, molecule, numin_cm1, numax_cm1)
         except GasBuildError:
-            target.unlink()
+            _os.remove_file(target)
             raise
         _write_header(target, molecule.name, rows)
         manifest["files"][name] = {
@@ -276,6 +282,12 @@ def download_all(
         target = directory / name
         if not target.exists():
             client.cia_file(name, target)
+        try:
+            if not read_cia(target):
+                raise GasBuildError(f"{target} is not a HITRAN CIA file: it holds no bands")
+        except GasBuildError:
+            _os.remove_file(target)
+            raise
         manifest["files"][name] = {
             "date": today,
             "sha256": _sha256(target),
