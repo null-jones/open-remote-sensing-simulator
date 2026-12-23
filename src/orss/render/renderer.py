@@ -25,8 +25,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss import rust_core
+from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
@@ -647,8 +647,10 @@ class Renderer:
         does everything this render needs, else the Python one."""
         self._core = rust_core.module()
         #: what keeps the core's loop from this render, empty if nothing does
-        self.unsupported = rust_loop.unsupported_features(
-            self._trace_scene, self.sky_bases, self._trace_settings()
+        self.unsupported = tuple(
+            rust_loop.unsupported_features(
+                self._trace_scene, self.sky_bases, self._trace_settings()
+            )
         )
         self._compiled: Any = None
         if self._core is None or rust_core.choice() not in rust_loop.LOOP_CHOICES:
@@ -776,7 +778,7 @@ class Renderer:
         noise_spectra = None
         if wavelengths.size:
             noise_spectra = self.scene.materials.spectra(wavelengths)
-        if self._compiled is None:
+        if self._core is None or self._compiled is None:
             result = trace_block(
                 self._trace_scene,
                 self.camera,
@@ -927,7 +929,7 @@ class Renderer:
             "renderer": "orss-path-histories",
             "settings": asdict(self.settings),
             "intersector": self.intersector.name,
-            "tracer": {"loop": self.tracer_name, "not_in_the_rust_loop": self.unsupported},
+            "tracer": {"loop": self.tracer_name, "not_in_the_rust_loop": list(self.unsupported)},
             "image_shape": list(self.image_shape),
             "sun_zenith_deg": self.sun_zenith_deg,
             "sun_azimuth_deg": self.sun_azimuth_deg,

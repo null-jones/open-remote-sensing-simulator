@@ -12,6 +12,7 @@ from types import ModuleType
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 from orss import rust_core
 from orss.atmosphere.model import IsotropicSky, SkyBasis
@@ -288,7 +289,7 @@ def _result(
     n_wavelengths: int,
 ) -> TraceResult:
     (n_histories, width, n_pairs, n_records) = sizes["stores"][0]
-    arrays = {
+    arrays: dict[str, NDArray[Any]] = {
         "key": np.empty(n_histories, np.uint64),
         "symbols": np.empty((n_histories, width), SYMBOL),
         "length": np.empty(n_histories, np.int32),
@@ -301,7 +302,7 @@ def _result(
 
     spp, groups = settings.samples_per_pixel, sizes["groups"]
     shares = sizes["shares"]
-    truth = {
+    truth: dict[str, NDArray[Any]] = {
         "material": np.empty((n_pix, scene.n_material_names)),
         "classes": np.empty((n_pix, scene.n_classes)),
         "count": np.empty(n_pix),

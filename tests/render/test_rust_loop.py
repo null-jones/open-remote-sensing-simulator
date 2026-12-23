@@ -228,7 +228,7 @@ def test_hit_data_and_spawned_rays_match(core: types.ModuleType) -> None:
     intersector = make_intersector(geometry)
     rng = np.random.default_rng(4)
     n = 50_000
-    origin = (rng.uniform(-3, 3, (n, 3)) + (0, 0, 3)).astype(np.float32)
+    origin = (rng.uniform(-3, 3, (n, 3)) + np.array([0.0, 0.0, 3.0])).astype(np.float32)
     towards = rng.uniform(-2, 2, (n, 3)) - origin
     direction = (towards / np.linalg.norm(towards, axis=1, keepdims=True)).astype(np.float32)
     direction[:100, 2] = np.abs(direction[:100, 2])  # some that miss the ground
@@ -250,7 +250,8 @@ def test_hit_data_and_spawned_rays_match(core: types.ModuleType) -> None:
         origin.ravel(), direction.ravel(), found, seen, point.ravel(), normals.ravel(),
         uv.ravel(), ids.ravel(),
     )  # fmt: skip
-    assert count == len(index) and (surface.instance >= 0).sum() > n // 10
+    assert count == len(index)
+    assert (surface.instance >= 0).sum() > n // 10
     assert np.array_equal(seen[:count], index)
     assert np.abs(point[:count] - surface.point).max() <= 1e-12
     # equal as numbers: a zero may carry the other sign (einsum starts its sums at +0)
@@ -374,9 +375,7 @@ def agreement(python: Histories, rust: Histories) -> float:
 
 
 def symbols_by_key(histories: Histories) -> dict[int, tuple[int, ...]]:
-    rows = zip(
-        histories.key.tolist(), histories.symbols, histories.length.tolist(), strict=True
-    )
+    rows = zip(histories.key.tolist(), histories.symbols, histories.length.tolist(), strict=True)
     return {key: tuple(sorted(symbols[:length].tolist())) for key, symbols, length in rows}
 
 
@@ -506,7 +505,7 @@ def test_cancelling_stops_at_the_same_bounce(
     """WP-1.16d1: ``check`` is called before every bounce, as often as by the Python tracer,
     and stops the tile by raising; the renderer can trace again."""
 
-    class Stop(Exception):
+    class StopError(Exception):
         pass
 
     counts = {}
@@ -524,11 +523,11 @@ def test_cancelling_stops_at_the_same_bounce(
         def stop(calls: list[int] = calls) -> None:
             calls.append(1)
             if len(calls) == after:
-                raise Stop
+                raise StopError
 
         calls.clear()
         made.check = stop
-        with pytest.raises(Stop):
+        with pytest.raises(StopError):
             list(made.tiles())
         assert len(calls) == after
         made.check = None
@@ -677,5 +676,5 @@ def test_hostile_input_to_the_core_is_an_error(
             return scene.intersector.occluded(origin, direction)[:-1]
 
     for bad in ({"face": 10_000}, {"instance": -100}, {"index": 10_000_000}, {}):
-        with pytest.raises((RenderError, InvalidSurfaceParameterError), match="hits|blocked"):
+        with pytest.raises((RenderError, InvalidSurfaceParameterError), match=r"hits|blocked"):
             run(intersector=Wrong(**bad))
