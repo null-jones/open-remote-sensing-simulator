@@ -97,8 +97,8 @@ def test_the_extract_is_never_overwritten() -> None:
             "three numbers",
             ["area.osm", "--bbox", "44.9993,-30.0012,45.0007"],
             1,
-            "error: bbox takes four numbers, south,west,north,east, in degrees, separated by commas; "
-            "got '44.9993,-30.0012,45.0007'\n",
+            "error: bbox takes four numbers, south,west,north,east, in degrees, separated by "
+            "commas; got '44.9993,-30.0012,45.0007'\n",
         ),
         (
             "spaces in place of commas",
@@ -106,7 +106,12 @@ def test_the_extract_is_never_overwritten() -> None:
             1,
             "error: bbox takes four numbers",
         ),
-        ("a negative seed", ["area.osm", "--bbox", BBOX, "--seed", "-1"], 1, "error: seed must be a whole number from 0 to"),
+        (
+            "a negative seed",
+            ["area.osm", "--bbox", BBOX, "--seed", "-1"],
+            1,
+            "error: seed must be a whole number from 0 to",
+        ),
         ("no such file", ["nowhere.osm", "--bbox", BBOX], 2, "'nowhere.osm': cannot be read:"),
         ("a folder", [".", "--bbox", BBOX], 2, "not a regular file"),
         ("not an extract", ["junk.osm", "--bbox", BBOX], 1, "junk.osm"),
