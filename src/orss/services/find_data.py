@@ -49,6 +49,7 @@ from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 import orss
 from orss._folders import data_dir, included_dir
@@ -61,6 +62,7 @@ __all__ = [
     "Finding",
     "Findings",
     "components",
+    "data_absence",
     "data_in_use",
     "doctor_report",
     "find_data",
@@ -574,7 +576,7 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
     spectra = _spectra_switch(environ)
     if spectra is None:
         release = _newest_release(data / "openspeclib")
-        note = "" if release else f"no complete release in {data / 'openspeclib'}"
+        note = _DATA_NOTE if release else f"no complete release in {data / 'openspeclib'}"
         if release is None and (release := _newest_release(included_dir() / "openspeclib")):
             note = _INCLUDED_NOTE
         spectra = Finding(RELEASE_VARIABLE, release, note=note)
@@ -700,6 +702,26 @@ def data_in_use(
         elif finding is not None and finding.path is not None:
             used[kind] = (str(finding.path), finding.note or "the checkout's data/")
     return used
+
+
+def data_absence(
+    kind: Literal["sun", "gas"],
+    environ: Mapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+) -> Literal["off", "rejected", "missing"]:
+    """Why a run has no measured sun or no gas table: ``off`` (the user's variable says none),
+    ``rejected`` (there is one that cannot be used) or ``missing``."""
+    theirs = _theirs(os.environ if environ is None else environ)
+    variable = SUN_VARIABLE if kind == "sun" else GAS_VARIABLE
+    if theirs.pop(variable, None) in ("", "synthetic"):
+        return "off"
+    findings = find_data(theirs, package_file, load=False)
+    if findings is None:
+        return "missing"
+    found = findings.sun if kind == "sun" else findings.gas
+    if found.path is None:
+        return "rejected" if "extra is not installed" in found.note else "missing"
+    return "missing" if _problem(variable, found.path) is None else "rejected"
 
 
 def _data_file(root: Path, relative: str) -> Finding | None:

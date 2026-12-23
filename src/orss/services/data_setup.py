@@ -11,6 +11,7 @@ interruption. The key is read by the build from ``HITRAN_API_KEY`` or the mode-6
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import importlib.util
 import os
@@ -20,7 +21,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from orss._folders import data_dir
 from orss._fsutil import try_lock
 from orss.atmosphere.gas_build.hitran import HitranClient, read_api_key
 from orss.errors import (
@@ -38,15 +38,16 @@ from orss.services.data import (
     Catalogue,
     DataProgress,
     DataStatus,
+    data_root,
     get_data,
     list_data,
     load_catalogue,
     mark_changed,
+    plan_install,
 )
 from orss.services.find_data import gas_table_problem
 
 __all__ = [
-    "KEY_HELP",
     "DataOverview",
     "GasBuilder",
     "SetupItem",
@@ -55,15 +56,11 @@ __all__ = [
     "data_listing",
     "data_overview",
     "fetch_data",
-    "hitran_key_is_set",
+    "hitran_key_problem",
+    "is_built",
     "plan_setup",
 ]
 
-#: two lines, for a gas table that cannot be built without a key (the command line only)
-KEY_HELP = (
-    "No HITRAN key: register (free) at https://hitran.org and copy the key from your profile page."
-    "\nSave it in ~/.config/orss/hitran_api_key and run: chmod 600 ~/.config/orss/hitran_api_key"
-)
 _NO_BUILDER = "the gas table builder is not installed (the 'gas-table' extra of ORSS)"
 _NOT_INCLUDED = "Not included in this copy of ORSS, and there is no download for it."
 _BUILD_SPACE_BYTES = 400_000_000
@@ -88,7 +85,7 @@ class SetupItem:
 
     name: str
     title: str
-    outcome: Literal["fetched", "present", "failed", "skipped"]
+    outcome: Literal["fetched", "present", "failed"]
     detail: str = ""
     reason: DataFailReason | None = None
     """For a failure: ``DataError.reason``."""
@@ -108,7 +105,7 @@ class SetupResult:
 
     @property
     def ok(self) -> bool:
-        """Nothing failed (a gas table skipped for want of a key is not a failure)."""
+        """Nothing failed."""
         return all(i.outcome != "failed" for i in self.items)
 
 
@@ -116,13 +113,21 @@ class SetupResult:
 type GasBuilder = Callable[[Path, Callable[[float, str], None], Callable[[], None]], None]
 
 
-def hitran_key_is_set() -> bool:
-    """Whether a usable key is in the environment or the key file. Its value is not returned."""
+def hitran_key_problem() -> str | None:
+    """Why there is no usable key in the environment or the key file, or ``None``. The text
+    names where it looked, never the value."""
     try:
         read_api_key()
-    except GasBuildError:
-        return False
-    return True
+    except GasBuildError as exc:
+        return str(exc)
+    return None
+
+
+def is_built(name: str, catalogue: Catalogue, *, root: Path | None = None) -> bool:
+    """Whether the data folder holds a table of the built entry ``name`` that would be used."""
+    built = next(b for b in catalogue.built if b.name == name)
+    table = data_root(root) / built.folder / built.file
+    return table.is_file() and gas_table_problem(table) is None
 
 
 def _builder_installed() -> bool:
@@ -191,9 +196,19 @@ def plan_setup(
                         raise UnknownDataError(
                             f"{name} comes with the application and cannot be downloaded"
                         )
-                    wanted |= {n for n in built.needs if listed[n].state != "installed"}
+                    wanted |= set(built.needs)  # fetched, or checked and left
     else:
         wanted = {s.name for s in listed.values() if s.needed}
+        for status in listed.values():
+            # installed is judged by size in the list; here by content, so it is repaired
+            if status.kind == "fetch" and status.state == "installed":
+                with contextlib.suppress(DataError):
+                    check = plan_install(status.name, catalogue, root=root)
+                    if check.needed:
+                        listed[status.name] = replace(
+                            status, present_bytes=(status.bytes or 0) - check.fetch_bytes
+                        )
+                        wanted.add(status.name)
     return tuple(listed[n] for n in catalogue.names() if n in wanted)
 
 
@@ -242,17 +257,14 @@ def _build(
     table = directory / built.file
     if table.is_file() and gas_table_problem(table) is None:
         return "present"
-    for name in built.needs:
-        needed = catalogue.get(name)
-        if not all((root / needed.folder / f.file).is_file() for f in needed.files):
-            raise DataError(f"the {name} file is missing; fetch it first")
+    for name in built.needs:  # by checksum: a build takes half an hour
+        if plan_install(name, catalogue, root=root).needed:
+            raise DataError(f"the {name} file is missing or damaged; fetch it first")
     if builder is _gas_builder:
         if not _builder_installed():
             raise GasBuildError(_NO_BUILDER)
-        try:
-            read_api_key()
-        except GasBuildError as exc:
-            raise GasBuildError(f"{KEY_HELP}\n({exc})") from None
+        if hitran_key_problem() is not None:
+            raise GasBuildError("there is no usable HITRAN key")
     directory.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(directory).free
     if free < _BUILD_SPACE_BYTES:
@@ -296,9 +308,7 @@ def fetch_data(
         DataError: no data folder is known.
     """
     catalogue = catalogue or load_catalogue()
-    found = root or data_dir()
-    if found is None:
-        raise DataError("no home directory is known, so there is no data folder to use")
+    found = data_root(root)
     plan = plan_setup(names, catalogue, root=found, build=build)
     found.mkdir(parents=True, exist_ok=True)
     lock = try_lock(found / ".fetch.lock")
@@ -337,7 +347,7 @@ def _fetch(
                 progress(SetupProgress(name, (before + share * weight) / total, f"{name}: {text}"))
 
         report(0.0, "starting")
-        outcome: Literal["fetched", "present", "failed", "skipped"]
+        outcome: Literal["fetched", "present", "failed"]
         detail, reason = "", None
         try:
             built = builds.get(name)
@@ -348,7 +358,7 @@ def _fetch(
                 def arrived(p: DataProgress, report: Callable[[float, str], None] = report) -> None:
                     report(p.done_bytes / p.total_bytes, p.file)
 
-                had = status.state == "installed"
+                had = not plan_install(name, catalogue, root=root).needed
                 get_data(name, catalogue, root=root, progress=arrived, cancelled=cancelled)
                 outcome = "present" if had else "fetched"
         except DataCancelledError:

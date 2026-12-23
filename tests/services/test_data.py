@@ -237,15 +237,24 @@ def test_a_206_nobody_asked_for(server: Script, root: Path) -> None:
 
 
 def test_resumed_bytes_are_checked(server: Script, root: Path) -> None:
-    """WP-2.14h AC3: a rest with wrong bytes fails the checksum, shows nothing and keeps no
-    part (review S1a)."""
-    server.plan["a.bin"] = ["cut:1000", "wrongrest"]
+    """WP-2.14h AC3: a rest with wrong bytes fails the checksum; the file is asked for again,
+    whole (WP-2.14l AC2), and if that is wrong too nothing is shown and no part kept."""
+    server.plan["a.bin"] = ["cut:1000", "wrongrest", "changed"]
     with pytest.raises(DataDownloadError):
         get(server, root)
     with pytest.raises(DataVerificationError, match="SHA-256"):
         get(server, root)
     assert not folder(root).exists()
     assert not list((folder(root).parent / ".v1.0.0.partial").glob("a.bin*"))
+
+
+def test_a_poisoned_part_costs_no_failed_run(server: Script, root: Path) -> None:
+    """WP-2.14l AC2."""
+    server.plan["a.bin"] = ["cut:1000", "wrongrest"]
+    with pytest.raises(DataDownloadError):
+        get(server, root)
+    get(server, root)
+    assert (folder(root) / "a.bin").read_bytes() == CONTENT["a.bin"]
 
 
 @pytest.mark.parametrize("target", ["http://[::1/x", "/caf\xe9", "http://ev\x1b]0;x\x07il/x"])

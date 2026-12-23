@@ -26,9 +26,11 @@ import shutil
 import socket
 import ssl
 import stat
+import threading
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
@@ -45,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 import orss
 from orss._folders import data_dir, included_dir
 from orss._fsutil import FILE_NAME_PATTERN, atomic_write, try_lock
+from orss.atmosphere.gas_build.lines import read_manifest
 from orss.errors import (
     DataBusyError,
     DataCancelledError,
@@ -52,6 +55,8 @@ from orss.errors import (
     DataError,
     DataSpaceError,
     DataVerificationError,
+    GasBuildError,
+    OrssError,
     UnknownDataError,
 )
 from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_problem
@@ -66,6 +71,7 @@ __all__ = [
     "InstallPlan",
     "ManualData",
     "Removal",
+    "data_root",
     "get_data",
     "import_data",
     "list_data",
@@ -356,7 +362,7 @@ class Removal:
     kept: tuple[str, ...]
 
 
-def _root(root: Path | None) -> Path:
+def data_root(root: Path | None) -> Path:
     found = root or data_dir()
     if found is None:
         raise DataError("no home directory is known, so there is no data folder to use")
@@ -469,18 +475,14 @@ def _manual_status(entry: ManualData, root: Path) -> DataStatus:
     )
 
 
-#: the kind of data in use (:func:`orss.services.find_data.data_in_use`) of a catalogue entry
-_KINDS = {"openspeclib": "spectra", "solar": "sun", "gas-table": "gas"}
-
-
 def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatus:
-    if (kind := _KINDS.get(status.name)) not in used:
+    if (kind := status.provides) is None or kind not in used:
         return status
     path, why = used[kind]
     state = status.state
     if status.kind != "manual" and state in ("missing", "partial"):
         state = "elsewhere"
-    notice = _notice(path) if status.name == "gas-table" else ""
+    notice = _notice(path) if status.provides == "gas" else ""
     return replace(status, state=state, in_use=path, in_use_from=why, notice=notice)
 
 
@@ -489,7 +491,7 @@ def _notice(path: str) -> str:
     try:
         with np.load(path, allow_pickle=False) as table:
             return str(json.loads(str(table["metadata"]))["source_terms"])[:2000]
-    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+    except (OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error):
         return ""
 
 
@@ -516,8 +518,11 @@ def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
     needed.update({b.name: False for b in catalogue.built if b.ready is None})
     for built in catalogue.built:
         status = by_name[built.name]
-        if built.name == "gas-table" and built.ready and status.in_use is not None:
-            needed[built.name] = _gas_rejected(status.in_use)
+        if built.provides == "gas" and built.ready and status.in_use is not None:
+            # one that was installed is judged, whatever a variable names besides
+            installed = status.state == "installed" and status.path is not None
+            own = str(Path(status.path) / built.file) if installed else status.in_use  # type: ignore[arg-type]
+            needed[built.name] = _gas_rejected(own)
     only_for_builds = {n for b in catalogue.built for n in b.needs}
     for name in only_for_builds:
         users = [b for b in catalogue.built if name in b.needs]
@@ -542,7 +547,7 @@ def list_data(
         DataError: no data folder is known.
     """
     catalogue = catalogue or load_catalogue()
-    found = _root(root)
+    found = data_root(root)
     used = data_in_use()
     listed = [
         *(_status(d, found) for d in catalogue.datasets),
@@ -555,8 +560,8 @@ def list_data(
 def mark_changed(root: Path | None = None) -> None:
     """Note that data was installed or removed, so that a running server looks again
     (:func:`orss.services.find_data.refresh_data`). Never raises: the data is in place."""
-    with contextlib.suppress(OSError, DataError):
-        folder = _root(root)
+    with contextlib.suppress(OSError, OrssError):
+        folder = data_root(root)
         folder.mkdir(parents=True, exist_ok=True)
         atomic_write(
             folder, CHANGE_MARK, secrets.token_hex(8).encode(), overwrite=True, allow_hidden=True
@@ -572,7 +577,7 @@ def _mode(path: Path) -> int | None:
 
 
 @contextlib.contextmanager
-def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
+def _alone(name: str, folder: Path) -> Iterator[None]:
     """Be the only process that writes or removes this data set."""
     for path in (folder, _partial(folder)):
         if path.is_symlink():
@@ -585,9 +590,7 @@ def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
     folder.parent.mkdir(parents=True, exist_ok=True)
     descriptor = try_lock(folder.with_name(f".{folder.name}.lock"))
     if descriptor is None:
-        raise DataBusyError(
-            f"another orss process is working on {dataset.name}; wait for it to finish"
-        )
+        raise DataBusyError(f"another orss process is working on {name}; wait for it to finish")
     try:
         yield
     finally:
@@ -734,6 +737,49 @@ def _ask(catalogue: Catalogue, file: DataFile, have: int, timeout_s: float) -> t
     return response, have
 
 
+def _ask_unless_cancelled(
+    catalogue: Catalogue,
+    file: DataFile,
+    have: int,
+    timeout_s: float,
+    cancelled: Cancelled | None,
+) -> tuple[Any, int]:
+    """:func:`_ask`, looking at ``cancelled`` while the headers are still coming: a server
+    that drips them would otherwise hold the call. An abandoned answer is closed."""
+    if cancelled is None:
+        return _ask(catalogue, file, have, timeout_s)
+    answered = threading.Event()
+    lock = threading.Lock()
+    box: list[tuple[Any, int] | BaseException] = []
+    abandoned = False
+
+    def ask() -> None:
+        result: tuple[Any, int] | BaseException
+        try:
+            result = _ask(catalogue, file, have, timeout_s)
+        except BaseException as exc:  # handed to the caller
+            result = exc
+        with lock:
+            if abandoned and not isinstance(result, BaseException):
+                result[0].close()
+            box.append(result)
+        answered.set()
+
+    threading.Thread(target=ask, name="orss-data-open", daemon=True).start()
+    while not answered.wait(0.2):
+        if cancelled():
+            with lock:
+                abandoned = True
+                for late in box:
+                    if not isinstance(late, BaseException):
+                        late[0].close()
+            _stop_if(cancelled)
+    result = box[0]
+    if isinstance(result, BaseException):
+        raise result
+    return result
+
+
 def _starts_at(response: Any, start: int, file: DataFile) -> int:
     """The byte the response begins at, after checking that it can be the file."""
     kind = response.headers.get("Content-Type", "")
@@ -776,7 +822,7 @@ def _download(
     if have == file.bytes:
         return
     cut = "the download of {} was cut off after {:.1f} of {:.1f} MB; run again to go on"
-    opened, have = _ask(catalogue, file, have, timeout_s)
+    opened, have = _ask_unless_cancelled(catalogue, file, have, timeout_s, cancelled)
     with opened as response:
         have = _starts_at(response, have, file)
         flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
@@ -853,7 +899,7 @@ def _install(
     folder, report)`` leaving a verified file in the hidden folder."""
     folder = _folder(dataset, root)
     try:
-        with _alone(dataset, folder):
+        with _alone(dataset.name, folder):
             _check_in_the_way(dataset, folder)
             staged = _partial(folder)
             done = 0
@@ -901,7 +947,7 @@ def plan_install(
         UnknownDataError, DataError: as :func:`get_data`.
     """
     dataset = (catalogue or load_catalogue()).get(name)
-    folder = _folder(dataset, _root(root))
+    folder = _folder(dataset, data_root(root))
     staged = _partial(folder)
     fetch, needed, replaces = 0, False, []
     try:
@@ -965,16 +1011,23 @@ def get_data(
 
     def from_one(file: DataFile, staged: Path, report: Callable[[int], None]) -> None:
         part = staged / f"{file.file}.part"
-        _download(catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s)
-        if _sha256(part, cancelled) != file.sha256:
+        while True:
+            resumed = bool(_size(part))
+            _download(
+                catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s
+            )
+            if _sha256(part, cancelled) == file.sha256:
+                break
             part.unlink()
+            if resumed:  # what was kept from before may be what is wrong
+                continue
             raise DataVerificationError(
                 f"{file.file} has the wrong SHA-256 checksum (damaged or changed on the way); "
                 "it was deleted. Run again"
             )
         part.replace(staged / file.file)
 
-    return _install(dataset, _root(root), fetch, progress=progress, cancelled=cancelled)
+    return _install(dataset, data_root(root), fetch, progress=progress, cancelled=cancelled)
 
 
 def import_data(
@@ -1000,7 +1053,7 @@ def import_data(
     """
     catalogue = catalogue or load_catalogue()
     dataset = catalogue.get(name)
-    found = _root(root)
+    found = data_root(root)
     if not source.is_dir():
         names = ", ".join(f.file for f in dataset.files)
         raise DataError(f"{source} is not a folder; give the folder that holds {names}")
@@ -1077,6 +1130,74 @@ def _sort_for_removal(dataset: DataSet, folder: Path) -> tuple[list[Path], list[
     return delete, keep
 
 
+def _built(catalogue: Catalogue, name: str) -> BuiltData | None:
+    return next((b for b in catalogue.built if b.name == name), None)
+
+
+def _built_for_removal(built: BuiltData, folder: Path) -> tuple[list[Path], list[Path]]:
+    """What making ``built`` leaves in ``folder``: the table, its reports, the downloaded
+    line and collision files the manifest lists (one that differs from it is kept), and the
+    unfinished parts."""
+    delete: list[Path] = []
+    keep: list[Path] = []
+    try:
+        listed = read_manifest(folder)["files"]
+        names = [built.file, "held_out.npz", "accuracy.txt", "build"]
+        if listed:
+            names.append("manifest.json")
+        for name in names:
+            if _mode(folder / name) is not None:
+                delete.append(folder / name)
+        for name, entry in listed.items():
+            if not FILE_NAME_PATTERN.fullmatch(name):
+                continue
+            path = folder / name
+            mode = _mode(path)
+            if mode is not None:
+                ours = stat.S_ISREG(mode) and _sha256(path, None) == entry.get("sha256")
+                (delete if ours else keep).append(path)
+            for extra in (f"{name}.part", f"{name}.extension", f"{Path(name).stem}.header"):
+                if (extra != f"{Path(name).stem}.header" or name.endswith(".data")) and _mode(
+                    folder / extra
+                ) is not None:
+                    delete.append(folder / extra)
+    except OSError as exc:
+        raise DataError(f"cannot read {folder}: {exc.strerror or exc}") from None
+    except GasBuildError as exc:
+        raise DataError(str(exc)) from None
+    return delete, keep
+
+
+def _remove_built(built: BuiltData, root: Path) -> Removal:
+    folder = (root / built.folder).resolve()
+    if not folder.is_dir():
+        return Removal(folder, (), ())
+    removed: list[str] = []
+    lock = try_lock(root / ".fetch.lock")  # no build or fetch at the same time
+    if lock is None:
+        raise DataBusyError("data is being fetched already; wait for it to finish or cancel it")
+    try:
+        with _alone(built.name, root / built.folder):
+            delete, keep = _built_for_removal(built, folder)
+            for path in delete:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+                removed.append(path.name)
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+    except OSError as exc:
+        raise DataError(
+            f"cannot remove {built.name} from {folder}: {exc.strerror or exc}"
+        ) from None
+    finally:
+        os.close(lock)
+    if removed:
+        mark_changed(root)
+    return Removal(folder, tuple(removed), tuple(p.name for p in keep))
+
+
 def plan_removal(
     name: str, catalogue: Catalogue | None = None, *, root: Path | None = None
 ) -> Removal:
@@ -1085,8 +1206,13 @@ def plan_removal(
     Raises:
         UnknownDataError, DataError: as :func:`get_data`.
     """
-    dataset = (catalogue or load_catalogue()).get(name)
-    folder = _folder(dataset, _root(root))
+    catalogue = catalogue or load_catalogue()
+    if built := _built(catalogue, name):
+        folder = (data_root(root) / built.folder).resolve()
+        delete, keep = _built_for_removal(built, folder)
+        return Removal(folder, tuple(p.name for p in delete), tuple(p.name for p in keep))
+    dataset = catalogue.get(name)
+    folder = _folder(dataset, data_root(root))
     try:
         delete, keep = _sort_for_removal(dataset, folder)
     except OSError as exc:
@@ -1104,14 +1230,17 @@ def remove_data(
         UnknownDataError, DataBusyError: as :func:`get_data`.
         DataError: a file cannot be deleted, or a link is in place of the set's folder.
     """
-    dataset = (catalogue or load_catalogue()).get(name)
-    folder = _folder(dataset, _root(root))
+    catalogue = catalogue or load_catalogue()
+    if built := _built(catalogue, name):
+        return _remove_built(built, data_root(root))
+    dataset = catalogue.get(name)
+    folder = _folder(dataset, data_root(root))
     removed: list[str] = []
     keep: list[Path] = []
     if not folder.parent.is_dir():
         return Removal(folder, (), ())
     try:
-        with _alone(dataset, folder):
+        with _alone(dataset.name, folder):
             delete, keep = _sort_for_removal(dataset, folder)
             for path in delete:
                 path.unlink()

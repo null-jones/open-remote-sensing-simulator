@@ -317,6 +317,7 @@ def test_nothing_else_looks(
         "services/data_setup.py",
         "services/jobs/_child.py",
         "mcp/server.py",
+        "services/datasets.py",
     }
 
     def never(*_: object, **__: object) -> None:
@@ -690,11 +691,17 @@ def test_commands_take_the_sun_and_the_gas_table_as_serve_does(package: Path) ->
     )
 
 
-def test_an_empty_sun_variable_means_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP-2.14l AC5."""
+def test_an_empty_or_unset_sun_variable_means_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l AC5: the current directory is not looked in; only the variable names a file."""
     monkeypatch.chdir(tmp_path)
-    _sun_file(tmp_path)
-    monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", "")
-    assert open_solar().spectrum.is_synthetic
-    monkeypatch.delenv("ORSS_SOLAR_SPECTRUM")
+    named = _sun_file(tmp_path)
+    for value in ("", None):
+        if value is None:
+            monkeypatch.delenv("ORSS_SOLAR_SPECTRUM")
+        else:
+            monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", value)
+        assert open_solar().spectrum.is_synthetic
+    monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(named))
     assert not open_solar().spectrum.is_synthetic

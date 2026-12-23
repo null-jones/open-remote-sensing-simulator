@@ -11,7 +11,7 @@ from typer.testing import CliRunner, Result
 
 from orss.cli.main import build_app
 from orss.materials.starter import load_starter_definition
-from orss.services import data, find_data
+from orss.services import data, data_setup, find_data
 from orss.services.run import plan
 
 
@@ -134,7 +134,7 @@ def test_ctrl_c(server: Script, root: Path, monkeypatch: pytest.MonkeyPatch) -> 
     def stop(*_: object, **__: object) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(data, "get_data", stop)
+    monkeypatch.setattr(data_setup, "get_data", stop)
     stopped = orss(server, "get", "tiny", "-y")
     assert (stopped.exit_code, "kept" in stopped.stderr) == (130, True)
 

@@ -791,7 +791,13 @@ def _plan_dataset(context: Context, args: PlanDataset) -> types.CallToolResult:
         plan = plan_project_dataset(str(root), args.dataset)
     except AssetLibraryError as exc:
         raise _without_paths(exc) from None
-    return results.result(plan.model_dump(mode="json"))
+    data = plan.model_dump(mode="json")
+    if plan.warnings:
+        data["hint"] = (
+            "Ask the user to run `orss data get` where ORSS runs; data that is switched off "
+            "comes back when its variable is unset."
+        )
+    return results.result(data)
 
 
 def _start_dataset(context: Context, args: StartDataset) -> types.CallToolResult:

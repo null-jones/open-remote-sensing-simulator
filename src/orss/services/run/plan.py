@@ -720,12 +720,7 @@ def plan_run(
         detector = detector_parameters_from_spec(sensor)
 
     if solar_1au is None:
-        sun = open_solar()
-        solar_1au = sun.spectrum
-        if sun.note:
-            warnings.append(
-                Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
-            )
+        solar_1au = open_solar().spectrum
     ground = _ground(bundle, base, scene_dir, camera, blur.margin(camera.rows, camera.columns))
     seen = bundle
     if ground is not None:

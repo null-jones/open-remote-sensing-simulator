@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from orss._fsutil import atomic_write
+from orss.atmosphere.gas_build.cia import read_cia
 from orss.atmosphere.gas_build.hitran import HitranClient, NoLinesError
 from orss.errors import GasBuildError
 
@@ -176,7 +177,11 @@ def _extend(
     except NoLinesError:
         report(f"{molecule.name}: HITRAN has no lines in {low:g} to {high:g} cm-1")
     else:
-        _check_lines(piece, molecule, low, high)
+        try:
+            _check_lines(piece, molecule, low, high)
+        except GasBuildError:
+            piece.unlink()
+            raise
         old = target.read_text(encoding="ascii").splitlines()
         have = set(old)
         new = [r for r in piece.read_text(encoding="ascii").splitlines() if r and r not in have]
@@ -276,6 +281,12 @@ def download_all(
         target = directory / name
         if not target.exists():
             client.cia_file(name, target)
+        try:
+            if not read_cia(target):
+                raise GasBuildError(f"{target} is not a HITRAN CIA file: it holds no bands")
+        except GasBuildError:
+            target.unlink()
+            raise
         manifest["files"][name] = {
             "date": today,
             "sha256": _sha256(target),

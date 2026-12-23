@@ -20,7 +20,7 @@ It lists what, how large, from where and under what terms, gives the total (abou
 | `orss data list` | what is there, what is missing, size, licence |
 | `orss data get NAME` | fetches one; `--yes` does not ask |
 | `orss data import NAME FOLDER` | installs files you fetched on another computer, with the same checks |
-| `orss data remove NAME` | deletes what ORSS installed; asks first |
+| `orss data remove NAME` | deletes what ORSS installed, for `gas-table` also the downloaded lines; asks first |
 
 Add `--json` for machines.
 

@@ -112,3 +112,17 @@ def test_wp27_a_large_build_is_refused_with_its_estimate(tmp_path: Path) -> None
         assert "confirm_long: true" in message
 
     session(tmp_path, work)
+
+
+def test_data_fetched_while_the_server_runs_is_looked_for_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l AC4: before each tool."""
+    looked: list[bool] = []
+    monkeypatch.setattr("orss.mcp.server.refresh_data", lambda: looked.append(True))
+
+    async def work(client: Client) -> None:
+        await client.call_tool("get_schema", {"kind": "dataset"})
+
+    session(tmp_path, work)
+    assert looked == [True]
