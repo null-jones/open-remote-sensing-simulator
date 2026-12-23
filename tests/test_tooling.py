@@ -608,8 +608,13 @@ def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]
         if name == "site.yml":  # WP-2.13b: only publishing is conditional, never the build
             assert [path for path, _ in conditions] == ["/jobs/deploy"]
             continue
-        if name == "release.yml":  # WP-2.14f: only the draft of a release is conditional
-            assert [path for path, _ in conditions] == ["/jobs/draft"]
+        # WP-2.14f: the Windows switch, and what depends on it (tests/test_release_workflow.py)
+        if name == "release.yml":
+            assert [path for path, _ in conditions] == [
+                "/jobs/build-windows",
+                "/jobs/assemble",
+                "/jobs/draft",
+            ]
             continue
         if name != "ci.yml":
             assert conditions == []

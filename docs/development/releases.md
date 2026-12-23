@@ -47,14 +47,16 @@ With `ORSS_RELEASE_ARCHIVE` set to the path of an archive, it tests that file an
 
 ## The release workflow
 
-`.github/workflows/release.yml` is **started by hand**, never by a push or a tag ([ADR-0008, 6.1](adr/0008-releases.md#61-the-workflow)). It asks for the version, which must equal `__version__` in `src/orss/__init__.py`, and for `dry_run`, which is on.
+`.github/workflows/release.yml` is **started by hand**, never by a push or a tag ([ADR-0008, 6.1](adr/0008-releases.md#61-the-workflow)). It asks for the version, which must equal `__version__` in `src/orss/__init__.py`, and has two switches, both on: `dry_run`, and `windows`.
 
 ```bash
 gh workflow run release.yml -f version=0.1.0.dev0                  # rehearsal: builds and tests, creates nothing
 gh workflow run release.yml -f version=0.1.0 -f dry_run=false      # a draft release, from main only
 ```
 
-A release that is drafted also needs a version without `.dev` and an entry `## 0.1.0` in `CHANGELOG.md`, which becomes the text of the release page. The workflow creates a **draft**; publishing is a click by the owner. Leave "Set as the latest release" ticked then.
+With `windows` on, a failure of the Windows build or smoke test means no draft. With `-f windows=false` the two Windows jobs are skipped, the release has two downloads, and its text says that there is no Windows file.
+
+A release that is drafted also needs a version without `.dev` and an entry `## 0.1.0` in `CHANGELOG.md` (rename `Unreleased` then), which becomes the text of the release page. The workflow creates a **draft**; publishing is a click by the owner. Leave "Set as the latest release" ticked then.
 
 | Job | What it does | Limit (min) | Guess (min) |
 |---|---|---|---|

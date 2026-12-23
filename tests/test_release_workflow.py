@@ -44,13 +44,78 @@ def _strings(node: Any, key: str) -> list[str]:
     return found
 
 
+def _runs(dry_run: bool, windows: bool, ref: str, failed: str = "") -> dict[str, str]:
+    """What becomes of each job, by GitHub's rules: a job without a status function in its
+    condition runs only if nothing before it failed or was skipped. ``failed`` names the one
+    job that fails when it runs. The conditions are the workflow's own, read as Python."""
+    results: dict[str, str] = {}
+    before: dict[str, set[str]] = {}
+    for name, job in _JOBS.items():  # the file lists a job after those it needs
+        needed = job.get("needs", [])
+        needed = [needed] if isinstance(needed, str) else needed
+        before[name] = set(needed).union(*(before[n] for n in needed))
+        condition = job.get("if", "")
+        ran = all(results[n] == "success" for n in before[name])
+        if condition:
+            expression = condition.strip().removeprefix("${{").removesuffix("}}")
+            expression = expression.replace("&&", " and ").replace("||", " or ")
+            expression = re.sub(r"!(?!=)", " not ", expression)
+            expression = re.sub(
+                r"needs\.([\w-]+)\.result", lambda m: repr(results[m[1]]), expression
+            )
+            names = {
+                "inputs_dry_run": dry_run,
+                "inputs_windows": windows,
+                "ref": ref,
+                "cancelled": lambda: False,
+            }
+            expression = expression.replace("inputs.", "inputs_").replace("github.ref", "ref")
+            met = bool(eval(" ".join(expression.split()), {"__builtins__": {}}, names))  # noqa: S307
+            ran = met if "cancelled()" in condition else ran and met
+        results[name] = ("failure" if name == failed else "success") if ran else "skipped"
+    return results
+
+
+_MAIN = "refs/heads/main"
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_the_switch_skips_windows_and_the_draft_still_happens(windows: bool) -> None:
+    results = _runs(False, windows, _MAIN)
+    for name in ("build-windows", "smoke-windows"):
+        assert results[name] == ("success" if windows else "skipped")
+    assert results["assemble"] == results["draft"] == "success"
+
+
+@pytest.mark.parametrize("job", ["build-windows", "smoke-windows"])
+def test_with_windows_on_a_failure_there_blocks_the_draft(job: str) -> None:
+    results = _runs(False, True, _MAIN, failed=job)
+    assert results["assemble"] == results["draft"] == "skipped"
+
+
+@pytest.mark.parametrize("windows", [True, False])
+@pytest.mark.parametrize(
+    "job", ["version", "check", "build-macos", "smoke-macos", "build-linux", "smoke-linux"]
+)
+def test_any_other_failure_blocks_the_draft(job: str, windows: bool) -> None:
+    assert _runs(False, windows, _MAIN, failed=job)["draft"] == "skipped"
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_a_rehearsal_and_another_branch_draft_nothing(windows: bool) -> None:
+    for results in (_runs(True, windows, _MAIN), _runs(False, windows, "refs/heads/other")):
+        assert results["assemble"] == "success"
+        assert results["draft"] == "skipped"
+
+
 def test_it_is_started_by_hand_only_and_is_a_dry_run_unless_told() -> None:
     triggers = _WORKFLOW.get("on", _WORKFLOW.get(True))
     assert set(triggers) == {"workflow_dispatch"}
     inputs = triggers["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"version", "dry_run"}
+    assert set(inputs) == {"version", "dry_run", "windows"}
     assert (inputs["version"]["type"], inputs["version"]["required"]) == ("string", True)
     assert (inputs["dry_run"]["type"], inputs["dry_run"]["default"]) == ("boolean", True)
+    assert (inputs["windows"]["type"], inputs["windows"]["default"]) == ("boolean", True)
 
 
 def test_only_the_job_that_drafts_may_write() -> None:
@@ -67,7 +132,6 @@ def test_only_the_job_that_drafts_may_write() -> None:
 def test_the_draft_job_runs_nothing_of_the_repository_and_only_drafts() -> None:
     draft = _JOBS["draft"]
     assert draft["needs"] == ["check", "assemble"]
-    assert draft["if"] == "${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}"
     used = [step["uses"].partition("@")[0] for step in draft["steps"] if "uses" in step]
     assert used == ["actions/download-artifact", "actions/attest-build-provenance"]
     create = draft["steps"][-1]["run"]

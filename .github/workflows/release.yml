@@ -2,6 +2,7 @@
 # release (WP-2.14f, ADR-0008, 6). Started by hand only, never by a push or a tag:
 #   gh workflow run release.yml -f version=0.1.0                     a rehearsal (dry run)
 #   gh workflow run release.yml -f version=0.1.0 -f dry_run=false    a draft release, from main
+# With -f windows=false no Windows file is built, and the text of the release says so.
 # Publishing the draft stays a click by the owner. No secrets, and no cache is read or written:
 # what a pull request left behind never ends up in a download. The inputs reach shell lines only
 # through environment variables. GitHub's standard runners only.
@@ -16,6 +17,10 @@ on:
         required: true
       dry_run:
         description: "Build and test only; create no release"
+        type: boolean
+        default: true
+      windows:
+        description: "Build for Windows too; if off, the release says that it has no Windows file"
         type: boolean
         default: true
 
@@ -156,6 +161,7 @@ jobs:
   build-windows:
     name: build (windows x64)
     needs: version
+    if: ${{ inputs.windows }}
     runs-on: windows-2025
     timeout-minutes: 40
     env:
@@ -246,6 +252,12 @@ jobs:
   assemble:
     name: assemble (ubuntu)
     needs: [smoke-macos, smoke-linux, smoke-windows]
+    # A Windows job that was switched off is skipped; one that failed, or did not run although
+    # it was wanted, stops the release.
+    if: >-
+      ${{ !cancelled() && needs.smoke-macos.result == 'success' &&
+      needs.smoke-linux.result == 'success' && (needs.smoke-windows.result == 'success' ||
+      (!inputs.windows && needs.smoke-windows.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -265,8 +277,11 @@ jobs:
       - name: Sums, notes and list of packages
         env:
           VERSION: ${{ inputs.version }}
+          WINDOWS: ${{ inputs.windows }}
         run: |
-          python scripts/release.py assemble release --notes notes.md
+          flags=
+          if [ "$WINDOWS" != true ]; then flags=--no-windows; fi
+          python scripts/release.py assemble release --notes notes.md $flags
           uv export --locked --no-dev --extra solar --format cyclonedx1.5 \
             --output-file "release/ORSS-$VERSION.cdx.json"
           cat release/SHA256SUMS
@@ -283,7 +298,10 @@ jobs:
   draft:
     name: draft release
     needs: [check, assemble]
-    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    # The status is asked for by name: a skipped Windows job further up would else skip this one.
+    if: >-
+      ${{ !cancelled() && needs.check.result == 'success' && needs.assemble.result == 'success' &&
+      !inputs.dry_run && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

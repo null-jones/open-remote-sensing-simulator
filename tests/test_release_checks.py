@@ -127,6 +127,26 @@ def test_assemble_refuses_what_is_not_the_three_downloads(tmp_path: Path, fault:
     assert not (folder / "SHA256SUMS").exists()
 
 
+def test_without_windows_there_is_no_windows_file_and_the_page_says_so(tmp_path: Path) -> None:
+    folder = _downloads(tmp_path / "r")
+    with pytest.raises(release.ReleaseError, match=r"not expected \['ORSS-windows"):
+        release.assemble(folder, windows=False)
+    (folder / release.WINDOWS_ARCHIVE).unlink()
+    (folder / f"{release.WINDOWS_ARCHIVE}.sha256").unlink()
+    with pytest.raises(release.ReleaseError, match="missing"):
+        release.assemble(folder)
+    sums = release.assemble(folder, windows=False).read_text()
+    assert "windows" not in sums
+    assert len(sums.splitlines()) == 2
+    root = _project(tmp_path / "p", "0.1.0", "## 0.1.0\n\n- first\n")
+    assert release.NO_WINDOWS in release.notes("0.1.0", root, windows=False)
+    assert release.NO_WINDOWS not in release.notes("0.1.0", root)
+
+
+def test_the_changelog_of_this_checkout_has_an_unreleased_part() -> None:
+    assert release.changelog_entry("Unreleased")
+
+
 # --------------------------------------------------------------------------- the smoke test
 
 
