@@ -3,6 +3,7 @@ the labels. Needs ORSS_ASSET_LIBRARY, ORSS_OPENSPECLIB_DIR and Mitsuba."""
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -33,10 +34,9 @@ def test_wp24g3_2_the_forecast_is_the_labelled_vehicles_half_inside(
     # labels come from the geometry: few samples make the renders quick and change no label
     spec = spec.model_copy(
         update={
-            "sensor": spec.sensor.model_copy(update={"chip_px": 64}),
             "samples_per_pixel": spec.samples_per_pixel.model_copy(
                 update={"car_park": 4, "lawn": 4}
-            ),
+            )
         }
     )
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", REAL_SPECTRA)
@@ -57,5 +57,6 @@ def test_wp24g3_2_the_forecast_is_the_labelled_vehicles_half_inside(
     for path in sorted((tmp_path / "set" / "chips").glob("*/annotations.json")):
         found = json.loads(path.read_text("utf-8"))
         labelled += sum(a["inside_fraction"] >= 0.5 for a in found["annotations"])
-    assert labelled > 20  # the set has vehicles to count
+    assert labelled > 20  # images of the size the set is first given hold many
+    sys.stdout.write(f"seed {seed}: forecast {said}, labelled at least half inside {labelled}\n")
     assert abs(said - labelled) <= max(2, 0.1 * labelled), (said, labelled)

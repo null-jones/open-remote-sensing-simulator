@@ -37,6 +37,7 @@ from orss.services.dataset_kinds import (
     dataset_kinds,
     kind_of,
 )
+from orss.services.models import NeededModel
 
 __all__ = [
     "FEW_TEST_OBJECTS",
@@ -257,11 +258,8 @@ def data_needs() -> tuple[tuple[Need, str], ...]:
     return tuple(out)
 
 
-def model_needs(requests: Mapping[str, bool]) -> Need | None:
-    """The published models of ``requests`` as one need."""
-    from orss.services.models import needed_models
-
-    found = needed_models(requests).models
+def model_needs(found: Sequence[NeededModel]) -> Need | None:
+    """The published models ``found`` missing, as one need."""
     if not found:
         return None
     licences = ", ".join(sorted({m.licence for m in found}))

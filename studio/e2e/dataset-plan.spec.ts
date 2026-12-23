@@ -62,14 +62,11 @@ test('WP-2.4g3.3 twenty images are marked few, and the number proposed is not', 
 });
 
 test('WP-2.4g3.4 without spectra the plan names them', async ({ page, playwright }) => {
+  // every data variable is empty (NO_DATA), and the data folder is a fresh one
   const home = mkdtempSync(path.join(tmpdir(), 'orss-e2e-home-'));
   const server = new Server(await freePort(), {
     HOME: home,
     XDG_DATA_HOME: path.join(home, 'data'),
-    ORSS_OPENSPECLIB_DIR: undefined,
-    ORSS_MATERIAL_PACK: undefined,
-    ORSS_SOLAR_SPECTRUM: undefined,
-    ORSS_GAS_TABLE: undefined,
   });
   await server.start();
   const request = await playwright.request.newContext({ baseURL: server.url });
@@ -141,8 +138,14 @@ test('WP-2.4g3.1 and .2: the time measured here holds the rest, the forecast the
     const taken = chips
       .filter((chip: { state: string }) => chip.state === 'made')
       .reduce((sum: number, chip: { seconds: number }) => sum + chip.seconds, 0);
-    expect(taken, JSON.stringify(plan.time)).toBeGreaterThanOrEqual(plan.time.low_s);
-    expect(taken, JSON.stringify(plan.time)).toBeLessThanOrEqual(plan.time.high_s);
+    const seconds = chips.map(
+      (chip: { state: string; recipe: string; seconds: number }) =>
+        `${chip.state} ${chip.recipe} ${chip.seconds}`,
+    );
+    const said_time = `${JSON.stringify(plan.time)} ${JSON.stringify(seconds)}`;
+    console.log(said_time);
+    expect(taken, said_time).toBeGreaterThanOrEqual(plan.time.low_s);
+    expect(taken, said_time).toBeLessThanOrEqual(plan.time.high_s);
 
     const folder = path.join(
       server.workspace,

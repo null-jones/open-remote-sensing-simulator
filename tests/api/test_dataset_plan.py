@@ -4,6 +4,7 @@ of them, and what is missing."""
 # ruff: noqa: F811 - the fixtures are imported from the other test modules
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from orss.services.dataset_forecast import model_needs, time_estimate
 from orss.services.datasets import load_dataset
 from orss.services.jobs.models import OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY
+from orss.services.models import NeededModel
 
 
 def plan(api: httpx.Client, name: str = "cars") -> dict[str, Any]:
@@ -157,8 +159,12 @@ def test_wp24g3_4_without_spectra_needs_names_them_and_one_request_gets_them(
 
 
 def test_wp24g3_4_models_are_one_need_with_their_size() -> None:
-    assert model_needs({}) is None
-    assert model_needs({"nothing_of_the_index": False}) is None
+    assert model_needs(()) is None
+    car = NeededModel("a", "A car", "vehicle", False, 10, "x", "CC0-1.0", "https://x.invalid")
+    need = model_needs([car, replace(car, id="b", download_bytes=5)])
+    assert need is not None
+    assert (need.what, need.title, need.bytes) == ("models", "2 3D models", 15)
+    assert need.licence == "CC0-1.0"
 
 
 def test_wp24g3_4_the_job_gets_data_and_then_models(monkeypatch: pytest.MonkeyPatch) -> None:

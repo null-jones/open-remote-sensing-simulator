@@ -100,7 +100,6 @@ CONFIRM_DISK_SHARE = 0.5
 _CHIP_FIXED_S = 19.0
 _CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
 _OUTPUT = "dataset"
-_PLAN_SCENES = 500
 _TIMED_OPERATIONS = (OPERATION, PREVIEW_OPERATION)
 _PAGE = 50
 _IDS_PER_CAUSE = 10
@@ -421,7 +420,6 @@ def plan_project_dataset(
         objects: also the expected objects per class, which takes some seconds more.
     """
     from orss.services.datasets import input_warnings, plan_dataset
-    from orss.services.models import dataset_requests
     from orss.services.recipes import asset_library
 
     spec = _document(root, name)
@@ -432,7 +430,7 @@ def plan_project_dataset(
     made = {k for k in made if int(k) < spec.count}
     time = _time(runner, slug, root, spec, made)
     data = tuple(need for need, _ in data_needs())
-    needed_model = model_needs(dataset_requests(spec, library, scenes=_PLAN_SCENES))
+    needed_model = model_needs(planned.missing_models)
     needs = data + (() if needed_model is None else (needed_model,))
     free = shutil.disk_usage(root).free
     confirm = bool(_why_confirm(seconds, disk, free))
