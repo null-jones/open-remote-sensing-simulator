@@ -337,8 +337,9 @@ print("\n".join(report.lines()))
 - Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.
-- Surfaces in a scene are Lambertian, and leaves also transmit. Layered surfaces (wear, patches,
-  damage) are rendered. Gloss, glass and bare metal cannot yet be written in a scene.
+- Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
+  bare metal ([specs.md](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
+  damage) are rendered. Glossy paint cannot yet be written in a scene.
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([specs.md](specs.md)).

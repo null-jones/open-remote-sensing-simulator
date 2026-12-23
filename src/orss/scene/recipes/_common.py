@@ -80,8 +80,8 @@ class RecipeParams(BaseModel):
     )
     glossy: bool = Field(
         default=False,
-        description="Glass windows and bare galvanised metal (roofs, lamp posts) that reflect "
-        "sun and sky, from tables of optical constants. Slower; off, they are matte.",
+        description="Glass windows that reflect sun and sky, from tables of optical constants. "
+        "Slower; off, they are matte.",
     )
     classes: dict[str, str] | None = Field(
         default=None,
@@ -230,16 +230,10 @@ NATURAL = (
 
 
 # Roughness is GGX alpha. Glass 0.01 is the sharpest the renderer takes beside a mirror: float
-# glass is flat to about 1 mrad, far sharper still. No published alpha was found for weathered or
-# hot-dip galvanised steel; 0.35 is a choice that keeps it from mirroring (docs/guides/recipes.md).
-_METAL_ROUGHNESS = 0.35
-
-
+# glass is flat to about 1 mrad, far sharper still.
 def _glass(tint: str, thickness_mm: float) -> Document:
     return {"type": "glass", "glass": tint, "thickness_mm": thickness_mm, "roughness": 0.01}
 
-
-_ZINC: Document = {"type": "metal", "metal": "zinc", "roughness": _METAL_ROUGHNESS}
 
 GLOSSY: dict[str, Document] = {
     # thicknesses are assumptions: 4 mm for windows, 5 mm (laminated) for windscreens; the
@@ -247,14 +241,12 @@ GLOSSY: dict[str, Document] = {
     "glass": _glass("clear", 4.0),
     "windscreen": _glass("clear", 5.0),
     "side_window": _glass("green", 4.0),
-    # galvanised steel is zinc to the light; new zinc, so brighter than weathered posts
-    "galvanised": _ZINC,
-    "roof_metal": _ZINC,
-    "lamp_post": _ZINC,
 }
-"""The roles that are glass or bare metal with ``glossy``, unless ``classes`` names a class."""
+"""The roles that are glass with ``glossy``, unless ``classes`` names a class. No role is a
+bare metal: galvanised, coated or weathered metal scatters diffusely through its oxide layer
+and keeps its spectrum. Bare metal is used only where a document asks for it."""
 
-_MATTE = {"windscreen": "glass", "side_window": "glass", "lamp_post": "metal"}
+_MATTE = {"windscreen": "glass", "side_window": "glass"}
 """Roles told apart only for ``glossy``: the matte role each is without it."""
 
 
@@ -309,10 +301,6 @@ class Materials:
             self.illustrative.append(key)
         return key
 
-    def bare(self, role: str) -> bool:
-        """Whether the role is glass or bare metal, which have no brightness to vary."""
-        return self._glossy and role in GLOSSY and role not in self._classes
-
     def __call__(self, role: str) -> str:
         """The id of the material of a role, adding it to the table."""
         if not self._glossy and role not in self._classes:
@@ -320,7 +308,7 @@ class Materials:
         if role in self._ids:
             return self._ids[role]
         source = self._classes.get(role, self._roles.get(role))
-        if self.bare(role):
+        if self._glossy and role in GLOSSY and role not in self._classes:
             self.table[role] = dict(GLOSSY[role])
             self._ids[role] = role
             return role

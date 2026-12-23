@@ -38,8 +38,9 @@ EXAMPLE_NOTES: dict[str, str] = {
     "scene": _SHARED_NOTE
     + " Parts of one thing share group, instance_id and semantic_class (the truck)."
     + " A material can instead name a measured class, {type: class, class: paint.automotive.red} "
-    "(an unknown class is refused with near matches). Glass and bare metal are "
-    "{type: glass, glass: green} and {type: metal, metal: zinc, roughness: 0.2}. A scatter "
+    "(an unknown class is refused with near matches). Glass is "
+    "{type: glass, glass: green}; polished, unweathered metal is {type: metal, metal: aluminium, "
+    "roughness: 0.2} (weathered metal stays a spectrum). A scatter "
     "block places many copies "
     "(rows or random): see detail=json_schema.",
     "sensor": _SHARED_NOTE

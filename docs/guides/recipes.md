@@ -24,16 +24,15 @@ amounts with no published source are marked "chosen".
 pack and draws the rest by hand; materials whose id starts with `illustrative_` are not
 measurements. `measured` uses measured asphalt and concrete too; `illustrative` uses none.
 
-**Glossy.** By default everything is matte. With `glossy: true` the recipes use physical glass and bare metal ([glass and bare metal](specs.md#glass-and-bare-metal)); a role you name in `classes` keeps your choice. Renders are slower.
+**Glossy.** By default everything is matte. With `glossy: true` the recipes use physical glass for windows and car glass ([glass and bare metal](specs.md#glass-and-bare-metal)); a role you name in `classes` keeps your choice. Renders are slower.
 
 | Role | Becomes | Roughness (GGX alpha) | Where the roughness comes from |
 |---|---|---|---|
 | Building windows | clear glass, 4 mm | 0.01 | Float glass is flat to about 1 mrad (Sandia report CSP-1598 on solar-mirror glass, seen only in a search summary). 0.01 is the smallest rough value, rougher than that: a choice |
 | Windscreens | clear glass, 5 mm | 0.01 | As above |
 | Car side windows | green glass, 4 mm | 0.01 | As above |
-| Galvanised roofs, roof units, lamp posts | zinc | 0.35 | **A choice, with no source.** No published value was found for galvanised steel. It keeps the metal from mirroring |
 
-The thicknesses and the green tint are assumptions. The zinc is new and clean, so it is brighter than a weathered post; the tables have no weathered zinc or rusted steel. Painted metal stays paint. Other bare metal slots and the drains keep their drawn spectra.
+The thicknesses and the green tint are assumptions. Metal roofs, lamp posts, guard rails and other galvanised or painted metal keep their spectra: their oxide and carbonate layer or paint scatters light diffusely, which a bare metal does not.
 
 The hand-drawn spectra of green vegetation (`grass_lush`, `grass_thin`, `needles`, `weeds`,
 `leaves`) now have the red absorption and the red edge; before, red came out brighter than green

@@ -850,7 +850,7 @@ def _islands(
             lamp = {
                 "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
                 "transform": {"translation_m": [*centre, KERB_HEIGHT_M + 3.0]},
-                "material": use("lamp_post"),
+                "material": use("metal"),
                 "semantic_class": "pole",
             }
             taken = (centre[0], 0.12, 0.12)

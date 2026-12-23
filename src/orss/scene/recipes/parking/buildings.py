@@ -252,9 +252,7 @@ def roof(
             layers += markings_layers("seam_patches", tone, patches, 0.9)
     grates = [paint_segment(place(s - 0.12, v), place(s + 0.12, v), 0.24) for s, v, _ in drains]
     layers += markings_layers("outlets", use("sealant"), grates, 1.0)
-    base: Document = {"material": use(kind)}
-    if not use.bare(kind):
-        base["brightness"] = {"cv": cv, "scales_m": scales}
+    base = {"material": use(kind), "brightness": {"cv": cv, "scales_m": scales}}
     return {"type": "layered", "base": base, "layers": layers}
 
 

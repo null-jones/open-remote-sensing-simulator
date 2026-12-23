@@ -173,7 +173,7 @@ def site_planting(
                 {
                     "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
                     "transform": {"translation_m": [mm(at[0]), mm(at[1]), mm(foot + 3.0)]},
-                    "material": use("lamp_post"),
+                    "material": use("metal"),
                     "semantic_class": "pole",
                 },
             )
