@@ -21,7 +21,7 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 
 from orss.errors import (
@@ -34,7 +34,7 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.scene.catalog import MaterialCatalog
-from orss.scene.spec.models import SceneSpec
+from orss.scene.spec.models import SceneSpec, TableLayout
 from orss.services._common import (
     BIDI_CHARACTERS,
     DEFAULT_PAGE,
@@ -176,8 +176,22 @@ def _catalog() -> MaterialCatalog:
     return MaterialCatalog.of(classes=load_taxonomy().classes)
 
 
+def _is_file_below(base: Path, relative: str) -> bool:
+    """Whether ``relative`` names a regular file below ``base``, through no symbolic link."""
+    parts = PurePosixPath(relative).parts
+    walked = base
+    if not parts or ".." in parts or PurePosixPath(relative).is_absolute():
+        return False
+    for part in parts:
+        walked = walked / part
+        if walked.is_symlink():
+            return False
+    return walked.is_file()
+
+
 def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
-    """A warning for every mesh the scene names that is not a file under ``documents/scenes``."""
+    """A warning for every mesh or table the scene names that is not a file under
+    ``documents/scenes``."""
     if not isinstance(scene, SceneSpec):
         return []
     base = layout.documents_dir("scene")
@@ -194,15 +208,7 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
         mesh = getattr(geometry, "path", None)
         if mesh is None or len(issues) >= MAX_ISSUES:
             continue
-        parts = PurePosixPath(mesh).parts
-        walked = base
-        found = bool(parts) and ".." not in parts and not PurePosixPath(mesh).is_absolute()
-        for part in parts if found else ():
-            walked = walked / part
-            if walked.is_symlink():
-                found = False
-                break
-        if not (found and walked.is_file()):
+        if not _is_file_below(base, mesh):
             issues.append(
                 Issue(
                     "scene",
@@ -212,6 +218,24 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
                     "nothing can be simulated until it is there. Use a box, plane, sphere or "
                     "cylinder instead, or put the file there",
                     mesh,
+                    severity=Severity.WARNING,
+                    source=source,
+                )
+            )
+    for key, entry in scene.scatter.items():
+        if not isinstance(entry.layout, TableLayout) or len(issues) >= MAX_ISSUES:
+            continue
+        path = entry.layout.path
+        if not _is_file_below(base, path):
+            issues.append(
+                Issue(
+                    "scene",
+                    json_pointer(["scatter", key, "layout", "path"]),
+                    IssueCode.REFERENCE_NOT_FOUND,
+                    f"there is no file documents/scenes/{escape_text(path, 200)} in the project; "
+                    "nothing can be simulated until it is there. Import the table with "
+                    "`orss scene import-table` beside the project's scenes",
+                    path,
                     severity=Severity.WARNING,
                     source=source,
                 )

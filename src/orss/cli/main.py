@@ -305,6 +305,31 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
     scene_app.add_typer(new_app)
     _add_recipe_commands(new_app)
 
+    @scene_app.command("import-table")
+    def import_table_command(
+        table: Annotated[Path, typer.Argument(help="CSV: id,choice,x_m,y_m,heading_deg.")],
+        beside: Annotated[
+            Path,
+            typer.Option(help="The scene document, or its folder, that will name the table."),
+        ],
+    ) -> None:
+        """Copy a table of places beside a scene and print the layout that names it."""
+        from orss.errors import OrssError, SpecError
+        from orss.services.specs.tables import import_table
+
+        folder = beside if beside.is_dir() else beside.parent
+        try:
+            found = import_table(table, folder)
+        except SpecError as exc:
+            for issue in exc.issues:
+                typer.echo(f"error: {issue.message}", err=True)
+            raise typer.Exit(code=1) from None
+        except (OrssError, OSError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        typer.echo(f"wrote {found.path}: {found.rows} places; choices: {', '.join(found.choices)}")
+        typer.echo(f"layout: {{type: table, path: {found.path}, sha256: {found.sha256}}}")
+
     dataset_app = typer.Typer(
         name="dataset",
         help="Datasets of labelled chips: plan, build, check (docs/guides/datasets.md).",

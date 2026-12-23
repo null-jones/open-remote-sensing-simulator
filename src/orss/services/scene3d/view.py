@@ -430,9 +430,15 @@ class _Placed:
     extras: dict[str, object] = field(default_factory=dict)
 
 
-def _scatter_of(name: str, scatter_ids: tuple[str, ...]) -> str | None:
+def _scatter_of(
+    name: str, scatter_ids: tuple[str, ...], table_ids: tuple[str, ...] = ()
+) -> str | None:
+    """The scatter entry the object called ``name`` is a copy of: ``<entry>-<number>``, or for
+    an entry of ``table_ids`` ``<entry>-<row id>``."""
     prefix, _, number = name.rpartition("-")
-    return prefix if number.isdigit() and prefix in scatter_ids else None
+    if prefix in table_ids or (number.isdigit() and prefix in scatter_ids):
+        return prefix
+    return None
 
 
 def _material_name(obj: SceneObject) -> str:
@@ -773,6 +779,7 @@ def view_of(
     revision: str,
     mesh_bounds: Mapping[str, Bounds],
     scatter_ids: tuple[str, ...] = (),
+    table_ids: tuple[str, ...] = (),
     camera: Camera | None = None,
     sun: ViewSun | None = None,
     geometry: GeometryReport | None = None,
@@ -913,7 +920,7 @@ def view_of(
         flagged = tuple(problem_of.get(object_id, ()))
         if not flagged and object_id in report.flagged:
             flagged = ("a geometry check names this object; see the run's checks",)
-        scatter = _scatter_of(object_id, scatter_ids)
+        scatter = _scatter_of(object_id, scatter_ids, table_ids)
         common: dict[str, object] = {
             "id": object_id,
             "scatter": scatter,

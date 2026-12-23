@@ -20,7 +20,7 @@ from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
-from orss.scene.scatter import Bounds, expand_scatter
+from orss.scene.scatter import Bounds, Tables, expand_scatter
 from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.terrain import post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
@@ -640,6 +640,7 @@ def check_geometry(
     mesh_bounds: Mapping[str, Bounds] | None = None,
     scatter_ids: Collection[str] = (),
     terrain: TerrainSurface | None = None,
+    tables: Tables | None = None,
 ) -> GeometryReport:
     """Layout warnings for a scene, and with a ``sensor`` for what its camera sees.
 
@@ -652,6 +653,8 @@ def check_geometry(
             :func:`orss.services.specs.crosscheck.read_mesh_extents`). Objects with a mesh
             that is missing from it are left out, and the report says so.
         scatter_ids: scatter entries already expanded into ``scene``.
+        tables: the rows of each table entry that is not expanded yet (see
+            :func:`orss.services.specs.tables.read_tables`).
 
     Returns:
         Counts, the extent of the objects and the problems (:data:`CONTACT_TOLERANCE_M` and the
@@ -664,7 +667,7 @@ def check_geometry(
     meshes = mesh_bounds or {}
     if scene.scatter:
         scatter_ids = tuple(scene.scatter)
-        scene = expand_scatter(scene, meshes)
+        scene = expand_scatter(scene, meshes, tables)
     items = instances_of(scene, meshes)
     found = _Found([], {})
     notes: list[str] = []
