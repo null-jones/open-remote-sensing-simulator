@@ -160,6 +160,15 @@ complete local library gives the same scene and the same hashes as before.
 `ORSS_PUBLISHED_MODELS=off` (or `false`, `no`; `on`, `true`, `yes`; anything else is refused)
 leaves it out: then only your own libraries count, and without one there are simple shapes.
 
+After writing such a scene, `orss scene new` says in one line what is missing and how large,
+with the command that gets it (`orss data get models --scene FILE`). The MCP tool `new_scene` and
+the HTTP car park example answer with the same as fields (`missing_models`). In the Studio one
+button, **Get models**, fetches them; if the site cannot be reached, **Use simple shapes** beside
+**Try again** writes the car park example again from the same recipe and seed without published
+models, with **Undo**. It is offered only for the example as it was written; a scene that was
+changed, or written by `new_scene` or the command line, is written again with
+`ORSS_PUBLISHED_MODELS=off`.
+
 A scene drawn with published models that are not here yet can be saved, checked and changed, but
 not simulated: the run is refused when it is submitted, with the ids and the size
 (`missing_models`). That holds for the car park example too. A model counts as there only when

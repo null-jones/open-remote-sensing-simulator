@@ -4,7 +4,7 @@ You bring an OpenStreetMap extract of a place; you get a scene of its ground, ro
 
 ## Do this first
 
-1. Save an extract of a small area as `area.osm` (for example with **Export** on openstreetmap.org). ORSS downloads nothing.
+1. Save an extract of a small area as `area.osm` (for example with **Export** on openstreetmap.org). ORSS does not download maps.
 2. Build the scene. The box is south, west, north, east, in degrees; change it to your area:
 
 <!-- run -->
@@ -21,9 +21,10 @@ assumed elsewhere: car parks bay positions (1 of 1), car parks cars (1 of 1), le
 unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
 -v lists all 20 lines
 Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
+note: 12 3D models of this scene are not here (79.3 MB to download); `orss data get models --scene scene.json` gets them
 ```
 
-The report says what the map did not state and ORSS assumed, and how much that is mapped is not drawn. Read it; `-v` lists every item. The last line is the credit you owe (see below).
+The report says what the map did not state and ORSS assumed, and how much that is mapped is not drawn. Read it; `-v` lists every item. The credit line is what you owe (see below). The last line says which of the published 3D models (cars, trees) the scene still needs; step 4 gets them.
 
 `-o` takes `.json` or `.yaml`; an existing file is replaced only with `--overwrite`. The extract may be OSM XML, `.osm.pbf` or Overpass JSON. A box outside the extract is refused, and `--allow-empty` writes bare ground where nothing is mapped. To change widths and heights (`BuilderOptions`), call `orss.services.osm_scene.scene_from_extract` from Python.
 
@@ -39,7 +40,16 @@ atmosphere: {preset: midlatitude_summer_clear}
 seed: 1
 ```
 
-4. Check, without rendering:
+4. Get the 3D models the scene draws (step 2 said how large). The command lists them with their authors and licences and asks before it downloads:
+
+<!-- models -->
+```bash
+orss data get models --scene scene.json
+```
+
+Without a network, build the scene with simple box cars and no plants instead: run step 2 again with `ORSS_PUBLISHED_MODELS=off` before the command and `--overwrite` after it.
+
+5. Check, without rendering:
 
 <!-- run -->
 ```bash
@@ -61,19 +71,21 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 29 (29 in view, 0 partly, 0 out of view)
-  extent: east -67.599 to 62.108, north 8.34 to 59.0006, up 0 to 7.03979 m
+  extent: east -68.6349 to 62.108, north 7.45225 to 58.9687, up 0 to 7.03979 m
+  note: meshes are judged by their oriented bounding box, so approximately
 No geometry problems.
-Document warnings (5):
+Document warnings (6):
   [unverified_reference] scene/materials/aggregate/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
   [unverified_reference] scene/materials/asphalt/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
   [unverified_reference] scene/materials/concrete_paver/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
   [unverified_reference] scene/materials/concrete_tile_r006/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
   [unverified_reference] scene/materials/metal_light/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/plant_leaves/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
 ```
 
 These warnings go away when the spectra are there.
 
-5. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+6. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
 
 ```bash
 orss run run.yaml --preview -o out
@@ -105,7 +117,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 - Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
 - Trees in woods and gardens.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
-- Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle models come from the asset library given to the builder, else boxes.
+- Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
 
 **Not built yet**
