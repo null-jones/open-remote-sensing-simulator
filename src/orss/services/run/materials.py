@@ -295,6 +295,14 @@ class RunSpectra:
             "there, another class, or a material pack with a spectrum measured there"
         )
 
+    def _absent(self) -> str:
+        """What the pack's missing data files take away, for a refusal; empty if complete."""
+        if self.pack is None or not self.pack.absent_files:
+            return ""
+        from orss.materials.parts import absent_note
+
+        return f". {absent_note(self.pack)}"
+
     def check(self, source: SpectrumSpec, document: str, path: str) -> None:
         """Refuse a class or library source the run cannot draw from."""
         if self.strict and isinstance(source, ClassSpectrum | LibrarySpectrum):
@@ -317,7 +325,7 @@ class RunSpectra:
                             IssueCode.UNKNOWN_REFERENCE,
                             f"no spectrum of class {source.class_id!r} in the material pack "
                             f"covers this run{why}. It has "
-                            f"{', '.join(available) or 'no class that does'}",
+                            f"{', '.join(available) or 'no class that does'}{self._absent()}",
                             source.class_id,
                         )
                     ]
@@ -335,7 +343,8 @@ class RunSpectra:
                             IssueCode.UNKNOWN_REFERENCE,
                             f"spectrum {first!r} is not in the material pack, or is not "
                             "measured over the wavelengths this run needs"
-                            + self._why_not(lambda spectrum_id, _: spectrum_id == first),
+                            + self._why_not(lambda spectrum_id, _: spectrum_id == first)
+                            + self._absent(),
                             first,
                         )
                     ]

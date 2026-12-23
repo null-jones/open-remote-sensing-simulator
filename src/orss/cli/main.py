@@ -254,7 +254,7 @@ def build_app(
             Path | None,
             typer.Option(
                 "--pack",
-                help="Material pack; default $ORSS_MATERIAL_PACK, or the starter pack built from "
+                help="Material pack or data folder; default $ORSS_MATERIAL_PACK, or the pack built from "
                 "$ORSS_OPENSPECLIB_DIR.",
             ),
         ] = None,
