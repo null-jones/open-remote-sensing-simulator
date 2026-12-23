@@ -393,8 +393,8 @@ def _simulate(
 ) -> _Simulated:
     """Atmosphere, render, assembly and instrument."""
     outputs = _outputs(plan)
-    tell(0.0, _atmosphere_stage(plan))
     views, one_view_reason = frame_views(plan)
+    tell(0.0, _atmosphere_stage(plan, views))
     nodes: dict[ViewNode, AtmosphereTables] = {}
     view_angle = None
     if views is None:
@@ -531,9 +531,14 @@ def _noise(
     return out
 
 
-def _atmosphere_stage(plan: RunPlan) -> str:
+def _atmosphere_stage(plan: RunPlan, views: FrameViews | None) -> str:
     """What the atmosphere step is about to do, said before the wait."""
-    if plan.atmosphere.tables_are_cached():
+    cached = (
+        plan.atmosphere.tables_are_cached()
+        if views is None
+        else plan.atmosphere.view_tables_are_cached(views.nodes)
+    )
+    if cached:
         return "reading the atmosphere from the cache"
     if plan.atmosphere.gas_table_sha256 is None:
         return "computing the atmosphere"

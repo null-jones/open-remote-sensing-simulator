@@ -47,6 +47,7 @@ from orss.services.table_cache import (
     cached_compute,
     cached_views,
     has_entry,
+    has_view_entries,
 )
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
@@ -173,6 +174,10 @@ class AtmosphereSetup:
     def tables_are_cached(self) -> bool:
         """Whether :meth:`compute_tables` on the setup's grid will read them from the cache."""
         return has_entry(self.backend, self.state, self.geometry, self.grid)
+
+    def view_tables_are_cached(self, nodes: Iterable[ViewNode]) -> bool:
+        """Whether :meth:`compute_view_tables` will read every node from the cache."""
+        return has_view_entries(self.backend, self.state, self.geometry, self.grid, nodes)
 
     def compute_tables(self, grid: SpectralGrid | None = None) -> AtmosphereTables:
         """``backend.compute(state, geometry, grid)``, on the resolved grid by default (pass a

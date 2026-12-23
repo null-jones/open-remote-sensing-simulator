@@ -45,6 +45,7 @@ __all__ = [
     "cached_compute",
     "cached_views",
     "has_entry",
+    "has_view_entries",
     "table_cache_root",
 ]
 
@@ -137,6 +138,42 @@ def has_entry(
     return (root / _fingerprint() / f"{key}.npz").is_file()
 
 
+def has_view_entries(
+    backend: Backend,
+    state: AtmosphereState,
+    geometry: SunViewGeometry,
+    grid: SpectralGrid,
+    nodes: Iterable[ViewNode],
+) -> bool:
+    """:func:`has_entry` for every node :func:`cached_views` would be asked for."""
+    root = table_cache_root()
+    if root is None:
+        return False
+    folder = root / _fingerprint()
+    return all(
+        (
+            folder
+            / (
+                cache_key(
+                    backend.name,
+                    backend.version,
+                    backend_class_name(backend),
+                    state,
+                    node.geometry(geometry),
+                    grid,
+                    _view_entry(node),
+                )
+                + ".npz"
+            )
+        ).is_file()
+        for node in view_nodes(nodes)
+    )
+
+
+def _view_entry(node: ViewNode) -> tuple[int, int, int]:
+    return (VIEW_LATTICE_VERSION, node.zenith_index, node.azimuth_index)
+
+
 def cache_problem() -> str | None:
     """Why the cache that is switched on cannot be used, or ``None``."""
     root = table_cache_root()
@@ -190,11 +227,8 @@ def cached_views(
     if root is None or cache is None:
         return backend.compute_views(state, geometry, grid, wanted)
 
-    def entry(node: ViewNode) -> tuple[int, int, int]:
-        return (VIEW_LATTICE_VERSION, node.zenith_index, node.azimuth_index)
-
     found = {
-        node: cache.get(backend, state, node.geometry(geometry), grid, entry(node))
+        node: cache.get(backend, state, node.geometry(geometry), grid, _view_entry(node))
         for node in wanted
     }
     missing = [node for node, tables in found.items() if tables is None]
@@ -202,7 +236,7 @@ def cached_views(
         for node, tables in backend.compute_views(state, geometry, grid, missing).items():
             found[node] = tables
             try:
-                cache.put(tables, backend, entry(node))
+                cache.put(tables, backend, _view_entry(node))
             except (CacheStoreError, CacheEntryPathError) as exc:
                 warnings.warn(
                     CacheStoreWarning(f"computed tables returned but not cached: {exc}"),
@@ -216,7 +250,7 @@ def cached_views(
             state,
             node.geometry(geometry),
             grid,
-            entry(node),
+            _view_entry(node),
         )
         with contextlib.suppress(OSError):
             os.utime(cache.directory / f"{key}.npz")  # used now: trimmed last

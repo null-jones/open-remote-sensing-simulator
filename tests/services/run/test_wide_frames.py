@@ -150,3 +150,22 @@ def test_a_frame_over_which_the_sun_turns_says_so(
     sensor = sensor_document(pixels=16, gsd_m=gsd_m, altitude_m=600_000.0)
     _, _, warnings, _ = _run(write_run, tmp_path / "out", sensor, atmosphere="none")
     assert any(text.startswith("sun: its zenith angle differs") for text in warnings) == warns
+
+
+def test_a_wide_frame_says_when_its_views_are_in_the_cache(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.14d: a wide frame keeps one entry for each lattice view, not the frame's own."""
+    monkeypatch.setenv("ORSS_TABLE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ORSS_ATMOSPHERE_WORKERS", "1")
+    sensor = sensor_document(pixels=8, gsd_m=2.0, altitude_m=20.0)
+    run = write_run(_scene(), sensor, atmosphere="midlatitude_summer_clear", samples_per_pixel=2)
+    said: list[str] = []
+    for name in ("first", "second"):
+        run_file(
+            run,
+            tmp_path / name,
+            progress=lambda _, stage: said.append(stage) if "atmosphere" in stage else None,
+        )
+    assert said[0].startswith("computing the atmosphere")
+    assert said[-1] == "reading the atmosphere from the cache"
