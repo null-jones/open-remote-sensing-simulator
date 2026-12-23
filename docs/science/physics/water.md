@@ -4,7 +4,7 @@ Working page for [ADR-0009](../../development/adr/0009-water.md). Each package o
 
 ## The column as built (WP-8.1a)
 
-`orss.render.water_column` holds the interface of ADR-0009, 1.3: below-surface `P`, `B_z`, `B_x` (sun and uniform sky) at 60 depth nodes and at direction nodes, `s` at the depth nodes and `(1 − F(1))/n²`. A column of water that only absorbs does not depend on azimuth and stores radial nodes of `|u|`, 0 to 1.4 in steps of 0.1; a scattering column stores a grid of `u` along and across the sun's plane (the weights are built and tested, the solver is WP-8.1b).
+`orss.render.water_column` holds the interface of ADR-0009, 1.3: below-surface `P`, `B_z`, `B_x` (sun and uniform sky) at 60 depth nodes and at direction nodes, `s` at the depth nodes and `(1 − F(1))/n²`. Every term but one does not depend on the azimuth of the view and stores radial nodes of `|u|`, 0 to 1.4 in steps of 0.1. The one that does, the path light `P` under the sun, stores a grid of `u` along (29 nodes, −1.4 to 1.4) and across (those 15) the sun's plane. The closed form below is that of water that only absorbs; water that scatters is [solved](#the-solver-wp-81b).
 
 With `θ₀` the sun's zenith angle in air, `μ₀` and `μ` the cosines in the water of the sun and of the view (index 1.34), and `R(m)` the underside's reflectance at the water cosine `m` (1 beyond the critical angle):
 
@@ -25,6 +25,35 @@ The path lengths of a view follow the index 1.34; Fresnel, the critical angle an
 
 The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped in `render/optical_data/water/`) and, from 700 nm to 4000 nm, `a = 4πk/λ` from his `k`; outside 350 to 4000 nm a run that needs a wavelength is refused, and others give NaN with a note. Below 700 nm his `k` is many times that of pure water, so there the absorption is **illustrative** (rounded orders of magnitude from no source that was read, with more nodes at 575 and 590 nm, where a straight line between 550 and 600 nm read far too high) until WP-8.5. The run notes it.
 
+## The solver (WP-8.1b)
+
+`orss.render.water_solver` fills the same column for water that scatters; `water_column` picks it or the closed form and keeps the last four solutions under a SHA-256 of the optics, wavelengths, sun and settings.
+
+**Method.** A homogeneous slab over a black bottom, in 16 quadrature directions a hemisphere (half within the critical angle) and 8 Fourier modes of azimuth. It starts as a slab of optical thickness below 10⁻⁸ with single scattering only and is doubled (van de Hulst); the depth nodes are a factor 2^(1/3) apart, so three doubling chains give all of them. The surface is then put on top: Fresnel reflection from below, `n` and `k` of the wavelength. The phase matrix is built from 16 Legendre moments after delta-M scaling (Wiscombe 1977: the share `f` of the forward peak counts as not scattered) and scaled, keeping reciprocity, so that no light is made or lost on the quadrature. The single scattering of the sun, and of the sky towards each view, is then replaced by the exact one of the uncut phase function (the TMS correction of Nakajima and Tanaka 1988, restated; the paper was not read). Wavelengths whose scattering albedo is below 10⁻⁴ take the closed form. 64 wavelengths are solved at a time.
+
+**What scatters.** `pure_water(salinity)` scatters by its molecules (Morel 1974, not read; the values of ADR-0009, section 3): `b = 0.00193 (550/λ)^4.32` m⁻¹ in sea water, 1.30 times less in fresh, phase function `(1 + 0.835 cos²ψ)/(1 + 0.835/3)`. `pure_water(None)` does not scatter. Anything else is added with `optics.with_scatterer(b_per_m, phase)`; particles take the function of Fournier and Forand (formula as in the Ocean Optics Web Book; `n` 1.10, `μ` 3.5835 give backscattering 0.0183, near Petzold's average particle). Choosing by backscattering fraction, and constituents by concentration, are WP-8.5. The absorption below 700 nm stays illustrative.
+
+**Quadrature.** Worst relative error of `P` under the sun against 64 directions, turbid water (albedo 0.9, particles), 18 combinations of depth and view:
+
+| Directions a hemisphere | 8 | **16** | 32 |
+|---|---|---|---|
+| Sun 30° | 3.2 % | 0.65 % | 0.09 % |
+| Sun 60° | 1.9 % | 0.60 % | 0.22 % |
+
+Every other term is closer (below 0.03 % at 16 for clear, turbid and albedo-0.99 water), and 16 azimuth modes change nothing that 8 do not. 16 is chosen: it halves the error of 8 at least twice over, and 32 costs several times the time for an error already far below that of the column's other assumptions. A starting slab of 10⁻⁶ instead of 10⁻⁸ loses up to 1.6 % of the light of a deep conservative slab; below 10⁻¹⁰ rounding shows.
+
+**White furnace** (no absorption, white bottom, uniform sky; views to 75°, depths to 325 m, scattering 0.001 to 10 m⁻¹, both phase functions): the worst pixel is off by 0.05 %; the tolerance is 0.5 %.
+
+**Without scattering** the closed form is used, bit for bit. Pushed through the solver with a scattering of 10⁻⁹ m⁻¹ the two agree within 10⁻⁴ of the dry bottom's value (the sky is summed over 16 directions against 64).
+
+**What the column leaves out**, beside [the limits below](#declared-limits-with-sizes):
+
+- *Sideways spread* (WP-8.4a). All light from the bottom is taken from the point the view ray meets. In water of albedo 0.83 and optical depth 2.4 (2 m, `a` 0.2, `b` 1.0, particles), nadir view, **7 %** of the light from the bottom left it farther than half the depth from that point, and **3 %** farther than one depth (10 % and 4 % at albedo 0.9, depth 3). So over a dark patch as wide as the water is deep (bottom 0.05 in sand of 0.4) the light from the bottom is about 0.93 · 0.05 + 0.07 · 0.4 = 0.075 where the column gives 0.05: a third too dark in that part, before the patch's own shading of the water is counted.
+- *Shadows.* The sun on `P` is tested where the view ray enters the surface, not along it (WP-8.11).
+- *Sky glow.* The sky is a uniform sky's table weighted by what each basis sends through the surface. The rule of ADR-0009 1.3 that treats the glow around the sun as sunlight is **not** in: its error for the sky's part was measured there as −19 to +12 %.
+- *Tilted bottoms* use `B_z` and `B_x` once the tracer has them (WP-8.9). `P` of a tilted bottom is that of the level depth.
+- No layers in depth, no waves, no Raman scattering, no fluorescence.
+
 ## Flat water in the tracer (WP-8.2)
 
 `orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more level `BottomZone(depth_m, material, areas)`; the last has no areas and is the deepest. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
@@ -35,9 +64,10 @@ The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped 
 - The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the ground beside the water blocks the rest, as a wall would. The sky on the bottom is that of endless water.
 - The truth's `shadow_fraction` over water is that of the water's **surface**, not of the bottom: a bottom in a shadow under a sunlit surface counts as lit.
 - Objects below the surface are not seen through it (a note says so).
-- Not in yet: scattering, waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
+- Water that scatters also writes the path light `P`: it needs no bottom spectrum and is there over any depth. Under the sun it is on the full grid of directions, whose symbols (60 × 435) come after the bounces; under the sky it has nodes of `|u|`.
+- Not in yet: waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
 - The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.
-- **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it for the run's estimate.
+- **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it for the run's estimate. Water that scatters adds up to 80 pairs a pixel (`scatters=True`) and 26 100 rows of spectra; measured (128 × 128, 64 samples, 421 wavelengths, one sky basis): peak 1.21 GB for pure water and 1.30 GB for turbid, against 0.97 GB without scattering and 0.74 GB dry; trace 15 to 19 s against 8 s; the first tile shaded waits 14 to 16 s for the solver, later ones 0.5 to 1 s (load average above 30, so times are upper figures).
 
 ### Declared limits, with sizes
 
