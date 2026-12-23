@@ -5,6 +5,7 @@ import { api, ApiFailure, connection, unwrap } from './api/client';
 import { HandEdits } from './checks/HandEdits';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Empty, Failure, Link, Loading } from './components/ui';
+import { DataLine } from './getdata/DataLine';
 import { ProjectMenu } from './frame/ProjectMenu';
 import { Rail } from './frame/Rail';
 import { focusTaken } from './frame/arrival';
@@ -190,6 +191,7 @@ export function App() {
             edits are kept in this browser. Retrying…
           </div>
         )}
+        <DataLine />
         <main id="main" tabIndex={-1}>
           <Suspense
             fallback={

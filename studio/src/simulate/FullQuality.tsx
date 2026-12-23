@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import { useSimulate } from '../checks/useSimulate';
 import { Failure } from '../components/ui';
+import { GetData } from '../getdata/GetData';
 import { useMissingRenderer } from '../lib/info';
 import { useTimes } from '../setup/quality';
 import { Button, Info } from '../ui';
@@ -22,7 +23,8 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
   // A run that can no longer be checked (its file is gone) offers nothing.
   if (full.unchecked) return null;
   const quality = report?.qualities.full;
-  const why = report ? (report.materials_problem ?? quality?.reason ?? undefined) : undefined;
+  const needsSpectra = !!report?.materials_problem;
+  const why = needsSpectra ? 'The scene needs material spectra.' : (quality?.reason ?? undefined);
   const refused = why && sentence(why);
   const cost =
     quality?.can_run && times
@@ -41,6 +43,7 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
       >
         <span>Full quality</span> {cost && <span className="simulate-cost">{cost}</span>}
       </Button>
+      {needsSpectra && <GetData kinds={['spectra']} />}
       {refused && (
         <>
           <span id={note} className="ui-sr">

@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { ApiFailure } from './api/client';
 import { App } from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { DataProvider } from './getdata/DataContext';
 import { claimDrafts } from './editor/drafts';
 import './styles.css';
 
@@ -39,7 +40,9 @@ void claimDrafts().finally(() =>
               <Gallery />
             </Suspense>
           ) : (
-            <App />
+            <DataProvider>
+              <App />
+            </DataProvider>
           )}
         </QueryClientProvider>
       </ErrorBoundary>

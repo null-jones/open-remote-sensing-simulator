@@ -1,0 +1,33 @@
+.data-line:is(.ui, #ui) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-2) var(--ui-3);
+  padding: var(--ui-2) var(--ui-3);
+  border-bottom: 1px solid var(--line);
+  & .data-bar {
+    flex: 1 1 180px;
+    max-width: 360px;
+  }
+}
+.data-line:is(.ui, #ui)[data-empty] {
+  padding: 0;
+  border: 0;
+}
+:is(.ui, #ui) .data-get {
+  font-variant-numeric: tabular-nums;
+}
+.data-list {
+  display: grid;
+  gap: var(--ui-1);
+  padding: 0;
+  list-style: none;
+}
+.data-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-3);
+}
