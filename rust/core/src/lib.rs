@@ -11,6 +11,7 @@ pub mod camera;
 mod error;
 pub mod net;
 pub mod noise;
+pub mod sky;
 pub mod stream;
 
 pub use error::Error;

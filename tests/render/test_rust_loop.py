@@ -14,6 +14,8 @@ import types
 import numpy as np
 import pytest
 
+from orss.atmosphere.model import IsotropicSky, SkyBasis
+from orss.atmosphere.sky import SKY_ZENITH_EDGES_DEG, TabulatedSky
 from orss.render import rust_loop, sampling, streams, tracer
 from orss.render.camera import Camera
 
@@ -114,3 +116,51 @@ def test_camera_rays_are_the_same_bytes(core: types.ModuleType, camera: Camera) 
     core.camera_rays(row, jitter.astype(np.float64), origin.ravel(), direction.ravel())
     assert origin.tobytes() == wanted.origin.tobytes()
     assert direction.tobytes() == wanted.direction.tobytes()
+
+
+# -- step 4: sun and sky sampling ---------------------------------------------------------------
+
+
+def bases() -> list[SkyBasis]:
+    """The isotropic basis and two tabulated shapes, as the atmosphere tables give."""
+    rng = np.random.default_rng(1)
+    shape = (len(SKY_ZENITH_EDGES_DEG) - 1, 36)
+    return [IsotropicSky()] + [
+        TabulatedSky(azimuth, rng.uniform(0.1, 3.0, shape).tolist()) for azimuth in (150.0, 3.5)
+    ]
+
+
+def test_sky_sampling_matches(core: types.ModuleType) -> None:
+    """WP-1.16d1 equality, sun and sky sampling: the same directions and densities (to 2 float32
+    steps: sin and cos may differ in the last bit between libm and NumPy) and basis values."""
+    sky = bases()
+    importance = sampling.SkyImportance(sky)
+    rng = np.random.default_rng(2)
+    u = rng.random((20_000, 2), np.float32)
+    towards = rng.normal(size=(20_000, 3))
+    towards = (towards / np.linalg.norm(towards, axis=1, keepdims=True)).astype(np.float32)
+    direction = np.zeros((len(u), 3), np.float32)
+    density = np.zeros(len(u), np.float32)
+    towards_density = np.zeros(len(towards), np.float32)
+    values = np.zeros((len(towards), len(sky)), np.float32)
+    core.sky_sample(
+        rust_loop.importance_row(importance), rust_loop.sky_rows(sky), u.ravel(),
+        direction.ravel(), density, towards.ravel(), towards_density, values.ravel(),
+    )  # fmt: skip
+    wanted, wanted_density = importance.sample(u)
+    assert np.abs(direction - wanted).max() <= 2 * np.finfo(np.float32).eps
+    assert density.tobytes() == wanted_density.tobytes()
+    assert towards_density.tobytes() == importance.density(towards).tobytes()
+    tracing = tracer._Tracer.__new__(tracer._Tracer)
+    tracing.sky = sky
+    assert values.tobytes() == tracing.sky_values(towards).tobytes()
+
+
+def test_other_sky_bases_are_not_supported() -> None:
+    """WP-1.16d1: a basis of another kind leaves the run to the Python tracer."""
+
+    class Other(IsotropicSky):
+        pass
+
+    assert rust_loop.supported_sky(bases())
+    assert not rust_loop.supported_sky([IsotropicSky(), Other()])

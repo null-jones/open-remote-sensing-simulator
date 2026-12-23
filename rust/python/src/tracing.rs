@@ -3,11 +3,12 @@
 
 use orss_kernel::camera::Camera;
 use orss_kernel::net::{self, Net, Sobol};
+use orss_kernel::sky::{self, Basis, Importance};
 use orss_kernel::stream;
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 
-use crate::{copy_in, detached, input_error, zeros};
+use crate::{copy_in, core_error, detached, input_error, zeros};
 
 /// The stream of each (pixel, sample, replicate) and its numbers of `count` dimensions from
 /// `dimension` of `bounce`, written into `streams` (n,) and `numbers` (n * count,).
@@ -172,9 +173,108 @@ fn camera_rays(
     direction.copy_from_slice(py, &d)
 }
 
+/// A sky basis as Python passes it: `None` for isotropic, else solar azimuth, zenith edges,
+/// azimuth bins and the table, row by row.
+pub(crate) type BasisRow = Option<(f64, Vec<f64>, usize, Vec<f64>)>;
+
+/// n_mu, n_azimuth, probability, row probability, row cumulative, column cumulative, bin solid
+/// angle: the arrays of `orss.render.sampling.SkyImportance`.
+pub(crate) type ImportanceRow = (
+    usize,
+    usize,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    Vec<f64>,
+    f64,
+);
+
+pub(crate) fn bases_of(rows: Vec<BasisRow>) -> PyResult<Vec<Basis>> {
+    rows.into_iter()
+        .map(|row| {
+            let basis = match row {
+                None => Basis::Isotropic,
+                Some((solar_azimuth_deg, zenith_edges_deg, azimuth_bins, table)) => {
+                    Basis::Tabulated {
+                        solar_azimuth_deg,
+                        zenith_edges_deg,
+                        azimuth_bins,
+                        table,
+                    }
+                }
+            };
+            basis.check().map_err(core_error)?;
+            Ok(basis)
+        })
+        .collect()
+}
+
+pub(crate) fn importance_of(row: ImportanceRow) -> PyResult<Importance> {
+    let (n_mu, n_azimuth, probability, rows, row_cumulative, column_cumulative, solid) = row;
+    Importance::new(
+        n_mu,
+        n_azimuth,
+        probability,
+        rows,
+        row_cumulative,
+        column_cumulative,
+        solid,
+    )
+    .map_err(core_error)
+}
+
+/// Directions and densities of the sky's importance table from the numbers `u` (n, 2), and the
+/// density and the bases' values of the directions `towards` (m, 3).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn sky_sample(
+    py: Python<'_>,
+    importance: ImportanceRow,
+    bases: Vec<BasisRow>,
+    u: PyBuffer<f32>,
+    direction: PyBuffer<f32>,
+    density: PyBuffer<f32>,
+    towards: PyBuffer<f32>,
+    towards_density: PyBuffer<f32>,
+    values: PyBuffer<f32>,
+) -> PyResult<()> {
+    let importance = importance_of(importance)?;
+    let bases = bases_of(bases)?;
+    let u = copy_in(py, &u)?;
+    let towards = copy_in(py, &towards)?;
+    let (n, m, j) = (u.len() / 2, towards.len() / 3, bases.len());
+    if direction.item_count() != 3 * n
+        || density.item_count() != n
+        || towards_density.item_count() != m
+        || values.item_count() != m * j
+    {
+        return Err(input_error("direction", "has the wrong length"));
+    }
+    let (mut d, mut p) = (zeros::<f32>(3 * n)?, zeros::<f32>(n)?);
+    let (mut q, mut v) = (zeros::<f32>(m)?, zeros::<f32>(m * j)?);
+    detached(py, || {
+        for i in 0..n {
+            let (towards, density) = importance.sample([u[2 * i], u[2 * i + 1]]);
+            d[3 * i..3 * i + 3].copy_from_slice(&towards);
+            p[i] = density;
+        }
+        for i in 0..m {
+            let at = [towards[3 * i], towards[3 * i + 1], towards[3 * i + 2]];
+            q[i] = importance.density(at);
+            sky::values(&bases, at, &mut v[i * j..(i + 1) * j]);
+        }
+        Ok(())
+    })?;
+    direction.copy_from_slice(py, &d)?;
+    density.copy_from_slice(py, &p)?;
+    towards_density.copy_from_slice(py, &q)?;
+    values.copy_from_slice(py, &v)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stream_numbers, m)?)?;
     m.add_function(wrap_pyfunction!(net_points, m)?)?;
     m.add_function(wrap_pyfunction!(camera_rays, m)?)?;
+    m.add_function(wrap_pyfunction!(sky_sample, m)?)?;
     Ok(())
 }

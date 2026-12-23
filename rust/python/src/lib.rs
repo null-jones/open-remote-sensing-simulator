@@ -33,6 +33,10 @@ fn octaves(rows: Vec<OctaveRow>) -> Vec<Octave> {
 
 mod tracing;
 
+pub(crate) fn core_error(error: orss_kernel::Error) -> PyErr {
+    input_error(error.parameter(), error.requirement())
+}
+
 pub(crate) fn input_error(parameter: &str, requirement: &str) -> PyErr {
     CoreError::new_err(("input", parameter.to_owned(), requirement.to_owned()))
 }
@@ -76,7 +80,7 @@ pub(crate) fn detached<T: Send>(
     let outcome = py.detach(|| catch_unwind(AssertUnwindSafe(work)));
     match outcome {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(error)) => Err(input_error(error.parameter(), error.requirement())),
+        Ok(Err(error)) => Err(core_error(error)),
         Err(panic) => Err(CoreError::new_err((
             "panic",
             String::new(),
