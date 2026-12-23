@@ -24,10 +24,13 @@ Facts about third-party projects come from a web survey run on 2026-12-20. Anyth
 
 **Recommended stack.**
 
+*The renderer rows were brought up to date on 2026-12-22. Later sections were written when Mitsuba
+3 was planned as the reference renderer and have not all been rewritten.*
+
 | Layer | Choice | Why |
 |---|---|---|
-| Reference renderer | Mitsuba 3 (spectral variants, CUDA/OptiX on NVIDIA, LLVM on the Mac) | An existing, tested GPU spectral path tracer with arbitrary-band film and Python plugins. Gets us to a correct end-to-end cube in weeks. |
-| Fast renderer | Custom GPU spectral path tracer, built only if Mitsuba's measured throughput is too low | Hundreds of bands need path reuse across wavelengths, which Mitsuba does not do. Deferred behind a benchmark gate. |
+| Renderer | ORSS's own path tracer, which records path histories; rays are cast by Intel Embree | Each path is traced once and serves every band ([ADR-0001, Amendment 2](adr/0001-render-decomposition.md)). An optional Rust core computes the same ([ADR-0006](adr/0006-rust-rendering-core.md)). |
+| Mitsuba 3 | Optional ray caster, and its own integrator as a cross-check | Not the reference renderer. |
 | Scene contract | OpenUSD plus a custom spectral-material schema | Neither MaterialX nor OpenPBR can carry tabulated spectra. USD is the only interchange every tool reads. |
 | Spectra | openspeclib (Parquet, per-row quantity, geometry and SPDX licence) | Already exists, and its licence metadata lets us build commercial-safe material packs automatically. |
 | Atmosphere | libRadtran as the default backend behind a plug-in interface; Eradiate as oracle | Open, covers UV to thermal. GPL, so it runs as an external process and is never linked or bundled. |
