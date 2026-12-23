@@ -4,10 +4,15 @@ not one picked.
 The oracles for the radiance are closed forms (flat ground, and ground beside a long wall with
 two vertices to each path) and the same renderer with the averaging switched off (one material
 picked at every hit), which has the same expectation.
+
+Every test runs under the Python tracer and, where the core is installed, under the Rust loop
+too (a render that the loop cannot do stays in Python).
 """
 
 from __future__ import annotations
 
+import importlib.util
+import os
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -29,6 +34,16 @@ SUN = (40.0, 150.0)
 RHO = {"low": 0.15, "high": 0.75, "paint": 0.45, "grey": 0.3}
 #: brighter towards one side: a second sky basis whose share differs from the first's
 GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(36)]] * 13)
+
+
+CORES = ["python"]
+if importlib.util.find_spec("orss_core") or os.environ.get("ORSS_REQUIRE_RUST") == "1":
+    CORES.append("rust")
+
+
+@pytest.fixture(autouse=True, params=CORES)
+def _loop(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, request.param)
 
 
 def document(*, wall: bool) -> dict[str, Any]:

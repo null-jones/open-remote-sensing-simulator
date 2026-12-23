@@ -104,7 +104,8 @@ def test_the_lawn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     not os.environ.get("ORSS_ASSET_LIBRARY"), reason="ORSS_ASSET_LIBRARY is not set"
 )
 def test_the_worn_car_park(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Layered ground with maps, dirt under a map, library vehicles and trees."""
+    """Layered ground, library vehicles and trees with their maps. It has no layer with a class
+    of its own and no dirt over a mapped material: those are in the fast equality tests."""
     subprocess.run(
         [
             *(sys.executable, "-m", "orss", "scene", "new", "car-park", "--bays", "60"),

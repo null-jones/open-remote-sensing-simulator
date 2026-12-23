@@ -1,27 +1,24 @@
 """WP-1.16d2: texture maps in the Rust loop, against the Python tracer."""
 
 import types
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from tests.render.render_helpers import WL, curve, parts_scene, plane
-from tests.render.test_rust_loop import agreement, symbols_by_key, trace
+from tests.render.render_helpers import curve, parts_scene, plane
+from tests.render.rust_checks import assert_same_tiles
+from tests.render.test_detail import HALF, named, png
+from tests.render.test_detail import scene as detail_scene
+from tests.render.test_layered import NOISE, layered
+from tests.render.test_rust_loop import trace
 
-from orss import rust_core
+from orss.render.camera import Camera
 from orss.render.geometry import box_mesh, plane_mesh, sphere_mesh, transform_matrix
 from orss.render.materials import Lambertian, Mixture, Texture, sample_texture
 from orss.render.renderer import Tile
-from orss.render.scene import RenderScene
-
-
-@pytest.fixture
-def core(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    pytest.importorskip("orss_core", reason="orss-core is not installed")
-    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, "rust")
-    module = rust_core.module()
-    assert module is not None
-    return module
+from orss.render.scene import RenderScene, compile_scene
+from orss.scene.spec.models import SceneSpec
 
 
 def looked_up(core: types.ModuleType, texture: Texture, uv: np.ndarray) -> np.ndarray:
@@ -114,23 +111,6 @@ VARIANTS: dict[str, dict[str, Any]] = {
 }
 
 
-def same(python: list[Tile], rust: list[Tile]) -> None:
-    for a, b in zip(python, rust, strict=True):
-        assert agreement(a.histories, b.histories) >= 0.999
-        assert symbols_by_key(a.histories) == symbols_by_key(b.histories)
-        assert b.vertices_per_path == pytest.approx(a.vertices_per_path, rel=1e-3, abs=0)
-        for name in ("material_abundance", "class_abundance", "shadow_fraction"):
-            difference = np.abs(getattr(a.truth, name) - getattr(b.truth, name))
-            assert difference.max() <= 1e-6, name
-        np.testing.assert_allclose(
-            b.surface_reflectance(WL), a.surface_reflectance(WL), rtol=0, atol=1e-6
-        )
-        if a.noise is not None:
-            assert b.noise is not None
-            for x, y in ((a.noise.k_dir, b.noise.k_dir), (a.noise.k_sky, b.noise.k_sky)):
-                assert np.mean(np.abs(x - y) <= 1e-5 * np.abs(x) + 1e-9) >= 0.999
-
-
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_mapped_scenes_match(
     core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, variant: str
@@ -140,7 +120,7 @@ def test_mapped_scenes_match(
     _, python = trace(monkeypatch, "python", **kw)
     made, rust = trace(monkeypatch, "rust", **kw)
     assert made.unsupported == ()
-    same(python, rust)
+    assert_same_tiles(python, rust)
 
 
 def test_the_maps_change_the_picture(
@@ -153,3 +133,53 @@ def test_the_maps_change_the_picture(
         int(i) for i in np.unique(trace(monkeypatch, "rust", scene=scene)[1][0].truth.instance_id)
     }
     assert {0, 1, 2, 3, 4, 6} <= seen
+
+
+def dirty_scene(tmp_path: Path, amount: float, *, layers: bool = False) -> RenderScene:
+    """A quad with a mix and a brightness map and dirt over both; with ``layers`` the ground
+    around it is layered, one layer with a class of its own."""
+    levels = np.random.default_rng(7).integers(1, 256, (16, 16))
+    shade = named(tmp_path, "shade.png", png(levels))
+    entry = {"mix": "second", "brightness": 0.3, "shade": shade}
+    dirt = {"material": "grime", "amount": amount}
+    spec = detail_scene(tmp_path, png(HALF), entry, dirt=dirt)
+    if layers:
+        data = spec.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+        data["materials"]["worn"] = layered(
+            {**NOISE, "material": "second", "semantic_class": "road_marking"}, base="soil"
+        )
+        data["ground"]["material"] = "worn"
+        spec = SceneSpec.model_validate(data)
+    return compile_scene(spec, assets_dir=tmp_path)
+
+
+def both_dirty(monkeypatch: pytest.MonkeyPatch, scene: RenderScene, gsd: float) -> list[Tile]:
+    kw: dict[str, Any] = {"scene": scene, "surface_reflectance": True, "camera": Camera(8, 8, gsd)}
+    _, python = trace(monkeypatch, "python", **kw)
+    made, rust = trace(monkeypatch, "rust", **kw)
+    assert made.unsupported == ()
+    assert_same_tiles(python, rust)
+    return rust
+
+
+@pytest.mark.parametrize("amount", [0.25, 0.9])
+def test_dirt_over_maps_matches(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, amount: float
+) -> None:
+    """WP-1.16d2 equality, maps under dirt (the marker is the mapped material itself)."""
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    scene = dirty_scene(tmp_path, amount)
+    assert scene.layered is not None
+    assert [e.under_map for e in scene.layered.entries] == [True]
+    both_dirty(monkeypatch, scene, 0.5)
+
+
+def test_layers_a_map_and_dirt_together_match(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """WP-1.16d2 equality with all three in one scene; needs no local data, so CI runs it."""
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    scene = dirty_scene(tmp_path, 0.3, layers=True)
+    (tile,) = both_dirty(monkeypatch, scene, 0.75)  # the ground shows around the quad
+    share = tile.truth.class_abundance[..., scene.labels.classes.index("road_marking")]
+    assert share.max() > 0
