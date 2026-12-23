@@ -185,6 +185,7 @@ ListedBand.name
 ListedBand.shape
 MarkingsLayer.brightness
 MarkingsLayer.class_id
+MarkingsLayer.factor
 MarkingsLayer.masks
 MarkingsLayer.material
 MarkingsLayer.name
@@ -430,6 +431,7 @@ SpotsLayer.density_per_m2
 SpotsLayer.diameter_m
 SpotsLayer.droplets
 SpotsLayer.edge_m
+SpotsLayer.factor
 SpotsLayer.irregularity
 SpotsLayer.masks
 SpotsLayer.material

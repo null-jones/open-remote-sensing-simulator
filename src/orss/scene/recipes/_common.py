@@ -292,6 +292,10 @@ class Materials:
             self.illustrative.append(key)
         return key
 
+    def from_pack(self, role: str) -> bool:
+        """Whether the role takes a measured spectrum, which this recipe does not know."""
+        return self._classes.get(role, self._roles.get(role)) is not None
+
     def __call__(self, role: str) -> str:
         """The id of the material of a role, adding it to the table."""
         if role in self._ids:

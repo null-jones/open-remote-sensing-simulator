@@ -414,15 +414,16 @@ class _Surface:
             material = getattr(part, "material", None)
             class_id = getattr(part, "class_id", None)
             brightness: Brightness | None = getattr(part, "brightness", None)
+            own: float = getattr(part, "factor", None) or 1.0
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id, label=label))
+                rows.append(self.row(material, class_id, own, label=label))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, 1.0 - spread, label))
-            rows.append(self.row(material, class_id, 1.0 + spread, label))
+            rows.append(self.row(material, class_id, own * (1.0 - spread), label))
+            rows.append(self.row(material, class_id, own * (1.0 + spread), label))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -705,7 +706,8 @@ def brightness_use(
             own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
             if brightness is None or own != material_id:
                 continue
-            if abs(1.0 + float(np.sqrt(3.0)) * brightness.cv - factor) < 1e-12:
+            darker: float = getattr(part, "factor", None) or 1.0
+            if abs(darker * (1.0 + float(np.sqrt(3.0)) * brightness.cv) - factor) < 1e-12:
                 return ("materials", name, *path), brightness.cv
     raise InvalidSurfaceParameterError("material_id", f"is not brightened: {material_id!r}")
 

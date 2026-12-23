@@ -87,7 +87,10 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   a bitumen membrane with faint roll seams along the longest side, few end laps, ponding, silt
   and three to five repairs; a metal-sheet roof with ribs down the slope, sheet ends, sheets of
   slightly different brightness, streaks and rust at the eaves. Parapets, cornices and narrow
-  strips stay plain.
+  strips stay plain. The patterns move a roof's mean reflectance a little: a membrane roof is
+  1 to 2 % darker than its spectrum (up to 5 % on a small one), a metal roof within 2 % of it
+  (measured on three sizes, six seeds each). With measured spectra the seams, ponds and dark
+  patches of a membrane are the roof's own spectrum made darker.
 * Of the layouts other than `rows`, only `roadside` places library buildings (its houses),
   with their maps.
 * A car park gets a library building beside it that fits (chosen by the seed), or the one named

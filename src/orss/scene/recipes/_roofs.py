@@ -133,6 +133,7 @@ def _markings(
     strokes: Sequence[Document | None],
     masks: list[Document],
     left: float = 1.0,
+    factor: float | None = None,
 ) -> list[Document]:
     kept = [s for s in strokes if s is not None][: MAX_STROKES * _MAX_LAYER_GROUPS]
     return [
@@ -143,6 +144,7 @@ def _markings(
             "strokes": kept[start : start + MAX_STROKES],
             "masks": masks,
             **({"paint_left": left} if left < 1 else {}),
+            **({} if factor is None else {"factor": factor}),
         }
         for n, start in enumerate(range(0, len(kept), MAX_STROKES))
     ]
@@ -180,6 +182,7 @@ def _spots(
     masks: list[Document],
     diameter: tuple[float, float],
     strength: tuple[float, float],
+    factor: float | None = None,
 ) -> list[Document]:
     if not centres:
         return []
@@ -195,6 +198,7 @@ def _spots(
             "irregularity": 1.0,
             "core": 0.1,
             "masks": masks,
+            **({} if factor is None else {"factor": factor}),
         }
     ]
 
@@ -283,20 +287,27 @@ def _membrane(
             }
         )
 
-    seam = use.tone("roof_seam", "membrane", factor=0.72)
-    pond = use.tone("roof_pond", "membrane", factor=0.62)
+    # a dark tone is darker than its own roof at every wavelength: where the roof's spectrum
+    # is a measured one, it is that material times a factor
+    def darker(name: str, factor: float) -> tuple[str, float | None]:
+        if use.from_pack("membrane"):
+            return use("membrane"), factor
+        return use.tone(name, "membrane", factor=factor), None
+
+    seam, seam_factor = darker("roof_seam", 0.72)
+    pond, pond_factor = darker("roof_pond", 0.62)
     dust = use.tone("roof_silt", "membrane", "concrete", 0.3)
-    fresh = use.tone("roof_repair_new", "membrane", factor=0.65)
+    fresh, fresh_factor = darker("roof_repair_new", 0.65)
     old = use.tone("roof_repair_old", "membrane", "concrete", 0.22)
-    edge = use.tone("roof_repair_edge", "membrane", factor=0.45)
+    edge, edge_factor = darker("roof_repair_edge", 0.45)
     return [
-        *_markings("seams", seam, seams, masks, 0.75),
-        *_markings("roll_ends", seam, laps, masks, 0.75),
+        *_markings("seams", seam, seams, masks, 0.75, seam_factor),
+        *_markings("roll_ends", seam, laps, masks, 0.75, seam_factor),
         *_spots("silt", dust, silt, masks, (2.0, 5.0), (0.35, 0.7)),
-        *_spots("ponding", pond, low, masks, (1.8, 4.5), (0.55, 0.9)),
-        *_markings("repairs_new", fresh, fills[0], masks, 0.85),
+        *_spots("ponding", pond, low, masks, (1.8, 4.5), (0.55, 0.9), pond_factor),
+        *_markings("repairs_new", fresh, fills[0], masks, 0.85, fresh_factor),
         *_markings("repairs_old", old, fills[1], masks, 0.85),
-        *_markings("repair_edges", edge, outlines, masks),
+        *_markings("repair_edges", edge, outlines, masks, factor=edge_factor),
     ]
 
 
@@ -358,8 +369,9 @@ def _metal(use: Materials, areas: Sequence[RoofArea], rng: np.random.Generator) 
                 ribs.append(
                     _segment(other.back(a, -float(joint)), other.back(b, -float(joint)), 0.06)
                 )
-    lighter = use.tone("sheet_light", "galvanised", factor=1.05)
-    darker = use.tone("sheet_dark", "galvanised", factor=0.93)
+    # the two sheet tones make up for the ribs, streaks and rust: the roof keeps its mean
+    lighter = use.tone("sheet_light", "galvanised", factor=1.16)
+    darker = use.tone("sheet_dark", "galvanised", factor=0.98)
     return [
         *_markings("sheets_light", lighter, light, masks),
         *_markings("sheets_dark", darker, dark, masks),

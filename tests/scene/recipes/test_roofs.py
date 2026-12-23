@@ -154,3 +154,32 @@ def test_a_mesh_that_cannot_be_read_keeps_the_plain_material(tmp_path):
               [{"name": "top", "material_class": "roof.metal_sheet"}])  # fmt: skip
     document = car_park(AssetLibrary.open([root]), bays=20, seed=1, building="shed")
     assert document["objects"]["building"]["slots"]["top"] != "metal_roof_surface"
+
+
+def test_a_dark_seam_is_the_measured_roof_itself_made_darker() -> None:
+    """With measured spectra the roof's spectrum is not known to the recipe: each dark tone is
+    the membrane times a factor, so it is darker than its roof at every wavelength."""
+    area = RoofArea(((0.0, 0.0), (30.0, 0.0), (30.0, 12.0), (0.0, 12.0)))
+    use = Materials(parse(CarParkParams, {"spectra": "measured"}))
+    surface = roof_surface("membrane", use, [area], seed=1)
+    base = surface["base"]["material"]
+    dark = [x for x in surface["layers"] if x["name"].split("_")[0] in ("seams", "ponding")]
+    assert dark
+    assert all(x["material"] == base and 0 < x["factor"] < 1 for x in dark)
+    assert not any("seam" in name or "pond" in name for name in use.table)
+    spec = SceneSpec.model_validate(
+        {
+            "kind": "scene",
+            "schema_version": 0,
+            "sun": {"type": "angles", "solar_zenith_deg": 30, "solar_azimuth_deg": 90},
+            "materials": {**use.table, "roofing": surface},
+            "ground": {"material": "roofing", "semantic_class": "ground"},
+            "objects": {},
+        }
+    )
+    factors = {m.factor for m in compile_scene(spec).materials if m.material_id == base}
+    assert {0.72, 0.62} <= factors
+    drawn = Materials(parse(CarParkParams, {}))
+    surface = roof_surface("membrane", drawn, [area], seed=1)
+    assert all("factor" not in x for x in surface["layers"])
+    assert "illustrative_roof_seam" in drawn.table
