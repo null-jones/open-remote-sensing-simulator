@@ -85,7 +85,9 @@ class _Frame:
         self.environment: Environment = environment_from(
             self.centre, around, image_shape=(PIXELS, PIXELS)
         )
-        self.assembler = ViewAssembler(self.lattice, self.environment, u, v, zenith, azimuth)
+        self.assembler = ViewAssembler(
+            self.lattice, self.centre, self.environment, u, v, zenith, azimuth
+        )
         block, _ = _uniform(self.centre, PIXELS, PIXELS)
         self.radiance: NDArray[np.float64] = self.assembler.assemble(block)
 
@@ -137,21 +139,29 @@ def test_no_control_grid_shows_in_the_image(name: str, request: pytest.FixtureRe
         assert second.max() < 5e-4
 
 
-def test_at_one_view_it_is_the_ordinary_assembly(gas: _Frame) -> None:
-    node = next(iter(gas.lattice))
-    tables = gas.lattice[node]
+@pytest.mark.parametrize(("name", "rtol"), [("clear", 1e-12), ("gas", 1e-3)])
+def test_at_one_view_it_is_the_ordinary_assembly(
+    name: str, rtol: float, request: pytest.FixtureRequest
+) -> None:
+    """At a node, with the centre's view somewhere else: exact without gas lines, where only
+    ``T_up`` and the added light change with the view."""
+    frame: _Frame = request.getfixturevalue(name)
+    tables = next(iter(frame.lattice.values()))
     z, a = tables.geometry.view_zenith_deg, tables.geometry.view_azimuth_deg
     u = v = np.array([0.0, float(PIXELS)])
-    one = ViewAssembler(gas.lattice, gas.environment, u, v, np.full((2, 2), z), np.full((2, 2), a))
-    block, _ = _uniform(gas.centre, 3, 5)
-    ordinary = assemble_block(
-        block,
-        tables,
-        environment_from(tables, _uniform(tables, 1, 1)[1], image_shape=(PIXELS, PIXELS)),
+    one = ViewAssembler(
+        frame.lattice,
+        frame.centre,
+        frame.environment,
+        u,
+        v,
+        np.full((2, 2), z),
+        np.full((2, 2), a),
     )
-    np.testing.assert_allclose(
-        one.assemble(block), ordinary.radiance_w_m2_sr_nm, rtol=1e-12, atol=0
-    )
+    block, around = _uniform(frame.centre, 3, 5)
+    environment = environment_from(tables, around, image_shape=(PIXELS, PIXELS))
+    ordinary = assemble_block(block, tables, environment).radiance_w_m2_sr_nm
+    np.testing.assert_allclose(one.assemble(block), ordinary, rtol=rtol, atol=0)
 
 
 def test_tiles_give_the_same_radiance(clear: _Frame) -> None:

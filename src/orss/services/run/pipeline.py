@@ -453,7 +453,7 @@ def _simulate(
     assembler = None
     if views is not None:
         assembler = ViewAssembler(
-            nodes, environment, views.u, views.v, views.zenith_deg, views.azimuth_deg
+            nodes, tables, environment, views.u, views.v, views.zenith_deg, views.azimuth_deg
         )
     if plan.blur is None:
         spectral = _assemble(
