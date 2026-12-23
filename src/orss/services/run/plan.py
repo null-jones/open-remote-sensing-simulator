@@ -751,7 +751,13 @@ def plan_run(
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
     traced = backend.memory_bytes(
-        compiled, traced_image, samples, SKY_BASES, transfer_nm.size, noise_nm
+        compiled,
+        traced_image,
+        samples,
+        SKY_BASES,
+        transfer_nm.size,
+        noise_nm,
+        shadow_splits=run.shadow_splits,
     )
     estimate = replace(
         estimate,

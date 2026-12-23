@@ -271,6 +271,7 @@ atmosphere: {path: atmospheres/hazy_urban.yaml}     # exactly one of path and pr
 spectral_grid: {type: regular, start_nm: 400, stop_nm: 1000, step_nm: 1}   # optional
 transfer_step_nm: 5           # default 5; at least the grid step
 samples_per_pixel: 128        # 1 to 65 536; default 64
+shadow_splits: 4              # 1, 2, 4, 8 or 16; default 4 (below)
 strict_spectra: false         # true: refuse spectra that need estimated values (physics/gap-filling.md)
 seed: 7                       # required; 0 to 2**63 - 1
 outputs: [radiance, dn, material_id, class_mask, instance_mask]   # default [radiance]
@@ -693,13 +694,23 @@ With neither, the surface is at the scene origin's height, else sea level. Carbo
 | `seed` | Required, 0 to 2⁶³ - 1 |
 | `outputs` | Default `[radiance]`, each at most once |
 | `samples_per_pixel` | 1 to 65 536, default 64 |
+| `shadow_splits` | 1, 2, 4 (default), 8 or 16: how often a camera hit in shadow is followed ([below](#shadow-splits)) |
 | `spectral_grid` | `{start_nm, stop_nm, step_nm}`; default from the sensor |
 | `transfer_step_nm` | Default 5, at least the grid step |
 | `strict_spectra` | `true`: refuse spectra that need estimated values ([gap filling](../science/physics/gap-filling.md)) |
 | `surroundings` | `{reflectance, name}`: the ground outside the image, which lights it. Without it the image's own mean is used, with a warning for small images ([assembly](../science/physics/assembly.md)) |
 | `noise_estimate` | Default `true`: write each pixel's likely noise as layers ([sampling noise](running.md#sampling-noise)) |
-| `noise_independent` | Default `false`: measure the noise instead of overstating it, at a slightly noisier image |
+| `noise_independent` | Default `false`: measure the noise instead of estimating it high over a region, at a slightly noisier image |
 | `acquisition` | [Below](#acquisition) |
+
+#### Shadow splits
+
+`shadow_splits` follows a camera hit that gets no direct sun (it faces away, or something is in the
+way) that many times, each with its share of the weight
+([rendering.md](../science/physics/rendering.md#shadow-split)). It buys less noise in shadow for
+more rays there and changes nothing in pixels that are wholly sunlit; 1 turns it off. Like
+`strict_spectra`, it is left out of the input hash at the value that means "as before it existed",
+which here is 1, not the default.
 
 **The spectral grid.** When omitted it runs from the lowest to the highest band support with a step of min(1 nm, narrowest FWHM / 3). Sentinel-2A gives 428 to 2321 nm at 1 nm. More than 100 000 points is an error: give your own grid. How the transfer and spectral grids are used is in [ADR-0001](../development/adr/0001-render-decomposition.md).
 

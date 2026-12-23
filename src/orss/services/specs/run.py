@@ -95,6 +95,13 @@ OutputName = Literal[
 OUTPUT_NAMES: tuple[str, ...] = get_args(OutputName)
 
 
+def _integer(value: object) -> object:
+    """Refuse what only compares equal to an allowed integer (``true``, ``4.0``)."""
+    if type(value) is not int:
+        raise ValueError(f"must be a whole number, one of 1, 2, 4, 8 and 16: {value!r}")
+    return value
+
+
 class SceneRef(SpecModel):
     """Where to find the scene document."""
 
@@ -289,6 +296,14 @@ class RunSpec(SpecModel):
     samples_per_pixel: StrictInt = Field(
         default=64, ge=1, le=65_536, description="Monte Carlo samples per pixel."
     )
+    shadow_splits: Annotated[
+        Literal[1, 2, 4, 8, 16], BeforeValidator(_integer), Added(NEW_FIELD, neutral=1)
+    ] = Field(
+        default=4,
+        description="How many times a camera hit that gets no direct sun is followed, each with "
+        "its share of the weight: less noise in shadow for more rays there; sunlit pixels are "
+        "unchanged. 1 turns it off.",
+    )
     strict_spectra: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
         default=False,
         description="Refuse a library spectrum that is not measured over every wavelength the "
@@ -305,14 +320,14 @@ class RunSpec(SpecModel):
     )
     noise_estimate: Annotated[bool, Strict()] = Field(
         default=True,
-        description="Write an upper estimate of each pixel's sampling noise as truth layers "
+        description="Write an estimate of each pixel's sampling noise as truth layers "
         "('radiance_noise_560nm' and '..._840nm', or the sensor's nearest wavelengths). Needs at "
         "least 4 samples per pixel. The image is the same with or without it.",
     )
     noise_independent: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
         default=False,
         description="Draw each of the noise estimate's four groups of samples as its own set, so "
-        "that the noise layers are measured and not an upper estimate. The image is a little "
+        "that the noise layers are measured and not the usual estimate. The image is a little "
         "noisier, because the samples of different groups are not stratified together.",
     )
     surroundings: Surroundings | None = Field(

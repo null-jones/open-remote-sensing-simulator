@@ -406,8 +406,9 @@ function Facts(props: {
           />
           <Info title="Noise">
             <p>
-              An upper estimate of the standard error of the radiance at{' '}
-              {formatNumber(facts.noise.wavelength_nm, 0)} nm, over the finished tiles.
+              An estimate of the standard error of the radiance at{' '}
+              {formatNumber(facts.noise.wavelength_nm, 0)} nm: its root mean square over the
+              finished tiles. One pixel can be far noisier or quieter.
             </p>
           </Info>
         </div>

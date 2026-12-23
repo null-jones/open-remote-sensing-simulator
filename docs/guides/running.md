@@ -246,28 +246,31 @@ opaque by intent.
 
 The image is computed from random light paths, so every pixel carries noise, which falls as one
 over the square root of `samples_per_pixel`. In the car park example at 64 samples the median noise
-of a pixel is 0.47 % in sunlight and, in full shadow (lit only by sky and surroundings), 5.2 % at
-560 nm and 8.6 % at 840 nm, with a 95th percentile of 12.7 %. It is shared between bands (the noise
-at those two wavelengths correlates at 0.88), so in a spectrum it looks like real variation and
-**averaging bands does not remove it**.
+of a pixel is 0.4 to 0.5 % in sunlight and, in full shadow (lit only by sky and surroundings), 2.3 %
+at 560 nm and 4.4 % at 840 nm. It is shared between bands, so in a spectrum it looks like real
+variation and **averaging bands does not remove it**.
 
 By default a run estimates it for every pixel and writes `radiance_noise_560nm` and
 `radiance_noise_840nm` (the sensor's nearest wavelengths): the standard error of the radiance as a
-fraction of that radiance. It is **usually too high, but can be too low** (in pixels that glint
-it can be up to three times too low: see below); it comes from the scatter of four groups of each
-pixel's samples. In its calibration on the car park scene at 64 samples the median estimate over
-the median true error was, at 560 and 840 nm, 1.5 and 1.4 in full shadow, 2.2 and 1.5 in
-sunlight and 1.6 and 1.5 in partial shadow
-([rendering.md](../science/physics/rendering.md)). Elsewhere it has been below the true error: 0.57 of it
-on a checkerboard aligned with the pixels, and 0.90 in the worn car park's shadow at 8 samples. On worn ground (layered surfaces) it is higher at 560 nm:
-1.9 to 3.5 times the true error in sunlight, more with more samples, so **fewer samples may do
-than the figure suggests**. When the number of samples is not a power of two the
+fraction of that radiance. It comes from the scatter of four groups of each pixel's samples and is
+**no upper bound**. Over a region quote the **root mean square**, which read 1.18 to 1.89 times the
+true noise in every region of its calibration (three scenes, 64 samples), never below. One pixel's
+figure, or a median, can be far too low where few light paths carry the noise (0.28 to 0.39 of the
+truth in the sunlit parts of a building at 840 nm); in pixels that glint it can be up to three
+times too low (see below), and it reads low on a checkerboard aligned with the pixels
+([rendering.md](../science/physics/rendering.md)). When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
-**One pixel's figure is also uncertain by about 40 %**; use medians or root mean squares over many
-pixels. `summary.json` (`sampling_noise`) gives both for sunlit and for shadowed pixels, and when
-the typical figure in shadow is above 3 % the run says how many samples would bring it down. That
-number is conservative, since it is worked out from an estimate that is high.
+`summary.json` (`sampling_noise`) gives the root mean square and the median for sunlit and for
+shadowed pixels (**prefer the root mean square**), and when the root mean square in shadow is above
+3 % the run says how many samples would bring it down. That number is conservative, since it is
+worked out from a figure that is high. With `noise_independent: true` the layers are measured
+instead, and the note quotes their median.
+
+**Shadow is noisier than sunlight**, and `shadow_splits` in the run document (default 4) buys it
+down: a camera hit that gets no direct sun is followed that many times, for more rays in shadow
+and no change in wholly sunlit pixels ([rendering.md](../science/physics/rendering.md#shadow-split)). 16
+halves the noise in shadow again against 4 and costs more; 1 turns it off.
 
 The image is the same with or without the estimate; `noise_estimate: false` in the run document
 only saves its layers and a little disk. Below 4 samples per pixel there is no estimate.

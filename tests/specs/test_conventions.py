@@ -28,6 +28,7 @@ DIMENSIONLESS = {
     "order",  # super-Gaussian exponent
     "relative_response",  # relative, peak 1 by convention
     "bit_depth",
+    "shadow_splits",  # a count of ways
     "max_triangles",  # count
     "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
