@@ -92,6 +92,7 @@ from orss.services.specs.optical_range import (
 from orss.services.specs.presets import load_preset
 from orss.services.specs.run import MAX_GRID_POINTS, RegularGrid, RunSpec
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
+from orss.services.specs.tables import read_tables
 from orss.specs.base import DERIVED_GRID_SAMPLES, MIN_GRID_STEP_NM
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import (
@@ -668,18 +669,20 @@ def _expand(
     if not scene.scatter:
         return scene, []
     bounds, issues = read_mesh_extents(scene, base_dir, scene_dir)
-    if issues:
-        return None, issues
+    tables, wrong = read_tables(scene, base_dir, scene_dir)
+    if issues or wrong:
+        return None, [*issues, *wrong]
     try:
-        return expand_scatter(scene, bounds), []
+        return expand_scatter(scene, bounds, tables), []
     except SpecValidationError as exc:
         return None, list(exc.issues)
 
 
 def expand_scene(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> SceneSpec:
-    """``scene`` with its scatter expanded, reading the meshes it needs for their extents.
+    """``scene`` with its scatter expanded, reading the meshes it needs for their extents and
+    the tables of its table entries.
 
-    Mesh paths are relative to ``base_dir / scene_dir``, as for
+    Mesh and table paths are relative to ``base_dir / scene_dir``, as for
     :func:`check_mesh_slots`. Raises :class:`~orss.errors.SpecValidationError`.
     """
     expanded, issues = _expand(scene, base_dir, scene_dir)
