@@ -81,6 +81,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_needs_spectra",
     "spectra_issues",
 ]
 
@@ -236,6 +237,19 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     return pointer
 
 
+def run_needs_spectra(run_path: str | os.PathLike[str]) -> bool:
+    """Whether the run takes spectra from a material pack; ``False`` for documents that are
+    not valid, which the run itself reports."""
+    try:
+        bundle = load_run_bundle(Path(run_path))
+    except (OrssError, OSError):
+        return False
+    surroundings = bundle.run.surroundings
+    return needs_pack(
+        bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
+    )
+
+
 def materials_problem() -> str | None:
     """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
 
@@ -258,7 +272,7 @@ def materials_problem() -> str | None:
         return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up"
+        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
     if not Path(folder).is_dir():
         return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
     try:

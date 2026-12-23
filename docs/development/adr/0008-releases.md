@@ -195,7 +195,7 @@ has to be right:
 - Never without a click. The dialog names the source, size, licence and what works without it.
 - Addresses, sizes and SHA-256 sums are in the ORSS code, not read from the net. Download to a temporary file,
   compare, then rename. A wrong sum deletes the file and says so. An interrupted download can go on.
-- `orss data list | fetch <name> | import <folder> | remove <name>` does the same without a browser. `import` is the
+- `orss data list | get <name> | import <name> <folder> | remove <name>` does the same without a browser. `import` is the
   offline way: fetch on another computer, compare the same sums.
 - An installed ORSS looks in its data folder (section 6.4). Today it looks nowhere (`find_data.py`).
 

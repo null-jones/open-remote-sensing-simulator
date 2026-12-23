@@ -41,6 +41,12 @@ __all__ = [
     "CorruptJobStateError",
     "CorruptProductError",
     "CorruptRevisionError",
+    "DataBusyError",
+    "DataCancelledError",
+    "DataDownloadError",
+    "DataError",
+    "DataSpaceError",
+    "DataVerificationError",
     "DocumentEditedError",
     "DocumentNotFoundError",
     "DraftNotFoundError",
@@ -184,6 +190,7 @@ __all__ = [
     "TerrainError",
     "TerrainUnsupportedError",
     "TruncatedDataError",
+    "UnknownDataError",
     "UnknownExampleError",
     "UnknownJobError",
     "UnknownMaterialClassError",
@@ -1707,3 +1714,31 @@ class OsmFileError(OsmError):
     """The file cannot be opened or read, or is not a regular file."""
 
     code = "osm_file"
+
+
+class DataError(OrssError):
+    """A data set could not be fetched, imported or removed (``orss data``)."""
+
+
+class UnknownDataError(DataError):
+    """There is no data set of that name that ORSS can fetch."""
+
+
+class DataDownloadError(DataError):
+    """The server could not be reached or did not send the file."""
+
+
+class DataVerificationError(DataError):
+    """A file does not have the size or SHA-256 the catalogue states."""
+
+
+class DataSpaceError(DataError):
+    """There is not enough free space."""
+
+
+class DataBusyError(DataError):
+    """Another process is working on the same data set."""
+
+
+class DataCancelledError(DataError):
+    """The caller stopped the work; what was downloaded is kept."""

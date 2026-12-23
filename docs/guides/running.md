@@ -15,8 +15,9 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ## Data `orss serve` finds by itself
 
 In a source checkout `orss serve --workspace DIR` needs nothing else. It prints one line for each
-kind of data saying what it uses, and `orss doctor` lists the same. Nothing else looks: command-line runs, Python code
-and the tests read only what the environment names.
+kind of data saying what it uses, and `orss doctor` lists the same. `orss run`, `check`, `dataset` and `mcp` find
+the spectra by the same rule (variable, checkout's `data/`, then the data folder of [`orss data get`](data.md));
+the other kinds only `orss serve` finds. Python code reads only what the environment names.
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
@@ -51,6 +52,8 @@ on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install
 its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
 never for a release. No material pack comes with it: the flat site and scenes with typed spectra
 work, the car park does not until there are spectra.
+
+Spectra fetched with [`orss data get`](data.md) lie in the data folder.
 
 `orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
 running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
