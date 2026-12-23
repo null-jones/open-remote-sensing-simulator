@@ -1,6 +1,7 @@
 //! The tracing loop of plain scenes (WP-1.16d1) as Python sees it: the pieces that the tests
 //! compare against the Python tracer, and the loop itself.
 
+use orss_kernel::bsdf::{self, Material};
 use orss_kernel::camera::Camera;
 use orss_kernel::net::{self, Net, Sobol};
 use orss_kernel::sky::{self, Basis, Importance};
@@ -271,10 +272,76 @@ fn sky_sample(
     values.copy_from_slice(py, &v)
 }
 
+/// A material as Python passes it: whether a leaf, the two spectra (-1: none) and the weight of
+/// the second.
+pub(crate) type MaterialRow = (bool, i64, i64, f32);
+
+pub(crate) fn material_of(row: MaterialRow) -> PyResult<Material> {
+    let (leaf, first, second, mix) = row;
+    let symbol = |s: i64| match s {
+        -1 => Ok(bsdf::NO_SYMBOL),
+        _ => u32::try_from(s).map_err(|_| input_error("materials", "has a symbol out of range")),
+    };
+    Ok(Material {
+        leaf,
+        first: symbol(first)?,
+        second: symbol(second)?,
+        mix,
+    })
+}
+
+/// For one material and picked `symbol`: the sampled directions, symbols, factors and densities
+/// of the surfaces with normals `normals` (n, 3) and numbers `u` (n, 3).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn surface_sample(
+    py: Python<'_>,
+    material: MaterialRow,
+    symbol: u32,
+    normals: PyBuffer<f32>,
+    u: PyBuffer<f32>,
+    direction: PyBuffer<f32>,
+    symbols: PyBuffer<i64>,
+    factor: PyBuffer<f32>,
+    density: PyBuffer<f32>,
+) -> PyResult<()> {
+    let material = material_of(material)?;
+    let (normals, u) = (copy_in(py, &normals)?, copy_in(py, &u)?);
+    let n = normals.len() / 3;
+    if u.len() != 3 * n
+        || direction.item_count() != 3 * n
+        || symbols.item_count() != n
+        || factor.item_count() != n
+        || density.item_count() != n
+    {
+        return Err(input_error("direction", "has the wrong length"));
+    }
+    let mut d = zeros::<f32>(3 * n)?;
+    let mut s = zeros::<i64>(n)?;
+    let (mut f, mut p) = (zeros::<f32>(n)?, zeros::<f32>(n)?);
+    detached(py, || {
+        for i in 0..n {
+            let normal = [normals[3 * i], normals[3 * i + 1], normals[3 * i + 2]];
+            let numbers = [u[3 * i], u[3 * i + 1], u[3 * i + 2]];
+            let (towards, picked, weight) = bsdf::sample(&material, symbol, normal, numbers);
+            d[3 * i..3 * i + 3].copy_from_slice(&towards);
+            s[i] = i64::from(picked);
+            f[i] = weight;
+            p[i] = bsdf::density(material.leaf, normal, towards);
+        }
+        Ok(())
+    })?;
+    direction.copy_from_slice(py, &d)?;
+    symbols.copy_from_slice(py, &s)?;
+    factor.copy_from_slice(py, &f)?;
+    density.copy_from_slice(py, &p)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stream_numbers, m)?)?;
     m.add_function(wrap_pyfunction!(net_points, m)?)?;
     m.add_function(wrap_pyfunction!(camera_rays, m)?)?;
+    m.add_function(wrap_pyfunction!(surface_sample, m)?)?;
     m.add_function(wrap_pyfunction!(sky_sample, m)?)?;
     Ok(())
 }

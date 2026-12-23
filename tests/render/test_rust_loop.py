@@ -13,6 +13,7 @@ import types
 
 import numpy as np
 import pytest
+from tests.render.render_helpers import curve
 
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_ZENITH_EDGES_DEG, TabulatedSky
@@ -27,7 +28,7 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.intersect import make_intersector
-from orss.render.materials import Lambertian, MaterialTable, constant_curve
+from orss.render.materials import BiLambertian, Lambertian, MaterialTable, constant_curve
 
 
 @pytest.fixture(scope="module")
@@ -240,3 +241,45 @@ def test_hit_data_and_spawned_rays_match(core: types.ModuleType) -> None:
     spawned = np.zeros((count, 3), np.float32)
     core.spawn(surface.point, surface.geometric.ravel(), towards.ravel(), spawned.ravel())
     assert spawned.tobytes() == tracing.spawn(surface.point, surface.geometric, towards).tobytes()
+
+
+# -- step 6: Lambertian and leaf sampling --------------------------------------------------------
+
+
+@pytest.mark.parametrize("leaf", [False, True])
+def test_surface_sampling_matches(core: types.ModuleType, leaf: bool) -> None:
+    """WP-1.16d1 equality, Lambertian and leaf throughput: the same symbols and factors,
+    directions and densities within 1e-6 (float32 sin and cos of libm and NumPy differ in the
+    last bit)."""
+    materials = [
+        BiLambertian(curve("r", 0.1, 0.2, 0.4), curve("t", 0.1, 0.1, 0.4))
+        if leaf
+        else Lambertian(constant_curve(0.5))
+    ]
+    table = MaterialTable(materials)
+    rng = np.random.default_rng(6)
+    n = 100_000
+    normals = rng.normal(size=(n, 3))
+    normals = (normals / np.linalg.norm(normals, axis=1, keepdims=True)).astype(np.float32)
+    u = rng.random((n, 3), np.float32)
+    material = np.zeros(n, np.int64)
+    symbol = np.full(n, table.first[0])
+    wanted, wanted_symbol, factor = tracer._sample(
+        table, material, symbol.copy(), normals, normals, np.ones(n, np.float32), u, None,
+        np.ones(n, np.float32),
+    )  # fmt: skip
+    direction = np.zeros((n, 3), np.float32)
+    symbols = np.zeros(n, np.int64)
+    factors = np.zeros(n, np.float32)
+    density = np.zeros(n, np.float32)
+    row = (leaf, int(table.first[0]), int(table.second[0]), float(table.mix[0]))
+    core.surface_sample(
+        row, int(table.first[0]), normals.ravel(), u.ravel(), direction.ravel(), symbols,
+        factors, density,
+    )  # fmt: skip
+    assert np.abs(direction - wanted).max() <= 1e-6
+    assert np.array_equal(symbols, wanted_symbol)
+    assert factors.tobytes() == factor.tobytes()
+    cos_o = np.ones(n, np.float32)
+    reference = tracer._bsdf_density(table, material, normals, normals, direction, cos_o)
+    assert np.abs(density - reference).max() <= 1e-7
