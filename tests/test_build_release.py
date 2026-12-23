@@ -352,9 +352,180 @@ def test_notices_are_read_from_the_folders_packages(tmp_path: Path) -> None:
 
 def test_the_build_machines_paths_are_the_checkout_the_output_and_a_real_home() -> None:
     root, out = Path("/work/checkout"), Path("/work/out")
-    assert release.private_paths(root, out, {"HOME": "/home/me"}) == [root, out, Path("/home/me")]
-    assert release.private_paths(root, out, {"HOME": "/root"}) == [root, out]
-    assert release.private_paths(root, out, {}) == [root, out]
+    mine = release.private_paths(root, out, {"HOME": "/home/me"})
+    assert mine == ([root, out, Path("/home/me")], [])
+    assert release.private_paths(root, out, {"HOME": "/root"}) == ([root, out], [])
+    assert release.private_paths(root, out, {}) == ([root, out], [])
+    theirs = {"HOME": "/Users/runner", "GITHUB_ACTIONS": "true"}
+    assert release.private_paths(root, out, theirs) == ([root, out], [Path("/Users/runner")])
+
+
+def _with_path(tmp_path: Path, relative: str, path: str) -> Path:
+    folder = tmp_path / "orss"
+    file = folder / relative
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(b"built in " + path.encode() + b"/thing")
+    return folder
+
+
+_HOMES = ["/Users/runner", "C:\\Users\\runneradmin", "/github/home"]
+_THEIRS = [
+    "python/lib/python3.12/site-packages/numpy/core.so",
+    "python/Lib/site-packages/numpy/core.pyd",
+    "python/lib/libthing.dylib",
+]
+_OURS = [
+    "python/lib/python3.12/site-packages/orss/a.py",
+    "python/lib/python3.12/site-packages/orss_core/orss_core.abi3.so",
+    "python/Lib/site-packages/orss-0.1.0.dist-info/sboms/a.json",
+    "orss.cmd",
+]
+
+
+@pytest.mark.parametrize("home", _HOMES)
+@pytest.mark.parametrize("relative", _THEIRS)
+def test_on_github_others_may_name_the_runners_home(
+    tmp_path: Path, home: str, relative: str
+) -> None:
+    """Review B1: wheels from PyPI were built on the same kind of machine."""
+    folder = _with_path(tmp_path, relative, home)
+    env = {"HOME": home, "GITHUB_ACTIONS": "true"}
+    root, out = Path("/work/checkout"), Path("/work/out")
+    release.check_private_paths(folder, root, out, env)
+    if Path(home).is_absolute():  # elsewhere it is nobody else's home
+        with pytest.raises(release.ReleaseError, match="name a path"):
+            release.check_private_paths(folder, root, out, {"HOME": home})
+
+
+@pytest.mark.parametrize("relative", _OURS)
+def test_on_github_our_own_files_may_not_name_the_home(tmp_path: Path, relative: str) -> None:
+    folder = _with_path(tmp_path, relative, "/Users/runner")
+    env = {"HOME": "/Users/runner", "GITHUB_ACTIONS": "true"}
+    with pytest.raises(release.ReleaseError, match="name a path"):
+        release.check_private_paths(folder, Path("/work/c"), Path("/work/o"), env)
+
+
+@pytest.mark.parametrize("relative", [*_OURS, *_THEIRS])
+def test_no_file_may_name_the_checkout_or_the_output(tmp_path: Path, relative: str) -> None:
+    folder = _with_path(tmp_path, relative, "/work/checkout")
+    env = {"HOME": "/Users/runner", "GITHUB_ACTIONS": "true"}
+    with pytest.raises(release.ReleaseError, match="name a path"):
+        release.check_private_paths(folder, Path("/work/checkout"), Path("/work/o"), env)
+
+
+def test_a_build_fails_when_a_file_names_the_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check is part of ``build``, not only a function of its own."""
+    interpreter = tmp_path / "python.tar.gz"
+    with tarfile.open(interpreter, "w:gz") as tar:
+        info = tarfile.TarInfo("python/readme")
+        tar.addfile(info, io.BytesIO(b""))
+
+    def install(folder: Path, *_: object) -> None:
+        (folder / "python" / "leak").write_text(f"built in {release.ROOT}")
+
+    for name, stand_in in (
+        ("target_for", lambda *_: release.TARGETS["linux-x64"]),
+        ("gather_data", lambda *_: {}),
+        ("fetch_interpreter", lambda *_: interpreter),
+        ("build_wheels", lambda target, wheels, env: wheels.mkdir() or []),
+        ("install", install),
+        ("add_data", lambda *_: None),
+        ("write_notices", lambda *_: None),
+        ("record_commit", lambda *_: None),
+        ("compile_bytecode", lambda *_: None),
+    ):
+        monkeypatch.setattr(release, name, stand_in)
+    with pytest.raises(release.ReleaseError, match="python/leak"):
+        release.build(
+            tmp_path / "out", tmp_path / "cache", archive=False, environ={"SOURCE_DATE_EPOCH": "0"}
+        )
+
+
+def test_the_locked_packages_are_installed_with_their_hashes_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+
+    def run(command: list[Any], *_: object) -> str:
+        commands.append([str(word) for word in command])
+        return ""
+
+    monkeypatch.setattr(release, "_run", run)
+    (tmp_path / "orss").mkdir()
+    release.install(tmp_path / "orss", release.TARGETS["linux-x64"], [Path("a.whl")], {})
+    export, locked, ours = commands
+    assert "--locked" in export
+    assert "--require-hashes" in locked
+    assert "--requirements" in locked
+    assert ours[-1] == "a.whl"
+
+
+def test_pywin32_is_cut_to_what_orss_imports(tmp_path: Path) -> None:
+    """Review H1: adodbapi is LGPL-2.1."""
+    folder = _windows_folder(tmp_path)
+    site = folder / "python" / "Lib" / "site-packages"
+    gone = [
+        "adodbapi/adodbapi.py",
+        "adodbapi/license.txt",
+        "pythonwin/scintilla.dll",
+        "isapi/PyISAPI_loader.dll",
+        "win32comext/shell/a.pyd",
+        "win32/pythonservice.exe",
+        "PyWin32.chm",
+        "pywin32-312.dist-info/licenses/adodbapi/license.txt",
+        "pywin32-312.dist-info/licenses/isapi/License.txt",
+    ]
+    stays = [
+        "win32/win32api.pyd",
+        "win32/lib/win32con.py",
+        "win32com/__init__.py",
+        "pywin32_system32/pywintypes312.dll",
+        "pywin32-312.dist-info/licenses/win32/License.txt",
+    ]
+    for name in (*gone, *stays):
+        (site / name).parent.mkdir(parents=True, exist_ok=True)
+        (site / name).write_text("x")
+    with pytest.raises(release.ReleaseError, match=r"adodbapi \(LGPL-2\.1\)"):
+        release.check_forbidden(folder)
+    release.trim(folder)
+    release.check_forbidden(folder)
+    assert not [name for name in gone if (site / name).exists()]
+    assert [name for name in stays if (site / name).exists()] == stays
+
+
+def test_the_folder_says_which_commit_it_was_built_from(tmp_path: Path) -> None:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.invalid"}
+    env.update(GIT_COMMITTER_NAME="a", GIT_COMMITTER_EMAIL="a@example.invalid")
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=_ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    changed = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=_ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    release.record_commit(folder, env)
+    said = (folder / "COMMIT.txt").read_text("utf-8").strip()
+    assert said == head + (" with uncommitted changes" if changed else "")
+
+
+@pytest.mark.parametrize(
+    ("status", "ending"), [("", ""), (" M mise.toml", " with uncommitted changes")]
+)
+def test_a_dirty_checkout_is_noticed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, ending: str
+) -> None:
+    answers = {"rev-parse": "abc123\n", "status": status}
+    monkeypatch.setattr(release, "_run", lambda command, *_: answers[command[1]])
+    release.record_commit(tmp_path, {})
+    assert (tmp_path / "COMMIT.txt").read_text("utf-8") == f"abc123{ending}\n"
+
+
+def test_the_limits_of_linux_leave_room_over_the_estimate() -> None:
+    linux = release.TARGETS["linux-x64"]
+    assert (linux.archive_limit_mb, linux.folder_limit_mb) == (230, 650)
 
 
 @pytest.mark.parametrize("name", ["orss", "wheels"])
@@ -557,10 +728,18 @@ def test_the_windows_launchers_clean_the_environment_and_pass_the_arguments_on(
     assert b"\n" not in text.replace(b"\r\n", b"")
     lines = text.decode("ascii").splitlines()
     assert lines[0] == "@echo off"
+    assert "setlocal DisableDelayedExpansion" in lines
     assert 'set "PYTHONPATH="' in lines
     assert 'set "PYTHONHOME="' in lines
-    assert lines[-1].startswith('"%~dp0python\\python.exe" -I -B -c "')
-    assert lines[-1].endswith(" studio %*")
+    # %~dp0 is read in a subroutine, and the program is started from what it read
+    assert lines[lines.index(":here") + 1] == 'set "ORSS_HERE=%~dp0"'
+    (start,) = [line for line in lines if "python.exe" in line]
+    assert start.startswith('"%ORSS_HERE%python\\python.exe" -I -B -c "')
+    assert start.endswith(" studio %*")
+    assert lines.index("call :here") < lines.index(start) < lines.index("exit /b %ORSS_STATUS%")
+    # the window of a double click stays open after a failure; a command line's does not wait
+    assert 'if not "%ORSS_STATUS%"=="0" pause' in lines
+    assert b"pause" not in (tmp_path / "orss.cmd").read_bytes()
 
 
 def test_the_zip_has_one_folder_fixed_times_and_the_same_bytes(tmp_path: Path) -> None:

@@ -35,7 +35,7 @@ import sys
 import tarfile
 import urllib.request
 import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
@@ -118,9 +118,9 @@ TARGETS = {
         environment=(),
         # fails on a build machine whose glibc is newer: build in a manylinux_2_28 container
         maturin=("--compatibility", "manylinux_2_28"),
-        # ADR-0008, 1.1 guesses a download of 180 MB without data; no Linux folder measured
-        archive_limit_mb=200,
-        folder_limit_mb=600,
+        # no Linux folder measured: estimated from the wheels, 195 and 567 MB
+        archive_limit_mb=230,
+        folder_limit_mb=650,
     ),
     "windows-x64": Target(
         name="windows-x64",
@@ -129,7 +129,7 @@ TARGETS = {
         wheel_platform="x86_64-pc-windows-msvc",
         environment=(),
         maturin=(),
-        # no Windows folder has been measured: the limits of Linux
+        # no Windows folder has been measured: estimated from the wheels, 178 and 485 MB
         archive_limit_mb=200,
         folder_limit_mb=600,
     ),
@@ -218,8 +218,17 @@ _UNWANTED = tuple(
         rf"{_EITHER_SITE}/pyarrow/(lib)?arrow_s3\.[^/]+",
         rf"{_EITHER_SITE}/pyarrow/_(flight|s3fs)\.[^/]+",
         rf"{_EITHER_SITE}/pyarrow/flight\.py",
+        # pywin32 brings more than ORSS's dependencies import (win32api, win32con, win32job,
+        # pywintypes). adodbapi is LGPL-2.1; the others are an editor, a web server plug-in,
+        # shell extensions and a service host.
+        rf"{_WINDOWS_SITE}/(adodbapi|pythonwin|isapi|win32comext)",
+        rf"{_WINDOWS_SITE}/win32/pythonservice\.exe",
+        rf"{_WINDOWS_SITE}/PyWin32\.chm",
+        rf"{_WINDOWS_SITE}/pywin32-[^/]+\.dist-info/licenses/(adodbapi|pythonwin|isapi)",
     )
 )
+#: Must not be in a download, whatever the patterns above do.
+_FORBIDDEN = "adodbapi"
 #: In ``python/bin`` only the interpreter stays: the scripts there name paths of the build.
 # Lies in an output folder that this script made, and may empty.
 _MARK = ".orss-release-build"
@@ -238,6 +247,17 @@ def unwanted(path: str) -> bool:
     if "__pycache__" in parts:
         return True  # all byte-code is compiled anew
     return any(pattern.fullmatch(path) for pattern in _UNWANTED)
+
+
+def check_forbidden(folder: Path) -> None:
+    """Fail a build that still holds :data:`_FORBIDDEN` (an LGPL package inside pywin32)."""
+    found = [
+        path.relative_to(folder).as_posix()
+        for path in archive_order(folder)
+        if _FORBIDDEN in path.name.lower()
+    ]
+    if found:
+        raise ReleaseError(f"{_FORBIDDEN} (LGPL-2.1) is in the folder: {found[:5]}")
 
 
 def trim(folder: Path) -> list[str]:
@@ -296,35 +316,51 @@ exec "$here/python/bin/python{PYTHON_SERIES}" -I -B -c \\
 """
 
 
-def windows_launcher_text(words: Sequence[str] = ()) -> str:
+def windows_launcher_text(words: Sequence[str] = (), *, pause: bool = False) -> str:
     """The same for Windows, as a ``.cmd`` file at the top of the folder.
 
-    ``%~dp0`` is the folder of the script, with its last separator. The words are of
-    :data:`LAUNCHERS`; the arguments given are passed on as ``cmd`` got them.
+    Delayed expansion is off, so that ``!`` in a path stays. ``%~dp0`` (the folder of the
+    script, with its last separator) is read in a subroutine: in the script's own lines it is
+    wrong when the script was found by a quoted name. The words are of :data:`LAUNCHERS`; the
+    arguments given are passed on as ``cmd`` got them. With ``pause``, the window of a double
+    click stays open after a failure; with no console input ``pause`` returns at once.
     """
     given = "".join(f" {word}" for word in words)
     unset = (
         "PYTHONPATH PYTHONHOME PYTHONPLATLIBDIR PYTHONUSERBASE PYTHONEXECUTABLE "
         "PYTHONSTARTUP PYTHONPYCACHEPREFIX PYTHONWARNINGS PYTHONBREAKPOINT"
     )
-    return (
-        "@echo off\n"
-        "rem Starts the ORSS of this folder, wherever the folder is.\n"
-        "setlocal\n"
-        + "".join(f'set "{name}="\n' for name in unset.split())
-        + "set PYTHONNOUSERSITE=1\n"
-        "set PYTHONDONTWRITEBYTECODE=1\n"
-        '"%~dp0python\\python.exe" -I -B -c '
+    lines = [
+        "@echo off",
+        "rem Starts the ORSS of this folder, wherever the folder is.",
+        "setlocal DisableDelayedExpansion",
+        "call :here",
+        *(f'set "{name}="' for name in unset.split()),
+        "set PYTHONNOUSERSITE=1",
+        "set PYTHONDONTWRITEBYTECODE=1",
+        '"%ORSS_HERE%python\\python.exe" -I -B -c '
         "\"import sys; sys.argv[0] = 'orss'; from orss.cli.main import main; main()\""
-        f"{given} %*\n"
-    )
+        f"{given} %*",
+        'set "ORSS_STATUS=%ERRORLEVEL%"',
+        *(['if not "%ORSS_STATUS%"=="0" pause'] if pause else []),
+        "exit /b %ORSS_STATUS%",
+        ":here",
+        'set "ORSS_HERE=%~dp0"',
+        "goto :eof",
+    ]
+    return "".join(f"{line}\n" for line in lines)
+
+
+#: The launcher a user double-clicks: its window stays open when it fails.
+_DOUBLE_CLICKED = "orss-studio"
 
 
 def write_launchers(folder: Path, target: Target) -> None:
     for name, words in LAUNCHERS.items():
         if target.windows:
             launcher = folder / f"{name}.cmd"
-            launcher.write_text(windows_launcher_text(words), encoding="ascii", newline="\r\n")
+            text = windows_launcher_text(words, pause=name == _DOUBLE_CLICKED)
+            launcher.write_text(text, encoding="ascii", newline="\r\n")
         else:
             launcher = folder / name
             launcher.write_text(launcher_text(words), encoding="utf-8")
@@ -544,25 +580,71 @@ def package_sizes(folder: Path) -> list[tuple[str, int]]:
     return sorted(sizes.items(), key=lambda item: (-item[1], item[0]))
 
 
-def find_build_paths(folder: Path, paths: Iterable[Path]) -> list[str]:
-    """Files that contain one of ``paths``: a download must not tell where it was built."""
+def find_build_paths(
+    folder: Path, paths: Iterable[Path], only: Callable[[str], bool] | None = None
+) -> list[str]:
+    """Files that contain one of ``paths``: a download must not tell where it was built.
+    With ``only``, the files whose path below the folder it accepts."""
     needles = sorted({os.fsencode(text) for path in paths for text in (str(path), path.as_posix())})
     found = []
     for path in archive_order(folder):
-        if path.is_file() and not path.is_symlink():
+        relative = path.relative_to(folder).as_posix()
+        if only is not None and not only(relative):
+            continue
+        if needles and path.is_file() and not path.is_symlink():
             content = path.read_bytes()
             if any(needle in content for needle in needles):
-                found.append(path.relative_to(folder).as_posix())
+                found.append(relative)
     return found
 
 
-def private_paths(root: Path, out: Path, environ: Mapping[str, str]) -> list[Path]:
-    """The paths of the build machine that must not be in the folder."""
-    paths = [root, out]
+def is_ours(relative: str) -> bool:
+    """Whether a file of the folder was written by this build or by our two packages."""
+    parts = relative.split("/")
+    for site in (_SITE, _WINDOWS_SITE):
+        if relative.startswith(f"{site}/"):
+            return parts[len(site.split("/"))].startswith("orss")
+    return len(parts) == 1
+
+
+def private_paths(
+    root: Path, out: Path, environ: Mapping[str, str]
+) -> tuple[list[Path], list[Path]]:
+    """The paths of the build machine that must not be in the folder: in any file, and in the
+    files of :func:`is_ours`.
+
+    On GitHub's machines the home folder is one that others build in too (``/Users/runner``,
+    ``C:\\Users\\runneradmin``), and wheels from PyPI name it: there it is looked for only in
+    our own files.
+    """
+    everywhere = [root, out]
     home = Path(environ.get("HOME") or environ.get("USERPROFILE") or "/")
-    if len(home.parts) > 2:  # "/root" and "/" also occur in other people's binaries
-        paths.append(home)
-    return paths
+    homes = [home] if len(home.parts) > 2 else []  # "/root" also occurs in others' binaries
+    if environ.get("GITHUB_ACTIONS") == "true":
+        return everywhere, homes
+    return everywhere + homes, []
+
+
+def check_private_paths(folder: Path, root: Path, out: Path, environ: Mapping[str, str]) -> None:
+    everywhere, ours = private_paths(root, out, environ)
+    found = {*find_build_paths(folder, everywhere), *find_build_paths(folder, ours, is_ours)}
+    if found:
+        names = "\n".join(sorted(found)[:20])
+        raise ReleaseError("these files name a path of this computer:\n" + names)
+
+
+#: The file of the folder that says which commit it was built from.
+COMMIT_FILE = "COMMIT.txt"
+
+
+def record_commit(folder: Path, env: Mapping[str, str]) -> None:
+    """``COMMIT.txt``: the commit of the checkout, and whether the checkout had changes."""
+    commit = _run(["git", "rev-parse", "HEAD"], env).strip()
+    changed = _run(["git", "status", "--porcelain"], env).strip()
+    if changed:
+        _say(f"the checkout has uncommitted changes:\n{changed}")
+        commit += " with uncommitted changes"
+    (folder / COMMIT_FILE).write_text(commit + "\n", encoding="utf-8", newline="\n")
 
 
 # ------------------------------------------------------------------ building
@@ -580,7 +662,13 @@ def _run(command: Sequence[str | Path], env: Mapping[str, str], cwd: Path = ROOT
     if program is None:
         raise ReleaseError(f"{words[0]} is not on PATH")
     done = subprocess.run(  # noqa: S603 - our own commands
-        [program, *words[1:]], cwd=cwd, env=dict(env), capture_output=True, text=True, check=False
+        [program, *words[1:]],
+        cwd=cwd,
+        env=dict(env),
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
     )
     if done.returncode:
         raise ReleaseError(f"{' '.join(words[:3])} failed:\n{done.stdout}{done.stderr}".rstrip())
@@ -766,15 +854,17 @@ def build(
     install(folder, target, wheels, env)
     scrub_sboms(folder, ROOT)
     add_data(folder, files)
-    write_notices(folder)
+    # before the notices: they describe what is in the download
     removed = trim(folder)
     _say(f"left out {len(removed)} files and folders")
+    check_forbidden(folder)
+    write_notices(folder)
+    record_commit(folder, env)
     rewrite_records(folder)
     compile_bytecode(folder)
     write_launchers(folder, target)
     shutil.rmtree(out / "wheels")
-    if found := find_build_paths(folder, private_paths(ROOT, out, env)):
-        raise ReleaseError("these files name a path of this computer:\n" + "\n".join(found[:20]))
+    check_private_paths(folder, ROOT, out, env)
 
     for name, size in package_sizes(folder):
         _say(f"{size / 1e6:8.1f} MB  {name}")
