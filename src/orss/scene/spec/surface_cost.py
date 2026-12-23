@@ -63,6 +63,11 @@ PER_BRIGHTNESS = 0.22
 """Each material whose brightness varies."""
 PER_STOP = 0.1
 """Each stop of a ramp: its weight and its share of the points."""
+PER_RAMP_EDGE = 0.067
+"""Each edge test above :data:`FREE_RAMP_EDGES` of a ramp's areas, on top of
+:data:`PER_EDGE_TEST`: looking up which of many overlapping outlines is last costs more than a
+mask does (40 octagons one on another: 20 s measured)."""
+FREE_RAMP_EDGES = 24
 PER_MASK = 0.1
 PER_ITEM = {NearPolylineMask: 0.15, NearFootprintsMask: 0.1}
 """Each line piece or outline that lies about a point, on average over the mask's extent."""
@@ -122,7 +127,9 @@ def _ramp(layer: "RampBase | RampLayer") -> float:
     seconds = 0.13 * len(layer.scales_m) + PER_STOP * len(layer.stops)
     seconds += sum(_brightened(stop) for stop in layer.stops)
     if layer.areas:
-        seconds += PER_AREAS_MASK + PER_EDGE_TEST * checks._edge_tests(checks._as_mask(layer.areas))
+        tests = checks._edge_tests(checks._as_mask(layer.areas))
+        seconds += PER_AREAS_MASK + PER_EDGE_TEST * min(tests, FREE_RAMP_EDGES)
+        seconds += PER_RAMP_EDGE * max(tests - FREE_RAMP_EDGES, 0.0)
     return seconds
 
 

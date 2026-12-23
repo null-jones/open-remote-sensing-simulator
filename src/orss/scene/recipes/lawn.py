@@ -330,6 +330,7 @@ def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Docum
         season=params.season,
         seed=params.seed,
         direction_deg=round(angle, 2) % 180.0,
+        size_m=min(params.width_m, params.depth_m),
         thin_share=params.thin_grass,
         dry=params.dry_grass,
         thatch=params.thatch,

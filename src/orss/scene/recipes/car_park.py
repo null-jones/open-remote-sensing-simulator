@@ -531,7 +531,8 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
         {"type": "inside_polygon", "polygon_m": [xy(*p) for p in plan.paved], "invert": True}
     ]
     edges = [_closed(plan.paved), _closed(_building_outline(plan))]
-    layers = surroundings(outside, edges, c, use, params.seed)
+    size_m = min(plan.width_m, plan.depth_m)
+    layers = surroundings(outside, edges, c, use, params.seed, size_m)
     if c > 0:
         half_x, half_y = plan.width_m / 2, plan.depth_m / 2
         layers.append(

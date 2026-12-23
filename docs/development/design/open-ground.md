@@ -88,6 +88,10 @@ WP-2.13f already names its spectra.
 Mean shares need no calibration table. Checked in a prototype for `mix` from 0.02 to 1: mean shares within 3e-13, sums within
 2e-16 of 1, no negative weight. The mean over one part of the ramp is also closed-form, which gives each field's shares.
 
+The mixture is linear. Grass over soil mixes intimately in the field, with light scattered between neighbouring plants that
+makes the near infrared nonlinear (Chen and Vierling 2006, doi:10.1016/j.rse.2005.05.023; seen only as a search summary).
+The model leaves that out.
+
 ### How close it comes
 
 Typical factor between modelled and photographed rms difference, over seven distances (0.6 to 41 m) and three bands; 1.0 is

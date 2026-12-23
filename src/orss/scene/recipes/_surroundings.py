@@ -9,7 +9,9 @@ from orss.scene.recipes._common import Document, Materials, curve
 from orss.scene.recipes.ground import OpenGround, open_ground
 
 
-def verge_ground(condition: float, use: Materials, seed: int) -> OpenGround:
+def verge_ground(
+    condition: float, use: Materials, seed: int, size_m: float | None = None
+) -> OpenGround:
     """The grass of a car park: thinner, drier and barer the worse the condition."""
     c = condition
     return open_ground(
@@ -17,6 +19,7 @@ def verge_ground(condition: float, use: Materials, seed: int) -> OpenGround:
         "verge",
         c,
         seed=seed,
+        size_m=size_m,
         thin_share=curve(c, 0.5, 0.7, new=0.3),
         dry=curve(c, 0.1, 0.3),
         thatch=curve(c, 0.03, 0.08),
@@ -30,6 +33,7 @@ def surroundings(
     condition: float,
     use: Materials,
     seed: int,
+    size_m: float | None = None,
 ) -> list[Document]:
     """The layers of the grass where the masks ``outside`` hold.
 
@@ -38,7 +42,7 @@ def surroundings(
     ``verge_leaves``, ``verge_edge`` and ``verge_soil``.
     """
     c = condition
-    ground = verge_ground(c, use, seed)
+    ground = verge_ground(c, use, seed, size_m)
     layers: list[Document] = [
         ground.layer("verge", outside),
         ground.grain("verge_leaves", outside),

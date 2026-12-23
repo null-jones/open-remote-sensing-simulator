@@ -101,7 +101,7 @@ A critical review of the whole project ([docs/development/reviews/2026-12-21-cri
 | WP-1.13p-1 Ramp in the format | `ramp` as base and layer, with `areas`, `stretch` and `direction_deg`: materials in an order, weights in closed form; cost check; shares, labels and abundances as asked ([open ground](design/open-ground.md)) | 1.13j | A |
 | WP-1.13p-2 Open ground | `open_ground(kind, condition, wetness, mowing, season)` writes ramp, grain and layers for lawns, meadows and verges, with matched sets of spectra; lawn and car park use it; spread, semivariance and contrast within the design's bounds; a third of today's time per point | 1.13p-1 | A |
 | WP-1.13p-3 Cover follows terrain | Wetness, slope and height grids from the elevation model, `follow` and the terrain mask; shares unchanged | 1.13p-1 | A |
-| WP-1.13p-4 Rows and fields | The `rows` layer; the container terminal's surroundings on one ramp and `rows` with a shared field lookup; worn edges; no more cost than today | 1.13p-1, 1.13p-2, 2.13f | A |
+| WP-1.13p-4 Rows and fields | The `rows` layer; the container terminal's surroundings on one ramp and `rows` with a shared field lookup; worn edges; no more cost than today. Note from the p-1 review: fields on one ramp bleed into each other at the default `mix` (a field holds 57 % of its wanted part at 0.35, 97 % at 0.02), and `from`/`to` count summed shares, so the recipe computes them together | 1.13p-1, 1.13p-2, 2.13f | A |
 | WP-1.13p-5 Maps and large scenes | The OpenStreetMap builder and terrain examples use `open_ground`; worn edges, invented paths, shrubs; limits of time and layers at 200 m and 10 km | 1.13p-2 to 1.13p-4 | B |
 
 **To M2, usable by people and by language models**

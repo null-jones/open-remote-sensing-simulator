@@ -142,6 +142,21 @@ for pixel_m, name in ((0.05, "fine.png"), (0.3, "coarse.png")):
     save_png(render(spec, (-30.0, -25.0, 30.0, 25.0), pixel_m=pixel_m, supersample=2), name)
 ```
 
+## Grass
+
+The lawn's turf and the grass of a car park are **open ground**
+(`orss.scene.recipes.ground.open_ground`, [design](../development/design/open-ground.md)): one
+`ramp` from green grass through thin and dry grass to bare soil, with single green leaves over it.
+
+* The spectra come as a **matched set** (lush, thin, two dry, soil) from the starter pack, chosen
+  by the seed from three for each kind and season, so that "thin" is never greener than "lush".
+  With a material pack that lacks one of them the scene is refused, naming the spectrum.
+* `condition` sets how much is thin, dry and bare. The lawn also takes `season` (`spring`,
+  `summer`, `drought`, `autumn`) and `wetness` (0 dry to 1 wet ground).
+* The largest patches are a quarter of the lawn's shorter side, so that a small garden has the
+  shares that were asked for.
+* The mowing stripes are thin grass along the mower's passes.
+
 ## The ground round a car park, mowing and spectra
 
 * Outside the lot the grass is broad, soft patches of 5 to 25 m with little contrast at a metre,

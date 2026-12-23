@@ -271,7 +271,10 @@ class RampStop(_Painted):
     """One material of a ramp, at its place in the order."""
 
     share: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1)] = Field(
-        description="Mean fraction of the ramp's area; the shares of the stops add to 1."
+        description="Mean fraction of the ramp's area; the shares of the stops add to 1. They "
+        "hold over ground several times the largest of 'scales_m': on a smaller surface one "
+        "seed can differ much from the share (a 20 m lawn asked for 0.55 with 48 m as the "
+        "largest scale can get 0.23)."
     )
     semantic_class: Id | None = Field(
         default=None,
@@ -419,7 +422,11 @@ class _Ramp(SpecModel):
         "Neighbours in the list lie side by side on the ground."
     )
     scales_m: Scales = Field(
-        default=(48.0, 16.0, 5.0, 1.6, 0.5), description="Feature sizes of the pattern, metres."
+        default=(48.0, 16.0, 5.0, 1.6, 0.5),
+        description="Lattice spacings of the noise that makes the pattern, metres, not "
+        "patch sizes: patches are about as large. The default levels off at about 20 m, while "
+        "real grass still varies at 40 m: on large ground give a largest scale of 100 m or "
+        "more. Shares hold over ground several times the largest.",
     )
     mix: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.02, le=1)] = Field(
         default=0.35,

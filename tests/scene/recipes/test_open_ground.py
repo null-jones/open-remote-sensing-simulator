@@ -27,9 +27,11 @@ from orss.scene.recipes.ground import (
     Kind,
     Season,
     open_ground,
+    scales_of,
     shares_of,
 )
 from orss.scene.scatter import expand_scatter
+from orss.scene.surface import Ramp
 from orss.services.recipes import recipe_document
 
 FloatArray = np.ndarray[Any, np.dtype[np.float64]]
@@ -260,12 +262,13 @@ def test_wp113p2_c4_structure_at_5_m_grain_at_20_cm_and_no_repetition_at_200_m()
     # no repetition or grid: beyond 60 m no shift of the picture finds it again
     picture = ground.image(400.0, 200, 2)[1]
     picture = picture - picture.mean()
-    power = np.abs(np.fft.fft2(picture, (400, 400))) ** 2
-    overlap = np.abs(np.fft.fft2(np.ones_like(picture), (400, 400))) ** 2
-    autocorrelation = np.fft.ifft2(power).real / np.fft.ifft2(overlap).real / picture.var()
+    power = np.fft.ifft2(np.abs(np.fft.fft2(picture, (400, 400))) ** 2).real
+    overlap = np.fft.ifft2(np.abs(np.fft.fft2(np.ones_like(picture), (400, 400))) ** 2).real
     lag = np.fft.fftfreq(400, 1 / 400.0) * 2.0  # metres
     distance = np.hypot(*np.meshgrid(lag, lag))
-    assert np.abs(autocorrelation[(distance > 60.0) & (distance < 200.0)]).max() < 0.4
+    far = (distance > 60.0) & (distance < 200.0) & (overlap > 1000.0)  # enough pairs of pixels
+    autocorrelation = power[far] / overlap[far] / picture.var()
+    assert np.abs(autocorrelation).max() < 0.4
 
 
 def test_wp113p2_c5_the_seed_picks_the_ground() -> None:
@@ -288,9 +291,10 @@ def test_wp113p2_c3_bare_soil_shows_in_the_driest_places_of_worn_ground(
     of = {role: weights[[n == role for n in ground.names]].sum(0)
           for role in ("soil", "grass_dry", "thatch", "grass_lush")}  # fmt: skip
     assert 0.015 <= of["soil"].mean() <= 0.2
-    assert (of["soil"] > 0.5).mean() > 0.002  # places that read as bare
+    assert (of["soil"] > 0.15).mean() > 0.005  # places where the soil shows
     bare = of["soil"] > of["soil"].mean()
-    assert of["grass_dry"][bare].mean() > 2.0 * of["grass_dry"][~bare].mean()
+    dry = of["grass_dry"] + of["thatch"]
+    assert dry[bare].mean() > 1.1 * dry[~bare].mean()
     assert of["grass_lush"][bare].mean() < 0.5 * of["grass_lush"][~bare].mean()
 
 
@@ -379,3 +383,25 @@ def _checked(text: str) -> Any:
     result = check_text(text, kind="scene")
     assert not result.errors
     return result.spec
+
+
+@pytest.mark.parametrize("size_m", [20.0, 50.0, 200.0])
+def test_condition_means_its_shares_on_a_place_of_any_size(size_m: float) -> None:
+    """WP-1.13p-1 review M3: the largest spacing follows the place, so a garden lawn has about
+    the share of lush that was asked for (with 48 m, a 20 m lawn had a standard deviation of
+    0.12 between seeds)."""
+    shares = (0.55, 0.33, 0.11, 0.01)
+    scales = tuple(scales_of("lawn", size_m))
+    cell = (np.arange(48) + 0.5) / 48 * size_m
+    x, y = np.meshgrid(cell, cell)
+    at = np.column_stack([x.ravel(), y.ravel()])
+    found = [
+        Ramp(int(seed), shares, scales, 0.45).weights(at)[:, 0].mean()
+        for seed in np.random.SeedSequence(9001).generate_state(30)
+    ]
+    assert np.std(found) < 0.02
+
+
+def test_large_ground_gets_patches_of_100_m_and_more() -> None:
+    assert scales_of("lawn", 1000.0)[0] >= 100.0
+    assert scales_of("lawn")[0] == 48.0

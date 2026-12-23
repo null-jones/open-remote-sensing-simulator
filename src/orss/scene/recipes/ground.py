@@ -118,7 +118,7 @@ SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
             (_M2, _T9, _GOLD, _BROWN, _SOIL2),
         ),
         ("lawn", "autumn"): _sets(
-            (_M4, _T8, _GOLD, _BROWN, _SOIL2),
+            (_M4, _T7, _GOLD, _BROWN, _SOIL2),
             (_M1, _T3, _GOLD, _LEAVES, _SOIL3),
             (_M2, _T9, _STRAW, _DULL, _SOIL1),
         ),
@@ -133,9 +133,9 @@ SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
             (_M3, _T8, _STRAW, _BROWN, _SOIL4),
         ),
         ("meadow", "drought"): _sets(
-            (_M5, _T5, _STRAW, _BROWN, _SOIL4),
+            (_M5, _T5, _GOLD, _BROWN, _SOIL4),
             (_M3, _T7, _STRAW, _DULL, _SOIL1),
-            (_M4, _T8, _GOLD, _BROWN, _SOIL2),
+            (_M4, _T7, _GOLD, _BROWN, _SOIL2),
         ),
         ("meadow", "autumn"): _sets(
             (_M2, _T7, _GOLD, _BROWN, _SOIL3),
@@ -158,7 +158,7 @@ SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
             (_M5, _T6, _GOLD, _BROWN, _SOIL2),
         ),
         ("verge", "autumn"): _sets(
-            (_M4, _T8, _STRAW, _BROWN, _SOIL2),
+            (_M4, _T7, _STRAW, _BROWN, _SOIL2),
             (_M1, _T3, _GOLD, _LEAVES, _SOIL1),
             (_M2, _T9, _GOLD, _BROWN, _SOIL3),
         ),
@@ -183,9 +183,29 @@ _DRY_SEASON: Mapping[str, float] = MappingProxyType(
     {"spring": 0.4, "summer": 1.0, "drought": 2.2, "autumn": 1.3}
 )
 _MOST_DRY = 0.75
-_STOP_CV = {"grass_lush": 0.05, "grass_thin": 0.05, "grass_dry": 0.04, "thatch": 0.04}
 _BRIGHT_SCALES_M = [6.0, 1.2, 0.3, 0.1]
 _ROLES = ("grass_lush", "grass_thin", "grass_dry", "thatch", "soil")
+
+
+_LARGEST_M = 130.0
+
+
+def scales_of(kind: Kind, size_m: float | None = None) -> list[float]:
+    """The lattice spacings of the ramp for a place whose shorter side is ``size_m``, metres.
+
+    A ramp has its shares only over ground several times its largest spacing, so a small place
+    gets a quarter of its side (a 20 m lawn asked for 55 % of lush would otherwise have 23 %,
+    standard deviation 0.12 between seeds). Ground of 400 m and more gets a spacing above
+    100 m, because real grass still varies at those distances. Measured over 100 seeds with the
+    lawn's spacings, the standard deviation of the lush share is 0.007 at 20 m and 50 m and
+    0.006 at 200 m. ``None`` is the kind's own spacings, for ground of unknown size.
+    """
+    base = _SCALES_M[kind]
+    if size_m is None:
+        return list(base)
+    most = base[0] if size_m < 400.0 else min(size_m / 4.0, _LARGEST_M)
+    top = round(min(size_m / 4.0, most), 2)
+    return [top, *(s for s in base if s < top / 1.5)][:8]
 
 
 @dataclass(frozen=True)
@@ -235,7 +255,7 @@ def shares_of(
     ``thin_share`` is the share of thin grass in the rest, the green. Where one is not given it
     follows ``condition``; dry matter and soil also follow ``season`` and ``wetness``. At
     wetness 0.5 in summer, at condition 0.5 and 1: dry 0.20 and 0.45 and thatch 0.05 and 0.10
-    (docs/science/research/surface-variation.md, section 4), soil 0.03 and 0.15 (chosen), all
+    (docs/science/research/surface-variation.md, section 4), soil 0.05 and 0.15 (chosen), all
     nothing at condition 0.
     """
     c = condition
@@ -247,7 +267,7 @@ def shares_of(
         a, b = a * _MOST_DRY / (a + b), b * _MOST_DRY / (a + b)
     bare = soil
     if bare is None:
-        bare = curve(c, 0.03, 0.15) * min(season_dry, 1.6)
+        bare = curve(c, 0.05, 0.15) * min(season_dry, 1.6)
     bare = min(bare, 0.6)
     over = a + b + bare
     if over > 0.99:
@@ -288,6 +308,7 @@ def open_ground(
     thatch: float | None = None,
     soil: float | None = None,
     soil_class: str | None = None,
+    size_m: float | None = None,
 ) -> OpenGround:
     """A ramp of matched spectra and a grain of leaves, for grass.
 
@@ -310,6 +331,8 @@ def open_ground(
         thatch: share of the second dry spectrum.
         soil: share of bare soil.
         soil_class: the ``semantic_class`` of the soil stop.
+        size_m: the shorter side of the place, which sets the largest patches
+            (:func:`scales_of`), so that the shares ``condition`` asks for are there.
 
     Returns:
         :class:`OpenGround`. A stop with no share is left out.
@@ -332,7 +355,7 @@ def open_ground(
     if len(used) < 2:  # a ramp has two stops or more
         used, shares = ["grass_lush", "grass_thin"], {"grass_lush": 0.5, "grass_thin": 0.5}
     parts = _rounded([shares[role] for role in used])
-    grey = curve(condition, 0.07, 0.08, new=0.035)
+    grey = curve(condition, 0.11, 0.12, new=0.04)
     stops: list[Document] = []
     for role, share in zip(used, parts, strict=True):
         stop: Document = {"material": materials[role], "share": share}
@@ -350,7 +373,7 @@ def open_ground(
     ramp: Document = {
         "type": "ramp",
         "stops": stops,
-        "scales_m": _SCALES_M[kind],
+        "scales_m": scales_of(kind, size_m),
         "mix": round(curve(condition, 0.45, 0.3, new=0.6), 4),
         "stretch": _STRETCH[cut],
         "direction_deg": round(direction, 2),

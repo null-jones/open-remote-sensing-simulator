@@ -14,7 +14,9 @@ from orss.scene.spec.surface_checks import (
     estimate_seconds_per_million,
     surface_warnings,
 )
+from orss.scene.spec.surface_cost import charge
 from orss.scene.surface import Ramp, derive_seed, ramp_mean_weights, ramp_weights
+from orss.services.geometry.plan import ground_shapes
 from orss.services.specs.documents import check_data
 
 SHARES = (0.55, 0.33, 0.11, 0.01)
@@ -101,7 +103,8 @@ def test_bad_arguments_are_refused(u: list[float], shares: tuple[float, ...], mi
 def test_shares_over_a_square_kilometre_are_those_asked_for() -> None:
     """WP-1.13p-1: |z| < 5 against the standard error of one 1 km² estimate (from 20 seeds), for
     three seeds and three mixes. The mean of the twenty is held to 0.003: the noise's measured
-    distribution function, which makes it uniform, is good to about 0.002."""
+    distribution function, which makes it uniform, is good to about 0.002. A small share is held
+    to a part of itself: the noise's own limit is about 2 % of a share of 0.01."""
     places = {
         seed: Ramp(seed, SHARES).places(points(60_000, 1000.0, i))
         for i, seed in enumerate(seeds(23, 1801))
@@ -112,7 +115,9 @@ def test_shares_over_a_square_kilometre_are_those_asked_for() -> None:
         spread = means[3:].std(axis=0, ddof=1)
         # at mix 1 the shares are the same everywhere and nothing spreads
         assert np.all(np.abs(means[:3] - SHARES) < 5 * spread + 1e-12)
-        assert np.abs(means[3:].mean(axis=0) - SHARES).max() < 0.003
+        error = np.abs(means[3:].mean(axis=0) - SHARES)
+        assert error.max() < 0.003
+        assert np.all(error < 0.06 * np.array(SHARES))
 
 
 @pytest.mark.parametrize("direction", [25.0, 115.0])
@@ -457,3 +462,24 @@ def test_errors_inside_an_area_name_the_remedy(
     place = "base" if where == "base" else "layers/0"
     assert found == f"/materials/lot/{place}/{path}"
     assert words in message
+
+
+def test_the_cost_check_charges_overlapping_outlines_what_they_cost() -> None:
+    """WP-1.13p-1 review L6: 40 octagons one on another measured 20 s per million points."""
+    angles = np.linspace(0.0, 2.0 * math.pi, 8, endpoint=False)
+    ring = [[float(350 + 340 * math.cos(a)), float(350 + 340 * math.sin(a))] for a in angles]
+    areas = [{"outer_m": ring, "from": 0, "to": 1}] * 40
+    ground = scene({**RAMP, "scales_m": [48.0], "areas": areas})
+    surface = SceneSpec.model_validate(ground).materials["lot"]
+    assert 20.0 < charge(surface).seconds < 30.0  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("where", ["base", "layer"])
+def test_a_label_of_a_stop_alone_is_listed_in_the_plan_view(where: str) -> None:
+    """WP-1.13p-1 review L5: where the stop lies cannot be drawn, so it is named as not drawn."""
+    labelled = stops()
+    labelled[3]["semantic_class"] = "soil"
+    ramp = {"type": "ramp", "stops": labelled}
+    document = scene(ramp) if where == "base" else scene({"material": "dry"}, [ramp])
+    (found,) = ground_shapes(SceneSpec.model_validate(document))
+    assert (found.semantic_class, found.masks) == ("soil", None)

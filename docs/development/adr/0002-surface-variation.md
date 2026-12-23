@@ -173,7 +173,17 @@ ramp; the last of overlapping areas counts, and outside all of them the whole ra
 is the conditional distribution of the Plackett copula with odds ratio `1 / mix^2`
 (`orss.scene.surface.ramp`), so weights are at least 0 and sum to 1, and the mean share of each
 stop is its `share` for every `mix`, or a closed-form integral inside an area. Shares over the
-ground are as good as the noise's measured distribution function, about 0.002.
+ground are as good as the noise's measured distribution function, about 0.002, **over ground
+several times the largest scale**. On less, one seed differs from the next: with 48 m as the
+largest scale a 20 m lawn asked for 55 % lush can get 23 %. `open_ground` therefore takes its
+largest scale from the size of the place (WP-1.13p-2). Neither `brightness` nor a label of a
+stop moves the pattern of an unnamed layer.
 
-**Cost.** The check counts 0.15 per scale plus 0.1, and areas by edge tests. The Rust tracing
+**Mixing is linear.** The abundances mix linearly. Real grass over soil mixes intimately: light
+scattered between neighbouring plants makes the near infrared nonlinear (Chen and Vierling 2006,
+doi:10.1016/j.rse.2005.05.023, seen only as a search summary). ORSS does not model it.
+
+**Cost.** The check of the flat sum counts 0.15 per scale plus 0.1, and areas by edge tests; the
+ground charge (amendment 2) counts 0.13 per scale, 0.1 per stop, the brightness of stops, and areas by
+edge tests, dearer above 24 of them. The Rust tracing
 loop does not trace ramps yet (`ramp covers` in its list of what it does not do).

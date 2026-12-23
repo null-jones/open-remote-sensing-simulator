@@ -470,11 +470,18 @@ def _ramp(*names: str) -> dict[str, Any]:
     }
 
 
-def test_a_ramp_pixel_is_the_abundance_mixture_of_its_stops_and_the_labels_follow() -> None:
+@pytest.mark.parametrize(
+    "spectra",
+    [(R1, 0.3, R2), (spectrum(0.05, 0.4), spectrum(0.3, 0.1), spectrum(0.85, 0.5))],
+    ids=["grey", "coloured"],
+)
+def test_a_ramp_pixel_is_the_abundance_mixture_of_its_stops_and_the_labels_follow(
+    spectra: tuple[Any, Any, Any],
+) -> None:
     """WP-1.13p-1: flat ground, so each plain material renders exactly; a ramp pixel must equal
     its abundances times those (|z| < 5 over 24 renders), and each label class the abundances of
     the stops that carry it."""
-    values = {"low": R1, "high": R2, "mid": 0.3}
+    values = dict(zip(("low", "mid", "high"), spectra, strict=True))
     own = {name: {"reflectance": value} for name, value in values.items()}
     plain = {name: truth_of(renderer(compiled(document(own[name])))) for name in own}
     scene = compiled(document(_ramp("low", "mid", "high"), **own))
@@ -499,7 +506,7 @@ def test_a_ramp_pixel_is_the_abundance_mixture_of_its_stops_and_the_labels_follo
     of_material, of_class = tile.truth.material_abundance, tile.truth.class_abundance
     soil = of_class[..., classes.index("soil")]
     green = of_class[..., classes.index("vegetation")]
-    low, high, mid = (of_material[..., i] for i in at)  # the soil stop is "high"
+    low, mid, high = (of_material[..., i] for i in at)  # the soil stop is "high"
     assert soil == pytest.approx(high, abs=1e-6)
     assert green == pytest.approx(low + mid, abs=1e-6)
 
