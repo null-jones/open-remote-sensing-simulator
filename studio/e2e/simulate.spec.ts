@@ -486,6 +486,10 @@ test('a real render: the coarse picture, then tiles, then the finished one', asy
     await expect(stop(page)).toBeInViewport({ ratio: 1 });
     await expect(bar(page).getByText('Light paths')).toBeInViewport({ ratio: 1 });
     await shot(page, '76-simulate-live-phone');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(picture(page)).toBeInViewport({ ratio: 1 });
+    await expect(stop(page)).toBeInViewport({ ratio: 1 });
+    await shot(page, '76b-simulate-live-1024');
     await page.setViewportSize({ width: 1440, height: 900 });
     await nextTheme(page);
 

@@ -57,6 +57,12 @@ test('full quality: beside a quick picture, main once it was looked at, and it r
     await expect(look(page)).toHaveAttribute('data-kind', 'plain');
     await shot(page, '91-simulate-full-main');
 
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(picture(page)).toBeInViewport({ ratio: 1 });
+    await expect(full(page)).toBeInViewport({ ratio: 1 });
+    await expect(look(page)).toBeInViewport({ ratio: 1 });
+    await shot(page, '91b-simulate-full-1024');
+
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(picture(page)).toBeInViewport({ ratio: 1 });
     await expect(full(page)).toBeInViewport({ ratio: 1 });
