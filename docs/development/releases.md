@@ -16,7 +16,7 @@ The result is in `build/release/`: the folder `orss/` and the archive `ORSS-<sys
 | Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
 | Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
 | Left out | Tk, pip, the C headers, the standard library's tests, and pyarrow's Flight and S3 parts. Its Substrait part stays, because pyarrow's core links it. Whole files only: no binary is changed |
-| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, or with a licence that is not allowed, stops the build. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
+| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, with a licence that is not allowed, or with a bundled library that no text names stops the build, except for the known gaps listed in `scripts/notices.py`. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
 | Limits | the build fails if the folder or the archive grows past the sizes in `scripts/build_release.py` |
 
 The archive has fixed times, owners and modes: two builds of one commit on one computer differ only if a tool or a package does. A tag, signing and publishing are later packages (WP-2.14f, g).

@@ -451,8 +451,8 @@ def write_notices(folder: Path) -> None:
         packages = [interpreter, *python, *notices.studio_packages(ROOT / "studio")]
         if found := notices.problems(packages):
             raise ReleaseError("\n".join(found))
-        for note in notices.unmentioned_libraries(python):
-            _say(f"open licence point (ADR-0008, 4): no licence text names {note}")
+        for gap in notices.known_gaps(python):
+            _say(f"known licence gap (ADR-0008, 4): {gap}")
         text = notices.render(
             "Third-party software in ORSS", packages, notices.crates_appendix(ROOT)
         )

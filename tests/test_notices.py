@@ -95,6 +95,45 @@ def test_libraries_no_text_names_are_listed() -> None:
     assert notices.unmentioned_libraries([package]) == ["made-up 1.0: libfoo.1.dylib"]
 
 
+@pytest.mark.parametrize("library", ["libfoo.1.dylib", "libfoo-1a2b3c.so.1"])
+def test_a_bundled_library_no_text_names_fails_the_build(library: str) -> None:
+    """WP-2.14c, ADR-0008 4."""
+    (problem,) = notices.problems([_package(libraries=(library,))])
+    assert problem == f"python made-up 1.0: bundles {library} and no licence text names it"
+
+
+def test_a_known_gap_passes_and_is_listed_only_for_its_own_package() -> None:
+    library = ("libcrc32c.1.1.0.dylib",)
+    assert notices.problems([_package("google-crc32c", libraries=library)]) == []
+    (gap,) = notices.known_gaps([_package("google-crc32c", libraries=library)])
+    assert "libcrc32c" in gap
+    assert notices.known_gaps([_package(libraries=library)]) == []
+    (problem,) = notices.problems([_package(libraries=library)])
+    assert "no licence text names it" in problem
+
+
+def test_the_gaps_are_exactly_these() -> None:
+    """A new gap is a decision: it is added here and to the ADR, not slipped in."""
+    assert set(notices.KNOWN_GAPS) == {("google-crc32c", "crc32c"), ("scipy", "quadmath")}
+
+
+@pytest.mark.parametrize(
+    "libraries",
+    [
+        ("libembree4.4.dylib", "libtbb.12.11.dylib"),
+        ("libembree4-0a1b2c.so.4", "libtbb-3d4e5f.so.12"),
+    ],
+)
+def test_orss_adds_the_apache_text_for_embree_and_tbb(libraries: tuple[str, ...]) -> None:
+    added = notices.supplied_texts("embreex", libraries)
+    assert [file for file, _ in added] == ["added by ORSS: Embree", "added by ORSS: oneTBB"]
+    for _, text in added:
+        assert "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" in text
+    package = _package("embreex", libraries=libraries, texts=tuple(added))
+    assert notices.problems([package]) == []
+    assert notices.supplied_texts("made-up", libraries) == []
+
+
 def test_the_locked_names_of_the_platforms_of_a_download() -> None:
     export = """\
 # written by uv
