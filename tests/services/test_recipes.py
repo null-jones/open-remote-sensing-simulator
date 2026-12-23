@@ -17,7 +17,7 @@ def test_recipe_document_and_parameters() -> None:
     assert not built.issues
     assert check_text(built.text, kind="scene").spec is not None
     assert "crack_m_per_m2" in recipe_parameters("car_park")
-    with pytest.raises(InvalidRecipeParameterError, match="car_park, lawn"):
+    with pytest.raises(InvalidRecipeParameterError, match="car_park, container_terminal, lawn"):
         recipe_document("pond")
 
 

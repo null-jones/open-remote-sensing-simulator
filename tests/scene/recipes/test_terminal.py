@@ -1,13 +1,16 @@
 """The container terminal recipe (WP-2.13f)."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from tests.scene.recipes.fake_library import add_asset
 from tests.scene.recipes.helpers import spec_of
+from typer.testing import CliRunner
 
+from orss.cli.main import app
 from orss.errors import InvalidRecipeParameterError
+from orss.mcp.tools import NewScene
 from orss.scene.recipes import container_terminal
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.terminal import (
@@ -188,3 +191,17 @@ def test_repairs_lie_in_the_driven_lanes() -> None:
         assert east - west <= 6.0
         assert north - south <= 3.0
         assert min(abs(abs((south + north) / 2 - y) - 3.0) for y in lanes) < 1e-6
+
+
+def test_the_command_line_writes_the_terminal(tmp_path: Path) -> None:
+    out = tmp_path / "terminal.yaml"
+    result = CliRunner().invoke(
+        app, ["scene", "new", "container-terminal", "--fill", "0.1", "--out", str(out)]
+    )
+    assert result.exit_code == 0, result.output
+    assert "container_terminal recipe" in out.read_text()
+
+
+def test_the_mcp_tool_takes_the_recipe() -> None:
+    values = get_args(NewScene.model_fields["recipe"].annotation)
+    assert "container_terminal" in values
