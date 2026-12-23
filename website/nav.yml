@@ -7,6 +7,7 @@
     - Running a simulation: running.md
     - All documentation: documentation.md
 - Guides:
+    - Overview: guides/README.md
     - Web Studio: studio.md
     - Products: products.md
     - Datasets and image chips: datasets.md
@@ -16,6 +17,7 @@
     - Jobs: jobs.md
     - Asset library: ASSET_LIBRARY.md
 - Science:
+    - How an image is computed: science/README.md
     - Rendering: rendering.md
     - Radiance assembly: assembly.md
     - Atmosphere: atmosphere.md
@@ -36,6 +38,7 @@
     - Spec documents: specs.md
     - OpenAPI description: openapi.json
 - Development:
+    - How the project is run: development/README.md
     - Development plan: DEVELOPMENT_PLAN.md
     - Status: STATUS.md
     - Work packages: WORK_PACKAGES.md

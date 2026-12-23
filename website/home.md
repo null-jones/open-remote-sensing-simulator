@@ -88,7 +88,7 @@ An MCP server lets a model write the documents, check them and run a simulation.
 
 What is computed, with its equations, references and limits, and the tests behind it.
 
-[How the renderer works](rendering.md)
+[How an image is computed](science/README.md)
 
 </div>
 
