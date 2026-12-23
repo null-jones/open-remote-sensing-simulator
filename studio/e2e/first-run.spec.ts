@@ -92,6 +92,8 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(models).not.toContainText('ORSS_ASSET_LIBRARY');
     await models.getByRole('button', { name: 'About Vehicle models' }).click();
     await expect(models).toContainText('ORSS_ASSET_LIBRARY');
+    // The note's text stands over the one above it until it is closed.
+    await page.keyboard.press('Escape');
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('no material spectra are set up');
