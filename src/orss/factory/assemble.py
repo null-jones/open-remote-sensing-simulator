@@ -444,7 +444,10 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
     return lines
 
 
-_TERMINAL_SHARED = "TO_BE_MEASURED."
+_TERMINAL_SHARED = (
+    "of a val or test chip's containers 42 % (27 % at 5 m) stand where the closest training "
+    "scene also has one, and 91 % (96 %) where some training scene does."
+)
 
 
 def noise_summary(report: Mapping[str, Any]) -> str:

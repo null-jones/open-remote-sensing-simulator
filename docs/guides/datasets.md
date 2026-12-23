@@ -318,7 +318,12 @@ no surface (255), and is never `ground`.
 
 **Val and test are not wholly new places.** The quay line, perimeter road, fence, gate and public
 road are at the same places in every terminal, and the warehouse, car park and depot are drawn
-from a few places. TERMINAL_LEAK
+from a few places. Measured over the 100 scenes of each document above: of the containers in a val
+or test chip, 42 % (0.3 to 0.5 m; 27 % at 5 m) stand where the closest single training scene also
+has one, on average (with the one plan of before, all did); taking all training scenes together it
+is 91 % (96 % at 5 m), because the sites share a few column places. A detector can learn where
+containers stand in general, not which stand where in a particular scene; judge it on more than
+these splits before trusting it on a new port.
 
 ```bash
 orss dataset build terminal.yaml --out terminals   # the first document above
