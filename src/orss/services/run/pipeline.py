@@ -422,6 +422,13 @@ def _execute(
         if progress:
             progress(fraction, stage)
 
+    if plan.estimate.streamed:
+        # Imported here: it is built from this module's parts.
+        from orss.services.run.streamed import execute_streamed
+
+        return execute_streamed(
+            plan, staging, output, clock, tell, check_cancelled, tile_order, sink
+        )
     scratch = staging / "scratch"
     scratch.mkdir()
     with live_preview(plan, sink, check_cancelled) as live:
@@ -432,16 +439,27 @@ def _execute(
     return report
 
 
-def _simulate(
+@dataclass(frozen=True)
+class _Prepared:
+    """What is ready before the first tile is traced."""
+
+    outputs: set[str]
+    tables: AtmosphereTables
+    views: FrameViews | None
+    nodes: dict[ViewNode, AtmosphereTables]
+    one_view_reason: str | None
+    view_angle: ViewAngleError | None
+    noise_nm: tuple[float, ...]
+    renderer: Renderer
+
+
+def _prepare(
     plan: RunPlan,
-    scratch: Path,
     clock: _Clock,
     tell: Progress,
     check_cancelled: Callable[[], None] | None,
-    tile_order: TileOrder | None,
-    live: LivePreview | None,
-) -> _Simulated:
-    """Atmosphere, render, assembly and instrument."""
+) -> _Prepared:
+    """The atmosphere's tables and the scene, ready to be traced."""
     outputs = _outputs(plan)
     views, one_view_reason = frame_views(plan)
     tell(0.0, _atmosphere_stage(plan, views))
@@ -464,8 +482,6 @@ def _simulate(
         # what has one view (the environment, the sky's bases, the noise) takes the centre's
         tables = interpolate_tables(nodes, *views.centre)
     clock.lap("atmosphere")
-    frame = Frame(plan.camera.rows, plan.camera.columns, plan.margin_px)
-
     tell(0.1, "building the scene")
     geometry = plan.atmosphere.geometry
     noise_nm = _noise_wavelengths(plan)
@@ -488,6 +504,24 @@ def _simulate(
             noise_independent=plan.bundle.run.noise_independent,
         ),
     )
+    return _Prepared(outputs, tables, views, nodes, one_view_reason, view_angle, noise_nm, renderer)
+
+
+def _simulate(
+    plan: RunPlan,
+    scratch: Path,
+    clock: _Clock,
+    tell: Progress,
+    check_cancelled: Callable[[], None] | None,
+    tile_order: TileOrder | None,
+    live: LivePreview | None,
+) -> _Simulated:
+    """Atmosphere, render, assembly and instrument."""
+    made = _prepare(plan, clock, tell, check_cancelled)
+    outputs, noise_nm, renderer, tables = made.outputs, made.noise_nm, made.renderer, made.tables
+    views, nodes = made.views, made.nodes
+    one_view_reason, view_angle = made.one_view_reason, made.view_angle
+    frame = Frame(plan.camera.rows, plan.camera.columns, plan.margin_px)
     transfer, truth, accumulator, samples = _render(
         plan,
         renderer,
@@ -624,21 +658,57 @@ def _write(
     plan: RunPlan, made: _Simulated, staging: Path, output: Path, clock: _Clock
 ) -> RunReport:
     """The picture, the product and, last, the summary."""
-    environment = made.environment
     glinting = None if made.clipped is None else made.clipped.glinting
     stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"], glinting)
+    layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
+    layers += _noise_layers(made.noise, made.noise_nm, plan.bundle.run.noise_independent)
+    layers += _view_layers(plan, made, staging / "scratch")
+    saturated = None  # of the pixels that glint: others may saturate for any reason
+    if made.clipped is not None and (mask := made.spectral.get("saturated")) is not None:
+        saturated = sum(
+            int((mask[row].any(axis=-1) & made.clipped.glinting[row]).sum())
+            for row in range(len(mask))
+        )
+    split = None
+    if made.noise is not None:
+        assert made.shadow_fraction is not None  # noqa: S101 - kept with the noise
+        split = noise_summary(
+            [made.noise[:, :, i] for i in range(len(made.noise_nm))], made.shadow_fraction
+        )
+
+    def write(provenance: Provenance, georeference: dict[str, Any] | None) -> None:
+        write_zarr(Product(layers, provenance, georeference), staging, PRODUCT_NAME)
+
+    names = tuple(layer.name for layer in layers)
+    return _describe(
+        plan, made, staging, output, clock, stretch, quicklook, names, saturated, split, write
+    )
+
+
+def _describe(
+    plan: RunPlan,
+    made: _Simulated,
+    staging: Path,
+    output: Path,
+    clock: _Clock,
+    stretch: dict[str, Any],
+    quicklook: NDArray[np.uint8],
+    layer_names: tuple[str, ...],
+    saturated_glinting: int | None,
+    noise_split: dict[str, dict[str, Any]] | None,
+    write_product: Callable[[Provenance, dict[str, Any] | None], None],
+) -> RunReport:
+    """The picture, the product (by ``write_product``) and, last, the summary."""
+    environment = made.environment
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
     materials = material_sources(plan.bundle)
     provenance = _provenance(plan, made, labels, stretch, materials)
-    glint = _glint_record(plan, made)
+    glint = _glint_record(plan, made, saturated_glinting)
     if glint is not None:
         provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
-    layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
-    layers += _noise_layers(made, plan.bundle.run.noise_independent)
     georeference = None if plan.ground is None else plan.ground.georeference(plan.camera)
-    layers += _view_layers(plan, made, staging / "scratch")
-    write_zarr(Product(layers, provenance, georeference), staging, PRODUCT_NAME)
+    write_product(provenance, georeference)
     elevation = None
     if plan.ground is not None and (notice := credit_notice(plan.ground.credit)) is not None:
         elevation = (notice, plan.ground.surface.source_sha256)
@@ -681,7 +751,7 @@ def _write(
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         angle = view_angle_text(off_axis).capitalize() + "."
         caveats = (*caveats, Caveat("one_view_angle", angle))
-    sampling_noise, noisy = _sampling_noise(plan, made)
+    sampling_noise, noisy = _sampling_noise(plan, made.noise_nm, noise_split)
     if noisy:
         caveats = (*caveats, Caveat("noise", noisy))
     bands = plan.bundle.sensor.band_table()
@@ -699,7 +769,7 @@ def _write(
         layout=plan.geometry_problems,
         renderer=made.renderer.provenance().get("issues", []),
         opaque=opaque_vegetation(plan.bundle.expanded_scene),
-        noise=_noise_brief(plan, made, sampling_noise),
+        noise=_noise_brief(plan, sampling_noise),
         materials=materials,
         no_gas_absorption=record.gas_absorption.startswith("none") and not clear,
         synthetic_sun=record.solar_is_synthetic,
@@ -707,7 +777,7 @@ def _write(
         view_angle=view_angle_brief(off_axis)
         if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING
         else None,
-        surface_reflectance="surface_reflectance" in {x.name for x in layers},
+        surface_reflectance="surface_reflectance" in layer_names,
     )
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
@@ -717,7 +787,7 @@ def _write(
         full, short = glint_notes(glint)
         caveats = (*caveats, Caveat("glint", full))
         brief = (*brief, short)
-    layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
+    layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in layer_names}
     caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
     # shadows that may be missing are said where the user looks first
     if plan.ground is not None:
@@ -736,7 +806,7 @@ def _write(
         "product": PRODUCT_NAME,
         "quicklook": QUICKLOOK_NAME,
         "quicklook_stretch": stretch,
-        "layers": [layer.name for layer in layers],
+        "layers": list(layer_names),
         "rows": plan.camera.rows,
         "columns": plan.camera.columns,
         "bands": plan.band_set.n_bands,
@@ -772,7 +842,7 @@ def _write(
         output,
         PRODUCT_NAME,
         QUICKLOOK_NAME,
-        tuple(layer.name for layer in layers),
+        layer_names,
         plan.camera.rows,
         plan.camera.columns,
         plan.band_set.n_bands,
@@ -869,16 +939,12 @@ def _render(
     return transfer, truth, accumulator, noise
 
 
-def _glint_record(plan: RunPlan, made: _Simulated) -> dict[str, Any] | None:
-    """What the run says about glint; None for a scene without glass or metal."""
+def _glint_record(plan: RunPlan, made: _Simulated, saturated: int | None) -> dict[str, Any] | None:
+    """What the run says about glint; None for a scene without glass or metal. ``saturated``
+    is how many of the glinting pixels saturate the detector."""
     clipped = made.clipped
     if clipped is None:
         return None
-    saturated = None  # of the pixels that glint: others may saturate for any reason
-    if (mask := made.spectral.get("saturated")) is not None:
-        saturated = sum(
-            int((mask[row].any(axis=-1) & clipped.glinting[row]).sum()) for row in range(len(mask))
-        )
     adjacency = None
     if plan.surroundings is None:  # otherwise the image's mean is not used
         worst = int(np.argmax(clipped.removed_share))
@@ -968,42 +1034,67 @@ def _assemble(
             k_sky=np.moveaxis(part[:, :, 1:], 2, 0),
             row_offset=start,
         )
-        radiance = _radiance(block, tables, environment, assembler)
-        # Rounding can leave a value an ulp below zero where nothing is lit.
-        radiance = np.where(radiance < 0.0, 0.0, radiance)
-        where = slice(start, start + radiance.shape[0])
-        means = _band_mean(radiance, plan)
-        cubes["radiance"][where] = means
-        if "toa_reflectance" in cubes:
-            cubes["toa_reflectance"][where] = means * factor
-        if "surface_reflectance" in cubes:
-            seen = truth["surface_reflectance"][where]
-            cubes["surface_reflectance"][where] = _band_mean(_to_grid(seen, plan), plan)
-        for name, cube in cubes.items():
-            # No layer of these declares a no-data value, so a NaN here is a fault (a spectrum
-            # that does not cover the run's wavelengths, say) and must not be written.
-            if cube.dtype.kind == "f" and not np.isfinite(cube[where]).all():
-                raise RenderError(
-                    f"{name} came out with values that are not numbers in rows {start + 1} to "
-                    f"{where.stop}; nothing was written. This is a fault in the simulator."
-                )
-        if plan.detector is not None:
-            result = simulate_dn_block(
-                radiance,
-                plan.grid,
-                plan.band_set,
-                plan.detector,
-                dn_seed,
-                row_start=start,
+        where = slice(start, start + part.shape[0])
+        seen = truth["surface_reflectance"][where] if "surface_reflectance" in cubes else None
+        made = _strip_cubes(
+            plan, block, tables, environment, assembler, seen, factor, set(cubes), dn_seed
+        )
+        if plan.detector is not None and "dn" not in cubes:
+            cubes["dn"] = _memmap(scratch / "dn.npy", made["dn"].dtype, (rows, columns, bands))
+            cubes["saturated"] = _memmap(
+                scratch / "saturated.npy", np.bool_, (rows, columns, bands)
             )
-            if "dn" not in cubes:
-                cubes["dn"] = _memmap(scratch / "dn.npy", result.dn.dtype, (rows, columns, bands))
-                cubes["saturated"] = _memmap(
-                    scratch / "saturated.npy", np.bool_, (rows, columns, bands)
-                )
-            cubes["dn"][where] = result.dn
-            cubes["saturated"][where] = result.saturated
+        for name, values in made.items():
+            cubes[name][where] = values
     return cubes
+
+
+def _strip_cubes(
+    plan: RunPlan,
+    block: TransferBlock,
+    tables: AtmosphereTables,
+    environment: Environment,
+    assembler: ViewAssembler | None,
+    surface_seen: NDArray[Any] | None,
+    factor: NDArray[np.float64],
+    wanted: set[str],
+    dn_seed: np.random.SeedSequence,
+) -> dict[str, NDArray[Any]]:
+    """The band cubes of one block of transfer, placed by its offsets: radiance, the
+    reflectances that are ``wanted`` and, with a detector, digital numbers. The block's first
+    column is a multiple of the detector's column group."""
+    radiance = _radiance(block, tables, environment, assembler)
+    # Rounding can leave a value an ulp below zero where nothing is lit.
+    radiance = np.where(radiance < 0.0, 0.0, radiance)
+    means = np.asarray(_band_mean(radiance, plan), dtype=np.float32)
+    out: dict[str, NDArray[Any]] = {"radiance": means}
+    if "toa_reflectance" in wanted:
+        out["toa_reflectance"] = np.asarray(_band_mean(radiance, plan) * factor, dtype=np.float32)
+    if "surface_reflectance" in wanted and surface_seen is not None:
+        out["surface_reflectance"] = np.asarray(
+            _band_mean(_to_grid(surface_seen, plan), plan), dtype=np.float32
+        )
+    for name, cube in out.items():
+        # No layer of these declares a no-data value, so a NaN here is a fault (a spectrum
+        # that does not cover the run's wavelengths, say) and must not be written.
+        if not np.isfinite(cube).all():
+            raise RenderError(
+                f"{name} came out with values that are not numbers in rows "
+                f"{block.row_offset + 1} to {block.row_offset + cube.shape[0]}; nothing was "
+                "written. This is a fault in the simulator."
+            )
+    if plan.detector is not None:
+        result = simulate_dn_block(
+            radiance,
+            plan.grid,
+            plan.band_set,
+            plan.detector,
+            dn_seed,
+            row_start=block.row_offset,
+            column_start=block.col_offset,
+        )
+        out["dn"], out["saturated"] = result.dn, result.saturated
+    return out
 
 
 def _radiance(
@@ -1163,42 +1254,71 @@ def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer,
     if not wanted:
         return ()
     camera = render_camera(plan.camera)
-    geometry = plan.atmosphere.geometry
     shape = (camera.rows, camera.cols)
     out = {name: _memmap(scratch / f"{name}.npy", np.float32, shape) for name in wanted}
     step = max(1, STRIP_BYTES // (camera.cols * 512))
     for start in range(0, camera.rows, step):
         strip = slice(start, start + step)
-        height = made.truth["height"][strip]
-        if plan.ground is not None:  # there "height" is above the ground, not above z = 0
-            ground_m = made.truth["ground_elevation"][strip] - plan.ground.surface.reference_m
-            height = height + ground_m
-        # a pixel that sees nothing is measured at the height of the target
-        height = np.nan_to_num(height, nan=camera.target_m[2])
-        seen = pixel_geometry(
-            camera, strip, height, geometry.solar_zenith_deg, geometry.solar_azimuth_deg
-        )
+        ground = None if plan.ground is None else made.truth["ground_elevation"][strip]
+        values = _view_values(plan, wanted, strip, slice(None), made.truth["height"][strip], ground)
         for name, array in out.items():
-            values = getattr(seen, name).astype(np.float32)
-            if name.endswith("azimuth_deg"):
-                values[values >= 360.0] = 0.0  # 359.99999999 rounds up in float32
-            array[strip] = values
-    layers = []
+            array[strip] = values[name]
+    return _view_layer_list(out)
+
+
+def _view_values(
+    plan: RunPlan,
+    wanted: Sequence[str],
+    rows: slice,
+    columns: slice,
+    height_m: NDArray[Any],
+    ground_elevation_m: NDArray[Any] | None,
+) -> dict[str, NDArray[np.float32]]:
+    """The geometry layers ``wanted`` of one block of pixels (ADR-0005)."""
+    camera = render_camera(plan.camera)
+    geometry = plan.atmosphere.geometry
+    height = height_m
+    if plan.ground is not None:  # there "height" is above the ground, not above z = 0
+        assert ground_elevation_m is not None  # noqa: S101 - rendered with the height
+        height = height + (ground_elevation_m - plan.ground.surface.reference_m)
+    # a pixel that sees nothing is measured at the height of the target
+    height = np.nan_to_num(height, nan=camera.target_m[2])
+    seen = pixel_geometry(
+        camera,
+        rows,
+        height,
+        geometry.solar_zenith_deg,
+        geometry.solar_azimuth_deg,
+        columns=columns,
+    )
+    out = {}
     for name in wanted:
+        values = getattr(seen, name).astype(np.float32)
+        if name.endswith("azimuth_deg"):
+            values[values >= 360.0] = 0.0  # 359.99999999 rounds up in float32
+        out[name] = values
+    return out
+
+
+def _view_layer_list(arrays: dict[str, NDArray[Any]]) -> tuple[Layer, ...]:
+    layers = []
+    for name, array in arrays.items():
         unit, description = VIEW_LAYERS[name]
         layers.append(
-            Layer(name, out[name], LayerKind.TRUTH, unit, None, np.nan, description, copy=False)
+            Layer(name, array, LayerKind.TRUTH, unit, None, np.nan, description, copy=False)
         )
     return tuple(layers)
 
 
-def _noise_layers(made: _Simulated, measured: bool) -> tuple[Layer, ...]:
-    if made.noise is None:
+def _noise_layers(
+    noise: NDArray[np.float32] | None, noise_nm: tuple[float, ...], measured: bool
+) -> tuple[Layer, ...]:
+    if noise is None:
         return ()
     return tuple(
         Layer(
             noise_layer_name(wavelength),
-            made.noise[:, :, i],
+            noise[:, :, i],
             LayerKind.TRUTH,
             "1",
             None,
@@ -1206,26 +1326,26 @@ def _noise_layers(made: _Simulated, measured: bool) -> tuple[Layer, ...]:
             noise_layer_description(wavelength, measured=measured),
             copy=False,
         )
-        for i, wavelength in enumerate(made.noise_nm)
+        for i, wavelength in enumerate(noise_nm)
     )
 
 
-def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | None, str | None]:
+def _sampling_noise(
+    plan: RunPlan,
+    noise_nm: tuple[float, ...],
+    split: dict[str, dict[str, Any]] | None,
+) -> tuple[dict[str, Any] | None, str | None]:
     """The summary's record of the sampling noise, and the key note if it is worth one."""
-    if made.noise is None:
+    if split is None:
         if not plan.bundle.run.noise_estimate:
             return None, None
         return None, (
             f"The sampling noise was not estimated: it takes at least {NOISE_MIN_SAMPLES} "
             f"samples per pixel and the run has {plan.samples_per_pixel}."
         )
-    assert made.shadow_fraction is not None  # noqa: S101 - kept with the noise
-    split = noise_summary(
-        [made.noise[:, :, i] for i in range(len(made.noise_nm))], made.shadow_fraction
-    )
     record = {
-        "layers": [noise_layer_name(w) for w in made.noise_nm],
-        "wavelength_nm": list(made.noise_nm),
+        "layers": [noise_layer_name(w) for w in noise_nm],
+        "wavelength_nm": list(noise_nm),
         "samples_per_pixel": plan.samples_per_pixel,
         "unit": "standard error as a fraction of the pixel's radiance",
         "measured": plan.bundle.run.noise_independent,
@@ -1233,13 +1353,13 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
     }
     return record, noise_text(
         split,
-        made.noise_nm,
+        noise_nm,
         plan.samples_per_pixel,
         measured=plan.bundle.run.noise_independent,
     )
 
 
-def _noise_brief(plan: RunPlan, made: _Simulated, record: dict[str, Any] | None) -> str | None:
+def _noise_brief(plan: RunPlan, record: dict[str, Any] | None) -> str | None:
     if record is not None:
         return noise_brief(
             record,
@@ -1247,7 +1367,7 @@ def _noise_brief(plan: RunPlan, made: _Simulated, record: dict[str, Any] | None)
             preview=plan.preview,
             measured=plan.bundle.run.noise_independent,
         )
-    if made.noise is None and plan.bundle.run.noise_estimate:
+    if plan.bundle.run.noise_estimate:
         return f"Noise not estimated: that takes {NOISE_MIN_SAMPLES} samples per pixel or more."
     return None
 
@@ -1345,7 +1465,6 @@ def _quicklook(
 ) -> tuple[dict[str, Any], NDArray[np.uint8]]:
     """True colour: apparent reflectance, one linear stretch for all three, gamma. Pixels
     that glint do not set the stretch: a few per cent of them would darken everything else."""
-    centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
     chosen = quicklook_bands(plan)
     factor = irradiance_factor(plan, tables)[chosen]
     image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
@@ -1353,6 +1472,18 @@ def _quicklook(
     kept = None if glinting is None or glinting.all() or not glinting.any() else ~glinting
     white = white_level(image if kept is None else image[kept])
     pixels = to_pixels(image, white)
+    return _stretch(plan, chosen, factor, white, kept is not None), pixels
+
+
+def _stretch(
+    plan: RunPlan,
+    chosen: list[int],
+    factor: NDArray[np.float64],
+    white: float,
+    without_glints: bool,
+) -> dict[str, Any]:
+    """What was shown: the bands, the white level and the gamma of ``quicklook.png``."""
+    centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
     shown = zip(chosen, TRUE_COLOUR_NM, strict=True)
     true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in shown)
     stretch = {
@@ -1360,7 +1491,7 @@ def _quicklook(
             f"{'true' if true_colour else 'false'} colour: apparent reflectance at "
             f"{', '.join(f'{centres[i]:g}' for i in chosen)} nm (red, green, blue), 0 to "
             f"{white:.3f} (the 99th percentile of the three together, at least "
-            f"{LOWEST_WHITE:g}{', without the glinting pixels' if kept is not None else ''}) "
+            f"{LOWEST_WHITE:g}{', without the glinting pixels' if without_glints else ''}) "
             f"shown with gamma {GAMMA}; "
             "no atmospheric correction; magenta marks values that are missing"
         ),
@@ -1371,7 +1502,7 @@ def _quicklook(
         "radiance_white_w_m2_sr_nm": [float(white / f) for f in factor],
         "wavelength_nm": [float(centres[i]) for i in chosen],
     }
-    return stretch, pixels
+    return stretch
 
 
 def _warning_texts(plan: RunPlan, environment: Environment) -> list[str]:

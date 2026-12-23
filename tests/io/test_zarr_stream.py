@@ -91,6 +91,15 @@ def test_a_complete_layer_can_be_read_back_before_finishing(tmp_path: Path) -> N
         writer.finish(PROVENANCE)
 
 
+def test_what_the_caller_raises_comes_out_as_itself(tmp_path: Path) -> None:
+    class StopError(Exception):
+        pass
+
+    with pytest.raises(StopError), open_zarr_writer(tmp_path, "p.zarr", _layers()):
+        raise StopError
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("failure", ["raises", "unfinished", "missing pixels"])
 def test_nothing_is_left_when_it_does_not_complete(failure: str, tmp_path: Path) -> None:
     layers = _layers()

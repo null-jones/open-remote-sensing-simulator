@@ -30,6 +30,8 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
+    "STREAM_ABOVE_BYTES",
+    "STRIP_BYTES",
     "VIEW_LAYERS",
     "PreviewSettings",
     "RunEstimate",
@@ -65,6 +67,15 @@ VIEW_LAYERS = {
 MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
 #: Bytes of an assembly strip's spectra (the pipeline sizes its strips by it).
 STRIP_BYTES = 32 * 1024 * 1024
+#: A run whose scratch files would be larger than this is assembled and written as its tiles
+#: come, where it can be (:mod:`orss.services.run.streamed`). From the documents alone, so
+#: that a run takes the same path on every machine.
+STREAM_ABOVE_BYTES = 8_000_000_000
+#: What a streamed run holds for each pixel to the end: the accumulator's masks, which pixels
+#: are in shadow and the picture.
+_STREAM_PIXEL_BYTES = 8
+#: Most pixels of one block that a streamed run assembles: a tile's rows and a column group.
+_STREAM_BLOCK_PIXELS = 128 * 256
 #: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
 SKY_BASES = 9
 
@@ -131,6 +142,8 @@ class RunEstimate:
     terrain_bytes: int = 0
     """Part of ``memory_bytes`` the terrain takes: its limit before the file is read, its
     mesh after."""
+    streamed: bool = False
+    """The image is assembled and written as its tiles come, with no scratch files."""
 
     @property
     def typical_s(self) -> float:
@@ -363,7 +376,19 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    streamed = (
+        run.surroundings is not None
+        and blur.is_identity
+        and "radiance" in outputs
+        and pixels * scratch > STREAM_ABOVE_BYTES
+    )
+    beside = memory_beside_renderer(pixels)
+    if streamed:
+        # the blocks in work and, at most, one row of unfinished chunks of every layer
+        block = min(pixels, _STREAM_BLOCK_PIXELS) * scratch
+        chunk_row = min(camera.rows, 256) * camera.columns * output
+        beside = 4 * STRIP_BYTES + 3 * block + chunk_row + pixels * _STREAM_PIXEL_BYTES
+    memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
@@ -383,8 +408,9 @@ def estimate_run(
         _FAST_FACTOR * seconds,
         _SLOW_FACTOR * seconds + 10.0,
         memory,
-        pixels * scratch,
+        0 if streamed else pixels * scratch,
         frame_pixels * output + _METADATA_BYTES,
         surfaces,
         terrain_bytes=terrain_bytes,
+        streamed=streamed,
     )

@@ -162,6 +162,12 @@ machine, loaded with other work, the demo took under 5 minutes and the preview 1
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 
+A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
+states its `surroundings`, has no sensor blur and writes `radiance`, tiles are assembled in
+blocks and go straight into the product: no scratch files, the same values (to 1 part in a
+million) and digital numbers. It needs the disk the product takes and memory that grows by
+8 bytes a pixel. Every other run keeps the whole image in scratch files until it is assembled.
+
 A run whose product could not be written or read back is refused too, by `orss check` as well as
 by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
 (16384 x 16384), or a layer above a limit that readers apply ([products.md](products.md),

@@ -688,13 +688,24 @@ def open_zarr_writer(
         raise InvalidProductError(f"chunk_side must be a positive int, got {chunk_side!r}")
     plan = _check_writable(layers, False, chunk_side)
     target = resolve_target(directory, name)
-    with atomic_directory(
-        target.parent, name, overwrite=overwrite, replaceable=_replaceable_store
-    ) as tmp:
-        writer = ZarrWriter(tmp, layers, plan)
-        yield writer
-        if not writer.finished:
-            raise InvalidProductError("the product was not finished; nothing was written")
+    theirs: list[BaseException] = []
+    try:
+        with atomic_directory(
+            target.parent, name, overwrite=overwrite, replaceable=_replaceable_store
+        ) as tmp:
+            writer = ZarrWriter(tmp, layers, plan)
+            try:
+                yield writer
+            except BaseException as exc:
+                theirs.append(exc)
+                raise
+            if not writer.finished:
+                raise InvalidProductError("the product was not finished; nothing was written")
+    except BaseException as exc:
+        # what the caller raised (a cancelled run, say) is not a fault in writing
+        if theirs and theirs[0] is not exc:
+            raise theirs[0] from None
+        raise
 
 
 def _group_attributes(product: ProductSource, provenance: Provenance) -> dict[str, Any]:

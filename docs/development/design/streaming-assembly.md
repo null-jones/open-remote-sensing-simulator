@@ -1,6 +1,21 @@
 # Large pictures without a scratch file for the whole image (WP-1.17): plan
 
-Status: proposal, 2026-12-22, against main 3e5207f. No production code yet.
+Status: proposal, 2026-12-22, against main 3e5207f. Steps 1 to 4 are built.
+
+**What changed while building steps 2 to 4** (against main 1092a831; sections below are as
+proposed):
+
+- **Which runs stream**: only those above 8 GB of scratch *and* with stated `surroundings`, no
+  blur, and `radiance` among the outputs (the picture is read back from it). The plan's "or
+  `surroundings` is given" would have changed the bytes of small runs.
+- **Blocks** are a tile's rows by 256 columns, the detector's column group, not full-width strips.
+- **Per-pixel views** (WP-1.14d): the view assembler and the view layers work block by block
+  (`pixel_geometry` takes the columns too). No change to the design.
+- **Keyed noise groups** (WP-1.10h): the noise estimate is made per block from the tile's groups.
+- **Still held for every pixel**: the accumulator's two masks, which pixels are in shadow and
+  the 8-bit picture, 8 bytes in all.
+- **Step 5**: the environment must exist before the first block, because the view assembler and
+  the noise factors are made from it. The first pass returns a named set of means (ADR-0007).
 
 ## 1. Today
 
