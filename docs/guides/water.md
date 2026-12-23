@@ -60,6 +60,14 @@ Asked for, each of these is refused with "not there yet" and is never silently i
 The absorption below 700 nm is **illustrative**: it is not measured. From 700 nm, and the
 refractive index, are Segelstein's (1981). A run says so in its notes and its `ATTRIBUTION.md`.
 
+## In the Studio
+
+The 3D view draws the water at its level inside the outline, over its bottom, one colour per part
+of the bottom: the colour of that bottom seen through that much water. It is an estimate for
+looking at (no sky, shadow on the bottom or ripple), not the simulation. Clicking it says how deep
+it is there. Set up has a **Water** group for the depths and the bottom's material. In Look, the
+`water_depth` layer is in metres, and a picked pixel of water says its depth.
+
 ## Truth
 
 With water in the scene a run can write `water_depth` (depth in metres where the ray from the
