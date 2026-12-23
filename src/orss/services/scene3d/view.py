@@ -90,7 +90,22 @@ MAX_TRIANGLES = 15_000_000
 """Most triangles drawn, every copy counted: what the time of a frame follows."""
 MAX_STORED_TRIANGLES = 6_000_000
 """Most triangles held, a model drawn many times counted once: what memory and loading follow.
-Both were measured on an Apple M2 (see docs/guides/http-api.md)."""
+Both limits follow measurements in Chrome on an Apple M2, 1440 x 900, on a busy machine
+(median time of a frame, JavaScript heap):
+
+=====  ====  =====  =====  ======
+Drawn  Held  GLB    Frame  Heap
+=====  ====  =====  =====  ======
+2 M    2 M   13 MB  9 ms   63 MB
+4 M    4 M   26 MB  11 ms  111 MB
+8 M    8 M   50 MB  17 ms  210 MB
+10 M   1 M   7 MB   19 ms  41 MB
+20 M   1 M   7 MB   34 ms  43 MB
+40 M   1 M   7 MB   65 ms  46 MB
+=====  ====  =====  =====  ======
+
+On a car park of 3.5 million triangles the first picture took about 11 s with nothing cached and
+4 s with a filled cache, on a busy machine (one run each)."""
 MAX_GLB_BYTES = 96 * 1024 * 1024
 MAX_TEXTURE_PX = 2048
 """Longest side of the ground texture."""

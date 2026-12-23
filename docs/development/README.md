@@ -13,5 +13,6 @@ To work on the code yourself, start with [CONTRIBUTING.md](../../CONTRIBUTING.md
 | [Decision records](adr/) | Why the large choices were made |
 | [Designs](design/) | Design notes written before building, and [how the Studio looks](design/README.md) |
 | [Reviews](reviews/) | Reviews of the whole project |
+| [Job runner internals](jobs-internals.md) | How jobs keep state and survive crashes |
 | [Rust core](rust.md) | The optional compiled part of the renderer |
 | [Asset library](ASSET_LIBRARY.md) | The separate repository of 3D models |
