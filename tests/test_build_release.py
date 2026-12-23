@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import zipfile
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -39,7 +40,11 @@ release = _load()
 
 @pytest.mark.parametrize(
     ("system", "machine", "name"),
-    [("Darwin", "arm64", "macos-arm64"), ("Linux", "x86_64", "linux-x64")],
+    [
+        ("Darwin", "arm64", "macos-arm64"),
+        ("Linux", "x86_64", "linux-x64"),
+        ("Windows", "AMD64", "windows-x64"),
+    ],
 )
 def test_the_target_is_that_of_the_system(system: str, machine: str, name: str) -> None:
     assert release.target_for(system, machine).name == name
@@ -47,14 +52,14 @@ def test_the_target_is_that_of_the_system(system: str, machine: str, name: str) 
 
 @pytest.mark.parametrize(
     ("system", "machine"),
-    [("Windows", "AMD64"), ("Darwin", "x86_64"), ("Linux", "aarch64")],
+    [("Windows", "ARM64"), ("Darwin", "x86_64"), ("Linux", "aarch64")],
 )
 def test_another_system_is_refused_by_name(system: str, machine: str) -> None:
     with pytest.raises(release.ReleaseError, match=f"{system} {machine}.*macos-arm64, linux-x64"):
         release.target_for(system, machine)
 
 
-@pytest.mark.parametrize("name", ["macos-arm64", "linux-x64"])
+@pytest.mark.parametrize("name", ["macos-arm64", "linux-x64", "windows-x64"])
 def test_the_interpreter_is_pinned_exactly(name: str) -> None:
     target = release.TARGETS[name]
     assert target.name == name
@@ -489,3 +494,93 @@ def test_the_notices_give_the_terms_of_every_data_file(tmp_path: Path) -> None:
     assert "courtesy of the Jet Propulsion Laboratory" in text
     with pytest.raises(notices.NoticesError, match="no data notices"):
         notices.data_appendix(tmp_path)
+
+
+# --------------------------------------------------------------------------- Windows (WP-2.14f)
+
+
+def _windows_folder(tmp_path: Path) -> Path:
+    for path in (
+        "python/python.exe",
+        "python/LICENSE.txt",
+        "python/DLLs/_tkinter.pyd",
+        "python/DLLs/tk86t.dll",
+        "python/DLLs/tcl86t.dll",
+        "python/DLLs/_sqlite3.pyd",
+        "python/DLLs/sqlite3.dll",
+        "python/Scripts/pip.exe",
+        "python/include/Python.h",
+        "python/tcl/tk8.6/a.tcl",
+        "python/Lib/os.py",
+        "python/Lib/test/a.py",
+        "python/Lib/tkinter/__init__.py",
+        "python/Lib/site-packages/pip/a.py",
+        "python/Lib/site-packages/pyarrow/arrow.dll",
+        "python/Lib/site-packages/pyarrow/arrow_flight.dll",
+        "python/Lib/site-packages/pyarrow/_flight.cp312-win_amd64.pyd",
+    ):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("x")
+    return tmp_path
+
+
+def test_the_windows_layout_is_seen_and_trimmed(tmp_path: Path) -> None:
+    folder = _windows_folder(tmp_path)
+    assert release.site_folder(folder) == folder / "python" / "Lib" / "site-packages"
+    assert release.interpreter_path(folder) == folder / "python" / "python.exe"
+    release.trim(folder)
+    left = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+    assert left == [
+        "python/DLLs/_sqlite3.pyd",
+        "python/DLLs/sqlite3.dll",
+        "python/LICENSE.txt",
+        "python/Lib/os.py",
+        "python/Lib/site-packages/pyarrow/arrow.dll",
+        "python/python.exe",
+    ]
+
+
+def test_the_licence_of_the_interpreter_is_found_on_windows(tmp_path: Path) -> None:
+    folder = _windows_folder(tmp_path)
+    notices = release._script("notices")
+    found = notices.interpreter_package(release.stdlib_folder(folder), "3.12.16")
+    assert found.texts == (("LICENSE.txt", "x"),)
+
+
+def test_the_windows_launchers_clean_the_environment_and_pass_the_arguments_on(
+    tmp_path: Path,
+) -> None:
+    release.write_launchers(tmp_path, release.TARGETS["windows-x64"])
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["orss-studio.cmd", "orss.cmd"]
+    text = (tmp_path / "orss-studio.cmd").read_bytes()
+    assert b"\r\n" in text
+    assert b"\n" not in text.replace(b"\r\n", b"")
+    lines = text.decode("ascii").splitlines()
+    assert lines[0] == "@echo off"
+    assert 'set "PYTHONPATH="' in lines
+    assert 'set "PYTHONHOME="' in lines
+    assert lines[-1].startswith('"%~dp0python\\python.exe" -I -B -c "')
+    assert lines[-1].endswith(" studio %*")
+
+
+def test_the_zip_has_one_folder_fixed_times_and_the_same_bytes(tmp_path: Path) -> None:
+    folder = _windows_folder(tmp_path / "orss")
+    first, second = tmp_path / "a.zip", tmp_path / "b.zip"
+    release.write_zip(folder, first, 1_700_000_000)
+    os.utime(folder / "python" / "python.exe", (1, 1))
+    release.write_zip(folder, second, 1_700_000_000)
+    assert first.read_bytes() == second.read_bytes()
+    with zipfile.ZipFile(first) as packed:
+        names = packed.namelist()
+        assert all(name.startswith("orss/") for name in names)
+        assert packed.read("orss/python/python.exe") == b"x"
+        assert {info.date_time for info in packed.infolist()} == {(2023, 11, 14, 22, 13, 20)}
+    assert release.TARGETS["windows-x64"].archive_name == "ORSS-windows-x64.zip"
+
+
+def test_the_checksum_file_is_that_of_the_archive(tmp_path: Path) -> None:
+    archive = tmp_path / "ORSS-linux-x64.tar.gz"
+    archive.write_bytes(b"abc")
+    sums = release.write_checksum(archive)
+    digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sums.read_bytes() == f"{digest}  {archive.name}\n".encode()

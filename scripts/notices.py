@@ -341,6 +341,8 @@ def interpreter_package(stdlib: Path | None = None, version: str = "") -> Packag
     """Python itself, which the folder of a download holds."""
     stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
     licence = stdlib / "LICENSE.txt"
+    if not licence.is_file():  # Windows: at the top of the interpreter, not in ``Lib``
+        licence = stdlib.parent / "LICENSE.txt"
     texts = (("LICENSE.txt", _read(licence)),) if licence.is_file() else ()
     version = version or platform.python_version()
     return Package("interpreter", "CPython", version, "PSF-2.0", texts)
