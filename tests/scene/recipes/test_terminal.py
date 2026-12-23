@@ -12,17 +12,20 @@ from orss.scene.recipes import container_terminal
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.terminal import (
     _SIZES,
-    BERTH_M,
+    AISLES_M,
     CARGO_BAYS,
     CONTAINER_HEIGHT_M,
     CRANE_TIP_Y_M,
     CRANES_M,
+    NORTH_ROAD_M,
     QUAY_EDGE_M,
+    QUAY_ROAD_M,
     SHIP_M,
     TRAILER,
     TRAILER_M,
     TRAILER_PARK,
     ContainerTerminalParams,
+    _repairs,
     footprint,
     terminal_layout,
 )
@@ -75,9 +78,8 @@ def test_the_ship_takes_the_berth_and_moves_nothing_else() -> None:
     without = terminal_layout(params)
     with_ship = terminal_layout(params, ship=True, trailers=True)
     assert with_ship.placements[: len(without.placements)] == without.placements
-    afloat = [p for p in without.placements if p.y < QUAY_EDGE_M and p.label != "crane"]
-    assert afloat
-    assert not [p for p in afloat if BERTH_M[0] - 6 < p.x < BERTH_M[1] + 6]
+    # nothing but the cranes' booms is over the water until the ship comes
+    assert {p.label for p in without.placements if p.y < QUAY_EDGE_M} <= {"crane"}
     added = with_ship.placements[len(without.placements) :]
     assert [p.label for p in added].count("ship") == 1
     trailers = [p for p in added if p.asset == TRAILER]
@@ -137,7 +139,7 @@ def test_library_models_take_the_paint_of_each_box(tmp_path: Path) -> None:
     for name, length in (("iso_container_20ft", 6.058), ("iso_container_40ft", 12.192)):
         add_asset(root, "containers", name, (length, 2.438, 2.591), 0.05, [shell, hardware])
     roof = {"name": "roof", "material_class": "roof.metal_sheet"}
-    add_asset(root, "buildings", "warehouse_gable_long", (54.9, 33.0, 11.7), 0.1, [roof])
+    add_asset(root, "buildings", "warehouse_metal_roof", (13.4, 33.8, 11.1), 0.1, [roof])
     library = AssetLibrary.open([root])
 
     document = container_terminal(library, seed=1)
@@ -149,7 +151,9 @@ def test_library_models_take_the_paint_of_each_box(tmp_path: Path) -> None:
     assert {o["slots"]["hardware"] for o in boxes} == {"illustrative_galvanised"}
     warehouse = [o for o in document["objects"].values() if o["semantic_class"] == "building"]
     meshes = [o for o in warehouse if o["geometry"]["type"] == "mesh"]
-    assert [o["slots"]["roof"] for o in meshes] == ["roof_metal"]
+    roofs = [o["slots"]["roof"] for o in meshes]
+    assert len(roofs) == 4
+    assert len(set(roofs)) == 4  # each bay weathered its own way
     assert any("A. Maker" in line for line in document["metadata"]["references"])
 
 
@@ -176,3 +180,11 @@ def test_room_is_left_for_trailers() -> None:
             if slot[0] < o[2] and o[0] < slot[2] and slot[1] < o[3] and o[1] < slot[3]
         ]
         assert not hits, (yard.trailer_slots[n], hits)
+
+
+def test_repairs_lie_in_the_driven_lanes() -> None:
+    lanes = (*AISLES_M, NORTH_ROAD_M, QUAY_ROAD_M)
+    for west, south, east, north in _repairs(ContainerTerminalParams(seed=3, condition=1.0)):
+        assert east - west <= 6.0
+        assert north - south <= 3.0
+        assert min(abs(abs((south + north) / 2 - y) - 3.0) for y in lanes) < 1e-6

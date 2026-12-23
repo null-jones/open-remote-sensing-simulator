@@ -209,7 +209,7 @@ orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
 ```
 
 `--fill` is the share of bays in use, `--max-tiers` the highest stack and `--traffic` the number
-of vehicles. With a library that has the models, containers, cranes, vehicles, boats and
+of vehicles. With a library that has the models, containers, cranes, vehicles and
 buildings are real models; without one they are boxes. The layout is chosen, not surveyed.
 
 A library with `ship_container_panamax` moors that ship at the quay with containers on its

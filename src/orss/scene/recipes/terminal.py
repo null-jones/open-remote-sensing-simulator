@@ -41,7 +41,7 @@ from orss.scene.recipes.assets import AssetLibrary
 WIDTH_M = 424.0
 WATER_SOUTH_M, QUAY_EDGE_M, APRON_NORTH_M = -139.0, -105.0, -58.0
 BERTH_M = (-172.0, 62.0)
-"""x of the berth: only the container ship is moored there; no boats."""
+"""x of the berth where the container ship is moored. No small craft share the water."""
 SHIP = "ship_container_panamax"
 SHIP_M = (-55.0, -122.2)
 """Centre of the moored ship, which lies bow east."""
@@ -56,6 +56,8 @@ CARGO_BAYS = (
     (98.14, 11.05, 9, 3),
 )  # fmt: skip
 CARGO_ROW_PITCH_M = 2.48
+PUBLIC_ROAD_M = (127.0, 135.0)
+"""South and north edges of the road beyond the fence."""
 QUAY_ROAD_M = -63.0
 FENCE_NORTH_M = 123.0
 FENCE_SIDE_M = 212.0
@@ -71,6 +73,9 @@ AISLES_M = (-28.6, 1.8, 32.2)
 NORTH_ROAD_M = 62.0
 GATE_LANES_M = (150.0, 156.0, 162.0)
 CRANES_M = (-100.0, 10.0)
+WAREHOUSE_BAYS = 4
+#: How far each bay's roof has weathered towards dirt (chosen).
+ROOF_WEATHER = (0.05, 0.3, 0.14, 0.22)
 """x of the mobile cranes; their boom reaches over the water."""
 CRANE_Y_M = -97.0
 CRANE_TIP_Y_M = -127.0
@@ -100,7 +105,6 @@ TRAILER_M = (13.9, 2.55)
 """Length and width of the library's semi-trailer that :attr:`Yard.trailer_slots` leave room for."""
 #: The trailer park east of the gate: x of the first bay, y of the row, bay pitch and number.
 TRAILER_PARK = (173.5, 90.0, 3.8, 10)
-_BOATS = ("boat_motor_yacht", "boat_cabin_cruiser", "boat_inflatable")
 #: Length, width and height in metres of what stands in when there is no library.
 _SIZES: Mapping[str, tuple[float, float, float]] = {
     SHIP: (228.4, 32.2, 42.3),
@@ -109,16 +113,13 @@ _SIZES: Mapping[str, tuple[float, float, float]] = {
     "iso_container_40ft": (12.192, 2.438, 2.591),
     "harbour_crane_mobile": (55.85, 12.19, 48.37),
     "portal_crane_yard": (20.95, 9.43, 18.6),
-    "warehouse_gable_long": (54.92, 32.99, 11.68),
+    "warehouse_metal_roof": (13.36, 33.82, 11.12),
     "office_cabin_portable": (5.81, 11.29, 3.93),
     "forklift_counterbalance": (3.48, 1.16, 2.14),
     "wooden_pallet": (1.14, 1.14, 0.1385),
     "street_lamp_two_arm": (3.86, 3.28, 8.0),
     "fence_chainlink_panel": (2.13, 0.15, 2.52),
     "road_barrier_concrete": (1.55, 0.64, 0.835),
-    "boat_motor_yacht": (10.66, 3.29, 3.41),
-    "boat_cabin_cruiser": (8.6, 2.35, 4.37),
-    "boat_inflatable": (3.3, 1.67, 0.56),
     **dict.fromkeys(_CARS, (4.6, 1.9, 1.5)),
     **dict.fromkeys(_TRUCKS, (6.2, 2.6, 2.9)),
 }
@@ -233,11 +234,6 @@ def _quay(yard: Yard, params: ContainerTerminalParams) -> None:
     rng = stream(params.seed, "quay")
     for x in CRANES_M:
         yard.add("harbour_crane_mobile", x, CRANE_Y_M, 270.0 + float(rng.normal(0.0, 3.0)), "crane")
-    for n, x in enumerate((-192.0, 80.0, 116.0, 150.0, 185.0)):
-        asset = _BOATS[n % len(_BOATS)]
-        x += float(rng.uniform(-3.0, 3.0))
-        heading = 180.0 * int(rng.integers(2)) + float(rng.normal(0.0, 4.0))
-        yard.add(asset, x, QUAY_EDGE_M - 0.8 - _SIZES[asset][1] / 2, heading, "boat")
     for x in np.arange(-195.0, 200.0, 26.0):
         if rng.random() < 0.35 * params.traffic:
             truck = str(rng.choice(_TRUCKS))
@@ -299,7 +295,9 @@ def _traffic(yard: Yard, params: ContainerTerminalParams) -> None:
 
 def _depot(yard: Yard, params: ContainerTerminalParams) -> None:
     rng = stream(params.seed, "depot")
-    yard.add("warehouse_gable_long", -168.0, 95.0, 0.0, "building")
+    for n in range(WAREHOUSE_BAYS):  # one shed of several bays, each roof weathered its own way
+        yard.add("warehouse_metal_roof", -188.5 + 13.4 * n, 96.0, 0.0, "building",
+                 paint=f"roof_{n}")  # fmt: skip
     for n in range(4):
         yard.add("office_cabin_portable", 118.0 + 7.2 * n, 103.0, 0.0, "building",
                  paint="car_white")  # fmt: skip
@@ -471,6 +469,37 @@ def _rectangle(west: float, south: float, east: float, north: float) -> Document
     ]}  # fmt: skip
 
 
+def _turns() -> list[list[tuple[float, float]]]:
+    """Quarter turns between the driving aisles and the cross aisles, both ways round."""
+    turns = []
+    radius = 7.0
+    for x in (-70.75, 70.75):
+        for y in AISLES_M:
+            for east, north in ((1, 1), (-1, -1), (1, -1), (-1, 1)):
+                cx, cy = x + east * radius, y + north * radius
+                turns.append(
+                    [
+                        (cx - east * radius * math.cos(a), cy - north * radius * math.sin(a))
+                        for a in (math.pi / 2 * i / 6 for i in range(7))
+                    ]
+                )
+    return turns
+
+
+def _repairs(params: ContainerTerminalParams) -> list[tuple[float, float, float, float]]:
+    """Cut-and-filled repairs (west, south, east, north): slab sized, in the driven lanes."""
+    rng = stream(params.seed, "repairs")
+    driven = (*AISLES_M, NORTH_ROAD_M, QUAY_ROAD_M)
+    found = []
+    for _ in range(round(curve(params.condition, 10, 30))):
+        y = float(rng.choice(driven)) + float(rng.choice((-3.0, 3.0)))
+        x = 3.0 * math.floor(float(rng.uniform(-200.0, 196.0)) / 3.0)
+        length = 3.0 * int(rng.integers(1, 3))
+        width = float(rng.choice((1.5, 2.4, 3.0)))
+        found.append((x, y - width / 2, x + length, y + width / 2))
+    return found
+
+
 def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Document:
     c = params.condition
     half = WIDTH_M / 2 + 8.0
@@ -496,7 +525,7 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
         layers.append(layer)
 
     apron = _rectangle(-half, QUAY_EDGE_M, half, APRON_NORTH_M)
-    area("apron", use("concrete"), apron, brightness=curve(c, 0.05, 0.08, 0.02))
+    area("apron", use("concrete"), apron)
     # the joints of the quay's concrete slabs
     joints: list[Document] = [
         {"type": "segment", "start_m": xy(float(x), QUAY_EDGE_M + 0.9),
@@ -512,29 +541,54 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
                    "material": use.tone("joint", "concrete", "asphalt_dark", 0.6)})  # fmt: skip
     yard_box = _rectangle(-half, APRON_NORTH_M, half, FENCE_NORTH_M)
     if c > 0:
+        layers.append(
+            {"type": "paths", "name": "quay_tyre_marks", "material": use("asphalt_aged"),
+             "polylines_m": [[xy(-half, y), xy(half, y)] for y in (-71.0, -78.5, -89.0)],
+             "width_m": 0.5, "gauge_m": 2.1, "softness_m": 0.25, "patchiness": 0.6,
+             "wander_m": 0.4, "strength": round(curve(c, 0.25, 0.45), 4)}
+        )  # fmt: skip
+        below = {"type": "inside_areas", "areas": [
+            area_
+            for x in CRANES_M
+            for area_ in _rectangle(
+                x - 8.5, CRANE_Y_M - 11.0, x + 8.5, CRANE_Y_M + 15.0
+            )["areas"]
+        ]}  # fmt: skip
+        layers.append(
+            {"type": "spots", "name": "crane_stains", "material": use("oil"),
+             "density_per_m2": round(curve(c, 0.03, 0.08), 5), "diameter_m": [0.2, 2.2],
+             "strength": [0.2, 0.6], "softness": 0.7, "irregularity": 1.2, "masks": [below]}
+        )  # fmt: skip
+    if c > 0:
         area("yard_blotches", use.tone("asphalt_pale", "asphalt_aged", "concrete", 0.45), yard_box,
              coverage=curve(c, 0.25, 0.4), scales=(18.0, 6.0, 1.5), softness=1.0)  # fmt: skip
     driven = (*AISLES_M, NORTH_ROAD_M, QUAY_ROAD_M)
-    aisles = [
-        [xy(-half + 14, y + d), xy(half - 14, y + d)]
-        for y in driven
-        for d in (-4.0, -2.0, 2.0, 4.0)
-    ]
+    lanes = [[xy(-half + 14, y + d), xy(half - 14, y + d)] for y in driven for d in (-3.0, 3.0)]
     layers.append(
         {"type": "paths", "name": "tyre_tracks", "material": use("asphalt_dark"),
-         "polylines_m": aisles, "width_m": 0.6, "softness_m": 0.5,
-         "strength": round(curve(c, 0.35, 0.5, 0.1), 4), "patchiness": 0.5}
+         "polylines_m": lanes, "width_m": 0.55, "gauge_m": 2.0, "softness_m": 0.3,
+         "strength": round(curve(c, 0.55, 0.75, 0.2), 4), "patchiness": 0.45, "wander_m": 0.35}
+    )  # fmt: skip
+    layers.append(
+        {"type": "paths", "name": "turning_marks", "material": use("asphalt_dark"),
+         "polylines_m": [[xy(x, y) for x, y in turn] for turn in _turns()], "width_m": 0.35,
+         "gauge_m": 2.0, "softness_m": 0.2, "patchiness": 0.5,
+         "strength": round(curve(c, 0.35, 0.65, 0.1), 4)}
     )  # fmt: skip
     for n, (west, south, east, north) in enumerate(yard.blocks):
         area(f"block_{n}", use.tone("block_grime", "asphalt_dark", "car_brown", 0.25),
              _rectangle(west - 0.5, south - 0.3, east + 0.5, north + 0.3),
              coverage=curve(c, 0.45, 0.7, 0.05), scales=(5.0, 1.2, 0.3), softness=1.0)  # fmt: skip
     if c > 0:
+        repairs = _repairs(params)
         layers.append(
-            {"type": "patches", "name": "patches",
-             "material": use.tone("patch", "asphalt_aged", "asphalt_dark", 0.55),
-             "coverage": round(curve(c, 0.035, 0.1), 4), "size_m": [1.0, 9.0],
-             "aspect_min": 0.25, "ragged_m": 0.1, "masks": [yard_box]}
+            {"type": "markings", "name": "repairs",
+             "material": use.tone("repair", "asphalt_aged", "asphalt_dark", 0.3),
+             "strokes": [
+                 {"type": "segment", "start_m": xy(w, (s_ + n) / 2), "end_m": xy(e, (s_ + n) / 2),
+                  "width_m": round(n - s_, 2)}
+                 for w, s_, e, n in repairs
+             ]}
         )  # fmt: skip
         layers.append(
             {"type": "spots", "name": "oil_stains", "material": use("oil"),
@@ -582,10 +636,24 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     area("coping", use.tone("coping", "concrete", "dirt", 0.35),
          _rectangle(-half, QUAY_EDGE_M, half, QUAY_EDGE_M + 0.9))  # fmt: skip
     if c > 0:
-        area("dirt", use("grime"), _rectangle(-half, QUAY_EDGE_M, half, FENCE_NORTH_M),
+        area("dirt", use("grime"), yard_box,
              coverage=curve(c, 0.04, 0.12), scales=(3.0, 0.7, 0.2), softness=1.0)  # fmt: skip
-    verge = _rectangle(-half, FENCE_NORTH_M + 0.3, half, FENCE_NORTH_M + 14.0)
-    area("verge", use("grass_thin"), verge, label="vegetation")
+    south, north = PUBLIC_ROAD_M
+    area("verge", use("grass_thin"), _rectangle(-half, FENCE_NORTH_M + 0.3, half, south),
+         label="vegetation")  # fmt: skip
+    area("public_road", use("asphalt_dark"), _rectangle(-half, south, half, north), label="road")
+    area("verge_far", use("grass_thin"), _rectangle(-half, north, half, 143.0), label="vegetation")
+    road: list[Document] = [
+        {"type": "segment", "start_m": xy(-half, y), "end_m": xy(half, y), "width_m": 0.15}
+        for y in (south + 0.3, north - 0.3)
+    ]
+    road += [
+        {"type": "segment", "start_m": xy(float(x), (south + north) / 2),
+         "end_m": xy(float(x) + 3.0, (south + north) / 2), "width_m": 0.12}
+        for x in np.arange(-half, half - 3.0, 9.0)
+    ]  # fmt: skip
+    layers.append({"type": "markings", "name": "public_road_lines", "material": white,
+                   "strokes": road, "semantic_class": "road_marking"})  # fmt: skip
     area("water", water, _rectangle(-half, WATER_SOUTH_M - 10, half, QUAY_EDGE_M),
          label="water")  # fmt: skip
     return {
@@ -594,7 +662,7 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
                  "brightness": {"cv": round(curve(c, 0.07, 0.1, 0.03), 4),
                                 "scales_m": [30.0, 8.0, 1.5, 0.3]}},
         "layers": layers,
-        "area": {"type": "rectangle", "center_m": [0.0, 4.0], "size_m": xy(2 * half, 270.0)},
+        "area": {"type": "rectangle", "center_m": [0.0, -4.0], "size_m": xy(2 * half, 296.0)},
     }  # fmt: skip
 
 
@@ -612,13 +680,17 @@ def _object(
         # the only ship there is: used below its finest pixel too, which the document records
         asset = library.assets[SHIP]
     paint = place.paint
+    roof = None
+    if paint is not None and paint.startswith("roof_"):
+        weather = ROOF_WEATHER[int(paint.removeprefix("roof_"))]
+        roof, paint = use.tone(paint, "roof_metal", "dirt", weather), None
     if paint is not None and "/" in paint:
         paint = _container_paint(use, paint)
     elif paint is not None:
         paint = use(paint)
     if asset is None:
         length, width, height = _SIZES[place.asset]
-        material = paint if paint is not None else use(_STAND_IN[place.label])
+        material = roof or paint or use(_STAND_IN[place.label])
         return {
             "geometry": {"type": "box", "size_m": [length, width, height]},
             "transform": {
@@ -635,6 +707,8 @@ def _object(
     for slot in asset.slots:
         if paint is not None and any(v.startswith("paint.automotive") for v in slot.variants):
             entry["slots"][slot.name] = paint
+        elif roof is not None and slot.material_class == "roof.metal_sheet":
+            entry["slots"][slot.name] = roof
         elif slot.material_class in _CLASS_ROLES:
             entry["slots"][slot.name] = use(_CLASS_ROLES[slot.material_class])
         else:
@@ -644,7 +718,7 @@ def _object(
 
 _STAND_IN = {
     "ship": "car_black",
-    "container": "metal", "crane": "metal", "vehicle": "car_grey", "boat": "car_white",
+    "container": "metal", "crane": "metal", "vehicle": "car_grey",
     "building": "roof_metal", "lamp": "galvanised", "fence": "galvanised", "barrier": "concrete",
     "pallet": "wall_timber",
 }  # fmt: skip
