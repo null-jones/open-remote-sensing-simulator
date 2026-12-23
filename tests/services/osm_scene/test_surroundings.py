@@ -232,7 +232,7 @@ def test_mapped_trees_lamps_and_hedges_stand_at_their_places() -> None:
     assert at(tree) == pytest.approx((10, 10), abs=0.05)
     assert at(lamp) == pytest.approx((-10, -10), abs=0.05)
     hedge = list(named(scene, "hedge_").values())
-    assert len(hedge) == 10  # 40 m in pieces of 4 m
+    assert len(hedge) == 20  # 40 m in pieces of 2 m
     assert len({e["instance_id"] for e in hedge}) == 1  # one hedge, one thing
     corners = [p for e in hedge for p in e["geometry"]["outer_m"]]
     assert min(x for x, _ in corners) == pytest.approx(-50, abs=0.5)
