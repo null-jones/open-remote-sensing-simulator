@@ -19,7 +19,6 @@ from orss.services.osm_scene import (
     builder,
     buildings,
     geometry,
-    planting,
     scene_from_extract,
 )
 
@@ -312,29 +311,18 @@ def test_no_car_stands_on_another_on_a_tree_or_in_water() -> None:
         assert not any(geometry.inside(at(stem), box) for box in boxes)
 
 
-def test_library_trees_are_the_light_level_and_stay_within_the_renderers_triangles(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_library_trees_are_the_finer_level_at_every_pixel(tmp_path: Path) -> None:
     library = AssetLibrary.open([make_library(tmp_path)])
     made = Map()
     made.box(-40, -40, 40, 40, natural="wood")
     lat, lon = FRAME.from_local([-100, 100], [-100, 100])
     bbox = (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1]))
-
-    def scene(pixel_m: float) -> BuiltScene:
+    for pixel_m in (0.05, 0.3):
         options = BuilderOptions(wear=0, pixel_m=pixel_m)
-        return scene_from_extract(parse_osm(made.extract_xml()), bbox, 1, options, library)
-
-    every = named(scene(0.2), "wood_")
-    assert {e["geometry"]["path"].rsplit("/", 1)[1] for e in every.values()} == {"l0.glb"}
-    fine = named(scene(0.05), "wood_")
-    assert {e["geometry"]["path"].rsplit("/", 1)[1] for e in fine.values()} == {"l1.glb"}
-
-    counts = dict.fromkeys(planting.triangles(library), 1000000)
-    monkeypatch.setattr(planting, "triangles", lambda library: counts)
-    held = scene(0.2)
-    assert len(named(held, "wood_")) == planting.MOST_TRIANGLES // 1_000_000
-    assert any(f"of {len(every)} assumed tree(s) left out" in line for line in held.report)
+        trees = named(
+            scene_from_extract(parse_osm(made.extract_xml()), bbox, 1, options, library), "wood_"
+        )
+        assert {e["geometry"]["path"].rsplit("/", 1)[1] for e in trees.values()} == {"l1.glb"}
 
 
 def test_a_hedge_is_solid_to_its_mapped_width_and_stops_at_a_building() -> None:

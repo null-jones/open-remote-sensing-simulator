@@ -14,9 +14,9 @@ from typing import Any
 
 from orss.osm.features import Area, Features, Road, Source
 from orss.scene.recipes._common import Materials as RecipeMaterials
+from orss.scene.recipes._parking import accessible_bays
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking import place_cars
-from orss.scene.recipes.parking.build import accessible_bays
 from orss.scene.recipes.parking.site import DIMS, Aisle, Bay, Run, Site, fill, propose_aisles
 from orss.scene.spec.surfaces import MAX_CENTERS, MAX_STROKES
 from orss.services.osm_scene import geometry
