@@ -1,0 +1,171 @@
+"""WP-8.3a: a run of a scene with water: truth, labels, notes and credits (ADR-0009)."""
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from tests.services.run.conftest import RunWriter, band_list, plate_scene, sensor_document
+
+from orss.io import read_zarr
+from orss.services.run import run_file
+
+BANDS = [(450.0, 20.0), (650.0, 20.0), (850.0, 20.0)]
+INDEX = 1.34  # of water at these wavelengths, to a hundredth; used only for the oracle below
+LAYERS = ["radiance", "class_mask", "water_depth", "water_depth_below"]
+
+
+def _name(names: Any, number: Any) -> str:
+    """The class of a value of the class mask."""
+    return str(names[str(int(number))])
+
+
+def square(x0: float, y0: float, x1: float, y1: float) -> list[dict[str, Any]]:
+    return [{"outer_m": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]}]
+
+
+def pool(*, east_m: float = 10.0) -> dict[str, Any]:
+    """Water 4 m square: 1 m deep west of x = 0 and ``east_m`` deep east of it."""
+    scene = plate_scene(0.4)
+    scene["water"] = {
+        "outline": {"areas": square(-2.0, -2.0, 2.0, 2.0)},
+        "bottom": {
+            "depth": east_m,
+            "zones": [{"depth_m": 1.0, "areas": square(-2.0, -2.0, 0.0, 2.0)}],
+        },
+    }
+    return scene
+
+
+def sensor(**view: float) -> dict[str, Any]:
+    document = sensor_document(pixels=64, gsd_m=0.1, **view)  # 6.4 m: the pool and a margin
+    document["bands"] = band_list(BANDS)
+    return document
+
+
+def run(write_run: RunWriter, scene: dict[str, Any], out: Path, **view: float) -> Any:
+    run_file(write_run(scene, sensor(**view), outputs=LAYERS), out, overwrite=True)
+    return read_zarr(out / "product.zarr")
+
+
+@pytest.fixture(scope="module")
+def nadir(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Path]:
+    import yaml
+
+    folder = tmp_path_factory.mktemp("water")
+    (folder / "scene.yaml").write_text(yaml.safe_dump(pool()))
+    (folder / "sensor.yaml").write_text(yaml.safe_dump(sensor()))
+    (folder / "atmosphere.yaml").write_text(
+        "kind: atmosphere\nschema_version: 0\nmodel: {type: none}\n"
+    )
+    (folder / "case.run.yaml").write_text(
+        "kind: run\nschema_version: 0\nscene: {path: scene.yaml}\n"
+        "sensor: {path: sensor.yaml}\natmosphere: {path: atmosphere.yaml}\n"
+        f"seed: 11\nsamples_per_pixel: 32\noutputs: {LAYERS}\n"
+    )
+    out = folder / "out"
+    run_file(folder / "case.run.yaml", out)
+    return read_zarr(out / "product.zarr"), out
+
+
+def at(x_m: float) -> int:
+    """The column of a pixel whose centre is near ``x_m``: 64 pixels of 0.1 m about 0."""
+    return int(np.floor(x_m / 0.1)) + 32
+
+
+def test_depth_is_the_zones_depth_in_water_and_nan_outside(nadir: tuple[Any, Path]) -> None:
+    product, _ = nadir
+    for name in ("water_depth", "water_depth_below"):
+        depth = product[name][:, :]
+        assert product[name].unit == "m"
+        # the middle of each zone, away from the outline and the step
+        assert depth[32, at(-1.0)] == pytest.approx(1.0, abs=1e-3)
+        assert depth[32, at(1.0)] == pytest.approx(10.0, abs=1e-3)
+        assert np.isnan(depth[32, at(-2.7)])
+        assert np.isnan(depth[3, at(1.0)])
+
+
+def test_pixels_of_water_have_the_class_water(nadir: tuple[Any, Path]) -> None:
+    product, _ = nadir
+    mask = product["class_mask"][:, :]
+    names = product.provenance.to_dict()["extra"]["labels"]["class_mask"]
+    assert _name(names, mask[32, at(1.0)]) == "water"
+    assert _name(names, mask[32, at(-2.7)]) != "water"
+
+
+def test_red_fades_with_depth_and_near_infrared_is_black(nadir: tuple[Any, Path]) -> None:
+    product, _ = nadir
+    radiance = np.moveaxis(product["radiance"][:, :, :], -1, 0)
+    assert radiance.shape[0] == 3
+    shallow, deep, dry = (radiance[:, 24:40, at(x) - 2 : at(x) + 2].mean(axis=(1, 2))
+                          for x in (-1.0, 1.0, -2.7))  # fmt: skip
+    # two-way absorption alone: exp(-2 a d) with a = 0.34 /m at 650 nm gives 0.51 at 1 m and
+    # 0.001 at 10 m; 10 times leaves a wide margin for the internal reflections
+    assert shallow[1] / dry[1] < 0.6
+    assert deep[1] < 0.1 * shallow[1]
+    # blue loses little in the first metre
+    assert shallow[0] / dry[0] > shallow[1] / dry[1]
+    # a is over 4 /m at 850 nm: exp(-8) = 3e-4, and there is no sky to reflect
+    assert shallow[2] < 0.01 * dry[2]
+
+
+def test_the_run_says_what_water_cannot_do_and_credits_its_constants(
+    nadir: tuple[Any, Path],
+) -> None:
+    product, out = nadir
+    credits = (out / "ATTRIBUTION.md").read_text(encoding="utf-8")
+    assert "Segelstein" in credits
+    assert "illustrative" in credits
+    extra = product.provenance.to_dict()["extra"]
+    assert extra["water_body"]["preset"] == "pure_water"
+    summary = (out / "summary.json").read_text(encoding="utf-8")
+    assert "No scattering" in summary
+    assert "Water is black from 850 nm on (1 of 3 bands)" in summary
+
+
+def test_seen_at_an_angle_the_two_depths_differ_beside_a_step(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    product = run(write_run, pool(), tmp_path / "out", view_zenith_deg=30.0, view_azimuth_deg=90.0)
+    depth = product["water_depth"][:, :][32]
+    below = product["water_depth_below"][:, :][32]
+    # Seen from the east: a ray that meets the surface just east of the step goes west under
+    # water and ends on the 1 m shelf. Snell: it moves 1 m * tan(asin(sin 30 / n)) = 0.40 m,
+    # which is 0.40 / (0.1 / cos 30) = 3.5 pixels of the tilted view.
+    moved = np.tan(np.arcsin(np.sin(np.radians(30.0)) / INDEX))
+    expected = moved / (0.1 / np.cos(np.radians(30.0)))
+    split = (np.abs(depth - 1.0) < 0.5) & (np.abs(below - 10.0) < 0.5)
+    assert abs(int(split.sum()) - expected) <= 1.5
+
+
+def test_depth_layers_need_water(write_run: RunWriter, tmp_path: Path) -> None:
+    from orss.errors import OrssError
+
+    with pytest.raises(OrssError, match="water"):
+        run(write_run, plate_scene(), tmp_path / "out")
+
+
+def test_an_object_wholly_under_water_is_refused(write_run: RunWriter, tmp_path: Path) -> None:
+    from orss.errors import OrssError
+
+    scene = pool()
+    scene["objects"] = {
+        "sunk": {
+            "geometry": {"type": "box", "size_m": [0.5, 0.5, 0.5]},
+            "transform": {"translation_m": [1.0, 0.0, -1.0]},
+            "material": "grey",
+            "semantic_class": "debris",
+            "instance_id": 1,
+        }
+    }
+    with pytest.raises(OrssError, match="under"):
+        run(write_run, scene, tmp_path / "out")
+
+
+def test_water_pixels_can_be_picked(nadir: tuple[Any, Path]) -> None:
+    # water has no surface_reflectance (NaN): the picks must go by radiance
+    from orss.services.picks import _search
+
+    product, _ = nadir
+    picked = _search(product)
+    assert "water" in {p.name for p in picked.picks}, picked

@@ -67,6 +67,7 @@ from orss.scene.spec.models import (
     TabulatedSpectrum,
     slot_maps,
 )
+from orss.scene.spec.water import LOWEST_WAVELENGTH_NM as WATER_FROM_NM
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -411,6 +412,35 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
     ]
 
 
+def _water_issues(run: RunSpec, scene: SceneSpec, sensor: SensorSpec) -> list[Issue]:
+    """What a run asks of water that it cannot give, or of a scene without water."""
+    if scene.water is None:
+        return [
+            Issue(
+                "run",
+                f"/outputs/{index}",
+                IssueCode.MISSING_DEPENDENCY,
+                f"{name!r} needs water in the scene: add a water block to it, or remove "
+                f"{name!r} from outputs",
+                name,
+            )
+            for index, name in enumerate(run.outputs)
+            if name.startswith("water_depth")
+        ]
+    lowest = min(b.support_nm(CORE_SUPPORT_LOG2)[0] for b in sensor.band_table())
+    if lowest >= WATER_FROM_NM:
+        return []
+    return [
+        Issue(
+            "scene",
+            "/water",
+            IssueCode.UNSUPPORTED_BY_BACKEND,
+            f"water's absorption is known from {WATER_FROM_NM:g} nm, and a band of the sensor "
+            f"reaches down to {_down(lowest)} nm: leave that band out of the sensor",
+        )
+    ]
+
+
 def _acquisition_issues(run: RunSpec, scene: SceneSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
     return [
         issue
@@ -469,6 +499,7 @@ def validate_run_documents(
             # no spectrum need reach a band that is refused
             *([] if thermal else _material_issues(scene, sensor, grid)),
             *_output_issues(run, sensor),
+            *_water_issues(run, scene, sensor),
             *_acquisition_issues(run, scene, atmosphere),
             *_aerosol_profile_issues(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m, atmosphere

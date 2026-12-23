@@ -63,6 +63,7 @@ from orss.render.view_geometry import (
     slant_range_m,
     sun_zenith_span_deg,
 )
+from orss.render.water_document import OPTICS_NOTE
 from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
 from orss.services.data_files import DataFile, gas_record, sun_record
@@ -131,6 +132,7 @@ from orss.services.run.renderer import Renderer, RenderRequest, Window, render_c
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 from orss.services.run.terrain import credit_notice
 from orss.services.run.views import FrameViews, frame_views
+from orss.services.run.water import black_bands_note, water_credit, water_record
 
 __all__ = [
     "PRODUCT_NAME",
@@ -387,6 +389,14 @@ _TRUTH_LAYERS = {
     "shadow_fraction": ("shadow_fraction", np.float32, LayerKind.TRUTH, "1", None),
     "height": ("height_m", np.float32, LayerKind.TRUTH, "m", None),
     "ground_elevation": ("ground_elevation_m", np.float32, LayerKind.TRUTH, "m", None),
+    "water_depth": ("water_depth_m", np.float32, LayerKind.TRUTH, "m", np.nan),
+    "water_depth_below": ("water_depth_below_m", np.float32, LayerKind.TRUTH, "m", np.nan),
+}
+_TRUTH_DESCRIPTIONS = {
+    "water_depth": "Truth: depth of the water where the refracted view meets the bottom, below "
+    "the water level (what the pixel shows); NaN off water",
+    "water_depth_below": "Truth: depth of the water straight below where the view meets the "
+    "surface (at the pixel's place on a map); NaN off water",
 }
 
 
@@ -494,6 +504,7 @@ def _simulate(
             shadows_covered=plan.ground is not None and plan.ground.shadows_covered,
             check_cancelled=check_cancelled,
             noise_independent=plan.bundle.run.noise_independent,
+            water_depth=bool(outputs & _TRUTH_DESCRIPTIONS.keys()),
         ),
     )
     transfer, truth, accumulator, samples = _render(
@@ -658,6 +669,7 @@ def _write(
         data=plan.bundle.scene.provenance,
         elevation=elevation,
         data_files=_data_files(plan, made),
+        water=None if plan.scene.water is None else water_credit(),
     )
     if credit:
         (staging / ATTRIBUTION_NAME).write_text(credit, encoding="utf-8", newline="\n")
@@ -681,6 +693,10 @@ def _write(
         image_surroundings=plan.surroundings is None and not clear,
         preview=plan.preview,
     )
+    if plan.bundle.scene.water is not None:
+        caveats = (*caveats, Caveat("water", OPTICS_NOTE, "caution"))
+    if swallowed := black_bands_note(plan.bundle):
+        caveats = (*caveats, Caveat("water_black", swallowed))
     if heights := assumed_heights_note(plan.bundle.scene):
         caveats = (*caveats, Caveat("assumed_heights", heights))
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
@@ -718,6 +734,10 @@ def _write(
         else None,
         surface_reflectance="surface_reflectance" in {x.name for x in layers},
     )
+    if plan.bundle.scene.water is not None:
+        brief = (*brief, OPTICS_NOTE)
+    if swallowed:
+        brief = (*brief, swallowed)
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
         caveats = (*caveats, Caveat("blur", f"Sharpness: {sharper}."))
@@ -879,9 +899,10 @@ def _render(
 
 
 def _glint_record(plan: RunPlan, made: _Simulated) -> dict[str, Any] | None:
-    """What the run says about glint; None for a scene without glass or metal."""
+    """What the run says about glint; None for a scene without glass or metal (or water
+    in which no pixel mirrors the sun)."""
     clipped = made.clipped
-    if clipped is None:
+    if clipped is None or (not plan.scene.materials.has_specular and not clipped.pixels):
         return None
     saturated = None  # of the pixels that glint: others may saturate for any reason
     if (mask := made.spectral.get("saturated")) is not None:
@@ -991,7 +1012,7 @@ def _assemble(
         for name, cube in cubes.items():
             # No layer of these declares a no-data value, so a NaN here is a fault (a spectrum
             # that does not cover the run's wavelengths, say) and must not be written.
-            if cube.dtype.kind == "f" and not np.isfinite(cube[where]).all():
+            if cube.dtype.kind == "f" and not _finite(plan, name, cube[where]):
                 raise RenderError(
                     f"{name} came out with values that are not numbers in rows {start + 1} to "
                     f"{where.stop}; nothing was written. This is a fault in the simulator."
@@ -1075,7 +1096,7 @@ def _assemble_blurred(
         sharp[where] = _band_mean(radiance, plan)
         if photons is not None:
             photons[where] = band_photon_radiance(radiance, plan.grid, plan.band_set)
-        _require_finite("radiance", sharp[where], start)
+        _require_finite(plan, "radiance", sharp[where], start)
 
     tell(0.9, "applying the sensor's blur")
     cubes: dict[str, NDArray[Any]] = {
@@ -1100,7 +1121,7 @@ def _assemble_blurred(
             where = slice(start, start + step)
             seen = truth["surface_reflectance"][where]
             cubes["surface_reflectance"][where] = _band_mean(_to_grid(seen, plan), plan)
-            _require_finite("surface_reflectance", cubes["surface_reflectance"][where], start)
+            _require_finite(plan, "surface_reflectance", cubes["surface_reflectance"][where], start)
     if plan.detector is not None and photons is not None:
         light = _memmap(scratch / "photons.npy", np.float32, size)
         blur_bands(blur, photons, light, frame, blurring)
@@ -1126,8 +1147,17 @@ def _dn_type(detector: DetectorParameters) -> type[np.unsignedinteger[Any]]:
     return np.uint8 if bits <= 8 else np.uint16 if bits <= 16 else np.uint32
 
 
-def _require_finite(name: str, values: NDArray[Any], start: int) -> None:
-    if not np.isfinite(values).all():
+def _finite(plan: RunPlan, name: str, values: NDArray[Any]) -> bool:
+    """Whether every value is a number. Water has no surface reflectance, so there a pixel
+    without one in any band is as it should be."""
+    finite = np.isfinite(values)
+    if name == "surface_reflectance" and plan.scene.water is not None:
+        finite |= ~finite.any(axis=-1, keepdims=True)
+    return bool(finite.all())
+
+
+def _require_finite(plan: RunPlan, name: str, values: NDArray[Any], start: int) -> None:
+    if not _finite(plan, name, values):
         raise RenderError(
             f"{name} came out with values that are not numbers in the strip from row "
             f"{start + 1}; nothing was written. This is a fault in the simulator."
@@ -1306,9 +1336,12 @@ def _layers(
                 copy=False,
             )
         )
+    albedo = "Truth: mean albedo of the surfaces seen in the pixel"
+    if plan.scene.water is not None:
+        albedo += "; NaN for a pixel that sees water, which has no albedo"
     for name, text in (
         ("toa_reflectance", "Apparent reflectance at the sensor, pi L / (E_toa cos sun zenith)"),
-        ("surface_reflectance", "Truth: mean albedo of the surfaces seen in the pixel"),
+        ("surface_reflectance", albedo),
     ):
         if name in outputs:
             layers.append(
@@ -1318,13 +1351,20 @@ def _layers(
                     LayerKind.REFLECTANCE,
                     "1",
                     bands,
-                    description=text,
+                    np.nan if name == "surface_reflectance" and plan.scene.water else None,
+                    text,
                     copy=False,
                 )
             )
     for name, (_, _, kind, unit, nodata) in _TRUTH_LAYERS.items():
         if name in truth and name in outputs:
-            layers.append(Layer(name, truth[name], kind, unit, None, nodata, copy=False))
+            text = _TRUTH_DESCRIPTIONS.get(name, "")
+            if name == "shadow_fraction" and plan.bundle.scene.water is not None:
+                text = (
+                    "Truth: share of the pixel in shadow; on water, of the water's surface, "
+                    "not of the bottom seen through it"
+                )
+            layers.append(Layer(name, truth[name], kind, unit, None, nodata, text, copy=False))
     return tuple(layers)
 
 
@@ -1538,6 +1578,11 @@ def _provenance(
         "gap_fills": list(plan.gap_fills),
         "attributions": list(plan.attributions),
         "data_files": [file.to_dict() for file in _data_files(plan, made)],
+        **(
+            {}
+            if plan.bundle.scene.water is None
+            else {"water_body": water_record(plan.bundle.scene.water)}
+        ),
         **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],
         **_gas_record(plan),

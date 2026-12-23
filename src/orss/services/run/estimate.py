@@ -18,6 +18,7 @@ from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
 from orss.render.detail import MAX_SCENE_TEXELS
+from orss.render.water_document import bottom_materials
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import Mesh, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
@@ -235,7 +236,7 @@ def memory_budget_bytes() -> int:
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     """Time to evaluate layered surfaces at ``hits``, as if every one met the dearest surface."""
     scene = bundle.expanded_scene
-    drawn = {scene.ground.material}
+    drawn = {scene.ground.material, *bottom_materials(scene)}
     for item in scene.objects.values():
         drawn.update((item.slots or {}).values())
         if item.material is not None:
@@ -330,6 +331,8 @@ def estimate_run(
         "abundance": 4 * materials,
         "shadow_fraction": 4,
         "height": 4,
+        "water_depth": 4,
+        "water_depth_below": 4,
         **dict.fromkeys(VIEW_LAYERS, 4),
     }
     if isinstance(bundle.expanded_scene.ground, TerrainGround) and "height" in outputs:

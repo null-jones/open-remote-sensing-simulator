@@ -22,6 +22,7 @@ from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
 from orss.scene.scatter import Bounds, Tables, expand_scatter
 from orss.scene.spec.models import SceneSpec, TableLayout, TerrainGround
+from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import coarse_shoulder, post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
@@ -167,7 +168,22 @@ def _each(names: Sequence[str], words: str) -> list[tuple[str, tuple[str, ...]]]
     return [(f"{name} {words}", (name,)) for name in names[:_NAMED]]
 
 
-def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) -> None:
+def _over_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
+    """Objects over the water, whose ground is the water's surface: what of them is below it is
+    said by the renderer (and refused if that is all of them)."""
+    water = scene.water
+    if water is None:
+        return np.zeros(len(items), bool)
+    if water.outline is None:
+        return np.ones(len(items), bool)
+    outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+    inside: NDArray[np.bool_] = outline.evaluate(items.center[:, :2]) > 0
+    return inside
+
+
+def _below_ground(
+    items: Instances, z_of: Mapping[str, float], found: _Found, wet: NDArray[np.bool_]
+) -> None:
     low, high = items.low[:, 2], items.high[:, 2]
     height = high - low
     patch = flat(items)
@@ -183,8 +199,8 @@ def _below_ground(items: Instances, z_of: Mapping[str, float], found: _Found) ->
             lines=_each(_things(items, coplanar), "lies in the ground's surface"),
         )
     tolerance = np.maximum(BURIED_M, BURIED_FRACTION * height)
-    wholly = (high <= BURIED_M) & (low < -BURIED_M)
-    partly = (low < -tolerance) & ~wholly
+    wholly = (high <= BURIED_M) & (low < -BURIED_M) & ~wet
+    partly = (low < -tolerance) & ~wholly & ~wet
     for code, chosen, words, short in (
         (
             "below_ground",
@@ -765,7 +781,7 @@ def check_geometry(
         low, high = items.low.min(axis=0), items.high.max(axis=0)
         extent = SceneExtent(min_m=tuple(low.tolist()), max_m=tuple(high.tolist()))
         z_of = {n: scene.objects[n].transform.translation_m[2] for n in items.names}
-        _below_ground(items, z_of, found)
+        _below_ground(items, z_of, found, _over_water(items, scene))
         i, j, looked = near_pairs(items, CONTACT_TOLERANCE_M)
         if looked < total:
             notes.append(

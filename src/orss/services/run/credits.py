@@ -139,9 +139,10 @@ def attribution_text(
     data: SceneProvenance | None = None,
     elevation: tuple[str, str] | None = None,
     data_files: Sequence[DataFile] = (),
+    water: str | None = None,
 ) -> str:
     """The Markdown that goes beside a run's picture; empty if there is nobody to credit."""
-    if not (assets or spectra or notices or constants or data or elevation or data_files):
+    if not (assets or spectra or notices or constants or data or elevation or data_files or water):
         return ""
     lines = [
         "# Attribution",
@@ -194,6 +195,8 @@ def attribution_text(
             "",
         ]
         lines += [f"- {what}: {citation}." for what, citation in constants]
+    if water is not None:
+        lines += ["", "## Water", "", _clean(water, 1000)]
     if notices:
         lines += ["", "## Notices of the spectral libraries"]
         for notice in notices:

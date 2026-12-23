@@ -82,6 +82,8 @@ OutputName = Literal[
     "abundance",
     "shadow_fraction",
     "height",
+    "water_depth",
+    "water_depth_below",
     "view_zenith_deg",
     "view_azimuth_deg",
     "sun_zenith_deg",
@@ -342,7 +344,9 @@ class RunSpec(SpecModel):
         json_schema_extra={"uniqueItems": True},
         description="Products to write, each at most once. 'dn' needs the sensor's "
         "optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each "
-        "pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'. "
+        "pixel), 'shadow_fraction', 'height' (m), 'water_depth' and 'water_depth_below' (m, "
+        "scenes with water), "
+        "'instance_id', 'material_id', 'class_mask'. "
         "Per-pixel geometry on a spherical Earth: 'view_zenith_deg', 'view_azimuth_deg', "
         "'sun_zenith_deg', 'sun_azimuth_deg', 'slant_range_m', 'gsd_across_m', 'gsd_along_m'.",
     )
