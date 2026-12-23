@@ -25,6 +25,7 @@ from orss.render.sampling import SkyImportance
 from orss.render.tracer import TraceResult, TraceScene, TraceSettings, group_estimates
 
 __all__ = [
+    "LOOP_CHOICES",
     "UNSUPPORTED_FEATURES",
     "camera_row",
     "compile_scene",
@@ -41,6 +42,10 @@ DEFAULT_BUDGET_BYTES = 4 * 2**30
 #: what :meth:`orss_core.Tile.wanted` answers
 _DONE, _HITS = 0, 1
 
+
+#: the values of ``ORSS_CORE`` under which the core's loop traces what it can. ``auto`` joins
+#: once the loop has been reviewed and proven on Linux: then this is ``("rust", "auto")``
+LOOP_CHOICES: tuple[str, ...] = ("rust",)
 
 #: what the loop does not do yet (WP-1.16d2 and d3): a scene with any of these is traced by the
 #: Python tracer, whole

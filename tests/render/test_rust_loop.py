@@ -14,14 +14,23 @@ import types
 
 import numpy as np
 import pytest
-from tests.render.render_helpers import WL, curve, plane, settings, small_camera
+from tests.render.render_helpers import (
+    WL,
+    curve,
+    parts_scene,
+    plane,
+    settings,
+    small_camera,
+)
 
 from orss import rust_core
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_ZENITH_EDGES_DEG, TabulatedSky
-from orss.render import rust_loop, sampling, streams, tracer
+from orss.errors import InvalidSurfaceParameterError, RenderError
+from orss.render import intersect, rust_loop, sampling, streams, tracer
 from orss.render.camera import Camera
 from orss.render.geometry import (
+    AlphaMask,
     Geometry,
     Instance,
     box_mesh,
@@ -30,12 +39,15 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.histories import Histories
-from orss.render.intersect import make_intersector
+from orss.render.intersect import Hits, make_intersector
 from orss.render.materials import (
     BiLambertian,
+    Gloss,
     Lambertian,
     MaterialTable,
     Mixture,
+    Specular,
+    Texture,
     constant_curve,
 )
 from orss.render.renderer import Renderer, Tile
@@ -437,3 +449,233 @@ def test_truth_and_noise_groups_match(
             for one, two in ((a.noise.k_dir, b.noise.k_dir), (a.noise.k_sky, b.noise.k_sky)):
                 near = np.abs(one - two) <= 1e-5 * np.abs(one) + 1e-9
                 assert np.mean(near | (np.isnan(one) & np.isnan(two))) >= 0.999
+
+
+def arrays(tiles: list[Tile]) -> list[np.ndarray]:
+    out: list[np.ndarray] = []
+    for tile in tiles:
+        transfer, truth = tile.transfer(WL), tile.truth
+        out += [transfer.k_dir, transfer.k_sky, truth.instance_id, truth.class_id]
+        out += [truth.material_abundance, truth.shadow_fraction, truth.height_m]
+        if tile.noise is not None:
+            out += [tile.noise.k_dir, tile.noise.k_sky]
+    return out
+
+
+def test_images_of_paired_seeds_agree(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16d1 equality, images: 16 pairs of renders with seeds from ``SeedSequence(116)``;
+    for every 4 x 4 pixel block and wavelength |z| < 5 for the mean of the paired differences,
+    and the difference at most 0.1 % of the image mean."""
+    images: dict[str, list[np.ndarray]] = {"python": [], "rust": []}
+    for seed in np.random.SeedSequence(116).generate_state(16):
+        for choice, out in images.items():
+            _, tiles = trace(monkeypatch, choice, seed=int(seed), samples_per_pixel=8)
+            (tile,) = tiles
+            transfer = tile.transfer(WL)
+            image = transfer.k_dir + transfer.k_sky.sum(axis=0)
+            out.append(image.reshape(5, 4, 6, 4, 3).mean(axis=(1, 3)))
+    difference = np.stack(images["rust"]) - np.stack(images["python"])
+    mean = difference.mean(axis=0)
+    error = difference.std(axis=0, ddof=1) / 4.0
+    reference = np.stack(images["python"]).mean(axis=0)
+    # where the two are the same to rounding there is no spread to divide by
+    same = np.abs(mean) <= 1e-6 * np.abs(reference)
+    z = np.where(same, 0.0, mean / np.maximum(error, 1e-30))
+    assert np.abs(z).max() < 5
+    assert np.abs(mean).max() <= 1e-3 * reference.mean()
+
+
+@pytest.mark.parametrize("workers", [4, 8])
+def test_threads_give_the_same_bytes(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    """WP-1.16d1: one core on one machine gives the same bytes on 1, 4 and 8 threads."""
+    kw = {"tile_size": 8, "noise_wavelength_nm": (550.0,), "surface_reflectance": True}
+    _, one = trace(monkeypatch, "rust", workers=1, **kw)
+    _, many = trace(monkeypatch, "rust", workers=workers, **kw)
+    for a, b in zip(arrays(one), arrays(many), strict=True):
+        assert a.tobytes() == b.tobytes()
+
+
+@pytest.mark.parametrize("after", [1, 4, 9])
+def test_cancelling_stops_at_the_same_bounce(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, after: int
+) -> None:
+    """WP-1.16d1: ``check`` is called before every bounce, as often as by the Python tracer,
+    and stops the tile by raising; the renderer can trace again."""
+
+    class Stop(Exception):
+        pass
+
+    counts = {}
+    for choice in ("python", "rust"):
+        made = renderer(monkeypatch, choice, samples_per_pixel=32)
+        calls = []
+
+        def check(calls: list[int] = calls) -> None:
+            calls.append(1)
+
+        made.check = check
+        list(made.tiles())
+        counts[choice] = len(calls)
+
+        def stop(calls: list[int] = calls) -> None:
+            calls.append(1)
+            if len(calls) == after:
+                raise Stop
+
+        calls.clear()
+        made.check = stop
+        with pytest.raises(Stop):
+            list(made.tiles())
+        assert len(calls) == after
+        made.check = None
+        assert len(list(made.tiles())) == 1
+    assert counts["rust"] == counts["python"] > after
+
+
+def test_instanced_and_cut_out_geometry_matches(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16d1: instanced meshes, and cut-outs (which the intersector handles)."""
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    monkeypatch.setattr(intersect, "FLAT_TRIANGLES", 100)
+    monkeypatch.setattr(intersect, "MIN_SAVED_TRIANGLES", 10)
+    checker = Texture(np.indices((8, 8)).sum(axis=0) % 2)
+    square = plane_mesh()
+    cut = dataclasses.replace(square, masks=(AlphaMask(checker),), face_mask=np.zeros(2, int))
+    ball = sphere_mesh(2)
+    placed = [(0, (x, y, 0.5)) for x in (-1.0, 0.0, 1.0) for y in (-1.0, 1.0)]
+    instances = [
+        Instance(mesh, transform_matrix(at, scale=(0.3, 0.3, 0.3)), (0,), k + 1, 0)
+        for k, (mesh, at) in enumerate(placed)
+    ]
+    instances.append(Instance(1, transform_matrix((0, 0, 1.2), (10, 0, 0), (2, 2, 1)), (1,), 9, 0))
+    materials = [Lambertian(curve("a", 0.2, 0.5, 0.8)), Lambertian(curve("b", 0.6, 0.4, 0.2))]
+    scene = build_scene([ball, cut], instances, materials, ground_material=0)
+    made = {}
+    for choice in ("python", "rust"):
+        out = renderer(monkeypatch, choice, scene)
+        assert out.intersector.name == "embree-instanced"
+        made[choice] = list(out.tiles())
+    (a,), (b,) = made["python"], made["rust"]
+    assert agreement(a.histories, b.histories) >= 0.999
+    assert np.array_equal(a.truth.instance_id, b.truth.instance_id)
+    assert len(np.unique(a.truth.instance_id)) > 4
+
+
+# -- the choice of the loop ---------------------------------------------------------------------
+
+
+def unsupported_scene(feature: str) -> types.SimpleNamespace:
+    wavelength = np.array([400.0, 900.0])
+    grey = Lambertian(constant_curve(0.5))
+    material = {
+        "gloss": Gloss(constant_curve(0.5), constant_curve(0.04), 0.2),
+        "glass or bare metal": Specular("m", wavelength, np.full((24, 2), 0.5), 0.2),
+        "texture maps": Lambertian(constant_curve(0.5), Texture(np.ones((2, 2)))),
+    }.get(feature, grey)
+    return types.SimpleNamespace(
+        materials=MaterialTable([grey, material]),
+        layered=object() if feature == "layered surfaces" else None,
+        terrain=object() if feature == "terrain" else None,
+    )
+
+
+@pytest.mark.parametrize("feature", rust_loop.UNSUPPORTED_FEATURES)
+def test_every_unsupported_feature_is_named(feature: str) -> None:
+    """WP-1.16d1: the list of what the loop does not do is explicit and each entry is found."""
+
+    class Other(IsotropicSky):
+        pass
+
+    sky = [Other() if feature.startswith("a sky basis") else IsotropicSky()]
+    values = tracer.TraceSettings(
+        samples_per_pixel=70_000 if feature.startswith("more than") else 4
+    )
+    found = rust_loop.unsupported_features(unsupported_scene(feature), sky, values)
+    assert found == [feature]
+    plain = unsupported_scene("nothing")
+    assert rust_loop.unsupported_features(plain, [IsotropicSky()], tracer.TraceSettings()) == []
+
+
+def test_an_unsupported_scene_goes_to_python_whole(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16d1: a gloss material keeps the run in the Python tracer, with the same bytes, and
+    the provenance says why."""
+    gloss = Gloss(curve("d", 0.2, 0.3, 0.4), constant_curve(0.04), 0.3)
+    scene = parts_scene([(*plane(2.0, 0.5), [0])], [gloss])
+    made = {}
+    for choice in ("python", "rust"):
+        monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
+        out = Renderer(scene, small_camera(), 40.0, 120.0, settings=settings(seed=2))
+        made[choice] = (arrays(list(out.tiles())), out.provenance()["tracer"])
+    assert made["rust"][1] == {"loop": "python", "not_in_the_rust_loop": ["gloss"]}
+    for a, b in zip(made["python"][0], made["rust"][0], strict=True):
+        assert a.tobytes() == b.tobytes()
+
+
+@pytest.mark.parametrize(("choice", "loop"), [("auto", "python"), ("rust", "rust")])
+def test_which_choice_uses_the_loop(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, choice: str, loop: str
+) -> None:
+    """WP-1.16d1: until the loop is switched on for ``auto``, only ``ORSS_CORE=rust`` uses it;
+    the provenance records which traced."""
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    out = Renderer(plain_scene(), small_camera(), 40.0, 120.0, settings=settings())
+    assert out.tracer_name == loop
+    assert out.provenance()["tracer"] == {"loop": loop, "not_in_the_rust_loop": []}
+
+
+# -- what the core refuses ----------------------------------------------------------------------
+
+
+def test_hostile_input_to_the_core_is_an_error(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16d1: indices, lengths and budgets are checked at the boundary; the caller gets an
+    exception of ``orss.errors``, and a failed tile cannot be used again."""
+    made = renderer(monkeypatch, "rust")
+    scene = made._trace_scene
+    settings_of = made._trace_settings()
+
+    def run(**changes: object) -> None:
+        intersector = changes.pop("intersector", scene.intersector)
+        budget = changes.pop("budget", rust_loop.DEFAULT_BUDGET_BYTES)
+        out = dataclasses.replace(scene, intersector=intersector, **changes)
+        compiled = rust_loop.compile_scene(core, out, made.sky_bases, True)
+        rust_loop.trace_block(
+            core, compiled, out, made.camera, made.sun, len(made.sky_bases), settings_of, 1,
+            (0, 0, 4, 4), budget_bytes=budget,
+        )  # fmt: skip
+
+    run()
+    with pytest.raises((RenderError, InvalidSurfaceParameterError), match="ground"):
+        run(ground_material=99)
+    with pytest.raises((RenderError, InvalidSurfaceParameterError), match="material_name"):
+        run(material_name=scene.material_name + 50)
+    with pytest.raises((RenderError, InvalidSurfaceParameterError), match="memory"):
+        run(budget=10_000)
+
+    class Wrong:
+        thread_safe = True
+
+        def __init__(self, **bad: int) -> None:
+            self.bad = bad
+
+        def intersect(self, origin: np.ndarray, direction: np.ndarray) -> Hits:
+            found = scene.intersector.intersect(origin, direction)
+            return dataclasses.replace(
+                found, **{k: getattr(found, k) + v for k, v in self.bad.items()}
+            )
+
+        def occluded(self, origin: np.ndarray, direction: np.ndarray) -> np.ndarray:
+            return scene.intersector.occluded(origin, direction)[:-1]
+
+    for bad in ({"face": 10_000}, {"instance": -100}, {"index": 10_000_000}, {}):
+        with pytest.raises((RenderError, InvalidSurfaceParameterError), match="hits|blocked"):
+            run(intersector=Wrong(**bad))

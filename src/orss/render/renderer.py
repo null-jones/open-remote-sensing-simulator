@@ -651,7 +651,7 @@ class Renderer:
             self._trace_scene, self.sky_bases, self._trace_settings()
         )
         self._compiled: Any = None
-        if self._core is None:
+        if self._core is None or rust_core.choice() not in rust_loop.LOOP_CHOICES:
             return
         if self.unsupported:
             _LOG.info(
