@@ -94,24 +94,36 @@ def _set_writable(folder: Path, writable: bool) -> None:
                 path.chmod(mode | 0o200 if writable else mode & ~0o222)
 
 
-@pytest.fixture(scope="module")
-def moved(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """The folder, built, archived, unpacked elsewhere and made read-only; the build removed."""
-    if os.name != "posix" or shutil.which("uv") is None:
-        pytest.skip("needs uv on PATH, on macOS or Linux")
+#: An archive that is already built, to test that very file instead of building one.
+_ARCHIVE = "ORSS_RELEASE_ARCHIVE"
+
+
+def _build(out: Path) -> Path:
+    if shutil.which("uv") is None:
+        pytest.skip("needs uv on PATH")
     if not (_ROOT / "studio" / "dist" / "index.html").is_file():
         pytest.skip("needs a built Studio (mise run studio-build)")
-    base = tmp_path_factory.mktemp("release")
-    out = base / "out"
     command = [sys.executable, str(_ROOT / "scripts/build_release.py"), "--out", str(out)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
     sys.stdout.write(done.stdout)
     assert done.returncode == 0, done.stderr
     (archive,) = out.glob("ORSS-*.tar.gz")
+    return archive
+
+
+@pytest.fixture(scope="module")
+def moved(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """The folder, built, archived, unpacked elsewhere and made read-only; the build removed."""
+    if os.name != "posix":
+        pytest.skip("on macOS or Linux")
+    base = tmp_path_factory.mktemp("release")
+    out = base / "out"
+    given = os.environ.get(_ARCHIVE)
+    archive = Path(given) if given else _build(out)
     target = base / "moved hêre"
     with tarfile.open(archive) as tar:
         tar.extractall(target, filter="tar")
-    shutil.rmtree(out)
+    shutil.rmtree(out, ignore_errors=True)
     folder = target / "orss"
     _set_writable(folder, False)
     try:

@@ -41,4 +41,6 @@ The archive has fixed times, owners and modes: two builds of one commit on one c
 mise exec -- uv run pytest -m external --no-cov tests/test_release_folder.py
 ```
 
+With `ORSS_RELEASE_ARCHIVE` set to the path of an archive, it tests that file and builds nothing.
+
 **Linux.** `orss-core` is built for `manylinux_2_28`, which the build of a wheel refuses on a system with a newer C library: build in a `manylinux_2_28` container. No Linux build has been run yet.
