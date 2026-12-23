@@ -4,7 +4,7 @@ A run references its other documents by relative path (resolved against the run
 document's directory) or, for sensors and atmospheres, by preset id. The checks
 that need the referenced documents live in :mod:`orss.services.specs.crosscheck`.
 
-Spectral sampling follows ADR-0001 (docs/adr/0001-render-decomposition.md):
+Spectral sampling follows ADR-0001 (docs/development/adr/0001-render-decomposition.md):
 the renderer computes scene transfer (``K_dir``, ``K_sky``) on a coarse
 *transfer grid* (``transfer_step_nm``), and the at-sensor signal is assembled
 and integrated against the band responses on the finer *spectral grid*

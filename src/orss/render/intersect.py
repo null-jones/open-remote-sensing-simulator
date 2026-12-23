@@ -12,7 +12,8 @@ it exactly.
 * ``"mitsuba"``: Mitsuba 3 (BSD-3-Clause), ``metal_ad_mono`` on Apple silicon,
   ``llvm_ad_mono`` elsewhere (needs LLVM). True instancing.
 
-Both are optional: ``pip install 'orss[render]'``.
+Both are optional. A source checkout gets Embree from ``mise run setup``; elsewhere
+``pip install 'embreex>=4.4.0.post1'`` (or ``'mitsuba==3.9.1'``).
 """
 
 from __future__ import annotations
@@ -66,6 +67,8 @@ _SINGULAR = 1e-6
 #: it is sheared, and the ray carried into its mesh's frame loses digits (against float64, a
 #: sphere at 0.01 had missed and wrong hits and at 0.1 none). Rotation and scaling give 1.
 _MIN_AXIS_VOLUME = 0.1
+
+_NEEDS_EMBREEX = "the embree backend needs embreex: pip install 'embreex>=4.4.0.post1'"
 
 
 @dataclass(frozen=True, eq=False)
@@ -202,7 +205,7 @@ class EmbreeIntersector:
         try:
             from embreex import mesh_construction, rtcore_scene
         except ImportError as exc:  # pragma: no cover - depends on the installation
-            raise RenderError("the embree backend needs embreex: install orss[render]") from exc
+            raise RenderError(_NEEDS_EMBREEX) from exc
         if geometry.n_triangles > MAX_STORED_TRIANGLES:
             raise RenderError(
                 f"the scene has {geometry.n_triangles} triangles with instances expanded; a "
@@ -258,7 +261,7 @@ class _EmbreeMesh(EmbreeIntersector):
         try:
             from embreex import mesh_construction, rtcore_scene
         except ImportError as exc:  # pragma: no cover - depends on the installation
-            raise RenderError("the embree backend needs embreex: install orss[render]") from exc
+            raise RenderError(_NEEDS_EMBREEX) from exc
         self._scene = rtcore_scene.EmbreeScene(robust=True)
         mesh_construction.TriangleMesh(self._scene, vertices, faces)
 
@@ -523,8 +526,11 @@ class MaskedIntersector:
         return Hits(*(column[order] for column in columns))
 
     def occluded(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
+        """Whether anything solid is met. Rays that meet no triangle at all are answered by
+        the backend's cheaper occlusion query; only the others are walked through the masks."""
+        blocked = np.flatnonzero(self.inner.occluded(origin, direction))
         out = np.zeros(len(origin), bool)
-        out[self.intersect(origin, direction).index] = True
+        out[blocked[self.intersect(origin[blocked], direction[blocked]).index]] = True
         return out
 
 

@@ -8,7 +8,7 @@ amounts this package ignores. :func:`read_elevation` reads the part of a GeoTIFF
 file that a scene needs, and :func:`build_terrain` makes the ground mesh of it.
 
 All functions broadcast their array arguments and work in float64. Angles are degrees,
-lengths metres. The equations and references are in ``docs/physics/geodesy.md``.
+lengths metres. The equations and references are in ``docs/science/physics/geodesy.md``.
 """
 
 from orss.geo.elevation import (

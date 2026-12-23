@@ -1,4 +1,4 @@
-"""Terrain as the renderer's ground (ADR-0003; see ``docs/physics/rendering.md``).
+"""Terrain as the renderer's ground (ADR-0003; see ``docs/science/physics/rendering.md``).
 
 The mesh of an :class:`~orss.geo.TerrainSurface` has its own intersector and takes the place
 of the endless plane z = 0: same material, class and instance id, and an object lying on it

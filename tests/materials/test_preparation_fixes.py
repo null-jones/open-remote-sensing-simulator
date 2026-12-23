@@ -3,7 +3,8 @@ threshold, spikes, zero pairs, runs of wide steps, matching clip tolerances.
 
 Oracles are written out from the rules: hand-built spectra whose marked samples are known by
 construction, seeded noise (``SeedSequence``), and counts taken by hand. Thresholds are derived in
-``docs/physics/materials.md`` section 4; release counts are in ``test_release_fixes_external``.
+``docs/science/physics/materials.md`` section 4; release counts are in
+``test_release_fixes_external``.
 """
 
 from __future__ import annotations

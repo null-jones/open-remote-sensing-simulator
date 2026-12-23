@@ -105,7 +105,8 @@ def create_project(
         InvalidProjectError: ``name``, ``description`` or ``root`` is invalid (the message names
             the field and what is valid).
         ProjectExistsError: ``root`` is already a project or is a non-empty directory.
-        UnsupportedFileSystemError: the file system has no hard links (see ``docs/projects.md``).
+        UnsupportedFileSystemError: the file system has no hard links (see
+        ``docs/guides/projects.md``).
     """
     try:
         text = check_path_arg(root, "project root")

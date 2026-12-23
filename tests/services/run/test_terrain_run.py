@@ -162,7 +162,7 @@ def test_wp29b6_labels_heights_and_georeference_on_a_slope(
     assert summary["terrain"]["credit"] == "Somebody"
     place = summary["georeference"]["footprint_latitude_longitude_deg"]
     assert np.mean(place, axis=0) == pytest.approx([LAT, LON], abs=1e-6)
-    assert "Somebody" in (tmp_path / "out" / "attribution.md").read_text()
+    assert "Somebody" in (tmp_path / "out" / "ATTRIBUTION.md").read_text()
     assert read_zarr(tmp_path / "out" / PRODUCT_NAME).georeference is not None
 
 
@@ -604,3 +604,37 @@ def test_a_blurred_run_needs_ground_for_its_margin_too(
         plan_run(bundle, path.parent, pack=pack)
     codes = [p.code for p in check_run_file(path).geometry.problems]
     assert "frame_past_terrain" in codes
+
+
+def test_the_view_layers_of_a_terrain_run_are_measured_to_the_ground(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """A nadir camera H above the target over ground rising east at s: the ray that would
+    meet the target's level d metres east meets the slope at x = d / (1 + d tan(s) / H), at
+    height x tan(s), so its range is (H - x tan(s)) sqrt(1 + (d / H)^2). Measured to flat
+    ground it would be H sqrt(1 + (d / H)^2), 1.3 % out at the edges here."""
+    pixels, altitude = 32, 500.0
+    sha = _dem(tmp_path / "case", _plane(3.0))
+    sensor = sensor_document(pixels=pixels, gsd_m=1.0, altitude_m=altitude)
+    run = write_run(
+        _scene(sha, hut=False),
+        sensor,
+        outputs=["radiance", "slant_range_m", "view_zenith_deg"],
+        noise_estimate=False,
+    )
+    bundle, pack = load_run(run)
+    layers = _layers(plan_run(bundle, run.parent, pack=pack), tmp_path / "out")
+    d = np.arange(pixels) + 0.5 - pixels / 2
+    tan_s = 3.0 / _EAST_M
+    x = d / (1 + d * tan_s / altitude)
+    north = (pixels / 2 - 0.5 - np.arange(pixels))[:, None]
+    stretch = np.sqrt(1 + (d**2 + north**2) / altitude**2)
+    expected = (altitude - x * tan_s) * stretch
+    assert np.ptp(x * tan_s) > 5.0  # metres of relief in the frame
+    # 0.1 m: the post spacing is rounded in _EAST_M and the Earth falls away by under 1 mm
+    np.testing.assert_allclose(layers["slant_range_m"], expected, atol=0.1)
+    np.testing.assert_allclose(
+        layers["view_zenith_deg"], np.degrees(np.arctan(np.sqrt(stretch**2 - 1))), atol=0.02
+    )
+    assert "height" not in layers
+    assert "ground_elevation" not in layers

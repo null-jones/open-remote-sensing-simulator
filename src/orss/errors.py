@@ -198,7 +198,7 @@ class OrssError(Exception):
     """Base class for all errors raised by ORSS.
 
     Every subclass has a stable machine-readable ``code`` (snake_case; the table is in
-    ``docs/projects.md``) and may carry structured data in :attr:`details`;
+    ``docs/guides/projects.md``) and may carry structured data in :attr:`details`;
     :func:`orss.services.errors_info.error_info` turns any of them into a serialisable model.
     """
 

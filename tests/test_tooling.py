@@ -164,7 +164,12 @@ def test_doctor_task(mise: dict[str, Any]) -> None:
 def test_setup_installs_tools_and_locked_environment(mise: dict[str, Any]) -> None:
     """WP-0.1 AC1/AC2: `setup` installs mise tools and syncs exactly what uv.lock records."""
     lines = _run_lines(mise["tasks"]["setup"])
-    assert lines == ["mise install", "uv sync --locked", "python scripts/rust.py build"]
+    # --inexact (WP-2.0i): extras somebody added stay
+    assert lines == [
+        "mise install",
+        "uv sync --locked --inexact",
+        "python scripts/rust.py build",
+    ]
 
 
 def test_tasks_use_the_lockfile(mise: dict[str, Any]) -> None:
@@ -564,6 +569,9 @@ def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]
         entries = _walk(workflow)
         assert not [path for path, key, _ in entries if key == "continue-on-error"]
         conditions = [(path, value) for path, key, value in entries if key == "if"]
+        if name == "site.yml":  # WP-2.13b: only publishing is conditional, never the build
+            assert [path for path, _ in conditions] == ["/jobs/deploy"]
+            continue
         if name != "ci.yml":
             assert conditions == []
             continue
@@ -574,7 +582,14 @@ def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]
 
 
 def _jobs(all_workflows: dict[str, dict[Any, Any]]) -> list[dict[str, Any]]:
-    return [job for workflow in all_workflows.values() for job in workflow["jobs"].values()]
+    """Every job that runs the repository's code. The Pages deployment does not: it checks out
+    nothing and only publishes what the site's build job made (see the site tests below)."""
+    return [
+        job
+        for name, workflow in all_workflows.items()
+        for key, job in workflow["jobs"].items()
+        if (name, key) != ("site.yml", "deploy")
+    ]
 
 
 def test_ci_uses_the_official_mise_action_with_install(
@@ -626,6 +641,28 @@ def test_ci_has_read_only_token(all_workflows: dict[str, dict[Any, Any]]) -> Non
         assert set(permissions.values()) <= {"read", "none"}, permissions
 
 
+def test_only_the_pages_deployment_may_write(all_workflows: dict[str, dict[Any, Any]]) -> None:
+    """WP-2.13b: one job publishes the site. It has the two rights GitHub Pages needs and no
+    other, runs one pinned action and no code, and only for main of a public repository."""
+    site = all_workflows["site.yml"]
+    deploy = site["jobs"]["deploy"]
+    assert deploy["permissions"] == {"pages": "write", "id-token": "write"}
+    (step,) = deploy["steps"]
+    assert step["uses"].startswith("actions/deploy-pages@")
+    assert set(step) == {"id", "uses"}
+    assert deploy["needs"] == "build"
+    condition = " ".join(deploy["if"].split())
+    assert condition == (
+        "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
+        "!github.event.repository.private && github.event.repository.has_pages"
+    )
+    assert _commands(site["jobs"]["build"]) == ["mise run site"]
+    triggers = _triggers(site)
+    assert set(triggers) == {"push", "pull_request", "workflow_dispatch"}
+    assert triggers["push"]["branches"] == ["main"]
+    assert "docs/**" in triggers["pull_request"]["paths"]
+
+
 def test_ci_cancels_superseded_runs_only_on_pull_requests(workflow: dict[Any, Any]) -> None:
     """WP-0.1 AC7: pushes to main always finish; only superseded PR runs are cancelled."""
     cancel = workflow["concurrency"]["cancel-in-progress"]
@@ -674,7 +711,7 @@ def _changes(mise: dict[str, Any], repo: Path, event: str, base: str, env: dict[
     ("paths", "expected"),
     [
         (["README.md"], "docs"),
-        (["docs/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
+        (["docs/science/physics/spectral.md", "spikes/s1/RESULT.md", "docs/figure.png"], "docs"),
         (["src/orss/core/grid.py"], "code"),
         (["README.md", "src/orss/core/grid.py"], "code"),
         (["tests/fixtures/readme.md"], "code"),

@@ -35,6 +35,7 @@ from orss.errors import (
     RunOutputError,
     SpecValidationError,
 )
+from orss.instrument.spec import SensorSpec
 from orss.io import read_zarr
 from orss.render.camera import Camera as RenderCamera
 from orss.render.renderer import Renderer as PathRenderer
@@ -569,6 +570,7 @@ KEPT = {
     "roulette_from",
     "roulette_survival",
     "stratify_pixels",
+    "caustic_roughening",  # biased but on: what it replaces is noise a run cannot average away
     "noise_sub_nets",  # calibration of the renderer's noise estimate only
     "sky_sampling",
     "samples_per_batch",
@@ -794,3 +796,14 @@ def test_the_memory_estimate_counts_the_pixels_of_the_maps(
     assert bundle.map_pixels == 64 * 32
     without = replace(bundle, map_pixels=0)
     assert estimate_run(bundle).memory_bytes - estimate_run(without).memory_bytes == 64 * 32
+
+
+def test_a_bundle_with_a_thermal_band_is_refused_when_planned(write_run: RunWriter) -> None:
+    """WP-6.0b: at the start too, for a bundle that was not loaded through the checks."""
+    path = write_run(plate_scene())
+    bundle = load_run_bundle(path)
+    bands = {"type": "list", "items": [{"id": "lwir", "center_nm": 10_900, "fwhm_nm": 590}]}
+    document = {**bundle.sensor.model_dump(mode="json"), "bands": bands}
+    hot = dataclasses.replace(bundle, sensor=SensorSpec.model_validate(document))
+    with pytest.raises(SpecValidationError, match="thermal emission"):
+        plan.plan_run(hot, path.parent)

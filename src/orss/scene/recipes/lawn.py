@@ -5,11 +5,11 @@ with a paved walk along its south and east sides, a building with a door in the 
 north side, a gate at the south-west corner, a bench near the east walk and a few trees in the
 northern half. Desire lines run from the gate to the door and from the east walk to the door.
 
-Amounts follow the "lawn" table of docs/research/surface-variation.md (section 4) at
+Amounts follow the "lawn" table of docs/science/research/surface-variation.md (section 4) at
 condition 0.5 and 1, and are zero at 0: dry grass 0.20 and 0.45, thatch 0.05 and 0.10, bare
 soil 0.05 and 0.20, desire line 0.6 m and 1.0 m wide with 0.5 and 0.9 bare. The rest is the
 author's choice. Broad trampled ground at the door fades over several metres and the edge of
-a desire line over less than one, as in the airborne images of docs/recipes.md.
+a desire line over less than one, as in the airborne images of docs/guides/recipes.md.
 """
 
 import math

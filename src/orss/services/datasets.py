@@ -1,4 +1,4 @@
-"""Datasets: reading the dataset document (docs/datasets.md)."""
+"""Datasets: reading the dataset document (docs/guides/datasets.md)."""
 
 from pydantic import ValidationError
 

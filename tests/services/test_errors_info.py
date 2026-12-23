@@ -116,9 +116,9 @@ def test_every_class_converts_to_service_error_info(cls: type[OrssError]) -> Non
 
 
 def test_every_code_is_documented() -> None:
-    text = (REPO / "docs" / "projects.md").read_text("utf-8")
+    text = (REPO / "docs" / "guides" / "projects.md").read_text("utf-8")
     missing = [c.code for c in _all_classes() if f"| `{c.code}` |" not in text]
-    assert not missing, f"docs/projects.md does not list the codes {missing}"
+    assert not missing, f"docs/guides/projects.md does not list the codes {missing}"
     # A regex backreference left unexpanded once filled ten rows with a literal \2.
     leftovers = [line for line in text.splitlines() if "\\2" in line or ":mod:" in line]
     assert not leftovers, leftovers

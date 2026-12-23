@@ -486,7 +486,7 @@ def test_a_project_error_inside_an_operation_is_recorded_with_its_type(
 ) -> None:
     """A project error raised by an operation is a failed operation: the stored code is
     ``operation_failed`` and ``exception_type`` names the class, whose stable code
-    ``error_info`` gives (docs/jobs.md)."""
+    ``error_info`` gives (docs/guides/jobs.md)."""
     recorded = _child._failure(_example_error(cls))
     assert recorded.code == "operation_failed"
     assert recorded.exception_type == cls.__name__

@@ -1,4 +1,5 @@
-"""WP-1.7d: tests for the quick-look PNG renderer (AC5, AC7 for PNG) and docs/products.md (AC9).
+"""WP-1.7d: tests for the quick-look PNG renderer (AC5, AC7 for PNG) and docs/guides/products.md
+(AC9).
 
 Conventions used below:
 
@@ -935,7 +936,7 @@ def test_property_output_shape_determinism_and_monotonicity(
 
 # ------------------------------------------------------------------ AC9: documentation
 
-PRODUCTS_DOC = Path(__file__).resolve().parents[2] / "docs" / "products.md"
+PRODUCTS_DOC = Path(__file__).resolve().parents[2] / "docs" / "guides" / "products.md"
 
 
 def doc_python_blocks() -> list[str]:
@@ -944,7 +945,7 @@ def doc_python_blocks() -> list[str]:
 
 
 def test_doc_examples_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP-1.7 AC9: every fenced python block in docs/products.md runs, in order, in one
+    """WP-1.7 AC9: every fenced python block in docs/guides/products.md runs, in order, in one
     namespace, in an empty working directory, so the page cannot drift from the code."""
     blocks = doc_python_blocks()
     assert len(blocks) >= 6
@@ -954,7 +955,9 @@ def test_doc_examples_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         try:
             exec(compile(block, f"products.md block {index}", "exec"), namespace)  # noqa: S102
         except Exception as exc:  # pragma: no cover - only on drift
-            raise AssertionError(f"docs/products.md python block {index} failed: {exc}") from exc
+            raise AssertionError(
+                f"docs/guides/products.md python block {index} failed: {exc}"
+            ) from exc
 
 
 def test_doc_states_quicklook_defaults() -> None:
