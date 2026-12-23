@@ -402,5 +402,4 @@ Every package in this phase is verified by using the running app or, for the MCP
 
 ## Backlog
 
-- The server says whether a renderer is installed (the Studio now learns it from a refused run).
 - On Simulate, Start run is off while the server is down (for the Simulate developer).

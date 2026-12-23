@@ -31,6 +31,7 @@ import math
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -147,6 +148,27 @@ class ProgressReporter:
         directory = self._progress_path.parent
         for name, data in (("preview.png", image), ("preview.json", state.encode("utf-8"))):
             atomic_write(directory, name, data, overwrite=True, durable=False)
+        with self._lock:
+            if self._last is not None:
+                self._write(self._last.fraction)
+
+    def preview_asked_age_s(self) -> float | None:
+        """Seconds since somebody asked for the live picture (``JobRunner.preview_files``);
+        None if nobody has. For an operation to make its pictures no oftener than they are
+        looked at; it must not change what the operation produces."""
+        try:
+            asked = os.lstat(self._progress_path.parent / "preview.asked").st_mtime
+        except OSError:
+            return None
+        return max(0.0, time.time() - asked)
+
+    def withdraw_preview(self) -> None:
+        """Take the picture back, when no newer one will come: a picture and figures that no
+        longer move would read as the run's own. Best effort; counts as a change."""
+        directory = self._progress_path.parent
+        for name in ("preview.json", "preview.png"):  # the state first: it holds the figures
+            with contextlib.suppress(OSError):
+                (directory / name).unlink(missing_ok=True)
         with self._lock:
             if self._last is not None:
                 self._write(self._last.fraction)
