@@ -161,15 +161,18 @@ def test_trimming_removes_whole_folders_and_files_and_lists_them(tmp_path: Path)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="a POSIX shell script")
-def test_the_launcher_finds_its_folder_and_cleans_the_environment(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["orss", "orss-studio"])
+def test_the_launcher_finds_its_folder_and_cleans_the_environment(
+    name: str, tmp_path: Path
+) -> None:
     """Moved, through a link, from another directory: a stand-in interpreter says what it got."""
     folder = tmp_path / "a folder né" / "orss"
     (folder / "python" / "bin").mkdir(parents=True)
     stand_in = folder / "python" / "bin" / "python3.12"
     stand_in.write_text('#!/bin/sh\nfor a in "$@"; do echo "arg:$a"; done\nenv\n', "utf-8")
     stand_in.chmod(0o755)
-    launcher = folder / "orss"
-    launcher.write_text(release.launcher_text(), encoding="utf-8")
+    launcher = folder / name
+    launcher.write_text(release.launcher_text(release.LAUNCHERS[name]), encoding="utf-8")
     launcher.chmod(0o755)
     links = tmp_path / "bin"
     links.mkdir()
@@ -186,7 +189,9 @@ def test_the_launcher_finds_its_folder_and_cleans_the_environment(tmp_path: Path
     )
     lines = done.stdout.splitlines()
     assert [line for line in lines if line.startswith("arg:")][:3] == ["arg:-I", "arg:-B", "arg:-c"]
-    assert lines.index("arg:run") + 1 == lines.index("arg:two words")
+    first = ["arg:studio"] if name == "orss-studio" else []
+    arguments = [line for line in lines if line.startswith("arg:")][4:]
+    assert arguments == [*first, "arg:run", "arg:two words"]
     assert "PYTHONNOUSERSITE=1" in lines
     assert "PYTHONDONTWRITEBYTECODE=1" in lines
     assert not [line for line in lines if line.split("=")[0] in hostile]

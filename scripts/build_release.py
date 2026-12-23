@@ -4,7 +4,8 @@
 
 The folder holds its own Python (python-build-standalone, an exact version whose checksum is
 below), the packages of ``uv.lock`` without development packages, the ``orss`` and
-``orss-core`` wheels built from this checkout, the third-party notices and a launcher ``orss``.
+``orss-core`` wheels built from this checkout, the third-party notices and two launchers,
+``orss`` and ``orss-studio`` (which is ``orss studio``).
 It is built for the system the script runs on. It needs uv, git, the pinned Rust toolchain
 (docs/development/rust.md) and a built Studio; the mise task ``release-folder`` sees to the
 last. Only the standard library, and ``scripts/notices.py`` beside it.
@@ -21,6 +22,7 @@ import importlib.util
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -202,14 +204,20 @@ def trim(folder: Path) -> list[str]:
     return sorted(removed)
 
 
-def launcher_text() -> str:
-    """The POSIX shell script ``orss`` at the top of the folder.
+#: The scripts at the top of the folder, and the words each puts before its own arguments.
+LAUNCHERS: Mapping[str, tuple[str, ...]] = {"orss": (), "orss-studio": ("studio",)}
+
+
+def launcher_text(words: Sequence[str] = ()) -> str:
+    """A POSIX shell script at the top of the folder: ``orss``, with ``words`` before the
+    arguments it is given.
 
     It finds the folder from its own path (through symbolic links). ``-I`` makes the
     interpreter ignore ``PYTHON*`` variables, the user's site-packages and the working
     directory; the variables are also removed or set for the processes ORSS starts, which
     inherit the environment and not the option.
     """
+    given = "".join(f" {shlex.quote(word)}" for word in words)
     return f"""#!/bin/sh
 # Starts the ORSS of this folder, wherever the folder is.
 self=$0
@@ -225,7 +233,7 @@ unset PYTHONPATH PYTHONHOME PYTHONPLATLIBDIR PYTHONUSERBASE PYTHONEXECUTABLE
 unset PYTHONSTARTUP PYTHONPYCACHEPREFIX PYTHONWARNINGS PYTHONBREAKPOINT
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 exec "$here/python/bin/python{PYTHON_SERIES}" -I -B -c \\
-  'import sys; sys.argv[0] = "orss"; from orss.cli.main import main; main()' "$@"
+  'import sys; sys.argv[0] = "orss"; from orss.cli.main import main; main()'{given} "$@"
 """
 
 
@@ -497,9 +505,10 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
     _say(f"left out {len(removed)} files and folders")
     rewrite_records(folder)
     compile_bytecode(folder)
-    launcher = folder / "orss"
-    launcher.write_text(launcher_text(), encoding="utf-8")
-    launcher.chmod(0o755)
+    for name, words in LAUNCHERS.items():
+        launcher = folder / name
+        launcher.write_text(launcher_text(words), encoding="utf-8")
+        launcher.chmod(0o755)
     shutil.rmtree(out / "wheels")
     if found := find_build_paths(folder, private_paths(ROOT, out, env)):
         raise ReleaseError("these files name a path of this computer:\n" + "\n".join(found[:20]))
