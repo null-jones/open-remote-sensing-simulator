@@ -663,12 +663,6 @@ def _write(
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
     layers += _noise_layers(made.noise, made.noise_nm, plan.bundle.run.noise_independent)
     layers += _view_layers(plan, made, staging / "scratch")
-    saturated = None  # of the pixels that glint: others may saturate for any reason
-    if made.clipped is not None and (mask := made.spectral.get("saturated")) is not None:
-        saturated = sum(
-            int((mask[row].any(axis=-1) & made.clipped.glinting[row]).sum())
-            for row in range(len(mask))
-        )
     split = None
     if made.noise is not None:
         assert made.shadow_fraction is not None  # noqa: S101 - kept with the noise
@@ -681,7 +675,7 @@ def _write(
 
     names = tuple(layer.name for layer in layers)
     return _describe(
-        plan, made, staging, output, clock, stretch, quicklook, names, saturated, split, write
+        plan, made, staging, output, clock, stretch, quicklook, names, None, split, write
     )
 
 
@@ -939,12 +933,19 @@ def _render(
     return transfer, truth, accumulator, noise
 
 
-def _glint_record(plan: RunPlan, made: _Simulated, saturated: int | None) -> dict[str, Any] | None:
+def _glint_record(
+    plan: RunPlan, made: _Simulated, saturated: int | None = None
+) -> dict[str, Any] | None:
     """What the run says about glint; None for a scene without glass or metal. ``saturated``
-    is how many of the glinting pixels saturate the detector."""
+    is how many of the glinting pixels saturate the detector; counted here if not given."""
     clipped = made.clipped
     if clipped is None:
         return None
+    # of the pixels that glint: others may saturate for any reason
+    if saturated is None and (mask := made.spectral.get("saturated")) is not None:
+        saturated = sum(
+            int((mask[row].any(axis=-1) & clipped.glinting[row]).sum()) for row in range(len(mask))
+        )
     adjacency = None
     if plan.surroundings is None:  # otherwise the image's mean is not used
         worst = int(np.argmax(clipped.removed_share))

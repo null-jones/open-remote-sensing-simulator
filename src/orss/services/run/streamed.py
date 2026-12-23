@@ -177,7 +177,21 @@ class _Run:
         block.missing -= (bottom - top) * (right - left)
 
     def write(self, writer: ZarrWriter, at: Window, block: _Block, names: set[str]) -> None:
-        """Assemble a full block and give every layer its pixels."""
+        """Assemble a full block and give every layer its pixels, a few rows at a time: the
+        spectra of a whole block in float64 would take gigabytes."""
+        step = max(1, STRIP_BYTES // (at.columns * self.plan.grid.size * 8 * 4))
+        for start in range(0, at.rows, step):
+            rows = slice(start, min(start + step, at.rows))
+            strip = Window(at.row + start, at.column, rows.stop - start, at.columns)
+            part = _Block(
+                block.transfer[rows],
+                {name: array[rows] for name, array in block.truth.items()},
+                None if block.noise is None else block.noise[rows],
+                0,
+            )
+            self._write_strip(writer, strip, part, names)
+
+    def _write_strip(self, writer: ZarrWriter, at: Window, block: _Block, names: set[str]) -> None:
         plan = self.plan
         where = (slice(at.row, at.row + at.rows), slice(at.column, at.column + at.columns))
         part = np.asarray(block.transfer, dtype=np.float64)

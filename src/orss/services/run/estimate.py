@@ -387,7 +387,7 @@ def estimate_run(
         # the blocks in work and, at most, one row of unfinished chunks of every layer
         block = min(pixels, _STREAM_BLOCK_PIXELS) * scratch
         chunk_row = min(camera.rows, 256) * camera.columns * output
-        beside = 4 * STRIP_BYTES + 3 * block + chunk_row + pixels * _STREAM_PIXEL_BYTES
+        beside = 4 * STRIP_BYTES + 2 * block + chunk_row + pixels * _STREAM_PIXEL_BYTES
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built

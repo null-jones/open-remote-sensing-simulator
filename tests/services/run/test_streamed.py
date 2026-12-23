@@ -14,7 +14,7 @@ import pytest
 
 from orss.io import read_zarr
 from orss.services.run import estimate as estimate_module
-from orss.services.run import pipeline
+from orss.services.run import pipeline, streamed
 from orss.services.run import renderer as run_renderer
 from orss.services.run.api import run_file, run_simulation
 from orss.services.run.estimate import estimate_run
@@ -114,6 +114,8 @@ def test_a_streamed_run_is_the_run_held_in_scratch_files(
         raise AssertionError("a streamed run made a scratch file")
 
     monkeypatch.setattr(pipeline, "_memmap", no_scratch)
+    # a block is assembled a few rows at a time, and the picture read back the same way
+    monkeypatch.setattr(streamed, "STRIP_BYTES", 2_000_000)
     run_file(path, tmp_path / "blocks")
 
     a, b = _same_products(tmp_path / "whole", tmp_path / "blocks")
