@@ -127,7 +127,7 @@ echo "$changed"
 [tasks.test-docs]
 description = "Run the tests that validate documentation"
 # tests/test_tooling.py checks that every test file reading a Markdown file is listed here.
-run = "uv run --locked pytest --no-cov --numprocesses=auto --maxprocesses=4 --dist=worksteal tests/test_tooling.py tests/test_install_hints.py tests/atmosphere/test_analytic_fixes.py tests/atmosphere/test_rereview_fixes.py tests/core/test_spectrum.py tests/instrument/test_wp16c_final_fixes.py tests/io/test_preservation.py tests/io/test_quicklook.py tests/render/test_optical_data.py tests/materials/test_pack_file.py tests/materials/test_pack_limits.py tests/materials/test_package_api.py tests/services/jobs/test_submit_v2.py tests/services/specs/test_examples.py tests/services/test_errors_info.py tests/test_site.py tests/test_guides.py"
+run = "uv run --locked pytest --no-cov --numprocesses=auto --maxprocesses=4 --dist=worksteal tests/test_tooling.py tests/test_install_hints.py tests/atmosphere/test_analytic_fixes.py tests/atmosphere/test_rereview_fixes.py tests/core/test_spectrum.py tests/instrument/test_wp16c_final_fixes.py tests/io/test_preservation.py tests/io/test_quicklook.py tests/render/test_optical_data.py tests/materials/test_pack_file.py tests/materials/test_pack_limits.py tests/materials/test_package_api.py tests/services/jobs/test_submit_v2.py tests/services/specs/test_examples.py tests/services/test_errors_info.py tests/test_site.py tests/test_guides.py tests/factory/test_terminal_labels.py"
 
 [tasks.check-docs]
 description = "What CI runs for a documentation-only change"

@@ -410,6 +410,13 @@ gate with a queue, a warehouse, offices, staff parking and a fence. About 2,200 
 orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
 ```
 
+By default the plan is fixed (`layout=standard`). `--set layout=varied` draws it from the seed:
+block columns and lengths, aisles, the ship (container, general cargo or tanker, where the library
+has it), its place and heading, the cranes and the side of the warehouse and car park. `site`
+(0 to 71) fixes the grid of blocks alone, so that a dataset can give each split its own. `sea_m`
+(0 to 20000) extends the water south and sideways beyond the usual sea. With a library, only the
+vehicle models it has are placed.
+
 `--fill` is the share of bays in use, `--max-tiers` the highest stack and `--traffic` the number
 of vehicles. With a library that has the models, containers, cranes, vehicles and
 buildings are real models; without one they are boxes. The layout is chosen, not surveyed.

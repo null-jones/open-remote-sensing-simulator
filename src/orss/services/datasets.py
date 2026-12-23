@@ -186,7 +186,8 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
 
 def noise_outlook(recipe: str, samples: int) -> str:
     """Which regions of chips of ``recipe`` at ``samples`` per pixel were noisier than the rule
-    allows in trial scenes without blur (:mod:`orss.factory.noise`): a hint, not a forecast."""
+    allows in trial scenes (:mod:`orss.factory.noise`): a hint, not a forecast. The terminal's
+    figures were measured with the default blur, the others without."""
     needed = SAMPLES_NEEDED[recipe]
     above = [
         f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
@@ -194,10 +195,12 @@ def noise_outlook(recipe: str, samples: int) -> str:
         if samples < n
     ]
     found = f"noisier than the rule allows: {', '.join(above)}" if above else "no region noisier"
-    return (
-        f"{recipe}: {samples} samples per pixel; in trial scenes without blur, {found} "
-        "(blur lowers noise, and these figures have not been measured with it)"
-    )
+    if recipe == "terminal":
+        how, note = "with the default blur", "a few chips only"
+    else:
+        how = "without blur"
+        note = "blur lowers noise, and these figures have not been measured with it"
+    return f"{recipe}: {samples} samples per pixel; in trial scenes {how}, {found} ({note})"
 
 
 @dataclass(frozen=True)
@@ -426,6 +429,7 @@ def _make_chip(
             image_id=draw.index,
             input_hash=made.input_hash,
             sources=sources,
+            extent=documents.extent,
         )
         if record:
             written = work / "hashes.json"
@@ -1013,5 +1017,20 @@ def _split_file_problems(folder: Path, chips: dict[str, Path]) -> list[str]:
     return [
         f"annotations/{split}.json is not what the chips give"
         for split in sorted(wanted.keys() | found.keys())
-        if wanted.get(split) != found.get(split)
+        if not _same_annotations(found.get(split), wanted.get(split))
     ]
+
+
+def _same_annotations(found: Any, wanted: dict[str, Any] | None) -> bool:
+    """Whether a split's file holds the chips' images and annotations. Its categories may be
+    the first of today's, as a set made before a category was added has."""
+    if wanted is None or not isinstance(found, dict):
+        return False
+    categories = found.get("categories")
+    return bool(
+        set(found) == set(wanted)
+        and all(found[k] == wanted[k] for k in ("images", "annotations"))
+        and isinstance(categories, list)
+        and bool(categories)
+        and categories == wanted["categories"][: len(categories)]
+    )

@@ -9,6 +9,7 @@ surveyed, and the place is invented.
 
 import itertools
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 
 import numpy as np
@@ -598,7 +599,8 @@ def footprint_of(building: Building) -> Bounds:
     return (x - length / 2, y - width / 2, x + length / 2, y + width / 2)
 
 
-def _group(rng: np.random.Generator, x: float, y: float, turned: bool) -> tuple[Bounds, list[Item]]:
+def _group(rng: np.random.Generator, x: float, y: float, turned: bool,
+           have: Collection[str] | None) -> tuple[Bounds, list[Item]]:  # fmt: skip
     """A row of cars or vans, a stack of containers or one of pallets, from its corner."""
     kind = int(rng.choice(4, p=(0.5, 0.2, 0.22, 0.08)))
     found: list[Item] = []
@@ -610,10 +612,12 @@ def _group(rng: np.random.Generator, x: float, y: float, turned: bool) -> tuple[
         found.append(Item(asset, round(px, 2), round(py, 2), round(turn, 2), label, z, paint))
 
     if kind in (0, 1):
-        pitch, deep, names = (2.7, 5.0, _CARS) if kind == 0 else (3.6, 7.0, _VANS)
+        pitch, deep, models = (2.7, 5.0, _CARS) if kind == 0 else (3.6, 7.0, _VANS)
+        names = [n for n in models if have is None or n in have]
         count = int(rng.integers(4, 10) if kind == 0 else rng.integers(2, 5))
-        for n in range(count):
-            put(pitch * (n + 0.5), deep / 2, str(rng.choice(names)),
+        for n in range(count if names else 0):
+            name = str(rng.choice(names))
+            put(pitch * (n + 0.5), deep / 2, name,
                 90.0 + 180.0 * int(rng.integers(2)), "vehicle",
                 paint=f"car_{rng.choice(_PAINTS)}")  # fmt: skip
         u, v = pitch * count, deep
@@ -638,7 +642,7 @@ def _group(rng: np.random.Generator, x: float, y: float, turned: bool) -> tuple[
     return (x, y, x + wide, y + deep), found
 
 
-def yard_items(seed: int, land: Land, room: int) -> list[Item]:
+def yard_items(seed: int, land: Land, room: int, have: Collection[str] | None = None) -> list[Item]:
     """What stands in the yards, clear of the buildings, the roads and each other."""
     rng = stream(seed, "yards")
     keep = max(0, min(room, MAX_YARD_ITEMS))
@@ -653,6 +657,7 @@ def yard_items(seed: int, land: Land, room: int) -> list[Item]:
             float(rng.uniform(plot[0] + 2, plot[2] - 2)),
             float(rng.uniform(plot[1] + 2, plot[3] - 2)),
             bool(rng.random() < 0.4),
+            have,
         )
         inside = box[2] <= plot[2] - 2 and box[3] <= plot[3] - 2
         grown = (box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2)
