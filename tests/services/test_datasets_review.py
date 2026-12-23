@@ -464,15 +464,17 @@ def test_wp27_p4_unknown_noise_is_counted_apart_from_too_much(copy: Path) -> Non
 
     def silent(v: dict[str, Any]) -> None:
         for band in v["noise"]["sunlit_ground"]["bands"].values():
-            band["render"] = None
+            band["render"] = band["render_rms"] = None
 
     def loud(v: dict[str, Any]) -> None:
-        v["noise"]["sunlit_ground"]["bands"]["560"]["render"] = 0.5
-        v["noise"]["sunlit_ground"]["bands"]["475"]["render"] = None
+        bands = v["noise"]["sunlit_ground"]["bands"]
+        bands["560"]["render"] = bands["560"]["render_rms"] = 0.5
+        bands["475"]["render"] = bands["475"]["render_rms"] = None
 
     def without_475(v: dict[str, Any]) -> None:
         for region in v["noise"].values():
-            region["bands"]["475"]["render"] = None
+            band = region["bands"]["475"]
+            band["render"] = band["render_rms"] = None
 
     edit(copy / "chips" / keys[0] / "chip.json", silent)
     edit(copy / "chips" / keys[1] / "chip.json", loud)
