@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Report } from './report';
-import { canPreview } from './useSimulate';
+import { canPreview, canRun } from './useSimulate';
 
 const report = (preview: boolean, full: boolean, materials_problem: string | null = null) =>
   ({
@@ -18,5 +18,13 @@ describe('canPreview (WP-1.17a)', () => {
     expect(canPreview(report(false, false))).toBe(false);
     expect(canPreview(report(true, true, 'no material pack'))).toBe(false);
     expect(canPreview(undefined)).toBe(false);
+  });
+});
+
+describe('canRun', () => {
+  it('asks the quality that is wanted', () => {
+    expect(canRun(report(true, false), 'full')).toBe(false);
+    expect(canRun(report(false, true), 'full')).toBe(true);
+    expect(canRun(report(false, true, 'no material pack'), 'full')).toBe(false);
   });
 });

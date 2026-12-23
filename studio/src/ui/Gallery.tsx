@@ -48,7 +48,7 @@ function Pixels({ across }: { across: number }) {
 }
 
 const SENSORS = [
-  { value: 'uav', name: 'UAV camera', figure: <Value value={8} unit="cm" />, across: 24 },
+  { value: 'uav', name: 'Drone camera', figure: <Value value={8} unit="cm" />, across: 24 },
   { value: 'spectrometer', name: 'Spectrometer', figure: <Value value={1} unit="m" />, across: 12 },
   { value: 's2', name: 'Sentinel-2A', figure: <Value value={10} unit="m" />, across: 4 },
   { value: 'l8', name: 'Landsat 8', figure: <Value value={30} unit="m" />, across: 2 },

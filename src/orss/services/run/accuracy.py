@@ -335,12 +335,13 @@ def noise_text(
         for w, v in zip(wavelength_nm, shadowed["median" if measured else "rms"], strict=True)
     )
     # Noise falls as one over the square root of the samples (stratified samples a little
-    # faster) and the root mean square overstates it, so this errs towards too many; nets like
-    # powers of two.
+    # faster) and an estimated root mean square is high, so from it this errs towards too many;
+    # nets like powers of two.
     needed = _samples_needed(worst, samples_per_pixel)
     how = (
         f"{needed} samples per pixel (samples_per_pixel) should bring it to "
-        f"{NOISE_WARNING:.0%}, a conservative figure since this estimate is high"
+        f"{NOISE_WARNING:.0%}"
+        + ("" if measured else ", a conservative figure since this estimate is high")
         if needed <= MAX_SAMPLES
         else f"even {MAX_SAMPLES} samples per pixel would not bring it to {NOISE_WARNING:.0%}"
     )
