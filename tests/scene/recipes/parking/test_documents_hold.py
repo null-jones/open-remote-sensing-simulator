@@ -88,7 +88,8 @@ def _problems(document: dict[str, Any], site: Site, bays: int) -> list[str]:
                 problems.append(f"{name} grows through a building")
         if label == "building" and name.startswith("building_") and "h" not in name:
             walls = entry["geometry"]["size_m"]
-            if walls[0] * walls[1] > 40 and walls[2] < 2.5:
+            # a parapet is 0.3 m thick, and along a long roof is larger than 40 m2 in plan
+            if min(walls[0], walls[1]) > 0.35 and walls[0] * walls[1] > 40 and walls[2] < 2.5:
                 problems.append(f"{name} is {walls[2]} m high")
     for plot in site.buildings:
         if any(shared_area(plot, road) > 0.1 for road in roads):
