@@ -1318,13 +1318,13 @@ class PatchTestFailedError(PatchError):
     code = "patch_test_failed"
 
 
-# ---------------------------------------------------------------------- jobs
-
-
 class StudioError(OrssError):
     """``orss studio`` can neither open a running ORSS nor start one; the message says why."""
 
     code = "studio_unavailable"
+
+
+# ---------------------------------------------------------------------- jobs
 
 
 class JobError(OrssError):
