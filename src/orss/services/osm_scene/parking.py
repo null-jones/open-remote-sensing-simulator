@@ -20,6 +20,7 @@ from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking import place_cars
 from orss.scene.recipes.parking.site import DIMS, Aisle, Bay, Run, Site, fill, propose_aisles
 from orss.scene.spec.surfaces import MAX_CENTERS, MAX_STROKES
+from orss.services.osm_scene import aisles as fitting
 from orss.services.osm_scene import geometry
 from orss.services.osm_scene.buildings import element_key, element_rng
 from orss.services.osm_scene.footprints import Footprints
@@ -94,6 +95,17 @@ def _aisles(roads: Sequence[Road], outline: Sequence[geometry.Point]) -> list[Ai
     return found
 
 
+def is_aisle(road: Road, features: Features) -> bool:
+    """Whether a road is a car park's aisle: bays may move onto its drawn strip, which is the
+    lane only where nothing flanks it."""
+    return any(
+        _aisles([road], [(p[0], p[1]) for p in geometry.clean_ring(polygon.outer)])
+        for area in features.areas
+        if area.category == "parking" and not area.parking
+        for polygon in area.polygons
+    )
+
+
 def _door(features: Features, outline: Sequence[geometry.Point]) -> geometry.Point:
     """Where people walk to: the nearest of the buildings, else the middle of the lot."""
     middle = geometry.centroid(outline)
@@ -137,7 +149,7 @@ def _place(
     return [
         bay
         for bay in found.bays
-        if drawn.free(bay.polygon, ignore)
+        if drawn.free(bay.polygon, ignore | {"aisle"})
         and not _touches(bay, holes)
         and not any(geometry.inside(tree, bay.polygon) for tree in trees)
     ]
@@ -160,11 +172,9 @@ def car_parks(features: Features, drawn: Footprints, report: BuildReport) -> lis
             mapped = bool(aisles)
             angle = _angle(area)
             if mapped:
-                runs = [
-                    Run(i, side, 0.0, math.dist(a.a, a.b), angle)
-                    for i, a in enumerate(aisles)
-                    for side in (1, -1)
-                ]
+                fitted = fitting.fit(aisles, angle, fitting.flanks(features, polygon))
+                aisles, runs = fitted.aisles, fitted.runs
+                _note_fit(fitted, source, report)
             else:
                 aisles, runs = propose_aisles(outline, DIMS[STANDARD])
                 runs = [Run(r.aisle, r.side, r.s0, r.s1, angle) for r in runs]
@@ -203,6 +213,20 @@ def car_parks(features: Features, drawn: Footprints, report: BuildReport) -> lis
     if parks:
         report.note("parking bays are of the Dutch size, whatever the country")
     return parks
+
+
+def _note_fit(fitted: fitting.Fitted, source: Source, report: BuildReport) -> None:
+    name = f"{source.kind} {source.id}"
+    if fitted.lanes_m:
+        low, high = min(fitted.lanes_m), max(fitted.lanes_m)
+        width = f"{low:.1f}" if high - low < 0.05 else f"{low:.1f} to {high:.1f}"
+        report.note(
+            f"{name}: {fitted.lined} row(s) of bays lined up with a hedge or edge, lane {width} m"
+        )
+    if fitted.dropped:
+        report.note(
+            f"{name}: {fitted.dropped} row(s) of bays dropped in places, no room by a hedge or edge"
+        )
 
 
 def _capacity(source: Source, report: BuildReport) -> int | None:

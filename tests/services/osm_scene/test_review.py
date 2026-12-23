@@ -110,7 +110,9 @@ def test_no_car_stem_or_hedge_stands_on_anything_drawn(seed: int) -> None:
     built = random_map(seed).build(half_m=70, seed=seed, options=BuilderOptions(occupancy=1.0))
     for name, entry in objects(built, "park_").items():
         for point in samples(footprint(entry)):
-            assert deep_on_drawn(built, point) is None, name
+            found = deep_on_drawn(built, point)
+            # the aisle at y = 0 is narrowed where bays move in to a hedge or edge
+            assert found is None or (found.startswith("road") and abs(point[1]) < 3), (name, found)
             assert not any(
                 _deep(point, h["geometry"]["outer_m"], [])
                 for h in objects(built, "hedge_").values()
@@ -381,3 +383,56 @@ def test_filling_a_polygon_costs_its_crossings_not_its_window(
         row = cells[int(y - 0.5 - (-900))]
         half = math.sqrt(900**2 - y**2)
         assert row.sum() == pytest.approx(2 * half, abs=2)
+
+
+def _flanked(*hedge_ys: float) -> BuiltScene:
+    """A lot whose edges are far from its one aisle, with hedges along it."""
+    made = Map()
+    made.box(-30, -20, 30, 25, amenity="parking")
+    made.way([(-40, 0), (40, 0)], highway="service", service="parking_aisle")
+    for y in hedge_ys:
+        made.way([(-35, y), (35, y)], barrier="hedge")
+    built = made.build(options=BuilderOptions(occupancy=1.0))
+    valid(built)
+    return built
+
+
+def test_rows_stand_with_their_heads_against_the_hedges_either_side() -> None:
+    built = _flanked(8.8, -7.1)
+    ys = [y for s in strokes(built) for y in (s["start_m"][1], s["end_m"][1])]
+    # hedges drawn 0.5 m to each side of their line, heads 0.3 m short of that
+    assert max(ys) == pytest.approx(8.0, abs=0.05)
+    assert min(ys) == pytest.approx(-6.3, abs=0.05)
+    assert any(
+        "2 row(s) of bays lined up with a hedge or edge, lane 5.0 m" in r for r in built.report
+    )
+    rows = {
+        y > 0.85 for _, y in (e["transform"]["translation_m"][:2] for e in cars(built).values())
+    }
+    assert rows == {True, False}
+    for entry in cars(built).values():
+        for point in samples(footprint(entry)):
+            found = deep_on_drawn(built, point)
+            # the aisle at y = 0 is narrowed where bays move in to a hedge or edge
+            assert found is None or (found.startswith("road") and abs(point[1]) < 3)
+            assert not any(
+                _deep(point, h["geometry"]["outer_m"], [])
+                for h in objects(built, "hedge_").values()
+            )
+
+
+def test_a_hedge_too_near_the_aisle_takes_its_row() -> None:
+    built = _flanked(5.0)
+    assert any(
+        "1 row(s) of bays dropped in places, no room by a hedge or edge" in r for r in built.report
+    )
+    assert cars(built)
+    assert all(e["transform"]["translation_m"][1] < 0 for e in cars(built).values())
+
+
+def test_without_anything_alongside_the_lane_and_bays_are_the_standard_ones() -> None:
+    built = _flanked()
+    ys = [y for s in strokes(built) for y in (s["start_m"][1], s["end_m"][1])]
+    assert max(ys) == pytest.approx(3 + 5.13, abs=0.02)
+    assert min(ys) == pytest.approx(-3 - 5.13, abs=0.02)
+    assert not any("lined up" in r for r in built.report)

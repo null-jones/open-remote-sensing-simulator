@@ -93,7 +93,11 @@ WP-1.13h.
 - `car_park` lays out its own rectangle, so its bay, line, stain and car placement is factored
   to work along an aisle inside an outline.
 - Aisles are `highway=service` stretches inside the parking outline (one road-to-area index).
-  Bays go on both sides where they fit. Without a mapped aisle, rows follow the longest axis,
+  Bays go on both sides where they fit. Where a mapped hedge or wall, a kerb round grass or water,
+  or the car park's edge runs along a mapped aisle, the row's head stands 0.3 m short of it and the
+  lane takes what is left (`aisles.py`): at least 5.0 m, 3.5 m if one-way or angled, with bays no
+  shorter than 4.5 m, else that row is dropped. The mapped line is the lane's middle unless both
+  sides are flanked. `barrier=kerb` ways are not read. Without a mapped aisle, rows follow the longest axis,
   marked assumed. Occupancy is a parameter; hedges between rows are an option, off by default.
 - Buildings give an outline only: no yards, canopies or roof plant are invented.
 

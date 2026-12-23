@@ -1,8 +1,8 @@
 """What is drawn on the ground and takes up room, for parking and planting alike.
 
-Buildings, water at its drawn width, roads, paths and pavements at theirs, hedges at theirs, and
-cars once placed. Areas are outlines with holes; lines are what the ground's masks paint: every
-point within half the width of a segment.
+Buildings, water at its drawn width, roads, paths and pavements at theirs (a car park's aisles
+apart), hedges at theirs, and cars once placed. Areas are outlines with holes; lines are what the
+ground's masks paint: every point within half the width of a segment.
 """
 
 import itertools

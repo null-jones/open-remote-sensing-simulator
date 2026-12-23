@@ -129,7 +129,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 - Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
 - Trees in woods and gardens.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
-- Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Vehicle models come from the asset library given to the builder, else boxes.
+- Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle models come from the asset library given to the builder, else boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
 
 **Not built yet**

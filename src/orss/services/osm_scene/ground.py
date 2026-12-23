@@ -27,6 +27,7 @@ from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
+from orss.services.osm_scene.parking import is_aisle
 from orss.services.osm_scene.report import BuildReport
 
 SURFACES = {
@@ -473,7 +474,10 @@ def drawn_footprints(features: Features, options: BuilderOptions) -> Footprints:
         if _buried(road.source):
             continue
         width, _ = road_width(road, options)
-        drawn.line("path" if road.value in FOOT else "road", road.line, width)
+        kind = "path" if road.value in FOOT else "road"
+        if is_aisle(road, features):
+            kind = "aisle"
+        drawn.line(kind, road.line, width)
         if not road.source.bridge:
             for _, line, pavement in _pavements(road, width, options, silent):
                 drawn.line("pavement", line, pavement)

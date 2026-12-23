@@ -35,6 +35,8 @@ ROW_SPACING_M = 7.0
 _MOST_PLACES = 20_000
 _TRUNK_M = 0.35
 _CELL_M = 10.0
+_AISLE = frozenset(["aisle"])
+"""A car in its bay may stand on the drawn strip of the aisle, which the bays have narrowed."""
 _ON_PAVEMENTS = frozenset(["pavement"])
 """Mapped trees and posts stand on pavements by nature."""
 
@@ -356,7 +358,7 @@ def plant(
     # a car that would stand on anything drawn is left out: its bay reaches no such thing, but
     # the car may stick out of its bay
     footprints = {name: footprint(entry, assets) for name, entry in cars.items()}
-    dropped = [name for name, shape in footprints.items() if not drawn.free(shape)]
+    dropped = [name for name, shape in footprints.items() if not drawn.free(shape, _AISLE)]
     for name, shape in footprints.items():
         if name not in dropped:
             taken.drawn.area("car", shape)
