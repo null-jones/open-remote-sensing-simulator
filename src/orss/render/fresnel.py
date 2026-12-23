@@ -2,7 +2,7 @@
 
 The refractive index is ``m = n + i k`` relative to the air the light comes from, ``k >= 0``.
 Light is unpolarised: the ``s`` and ``p`` reflectances are computed apart and averaged. See
-``docs/physics/optics.md`` for derivations.
+``docs/science/physics/optics.md`` for derivations.
 
 **Angle nodes.** Path histories need spectra that do not depend on direction, so a reflectance
 ``F(cos, wavelength)`` is tabulated at :data:`ANGLE_NODES` fixed cosines, ``(i / 23) ** 2.5``,

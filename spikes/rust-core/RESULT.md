@@ -3,7 +3,7 @@
 ## Verdict
 
 **Move the layered ground to Rust first, then the per-sample loop. Do not move ray hits for speed.**
-The decision is in [ADR-0006](../../docs/adr/0006-rust-rendering-core.md).
+The decision is in [ADR-0006](../../docs/development/adr/0006-rust-rendering-core.md).
 
 - Embree takes 1 to 15 % of the CPU time. The rest is NumPy around it.
 - On worn ground the layered surfaces take the most: 36 % (car park) and 46 % (lawn).

@@ -242,13 +242,14 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
     Units of the result: ``aperture_area_m2`` in m^2, ``pixel_solid_angle_sr`` in sr,
     ``integration_time_s`` in s, electrons for charges, DN for ``bias_dn``.
 
-    Validity: on-axis, small-angle, flat-Earth nadir geometry (see ``docs/physics/instrument.md``).
+    Validity: on-axis, small-angle, flat-Earth nadir geometry (see
+    ``docs/science/physics/instrument.md``).
 
     Raises:
         MissingApertureError: ``optics.aperture_diameter_mm`` is not set.
 
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007),
-    chapter on radiometry of imaging systems; derivation in ``docs/physics/instrument.md``.
+    chapter on radiometry of imaging systems; derivation in ``docs/science/physics/instrument.md``.
     """
     diameter_mm = spec.optics.aperture_diameter_mm
     if diameter_mm is None:

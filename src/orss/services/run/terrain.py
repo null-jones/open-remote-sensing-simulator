@@ -56,7 +56,7 @@ _RANGE_SHARE = 0.02
 #: Percent of a band's radiance that 100 m between the ground and the atmosphere's height
 #: costs, at measured 10 nm bands ``(nm, percent)``. With gas absorption: the largest of camera
 #: heights 800 m, 2 km and 800 km and reflectance 0.05 and 0.2, on ground 123 m below and 221 m
-#: above the mean (midlatitude summer, sun zenith 55, nadir; docs/physics/rendering.md).
+#: above the mean (midlatitude summer, sun zenith 55, nadir; docs/science/physics/rendering.md).
 _HEIGHT_COST_GAS = (
     (400, 3.1), (420, 2.64), (450, 2.1), (500, 1.47), (550, 1.07), (600, 0.79), (650, 0.59),
     (690, 0.36), (720, 0.24), (760, 0.38), (790, 0.32), (820, 0.3), (865, 0.29), (900, 0.37),

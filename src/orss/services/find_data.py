@@ -340,7 +340,8 @@ def renderer_component(state: RendererState) -> ComponentStatus:
     """The renderer as ``orss doctor`` lists it, with the reason an import failed."""
     detail = "ready" if state.can_simulate else (state.message or "the import did not finish")
     if state.reason:
-        detail = f"cannot be imported ({state.reason}); reinstall: {state.command}"
+        repair = state.command or "install ORSS again from where you got it"
+        detail = f"cannot be imported ({state.reason}); reinstall: {repair}"
     return ComponentStatus("Renderer", False, bool(state.can_simulate), detail)
 
 

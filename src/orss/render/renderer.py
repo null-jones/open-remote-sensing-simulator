@@ -91,7 +91,8 @@ class RenderSettings:
     #: keep what :meth:`Tile.surface_reflectance` needs; the image is the same bytes without
     surface_reflectance: bool = False
     #: trace glass and bare metal no smoother than ``alpha`` 0.1 after a diffuse bounce, which
-    #: blurs their caustics and takes away their fireflies; biased (docs/physics/rendering.md)
+    #: blurs their caustics and takes away their fireflies; biased
+    #: (docs/science/physics/rendering.md)
     caustic_roughening: bool = True
     #: memory for tiles being worked on, bytes; 0: a quarter of the machine's, up to 2 GiB
     memory_budget_bytes: int = 0
@@ -383,7 +384,7 @@ def relative_standard_error(
     missing.
 
     It overstates the error because the scatter of parts of a sample set cannot see all that
-    stratification gains (factors in ``docs/physics/rendering.md``); with
+    stratification gains (factors in ``docs/science/physics/rendering.md``); with
     ``settings.noise_sub_nets`` it is unbiased for that noisier render. From four groups one
     pixel's value is itself uncertain by some 40 per cent: summarise over many pixels.
     """

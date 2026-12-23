@@ -3,7 +3,7 @@
 Measured 2026-12-22 on main at 3e5207f. Apple M2, 8 cores, 24 GB, shared: load average about 30,
 so **processor seconds** are given (one thread); waiting time was about 2 to 3 times as long.
 Each figure is one run, not a mean: read them as "about". The design that uses them is
-[docs/design/large-scenes.md](../../docs/design/large-scenes.md).
+[docs/development/design/large-scenes.md](../../docs/development/design/large-scenes.md).
 
 ```bash
 spikes/large-scenes/run_all.sh /some/new/scratch/directory   # about ten minutes, 1.3 GB at most

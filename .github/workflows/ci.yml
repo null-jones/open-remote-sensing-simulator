@@ -68,7 +68,7 @@ jobs:
       - name: Wheel
         run: mise run rust-wheel
 
-  # macOS minutes are expensive on private repositories: manual dispatch only.
+  # macOS runner minutes are the costly ones: manual dispatch only.
   check-macos:
     name: check (macos)
     if: github.event_name == 'workflow_dispatch'
@@ -112,7 +112,7 @@ jobs:
       - name: Wheel
         run: mise run rust-wheel
 
-  # macOS minutes count tenfold on a private repository, so the macOS wheel is built only when
+  # macOS runner minutes are the costly ones, so the macOS wheel is built only when
   # the Rust sources, the pin or this workflow changed (and on manual dispatch). The Linux wheel
   # is built and tested by check-ubuntu on every push to main and every pull request.
   rust-changes:

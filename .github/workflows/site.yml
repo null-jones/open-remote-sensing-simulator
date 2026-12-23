@@ -1,0 +1,72 @@
+# Builds the documentation site (`mise run site`: broken links fail) and, from main, publishes it
+# with GitHub Pages. Publishing is skipped while the repository is private or Pages is off.
+# To publish the first time: Settings, Pages, Source "GitHub Actions", then run this workflow.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - docs/**
+      - website/**
+      - scripts/site.py
+      - studio/src/ui/fonts/**
+      - mise.toml
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/site.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+jobs:
+  build:
+    name: site (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: true
+      - name: Build
+        run: mise run site
+      - name: Keep the site for the deployment
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/site
+
+  deploy:
+    name: publish
+    needs: build
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      !github.event.repository.private && github.event.repository.has_pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

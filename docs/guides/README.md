@@ -1,0 +1,18 @@
+# Guides
+
+Start with [getting started](getting-started.md): from a fresh clone to a picture with a spectrum.
+
+| I want to | Read |
+|---|---|
+| Work in the browser | [Web Studio](studio.md) |
+| Run a simulation from the command line | [Running a simulation](running.md) |
+| Describe my own sensor, scene, air or run | [Spec documents](specs.md), and [working examples](../../examples/README.md) |
+| See what ships as a sensor, and what in each is assumed | [Sensor presets](sensors.md) |
+| Make a car park or a lawn from a few numbers | [Recipes](recipes.md) |
+| Build a scene from an OpenStreetMap extract (Python only) | [OpenStreetMap](osm.md) |
+| Make labelled images for machine learning | [Datasets and image chips](datasets.md) |
+| Read the output files in my own code | [Products](products.md) |
+| Let a language model build and run simulations | [MCP server](mcp.md) |
+| Write a program that drives ORSS | [HTTP API](http-api.md) ([contract](../openapi.json)), [jobs](jobs.md), [projects](projects.md) |
+
+How the numbers are computed is in [the science pages](../science/README.md).

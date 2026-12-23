@@ -1,0 +1,66 @@
+# The site's navigation. A page is named by its file name; scripts/site.py finds it wherever it is
+# under docs/, so moving a page needs no change here. Where two files share a name, write more of
+# the path ("design/README.md"). A page that is left out is still built and found by search.
+- Home: index.md
+- Get started:
+    - Getting started: getting-started.md
+    - Running a simulation: running.md
+    - All documentation: documentation.md
+- Guides:
+    - Overview: guides/README.md
+    - Web Studio: studio.md
+    - Sensor presets: sensors.md
+    - Products: products.md
+    - Datasets and image chips: datasets.md
+    - Recipes: recipes.md
+    - Scenes from OpenStreetMap: osm.md
+    - Projects: projects.md
+    - Jobs: jobs.md
+    - Asset library: ASSET_LIBRARY.md
+- Science:
+    - How an image is computed: science/README.md
+    - Rendering: rendering.md
+    - Radiance assembly: assembly.md
+    - Atmosphere: atmosphere.md
+    - Gas absorption: gas-absorption.md
+    - Building the gas table: gas-table-build.md
+    - Instrument: instrument.md
+    - Optics: optics.md
+    - Spectral core: spectral.md
+    - Materials: materials.md
+    - Gap filling: gap-filling.md
+    - Geodesy: geodesy.md
+    - Validation report: l1-report.md
+    - "Research: gas and sun": gas-absorption-and-solar.md
+    - "Research: surface variation": research/surface-variation.md
+- Reference:
+    - HTTP API: http-api.md
+    - MCP server: mcp.md
+    - Spec documents: specs.md
+    - OpenAPI description: openapi.json
+- Development:
+    - How the project is run: development/README.md
+    - Development plan: DEVELOPMENT_PLAN.md
+    - Status: STATUS.md
+    - Work packages: WORK_PACKAGES.md
+    - Orchestration: ORCHESTRATION.md
+    - Rust core: rust.md
+    - Decision records:
+        - "0001 Renderer and atmosphere": 0001-render-decomposition.md
+        - "0002 Surface variation": 0002-surface-variation.md
+        - "0003 Georeferencing and terrain": 0003-georeferencing-and-terrain.md
+        - "0004 Glass and bare metal": 0004-glossy-surfaces.md
+        - "0005 View geometry": 0005-view-geometry-over-the-frame.md
+        - "0006 Rust core": 0006-rust-rendering-core.md
+        - "0007 Thermal": 0007-thermal.md
+        - "0008 Releases": 0008-releases.md
+    - Designs:
+        - Studio: design/README.md
+        - Extruded polygons: extruded-polygons.md
+        - Large scenes: large-scenes.md
+        - Mini dataset: mini-dataset.md
+        - Scenes from OpenStreetMap: scenes-from-openstreetmap.md
+        - Sensor blur: sensor-blur.md
+        - Streaming assembly: streaming-assembly.md
+    - Critical review: 2026-12-21-critical-review.md
+    - Brand: assets/brand/README.md

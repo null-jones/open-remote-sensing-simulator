@@ -1,7 +1,7 @@
 """Run a simulation: from a run document to a spectral image, a picture and labels.
 
 The names are loaded on first use, so that importing the package (the CLI does) stays cheap.
-See :func:`run_simulation` and ``docs/running.md``.
+See :func:`run_simulation` and ``docs/guides/running.md``.
 """
 
 import importlib
