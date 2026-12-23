@@ -394,7 +394,7 @@ def test_full_region_fails_clearly(count: int, words: str) -> None:
 
 def test_instance_bounds() -> None:
     """WP-2.0a item 4: the total number of instances and their ids are bounded."""
-    data = cars(count=3000)
+    data = cars(count=12_000)  # two of them are over the 20,000 of a scene
     data["scatter"]["more"] = data["scatter"]["cars"]
     assert ("/scatter", IssueCode.TOO_MANY) in errors(data)
     huge = cars(count=None, density_per_ha=1e6)

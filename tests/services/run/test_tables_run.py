@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+import zarr
 from tests.services.run.conftest import RunWriter, files_of, plate_scene, sensor_document
 
 from orss.services.run import run_file
@@ -52,17 +55,27 @@ def test_the_table_and_the_list_render_the_same_bytes(write_run: RunWriter, tmp_
             ],
         }
     }
-    outputs = {}
+    outputs, hashes = {}, {}
     for name, scene in (("listed", listed), ("tabled", tabled)):
-        path = write_run(scene, sensor_document(pixels=16), name=name)
+        path = write_run(
+            scene,
+            sensor_document(pixels=16),
+            name=name,
+            outputs=["radiance", "instance_id", "class_mask"],
+        )
         (path.parent / "yard.csv").write_bytes(ROWS.encode())
-        run_file(path, tmp_path / f"{name}-out")
-        outputs[name] = files_of(tmp_path / f"{name}-out")
-    first, second = outputs["listed"], outputs["tabled"]
-    assert list(first) == list(second)
-    # Everything but the records of which documents made it: the image, the masks, the names.
-    records = {n for n in first if first[n] != second[n]}
-    assert all(n.endswith((".json", ".yaml", ".hdr")) for n in records), records
-    data = [n for n in first if n not in records]
-    assert any("radiance" in n for n in data), data
-    assert any("instance" in n for n in data), data
+        out = tmp_path / f"{name}-out"
+        run_file(path, out)
+        hashes[name] = json.loads((out / "summary.json").read_text())["input_documents_hash"]
+        outputs[name] = files_of(out)
+    # Only the hash of the input documents differs, in the two records that hold it.
+    second = {
+        n: d.replace(hashes["tabled"].encode(), hashes["listed"].encode())
+        for n, d in outputs["tabled"].items()
+    }
+    assert outputs["listed"] == second
+    assert hashes["listed"] != hashes["tabled"]
+    for layer in ("radiance", "instance_id", "class_mask"):
+        assert any(n.startswith(f"product.zarr/{layer}/c/") for n in second), layer
+    ids = zarr.open_group(tmp_path / "tabled-out" / "product.zarr", mode="r")["instance_id"]
+    assert set(np.unique(np.asarray(ids))) == {0, 1, 2}  # the ground and both crates are seen
