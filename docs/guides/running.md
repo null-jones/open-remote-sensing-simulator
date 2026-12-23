@@ -230,7 +230,8 @@ atmosphere at the centre's view for every pixel. A wider one takes it at **each 
 tables at control points at most 1 degree apart, interpolated from a lattice of views, and blended
 between them. Such a run solves the lattice once instead of the centre view, and writes the number
 of control points and views into the provenance (`view_geometry`). What is still taken at the
-centre's view for the whole frame: the sampling-noise layers, and the surroundings' own light.
+centre's view for the whole frame: the sampling-noise layers, the surroundings' own light, and
+the live picture.
 
 A wide frame falls back to one view, and says so in its warnings, when the atmosphere backend
 computes one view at a time, the aerosol's asymmetry is above 0.85, or part of the frame or its
@@ -327,6 +328,8 @@ job's log. The extra camera samples are at most 1 % of the run's (the first pass
 up to 10 %; a run for which it would be more than that makes no pictures). A quick run (`preview: true`) makes none: it is over in seconds, and the coarse
 pass would add a good part to it. `orss run` on the command line makes none. The pictures are
 without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
+They also use the atmosphere of the view at the frame's centre, so where the finished product gives
+each pixel its own view (a wide frame), the edges of the live picture differ from it.
 
 ## From Python
 

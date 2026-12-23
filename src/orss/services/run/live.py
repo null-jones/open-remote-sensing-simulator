@@ -10,7 +10,9 @@ and their random numbers are untouched, and a fault here stops the pictures with
 * **Partial radiance.** For given surroundings the assembled band radiance of a pixel is linear
   in its transfer, so three weight matrices are read off
   :func:`~orss.render.assembly.assemble_block` once. The surroundings are the run's own if it
-  gives them, else the coarse pass's mean over the frame.
+  gives them, else the coarse pass's mean over the frame. The atmosphere is that of the view at
+  the frame's centre, also where the run gives each pixel its own (ADR-0005), so the edges of a
+  wide frame differ from the product.
 * **Colours.** The rule of the quicklook (:mod:`orss.services.run.colour`); the white level is
   estimated from single pixels of the finished tiles and the coarse picture elsewhere.
 
