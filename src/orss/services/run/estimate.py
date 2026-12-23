@@ -65,7 +65,6 @@ VIEW_LAYERS = {
 MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
 #: Bytes of an assembly strip's spectra (the pipeline sizes its strips by it).
 STRIP_BYTES = 32 * 1024 * 1024
-#: one decoded map (the asset library's are 1024 x 1024, a byte a texel), with room to spare
 #: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
 SKY_BASES = 9
 
