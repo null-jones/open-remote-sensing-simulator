@@ -121,3 +121,30 @@ def test_any_text_gives_rows_or_problems_and_never_raises(body: str | bytes) -> 
         for row in rows:
             assert row.choice == "van"
             assert all(abs(v) <= 1_000_000 for v in (row.x_m, row.y_m, row.heading_deg))
+
+
+@pytest.mark.parametrize(
+    ("body", "words"),
+    [
+        (b"a,c," + b"1" * 33 + b",0,0\n", "at most 32 characters"),
+        (b"a,c,12,5,0,0\n", "decimal point"),
+        (b"a-1,c,0,0,0\n", "use '_' instead of '-'"),
+    ],
+)
+def test_the_error_says_what_to_write(body: bytes, words: str) -> None:
+    _, problems = read_places(b"id,choice,x_m,y_m,heading_deg\n" + body, max_rows=5)
+    assert words in problems[0]
+
+
+def test_a_tab_or_semicolon_header_is_told_about_commas() -> None:
+    _, problems = read_places(b"id;choice;x_m;y_m;heading_deg\n", max_rows=5)
+    assert "separated by commas" in problems[0]
+
+
+def test_a_message_names_at_most_twenty_choices() -> None:
+    names = [f"c{i:03d}" for i in range(100)]
+    _, problems = read_places(
+        b"id,choice,x_m,y_m,heading_deg\na,no,0,0,0\n", max_rows=5, choices=names
+    )
+    assert "c019 and 80 more; got" in problems[0]
+    assert "c020" not in problems[0]

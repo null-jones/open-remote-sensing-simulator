@@ -5,6 +5,7 @@ import copy
 import hashlib
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -257,6 +258,83 @@ def test_the_byte_and_row_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     found, issues = read_tables(model(scene(scatter={"fleet": entry, "more": entry})), tmp_path)
     assert list(found) == ["fleet"]
     assert "more than 2 rows" in issues[0].message
+
+
+def test_a_file_named_by_many_entries_is_read_hashed_and_parsed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = write(tmp_path)
+    calls = {"read": 0, "hash": 0, "parse": 0}
+
+    def counted(name: str, function: Any) -> Any:
+        def call(*args: Any, **kwargs: Any) -> Any:
+            calls[name] += 1
+            return function(*args, **kwargs)
+
+        return call
+
+    for name, attribute in (("read", "read_relative_file"), ("parse", "read_places")):
+        real = getattr(tables_service, attribute)
+        monkeypatch.setattr(tables_service, attribute, counted(name, real))
+    monkeypatch.setattr(
+        tables_service, "hashlib", SimpleNamespace(sha256=counted("hash", hashlib.sha256))
+    )
+    spec = model(scene(scatter={f"e{i}": entry for i in range(4)}))
+    found, issues = read_tables(spec, tmp_path)
+    assert (len(found), issues, calls) == (4, [], {"read": 1, "hash": 1, "parse": 1})
+
+
+def test_entries_of_one_file_are_each_checked_for_choices_and_ids(tmp_path: Path) -> None:
+    entry = write(tmp_path, PLACES.replace("a1,", "a" * 58 + ","))
+    narrow = copy.deepcopy(entry)
+    narrow["choices"] = narrow["choices"][:1]  # no 'car'
+    long = "long" + "g" * 20
+    spec = model(scene(scatter={"fleet": entry, "narrow": narrow, long: entry}))
+    found, issues = read_tables(spec, tmp_path)
+    assert list(found) == ["fleet"]
+    assert [(i.path, i.message.split(": ")[0]) for i in issues] == [
+        (f"/scatter/{long}/layout/path", "places.csv row 2, column id"),
+        ("/scatter/narrow/layout/path", "places.csv row 3, column choice"),
+    ]
+
+
+def test_two_tables_that_each_fit_but_not_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = write(tmp_path)
+    other = write(tmp_path, PLACES.replace("a1,", "b1,"), "other.csv")
+    monkeypatch.setattr(tables_service, "MAX_TABLE_BYTES", 2 * len(PLACES) - 1)
+    for alone in (entry, other):
+        assert read_tables(model(scene(scatter={"fleet": alone})), tmp_path)[1] == []
+    found, issues = read_tables(model(scene(scatter={"a": entry, "b": other})), tmp_path)
+    assert (list(found), [(i.path, i.code) for i in issues]) == (
+        ["a"],
+        [("/scatter/b/layout/path", IssueCode.TOO_MANY)],
+    )
+
+
+@pytest.mark.parametrize(
+    "choice", ["\x1b]0;PWNED\x07", "\x1b[2J", "\u202eevil", "Van Car", "Van", "1van"]
+)
+def test_an_import_takes_only_names_as_choices_and_prints_no_control_characters(
+    tmp_path: Path, choice: str
+) -> None:
+    source = tmp_path / "in.csv"
+    source.write_text(PLACES.replace("car", choice), encoding="utf-8")
+    with pytest.raises(SpecValidationError) as caught:
+        import_table(source, tmp_path)
+    message = caught.value.issues[0].message
+    assert "row 3, column choice" in message
+    assert message.isprintable()
+    assert not (tmp_path / "tables").exists()
+
+
+def test_an_import_error_shows_a_hostile_file_name_escaped(tmp_path: Path) -> None:
+    source = tmp_path / "a\x1b[2Jb.csv"
+    source.write_text("nothing\n", encoding="utf-8")
+    with pytest.raises(SpecValidationError) as caught:
+        import_table(source, tmp_path)
+    assert caught.value.issues[0].message.isprintable()
 
 
 def test_twenty_thousand_objects_in_all(tmp_path: Path) -> None:

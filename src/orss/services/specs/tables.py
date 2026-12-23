@@ -19,7 +19,14 @@ from pathlib import Path
 from orss._fsutil import atomic_write, read_untrusted
 from orss.errors import SpecValidationError, TargetExistsError, UnsafePathError
 from orss.scene.spec.models import MAX_SCENE_OBJECTS, SceneSpec, TableLayout
-from orss.scene.tables import MAX_ROW_ID_CHARS, MAX_TABLE_BYTES, PlaceRow, read_places
+from orss.scene.tables import (
+    MAX_ROW_ID_CHARS,
+    MAX_TABLE_BYTES,
+    PlaceRow,
+    check_places,
+    read_places,
+)
+from orss.services._common import escape_text
 from orss.services.specs.files import FileProblem, read_regular_file, read_relative_file
 from orss.specs.base import ID_MAX_LENGTH
 from orss.specs.codes import IssueCode
@@ -44,7 +51,16 @@ def read_tables(
     """
     found: dict[str, list[PlaceRow]] = {}
     issues: list[Issue] = []
-    files: dict[str, bytes] = {}
+    # Each file is read, hashed and parsed once, however many entries name it: the byte limit
+    # then bounds the work too. ``None`` marks a file already reported as unusable.
+    files: dict[str, tuple[bytes, str] | None] = {}
+    parsed: dict[str, list[PlaceRow]] = {}
+    names: dict[str, set[str]] = {}
+    for entry in scene.scatter.values():
+        if isinstance(entry.layout, TableLayout):
+            names.setdefault(entry.layout.path, set()).update(
+                c.name for c in entry.choices if c.name is not None
+            )
     budget = MAX_TABLE_BYTES
     room = MAX_SCENE_OBJECTS - len(scene.objects)
     for name, entry in scene.scatter.items():
@@ -58,8 +74,8 @@ def read_tables(
         ) -> None:
             issues.append(Issue("scene", at, code, message, value))
 
-        data = files.get(layout.path)
-        if data is None:
+        if layout.path not in files:
+            files[layout.path] = None
             relative = f"{scene_dir}/{layout.path}" if scene_dir else layout.path
             try:
                 data = read_relative_file(base_dir, relative, budget + 1)
@@ -74,8 +90,11 @@ def read_tables(
                 )
                 continue
             budget -= len(data)
-            files[layout.path] = data
-        digest = hashlib.sha256(data).hexdigest()
+            files[layout.path] = data, hashlib.sha256(data).hexdigest()
+        read = files[layout.path]
+        if read is None:
+            continue
+        data, digest = read
         if digest != layout.sha256:
             wrong(
                 IssueCode.INVALID_VALUE,
@@ -85,10 +104,19 @@ def read_tables(
                 json_pointer(["scatter", name, "layout", "sha256"]),
             )
             continue
-        rows, problems = read_places(
-            data,
+        if layout.path not in parsed:
+            rows, problems = read_places(data, max_rows=max(room, 0), choices=names[layout.path])
+            if problems:
+                for problem_text in problems:
+                    wrong(IssueCode.INVALID_VALUE, f"{layout.path} {problem_text}")
+                files[layout.path] = None
+                continue
+            parsed[layout.path] = rows
+        rows = parsed[layout.path]
+        problems = check_places(
+            rows,
             max_rows=max(room, 0),
-            choices=[c.name for c in entry.choices if c.name is not None],
+            choices={c.name for c in entry.choices if c.name is not None},
             max_id_chars=min(MAX_ROW_ID_CHARS, ID_MAX_LENGTH - len(name) - 1),
         )
         for problem_text in problems:
@@ -117,9 +145,8 @@ def _stem(source: Path) -> str:
 
 
 def _issues(problems: Sequence[str], source: Path) -> list[Issue]:
-    return [
-        Issue("scene", "", IssueCode.INVALID_VALUE, f"{source.name[:120]} {p}") for p in problems
-    ]
+    shown = escape_text(source.name, 120)
+    return [Issue("scene", "", IssueCode.INVALID_VALUE, f"{shown} {p}") for p in problems]
 
 
 def import_table(source: Path, folder: Path) -> ImportedTable:

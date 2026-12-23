@@ -16,10 +16,11 @@ hash are checked by :mod:`orss.services.specs.tables`.
 import csv
 import io
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
 from orss.scene.spec.common import MAX_EXTENT_M, ROW_ID_PATTERN
+from orss.specs.base import ID_PATTERN
 
 __all__ = [
     "MAX_TABLE_BYTES",
@@ -27,6 +28,7 @@ __all__ = [
     "PLACE_COLUMNS",
     "ROW_ID_PATTERN",
     "PlaceRow",
+    "check_places",
     "read_places",
 ]
 
@@ -38,6 +40,8 @@ PLACE_COLUMNS = ("id", "choice", "x_m", "y_m", "heading_deg")
 MAX_ROW_ID_CHARS = 62
 """Longest row id: ``<entry>-<id>`` must be an id of at most 64 characters."""
 _ROW_ID = re.compile(ROW_ID_PATTERN)
+_CHOICE = re.compile(ID_PATTERN)
+_MAX_LISTED_CHOICES = 20
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _MAX_NUMBER_CHARS = 32
 _LIMITS = {
@@ -73,6 +77,18 @@ def _shown(value: str) -> str:
     return repr(value if len(value) <= 40 else value[:39] + "\u2026")
 
 
+def _wrong_choice(choices: Collection[str], got: str) -> str:
+    listed = sorted(choices)[:_MAX_LISTED_CHOICES]
+    more = len(choices) - len(listed)
+    names = ", ".join(listed) + (f" and {more} more" if more else "")
+    return f"must be one of {names}; got {_shown(got)}"
+
+
+def _wrong_id(max_id_chars: int, got: str) -> str:
+    hint = "; use '_' instead of '-'" if "-" in got else ""
+    return f"must be 1-{max_id_chars} lower-case letters, digits or '_'; got {_shown(got)}{hint}"
+
+
 def read_places(
     data: bytes,
     *,
@@ -85,7 +101,8 @@ def read_places(
     Args:
         data: the file's bytes, of at most :data:`MAX_TABLE_BYTES`.
         max_rows: most data rows.
-        choices: the names the ``choice`` column may hold; ``None`` to accept any name.
+        choices: the names the ``choice`` column may hold; ``None`` for any name that follows
+            the id rule.
         max_id_chars: most characters of an ``id``.
 
     Returns:
@@ -113,20 +130,23 @@ def read_places(
         number = 1
         if header is None or tuple(header) != PLACE_COLUMNS:
             got = "an empty file" if header is None else _shown(",".join(header))
-            return [], [f"row 1: the header must be exactly {expected!r}; got {got}"]
+            return [], [
+                f"row 1: the header must be exactly {expected!r}, separated by commas; got {got}"
+            ]
         for fields in reader:
             number += 1
             if not fields:
                 continue
             if len(rows) >= max_rows:
-                problems.add(number, None, f"more than {max_rows} rows; split or thin the table")
+                problems.add(number, None, _too_many(max_rows))
                 break
             if len(fields) != len(PLACE_COLUMNS):
                 more = problems.add(
                     number,
                     None,
-                    f"has {len(fields)} fields; needs {len(PLACE_COLUMNS)} ({expected}); quote a "
-                    "value that holds a comma",
+                    f"has {len(fields)} fields; needs {len(PLACE_COLUMNS)} ({expected}), "
+                    "separated by commas. Write numbers with a decimal point (12.5, not 12,5) "
+                    "and quote a value that holds a comma",
                 )
                 if not more:
                     break
@@ -143,6 +163,31 @@ def read_places(
     return ([], list(problems)) if problems else (rows, [])
 
 
+def check_places(
+    rows: Sequence[PlaceRow], *, max_rows: int, choices: Collection[str], max_id_chars: int
+) -> list[str]:
+    """What is wrong with the rows of an already read table for one entry that uses it: more
+    than ``max_rows`` rows, a choice the entry does not have or an id too long for its name.
+    At most :data:`MAX_TABLE_PROBLEMS` problems; empty if none."""
+    problems = _Problems()
+    if len(rows) > max_rows:
+        problems.add(rows[max_rows].row, None, _too_many(max_rows))
+        return list(problems)
+    for place in rows:
+        more = True
+        if len(place.id) > max_id_chars:
+            more = problems.add(place.row, "id", _wrong_id(max_id_chars, place.id))
+        if more and place.choice not in choices:
+            more = problems.add(place.row, "choice", _wrong_choice(choices, place.choice))
+        if not more:
+            break
+    return list(problems)
+
+
+def _too_many(max_rows: int) -> str:
+    return f"more than {max_rows} rows; split or thin the table"
+
+
 def _row(
     number: int,
     fields: list[str],
@@ -154,11 +199,7 @@ def _row(
     ident, choice = fields[0], fields[1]
     good = True
     if not _ROW_ID.fullmatch(ident) or len(ident) > max_id_chars:
-        problems.add(
-            number,
-            "id",
-            f"must be 1-{max_id_chars} lower-case letters, digits or '_'; got {_shown(ident)}",
-        )
+        problems.add(number, "id", _wrong_id(max_id_chars, ident))
         good = False
     elif ident in seen:
         problems.add(number, "id", f"{ident!r} is already in row {seen[ident]}; ids must differ")
@@ -166,15 +207,27 @@ def _row(
     else:
         seen[ident] = number
     if choices is not None and choice not in choices:
-        names = ", ".join(sorted(choices))
-        problems.add(number, "choice", f"must be one of {names}; got {_shown(choice)}")
+        problems.add(number, "choice", _wrong_choice(choices, choice))
         good = False
-    elif not choice:
-        problems.add(number, "choice", "is empty; give the name of a choice")
+    elif choices is None and not _CHOICE.fullmatch(choice):
+        problems.add(
+            number,
+            "choice",
+            "must be the name of a choice: a lower-case letter, then up to 63 letters, digits, "
+            f"'_' or '-'; got {_shown(choice)}",
+        )
         good = False
     values: list[float] = []
     for column, text in zip(PLACE_COLUMNS[2:], fields[2:], strict=True):
-        if len(text) > _MAX_NUMBER_CHARS or not _NUMBER.fullmatch(text):
+        if len(text) > _MAX_NUMBER_CHARS:
+            problems.add(
+                number,
+                column,
+                f"must be at most {_MAX_NUMBER_CHARS} characters; got {_shown(text)}",
+            )
+            good = False
+            continue
+        if not _NUMBER.fullmatch(text):
             problems.add(number, column, f"must be a finite decimal number; got {_shown(text)}")
             good = False
             continue
