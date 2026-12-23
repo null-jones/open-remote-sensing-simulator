@@ -3,6 +3,14 @@
 The Studio is the browser interface of ORSS: projects, documents, runs and the image viewer.
 `orss serve` serves it with the API, on your own machine.
 
+The build also writes the licence notices of everything it put into the pages
+(`studio/dist/THIRD-PARTY-NOTICES.txt`, linked at the foot of the rail), and fails for a package
+without a licence text or under a licence that is not allowed. `mise run notices` writes the
+notices of a whole download (Python, its packages, the Rust crates and the Studio) to
+`build/notices/` and the committed list `third_party/inventory.tsv`; `mise run notices-check`
+fails if either is out of date. Both read what is installed, so run them on each platform a
+download is built for.
+
 ## Start it
 
 With [mise](https://mise.jdx.dev) and git installed, copy:

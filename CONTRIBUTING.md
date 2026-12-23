@@ -109,7 +109,7 @@ Markers are strict: a typo in a marker name is an error. Coverage is measured on
 
 ## Licence and file headers
 
-Contributions are under Apache-2.0, the project's licence ([LICENSE](LICENSE)). Source files carry no licence or copyright header; [NOTICE](NOTICE) covers them. Third-party code, data or fonts added to the repository keep their own notices and are listed in `NOTICE`. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+Contributions are under Apache-2.0, the project's licence ([LICENSE](LICENSE)). After adding or updating a dependency run `mise run notices` and commit `third_party/inventory.tsv`; it fails for a package without a licence text or under a licence that is not allowed. Source files carry no licence or copyright header; [NOTICE](NOTICE) covers them. Third-party code, data or fonts added to the repository keep their own notices and are listed in `NOTICE`. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
 
 ## How work is organised
 

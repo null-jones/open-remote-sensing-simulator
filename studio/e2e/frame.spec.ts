@@ -809,3 +809,20 @@ test('Simulate is off, with the reason, without a renderer or a server', async (
     real.dispose();
   }
 });
+
+test('one quiet link gives the licences of what the pages are made of', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'lic', 'Licences');
+  await page.goto('/p/lic');
+  const link = rail(page).getByRole('link', { name: 'Licences of third-party software' });
+  await expect(link).toHaveText('');
+  const [notices] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  await expect(notices.locator('body')).toContainText('react-dom');
+  await expect(notices.locator('body')).toContainText('Source Sans 3');
+  await still(page, 'licences-link');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(link).toBeInViewport();
+  await still(page, 'licences-link-narrow');
+});

@@ -228,7 +228,7 @@ jobs:
         run: |
           # Check whenever unsure: no base (manual run, new branch) or a base we do not have.
           if [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA...HEAD" -- \
-              studio docs/openapi.json schemas mise.toml .github/workflows/ci.yml; then
+              studio docs/openapi.json schemas scripts/notices.py mise.toml .github/workflows/ci.yml; then
             echo "Neither the Studio nor the API changed: nothing to check."
           else
             mise run studio-setup

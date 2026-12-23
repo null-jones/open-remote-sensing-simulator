@@ -39,6 +39,7 @@ def _stand_in(folder: Path, *, studio: bool) -> Path:
     if studio:
         (folder / "studio" / "dist" / "assets").mkdir(parents=True)
         (folder / "studio" / "dist" / "index.html").write_text("<p>studio</p>")
+        (folder / "studio" / "dist" / "THIRD-PARTY-NOTICES.txt").write_text("notices")
         (folder / "studio" / "dist" / "assets" / "app.js").write_text("1")
     return folder
 
@@ -55,6 +56,7 @@ _PAGES = {
     "orss/studio_dist/index.html",
     "orss/studio_dist/assets/app.js",
     "orss/studio_dist/OFL.txt",
+    "orss/studio_dist/THIRD-PARTY-NOTICES.txt",
 }
 
 
@@ -77,6 +79,17 @@ def test_a_wheel_without_the_studio_does_not_build_unasked(
     names = _wheel(root, tmp_path / "dist")
     assert "orss/__init__.py" in names
     assert not [n for n in names if n.startswith("orss/studio_dist")]
+
+
+def test_pages_without_their_notices_do_not_go_into_a_wheel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14d: not even with the switch that allows a wheel without pages."""
+    monkeypatch.setenv(_OPT_OUT, "1")
+    root = _stand_in(tmp_path / "p", studio=True)
+    (root / "studio" / "dist" / "THIRD-PARTY-NOTICES.txt").unlink()
+    with pytest.raises(RuntimeError, match=r"no THIRD-PARTY-NOTICES\.txt"):
+        _wheel(root, tmp_path / "dist")
 
 
 def test_the_sdist_carries_the_pages_a_wheel_needs(
