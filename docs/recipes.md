@@ -194,7 +194,7 @@ layouts yet.
 
 `container_terminal` writes a small port about 420 m by 250 m: a quay with two mobile cranes, a
 yard of 20 and 40 ft containers stacked up to four high with driving aisles, a perimeter road, a
-gate with a queue, a warehouse, offices, staff parking and a fence. About 2,600 objects.
+gate with a queue, a warehouse, offices, staff parking and a fence. About 2,700 objects, 3,400 with the ship.
 
 ```bash
 orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml

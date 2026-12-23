@@ -20,7 +20,7 @@ per copy; limit 20 million). Object limit on main: 5,000 (large-scenes work rais
 
 | # | Scene | Ground size | Objects | Triangles placed / stored | On main today |
 |---|---|---|---|---|---|
-| 1 | Container terminal with quay | 424 x 262 m | about 2,600 | 100 M / under 1 M | **yes**, ship to come |
+| 1 | Container terminal with quay | 424 x 262 m | 2,700 to 3,400 | 100 M / under 1 M | **built** |
 | 2 | Airfield apron and hangars | 420 x 300 m | about 250 | 5 M / 1 M | no: aircraft not imported |
 | 3 | Town quarter from map-like streets on hills | 500 x 500 m | about 3,000 | 300 M / 5 M | no |
 | 4 | Industrial site | 320 x 240 m | about 900 | 20 M / 2 M | partly |
@@ -39,8 +39,10 @@ a warehouse, a staff car park.
 - Have: `iso_container_20ft`, `iso_container_40ft`, `harbour_crane_mobile`,
   `portal_crane_yard`, `forklift_counterbalance`, trucks, vans, cars, `street_lamp_two_arm`,
   `fence_chainlink_*`, `road_barrier_concrete`, `office_cabin_portable`, warehouses, boats.
-- To come: a feeder container ship (being imported, WP-A8d). A 180 x 30 m berth in front of
-  the cranes is left empty for it, so it is added without moving anything else.
+- With the ship and trailer of WP-A8d in the library, a 228 x 32 m container ship lies at
+  the quay with about 600 boxes on its hatches and trailers stand in the trailer park. The
+  geometry check reports the ship and its cargo as overlapping, since it judges meshes by
+  their boxes; the meshes themselves were checked and do not cut each other.
 - Missing: terminal tractors with trailers, a reach stacker, quay gantry cranes.
 - Needs: nothing for the first version; 1.13h (warehouse doors and windows), 1.15d (gloss).
 
@@ -128,6 +130,6 @@ terminal tractor or trailer, a reach stacker and a farm tractor.
 
 ## Order
 
-1. Scene 1 now (`container_terminal` recipe), the ship after WP-A8d.
+1. Scene 1 now (`container_terminal` recipe); the ship appears once WP-A8d is in the library.
 2. Scene 6 when 1.13h and 1.13j are on main, then 4.
 3. Scenes 3 and 5 after 2.10b and 1.13m; scene 2 after WP-A8d.
