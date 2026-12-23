@@ -220,8 +220,8 @@ def test_a_read_back_that_differs_is_reported_once_and_not_raised(
     monkeypatch.setattr(fastedit, "_reported", [])
     real = fastedit.parse_yaml
 
-    def wrong(source: str, *, document: str = "") -> Any:
-        parsed = real(source, document=document)
+    def wrong(source: str, *, document: str = "", **more: Any) -> Any:
+        parsed = real(source, document=document, **more)
         if source.startswith("kind:"):  # the whole text, not the small document
             parsed.data["ground"]["material"] = "m1"
         return parsed
@@ -336,10 +336,10 @@ def test_a_new_text_that_cannot_be_read_back_is_refused(monkeypatch: pytest.Monk
     current = _current(PLAIN)
     real = fastedit.parse_yaml
 
-    def broken(source: str, *, document: str = "") -> Any:
+    def broken(source: str, *, document: str = "", **more: Any) -> Any:
         if source.startswith("kind:"):
             raise SpecLoadError([])
-        return real(source, document=document)
+        return real(source, document=document, **more)
 
     monkeypatch.setattr(fastedit, "GUARD_BYTES", 2**62)
     monkeypatch.setattr(fastedit, "_reported", [True])

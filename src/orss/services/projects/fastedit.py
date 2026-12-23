@@ -29,11 +29,19 @@ import logging
 import os
 from typing import Any
 
+import yaml
+
 from orss.errors import SpecLoadError
 from orss.services.projects.patching import parse_pointer
 from orss.services.projects.textpatch import patch_text
 from orss.services.specs.documents import KnownScene, check_known_data, known_scene
-from orss.services.specs.entry_marks import SECTIONS, Marks, lines_stay_inside, plain_enough
+from orss.services.specs.entry_marks import (
+    SECTIONS,
+    Marks,
+    entry_marks,
+    lines_stay_inside,
+    plain_enough,
+)
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, parse_yaml
 from orss.specs.issues import json_pointer
 
@@ -113,10 +121,18 @@ def _report() -> None:
         _log.error("an edit of one entry did not read back; the whole text is edited")
 
 
-def _read_entry(section: str, name: str, text: str) -> tuple[Any, dict[str, int]] | None:
-    """The data and line numbers of a small document that must hold the entry and no other."""
+def _read_entry(
+    section: str, name: str, text: str, marks: list[Marks | None] | None = None
+) -> tuple[Any, dict[str, int]] | None:
+    """The data and line numbers of a small document that must hold the entry and no other.
+    With ``marks``, where the entry stands in it is appended."""
+
+    def composed(read: str, root: yaml.Node) -> None:
+        if marks is not None:
+            marks.append(entry_marks(read, root))
+
     try:
-        parsed = parse_yaml(text, document="scene")
+        parsed = parse_yaml(text, document="scene", composed=composed)
     except SpecLoadError:
         return None
     data = parsed.data
@@ -152,14 +168,23 @@ def _new_lines(
     return lines
 
 
-def _new_marks(marks: Marks, key: tuple[str, str], length: int) -> Marks:
+def _new_marks(
+    marks: Marks, key: tuple[str, str], length: int, small: Marks | None, head: int
+) -> Marks:
+    """The marks after the entry's lines became ``length`` characters. The entry's own span is
+    the one a read of ``small``, whose first ``head`` characters open the section, gives it:
+    an edit can leave a blank line at its end that is no part of it."""
     start, end = marks.spans[key]
     delta = length - (end - start)
     spans = {
         other: (a + delta, b + delta) if a > start else (a, b)
         for other, (a, b) in marks.spans.items()
     }
-    spans[key] = (start, start + length)
+    own = None if small is None else small.spans.get(key)
+    if own is None:  # not an entry that may be edited by itself
+        del spans[key]
+    else:
+        spans[key] = (start + own[0] - head, start + own[1] - head)
     return Marks(spans)
 
 
@@ -205,7 +230,8 @@ def edit_one_entry(text: str, patch: object, current: Any) -> tuple[str, KnownSc
         or not plain_enough(new_fragment)
     ):
         return None
-    after_edit = _read_entry(section, name, small)
+    small_marks: list[Marks | None] = []
+    after_edit = _read_entry(section, name, small, small_marks)
     new_text = text[:start] + new_fragment + text[end:]
     if after_edit is None or len(new_text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         return None
@@ -231,7 +257,7 @@ def edit_one_entry(text: str, patch: object, current: Any) -> tuple[str, KnownSc
         new_fragment.count("\n"),
         after_edit[1],
     )
-    marks = _new_marks(known.marks, key, len(new_fragment))
+    marks = _new_marks(known.marks, key, len(new_fragment), small_marks[0], len(head))
     spec = check_known_data(new_text, data, lines, marks)
     if spec is None:
         return None
