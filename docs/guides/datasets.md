@@ -89,9 +89,9 @@ and `json` read them.
 | `radiance.tif` | float32: the at-sensor radiance without the sensor's noise, **blurred** by the camera, W m⁻² sr⁻¹ nm⁻¹ |
 | `surface_reflectance.tif` | float32: truth, the albedo of the surfaces in each pixel, **not blurred** |
 | `rgb.png` | red, green, blue of `image.tif`, white at reflectance 0.45 in every chip, gamma 2.2 |
-| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing |
-| `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other; 255 nothing |
-| `abundance.npy` | float32 `(rows, columns, 8)`: the share of each surface |
+| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing (and ground outside a terminal's scene) |
+| `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other, 8 water, 9 container (the paint of a container's shell); 255 nothing |
+| `abundance.npy` | float32 `(rows, columns, 10)`: the share of each surface |
 | `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
 | `shadow.tif` | float32: the shaded share of each pixel |
 | `annotations.json` | COCO: `images`, `annotations`, `categories` (`vehicle`, `container`, `ship`, `crane`, `truck`) |
@@ -112,12 +112,22 @@ The hashes are of decoded values, so they compare across machines whose compress
 foliage and `ground` elsewhere, in lawns and in car parks alike. Grime counts as asphalt on the
 ground and as `other` on objects; bare `dirt` counts as soil.
 
+**Road vehicles.** A library model is `truck` if it is a truck or a trailer and `vehicle`
+otherwise, in car parks as in terminals. Sets made before 2026-12-23 called every road vehicle of
+a car park `vehicle`; they stay valid and still pass `orss dataset check`, but do not train on
+old and new car parks together without renaming. The same sets have eight surface layers (water
+was among `other`, and containers' paint among `other` too).
+
 **Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
 `category_id` 1, the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
 RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
 amodal boxes). `visible_fraction` is the visible pixels over the vehicle's whole silhouette as
 the camera would see it unobstructed, so trees and the image edge both lower it.
+A ship's own cargo is not cover: the containers that stand on it count with its pixels in its
+`visible_fraction`, over the silhouette of ship and cargo together. A chip of 0.4 m ground pixel
+is 102 m across and never holds a whole ship (the smallest is 127 m), so ships there are always
+`truncated`.
 `truncated` marks a vehicle cut by the edge and `inside_fraction` says how much of the
 silhouette is in the image. Silhouettes are filled from the mesh and are good to about 2 %, so a car with at most that much of
 its silhouette outside the image may have `truncated: false`.
@@ -145,8 +155,8 @@ solar irradiance above the atmosphere. The camera blurs: `sensor.blur` is the di
 f/2.2 aperture and a Gaussian of 0.45 pixels for the optics. **It is our assumption for a small
 aerial camera, not a measurement of one** (the figure of the example UAV sensor). Labels are not
 blurred, and there is no motion blur. The renderer's sampling noise comes on top of the sensor's;
-`chip.json` gives both for the median pixel of sunlit ground, shadowed ground, vehicles, trees and
-shrubs, and other objects (see "Noise and samples" below). `sensor.blur: null` turns blur off.
+`chip.json` gives both for the median pixel of sunlit ground, shadowed ground, vehicles,
+containers, trees and shrubs, and other objects (see "Noise and samples" below). `sensor.blur: null` turns blur off.
 
 Blur also correlates the renderer's noise between neighbouring pixels (about 0.4): averaged over
 4 x 4 pixels it is 1.7 times what independent pixels would give, while the sensor's noise is
@@ -262,6 +272,7 @@ held_out_assets: []
 lawn: {share: 0}
 terminal:
   share: 1
+  surroundings_m: 200
 view:
   gsd_m: {min: 0.3, max: 0.5}
   # far enough from the middle of the yard that chips also show the quay, the ship and the gate
@@ -295,8 +306,19 @@ sensor:
   chip_px: 128
 ```
 
-Seed, sun, air, `fill`, `max_tiers`, `traffic`, `ship_share` and
-wear vary; with `surroundings_m` 200 to 700 there is land beyond the terminal.
+Seed, sun, air, `fill`, `max_tiers`, `traffic`, `ship_share` and wear vary, and so does the plan
+of the terminal: how many blocks of stacks and how long, the aisles, the ship (three models), its
+place and which way it points along the quay, the cranes, and the side of the warehouse and car
+park. Each split uses block grids of its own (`parameters.site` in `chip.json`, of 72), and
+`orss dataset check` fails a set where one is in two splits. `terminal.quay_share` (default 0.3)
+of each split's chips look at the berth, with a ship there, so that every split has ships. With
+`surroundings_m` 200 to 700 there is land beyond the terminal. The water always reaches past what
+a chip sees; ground outside the scene (beyond the fence with `surroundings_m: 0`) has no class and
+no surface (255), and is never `ground`.
+
+**Val and test are not wholly new places.** The quay line, perimeter road, fence, gate and public
+road are at the same places in every terminal, and the warehouse, car park and depot are drawn
+from a few places. TERMINAL_LEAK
 
 ```bash
 orss dataset build terminal.yaml --out terminals   # the first document above
@@ -307,11 +329,14 @@ grass and crops, `vehicle` cars, vans and fork-lifts, `truck` trucks and trailer
 and hedges, `other object` fences, barriers and pallets. There is no railway in the recipe, so
 no class for one. Containers, ships, cranes, trucks and vehicles are annotated one by one
 (`iscrowd` under 20 visible pixels, which at 5 m is nearly every one of them). At 5 m most
-pixels are mixed: `abundance.npy` has the share of each surface in a pixel; `mask_class.png`
-has only the largest class, and there are no shares by class. Ship, trees and the storage tank
+pixels are mixed: `abundance.npy` has the share of each surface in a pixel (water and containers'
+paint have their own; hulls and glass are in `other`); `mask_class.png` has only the largest
+class, and there are no shares by class: the renderer gives shares by material, and one material
+is shared by objects of several classes. Ship, trees and the storage tank
 need an asset library. Markings have the class of the ground they are painted on. The samples
-(`samples_per_pixel.terminal`, default 32) rest on four trial chips at 0.3 to 0.4 m and 64
-samples: sunlit ground needs about 14, vehicles about 200 (not held to the rule), and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
+(`samples_per_pixel.terminal`, default 32) rest on trial chips at 0.3 to 0.5 m with the default
+blur: sunlit ground needs about 14, vehicles about 200 and containers about 150 (neither held to
+the rule; containers are dark paint and thin edges), and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
 of terminals only.
 
 ## Noise and samples
@@ -337,6 +362,9 @@ samples stratified all together.
 
 A median pixel within the rule hides a tail: with vehicles at 0.40 of the sensor's noise, 16 % of
 their pixels are above it, and with shade at 1.05, 45 %.
+
+**Terminal figures** are with the default blur (the tables below, of car parks and lawns, are
+without it).
 
 **Measured figures** (2026-12-22; 8 renders per sample count, 128 pixels, one car park and one
 lawn scene, without blur, which only lowers noise). Renderer noise over the sensor's, worst of

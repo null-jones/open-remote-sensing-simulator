@@ -174,7 +174,8 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
 
 def noise_outlook(recipe: str, samples: int) -> str:
     """Which regions of chips of ``recipe`` at ``samples`` per pixel were noisier than the rule
-    allows in trial scenes without blur (:mod:`orss.factory.noise`): a hint, not a forecast."""
+    allows in trial scenes (:mod:`orss.factory.noise`): a hint, not a forecast. The terminal's
+    figures were measured with the default blur, the others without."""
     needed = SAMPLES_NEEDED[recipe]
     above = [
         f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
@@ -182,10 +183,12 @@ def noise_outlook(recipe: str, samples: int) -> str:
         if samples < n
     ]
     found = f"noisier than the rule allows: {', '.join(above)}" if above else "no region noisier"
-    return (
-        f"{recipe}: {samples} samples per pixel; in trial scenes without blur, {found} "
-        "(blur lowers noise, and these figures have not been measured with it)"
-    )
+    if recipe == "terminal":
+        how, note = "with the default blur", "a few chips only"
+    else:
+        how = "without blur"
+        note = "blur lowers noise, and these figures have not been measured with it"
+    return f"{recipe}: {samples} samples per pixel; in trial scenes {how}, {found} ({note})"
 
 
 @dataclass(frozen=True)

@@ -111,6 +111,7 @@ MIN_VISIBLE_PX = 20
 
 _SUPERSAMPLE = 4
 _CELL_KEY = 1 << 32  # more cells than any picture and its surroundings are high
+_MIX = (np.uint64(0x9E3779B97F4A7C15), np.uint64(0xC2B2AE3D27D4EB4F))  # odd, so reversible
 # Material names without the ``illustrative_`` prefix of hand-drawn spectra and the ``matte_``
 # prefix of glass drawn by a map. Cracks, their sealant and oil lie on the pavement and count as
 # it; grime does on the ground only. Recipes derive names by these beginnings, too.
@@ -270,10 +271,11 @@ def _distinct(triangles: NDArray[np.float64]) -> NDArray[np.int64]:
     order of their corners), as ``(m, 6)`` of x, y per corner. Most triangles of a detailed
     model are far smaller than a cell."""
     cells = np.rint(triangles).astype(np.int64)
-    keys = cells[:, :, 0] * _CELL_KEY + cells[:, :, 1]
-    order = np.argsort(keys, axis=1)
-    rows = np.arange(len(cells))[:, None]
-    _, first = np.unique(keys[rows, order], axis=0, return_index=True)
+    keys = np.sort(cells[:, :, 0] * _CELL_KEY + cells[:, :, 1], axis=1)
+    # one number for the three corners; two different triangles meet in it once in 2**64 / n**2
+    mixed = keys.astype(np.uint64)
+    hashed = mixed[:, 0] * _MIX[0] ^ mixed[:, 1] * _MIX[1] ^ mixed[:, 2]
+    _, first = np.unique(hashed, return_index=True)
     found: NDArray[np.int64] = cells[first].reshape(-1, 6)
     return found
 

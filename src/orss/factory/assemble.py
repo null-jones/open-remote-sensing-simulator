@@ -395,6 +395,7 @@ def _blur_line(spec: DatasetSpec) -> str:
 
 def _class_counts(splits: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Annotations and pixel shares of each class by split."""
+    splits = {name: splits[name] for name in SPLITS if name in splits}
     names = sorted(
         {n for numbers in splits.values() for n in numbers["class_share"]},
         key=CLASSES.index,
