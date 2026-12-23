@@ -222,6 +222,7 @@ impl Tile {
             .tile
             .take()
             .ok_or_else(|| input_error("tile", "is finished or has failed"))?;
+        let counted = tile.counted_bytes();
         let traced = detached(py, move || tile.finish())?;
         let sizes = PyDict::new(py);
         let stores: Vec<(usize, usize, usize, u64)> = traced
@@ -235,6 +236,7 @@ impl Tile {
         sizes.set_item("groups", traced.groups)?;
         sizes.set_item("vertices", traced.vertices)?;
         sizes.set_item("truncated", traced.truncated)?;
+        sizes.set_item("counted_bytes", counted)?;
         self.traced = Some(traced);
         Ok(sizes)
     }

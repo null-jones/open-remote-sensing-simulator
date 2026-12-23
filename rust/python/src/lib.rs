@@ -16,6 +16,8 @@ use pyo3::prelude::*;
 
 // Arguments: kind ("input" or "panic"), the parameter and what would be valid.
 create_exception!(orss_core, CoreError, PyValueError);
+// A tile of the tracing loop would hold more than its budget.
+create_exception!(orss_core, BudgetError, CoreError);
 
 /// An octave: key, cos/scale, sin/scale, the two offsets, amplitude.
 type OctaveRow = (u64, f64, f64, f64, f64, f64);
@@ -36,6 +38,13 @@ mod tile;
 mod tracing;
 
 pub(crate) fn core_error(error: orss_kernel::Error) -> PyErr {
+    if error == orss_kernel::Error::Budget {
+        return BudgetError::new_err((
+            "input",
+            error.parameter().to_owned(),
+            error.requirement().to_owned(),
+        ));
+    }
     input_error(error.parameter(), error.requirement())
 }
 
@@ -178,6 +187,7 @@ fn python_version() -> String {
 fn orss_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", python_version())?;
     m.add("CoreError", m.py().get_type::<CoreError>())?;
+    m.add("BudgetError", m.py().get_type::<BudgetError>())?;
     m.add_function(wrap_pyfunction!(fractal, m)?)?;
     m.add_function(wrap_pyfunction!(uniform, m)?)?;
     m.add_function(wrap_pyfunction!(warp, m)?)?;

@@ -44,8 +44,14 @@ Layered surfaces are traced by the loop, but their area fractions and picks are 
 The two loops draw the same random numbers and, on macOS arm64, the same rays: `rust/core/src/trig.rs`
 reproduces NumPy's `float32` sine and cosine, which differ from the C library's in the last bit for
 about one value in eight. Where another platform's NumPy differs, the promise is that of ADR-0006:
-histories equal for at least 99.9 % of paths, weights within 1e-5 relative, and images within
-noise (`tests/render/test_rust_loop.py`).
+histories equal for at least 99.9 % of paths, weights within 1e-5 relative plus 1e-7 absolute, and
+images within noise (`tests/render/test_rust_loop.py`).
+
+The loop counts what a tile reserves, and what taking it back will copy, against the tile's share of
+the memory budget (at least 4 GiB among the tiles in flight). A tile that would hold more is given
+up and traced by the Python tracer, which merges its records as it goes and so needs less: a run
+that renders in Python is not refused because the faster loop was chosen. The log says so, and the
+provenance counts such tiles (`tiles_left_to_python_for_memory`).
 
 ## Setting up
 

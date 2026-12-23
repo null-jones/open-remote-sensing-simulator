@@ -75,6 +75,9 @@ fn net_points(
     out: PyBuffer<f32>,
 ) -> PyResult<()> {
     let pixels = copy_in(py, &pixels)?;
+    if samples > orss_kernel::net::MAX_POINTS || pixels.len() > 1 << 20 {
+        return Err(input_error("samples", "is beyond what the core takes"));
+    }
     let size = samples.max(1).next_power_of_two();
     let count = pixels.len() * size;
     if numbers.is_empty() || order.item_count() != count || out.item_count() != 2 * count {

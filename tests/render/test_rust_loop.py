@@ -10,7 +10,10 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import os
+import subprocess
+import sys
 import types
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -365,12 +368,13 @@ def pairs(histories: Histories) -> dict[tuple[int, int], np.ndarray]:
 
 def agreement(python: Histories, rust: Histories) -> float:
     """The share of (pixel, history) pairs of either trace whose weights agree to 1e-5
-    relative in every channel."""
+    relative plus 1e-7 absolute in every channel: the rounding of a cosine is absolute, so a
+    grazing record is not right to a relative part (ADR-0006, "Paths")."""
     a, b = pairs(python), pairs(rust)
     both = a.keys() & b.keys()
     one = np.array([a[k] for k in both])
     two = np.array([b[k] for k in both])
-    close = np.abs(one - two) <= 1e-5 * np.maximum(np.abs(one), np.abs(two))
+    close = np.abs(one - two) <= 1e-5 * np.maximum(np.abs(one), np.abs(two)) + 1e-7
     return np.count_nonzero(close.all(axis=1)) / len(a.keys() | b.keys())
 
 
@@ -576,8 +580,11 @@ def unsupported_scene(feature: str) -> types.SimpleNamespace:
         "glass or bare metal": Specular("m", wavelength, np.full((24, 2), 0.5), 0.2),
         "texture maps": Lambertian(constant_curve(0.5), Texture(np.ones((2, 2)))),
     }.get(feature, grey)
+    table = MaterialTable([grey, material])
+    if feature == "a kind of surface unknown to the loop":
+        table.kind[0] = 9
     return types.SimpleNamespace(
-        materials=MaterialTable([grey, material]),
+        materials=table,
         layered=None,
         terrain=object() if feature == "terrain" else None,
     )
@@ -657,7 +664,7 @@ def test_hostile_input_to_the_core_is_an_error(
         run(ground_material=99)
     with pytest.raises((RenderError, InvalidSurfaceParameterError), match="material_name"):
         run(material_name=scene.material_name + 50)
-    with pytest.raises((RenderError, InvalidSurfaceParameterError), match="memory"):
+    with pytest.raises((RenderError, InvalidSurfaceParameterError), match="smaller tiles"):
         run(budget=10_000)
 
     class Wrong:
@@ -678,3 +685,130 @@ def test_hostile_input_to_the_core_is_an_error(
     for bad in ({"face": 10_000}, {"instance": -100}, {"index": 10_000_000}, {}):
         with pytest.raises((RenderError, InvalidSurfaceParameterError), match=r"hits|blocked"):
             run(intersector=Wrong(**bad))
+
+
+def test_a_slot_outside_the_material_table_is_refused(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bounds of each instance's slots are checked when the scene is copied."""
+    made = renderer(monkeypatch, "rust")
+    scene = made._trace_scene
+    real = rust_loop.geometry_tables
+
+    def shifted(geometry: Geometry) -> dict[str, np.ndarray]:
+        tables = real(geometry)
+        tables["slot_offset"] = tables["slot_offset"] + np.uint32(len(tables["material"]))
+        return tables
+
+    monkeypatch.setattr(rust_loop, "geometry_tables", shifted)
+    with pytest.raises((RenderError, InvalidSurfaceParameterError), match="slot_offset"):
+        rust_loop.compile_scene(core, scene, made.sky_bases, True)
+
+
+def held_by(core: types.ModuleType, made: Renderer, budget: int) -> None:
+    scene = made._trace_scene
+    compiled = rust_loop.compile_scene(core, scene, made.sky_bases, True)
+    rust_loop.trace_block(
+        core, compiled, scene, made.camera, made.sun, len(made.sky_bases),
+        made._trace_settings(), 1, (0, 0, 20, 24), budget_bytes=budget,
+    )  # fmt: skip
+
+
+def test_the_budget_is_checked_while_the_tile_is_traced(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A budget that the arrays made at the start fit and the records do not: refused during
+    the trace, before the merged copy is made."""
+    made = renderer(
+        monkeypatch, "rust", samples_per_pixel=64, samples_per_batch=4, max_depth=30,
+        roulette_survival=1.0,
+    )  # fmt: skip
+    started: list[int] = []
+    made.check = lambda: started.append(1)
+    real = rust_loop.trace_block
+
+    def checked(*args: object, **kw: object) -> object:
+        return real(*args, check=made.check, **kw)
+
+    monkeypatch.setattr(rust_loop, "trace_block", checked)
+    low, high = 2**10, 2**32
+    while high - low > 2**10:  # the least budget the whole tile gets through
+        middle = (low + high) // 2
+        try:
+            held_by(core, made, middle)
+            high = middle
+        except rust_loop.OverBudgetError:
+            low = middle
+    started.clear()
+    with pytest.raises(rust_loop.OverBudgetError, match="smaller tiles"):
+        held_by(core, made, low)
+    assert started  # rays were traced: it was not the check before the first of them
+
+
+def test_a_tile_over_budget_is_traced_by_python(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing that renders in Python is refused: the tile goes there, with the same bytes,
+    and the provenance says how many did."""
+    _, python = trace(monkeypatch, "python")
+    made = renderer(monkeypatch, "rust")
+    monkeypatch.setattr(type(made), "_loop_budget", lambda self: 1024)
+    tiles = list(made.tiles())
+    for a, b in zip(arrays(python), arrays(tiles), strict=True):
+        assert a.tobytes() == b.tobytes()
+    assert made.provenance()["tracer"]["tiles_left_to_python_for_memory"] == len(tiles)
+
+
+def test_the_budget_of_a_tile_does_not_depend_on_the_threads(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else one thread count would leave a tile to Python and another would not."""
+    budgets = {
+        renderer(monkeypatch, "rust", workers=n, tile_size=8)._loop_budget() for n in (1, 4, 8)
+    }
+    assert len(budgets) == 1
+    assert budgets.pop() >= rust_loop.DEFAULT_BUDGET_BYTES // 8
+
+
+MEASURE = """
+import resource, sys, types
+import numpy as np
+from orss import rust_core
+from orss.render import rust_loop
+from tests.render import test_rust_loop as t
+
+scale = 1 if sys.platform == "darwin" else 1024
+patch = __import__("pytest").MonkeyPatch()
+made = t.renderer(patch, "rust", samples_per_pixel=64, max_depth=40, roulette_survival=1.0,
+                  tile_size=96, camera=t.small_camera(96, 96, 0.04))
+found = {}
+real = rust_loop._result
+def result(tile, sizes, *args):
+    found.update(sizes)
+    return real(tile, sizes, *args)
+rust_loop._result = result
+core = rust_core.module()
+scene = made._trace_scene
+compiled = rust_loop.compile_scene(core, scene, made.sky_bases, True)
+def run(block):
+    rust_loop.trace_block(core, compiled, scene, made.camera, made.sun, len(made.sky_bases),
+                          made._trace_settings(), 1, block, budget_bytes=2**34)
+run((0, 0, 2, 2))
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale
+run((0, 0, 96, 96))
+after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale
+print(after - before, found["counted_bytes"])
+"""
+
+
+@pytest.mark.exhaustive
+def test_the_memory_counted_covers_the_peak(core: types.ModuleType) -> None:
+    """A tile of many histories: the process grows by less than 1.3 times what the budget
+    counted (``ru_maxrss`` in a process of its own)."""
+    out = subprocess.run(
+        [sys.executable, "-c", MEASURE], capture_output=True, text=True, check=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+    )  # fmt: skip
+    grown, counted = (int(v) for v in out.stdout.split()[-2:])
+    assert counted > 100 * 2**20  # else the measurement is of noise
+    assert grown < 1.3 * counted, f"grown {grown >> 20} MiB, counted {counted >> 20} MiB"

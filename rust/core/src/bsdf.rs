@@ -1,6 +1,6 @@
 //! Lambertian and leaf surfaces, and mixtures of two Lambertians (`orss.render.tracer._sample`,
-//! `_bsdf_density` and `_faces`). Single precision as there; `sin` and `cos` of `f32` may differ
-//! from NumPy's in the last bit.
+//! `_bsdf_density` and `_faces`). Single precision as there, with NumPy's `sin` and `cos` of
+//! `f32` ([`crate::trig`]).
 
 use std::f32::consts::PI;
 

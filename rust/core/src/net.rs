@@ -66,6 +66,11 @@ pub struct Net {
 }
 
 impl Net {
+    /// Bytes reserved.
+    pub fn bytes(&self) -> usize {
+        self.order.capacity() * 2 + self.scramble.capacity() * 8
+    }
+
     /// The nets number `net` of the pixels numbered `pixels` in the image, for at least
     /// `samples` points each.
     pub fn new(key: u64, pixels: &[u64], samples: usize, net: u64) -> Result<Self, Error> {

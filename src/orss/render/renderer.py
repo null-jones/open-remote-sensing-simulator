@@ -699,6 +699,8 @@ class Renderer:
         #: per tile: rays that left the terrain at its sides, and pixels that see past it
         self._edge: dict[tuple[int, int], np.ndarray] = {}
         self._missed: dict[tuple[int, int], int] = {}
+        #: tiles the core's loop would hold too much for, which the Python tracer traced
+        self._over_budget: dict[tuple[int, int], bool] = {}
 
     @property
     def issues(self) -> list[str]:
@@ -778,7 +780,28 @@ class Renderer:
         noise_spectra = None
         if wavelengths.size:
             noise_spectra = self.scene.materials.spectra(wavelengths)
-        if self._core is None or self._compiled is None:
+        result = None
+        if self._core is not None and self._compiled is not None:
+            try:
+                result = rust_loop.trace_block(
+                    self._core,
+                    self._compiled,
+                    self._trace_scene,
+                    self.camera,
+                    self.sun,
+                    len(self.sky_bases),
+                    trace_settings,
+                    key,
+                    block,
+                    noise_spectra,
+                    self.check,
+                    self._loop_budget(),
+                )
+            except rust_loop.OverBudgetError as error:
+                # the core's tile is gone with its memory before the Python tracer starts
+                _LOG.warning("orss: traced with the Python tracer instead: %s", error)
+                self._over_budget[(row, col)] = True
+        if result is None:
             result = trace_block(
                 self._trace_scene,
                 self.camera,
@@ -789,21 +812,6 @@ class Renderer:
                 block,
                 noise_spectra,
                 self.check,
-            )
-        else:
-            result = rust_loop.trace_block(
-                self._core,
-                self._compiled,
-                self._trace_scene,
-                self.camera,
-                self.sun,
-                len(self.sky_bases),
-                trace_settings,
-                key,
-                block,
-                noise_spectra,
-                self.check,
-                max(rust_loop.DEFAULT_BUDGET_BYTES, memory_budget(s)),
             )
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         if result.edge_rays is not None:
@@ -859,6 +867,9 @@ class Renderer:
         safe = ground is None or ground.intersector.thread_safe
         if not (self.intersector.thread_safe and safe):
             return 1
+        return max(1, min(workers, self._tiles_that_fit(n_wavelengths)))
+
+    def _tiles_that_fit(self, n_wavelengths: int) -> int:
         each = tile_bytes(
             self.settings,
             self.camera.rows,
@@ -868,7 +879,17 @@ class Renderer:
             _split_spectra(self.scene),
             self.scene.materials.has_specular,
         )
-        return max(1, min(workers, memory_budget(self.settings) // each))
+        return memory_budget(self.settings) // each
+
+    def _loop_budget(self) -> int:
+        """Bytes one tile of the core's loop may hold: its share of the budget among as many
+        tiles as can be in flight, whatever the number of threads, so that the same tiles are
+        left to Python on 1 and on 8."""
+        total = max(rust_loop.DEFAULT_BUDGET_BYTES, memory_budget(self.settings))
+        size = self.settings.tile_size
+        tiles = -(-self.camera.rows // size) * -(-self.camera.cols // size)
+        in_flight = max(1, min(8, tiles, self._tiles_that_fit(0)))
+        return total // in_flight
 
     def tiles(self) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time."""
@@ -929,7 +950,7 @@ class Renderer:
             "renderer": "orss-path-histories",
             "settings": asdict(self.settings),
             "intersector": self.intersector.name,
-            "tracer": {"loop": self.tracer_name, "not_in_the_rust_loop": list(self.unsupported)},
+            "tracer": self._tracer_provenance(),
             "image_shape": list(self.image_shape),
             "sun_zenith_deg": self.sun_zenith_deg,
             "sun_azimuth_deg": self.sun_azimuth_deg,
@@ -940,6 +961,15 @@ class Renderer:
             "issues": self.issues,
             **self._glint_provenance(),
         }
+
+    def _tracer_provenance(self) -> dict[str, Any]:
+        record: dict[str, Any] = {
+            "loop": self.tracer_name,
+            "not_in_the_rust_loop": list(self.unsupported),
+        }
+        if self._over_budget:
+            record["tiles_left_to_python_for_memory"] = len(self._over_budget)
+        return record
 
     def _glint_provenance(self) -> dict[str, Any]:
         table = self.scene.materials

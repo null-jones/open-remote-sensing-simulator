@@ -18,12 +18,13 @@ from numpy.typing import NDArray
 from orss import rust_core
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_AZIMUTH_BINS, SKY_ZENITH_EDGES_DEG, TabulatedSky
+from orss.errors import RenderError
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Hits
 from orss.render.layered import LayeredSurfaces, Part
-from orss.render.materials import GLOSS, LEAF, MaterialTable, Texture
+from orss.render.materials import GLOSS, LAMBERT, LEAF, SPECULAR, MaterialTable, Texture
 from orss.render.sampling import SkyImportance
 from orss.render.tracer import TraceResult, TraceScene, TraceSettings, group_estimates
 
@@ -31,6 +32,7 @@ __all__ = [
     "LOOP_CHOICES",
     "UNSUPPORTED_FEATURES",
     "LayerHits",
+    "OverBudgetError",
     "answer_layers",
     "camera_row",
     "compile_scene",
@@ -60,6 +62,7 @@ UNSUPPORTED_FEATURES = (
     "glass or bare metal",
     "a sky basis other than the isotropic and tabulated ones",
     "more than 65,536 samples per pixel",
+    "a kind of surface unknown to the loop",
 )
 
 
@@ -74,6 +77,8 @@ def unsupported_features(
         table.has_specular,
         not supported_sky(sky),
         settings.samples_per_pixel > 1 << 16,
+        # what is not named here or above is left to the Python tracer
+        bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
     )
     return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
 
@@ -300,6 +305,11 @@ def compile_scene(
         )
 
 
+class OverBudgetError(RenderError):
+    """The tile would hold more than its byte budget in the core. The Python tracer, which has
+    no such budget, can still trace it (the renderer lets it)."""
+
+
 def trace_block(
     core: ModuleType,
     compiled: Any,
@@ -343,34 +353,40 @@ def trace_block(
     )
     intersector = scene.intersector
     with rust_core.translated_errors(core):
-        tile = core.Tile(
-            compiled,
-            camera_row(camera, scene.geometry.origin_m, scene.top_m),
-            values,
-            key=key,
-            block=block,
-            image_cols=camera.cols,
-            noise_spectra=spectra,
-            n_wavelengths=n_wavelengths,
-        )
-        while True:
-            wanted, count = tile.wanted()
-            if wanted == _DONE:
-                break
-            if wanted == _LAYERS:
-                _layers(tile, scene, count)
-                continue
-            origin = np.empty((count, 3), np.float32)
-            direction = np.empty((count, 3), np.float32)
-            tile.rays(origin.ravel(), direction.ravel())
-            if wanted == _HITS:
-                if check is not None:
-                    check()
-                tile.hits(hit_tables(intersector.intersect(origin, direction)))
-            else:
-                blocked = intersector.occluded(origin, direction)
-                tile.occluded(np.ascontiguousarray(blocked, np.uint8))
-        return _result(tile, tile.finish(), n_pix, n_channels, scene, settings, n_wavelengths)
+        try:
+            tile = core.Tile(
+                compiled,
+                camera_row(camera, scene.geometry.origin_m, scene.top_m),
+                values,
+                key=key,
+                block=block,
+                image_cols=camera.cols,
+                noise_spectra=spectra,
+                n_wavelengths=n_wavelengths,
+            )
+            while True:
+                wanted, count = tile.wanted()
+                if wanted == _DONE:
+                    break
+                if wanted == _LAYERS:
+                    _layers(tile, scene, count)
+                    continue
+                origin = np.empty((count, 3), np.float32)
+                direction = np.empty((count, 3), np.float32)
+                tile.rays(origin.ravel(), direction.ravel())
+                if wanted == _HITS:
+                    if check is not None:
+                        check()
+                    tile.hits(hit_tables(intersector.intersect(origin, direction)))
+                else:
+                    blocked = intersector.occluded(origin, direction)
+                    tile.occluded(np.ascontiguousarray(blocked, np.uint8))
+            return _result(tile, tile.finish(), n_pix, n_channels, scene, settings, n_wavelengths)
+        except core.BudgetError as error:
+            raise OverBudgetError(
+                f"a tile of {rows} by {cols} pixels needs more than {budget_bytes / 2**20:.0f} MiB "
+                "in the Rust loop: use smaller tiles or fewer samples per pixel"
+            ) from error
 
 
 def _result(

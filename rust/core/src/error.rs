@@ -15,6 +15,8 @@ pub enum Error {
     Index(&'static str),
     /// More than the core takes, or more memory than it may use.
     Limit(&'static str),
+    /// The tile would hold more than its byte budget.
+    Budget,
 }
 
 impl Error {
@@ -22,6 +24,7 @@ impl Error {
     pub fn parameter(&self) -> &'static str {
         match self {
             Self::Point => "points_m",
+            Self::Budget => "memory",
             Self::Number(name) | Self::Length(name) | Self::Index(name) | Self::Limit(name) => name,
         }
     }
@@ -34,6 +37,7 @@ impl Error {
             Self::Length(_) => "has the wrong length",
             Self::Index(_) => "has an index outside its table",
             Self::Limit(_) => "is beyond what the core takes",
+            Self::Budget => "is more than the tile may hold",
         }
     }
 }
