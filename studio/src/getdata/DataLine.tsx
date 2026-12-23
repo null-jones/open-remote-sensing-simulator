@@ -13,8 +13,8 @@ export function DataSaid() {
   const data = useData();
   const said = data.job ? 'Getting data' : (data.failure ?? (data.done ? 'Data ready.' : ''));
   return (
-    <div className="ui" role="status">
-      <span className="ui-sr">{said}</span>
+    <div className="data-said" role="status">
+      {said}
     </div>
   );
 }

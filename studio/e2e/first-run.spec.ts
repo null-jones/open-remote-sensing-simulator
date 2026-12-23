@@ -165,8 +165,9 @@ base('a release folder without its files stops the run', async ({ page }) => {
     await page.getByRole('button', { name: 'Car park example' }).click();
     // Spectra named by the server's own setting cannot be got over: said, without the setting.
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
-    await expect(notice(page)).toContainText('cannot be used');
-    await expect(notice(page)).not.toContainText(/ORSS_|parquet/);
+    await expect(notice(page)).toContainText('lacks ');
+    await expect(notice(page)).toContainText('.parquet');
+    await expect(notice(page)).not.toContainText(/ORSS_|orss /);
     await expect(notice(page).getByRole('button', { name: /^Get data/ })).toHaveCount(0);
     await expect(simulate(page)).toBeDisabled();
   } finally {

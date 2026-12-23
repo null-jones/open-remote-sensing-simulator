@@ -57,7 +57,9 @@ export function Sources({ items, untitled }: { items: readonly Item[]; untitled?
 export function DataInfo({ kinds }: { kinds?: readonly Provides[] }) {
   const data = useData();
   const chosen = wanted(data.items, kinds);
-  const blocked = data.items.filter((i) => i.blocked);
+  const blocked = data.items.filter(
+    (i) => i.blocked && (!kinds || (!!i.provides && kinds.includes(i.provides))),
+  );
   if (chosen.length + blocked.length === 0) return null;
   return (
     <Info title="Data">
