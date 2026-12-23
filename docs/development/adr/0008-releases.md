@@ -85,13 +85,14 @@ The server finds the Studio's pages only in a checkout (`app.py:68`). The pages 
 
 ### 1.3 The Python route
 
+Not before both names on PyPI are ours: install `orss` with the extras `core` and `solar`, using uv or pip, then:
+
 ```bash
-uv tool install "orss[core,solar]"     # or: pip install "orss[core,solar]"
 orss studio
 ```
 
 - **embreex becomes a normal dependency** on the platforms that have a wheel. Today it is in the `render` extra
-  together with 45 to 63 MB of Mitsuba, so a plain `pip install orss` has no renderer. Mitsuba stays in `render`.
+  together with 45 to 63 MB of Mitsuba, so the plain package has no renderer. Mitsuba stays in `render`.
 - `orss-core` is published first, `orss` second, at the same version (ADR-0006).
 - Publishing uses PyPI's trusted publishing, without a stored key.
 - Both names are free: `pypi.org/pypi/orss/json` and `.../orss-core/json` answered 404. Registering the publisher in
