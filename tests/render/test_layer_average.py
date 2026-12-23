@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 from tests.render.render_helpers import WL, curve, renders, settings, small_camera, z_of_means
 
+from orss import rust_core
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
 from orss.render import split, tracer
@@ -124,6 +125,8 @@ def maker(
 def picked(make: Callable[[int], Renderer], count: int, entropy: int) -> tuple[Any, Any]:
     """``renders`` with one material picked at every hit, the camera hit included."""
     with pytest.MonkeyPatch.context() as patch:
+        # the switch is in the Python tracer: the Rust loop always splits, so keep to Python
+        patch.setenv(rust_core.CHOICE_VARIABLE, "python")
         patch.setattr(tracer, "split_first_hits", lambda *args: None)
         return renders(make, count, entropy)
 
@@ -145,6 +148,8 @@ def test_flat_ground_is_exact_at_every_sample_count() -> None:
         assert block.k_dir == pytest.approx(np.repeat(sun, len(WL), -1), rel=1e-5, abs=0)
     # pixels are mixtures, and picking one material for each sample does not give them exactly
     with pytest.MonkeyPatch.context() as patch:
+        # the switch is in the Python tracer: the Rust loop always splits, so keep to Python
+        patch.setenv(rust_core.CHOICE_VARIABLE, "python")
         patch.setattr(tracer, "split_first_hits", lambda *args: None)
         (other,) = maker(scene, samples_per_pixel=16)(7).tiles()
     assert np.median(np.abs(other.transfer(WL).k_sky[0][..., 0] - rho)) > 0.01

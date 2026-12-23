@@ -41,6 +41,21 @@ any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES
 Layered surfaces are traced by the loop, but their area fractions and picks are asked of Python
 (`rust_loop.answer_layers`, one call a bounce of a batch) until WP-1.16c.
 
+Which demo scenes run entirely in the loop (checked on 2026-12-23; car parks with 60 bays,
+condition 0.6, seed 3):
+
+| Scene | In the loop |
+|---|---|
+| `car-park` recipe: layouts `rows`, `any`, `blocks`, `angled`, `l_shape`, `ring`, `strip`, `roadside`; `rows` also with `illustrative` and `measured` spectra | all |
+| `lawn` recipe | yes |
+| Examples `car_park_demo`, `car_park_worn`, `lawn_worn`, `orchard`, `vehicles`, `flat_site` | yes |
+| Grove of 300 library trees (`tests/render/test_instancing_library.py`) | yes |
+| Container terminal (recipe of WP-2.13f, not merged; checked without its detail sets) | yes |
+| Examples `car_park`, `geolocated_field` | not checked: the bundled packs lack their materials |
+
+No scene that loads is kept out by a feature; terrain, gloss, glass and bare metal and other sky
+bases are what still would.
+
 The two loops draw the same random numbers and, on macOS arm64, the same rays: `rust/core/src/trig.rs`
 reproduces NumPy's `float32` sine and cosine, which differ from the C library's in the last bit for
 about one value in eight. Where another platform's NumPy differs, the promise is that of ADR-0006:
@@ -171,4 +186,14 @@ load average 13 to 37):
 Of the Rust loop's time, the loop in the core takes about 65 %, Embree 29 %, setting up the tile
 3 %, and the hand-over between Python and the core about 1 %.
 
-The rest of the layered surfaces is WP-1.16c.
+Layered scenes (WP-1.16d2; 96 x 96 pixels, 16 samples, one tile at a time; CPU seconds of
+`Renderer.trace_tile`, Embree included; Apple M2, 2026-12-23, seven alternating pairs, load
+average 15 to 24):
+
+| Scene | Python | Rust loop | Times faster (median and range of the paired ratios) | Embree, share of the loop's time | Fractions and picks in Python, share |
+|---|---|---|---|---|---|
+| Lawn (`lawn_worn`) | 1.72 | 0.80 | 2.1 (2.0 to 2.3) | 4 % | 55 % |
+| Worn car park | 2.81 | 1.62 | 1.7 (1.6 to 1.8) | 15 % | 63 % |
+
+Most of what is left in a layered scene is the area fractions and picks, still worked out in
+Python. The rest of the layered surfaces is WP-1.16c.

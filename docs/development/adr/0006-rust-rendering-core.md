@@ -263,6 +263,11 @@ back in the same way, as material and position, until layers are in Rust.
 **Detail maps moved from d3 to d2** (2026-12-23), because the worn car park, on which d2 is to be
 proved, carries texture maps and would otherwise stay in the Python tracer whole.
 
+**Measured after d2** (2026-12-23, `Renderer.trace_tile`, CPU time, seven alternating pairs, load
+15 to 24): the lawn 2.1 times faster and the worn car park 1.7 times. Embree takes 4 % and 15 % of
+the loop's time there, below the quarter that would call for a native intersector (WP-1.16e); the
+fractions and picks asked of Python take 55 % and 63 %, which is what c1 removes.
+
 **Other features.** Gloss and glint (d3) are ported; glint adds up to two occlusion batches a
 bounce. Detail maps (d2) are textures passed once as tables. The random streams of WP-1.10h make
 every number a hash of (key, pixel, sample, bounce, purpose), which the core computes itself; the
