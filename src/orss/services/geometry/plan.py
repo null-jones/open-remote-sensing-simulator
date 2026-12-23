@@ -25,6 +25,7 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     NoiseLayer,
     OfLayerMask,
+    RampLayer,
 )
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
@@ -185,7 +186,7 @@ def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
                 written.append(mask)  # an inverted region is not a product of drawn masks
         masks = tuple(m for m in written if isinstance(m, InsideAreasMask | InsidePolygonMask))
         drawable = (
-            isinstance(layer, NoiseLayer | BlendLayer)
+            isinstance(layer, NoiseLayer | BlendLayer | RampLayer)
             and (layer.coverage is None or layer.coverage >= _DRAWN_COVERAGE)
             and len(masks) == len(written)
         )

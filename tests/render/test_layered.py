@@ -454,6 +454,56 @@ def test_dirt_on_a_plain_material_is_mixed_not_picked() -> None:
         assert found.max() == pytest.approx(expected, rel=1e-6, abs=0)
 
 
+def _ramp(*names: str) -> dict[str, Any]:
+    return {
+        "type": "layered",
+        "base": {
+            "type": "ramp",
+            "scales_m": [1.5, 0.3],
+            "stops": [
+                {"material": name, "share": share, "semantic_class": label}
+                for name, share, label in zip(
+                    names, (0.5, 0.3, 0.2), ("vegetation", "vegetation", "soil"), strict=True
+                )
+            ],
+        },
+    }
+
+
+def test_a_ramp_pixel_is_the_abundance_mixture_of_its_stops_and_the_labels_follow() -> None:
+    """WP-1.13p-1: flat ground, so each plain material renders exactly; a ramp pixel must equal
+    its abundances times those (|z| < 5 over 24 renders), and each label class the abundances of
+    the stops that carry it."""
+    values = {"low": R1, "high": R2, "mid": 0.3}
+    own = {name: {"reflectance": value} for name, value in values.items()}
+    plain = {name: truth_of(renderer(compiled(document(own[name])))) for name in own}
+    scene = compiled(document(_ramp("low", "mid", "high"), **own))
+    at = [scene.labels.materials.index(name) for name in values]
+    classes = scene.labels.classes
+    d_dir, d_sky, shares = [], [], []
+    for seed in seeds(24, 1302):
+        found = renderer(scene, seed)
+        k_dir, k_sky, abundance = truth_of(found)
+        parts = [abundance[..., i : i + 1] for i in at]
+        d_dir.append(k_dir - sum(a * plain[n][0] for a, n in zip(parts, values, strict=True)))
+        d_sky.append(k_sky[0] - sum(a * plain[n][1][0] for a, n in zip(parts, values, strict=True)))
+        shares.append([a.mean() for a in parts])
+    assert np.mean(shares, axis=0).min() > 0.05  # all three are there
+    for differences in (np.stack(d_dir), np.stack(d_sky)):
+        error = differences.std(0, ddof=1) / np.sqrt(len(differences))
+        z = differences.mean(0) / np.maximum(error, 1e-6)
+        assert np.abs(z).max() < 5
+        assert np.abs(differences.mean(axis=(0, 1, 2))).max() < 1e-5
+
+    ((tile),) = tuple(renderer(scene, camera=small_camera(8, 8, 0.5)).tiles())
+    of_material, of_class = tile.truth.material_abundance, tile.truth.class_abundance
+    soil = of_class[..., classes.index("soil")]
+    green = of_class[..., classes.index("vegetation")]
+    low, high, mid = (of_material[..., i] for i in at)  # the soil stop is "high"
+    assert soil == pytest.approx(high, abs=1e-6)
+    assert green == pytest.approx(low + mid, abs=1e-6)
+
+
 def test_a_layer_with_its_own_class_takes_that_share_of_the_class_truth() -> None:
     """Paint of class ``road_marking`` over half of each pixel row, the same paint without a
     class beside it: class abundances are the layer's coverage, sum to 1, and follow the layer

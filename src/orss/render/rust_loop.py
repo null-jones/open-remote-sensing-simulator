@@ -54,6 +54,7 @@ LOOP_CHOICES: tuple[str, ...] = ("rust",)
 #: Python tracer, whole
 UNSUPPORTED_FEATURES = (
     "layered surfaces",
+    "ramp covers",
     "terrain",
     "gloss",
     "glass or bare metal",
@@ -71,6 +72,7 @@ def unsupported_features(
     table = scene.materials
     needed = (
         scene.layered is not None,
+        any(e.surface.has_ramp for e in getattr(scene.layered, "entries", ())),
         scene.terrain is not None,
         bool((table.kind == GLOSS).any()),
         table.has_specular,

@@ -7,6 +7,7 @@ as for object and region rotations (and unlike the sun's azimuth).
 The models describe; :mod:`orss.scene.layered` turns them into functions of position.
 """
 
+from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -14,8 +15,10 @@ from pydantic import (
     AllowInfNan,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     Strict,
+    Tag,
     model_validator,
 )
 
@@ -57,6 +60,8 @@ measured on a loaded 8-core Mac), at 200 000 five to eight. Utrecht's inner stre
 like meshes."""
 MAX_BLEND = 8
 """Most materials in one blend."""
+MAX_STOPS = 8
+"""Most materials in one ramp."""
 MAX_STROKES = 1000
 """Most drawing elements written in one markings layer."""
 MAX_BAYS = 500
@@ -262,6 +267,77 @@ class Base(_Painted):
         ] + _share_problems(self.blend)
 
 
+class RampStop(_Painted):
+    """One material of a ramp, at its place in the order."""
+
+    share: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1)] = Field(
+        description="Mean fraction of the ramp's area; the shares of the stops add to 1."
+    )
+    semantic_class: Id | None = Field(
+        default=None,
+        description="Label class where this stop is what shows, for example 'soil'. By default "
+        "that of the layer, else of the ground or object.",
+    )
+
+
+class _Ramp(SpecModel):
+    """Materials in an order, one noise value per point saying where between the first and the
+    last the point lies. A base and a layer share these fields."""
+
+    stops: Annotated[tuple[RampStop, ...], Field(min_length=2, max_length=MAX_STOPS)] = Field(
+        description="The materials in order, for example from the greenest to the barest. "
+        "Neighbours in the list lie side by side on the ground."
+    )
+    scales_m: Scales = Field(
+        default=(48.0, 16.0, 5.0, 1.6, 0.5), description="Feature sizes of the pattern, metres."
+    )
+    mix: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.02, le=1)] = Field(
+        default=0.35,
+        description="0.02: patches of one material with sharp edges; 1: the same mixture "
+        "everywhere. The mean share of each stop does not depend on it.",
+    )
+    stretch: Annotated[float, Strict(), AllowInfNan(False), Field(ge=1, le=20)] = Field(
+        default=1.0,
+        description="Patches are this many times longer along direction_deg than across it "
+        "(mowing, slope, wind).",
+    )
+    direction_deg: Angle = Field(
+        default=0.0, description="Direction of the long side of the patches, from east."
+    )
+    areas: Annotated[tuple["RampArea", ...], Field(max_length=MAX_AREAS)] = Field(
+        default=(),
+        description="Outlines (fields), each with its own part of the ramp. Where several "
+        "overlap the last one counts; outside all of them the whole ramp is used.",
+    )
+
+    @model_validator(mode="after")
+    def _check_ramp(self) -> Self:
+        problems = []
+        total = sum(stop.share for stop in self.stops)
+        if abs(total - 1.0) > 1e-6:
+            problems.append(_problem("stops", f"the shares must add to 1; they add to {total:.6g}"))
+        corners = sum(
+            len(area.outer_m) + sum(len(hole) for hole in area.holes_m) for area in self.areas
+        )
+        if corners > MAX_MASK_CORNERS:
+            problems.append(
+                _problem(
+                    "areas",
+                    f"the areas have {corners} corners; at most {MAX_MASK_CORNERS}: simplify "
+                    "the outlines or cover a smaller place",
+                    IssueCode.TOO_MANY,
+                )
+            )
+        raise_problems(problems)
+        return self
+
+
+class RampBase(_Ramp):
+    """A ramp of materials as what lies under all layers."""
+
+    type: Literal["ramp"] = Field(description="Selects a ramp.")
+
+
 # --------------------------------------------------------------------------- masks
 
 
@@ -368,6 +444,28 @@ class AreaShape(SpecModel):
         description="Outlines of the parts left out: a point is in the area when it is inside "
         "outer_m and inside none of these. A hole reaching outside adds nothing.",
     )
+
+
+_Place = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=1)]
+
+
+class RampArea(AreaShape):
+    """An outline that uses a part of a ramp."""
+
+    from_place: _Place = Field(
+        alias="from",
+        description="Where the part begins on the ramp: 0 the start of the first stop, 1 the end "
+        "of the last. A stop takes the stretch of this scale that its share gives it.",
+    )
+    to_place: _Place = Field(alias="to", description="Where the part ends; at least 'from'.")
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    @model_validator(mode="after")
+    def _order(self) -> Self:
+        if self.from_place > self.to_place:
+            raise_problems([_problem("to", "must be at least 'from'", IssueCode.INVALID_RANGE)])
+        return self
 
 
 class WidthLine(SpecModel):
@@ -934,9 +1032,38 @@ class SpotsLayer(_LayerCommon, _Painted):
         return self
 
 
+class RampLayer(_LayerCommon, _Ramp):
+    """Materials in an order, as grass runs from lush through thin and dry to bare soil."""
+
+    type: Literal["ramp"] = Field(description="Selects a ramp.")
+    coverage: Fraction = Field(default=1.0, description="Fraction of what lies below replaced.")
+
+
 Layer = Annotated[
-    NoiseLayer | BlendLayer | PatchesLayer | CracksLayer | MarkingsLayer | PathsLayer | SpotsLayer,
+    NoiseLayer
+    | BlendLayer
+    | RampLayer
+    | PatchesLayer
+    | CracksLayer
+    | MarkingsLayer
+    | PathsLayer
+    | SpotsLayer,
     Field(discriminator="type"),
+]
+
+
+def _base_tag(value: object) -> str:
+    """A base of type 'ramp' (or with stops) is a ramp; anything else is one material or a
+    blend."""
+    if isinstance(value, RampBase):
+        return "ramp"
+    if isinstance(value, Mapping) and (value.get("type") == "ramp" or "stops" in value):
+        return "ramp"
+    return "paint"
+
+
+AnyBase = Annotated[
+    Annotated[Base, Tag("paint")] | Annotated[RampBase, Tag("ramp")], Discriminator(_base_tag)
 ]
 
 
@@ -949,7 +1076,9 @@ class LayeredMaterial(SpecModel):
     """
 
     type: Literal["layered"] = Field(description="Selects a layered surface.")
-    base: Base = Field(description="What lies under all layers.")
+    base: AnyBase = Field(
+        description="What lies under all layers: one material, a blend or a ramp."
+    )
     layers: Annotated[tuple[Layer, ...], Field(max_length=MAX_LAYERS)] = Field(
         default=(), description="Layers from the bottom up."
     )

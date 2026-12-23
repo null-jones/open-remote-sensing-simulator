@@ -572,6 +572,15 @@ def test_instanced_and_cut_out_geometry_matches(
 # -- the choice of the loop ---------------------------------------------------------------------
 
 
+def _layered_stand_in(feature: str) -> object:
+    if feature == "layered surfaces":
+        return object()
+    if feature == "ramp covers":
+        ramped = types.SimpleNamespace(surface=types.SimpleNamespace(has_ramp=True))
+        return types.SimpleNamespace(entries=(ramped,))
+    return None
+
+
 def unsupported_scene(feature: str) -> types.SimpleNamespace:
     wavelength = np.array([400.0, 900.0])
     grey = Lambertian(constant_curve(0.5))
@@ -585,7 +594,7 @@ def unsupported_scene(feature: str) -> types.SimpleNamespace:
         table.kind[0] = 9
     return types.SimpleNamespace(
         materials=table,
-        layered=object() if feature == "layered surfaces" else None,
+        layered=_layered_stand_in(feature),
         terrain=object() if feature == "terrain" else None,
     )
 
@@ -602,7 +611,9 @@ def test_every_unsupported_feature_is_named(feature: str) -> None:
         samples_per_pixel=70_000 if feature.startswith("more than") else 4
     )
     found = rust_loop.unsupported_features(unsupported_scene(feature), sky, values)
-    assert found == [feature]
+    # a ramp is only in a layered surface, so it is named beside it (WP-1.13p-1): it stays
+    # unsupported when the loop learns layers
+    assert found == (["layered surfaces", feature] if feature == "ramp covers" else [feature])
     plain = unsupported_scene("nothing")
     assert rust_loop.unsupported_features(plain, [IsotropicSky()], tracer.TraceSettings()) == []
 
