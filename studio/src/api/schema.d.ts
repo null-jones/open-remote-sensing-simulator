@@ -792,6 +792,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/studio/hello": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hello
+         * @description Proof, without a token, that this server holds the token of the running Studio.
+         */
+        get: operations["helloStudio"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/studio/quit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Quit Studio
+         * @description End the server. With jobs that have not ended and no choice of what becomes of them,
+         *     nothing is done and their number is returned.
+         */
+        post: operations["quitStudio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1429,12 +1470,19 @@ export interface components {
             /** Api Version */
             api_version: string;
             /**
+             * Can Quit
+             * @description Started by `orss studio`: the Studio offers to quit.
+             * @default false
+             */
+            can_quit: boolean;
+            /**
              * Materials Problem
              * @description Why no material spectra can be used, or null.
              */
             materials_problem?: string | null;
             /** Orss Version */
             orss_version: string;
+            renderer: components["schemas"]["RendererInfo"];
         };
         /**
          * IssueInfo
@@ -2414,6 +2462,14 @@ export interface components {
              */
             slug?: string | null;
         };
+        /** Proof */
+        Proof: {
+            /**
+             * Proof
+             * @description The nonce, keyed with this server's access token.
+             */
+            proof: string;
+        };
         /**
          * Qualities
          * @description A run at each quality it can be asked for.
@@ -2431,6 +2487,27 @@ export interface components {
             can_run: boolean;
             /** Reason */
             reason?: string | null;
+        };
+        /** QuitRequest */
+        QuitRequest: {
+            /**
+             * Jobs
+             * @description What becomes of jobs that have not ended; needed only if there are any.
+             */
+            jobs?: ("stop" | "keep") | null;
+        };
+        /** QuitResult */
+        QuitResult: {
+            /**
+             * Quit
+             * @description False: nothing was done, because jobs need a choice.
+             */
+            quit: boolean;
+            /**
+             * Running Jobs
+             * @description Jobs that had not ended when asked.
+             */
+            running_jobs: number;
         };
         /** RegionSpectrum */
         RegionSpectrum: {
@@ -2463,6 +2540,32 @@ export interface components {
             unit: string;
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
+        };
+        /**
+         * RendererInfo
+         * @description Whether a simulation can start on this server.
+         */
+        RendererInfo: {
+            /**
+             * Can Simulate
+             * @description Null while the server is still trying the renderer: ask again.
+             */
+            can_simulate: boolean | null;
+            /**
+             * Code
+             * @description 'renderer_missing' or 'renderer_broken', when it cannot.
+             */
+            code?: string | null;
+            /**
+             * Command
+             * @description The command that puts it right.
+             */
+            command?: string | null;
+            /**
+             * Message
+             * @description What is wrong and what to do.
+             */
+            message?: string | null;
         };
         /**
          * RevisionInfo
@@ -5212,6 +5315,88 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    helloStudio: {
+        parameters: {
+            query: {
+                nonce: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proof"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    quitStudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuitResult"];
                 };
             };
             /** @description The request was refused. */

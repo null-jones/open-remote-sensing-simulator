@@ -433,6 +433,50 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         server.serve(application, host=host, port=port)
 
     @app.command()
+    def studio(
+        workspace: Annotated[
+            Path | None,
+            typer.Option(help="Directory that holds the projects; ~/ORSS without it."),
+        ] = None,
+        port: Annotated[
+            int, typer.Option(min=0, max=65535, help="Port to prefer; a taken one gives another.")
+        ] = 8000,
+        browser: Annotated[
+            bool, typer.Option(help="Open the browser; otherwise print the address.")
+        ] = True,
+        studio_dir: Annotated[
+            Path | None, typer.Option("--studio", help="Directory of the built Web Studio.")
+        ] = None,
+        test_operations: Annotated[
+            bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
+        ] = False,
+    ) -> None:
+        """Open the Web Studio, starting ORSS on this machine if it is not running."""
+        if workspace is None:
+            given = os.environ.get("ORSS_WORKSPACE")
+            workspace = Path(given) if given else workspace_dir()
+            if workspace is None:
+                raise typer.BadParameter("this option is required", param_hint="'--workspace'")
+        # Imported here so that other commands do not load the web framework.
+        from orss.api.studio import run_studio
+        from orss.services.studio import StudioError
+
+        try:
+            run_studio(
+                workspace,
+                say=lambda line: typer.echo(line, err=True),
+                port=port,
+                browse=browser,
+                studio_dir=studio_dir,
+                test_operations=test_operations,
+            )
+        except StudioError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        except KeyboardInterrupt:
+            pass
+
+    @app.command()
     def openapi(
         out: Annotated[Path | None, typer.Option(help="File to write; default stdout.")] = None,
     ) -> None:

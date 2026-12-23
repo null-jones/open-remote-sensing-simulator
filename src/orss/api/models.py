@@ -136,6 +136,27 @@ class Info(BaseModel):
         default=None, description="Why no material spectra can be used, or null."
     )
     renderer: RendererInfo
+    can_quit: bool = Field(
+        default=False, description="Started by `orss studio`: the Studio offers to quit."
+    )
+
+
+class Proof(BaseModel):
+    proof: str = Field(description="The nonce, keyed with this server's access token.")
+
+
+class QuitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    jobs: Literal["stop", "keep"] | None = Field(
+        default=None,
+        description="What becomes of jobs that have not ended; needed only if there are any.",
+    )
+
+
+class QuitResult(BaseModel):
+    quit: bool = Field(description="False: nothing was done, because jobs need a choice.")
+    running_jobs: int = Field(description="Jobs that had not ended when asked.")
 
 
 class CarParkExample(BaseModel):

@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter
 
 import orss
+from orss.api.context import ContextDep
 from orss.api.models import Info, RendererInfo, SchemaList
 from orss.services.catalog import (
     Example,
@@ -28,7 +29,7 @@ router = APIRouter()
 
 
 @router.get("/info", operation_id="getInfo")
-def info() -> Info:
+def info(context: ContextDep) -> Info:
     state = renderer_state()
     return Info(
         orss_version=orss.__version__,
@@ -40,6 +41,7 @@ def info() -> Info:
             message=state.message,
             command=state.command,
         ),
+        can_quit=context.studio is not None,
     )
 
 

@@ -9,7 +9,7 @@ size.
 """
 
 import hmac
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from urllib.parse import parse_qsl, quote, urlencode
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -49,8 +49,16 @@ class SecurityMiddleware:
         allowed_origins: Collection[str],
         max_body_bytes: int = MAX_BODY_BYTES,
         token: str | None = None,
+        cookie_name: str = _TOKEN_COOKIE,
+        redeem: Callable[[str], bool] | None = None,
+        open_paths: Collection[str] = (),
     ) -> None:
+        """``redeem`` accepts a one-time stand-in for the token in ``?token=``; ``open_paths``
+        are served without a token (they are still subject to the Host and Origin rules)."""
         self.app = app
+        self.cookie_name = cookie_name
+        self.redeem = redeem
+        self.open_paths = frozenset(open_paths)
         self.token = None if token is None else token.encode()
         self.hosts = LOOPBACK_HOSTS | {h.lower() for h in allowed_hosts}
         self.origins = {o.rstrip("/").lower() for o in allowed_origins}
@@ -79,24 +87,31 @@ class SecurityMiddleware:
     def _authenticate(self, scope: Scope, headers: Headers) -> tuple[bool, RedirectResponse | None]:
         """Whether the request may go on, or the redirect that swaps ``?token=`` for a cookie.
         The token is removed from the scope first, so that no log or route ever sees it."""
+        assert self.token is not None  # noqa: S101 - only asked with a token
         pairs = parse_qsl(scope["query_string"].decode("latin-1"), keep_blank_values=True)
         offered = [value for key, value in pairs if key == "token"]
         rest = urlencode([(k, v) for k, v in pairs if k != "token"])
         if offered:
             scope["query_string"] = rest.encode("ascii")
-            if scope["method"] == "GET" and self._matches(offered[0]):
+            if scope["method"] == "GET" and (
+                self._matches(offered[0]) or (self.redeem is not None and self.redeem(offered[0]))
+            ):
                 # One leading slash: "//host" would send the browser elsewhere.
                 target = "/" + quote(scope["path"].lstrip("/"))
                 response = RedirectResponse(target + (f"?{rest}" if rest else ""), 303)
                 response.set_cookie(
-                    _TOKEN_COOKIE, offered[0], httponly=True, samesite="strict", path="/"
+                    self.cookie_name,
+                    self.token.decode(),
+                    httponly=True,
+                    samesite="strict",
+                    path="/",
                 )
                 response.headers["Referrer-Policy"] = "no-referrer"
                 return False, response
         scheme, _, bearer = headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer" and self._matches(bearer.strip()):
             return True, None
-        cookie = cookie_parser(headers.get("cookie", "")).get(_TOKEN_COOKIE)
+        cookie = cookie_parser(headers.get("cookie", "")).get(self.cookie_name)
         return self._matches(cookie), None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -117,7 +132,7 @@ class SecurityMiddleware:
             scope["query_string"] = b""  # it may hold a token, and this request is logged
             await refuse(*refusal)
             return
-        if self.token is not None:
+        if self.token is not None and scope["path"] not in self.open_paths:
             allowed, redirect = self._authenticate(scope, headers)
             if redirect is not None:
                 await redirect(scope, receive, send)

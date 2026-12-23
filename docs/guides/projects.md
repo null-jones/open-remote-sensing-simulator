@@ -588,6 +588,7 @@ changed once released) and may carry structured data in `details`.
 | `invalid_progress` | `InvalidProgressError` | An operation reported a progress fraction outside 0 to 1 (or not a number). |
 | `invalid_request` | `InvalidJobRequestError` | A submit, list or wait argument other than the parameters is invalid (an output directory, a label, a timeout, a job-state name, a job id that already exists). |
 | `idempotency_conflict` | `IdempotencyConflictError` | An idempotency key was already used for a job with a different operation, parameters, inputs or output location. `details`: `existing_job_id`, `idempotency_key`. |
+| `studio_unavailable` | `StudioError` | `orss studio` could neither open a running ORSS nor start one. |
 | `job_error` | `JobError` | Base class for errors raised by the job runner. |
 | `job_storage_error` | `JobStorageError` | The jobs directory cannot be read or written (deleted, read-only, disk full, no permission). `details`: `path`, `os_error`. |
 | `preview_not_available` | `PreviewNotAvailableError` | The job has no picture to show: none published yet, it ended without succeeding, or it makes none. |
