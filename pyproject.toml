@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "Open Remote Sensing Simulator: physically based spectral imagery of 3D scenes for sensor design and ML training data"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12"
 authors = [{ name = "ORSS contributors" }]
 keywords = ["remote sensing", "hyperspectral", "multispectral", "simulation", "radiative transfer"]
@@ -23,6 +23,8 @@ classifiers = [
 ]
 dependencies = [
     "fastapi>=0.168.4",
+    # The renderer. Not on the processors it has no wheels for (Windows and Linux on ARM).
+    "embreex>=4.4.0.post1; platform_machine == 'x86_64' or platform_machine == 'AMD64' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
     "mcp>=2.4",
     "numpy>=2.0",
     "pillow>=11",
@@ -53,7 +55,6 @@ gas-table = [
     "sasktran2>=2026.11.0",
 ]
 render = [
-    "embreex>=4.4.0.post1",
     "mitsuba==3.9.1",
 ]
 solar = [
@@ -65,7 +66,6 @@ orss-core = { path = "rust/python" }
 
 [dependency-groups]
 dev = [
-    "embreex>=4.4",
     "h5py>=3.16.0",
     "hatchling>=1.27",
     "httpx>=0.29.0",
@@ -90,6 +90,9 @@ docs = [
 [tool.hatch.version]
 path = "src/orss/__init__.py"
 
+# Puts the built Studio into the wheel, and fails a wheel build without it (hatch_build.py).
+[tool.hatch.build.hooks.custom]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/orss"]
 force-include = { "examples" = "orss/examples" }
@@ -97,7 +100,7 @@ force-include = { "examples" = "orss/examples" }
 [tool.hatch.build.targets.sdist]
 # Source only: the test suite needs repository files (mise.toml, CI workflow, docs) that an
 # sdist does not carry, so tests run from a git checkout, not from an extracted sdist.
-include = ["src/orss", "examples", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/orss", "examples", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "hatch_build.py"]
 
 # ---------------------------------------------------------------- ruff
 
