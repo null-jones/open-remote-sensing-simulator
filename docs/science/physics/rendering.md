@@ -177,7 +177,8 @@ piloted. `orss.render.load` holds the model that turns the pilot into bytes. Aga
 peak of the tile at the centre of the image the estimate was 1.2 to 2.3 times it in 14 cases, few to
 400 spectra, leaves at 16 to 256 samples, a grove and a worn car park
 (`uv run python scripts/tile_memory.py`; macOS arm64, 2026-12-23, Python tracer). It was not
-fitted or checked on Linux.
+fitted or checked on Linux. With the Rust loop (`ORSS_CORE=rust`), which holds less, the
+estimate was 1.1 to 2.3 times the peak in five of those cases.
 
 A tile estimated above 2 GiB (`TILE_LIMIT_BYTES`) is traced as tiles of a half, a quarter or an
 eighth of the side (16 px at least). The limit is a constant and the pilot is drawn from the
@@ -190,6 +191,11 @@ a history's spectra are multiplied in the order of the first path that met them.
 split therefore differs in the last bit from the same run in ORSS before this version. The Rust
 loop (`ORSS_CORE=rust`) may hold 2 GiB a tile by its own count before it leaves a tile to the
 Python tracer, so those tiles are the same on every machine too.
+
+The cost, in CPU time on small images at 64 samples (medians of seven alternating pairs on a busy
+machine): the pilot takes 1.3 to 2.4 s on a grove, a worn car park and a worn lawn, once when a
+run is planned and once by the renderer, so under 1 % of a full-size run of those scenes. Splitting
+one tile into four changed the time by -4 % (grove) to +10 % (lawn).
 `estimate_render(..., histories=renderer.history_load())`
 gives the peak and the tiles in flight before tracing; `orss run` and `orss check` allow for the
 process, the tile budget and the run's own arrays. It counts 550 bytes for each triangle of an
