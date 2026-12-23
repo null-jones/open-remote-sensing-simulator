@@ -437,3 +437,9 @@ def test_the_works_stand_in_plots_beside_the_road(seed: int) -> None:
         assert any(p[0] < building.x < p[2] and p[1] < building.y < p[3] for p in land.plots)
     for x, y, _, _ in trees(seed, land, MAX_TREES):
         assert not any(p[0] < x < p[2] and p[1] < y < p[3] for p in land.plots)
+
+
+@pytest.mark.parametrize("condition", [0.001, 0.01, 0.02, 0.05])
+def test_wp213k_a_little_wear_gives_a_valid_scene(condition: float) -> None:
+    for seed in (1, 7483537521713639):
+        spec_of(container_terminal(seed=seed, condition=condition))
