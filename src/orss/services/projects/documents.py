@@ -34,7 +34,7 @@ from orss.errors import (
     SpecValidationError,
 )
 from orss.scene.catalog import MaterialCatalog
-from orss.scene.spec.models import SceneSpec, TableLayout
+from orss.scene.spec.models import SceneSpec
 from orss.services._common import (
     BIDI_CHARACTERS,
     DEFAULT_PAGE,
@@ -176,19 +176,6 @@ def _catalog() -> MaterialCatalog:
     return MaterialCatalog.of(classes=load_taxonomy().classes)
 
 
-def _is_file_below(base: Path, relative: str) -> bool:
-    """Whether ``relative`` names a regular file below ``base``, through no symbolic link."""
-    parts = PurePosixPath(relative).parts
-    walked = base
-    if not parts or ".." in parts or PurePosixPath(relative).is_absolute():
-        return False
-    for part in parts:
-        walked = walked / part
-        if walked.is_symlink():
-            return False
-    return walked.is_file()
-
-
 def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
     """A warning for every mesh or table the scene names that is not a file under
     ``documents/scenes``."""
@@ -223,9 +210,9 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
                 )
             )
     for key, entry in scene.scatter.items():
-        if not isinstance(entry.layout, TableLayout) or len(issues) >= MAX_ISSUES:
+        path = getattr(entry.layout, "path", None)  # only a table layout names a file
+        if path is None or len(issues) >= MAX_ISSUES:
             continue
-        path = entry.layout.path
         if not _is_file_below(base, path):
             issues.append(
                 Issue(
@@ -241,6 +228,19 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
                 )
             )
     return issues
+
+
+def _is_file_below(base: Path, relative: str) -> bool:
+    """Whether ``relative`` names a regular file below ``base``, through no symbolic link."""
+    parts = PurePosixPath(relative).parts
+    walked = base
+    if not parts or ".." in parts or PurePosixPath(relative).is_absolute():
+        return False
+    for part in parts:
+        walked = walked / part
+        if walked.is_symlink():
+            return False
+    return walked.is_file()
 
 
 def _reference(
