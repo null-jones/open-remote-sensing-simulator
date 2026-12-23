@@ -14,6 +14,9 @@ proposed):
 - **Keyed noise groups** (WP-1.10h): the noise estimate is made per block from the tile's groups.
 - **Still held for every pixel**: the accumulator's two masks, which pixels are in shadow and
   the 8-bit picture, 8 bytes in all.
+- **Peak memory, measured** (step 4; 2048 columns, 3 bands, 8 samples, macOS footprint):
+  1.85 GB at 1024 rows, 2.0 GB at 4096 rows. A block is assembled a few rows at a time, as a
+  strip is; a whole block at once peaked near 3.7 GB.
 - **Step 5**: the environment must exist before the first block, because the view assembler and
   the noise factors are made from it. The first pass returns a named set of means (ADR-0007).
 

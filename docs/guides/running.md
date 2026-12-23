@@ -166,7 +166,8 @@ A large run is written as it is rendered. When its scratch files would pass 8 GB
 states its `surroundings`, has no sensor blur and writes `radiance`, tiles are assembled in
 blocks and go straight into the product: no scratch files, the same values (to 1 part in a
 million) and digital numbers. It needs the disk the product takes and memory that grows by
-8 bytes a pixel. Every other run keeps the whole image in scratch files until it is assembled.
+8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
+2048 x 1024 pixels and 2.0 GB for 2048 x 4096. Every other run keeps the whole image in scratch files until it is assembled.
 
 A run whose product could not be written or read back is refused too, by `orss check` as well as
 by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
