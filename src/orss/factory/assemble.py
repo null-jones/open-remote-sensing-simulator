@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 
 from orss.factory.checks import (
     file_digests,
+    is_for_release,
     read_json,
     read_png,
     set_report,
@@ -171,6 +172,7 @@ def assemble(
     report["complete"] = len(linked) == wanted and not failures
     report["warnings"] = list(warnings)
     report["stopped"] = stopped
+    report["for_release"] = is_for_release(report)
     _write_json(out / "check.json", report)
     if linked:
         contact_sheet(linked).save(out / "contact_sheet.png")

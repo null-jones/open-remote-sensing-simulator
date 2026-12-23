@@ -37,6 +37,7 @@ __all__ = [
     "damaged_files",
     "file_digests",
     "hash_record",
+    "is_for_release",
     "noise_problems",
     "read_json",
     "read_png",
@@ -436,6 +437,15 @@ def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -
     ]
     fails += [f"{', '.join(keys)} are the same scene" for keys in scenes.values() if len(keys) > 1]
     return fails
+
+
+def is_for_release(report: Mapping[str, Any]) -> bool:
+    """Whether a set may be released: complete, no check failed, no chip too noisy and no
+    input of the chips limited. The one place that decides it; ``check.json`` states it as
+    ``for_release``, and the command and the job report what it states."""
+    return bool(report["complete"]) and not (
+        report["fails"] or report["release"] or report["warnings"]
+    )
 
 
 def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:

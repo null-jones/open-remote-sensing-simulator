@@ -1,6 +1,7 @@
 """WP-2.7 adapters: a dataset built, watched and read over HTTP, with a stand-in renderer."""
 
 import io
+import json
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -13,6 +14,7 @@ from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 
 from orss.services.dataset_jobs import DATASET_BUILD_SPEC, register_dataset_operation
+from orss.services.datasets import check_dataset
 from orss.services.jobs.registry import DEFAULT_REGISTRY
 
 ROOT = Path(__file__).parents[2]
@@ -200,16 +202,35 @@ def finished(api: httpx.Client) -> tuple[dict[str, Any], dict[str, Any]]:
     return report, api.get(f"/jobs/{job}/result").json()["result"]
 
 
-def test_wp27_a_noisy_set_is_not_for_release_in_report_and_result(
-    api: httpx.Client, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("env", "released"),
+    [({}, True), ({"ORSS_FAKE_NOISE": "0.5"}, False), ({"ORSS_FAKE_LIMITED": "1"}, False)],
+    ids=["clean", "noisy", "limited inputs"],
+)
+def test_wp27_check_file_command_job_report_and_result_agree_on_release(
+    api: httpx.Client,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, str],
+    released: bool,
 ) -> None:
-    monkeypatch.setenv("ORSS_FAKE_NOISE", "0.5")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
     assert save(api, "cars", document()).status_code == 201
     report, result = finished(api)
-    assert (result["complete"], result["for_release"]) == (True, False)
-    assert (report["complete"], report["for_release"]) == (True, False)
-    assert "above 0.85 of the sensor's" in report["why"]
-    assert "raise samples_per_pixel to about" in report["next_step"]
+    [check_file] = (tmp_path / "workspace").rglob("check.json")
+    said = {
+        "report": report["for_release"],
+        "result": result["for_release"],
+        "check.json": json.loads(check_file.read_text())["for_release"],
+        "checked again": check_dataset(check_file.parent)["for_release"],
+    }
+    assert said == dict.fromkeys(said, released)
+    assert (report["complete"], report["failed_checks"]) == (True, 0)
+    if "ORSS_FAKE_NOISE" in env:  # the noise is the only thing in the way
+        assert report["warnings"] == []
+        assert "above 0.85 of the sensor's" in report["why"]
+        assert "raise samples_per_pixel to about" in report["next_step"]
 
 
 def test_wp27_limited_inputs_are_not_for_release(
@@ -245,17 +266,20 @@ def test_wp27_the_parameter_and_the_pinned_dataset_must_agree(api: httpx.Client)
 
 
 def test_wp27_the_job_builds_the_pinned_revision(
-    api: httpx.Client, monkeypatch: pytest.MonkeyPatch
+    api: httpx.Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("ORSS_FAKE_CHIP_S", "0.5")
-    assert save(api, "first", document(count=2)).status_code == 201
+    gate = tmp_path / "go"
+    monkeypatch.setenv("ORSS_FAKE_WAIT_FILE", str(gate))
     assert save(api, "cars", document(count=2)).status_code == 201
     head = api.get("/projects/p/documents/dataset/cars").json()["revision"]
-    # a second job waits in the queue while its document is saved again
-    running = submit(api, "first").json()["job_id"]
-    queued = submit(api, "cars").json()["job_id"]
+    job = submit(api, "cars").json()["job_id"]
+    # saved again while the worker has not read it yet
     changed = {"content": document(count=3), "base_revision": head["revision_id"]}
     assert api.put("/projects/p/documents/dataset/cars", json=changed).status_code in (200, 201)
-    for job in (running, queued):
-        assert wait(api, job)["state"] == "succeeded"
-    assert api.get(f"/jobs/{queued}/result").json()["result"]["chips"] == 2
+    gate.touch()
+    assert wait(api, job)["state"] == "succeeded"
+    assert api.get(f"/jobs/{job}/result").json()["result"]["chips"] == 2
+    report = api.get(f"/jobs/{job}/dataset").json()
+    assert (report["dataset"], report["wanted"], report["chips"]) == ("cars", 2, 2)
+    [built] = (tmp_path / "workspace").rglob("dataset.yaml")
+    assert "\ncount: 2\n" in built.read_text()

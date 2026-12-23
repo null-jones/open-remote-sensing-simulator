@@ -31,7 +31,14 @@ from pydantic import ValidationError
 from orss import rust_core
 from orss.errors import OrssError, SpecValidationError
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
-from orss.factory.checks import damaged_files, file_digests, hash_record, read_json, set_report
+from orss.factory.checks import (
+    damaged_files,
+    file_digests,
+    hash_record,
+    is_for_release,
+    read_json,
+    set_report,
+)
 from orss.factory.chip import export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
 from orss.factory.draws import SceneDraw, draw_facts, draw_scene
@@ -446,10 +453,8 @@ class BuildReport:
     """What is wrong with the inputs of every chip."""
     stopped: str = ""
     """Why the build ended before its last chip, if it did."""
-
-    @property
-    def for_release(self) -> bool:
-        return self.ok and not self.release and not self.warnings
+    for_release: bool = False
+    """As ``check.json`` states it (:func:`~orss.factory.checks.is_for_release`)."""
 
     @property
     def ok(self) -> bool:
@@ -744,6 +749,7 @@ def _build(
         noise_summary(report),
         warnings,
         stopped,
+        report["for_release"],
     )
 
 
@@ -775,6 +781,7 @@ def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
     fails += _manifest_problems(folder, chips)
     fails += _split_file_problems(folder, chips)
     report["complete"] = set(chips) == {_chip_id(i) for i in range(spec.count)}
+    report["for_release"] = is_for_release(report)
     return report
 
 

@@ -211,7 +211,7 @@ The folder:
 | `annotations/<split>.json` | COCO for the split; `file_name` is relative to the folder |
 | `manifest.jsonl` | id, split, recipe, input hash, value hashes and file hashes of each chip |
 | `failures.jsonl` | the chips that failed |
-| `check.json` | checks and statistics |
+| `check.json` | checks and statistics; `for_release` says whether the set may be released |
 | `contact_sheet.png` | up to 40 chips with their vehicle boxes |
 | `README.md` | the dataset card: splits, how good the numbers are (samples, noise per band, spectra completed by estimate), labels, limits, credits by publication |
 | `dataset.yaml`, `dataset.json` | the document, and the cache key |

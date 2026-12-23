@@ -481,10 +481,7 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
     total = sum(classes.values()) or 1.0
     return DatasetReport(
         complete=check["complete"],
-        for_release=check["complete"]
-        and not check["fails"]
-        and not check["release"]
-        and not check.get("warnings"),
+        for_release=check["for_release"],
         why=why,
         next_step=step,
         warnings=tuple(_json(folder / "dataset.json").get("warnings", ())),

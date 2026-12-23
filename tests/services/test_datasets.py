@@ -852,3 +852,27 @@ def test_wp27_the_code_fingerprint_reads_the_package_s_yaml(
         (tmp_path / "errors.yaml").write_text(text)
         found.append(datasets._code_fingerprint.__wrapped__())
     assert found[0] != found[1]
+
+
+def test_wp27_noise_alone_keeps_a_built_set_from_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(datasets, "input_warnings", lambda: ())
+    said = {}
+    for name, noise in (("quiet", 1e-4), ("noisy", 0.5)):
+        report = build_dataset(
+            small(1),
+            tmp_path / name,
+            cache=tmp_path / f"{name}.cache",
+            render=partial(fake_render, noise=noise),
+        )
+        assert (report.complete, report.fails, report.warnings) == (True, (), ())
+        assert bool(report.release) == (name == "noisy")
+        printed = cli("check", str(tmp_path / name), "--json").output
+        said[name] = {
+            report.for_release,
+            json.loads((tmp_path / name / "check.json").read_text())["for_release"],
+            check_dataset(tmp_path / name)["for_release"],
+            json.loads(printed[printed.index("{") :])["for_release"],
+        }
+    assert said == {"quiet": {True}, "noisy": {False}}
