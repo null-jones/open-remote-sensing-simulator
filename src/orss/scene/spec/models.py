@@ -1631,8 +1631,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
                             Problem(
                                 (*path, "detail", slot),
                                 IssueCode.INVALID_VALUE,
-                                f"slot {slot[:80]!r} has the layered material {name[:80]!r}; "
-                                "a map needs a material with a 'reflectance' on its slot",
+                                f"slot {slot[:80]!r} has the material {name[:80]!r} (layered, glass or "
+                                "metal); a map needs one with a 'reflectance' on its slot",
                                 name,
                             )
                         )

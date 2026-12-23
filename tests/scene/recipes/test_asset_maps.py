@@ -213,3 +213,11 @@ def test_maps_scaled_down_are_not_judged_by_the_rating_of_the_full_maps(
     )
     assert rated.drawn(True, 64).assets["block_brick"].finest_pixel_m == 0.1
     assert rated.drawn(True, 32).assets["block_brick"].finest_pixel_m == 0.3
+
+
+def test_with_glossy_the_windows_a_map_draws_stay_matte(library: AssetLibrary) -> None:
+    """A map cannot mix in glass, so ``glossy`` must not make a mapped building unrenderable."""
+    document = car_park(library, bays=20, seed=1, glossy=True)
+    material = document["details"]["block_brick"]["wall"]["mix"]["material"]
+    assert "reflectance" in document["materials"][material]
+    spec_of(document)

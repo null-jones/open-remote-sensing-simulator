@@ -329,11 +329,24 @@ class Materials:
             role = _MATTE.get(role, role)
         if role in self._ids:
             return self._ids[role]
-        source = self._classes.get(role, self._roles.get(role))
         if self._glossy and role in GLOSSY and role not in self._classes:
             self.table[role] = dict(GLOSSY[role])
             self._ids[role] = role
             return role
+        return self._add(role, role)
+
+    def matte(self, role: str) -> str:
+        """The id of a matte material of a role, for where a map mixes it in: a map has no
+        glint, so windows drawn by one stay matte with ``glossy``."""
+        if not self._glossy or role not in GLOSSY or role in self._classes:
+            return self(role)
+        plain = _MATTE.get(role, role)
+        key = f"matte_{plain}"
+        return self._ids[key] if key in self._ids else self._add(plain, key)
+
+    def _add(self, role: str, key: str) -> str:
+        """Add the matte material of ``role`` to the table, remembered as ``key``."""
+        source = self._classes.get(role, self._roles.get(role))
         if source is None:
             name = f"illustrative_{role}"
             self.illustrative.append(name)
@@ -343,13 +356,13 @@ class Materials:
                 "values": list(_ILLUSTRATIVE[role][1]),
             }
         else:
-            name = role
+            name = key
             if ":" in source:
                 spectrum = {"type": "library", "spectrum_ids": [source]}
             else:
                 spectrum = {"type": "class", "class": source, "draw": "per_scene"}
         self.table[name] = {"reflectance": spectrum}
-        self._ids[role] = name
+        self._ids[key] = name
         return name
 
 

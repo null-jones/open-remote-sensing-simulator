@@ -167,8 +167,12 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
             continue
         maps = slot.maps
         item: Document = {}
+        own = use(role_of(slot.material_class, asset.category))
+        if "reflectance" not in use.table[own]:
+            continue  # glass and metal reflect by their optical constants: nothing to map
         if maps.mix is not None:
-            item["mix"] = {"material": use(role_of(maps.mix_class)), "map": _named_map(maps.mix)}
+            material = use.matte(role_of(maps.mix_class))
+            item["mix"] = {"material": material, "map": _named_map(maps.mix)}
         if maps.brightness is not None:
             item["brightness"] = {"max_change": maps.limit, "map": _named_map(maps.brightness)}
         found[slot.name] = item

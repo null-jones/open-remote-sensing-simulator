@@ -889,3 +889,11 @@ def test_a_mix_map_alone_holds_on_every_bounce(tmp_path):
     # the later bounces that a fault would get wrong are far larger than what can be told apart
     shallow = render(tmp_path, plain, depth=1, spp=256)[1].transfer(WL).k_dir.mean((0, 1))
     assert np.all(theirs.mean(0) - shallow > 20 * error)
+
+
+def test_a_map_that_mixes_in_glass_is_refused_by_name(tmp_path):
+    spec = scene(tmp_path, png(HALF), {"mix": "second"})
+    document = spec.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    document["materials"]["second"] = {"type": "glass", "glass": "clear", "thickness_mm": 4.0}
+    with pytest.raises(RenderError, match="not glass or metal"):
+        compile_scene(SceneSpec.model_validate(document), assets_dir=tmp_path)
