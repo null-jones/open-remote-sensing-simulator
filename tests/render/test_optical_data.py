@@ -3,6 +3,7 @@ were computed by a second reader of the same files (the coordinator's, on arriva
 panes and metals, by formulae written again in this file."""
 
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -43,6 +44,8 @@ def test_the_wheel_holds_them(tmp_path: Path) -> None:
         cwd=ROOT,
         check=True,
         capture_output=True,
+        # the built Studio is not part of what is tested here
+        env={**os.environ, "ORSS_WHEEL_WITHOUT_STUDIO": "1"},
     )
     (wheel,) = tmp_path.glob("*.whl")
     with zipfile.ZipFile(wheel) as archive:
