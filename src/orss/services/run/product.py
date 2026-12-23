@@ -51,7 +51,7 @@ def product_layers(
     image = (camera.rows, camera.columns)
     bands = len(bundle.sensor.band_table())
     cube = (*image, bands)
-    outputs = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+    outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
     if materials is None:
         materials = len(used_materials(bundle.expanded_scene))
     bit_depth = bundle.sensor.detector.bit_depth
