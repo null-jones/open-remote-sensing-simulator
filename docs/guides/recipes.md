@@ -217,8 +217,11 @@ hatches, and one with `trailer_semi_reefer` parks trailers east of the gate; nei
 anything else, and without them the places stay empty. There are no terminal tractors or reach
 stackers, for want of models. The water is an opaque surface.
 
-`--set surroundings_m=600` continues the sea, the shore and the roads beyond the terminal and adds
-paved yards, rough grass and up to 350 trees, enough to fill the frame of a 5 m satellite sensor.
+`--set surroundings_m=600` continues the scene far enough to fill the frame of a 5 m satellite
+sensor: a shore that bends, fields that share their borders with tracks and hedges between them,
+works in paved plots behind the road, roads that leave the picture, two small woods and up to 350
+trees. The buildings come from the asset library; without it the plots are bare. The place is
+invented.
 
 ## Limits
 

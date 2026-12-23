@@ -45,8 +45,10 @@ from orss.scene.recipes._place import (
 )
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.terminal_surroundings import (
+    QUAY_RUN_M,
     ROAD_X_M,
     land_plan,
+    roof_material,
     trees,
 )
 from orss.scene.recipes.terminal_surroundings import surfaces as far_surfaces
@@ -162,7 +164,7 @@ class ContainerTerminalParams(RecipeParams):
         default=0.0,
         ge=0,
         le=2000,
-        description="How far sea, shore, roads, yards, grass and trees reach beyond the terminal "
+        description="How far shore, fields, works, roads and trees reach beyond the terminal "
         "on each side; 600 fills the frame of a 5 m satellite sensor. 0: the terminal alone.",
     )
     pixel_m: float = Field(
@@ -708,11 +710,11 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     layers.append({"type": "markings", "name": "lane_lines", "material": white, "strokes": dashes,
                    "semantic_class": "road_marking"})  # fmt: skip
     layers.append({"type": "markings", "name": "quay_line", "material": yellow, "strokes": [
-        {"type": "segment", "start_m": xy(-wide, QUAY_EDGE_M + 1.6),
+        {"type": "segment", "start_m": xy(west, QUAY_EDGE_M + 1.6),
          "end_m": xy(half, QUAY_EDGE_M + 1.6), "width_m": 0.3}
     ], "semantic_class": "road_marking"})  # fmt: skip
     area("coping", use.tone("coping", "concrete", "dirt", 0.35),
-         _rectangle(-wide, QUAY_EDGE_M, half, QUAY_EDGE_M + 0.9))  # fmt: skip
+         _rectangle(west, QUAY_EDGE_M, half, QUAY_EDGE_M + 0.9))  # fmt: skip
     if c > 0:
         area("dirt", use("grime"), yard_box,
              coverage=curve(c, 0.04, 0.12), scales=(3.0, 0.7, 0.2), softness=1.0)  # fmt: skip
@@ -732,8 +734,9 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     ]  # fmt: skip
     layers.append({"type": "markings", "name": "public_road_lines", "material": white,
                    "strokes": road, "semantic_class": "road_marking"})  # fmt: skip
+    west = -half - (QUAY_RUN_M if far else 0.0)  # where the quay ends
     sea_south = min(WATER_SOUTH_M - 10, QUAY_EDGE_M - far)
-    area("water", water, _rectangle(-wide, sea_south, wide, QUAY_EDGE_M),
+    area("water", water, _rectangle(-half, sea_south, half, QUAY_EDGE_M),
          label="water")  # fmt: skip
     if far > 0:  # the road from the gate crosses the verge
         area("gate_road", use("asphalt_dark"),
@@ -746,7 +749,7 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
                                 "scales_m": [30.0, 8.0, 1.5, 0.3]}},
         "layers": layers,
         "area": {"type": "rectangle", "center_m": [0.0, -4.0],
-                 "size_m": xy(2 * wide, 296.0 + 2 * far)},
+                 "size_m": xy(2 * wide + 20.0, 296.0 + 2 * far)},
     }  # fmt: skip
 
 
@@ -813,11 +816,26 @@ def _plant(
     library: AssetLibrary | None,
     use: Materials,
 ) -> None:
-    """Add the trees of the surroundings, up to the scene format's object limit."""
+    """Add the works' buildings and the trees of the surroundings."""
     land = land_plan(
         params.seed, params.surroundings_m, WIDTH_M / 2 + 8.0, QUAY_EDGE_M, FENCE_NORTH_M,
         PUBLIC_ROAD_M,
     )  # fmt: skip
+    for n, building in enumerate(land.buildings, 1):
+        asset = None if library is None else library.assets.get(building.asset)
+        if asset is None:  # no model, no building: a box would not pass for one
+            continue
+        entry = mesh_object(
+            asset, params.pixel_m, use, (building.x, building.y, 0.0), building.heading_deg,
+            "building",
+        )  # fmt: skip
+        for slot in asset.slots:
+            if slot.material_class.startswith("roof."):
+                entry["slots"][slot.name] = roof_material(use, building.roof)
+            elif slot.material_class in _CLASS_ROLES:
+                entry["slots"][slot.name] = use(_CLASS_ROLES[slot.material_class])
+        entry["instance_id"] = len(objects) + 1
+        objects[f"works_{n:03d}"] = entry
     species = matching(library, TREE_PIXEL_M, "vegetation", "tree", "conifer")
     pick = stream(params.seed, "tree_species")
     for n, (x, y, turn, scale) in enumerate(trees(params.seed, land, 4950 - len(objects)), 1):

@@ -20,7 +20,9 @@ from orss.scene.recipes.terminal import (
     CONTAINER_HEIGHT_M,
     CRANE_TIP_Y_M,
     CRANES_M,
+    FENCE_NORTH_M,
     NORTH_ROAD_M,
+    PUBLIC_ROAD_M,
     QUAY_EDGE_M,
     QUAY_ROAD_M,
     SHIP_M,
@@ -32,6 +34,15 @@ from orss.scene.recipes.terminal import (
     _repairs,
     footprint,
     terminal_layout,
+)
+from orss.scene.recipes.terminal_surroundings import (
+    MAX_TREES,
+    ROAD_X_M,
+    Land,
+    area_m2,
+    land_plan,
+    overlaps,
+    trees,
 )
 from orss.services.geometry.checks import check_geometry
 from orss.services.recipes import recipe_document
@@ -221,13 +232,70 @@ def test_the_surroundings_reach_as_far_as_asked_and_move_nothing() -> None:
     spec_of(wide)
     assert all(wide["objects"][key] == value for key, value in alone["objects"].items())
     added = [o for k, o in wide["objects"].items() if k not in alone["objects"]]
-    assert 100 < len(added) <= 350
+    assert 100 < len(added) <= 350  # trees only: no building stands in without a model
     assert len(wide["objects"]) <= 5000
     assert {o["semantic_class"] for o in added} == {"tree"}
     for tree in added:
         x, y, _ = tree["transform"]["translation_m"]
-        assert y > QUAY_EDGE_M + 20  # on land
+        assert y > -80  # on land
         assert not (abs(x) < 212 and -105 < y < 135)  # not on the terminal or the road
     size = wide["materials"]["terminal_ground"]["area"]["size_m"]
     assert size[0] > 1600
     assert size[1] > 1400
+
+
+def _plan(seed: int = 1, far_m: float = 600.0) -> Land:
+    return land_plan(seed, far_m, 220.0, QUAY_EDGE_M, FENCE_NORTH_M, PUBLIC_ROAD_M)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_fields_fill_the_land_and_share_their_borders(seed: int) -> None:
+    land = _plan(seed)
+    assert land == _plan(seed)
+    farmland = sum((e - w) * (n - s) for w, s, e, n in land.regions)
+    covered = sum(area_m2(f.outline) for f in land.fields)
+    assert covered == pytest.approx(farmland, rel=1e-4, abs=0)  # corners are rounded to 1 cm
+    areas = [area_m2(f.outline) for f in land.fields]
+    assert max(areas) <= 1.2e5
+    assert min(areas) >= 8e3
+    assert {b.kind for b in land.borders} == {"track", "hedge"}
+    assert len(land.borders) >= len(land.fields) - len(land.regions)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_the_coast_bends_and_the_roads_leave_the_picture(seed: int) -> None:
+    land = _plan(seed)
+    for coast in (land.west_coast, land.east_coast):
+        near = [y for x, y in coast if abs(x) <= 220 + 600]
+        assert max(near) - min(near) > 80
+    gate = [r for r in land.roads if r[0] == (ROAD_X_M, FENCE_NORTH_M)]
+    assert gate
+    ends = [r[-1] for r in land.roads]
+    assert any(y > FENCE_NORTH_M + 560 for _, y in ends)  # north, to the edge
+    assert any(abs(x) > 800 for x, _ in ends)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_the_works_stand_in_plots_beside_the_road(seed: int) -> None:
+    land = _plan(seed)
+    assert len(land.plots) >= 8
+    for n, plot in enumerate(land.plots):
+        assert plot[1] > PUBLIC_ROAD_M[1]
+        assert not any(overlaps(plot, other) for other in land.plots[n + 1 :])
+    for building in land.buildings:
+        assert any(p[0] < building.x < p[2] and p[1] < building.y < p[3] for p in land.plots)
+    for x, y, _, _ in trees(seed, land, MAX_TREES):
+        assert not any(p[0] < x < p[2] and p[1] < y < p[3] for p in land.plots)
+
+
+def test_a_library_building_stands_in_the_works(tmp_path: Path) -> None:
+    slots = [{"name": "roof", "material_class": "roof.metal_sheet"},
+             {"name": "walls", "material_class": "wall.concrete"}]  # fmt: skip
+    add_asset(tmp_path, "buildings", "warehouse_gable_long", (54.9, 33.0, 11.7), 0.05, slots)
+    built = container_terminal(AssetLibrary.open([tmp_path]), seed=1, surroundings_m=600)
+    works = [o for k, o in built["objects"].items() if k.startswith("works_")]
+    assert works
+    assert {o["semantic_class"] for o in works} == {"building"}
+    assert any(
+        name.startswith("illustrative_far_roof") for o in works for name in o["slots"].values()
+    )
