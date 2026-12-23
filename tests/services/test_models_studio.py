@@ -85,7 +85,7 @@ def test_a_failed_fetch_job_says_why(
     status = _failed(tmp_path, spec, {"models": ["bench_park"]})
     assert status.state == "failed"
     assert status.error is not None
-    assert status.error.details["reason"] == "wrong_content"
+    assert status.error.details.get("reason") == "wrong_content", status.error
 
 
 @pytest.mark.parametrize(
@@ -145,9 +145,11 @@ def test_the_run_check_reports_missing_models(
     assert "hatchback" in message or "saloon" in message or "van_full_size" in message
     assert not report.qualities.full.can_run
     assert report.qualities.full.reason == message
+    # a run file names its documents from its own folder: beside scenes/, as `orss check`
+    beside = root / "documents" / "check.yaml"
+    beside.write_text(get_document(root, "run", "car_park").text)
     with pytest.raises(SpecValidationError) as error:
-        check_run_file(root / "documents/runs/car_park.yaml")
-    print([(i.code, i.path, i.message) for i in error.value.issues])
+        check_run_file(beside)
     assert _missing(error.value.issues) == [message]
     _fetch(server, models.scene_requests(root, "car_park", switched_on))
     models.install_into_scene(root, "car_park", switched_on)

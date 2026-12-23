@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from orss import _os
 from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
@@ -277,8 +278,7 @@ class _Scrub:
 
     def text(self, value: str) -> str:
         for needle, name in self._pairs:
-            if needle in value:
-                value = value.replace(needle, name)
+            value = _os.replace_path(value, needle, name)
         return value
 
     def json(self, value: JsonValue) -> JsonValue:
@@ -333,11 +333,7 @@ def _touch(marker: Path) -> None:
     """Set ``marker``'s time of change to now, creating it; best effort, and never through a
     link."""
     with contextlib.suppress(OSError):
-        descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        try:
-            os.utime(descriptor)
-        finally:
-            os.close(descriptor)
+        _os.touch(marker)
 
 
 def _admit(
@@ -846,7 +842,7 @@ class JobRunner:
                 # The index entry before the job: a crash then leaves an entry without a job
                 # (removed when seen), never a job that no index knows.
                 self._store.place_entry(record, "queued")
-                staging.rename(paths.directory)
+                _os.rename(staging, paths.directory)
             except BaseException:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise

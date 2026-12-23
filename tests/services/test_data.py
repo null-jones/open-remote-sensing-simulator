@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 from tests.services.dataserver import CONTENT, Script, catalogue, serving
 
 import orss
+from orss import _os
 from orss._fsutil import try_lock
 from orss.errors import (
     DataBusyError,
@@ -447,7 +449,17 @@ def test_remove_refuses_a_linked_folder(server: Script, root: Path, tmp_path: Pa
     assert sorted(p.name for p in moved.iterdir()) == sorted(CONTENT)
 
 
-@pytest.mark.parametrize("make", ["link", "fifo", "folder"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        "link",
+        pytest.param(
+            "fifo",
+            marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no FIFOs"),
+        ),
+        "folder",
+    ],
+)
 @pytest.mark.parametrize("name", ["a.bin.part", "a.bin"])
 def test_only_plain_files_are_written_or_published(
     server: Script, root: Path, tmp_path: Path, make: str, name: str
@@ -542,7 +554,7 @@ def test_import_blames_the_source(
         return real(self, mode, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(Path, "open", opened)
-    with pytest.raises(DataError, match=f"cannot read {tmp_path / 'a.bin'}"):
+    with pytest.raises(DataError, match=re.escape(f"cannot read {tmp_path / 'a.bin'}")):
         import_data("tiny", tmp_path, catalogue(server), root=root)
 
 
@@ -561,10 +573,10 @@ def test_remove_fails(server: Script, root: Path, monkeypatch: pytest.MonkeyPatc
     """WP-2.14h AC3: a file that cannot be deleted is named."""
     get(server, root)
 
-    def refuse(self: Path, missing_ok: bool = False) -> None:
+    def refuse(path: Path, *, missing_ok: bool = False) -> None:
         raise PermissionError(errno.EACCES, "Permission denied")
 
-    monkeypatch.setattr(Path, "unlink", refuse)
+    monkeypatch.setattr(_os, "remove_file", refuse)
     with pytest.raises(DataError, match="cannot remove"):
         remove_data("tiny", catalogue(server), root=root)
 

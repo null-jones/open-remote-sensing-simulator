@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -29,6 +30,7 @@ def test_a_missing_key_says_how_to_make_the_file(tmp_path: Path) -> None:
         hitran.read_api_key({}, tmp_path / "absent")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no mode to open to others")
 def test_a_key_file_others_can_read_is_refused(key_file: Path) -> None:
     key_file.chmod(0o644)
     with pytest.raises(GasBuildError, match="other users"):

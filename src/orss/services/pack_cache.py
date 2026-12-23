@@ -29,6 +29,7 @@ from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 
+from orss import _os
 from orss._folders import cache_dir
 from orss._fsutil import try_lock
 from orss.errors import MaterialError
@@ -117,7 +118,7 @@ def _trim(root: Path, limit_bytes: int) -> None:
     entries: list[tuple[float, int, Path]] = []
     with contextlib.suppress(OSError):
         for folder in root.iterdir():
-            if not _FOLDER_NAME.fullmatch(folder.name) or folder.is_symlink():
+            if not _FOLDER_NAME.fullmatch(folder.name) or _os.is_link_path(folder):
                 continue
             for path in folder.iterdir():
                 if _ENTRY_NAME.fullmatch(path.name):
@@ -140,7 +141,7 @@ def _entry(kind: str, sources: Sequence[Path]) -> Path | None:
 
 
 def _read(path: Path) -> MaterialPack | None:
-    if not path.is_file() or path.is_symlink():
+    if not path.is_file() or _os.is_link_path(path):
         return None
     try:
         pack = MaterialPack.load(path)
@@ -155,7 +156,7 @@ def _read(path: Path) -> MaterialPack | None:
 
 def _share_in(fd: int) -> float | None:
     with contextlib.suppress(OSError, ValueError):
-        share = float(os.pread(fd, 16, 0))
+        share = float(_os.pread(fd, 16, 0))
         if 0.0 <= share <= 1.0:
             return share
     return None
@@ -171,7 +172,7 @@ def _building_into(
             check()
         if fd is not None and share is not None:
             with contextlib.suppress(OSError):
-                os.pwrite(fd, f"{min(max(share, 0.0), 1.0):.4f}\n".encode(), 0)
+                _os.pwrite(fd, f"{min(max(share, 0.0), 1.0):.4f}\n".encode(), 0)
         if progress is not None:
             progress(share)
 

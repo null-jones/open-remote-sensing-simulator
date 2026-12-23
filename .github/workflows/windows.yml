@@ -11,7 +11,7 @@ on:
         type: string
         default: >-
           tests/test_os.py tests/test_fsutil.py tests/services tests/io
-          tests/materials/test_pack_save.py tests/cli tests/api tests/mcp
+          tests/materials/test_pack_save.py tests/cli tests/api tests/mcp tests/factory
 
 permissions:
   contents: read
@@ -44,6 +44,14 @@ jobs:
         shell: bash
         env:
           TESTS: ${{ inputs.tests }}
+          # many tests read and write UTF-8 files without saying so; the library may not
+          # (tests/test_os.py), and is not excused by this
+          PYTHONUTF8: "1"
         run: |
           if [ "$TESTS" = all ]; then TESTS=tests; fi
-          mise run test -- $TESTS --no-cov --maxfail=2000 --tb=long -rfEs -o faulthandler_timeout=300
+          more="--no-cov --maxfail=2000 --tb=long -rfEs -o faulthandler_timeout=300"
+          status=0
+          mise run test -- $TESTS $more || status=1
+          # as a user's console has it: UTF-8 not forced on every file and stream
+          env -u PYTHONUTF8 mise run test -- tests/cli tests/services/jobs $more || status=1
+          exit $status

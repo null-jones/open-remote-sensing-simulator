@@ -509,6 +509,6 @@ def test_zarr_metadata_is_checked_at_the_size_that_is_stored(
     product = make_product(georeference=True)
     store = write_zarr(product, tmp_path, "s.zarr")
     on_disk = {
-        str(p.relative_to(store)): p.stat().st_size for p in sorted(store.rglob("zarr.json"))
+        p.relative_to(store).as_posix(): p.stat().st_size for p in sorted(store.rglob("zarr.json"))
     }
     assert seen == [on_disk]

@@ -42,7 +42,7 @@ class AssetFiles:
         if self.directory is None:
             raise RenderError(f"pass assets_dir: the scene refers to the file {relative!r}")
         parts = relative.split("/")
-        if any(p in ("", ".", "..") or "\\" in p or "\0" in p for p in parts):
+        if any(p in ("", ".", "..") or "\\" in p or ":" in p or "\0" in p for p in parts):
             raise RenderError(f"{relative[:120]!r} is not a plain relative path")
         limit = min(MAX_MESH_BYTES, self._budget)
         try:

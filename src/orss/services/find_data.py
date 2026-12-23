@@ -40,7 +40,6 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
-import stat
 import subprocess
 import sys
 import threading
@@ -52,6 +51,7 @@ from pathlib import Path
 from typing import Literal
 
 import orss
+from orss import _os
 from orss._folders import data_dir, included_dir
 from orss.services import settling
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
@@ -585,7 +585,7 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
         models = _switched(ASSET_VARIABLE, environ)
     elif not library.is_dir():
         models = Finding(ASSET_VARIABLE, note=f"none in {data / 'assets'}")
-    elif not _only_this_user_writes(library):
+    elif not _os.only_this_user_writes(library):
         models = Finding(ASSET_VARIABLE, note=f"other users can write to {library}")
     else:
         models = Finding(ASSET_VARIABLE, library, note="in the data folder")
@@ -771,17 +771,6 @@ def _gas_file(
     return replace(found, variable=GAS_VARIABLE)
 
 
-def _only_this_user_writes(path: Path) -> bool:
-    if sys.platform == "win32":
-        return False  # no owner and mode to judge by
-    try:
-        status = path.stat()
-    except OSError:
-        return False
-    others = stat.S_IWGRP | stat.S_IWOTH
-    return status.st_uid in (os.getuid(), 0) and not status.st_mode & others
-
-
 def _models(root: Path, environ: Mapping[str, str]) -> Finding:
     if ASSET_VARIABLE in environ:
         return _switched(ASSET_VARIABLE, environ)
@@ -792,6 +781,6 @@ def _models(root: Path, environ: Mapping[str, str]) -> Finding:
     if _project_name(repository) != ASSET_PACKAGE:
         return Finding(ASSET_VARIABLE, note=f"{repository} is not the {ASSET_PACKAGE} repository")
     checked = (repository, library, repository / "pyproject.toml")
-    if not all(_only_this_user_writes(p) for p in checked):
+    if not all(_os.only_this_user_writes(p) for p in checked):
         return Finding(ASSET_VARIABLE, note=f"other users can write to {repository}")
     return Finding(ASSET_VARIABLE, library, note="beside the checkout")

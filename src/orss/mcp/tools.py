@@ -157,14 +157,15 @@ class WriteDocument(_Args):
 
 
 class NewScene(_Args):
-    recipe: Literal["car_park", "lawn"]
+    recipe: Literal["car_park", "lawn", "container_terminal"]
     parameters: dict[str, Any] = Field(
         default_factory=dict,
         description="All optional. Both: condition (0 new to 1 neglected), seed, spectra. "
-        "pixel_m (ground pixel the scene is meant for, default 0.1; it picks the detail of real "
-        "models). car_park: bays, rows, occupancy, standard (uk or us) and single effects such as "
-        "paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, depth_m, trees, dry_grass, "
-        "bare_soil, desire_width_m. A wrong name is answered with the list.",
+        "pixel_m (ground pixel the scene is meant for, default 0.1, for the terminal 0.2; it picks "
+        "the detail of real models). car_park: bays, rows, occupancy, standard (uk or us) and "
+        "single effects such as paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, "
+        "depth_m, trees, dry_grass, bare_soil, desire_width_m. container_terminal: fill, "
+        "max_tiers, traffic, surroundings_m. A wrong name is answered with the list.",
     )
     project: str | None = Field(
         default=None,

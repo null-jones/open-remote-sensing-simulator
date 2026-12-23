@@ -246,16 +246,17 @@ def _object_path(scene: SceneSpec, expanded: SceneSpec, pointer: str | None, mes
         pointer = f"/objects/{named[1]}"
     parts = pointer.split("/")
     if len(parts) > 2 and parts[1] == "objects" and parts[2] not in scene.objects:
-        for name in sorted(scene.scatter or {}, key=len, reverse=True):
-            if parts[2].startswith(name):
-                copy = expanded.objects.get(parts[2])
-                if "detail" not in parts or copy is None:
-                    return f"/scatter/{name}"
-                for number, choice in enumerate(scene.scatter[name].choices):
-                    if (choice.geometry, choice.detail) == (copy.geometry, copy.detail):
-                        rest = "/".join(parts[3:])
-                        return f"/scatter/{name}/choices/{number}/{rest}"
+        # A copy is ``<entry>-<number or row id>``, and neither of those holds a '-'.
+        name = parts[2].rpartition("-")[0]
+        if name in (scene.scatter or {}):
+            copy = expanded.objects.get(parts[2])
+            if "detail" not in parts or copy is None:
                 return f"/scatter/{name}"
+            for number, choice in enumerate(scene.scatter[name].choices):
+                if (choice.geometry, choice.detail) == (copy.geometry, copy.detail):
+                    rest = "/".join(parts[3:])
+                    return f"/scatter/{name}/choices/{number}/{rest}"
+            return f"/scatter/{name}"
     return pointer
 
 
@@ -639,7 +640,7 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
     """``(name, copies, triangles)`` of the largest set of like objects: a scatter entry, a
     group, or objects whose names differ only in a number."""
     found: dict[str, tuple[int, int]] = {}
-    scattered = sorted(document.scatter or {}, key=len, reverse=True)
+    scattered = document.scatter or {}
     stored = plan_storage(
         [len(m.faces) for m in scene.meshes],
         [i.mesh for i in scene.instances],
@@ -652,7 +653,7 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
         written = document.objects.get(name)
         if written is not None and written.group:
             key = written.group
-        elif written is None and (entry := next((s for s in scattered if name.startswith(s)), "")):
+        elif written is None and (entry := name.rpartition("-")[0]) in scattered:
             key = entry
         else:
             key = re.sub(r"[-_ ]?\d+$", "", name) or name

@@ -27,7 +27,10 @@ from orss.errors import (
 )
 from orss.io import ReadLimits, read_envi, read_zarr, write_envi, write_zarr
 
-not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+not_root = pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 
 
 # ------------------------------------------------------------------ item 3: read_zarr wraps OSError
@@ -300,12 +303,16 @@ def _newer_provenance_envi(tmp_path: Path) -> tuple[Path, None]:
 
 def _fifo_zarr(tmp_path: Path) -> tuple[Path, None]:
     path = tmp_path / "fifo.zarr"
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(path)
     return path, None
 
 
 def _fifo_envi(tmp_path: Path) -> tuple[Path, None]:
     path = tmp_path / "fifo.hdr"
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(path)
     return path, None
 

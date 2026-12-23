@@ -30,10 +30,11 @@ from typing import Any, Protocol
 
 import yaml
 
+from orss import _os
 from orss.errors import AssetLibraryError, DuplicateModelError, ModelsMissingError
 from orss.scene.recipes.library_roles import read_roles
 
-CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings")
+CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings", "containers", "ships")
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_ASSET_FILE_BYTES = 64 * 1024 * 1024
 MAX_ASSETS = 2000
@@ -331,12 +332,12 @@ def _plain_file(root: Path, path: Path) -> bool:
             return False
         current = current / part
         try:
-            mode = current.lstat().st_mode
+            info = current.lstat()
         except OSError:
             return False
-        if stat.S_ISLNK(mode):
+        if _os.is_link(info):
             return False
-    return stat.S_ISREG(mode)
+    return stat.S_ISREG(info.st_mode)
 
 
 class _ManifestLoader(yaml.SafeLoader):
@@ -663,7 +664,7 @@ def _differs(target: Path, data: bytes, name: str) -> bool:
     """Whether ``target`` still has to be written; refuses anything else than the same bytes."""
     if not os.path.lexists(target):
         return True
-    if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+    if _os.is_link_path(target) or not target.is_file() or target.read_bytes() != data:
         raise AssetLibraryError(
             f"{name} exists and differs from the library's file; it is not overwritten"
         )
@@ -684,10 +685,10 @@ def _put(target: Path, data: bytes, name: str) -> bool:
         except OSError:  # a file system without hard links
             if not _differs(target, data, name):
                 return False
-            part.replace(target)
+            _os.replace(part, target)
         return True
     finally:
-        part.unlink(missing_ok=True)
+        _os.remove_file(part, missing_ok=True)
 
 
 def _sources(asset: Asset, level: str, paths: list[str]) -> list[Path] | None:
@@ -768,7 +769,7 @@ def install_assets(
             current = base
             for part in relative.split("/"):
                 current = current / part
-                if current.is_symlink():
+                if _os.is_link_path(current):
                     raise AssetLibraryError(f"{relative}: there is a link in the way")
             if _differs(current, data, relative):
                 to_write.append(relative)

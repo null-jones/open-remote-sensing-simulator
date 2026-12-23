@@ -37,6 +37,7 @@ from typing import Any, BinaryIO, Literal
 import numpy as np
 from numpy.typing import NDArray
 
+from orss import _os
 from orss.errors import (
     CorruptProductError,
     InvalidProductError,
@@ -667,24 +668,24 @@ def _find_header(path: Path) -> Path:
                 hidden += 1
                 if hidden > _MAX_HIDDEN_ENTRIES:
                     raise UnsupportedProductError(
-                        f"{str(path)!r} holds more than {_MAX_HIDDEN_ENTRIES} hidden entries; "
+                        f"{_os.shown(path)} holds more than {_MAX_HIDDEN_ENTRIES} hidden entries; "
                         "pass the .hdr file itself to read one"
                     )
                 continue
             entries.append(entry.name)
             if len(entries) > _MAX_BUNDLE_ENTRIES:
                 raise UnsupportedProductError(
-                    f"{str(path)!r} is not a single ENVI bundle: it holds more than "
+                    f"{_os.shown(path)} is not a single ENVI bundle: it holds more than "
                     f"{_MAX_BUNDLE_ENTRIES} entries; pass the .hdr file itself to read one"
                 )
     headers = sorted(n for n in entries if n.endswith(HEADER_SUFFIX))
     if not headers and "zarr.json" in entries:
         raise UnsupportedProductError(
-            f"{str(path)!r} is a Zarr store, not an ENVI bundle; read it with read_zarr"
+            f"{_os.shown(path)} is a Zarr store, not an ENVI bundle; read it with read_zarr"
         )
     if len(headers) != 1:
         raise ProductNotFoundError(
-            f"ENVI bundle {str(path)!r} must hold exactly one .hdr file, found {len(headers)}"
+            f"ENVI bundle {_os.shown(path)} must hold exactly one .hdr file, found {len(headers)}"
         )
     stem = headers[0].removesuffix(HEADER_SUFFIX)
     allowed = {
@@ -695,7 +696,7 @@ def _find_header(path: Path) -> Path:
     extra = sorted(set(entries) - allowed)
     if extra:
         raise CorruptProductError(
-            f"{str(path)!r} is not a single ENVI bundle: besides {headers[0]!r} and its data "
+            f"{_os.shown(path)} is not a single ENVI bundle: besides {headers[0]!r} and its data "
             f"and provenance files it holds {extra[:5]}; remove them, or pass the .hdr file "
             "itself to read one"
         )
@@ -715,7 +716,7 @@ def _data_path(header_path: Path, is_orss: bool) -> Path:
         if candidate != header_path and os.path.lexists(candidate):
             return candidate
     raise MissingDataError(
-        f"no ENVI data file for {str(header_path)!r} (tried suffixes {list(suffixes)}): the "
+        f"no ENVI data file for {_os.shown(header_path)} (tried suffixes {list(suffixes)}): the "
         "bundle is incomplete"
     )
 
@@ -751,7 +752,7 @@ def _read_provenance(
     if not os.path.lexists(header_path.parent / name):
         raise CorruptProductError(
             f"the header names provenance file {name!r}, which is missing from "
-            f"{str(header_path.parent)!r}: the bundle is incomplete"
+            f"{_os.shown(header_path.parent)}: the bundle is incomplete"
         )
     data = read_untrusted(header_path.parent / name, "provenance file", limits.max_metadata_bytes)
     if hashlib.sha256(data).hexdigest() != expected.strip().lower():
@@ -976,7 +977,7 @@ def read_envi(
             ignore_unbound_provenance=ignore_unbound_provenance,
         )
     except OSError as exc:
-        raise ProductAccessError(f"cannot read ENVI product {str(path)!r}: {exc}") from exc
+        raise ProductAccessError(f"cannot read ENVI product {_os.shown(path)}: {exc}") from exc
 
 
 def _identity(directory: Path) -> tuple[int, int] | None:
@@ -1030,7 +1031,7 @@ def _read_envi(
         if size != expected:
             mismatch = TruncatedDataError if size < expected else CorruptProductError
             raise mismatch(
-                f"ENVI data file {str(data_path)!r} is {size} bytes, but the header declares "
+                f"ENVI data file {_os.shown(data_path)} is {size} bytes, but the header declares "
                 f"{expected} (offset {header.header_offset} + {header.lines} lines x "
                 f"{header.samples} samples x {header.bands} bands x {header.dtype.itemsize} bytes)"
             )
@@ -1068,7 +1069,8 @@ def _read_envi(
                     done += count
                 if digest is not None and digest.hexdigest() != expected_digest:
                     raise CorruptProductError(
-                        f"ENVI data file {str(data_path)!r} does not match the SHA-256 recorded "
+                        f"ENVI data file {_os.shown(data_path)} does not match the SHA-256 "
+                        "recorded "
                         "in its header ('orss data sha256'): the data file was replaced or "
                         "altered after the header was written. Do not trust this data or its "
                         "provenance"
@@ -1080,10 +1082,10 @@ def _read_envi(
                         marker = np.asarray(meta.ignore_sentinel).astype(raw.dtype)
                     raw[raw == marker] = np.nan
         except OSError as exc:
-            raise ProductAccessError(f"cannot read {str(data_path)!r}: {exc}") from exc
+            raise ProductAccessError(f"cannot read {_os.shown(data_path)}: {exc}") from exc
     if _identity(directory) != before:
         raise StoreChangedError(
-            f"the directory {str(directory)!r} was replaced while the product was being read; "
+            f"the directory {_os.shown(directory)} was replaced while the product was being read; "
             "read it again"
         )
     axes = {"bsq": (1, 2, 0), "bil": (0, 2, 1), "bip": (0, 1, 2)}[header.interleave]

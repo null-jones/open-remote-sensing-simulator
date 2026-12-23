@@ -45,6 +45,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 import orss
+from orss import _os
 from orss._folders import data_dir, included_dir
 from orss._fsutil import FILE_NAME_PATTERN, atomic_write, try_lock
 from orss.atmosphere.gas_build.lines import read_manifest
@@ -580,7 +581,7 @@ def _mode(path: Path) -> int | None:
 def _alone(name: str, folder: Path) -> Iterator[None]:
     """Be the only process that writes or removes this data set."""
     for path in (folder, _partial(folder)):
-        if path.is_symlink():
+        if _os.is_link_path(path):
             raise DataError(
                 f"{path} is a symbolic link; ORSS does not write or remove through a link in "
                 "place of the set's own folder. Put a folder there, or link a folder above it"
@@ -816,7 +817,7 @@ def _download(
     """Bring ``part`` to the full length of ``file``, going on from what it holds."""
     have = _size(part) or 0
     if have > file.bytes:
-        part.unlink()
+        _os.remove_file(part)
         have = 0
     report(have)
     if have == file.bytes:
@@ -845,7 +846,7 @@ def _download(
                 have += len(piece)
                 if have > file.bytes:
                     out.close()
-                    part.unlink()
+                    _os.remove_file(part)
                     raise DataVerificationError(
                         f"{file.file} is larger than the {file.bytes} bytes ORSS expects; it "
                         "was deleted. Update ORSS or try again later"
@@ -877,12 +878,12 @@ def _publish(dataset: DataSet, folder: Path) -> None:
         and not any(p.is_dir() for p in extras)
     ):
         for extra in extras:
-            extra.unlink()
-        staged.rename(folder)  # all at once
+            _os.remove_file(extra)
+        _os.rename(staged, folder)  # all at once
         return
     folder.mkdir(exist_ok=True)
     for name in wanted:
-        (staged / name).replace(folder / name)
+        _os.replace(staged / name, folder / name)
     with contextlib.suppress(OSError):
         staged.rmdir()
 
@@ -1018,14 +1019,14 @@ def get_data(
             )
             if _sha256(part, cancelled) == file.sha256:
                 break
-            part.unlink()
+            _os.remove_file(part)
             if resumed:  # what was kept from before may be what is wrong
                 continue
             raise DataVerificationError(
                 f"{file.file} has the wrong SHA-256 checksum (damaged or changed on the way); "
                 "it was deleted. Run again"
             )
-        part.replace(staged / file.file)
+        _os.replace(part, staged / file.file)
 
     return _install(dataset, data_root(root), fetch, progress=progress, cancelled=cancelled)
 
@@ -1086,7 +1087,7 @@ def import_data(
         digest = hashlib.sha256()
         have = 0
         with read:
-            temporary.unlink(missing_ok=True)  # a link there would be written through
+            _os.remove_file(temporary, missing_ok=True)  # a link there would be written through
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
             try:
@@ -1105,9 +1106,9 @@ def import_data(
                         report(min(have, file.bytes))
                 if have != file.bytes or digest.hexdigest() != file.sha256:
                     raise DataVerificationError(wrong % "wrong SHA-256 checksum")
-                temporary.replace(staged / file.file)
+                _os.replace(temporary, staged / file.file)
             finally:
-                temporary.unlink(missing_ok=True)
+                _os.remove_file(temporary, missing_ok=True)
 
     return _install(dataset, found, copy, progress=progress, cancelled=cancelled)
 
@@ -1180,10 +1181,10 @@ def _remove_built(built: BuiltData, root: Path) -> Removal:
         with _alone(built.name, root / built.folder):
             delete, keep = _built_for_removal(built, folder)
             for path in delete:
-                if path.is_dir() and not path.is_symlink():
-                    shutil.rmtree(path)
+                if path.is_dir() and not _os.is_link_path(path):
+                    _os.remove_tree(path)
                 else:
-                    path.unlink()
+                    _os.remove_file(path)
                 removed.append(path.name)
             with contextlib.suppress(OSError):
                 folder.rmdir()
@@ -1243,7 +1244,7 @@ def remove_data(
         with _alone(dataset.name, folder):
             delete, keep = _sort_for_removal(dataset, folder)
             for path in delete:
-                path.unlink()
+                _os.remove_file(path)
                 removed.append(path.name)
             for empty in (_partial(folder), folder):
                 with contextlib.suppress(OSError):

@@ -43,9 +43,13 @@ def test_asking_for_the_picture_is_seen_by_the_job(tmp_path: Path) -> None:
     assert age is not None
     assert age < 60.0
     os.utime(marker, (0, 0))
-    assert (reporter.preview_asked_age_s() or 0.0) > 3600.0
+    old = reporter.preview_asked_age_s()
+    assert old is not None
+    assert old > 3600.0
     _touch(marker)
-    assert (reporter.preview_asked_age_s() or 3600.0) < 60.0
+    again = reporter.preview_asked_age_s()  # 0.0 where the clock is coarse
+    assert again is not None
+    assert again < 60.0
 
 
 def test_the_mark_is_never_made_through_a_link(tmp_path: Path) -> None:

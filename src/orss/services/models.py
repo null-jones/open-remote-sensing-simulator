@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from orss._folders import data_dir
+from orss import _os
 from orss._fsutil import try_lock
 from orss.errors import (
     AssetLibraryError,
@@ -124,8 +124,11 @@ class SceneModels:
 
 def models_cache() -> Path | None:
     """Where fetched models go, or ``None`` if no data folder is known."""
-    root = data_dir()
-    return None if root is None else root / "models" / RELEASE
+    try:
+        root = data.data_root(None)
+    except DataError:  # no home directory
+        return None
+    return root / "models" / RELEASE
 
 
 def published_assets() -> AssetLibrary | None:
@@ -394,7 +397,7 @@ def install_into_scene(
     folder = Path(root)
     for part in ("documents", "scenes"):
         folder = folder / part
-        if folder.is_symlink():
+        if _os.is_link_path(folder):
             raise AssetLibraryError(f"documents/scenes: {part!r} is a link; nothing is written")
     return install_assets(document, library, folder)
 
@@ -494,18 +497,18 @@ def _fetch_one(
     folder = cache / entry.category / entry.id
     staging = cache / _STAGING
     for path in (cache, staging, folder.parent, folder, staging / entry.id):
-        if path.is_symlink():
+        if _os.is_link_path(path):
             raise DataError(f"{path} is a symbolic link; ORSS does not write through it")
     staging.mkdir(exist_ok=True)
     with _alone(staging, entry.id):
         work = staging / entry.id
         work.mkdir(exist_ok=True)
         unpacked = work / "files"
-        shutil.rmtree(unpacked, ignore_errors=True)  # left by a process that was killed
+        _os.remove_tree(unpacked, ignore_errors=True)  # left by a process that was killed
         done = 0
         for archive in archives:
             part = work / f"{archive.file}.part"
-            if part.is_symlink():
+            if _os.is_link_path(part):
                 raise DataError(f"{part} is a symbolic link; ORSS does not write through it")
             file = DataFile(
                 file=archive.file,
@@ -524,7 +527,7 @@ def _fetch_one(
                 report=part_report, cancelled=cancelled, timeout_s=timeout_s,
             )  # fmt: skip
             if data._sha256(part, cancelled) != archive.sha256:
-                part.unlink()
+                _os.remove_file(part)
                 raise DataVerificationError(
                     f"{archive.file} has the wrong SHA-256 checksum (damaged or changed on the "
                     "way); it was deleted. Run again"
@@ -537,11 +540,11 @@ def _fetch_one(
             _place(unpacked, folder)
         except ModelArchiveError:
             for archive in archives:
-                (work / f"{archive.file}.part").unlink(missing_ok=True)
+                _os.remove_file(work / f"{archive.file}.part", missing_ok=True)
             raise
         finally:
-            shutil.rmtree(unpacked, ignore_errors=True)
-        shutil.rmtree(work, ignore_errors=True)
+            _os.remove_tree(unpacked, ignore_errors=True)
+        _os.remove_tree(work, ignore_errors=True)
 
 
 def _unpack(
@@ -595,11 +598,11 @@ def _place(unpacked: Path, folder: Path) -> None:
     """Move the verified files to the model's folder."""
     folder.parent.mkdir(parents=True, exist_ok=True)
     if not folder.exists():
-        unpacked.rename(folder)  # all at once
+        _os.rename(unpacked, folder)  # all at once
         return
     for source in sorted(p for p in unpacked.rglob("*") if p.is_file()):
         target = folder / source.relative_to(unpacked)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if target.parent.is_symlink() or target.is_symlink():
+        if _os.is_link_path(target.parent) or _os.is_link_path(target):
             raise DataError(f"{target} is a symbolic link; ORSS does not write through it")
-        source.replace(target)
+        _os.replace(source, target)

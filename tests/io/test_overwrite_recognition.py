@@ -17,7 +17,10 @@ import orss.io._fs as fs
 from orss.errors import ProductWriteError, UnreplaceableTargetError
 from orss.io import read_envi, read_zarr, write_envi, write_zarr
 
-not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+not_root = pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 
 
 def accepts_marked(path: Path) -> str | None:
@@ -40,6 +43,8 @@ def _obstruct_file(path: Path) -> None:
 
 
 def _obstruct_fifo(path: Path) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(path)
 
 
@@ -151,35 +156,17 @@ def test_deletion_never_crosses_a_device_boundary(
     (old / "mnt").mkdir()
     (old / "mnt" / "data").write_text("belongs to another file system")
     before = tree_bytes(old)
-    real_scandir = os.scandir
+    real_stat = fs._os.entry_stat
 
-    class Entry:
-        def __init__(self, inner: os.DirEntry[str]) -> None:
-            self.inner = inner
-            self.name, self.path = inner.name, inner.path
+    def entry_stat(entry: os.DirEntry[str]) -> os.stat_result:
+        info = real_stat(entry)
+        if entry.name != "mnt":
+            return info
+        values = list(info)
+        values[2] += 1  # st_dev
+        return os.stat_result(values)
 
-        def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
-            info = self.inner.stat(follow_symlinks=follow_symlinks)
-            if self.name != "mnt":
-                return info
-            values = list(info)
-            values[2] += 1  # st_dev
-            return os.stat_result(values)
-
-    class Scan:
-        def __init__(self, path: Any) -> None:
-            self.scan = real_scandir(path)
-
-        def __enter__(self) -> Scan:
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            self.scan.close()
-
-        def __iter__(self) -> Any:
-            return (Entry(e) for e in self.scan)
-
-    monkeypatch.setattr(fs.os, "scandir", Scan)
+    monkeypatch.setattr(fs._os, "entry_stat", entry_stat)
     with (
         pytest.raises(UnreplaceableTargetError, match=r"another file system"),
         fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=accepts_marked),
@@ -362,3 +349,23 @@ def test_envi_bundle_with_a_hidden_file_is_not_replaced(tmp_path: Path) -> None:
     (bundle / ".DS_Store").write_bytes(b"\x00")
     read_envi(bundle)
     _refused_envi(tmp_path, bundle, match="more than the three files")
+
+
+@pytest.mark.parametrize("alive", [False, True])
+def test_the_next_overwrite_puts_back_what_a_killed_writer_left_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, alive: bool
+) -> None:
+    """WP-2.14e: killed between the two renames, the old product is only under a hidden name.
+    A writer that is still running is between them itself and is left alone."""
+    _old_product(tmp_path)
+    (tmp_path / "t").rename(tmp_path / ".t.0000109200000000.old")
+    monkeypatch.setattr(fs._os, "process_alive", lambda _: alive)
+
+    def write() -> None:
+        with fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=accepts_marked):
+            raise KeyboardInterrupt  # before the new product is put in place
+
+    with pytest.raises(KeyboardInterrupt):
+        write()
+    assert (tmp_path / "t").is_dir() is not alive
+    assert ("put back" in caplog.text) is not alive

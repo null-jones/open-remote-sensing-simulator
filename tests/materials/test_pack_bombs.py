@@ -130,6 +130,9 @@ def warmup(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return direct_pack(4, GRID).save(tmp_path_factory.mktemp("bombwarm") / "warm.parquet")
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 @pytest.mark.parametrize(
     ("column", "items", "limits"),
     [
@@ -156,6 +159,9 @@ def test_the_reviewers_bombs_cost_a_few_megabytes_to_refuse(
     assert report["delta_mb"] < 15
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 @pytest.mark.slow
 @pytest.mark.parametrize("column", LIST_COLUMNS)
 def test_every_list_column_bomb_costs_a_few_megabytes_to_refuse(

@@ -343,6 +343,9 @@ def probe(hostile: dict[str, Path], key: str) -> dict[str, Any]:
     return report
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 @pytest.mark.parametrize(
     ("key", "limit_name"),
     [
@@ -370,6 +373,9 @@ def test_hostile_small_file_is_refused_within_the_memory_budget(
     assert report["delta_mb"] < BUDGET_MB, report
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_probe_reads_a_valid_file_fully(hostile: dict[str, Path]) -> None:
     """WP-1.3d finding 6: the probe itself works: a valid file reads all its rows (guards the
     refusal tests above against a probe that always reports an error)."""

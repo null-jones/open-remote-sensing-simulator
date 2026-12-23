@@ -100,7 +100,8 @@ def _log_file() -> Path | None:
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / "studio.log"
         if path.is_file() and path.stat().st_size > _MAX_LOG_BYTES:
-            path.replace(path.with_suffix(".log.old"))
+            with contextlib.suppress(OSError):  # held by another ORSS on Windows
+                path.replace(path.with_suffix(".log.old"))
         path.touch(mode=0o600)
         with path.open("a", encoding="utf-8"):
             pass
