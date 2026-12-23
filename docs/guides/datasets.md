@@ -340,7 +340,7 @@ class, and there are no shares by class: the renderer gives shares by material, 
 is shared by objects of several classes. Ship, trees and the storage tank
 need an asset library. Markings have the class of the ground they are painted on. The samples
 (`samples_per_pixel.terminal`, default 32) rest on trial chips at 0.3 to 0.5 m with the default
-blur: sunlit ground needs about 14, vehicles about 200 and containers about 150 (neither held to
+blur: sunlit ground needs about 14, vehicles about 200 and containers about 160 at 0.3 to 0.4 m and 180 to 290 at 5 m (neither held to
 the rule; containers are dark paint and thin edges), and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
 of terminals only.
 
