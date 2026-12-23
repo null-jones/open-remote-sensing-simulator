@@ -197,12 +197,13 @@ test('a lost connection and a restarted server come back by themselves', async (
     const progress = page.getByRole('progressbar', { name: 'Progress' });
     await expect(progress).toBeVisible();
     await server.stop();
-    await expect(page.getByText('Server not reachable.')).toBeVisible();
+    const gone = page.getByRole('alert').filter({ hasText: 'ORSS isn’t answering.' });
+    await expect(gone).toContainText('Start orss serve again.');
     // What was last known stays on screen.
     await expect(bar(page)).toContainText('Simulating');
     const before = Number(await progress.getAttribute('aria-valuenow'));
     await server.start();
-    await expect(page.getByText('Server not reachable.')).toHaveCount(0);
+    await expect(gone).toHaveCount(0);
     await expect
       .poll(async () => Number(await progress.getAttribute('aria-valuenow')))
       .toBeGreaterThan(before);
