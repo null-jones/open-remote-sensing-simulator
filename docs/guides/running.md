@@ -66,7 +66,7 @@ in its data folder, with the same variables winning:
 | `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
 | `assets/` | a model library |
 
-| Folder | macOS | Linux | Windows (ORSS does not run there yet) |
+| Folder | macOS | Linux | Windows |
 |---|---|---|---|
 | Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
 | Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
@@ -353,7 +353,11 @@ print("\n".join(report.lines()))
 ## Windows
 
 ORSS runs on Windows x64 without WSL: `orss run`, `serve` and `mcp` are the same commands, and
-the Python renderer makes the images (the Rust core is not built there yet). What differs:
+the Python renderer makes the images (the Rust core is not built there yet). It is tried by the
+test suite on a Windows runner, not yet by a person at a Windows desktop. Never tried: the Web
+Studio in a browser there, Windows on ARM, a workspace on a network share, and paths longer
+than 260 characters. Unless long paths are switched on in Windows, expect such a path to fail:
+keep workspaces and outputs near the root of a drive. What differs:
 
 - A job's processes are held in a job object. Cancelling ends them at once, without first asking
   them to end, and nothing a job started survives it. If the job's supervising process dies, the

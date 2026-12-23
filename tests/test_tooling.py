@@ -589,7 +589,10 @@ def test_windows_workflow_runs_only_when_started(
     setup, smoke, tests = _commands(job)
     assert setup == "mise run setup"
     assert smoke == "mise exec -- uv run --locked orss --help"
-    assert tests.splitlines()[-1].startswith("mise run test -- $TESTS ")
+    assert "mise run test -- $TESTS $more || status=1" in tests
+    # once more as a user's console has it, and either failure fails the job
+    assert "env -u PYTHONUTF8 mise run test -- tests/cli tests/services/jobs " in tests
+    assert tests.splitlines()[-1] == "exit $status"
     # the chosen tests reach the shell as a variable, never as part of the script
     assert "${{" not in tests
 
