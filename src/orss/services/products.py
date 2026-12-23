@@ -370,7 +370,9 @@ def _layer_info(layer: ZarrLayer) -> LayerInfo:
         wavelength_nm=None if bands is None else bands.centre_nm,
         fwhm_nm=None if bands is None else bands.fwhm_nm,
         band_names=None if bands is None else bands.names,
-        true_colour_bands=None if bands is None else true_colour_bands(bands.centre_nm),
+        true_colour_bands=None
+        if bands is None
+        else true_colour_bands(bands.centre_nm, bands.fwhm_nm),
         nodata="NaN" if isinstance(nodata, float) else nodata,
         description=layer.description,
         is_label=_is_label(layer),

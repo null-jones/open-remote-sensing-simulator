@@ -52,6 +52,10 @@ def _largest(fills: Sequence[Mapping[str, object]], key: str) -> Mapping[str, ob
     return max(known, key=lambda f: cast("float", f[key])) if known else None
 
 
+def _spectra(count: int) -> str:
+    return f"{count} {'spectrum' if count == 1 else 'spectra'}"
+
+
 def fill_note(
     fills: Sequence[Mapping[str, object]],
     bands: Sequence[_Band],
@@ -68,16 +72,24 @@ def fill_note(
         return None
     affected, in_water = _affected(fills, bands)
     classes = sorted({str(f["class"]) for f in fills})
+    count = len({f["spectrum_id"] for f in fills})
     text = (
-        f"{len({f['spectrum_id'] for f in fills})} spectra ({', '.join(classes)}) lack some "
-        "wavelengths this run needs and were completed by estimate (provenance 'gap_fills'); "
+        f"{_spectra(count)} ({', '.join(classes)}) {'lacks' if count == 1 else 'lack'} some "
+        f"wavelengths this run needs and {'was' if count == 1 else 'were'} completed by "
+        "estimate (provenance 'gap_fills'); "
     )
-    text += (
-        f"radiance and the surface_reflectance label in bands {_runs(affected)} hold estimated "
-        "values"
-        if affected
-        else "no band reads them"
-    )
+    if not affected:
+        text += f"no band reads {'it' if count == 1 else 'them'}"
+    else:
+        text += (
+            "radiance and the surface_reflectance label in "
+            + (
+                f"band {affected[0]} hold"
+                if len(affected) == 1
+                else f"bands {_runs(affected)} hold"
+            )
+            + " estimated values"
+        )
     if worst := _largest(fills, "typical_error_p95"):
         text += (
             f", typically wrong by up to {cast('float', worst['typical_error_p95']):.3f} in "
@@ -104,9 +116,17 @@ def fill_brief(fills: Sequence[Mapping[str, object]], bands: Sequence[_Band]) ->
     if not fills:
         return None
     affected, _ = _affected(fills, bands)
-    where = f"bands {_runs(affected)} use them" if affected else "no band reads the estimates"
+    if not affected:
+        where = "no band reads the estimates"
+    elif len(affected) == 1:
+        where = f"band {affected[0]} uses them"
+    else:
+        where = f"bands {_runs(affected)} use them"
     count = len({f["spectrum_id"] for f in fills})
-    return f"{count} spectra were completed by estimate; {where} (strict_spectra: true refuses)."
+    was = "was" if count == 1 else "were"
+    if affected and count == 1:
+        where = where.replace(" them", " it")
+    return f"{_spectra(count)} {was} completed by estimate; {where} (strict_spectra: true refuses)."
 
 
 def _runs(numbers: Sequence[int]) -> str:

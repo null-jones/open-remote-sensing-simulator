@@ -11,10 +11,16 @@ import pytest
 from pydantic import ValidationError
 
 from orss.atmosphere.spec import AtmosphereSpec
+from orss.core.response import DEFAULT_MIN_COVERAGE
 from orss.errors import SpecLoadError, SpecValidationError
 from orss.instrument.spec import SensorSpec
 from orss.scene.spec import SceneSpec
-from orss.services.specs.crosscheck import effective_grid, load_run_bundle, validate_run_documents
+from orss.services.specs.crosscheck import (
+    MIN_COVERAGE,
+    effective_grid,
+    load_run_bundle,
+    validate_run_documents,
+)
 from orss.services.specs.documents import dump_text
 from orss.services.specs.run import RunSpec
 from orss.specs.codes import IssueCode, Severity
@@ -570,3 +576,7 @@ def test_bundle_with_thousands_of_band_issues_is_capped_with_a_lower_bound(
     assert issues[-1].code is IssueCode.TOO_MANY_ISSUES
     assert issues[-1].message.startswith("at least ")
     assert issues[-1].severity is Severity.ERROR
+
+
+def test_the_check_asks_for_the_same_coverage_as_the_band_average() -> None:
+    assert MIN_COVERAGE == DEFAULT_MIN_COVERAGE
