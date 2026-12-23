@@ -16,10 +16,12 @@ FINE = [round(i * STEP, 4) for i in range(int(1.0 / STEP) + 1)] + [1.0]
 # Each of these gave shares adding to 1.0001 in the car park before the fix.
 ONCE_REFUSED = [0.6549]
 # SHA-256 of every turf share at conditions 0.00 to 1.00, taken from the code before the fix:
-# scenes whose shares already added to 1 are unchanged.
+# scenes whose shares already added to 1 are unchanged. The lawn's was taken again when its dry
+# grass was split between the blend and areas of its own, and the car park's when the ground
+# outside the lot took its own quieter turf (both WP-1.13j).
 HUNDREDTHS = {
-    "car_park": "eee584d44946befbc7b4ed97a1449911238664d01cf2821793b42c3661622f2a",
-    "lawn": "a09769e66303a86efe837692717197295053d5607b85f714a1e716e03af3d1c9",
+    "car_park": "0119da6dcda149740937256ea3cd88831761a3e50397e9a0ec81a297e0dda19b",
+    "lawn": "0a5eeb1fe58e3b002ed5fbcfc36f03eb5dbad1141cd6241c1f97bfbc116baf31",
 }
 
 
