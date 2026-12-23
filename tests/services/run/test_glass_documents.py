@@ -66,3 +66,19 @@ def test_a_band_outside_the_table_is_refused(write_run: RunWriter, tmp_path: Pat
     ):
         run_file(path, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("material", "warned"),
+    [({"type": "glass"}, True), ({"type": "metal", "metal": "aluminium"}, False)],
+)
+def test_glass_beside_matt_surfaces_is_said_to_throw_specks(
+    write_run: RunWriter, tmp_path: Path, material: dict[str, Any], warned: bool
+) -> None:
+    scene = _scene("aluminium")
+    scene["materials"]["roof"] = material
+    path = write_run(scene, sensor_document(pixels=8), samples_per_pixel=4)
+    run_file(path, tmp_path / "out")
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    said = "Glass throws rare bright single pixels on nearby surfaces"
+    assert any(said in note for note in summary["key_warnings"]) is warned

@@ -285,6 +285,11 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
             "that glass or metal throws onto other surfaces is blurred (roughness "
             f"{record['caustic_alpha']:g})."
         )
+    if record.get("glass_by_diffuse"):
+        full.append(
+            "Glass throws rare bright single pixels on nearby surfaces; the noise estimate "
+            "shows them only where one landed."
+        )
     adjacency = record["adjacency"]
     if adjacency is not None and adjacency["largest_removed_share"] > 0:
         full.append(
