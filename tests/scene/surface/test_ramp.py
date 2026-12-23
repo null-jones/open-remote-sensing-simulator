@@ -437,3 +437,23 @@ def test_the_cost_check_counts_the_brightness_of_stops() -> None:
     bright = [{**s, "brightness": {"cv": 0.1}} for s in stops()]
     found = SceneSpec.model_validate(scene({**RAMP, "stops": bright})).materials["lot"]
     assert estimate_seconds_per_million(found) == pytest.approx(0.85 + 4 * 0.2)
+
+
+@pytest.mark.parametrize(
+    ("area", "path", "words"),
+    [
+        ({"from": 0, "to": 1.5}, "areas/0/to", "between 0 and 1"),
+        ({"from": 0, "to": 1, "zzz": 1}, "areas/0/zzz", "valid fields are outer_m, holes_m"),
+    ],
+)
+@pytest.mark.parametrize("where", ["base", "layer"])
+def test_errors_inside_an_area_name_the_remedy(
+    area: dict[str, Any], path: str, words: str, where: str
+) -> None:
+    """WP-1.13p-1 review M2: under a base too."""
+    ramp = {**RAMP, "areas": [{"outer_m": [[0, 0], [10, 0], [10, 10]], **area}]}
+    document = scene(ramp) if where == "base" else scene({"material": "soil"}, [ramp])
+    ((found, message),) = problems(document)
+    place = "base" if where == "base" else "layers/0"
+    assert found == f"/materials/lot/{place}/{path}"
+    assert words in message

@@ -280,64 +280,6 @@ class RampStop(_Painted):
     )
 
 
-class _Ramp(SpecModel):
-    """Materials in an order, one noise value per point saying where between the first and the
-    last the point lies. A base and a layer share these fields."""
-
-    stops: Annotated[tuple[RampStop, ...], Field(min_length=2, max_length=MAX_STOPS)] = Field(
-        description="The materials in order, for example from the greenest to the barest. "
-        "Neighbours in the list lie side by side on the ground."
-    )
-    scales_m: Scales = Field(
-        default=(48.0, 16.0, 5.0, 1.6, 0.5), description="Feature sizes of the pattern, metres."
-    )
-    mix: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.02, le=1)] = Field(
-        default=0.35,
-        description="0.02: patches of one material with sharp edges; 1: the same mixture "
-        "everywhere. The mean share of each stop does not depend on it.",
-    )
-    stretch: Annotated[float, Strict(), AllowInfNan(False), Field(ge=1, le=20)] = Field(
-        default=1.0,
-        description="Patches are this many times longer along direction_deg than across it "
-        "(mowing, slope, wind).",
-    )
-    direction_deg: Angle = Field(
-        default=0.0, description="Direction of the long side of the patches, from east."
-    )
-    areas: Annotated[tuple["RampArea", ...], Field(max_length=MAX_AREAS)] = Field(
-        default=(),
-        description="Outlines (fields), each with its own part of the ramp. Where several "
-        "overlap the last one counts; outside all of them the whole ramp is used.",
-    )
-
-    @model_validator(mode="after")
-    def _check_ramp(self) -> Self:
-        problems = []
-        total = sum(stop.share for stop in self.stops)
-        if abs(total - 1.0) > 1e-6:
-            problems.append(_problem("stops", f"the shares must add to 1; they add to {total:.6g}"))
-        corners = sum(
-            len(area.outer_m) + sum(len(hole) for hole in area.holes_m) for area in self.areas
-        )
-        if corners > MAX_MASK_CORNERS:
-            problems.append(
-                _problem(
-                    "areas",
-                    f"the areas have {corners} corners; at most {MAX_MASK_CORNERS}: simplify "
-                    "the outlines or cover a smaller place",
-                    IssueCode.TOO_MANY,
-                )
-            )
-        raise_problems(problems)
-        return self
-
-
-class RampBase(_Ramp):
-    """A ramp of materials as what lies under all layers."""
-
-    type: Literal["ramp"] = Field(description="Selects a ramp.")
-
-
 # --------------------------------------------------------------------------- masks
 
 
@@ -466,6 +408,64 @@ class RampArea(AreaShape):
         if self.from_place > self.to_place:
             raise_problems([_problem("to", "must be at least 'from'", IssueCode.INVALID_RANGE)])
         return self
+
+
+class _Ramp(SpecModel):
+    """Materials in an order, one noise value per point saying where between the first and the
+    last the point lies. A base and a layer share these fields."""
+
+    stops: Annotated[tuple[RampStop, ...], Field(min_length=2, max_length=MAX_STOPS)] = Field(
+        description="The materials in order, for example from the greenest to the barest. "
+        "Neighbours in the list lie side by side on the ground."
+    )
+    scales_m: Scales = Field(
+        default=(48.0, 16.0, 5.0, 1.6, 0.5), description="Feature sizes of the pattern, metres."
+    )
+    mix: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.02, le=1)] = Field(
+        default=0.35,
+        description="0.02: patches of one material with sharp edges; 1: the same mixture "
+        "everywhere. The mean share of each stop does not depend on it.",
+    )
+    stretch: Annotated[float, Strict(), AllowInfNan(False), Field(ge=1, le=20)] = Field(
+        default=1.0,
+        description="Patches are this many times longer along direction_deg than across it "
+        "(mowing, slope, wind).",
+    )
+    direction_deg: Angle = Field(
+        default=0.0, description="Direction of the long side of the patches, from east."
+    )
+    areas: Annotated[tuple[RampArea, ...], Field(max_length=MAX_AREAS)] = Field(
+        default=(),
+        description="Outlines (fields), each with its own part of the ramp. Where several "
+        "overlap the last one counts; outside all of them the whole ramp is used.",
+    )
+
+    @model_validator(mode="after")
+    def _check_ramp(self) -> Self:
+        problems = []
+        total = sum(stop.share for stop in self.stops)
+        if abs(total - 1.0) > 1e-6:
+            problems.append(_problem("stops", f"the shares must add to 1; they add to {total:.6g}"))
+        corners = sum(
+            len(area.outer_m) + sum(len(hole) for hole in area.holes_m) for area in self.areas
+        )
+        if corners > MAX_MASK_CORNERS:
+            problems.append(
+                _problem(
+                    "areas",
+                    f"the areas have {corners} corners; at most {MAX_MASK_CORNERS}: simplify "
+                    "the outlines or cover a smaller place",
+                    IssueCode.TOO_MANY,
+                )
+            )
+        raise_problems(problems)
+        return self
+
+
+class RampBase(_Ramp):
+    """A ramp of materials as what lies under all layers."""
+
+    type: Literal["ramp"] = Field(description="Selects a ramp.")
 
 
 class WidthLine(SpecModel):
