@@ -229,28 +229,28 @@ test('the strip shows the chosen run, at one height, and says where it ends', as
   page,
   request,
 }) => {
-  await createProject(request, 'long');
+  await createProject(request, 'long-strip');
   const ids: string[] = [];
   for (let i = 0; i < 14; i += 1) {
-    const made = await request.post('/api/v1/projects/long/jobs', {
+    const made = await request.post('/api/v1/projects/long-strip/jobs', {
       data: { operation: 'test.sleep_count', parameters: { steps: 1, step_interval_s: 0 } },
     });
     ids.push(((await made.json()) as { job_id: string }).job_id);
   }
   await expect
     .poll(async () => {
-      const all = await (await request.get('/api/v1/projects/long/jobs')).json();
+      const all = await (await request.get('/api/v1/projects/long-strip/jobs')).json();
       return (all as { jobs: { state: string }[] }).jobs.filter((j) => j.state === 'succeeded')
         .length;
     })
     .toBe(14);
   // As if the server had older runs than it lists.
-  await page.route('**/api/v1/projects/long/jobs?*', async (route) => {
+  await page.route('**/api/v1/projects/long-strip/jobs?*', async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), next_cursor: 'more' } });
   });
   await page.setViewportSize({ width: 800, height: 700 });
-  await page.goto(`/p/long/runs/${ids[0]}`);
+  await page.goto(`/p/long-strip/runs/${ids[0]}`);
   const items = runs(page).getByRole('link');
   await expect(items).toHaveCount(14);
   await expect(items.last()).toHaveAttribute('aria-current', 'page');

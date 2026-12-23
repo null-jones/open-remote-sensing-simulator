@@ -5,6 +5,7 @@ import { Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { Examples } from '../frame/Examples';
 import { NewProject } from '../frame/NewProject';
 import { useProjects } from '../frame/useProjects';
+import { StartData } from '../getdata/GetData';
 import { EXAMPLES } from '../lib/example';
 import { Button, Info, Logo } from '../ui';
 
@@ -37,6 +38,7 @@ export function Projects() {
           <p>Flat site: {EXAMPLES.flatSite.description}</p>
         </Info>
       </div>
+      <StartData />
       <div className="start-actions">
         {projects.data && <Examples taken={taken} main={empty} />}
         <Button onClick={() => setCreating(true)}>New project</Button>
