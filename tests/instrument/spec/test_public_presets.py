@@ -28,6 +28,7 @@ from orss.instrument import (
     signal_electrons,
 )
 from orss.instrument.spec import BandList, SensorSpec
+from orss.services.colour import true_colour_bands
 from orss.services.specs.presets import list_presets, load_preset
 
 H_J_S = 6.62607015e-34
@@ -303,3 +304,12 @@ def test_tables_reproduce_the_published_files() -> None:
                 table[:, 0] * 1000, item.response.wavelength_nm, item.response.relative_response
             )
             assert np.abs(got - table[:, column]).max() <= 6e-6
+
+
+@pytest.mark.parametrize("preset", ["worldview_legion", "safran_seeing230_ident"])
+def test_true_colour_is_not_the_panchromatic_band(preset: str) -> None:
+    """The pan band, centred at 625 nm and reaching into the near infrared, is not shown as red."""
+    table = sensor(preset).band_table()
+    chosen = true_colour_bands([b.center_nm for b in table], [b.fwhm_nm for b in table])
+    assert chosen is not None
+    assert [table[i].id for i in chosen] == ["red", "green", "blue"]
