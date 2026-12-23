@@ -60,9 +60,16 @@ from orss.render.water_column import (
 
 if TYPE_CHECKING:
     from orss.render.layered import LayeredSurfaces
+    from orss.render.scene import RenderScene
     from orss.render.tracer import _Recorder, _Tracer, _TruthSums
 
-__all__ = ["TERMS", "WaterTrace", "water_records_per_pixel", "water_tile_bytes"]
+__all__ = [
+    "TERMS",
+    "WaterTrace",
+    "scene_water_bytes",
+    "water_records_per_pixel",
+    "water_tile_bytes",
+]
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
@@ -107,6 +114,25 @@ def water_tile_bytes(
     pairs = records * (_PAIR_BYTES + _PAIR_CHANNEL_BYTES * (1 + n_sky_bases))
     rows = ANGLE_NODES + (len(TERMS) * _N_DIRECTIONS + spectra_per_pixel) * _N_DEPTHS
     return pairs + rows * n_wavelengths * 8
+
+
+def scene_water_bytes(scene: RenderScene, pixels: int, n_sky_bases: int, n_wavelengths: int) -> int:
+    """:func:`water_tile_bytes` of a tile of ``pixels`` of ``scene``, taken to see water in
+    every pixel; 0 without water. The bottom's materials say how many spectra a pixel sees."""
+    water = scene.water
+    if water is None:
+        return 0
+    spectra = 1
+    for material in {zone.material for zone in water.bottom}:
+        rows = [material]
+        layered = scene.layered
+        if layered is not None and layered.entry_of[material] >= 0:
+            entry = layered.entries[layered.entry_of[material]]
+            rows = [material] if entry.mixed else [int(r) for r in entry.materials]
+        symbols = {int(scene.materials.first[r]) for r in rows}
+        symbols |= {int(scene.materials.second[r]) for r in rows if scene.materials.mix[r] > 0}
+        spectra = max(spectra, len(symbols))
+    return water_tile_bytes(pixels, n_sky_bases, spectra, n_wavelengths)
 
 
 @dataclass(frozen=True, eq=False)
@@ -235,6 +261,8 @@ class WaterTrace:
             at = np.flatnonzero(free)
             assert zone.areas is not None  # noqa: S101 - checked by Water
             xy = point[at, :2] + slope[at] * zone.depth_m + self.origin_xy_m
+            if self.water.bank is not None:  # under the bank: the nearest of the outline
+                xy = self.water.bank.place(xy)
             hit = at[zone.areas.evaluate(xy) > 0]
             depth[hit], material[hit], free[hit] = zone.depth_m, zone.material, False
         bottom = point.copy()
