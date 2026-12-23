@@ -89,6 +89,10 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
+For the made-up hill it looks like this, with a low sun from the west-south-west:
+
+![A simulated view from above of a grassy hill, its far side in shadow, and a small white building with its shadow](../images/terrain-hill.png)
+
 ## Credit the elevation data
 
 A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the picture. The two names above write the notice each provider asks for; any other text is written as you give it. Read your provider's terms: `check` warns when `credit` is missing, not when it is wrong.
