@@ -51,17 +51,26 @@ from orss.scene.spec.surfaces import LayeredMaterial
 # --------------------------------------------------------------------------- the document
 
 
-_TIME_MARGIN_S = 1.0
+_TIME_MARGIN_S = 0.5
 """Left under the checker's limit on the estimated seconds per million points."""
+_LEAST_MISSED = ("bands_dark", "paving_strips", "verge_edge", "footway_weeds", "footway_grime")
+"""What a layout with many paths, footways and trees gives up for time, in this order. The
+paving strips stay, with every second line."""
 
 
 def _within_time(pavement: Document) -> None:
-    """Leave the dark paving bands out, the least missed layer of a layout, where the checker's
-    estimate of the pavement comes close to its limit: a site with many paths, footways and
-    trees."""
-    estimate = estimate_seconds_per_million(LayeredMaterial.model_validate(pavement))
-    if estimate > MAX_SECONDS_PER_MILLION - _TIME_MARGIN_S:
-        pavement["layers"] = [x for x in pavement["layers"] if x["name"] != "bands_dark"]
+    """Leave out the layers least missed while the checker's estimate of the pavement is close
+    to its limit."""
+    for name in _LEAST_MISSED:
+        estimate = estimate_seconds_per_million(LayeredMaterial.model_validate(pavement))
+        if estimate <= MAX_SECONDS_PER_MILLION - _TIME_MARGIN_S:
+            return
+        if name == "paving_strips":
+            for layer in pavement["layers"]:
+                if layer["name"] == name:
+                    layer["polylines_m"] = layer["polylines_m"][::2]
+        else:
+            pavement["layers"] = [x for x in pavement["layers"] if x["name"] != name]
 
 
 def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Document:
