@@ -16,7 +16,7 @@ const PYTHON = path.join(ROOT, '.venv/bin/python');
 /** A journey must not depend on the data set up in the developer's shell, nor on what `orss
  * serve` finds beside a checkout (a variable set to nothing turns that off): a server has
  * spectra and models only when the test gives them to it. */
-const NO_DATA = {
+export const NO_DATA = {
   ORSS_MATERIAL_PACK: '',
   ORSS_OPENSPECLIB_DIR: '',
   ORSS_LEAF_PACK: '',

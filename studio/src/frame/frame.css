@@ -54,19 +54,12 @@
   }
 }
 
-.frame-rail:is(.ui, #ui) .frame-licences {
+.frame-quit:is(.ui, #ui) {
   display: grid;
-  place-items: center;
-  justify-self: center;
-  width: 32px;
-  height: 32px;
-  margin-top: var(--ui-1);
-  border-radius: var(--ui-radius);
-  color: var(--ui-muted);
-  &:hover {
-    background: var(--ui-raised);
-    color: var(--ui-ink);
-  }
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
 }
 
 .frame-top:is(.ui, #ui) {
@@ -327,12 +320,7 @@
     }
     & .ui-rail-end {
       display: grid;
-      grid-template-columns: 1fr auto;
-      align-items: center;
       flex: 1;
-      margin: 0;
-    }
-    & .frame-licences {
       margin: 0;
     }
     & li :is(a, button),

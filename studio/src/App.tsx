@@ -10,6 +10,7 @@ import { Rail } from './frame/Rail';
 import { focusTaken } from './frame/arrival';
 import { Refusal, SimulateButton, useSetUpRun, useShownRun } from './frame/SetUpRun';
 import { STAGE_NAMES, stageHref, stageOf, type StageId } from './frame/stages';
+import { About } from './frame/About';
 import { ThemeButton, useTheme } from './frame/theme';
 import { documentsQuery } from './lib/documents';
 import { POLL, startPolling } from './lib/poll';
@@ -122,7 +123,22 @@ export function App() {
     'name' in route ? String(route.name) : '',
     !deciding || gone,
   );
-  const themeButton = <ThemeButton {...theme} />;
+  const [quit, setQuit] = useState(false);
+  const corner = (
+    <>
+      <About onQuit={() => setQuit(true)} />
+      <ThemeButton {...theme} />
+    </>
+  );
+
+  if (quit) {
+    return (
+      <main className="ui frame-quit" role="status">
+        <h1>ORSS has quit.</h1>
+        <p>You can close this tab.</p>
+      </main>
+    );
+  }
 
   return (
     <div className="app">
@@ -132,17 +148,10 @@ export function App() {
       {framed && <Rail slug={slug} current={stage} />}
       <div className="frame-column">
         {framed ? (
-          <Stage
-            key={slug}
-            slug={slug}
-            name={name!}
-            stage={stage}
-            route={route}
-            theme={themeButton}
-          />
+          <Stage key={slug} slug={slug} name={name!} stage={stage} route={route} corner={corner} />
         ) : (
           <header className="ui frame-top">
-            <div className="frame-end">{themeButton}</div>
+            <div className="frame-end">{corner}</div>
           </header>
         )}
         {offline && (
@@ -221,7 +230,7 @@ function Stage(props: {
   name: string;
   stage: StageId | undefined;
   route: Route;
-  theme: React.ReactNode;
+  corner: React.ReactNode;
 }) {
   const { slug, stage, route } = props;
   const view = route.page === 'view3d' ? route : undefined;
@@ -239,7 +248,7 @@ function Stage(props: {
         )}
         <div className="frame-end">
           {run && <SimulateButton run={next} />}
-          {props.theme}
+          {props.corner}
         </div>
       </header>
       {run && <Refusal run={next} />}
