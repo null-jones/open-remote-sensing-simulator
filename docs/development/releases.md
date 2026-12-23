@@ -7,7 +7,19 @@ mise run studio-setup
 mise run release-folder
 ```
 
-The result is in `build/release/`: the folder `orss/` and the archive `ORSS-<system>.tar.gz`. It runs where it is put: `orss/orss run …`, `orss/orss serve`. It can be moved, renamed or made read-only.
+The result is in `build/release/`: the folder `orss/` and the archive `ORSS-<system>.tar.gz`. It runs where it is put. It can be moved, renamed or made read-only.
+
+| Command | Does |
+|---|---|
+| `orss/orss-studio` | opens the Studio in the browser, starting ORSS if it is not running (`orss/orss studio`) |
+| `orss/orss run …`, `orss/orss serve` | the command line |
+| `orss/orss data list` | what data ORSS can use, and the user's data folder, where `orss data get` puts it |
+
+The folder holds no data: nothing is written into it, and the workspace (`~/ORSS`), data, caches and logs are in the user's own folders ([ADR-0008, 6.4](adr/0008-releases.md#64-where-things-live)).
+
+## What the first download shows on macOS
+
+Nothing is published yet. The folder is **not signed or notarised**, so on a Mac that received the archive through a browser, mail or AirDrop, expect macOS to say that Apple cannot check it for malicious software, and to refuse it. The way past is System Settings, Privacy & Security, **Open Anyway**, after a first try. We have **not tried a downloaded copy**: what exactly macOS shows for a folder of this kind, and whether it asks once or for each of its programs and libraries, is not known. A folder built on the same Mac is not affected. Signing is a later package (WP-2.14g), and until then a download should say this beside its link. Do not turn a protection of the system off.
 
 | | |
 |---|---|
@@ -23,7 +35,7 @@ The archive has fixed times, owners and modes: two builds of one commit on one c
 
 **Updating the private Python.** Change `PYTHON_VERSION` (with `mise.toml`) and `PYTHON_RELEASE`, and copy the SHA-256 of each archive from the release's `SHA256SUMS`.
 
-**Test.** `tests/test_release_folder.py` builds the folder, unpacks it at another path and uses it with an empty environment. It takes some minutes:
+**Test.** `tests/test_release_folder.py` builds the folder, unpacks it at another path, makes it read-only and uses it with an empty environment: a run, `orss studio` with a job and a quit, and `orss data list`. It takes some minutes:
 
 ```bash
 mise exec -- uv run pytest -m external --no-cov tests/test_release_folder.py
