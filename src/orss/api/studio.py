@@ -69,6 +69,8 @@ def _open(instance: Instance, record: Record, say: Say) -> bool:
     try:
         if not private:
             page = instance.forwarding_page(url)
+            # Said first: some browsers are waited for until they are closed.
+            say("If the browser cannot open ORSS, run `orss studio --print-address`.")
         opened = controller.open(url if page is None else page.as_uri())
     except (OSError, webbrowser.Error):
         opened = False
@@ -77,8 +79,6 @@ def _open(instance: Instance, record: Record, say: Say) -> bool:
             page.unlink(missing_ok=True)
         return False
     say(f"ORSS Studio is open in your browser, at http://{HOST}:{record.port}/")
-    if not private:
-        say("If the browser cannot open it, run `orss studio --print-address`.")
     return True
 
 
@@ -155,7 +155,9 @@ def _serve(
         shown = False
         while not runner.should_exit:
             if not shown and answers(record):
-                _show(instance, record, browse, say)
+                # Apart: opening may last as long as the browser does.
+                show = (instance, record, browse, say)
+                threading.Thread(target=_show, args=show, daemon=True).start()
                 shown = True
             instance.sweep()  # forwarding pages whose tickets expired unused
             time.sleep(1.0 if shown else 0.1)

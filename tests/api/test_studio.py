@@ -215,7 +215,7 @@ def test_only_a_private_route_is_given_the_ticket_and_no_route_the_token(
             assert page.parent == instance.folder
             assert "http://127.0.0.1:8000/?token=" in page.read_text()
     assert TOKEN not in "".join(lines)
-    assert "--print-address" in lines[-1]
+    assert sum("--print-address" in line for line in lines) == 1
 
 
 def test_a_browser_that_fails_leaves_no_page(

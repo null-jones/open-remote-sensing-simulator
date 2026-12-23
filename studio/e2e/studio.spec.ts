@@ -10,6 +10,7 @@ import { expect, NO_DATA, shot, test } from './server';
 
 const BIN = path.resolve(import.meta.dirname, '../../.venv/bin');
 const ORSS = path.join(BIN, 'orss');
+const CHANNEL = process.env['ORSS_CHROMIUM'] === 'bundled' ? undefined : 'chrome';
 
 /** `orss studio` in a home directory of its own, so that no other ORSS is found. */
 class Studio {
@@ -76,7 +77,7 @@ class Studio {
 
   async dispose() {
     for (const child of this.children) if (child.exitCode === null) child.kill('SIGKILL');
-    rmSync(this.home, { recursive: true, force: true });
+    rmSync(this.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 
@@ -85,6 +86,17 @@ test.beforeEach(() => {
   studio = new Studio();
 });
 test.afterEach(() => studio.dispose());
+
+/** The Chrome the tests use (as in playwright.config.ts), to start it as a user would. */
+function chromeProgram() {
+  if (!CHANNEL) return chromium.executablePath();
+  const found = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/opt/google/chrome/chrome',
+  ].find((program) => existsSync(program));
+  if (!found) throw new Error('Google Chrome is not where it is installed by default');
+  return found;
+}
 
 const about = async (page: Page) => {
   await page.getByRole('button', { name: 'About ORSS' }).click();
@@ -98,12 +110,25 @@ test('a browser started with the file it is handed gets in, and keeps no ticket'
   expect(given).not.toContain('token');
   expect(studio.forwardingPages()).toHaveLength(1);
 
-  // Chrome started with that argument, as the operating system would start it.
+  // Chrome started with that argument, as the operating system would start it: Playwright's
+  // own launch does not take an address, so it is attached to afterwards.
   const profile = path.join(studio.home, 'chrome');
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: process.env['ORSS_CHROMIUM'] === 'bundled' ? undefined : 'chrome',
-    args: [given],
-  });
+  const chrome = spawn(
+    chromeProgram(),
+    [
+      '--headless=new',
+      '--no-first-run',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${profile}`,
+      given,
+    ],
+    { stdio: 'ignore' },
+  );
+  const portFile = path.join(profile, 'DevToolsActivePort');
+  await expect.poll(() => existsSync(portFile), { timeout: 30_000 }).toBe(true);
+  const port = readFileSync(portFile, 'utf8').split('\n')[0];
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  const context = browser.contexts()[0]!;
   try {
     const signedIn = () =>
       context.pages().find((p) => /^http:\/\/127\.0\.0\.1:\d+\/$/.test(p.url()));
@@ -122,7 +147,11 @@ test('a browser started with the file it is handed gets in, and keeps no ticket'
     await expect.poll(() => studio.forwardingPages()).toEqual([]);
     await shot(page, 'studio-from-file');
   } finally {
-    await context.close();
+    await browser.close();
+    // It goes on writing its profile until it has ended.
+    const ended = new Promise((resolve) => chrome.once('exit', resolve));
+    chrome.kill();
+    if (chrome.exitCode === null && chrome.signalCode === null) await ended;
   }
 });
 
