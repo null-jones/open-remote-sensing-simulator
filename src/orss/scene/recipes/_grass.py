@@ -10,7 +10,7 @@ from orss.scene.recipes._common import Document, Materials
 
 # Grain at 10 to 60 cm, fitted scale by scale to the green band of three lawns on aerial
 # photographs (docs/guides/recipes.md, validation/turf_contrast.py).
-_MOTTLE = {"cv": 0.34, "scales_m": [0.6, 0.25, 0.1]}
+_MOTTLE = {"cv": 0.35, "scales_m": [0.6, 0.25, 0.1]}
 _DRY_CV = 0.2
 """The most contrast dead thatch takes: its brightest measured spectrum is 0.68 near 1300 nm,
 and the brightest point of the mottle, 1 + sqrt(3) cv times the mean, may not take it past
