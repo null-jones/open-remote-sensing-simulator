@@ -1,6 +1,6 @@
 """The on-disk store: project layout, manifest, content files and revision records.
 
-Layout (see ``docs/projects.md``)::
+Layout (see ``docs/guides/projects.md``)::
 
     <root>/project.yaml                          manifest
     <root>/documents/<kind>s/<name>.yaml         current text (a view; the revisions are the truth)

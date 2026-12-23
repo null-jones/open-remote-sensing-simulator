@@ -72,8 +72,15 @@ async function project(request: APIRequestContext, slug: string) {
 
 const canvas = (page: Page) => page.getByRole('application');
 
-/** Wait until the picture of the current documents is drawn. */
+/** The tools and the list of objects, which are behind "Details". */
+async function details(page: Page) {
+  const button = page.getByRole('button', { name: 'Details', exact: true });
+  if ((await button.getAttribute('aria-expanded')) === 'false') await button.click();
+}
+
+/** Wait until the picture of the current documents is drawn, with the tools open. */
 async function drawn(page: Page) {
+  await details(page);
   await expect(canvas(page)).toHaveAttribute('data-frames', /\d+/);
   await expect(page.locator('.view3d-progress')).toHaveCount(0);
   // Not the coarse first picture: the full one.
@@ -190,7 +197,7 @@ test('from the sensor, the footprint corners are the image corners', async ({ pa
   );
   await page.goto('/p/sensor/view3d/run/oblique');
   await drawn(page);
-  await page.getByRole('button', { name: 'From sensor' }).click();
+  await page.getByRole('button', { name: 'Sensor', exact: true }).click();
   await expect(canvas(page)).toHaveAttribute('data-view', 'sensor');
   const info = await (await request.get('/api/v1/projects/sensor/view3d?run=oblique')).json();
   const size = await canvas(page).evaluate((e) => [e.clientWidth, e.clientHeight]);
@@ -393,7 +400,7 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   await shot(page, '3d-park-top-light');
   await nextTheme(page);
   await shot(page, '3d-park-top-dark');
-  await page.getByRole('button', { name: 'From sensor' }).click();
+  await page.getByRole('button', { name: 'Sensor', exact: true }).click();
   await page.waitForTimeout(200);
   await shot(page, '3d-park-sensor-dark');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -618,6 +625,8 @@ ${more}`;
   const info = await (await request.get('/api/v1/projects/mesh/view3d?scene=models')).json();
   expect(info.objects.find((o: { id: string }) => o.id === 'shed').drawn).toBe(false);
   await shot(page, '3d-pin-top-dark');
+  // The note lies over the tools: shut it before reaching for one.
+  await page.getByRole('button', { name: 'About this preview' }).click();
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await listed.click();
   const selected = page.getByRole('region', { name: 'Selected' });
@@ -753,7 +762,7 @@ test('the information button opens on hover, focus and tap, and Escape closes it
   await expect(region).toBeVisible();
   await page.mouse.move(5, 500);
   await expect(region).toHaveCount(0);
-  await page.getByRole('link', { name: 'Open document' }).focus();
+  await page.getByRole('button', { name: '3D', exact: true }).focus();
   await page.keyboard.press('Tab');
   await expect(button).toBeFocused();
   await expect(region).toBeVisible();

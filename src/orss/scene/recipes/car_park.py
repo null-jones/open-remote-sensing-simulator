@@ -5,7 +5,7 @@ aisle serves the row on each side of it, rows between aisles are back to back, a
 runs at each end, a pedestrian walkway crosses the middle to a footway and a building along the
 north side, and vehicles enter from the south-west. Grass surrounds the paved area.
 
-Sizes (docs/research/surface-variation.md, section 3): bays 2.4 x 4.8 m with 6 m aisles (UK)
+Sizes (docs/science/research/surface-variation.md, section 3): bays 2.4 x 4.8 m with 6 m aisles (UK)
 or 2.74 x 5.49 m with 7.3 m aisles (US), lines 0.1 m. UK traffic keeps left, US right.
 Accessible bays: the number is US 2010 ADA Standards table 208.2
 (access-board.gov/ada/guides/chapter-5-parking), used for both standards (chosen); each pair
@@ -1001,7 +1001,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
         "type": "layered",
         "base": {
             "material": base_role,
-            # Broad, soft tone; see docs/recipes.md for the measurements behind cv.
+            # Broad, soft tone; see docs/guides/recipes.md for the measurements behind cv.
             "brightness": {
                 "cv": round(curve(params.condition, 0.06, 0.08, new=0.03), 4),
                 "scales_m": [24.0, 6.0, 1.5, 0.3],

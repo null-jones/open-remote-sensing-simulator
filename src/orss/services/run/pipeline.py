@@ -43,6 +43,8 @@ from orss.instrument import (
 )
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
 from orss.render.assembly import (
+    DIFFUSE_LIMIT_SR,
+    ClippedTransfer,
     Environment,
     EnvironmentAccumulator,
     ReflectanceBackground,
@@ -97,6 +99,7 @@ from orss.services.run.live import LivePreview, PreviewSink, live_preview
 from orss.services.run.notes import (
     assumed_heights_note,
     brief_notes,
+    glint_notes,
     key_notes,
     material_sources,
     opaque_vegetation,
@@ -384,6 +387,8 @@ class _Simulated:
     noise: NDArray[np.float32] | None
     noise_nm: tuple[float, ...]
     shadow_fraction: NDArray[np.float32] | None
+    #: what the adjacency mean left out of glints; None for a scene without glass or metal
+    clipped: ClippedTransfer | None = None
 
 
 def _execute(
@@ -453,8 +458,10 @@ def _simulate(
             seed=plan.bundle.run.seed,
             surface_reflectance="surface_reflectance" in outputs,
             noise_wavelength_nm=noise_nm,
+            earth_sun_distance_au=geometry.earth_sun_distance_au,
             shadows_covered=plan.ground is not None and plan.ground.shadows_covered,
             check_cancelled=check_cancelled,
+            noise_independent=plan.bundle.run.noise_independent,
         ),
     )
     transfer, truth, accumulator, samples = _render(
@@ -495,6 +502,7 @@ def _simulate(
         noise,
         noise_nm,
         None if samples is None else samples.shadow_fraction,
+        accumulator.clipped(),
     )
 
 
@@ -562,12 +570,16 @@ def _write(
 ) -> RunReport:
     """The picture, the product and, last, the summary."""
     environment = made.environment
-    stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"])
+    glinting = None if made.clipped is None else made.clipped.glinting
+    stretch, quicklook = _quicklook(plan, made.tables, made.spectral["radiance"], glinting)
     Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
     labels = _labels(plan)
     provenance = _provenance(plan, environment, labels, stretch, made.renderer)
+    glint = _glint_record(plan, made)
+    if glint is not None:
+        provenance = replace(provenance, extra={**provenance.extra, "glint": _clean(glint)})
     layers = _layers(plan, made.spectral, made.truth, _outputs(plan))
-    layers += _noise_layers(made)
+    layers += _noise_layers(made, plan.bundle.run.noise_independent)
     georeference = None if plan.ground is None else plan.ground.georeference(plan.camera)
     layers += _view_layers(plan, made, staging / "scratch")
     write_zarr(Product(layers, provenance, georeference), staging, PRODUCT_NAME)
@@ -639,6 +651,9 @@ def _write(
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
         notes = (*notes, f"Sharpness: {sharper}.")
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
+    if glint is not None:
+        full, short = glint_notes(glint)
+        notes, brief = (*notes, full), (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in {x.name for x in layers}}
     notes = (*notes, *layer_notes.values())
     # shadows that may be missing are said where the user looks first
@@ -668,6 +683,7 @@ def _write(
         "layer_notes": layer_notes,
         "view_angle_error": None if off_axis is None else dataclasses.asdict(off_axis),
         "sampling_noise": sampling_noise,
+        **({} if glint is None else {"glint": glint}),
         # only for a blurred run, so that an unblurred summary is as before
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
@@ -733,7 +749,7 @@ def _render(
         truth["surface_reflectance"] = _memmap(
             scratch / "surface.npy", np.float32, (rows, columns, nodes)
         )
-    accumulator = EnvironmentAccumulator((rows, columns))
+    accumulator = EnvironmentAccumulator((rows, columns), diffuse_limit=plan.diffuse_limit)
     noise: _NoiseScratch | None = None
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
@@ -783,6 +799,36 @@ def _render(
     finally:
         pool.shutdown(cancel_futures=True)
     return transfer, truth, accumulator, noise
+
+
+def _glint_record(plan: RunPlan, made: _Simulated) -> dict[str, Any] | None:
+    """What the run says about glint; None for a scene without glass or metal."""
+    clipped = made.clipped
+    if clipped is None:
+        return None
+    saturated = None  # of the pixels that glint: others may saturate for any reason
+    if (mask := made.spectral.get("saturated")) is not None:
+        saturated = sum(
+            int((mask[row].any(axis=-1) & clipped.glinting[row]).sum()) for row in range(len(mask))
+        )
+    adjacency = None
+    if plan.surroundings is None:  # otherwise the image's mean is not used
+        worst = int(np.argmax(clipped.removed_share))
+        adjacency = {
+            "limit_sr": DIFFUSE_LIMIT_SR,
+            "largest_removed_share": float(clipped.removed_share[worst]),
+            "removed_k_dir_sr": float(clipped.removed_k_dir[worst]),
+            "wavelength_nm": float(clipped.wavelength_nm[worst]),
+            # pixels brighter than the mean can sum: the two figures above are then low
+            "beyond_sum_pixels": clipped.beyond,
+        }
+    return {
+        "pixels": clipped.pixels,
+        "of_pixels": plan.camera.rows * plan.camera.columns,
+        "saturated_pixels": saturated,
+        "adjacency": adjacency,
+        **made.renderer.provenance().get("glint", {}),
+    }
 
 
 def _environment(
@@ -1064,7 +1110,7 @@ def _view_layers(plan: RunPlan, made: _Simulated, scratch: Path) -> tuple[Layer,
     return tuple(layers)
 
 
-def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
+def _noise_layers(made: _Simulated, measured: bool) -> tuple[Layer, ...]:
     if made.noise is None:
         return ()
     return tuple(
@@ -1075,7 +1121,7 @@ def _noise_layers(made: _Simulated) -> tuple[Layer, ...]:
             "1",
             None,
             math.nan,
-            noise_layer_description(wavelength),
+            noise_layer_description(wavelength, measured=measured),
             copy=False,
         )
         for i, wavelength in enumerate(made.noise_nm)
@@ -1100,15 +1146,25 @@ def _sampling_noise(plan: RunPlan, made: _Simulated) -> tuple[dict[str, Any] | N
         "wavelength_nm": list(made.noise_nm),
         "samples_per_pixel": plan.samples_per_pixel,
         "unit": "standard error as a fraction of the pixel's radiance",
-        "upper_estimate": True,
+        "upper_estimate": not plan.bundle.run.noise_independent,
         **split,
     }
-    return record, noise_text(split, made.noise_nm, plan.samples_per_pixel)
+    return record, noise_text(
+        split,
+        made.noise_nm,
+        plan.samples_per_pixel,
+        measured=plan.bundle.run.noise_independent,
+    )
 
 
 def _noise_brief(plan: RunPlan, made: _Simulated, record: dict[str, Any] | None) -> str | None:
     if record is not None:
-        return noise_brief(record, plan.samples_per_pixel, preview=plan.preview)
+        return noise_brief(
+            record,
+            plan.samples_per_pixel,
+            preview=plan.preview,
+            measured=plan.bundle.run.noise_independent,
+        )
     if made.noise is None and plan.bundle.run.noise_estimate:
         return f"Noise not estimated: that takes {NOISE_MIN_SAMPLES} samples per pixel or more."
     return None
@@ -1200,14 +1256,20 @@ def _scene_data(scene: SceneSpec) -> dict[str, Any]:
 
 
 def _quicklook(
-    plan: RunPlan, tables: AtmosphereTables, radiance: NDArray[Any]
+    plan: RunPlan,
+    tables: AtmosphereTables,
+    radiance: NDArray[Any],
+    glinting: NDArray[np.bool_] | None = None,
 ) -> tuple[dict[str, Any], NDArray[np.uint8]]:
-    """True colour: apparent reflectance, one linear stretch for all three, gamma."""
+    """True colour: apparent reflectance, one linear stretch for all three, gamma. Pixels
+    that glint do not set the stretch: a few per cent of them would darken everything else."""
     centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
     chosen = quicklook_bands(plan)
     factor = irradiance_factor(plan, tables)[chosen]
     image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
-    white = white_level(image)
+    # the pixels that set the stretch: all of them if every one glints
+    kept = None if glinting is None or glinting.all() or not glinting.any() else ~glinting
+    white = white_level(image if kept is None else image[kept])
     pixels = to_pixels(image, white)
     shown = zip(chosen, TRUE_COLOUR_NM, strict=True)
     true_colour = all(abs(centres[i] - w) <= 40.0 for i, w in shown)
@@ -1216,7 +1278,8 @@ def _quicklook(
             f"{'true' if true_colour else 'false'} colour: apparent reflectance at "
             f"{', '.join(f'{centres[i]:g}' for i in chosen)} nm (red, green, blue), 0 to "
             f"{white:.3f} (the 99th percentile of the three together, at least "
-            f"{LOWEST_WHITE:g}) shown with gamma {GAMMA}; "
+            f"{LOWEST_WHITE:g}{', without the glinting pixels' if kept is not None else ''}) "
+            f"shown with gamma {GAMMA}; "
             "no atmospheric correction; magenta marks values that are missing"
         ),
         "white": round(white, 6),

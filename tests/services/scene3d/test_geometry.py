@@ -14,7 +14,7 @@ MM = 1e-3
 
 
 def rotation(degrees: tuple[float, float, float]) -> np.ndarray:
-    """Rz Ry Rx, written out here: the oracle is the convention of docs/specs.md."""
+    """Rz Ry Rx, written out here: the oracle is the convention of docs/guides/specs.md."""
     rx, ry, rz = (math.radians(v) for v in degrees)
 
     def turn(angle: float, axis: int) -> np.ndarray:

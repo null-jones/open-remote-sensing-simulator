@@ -164,7 +164,7 @@ def test_wp29b6_labels_heights_and_georeference_on_a_slope(
     assert summary["terrain"]["credit"] == "Somebody"
     place = summary["georeference"]["footprint_latitude_longitude_deg"]
     assert np.mean(place, axis=0) == pytest.approx([LAT, LON], abs=1e-6)
-    assert "Somebody" in (tmp_path / "out" / "attribution.md").read_text()
+    assert "Somebody" in (tmp_path / "out" / "ATTRIBUTION.md").read_text()
     assert read_zarr(tmp_path / "out" / PRODUCT_NAME).georeference is not None
 
 

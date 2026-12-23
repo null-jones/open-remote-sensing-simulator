@@ -42,7 +42,7 @@ class View:
     The boresight passes through ``target_m``. The camera is at height ``altitude_m`` above
     the target, in the direction ``(view_zenith_deg, view_azimuth_deg)`` from it, which is the
     platform block of a sensor document. ``nadir_gsd_m`` is altitude x pixel pitch / focal
-    length, as in ``docs/specs.md``.
+    length, as in ``docs/guides/specs.md``.
 
     Orientation: the top of the image (decreasing row) points towards the azimuth
     ``heading_deg``, as nearly as the boresight allows, and the image is what an observer at

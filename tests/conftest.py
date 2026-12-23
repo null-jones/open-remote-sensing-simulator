@@ -10,11 +10,23 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# One linear-algebra thread per process: the suite runs one process per core, the matrices are
+# small, and more threads only contend. Read when the library loads, so set before numpy is
+# imported, and inherited by the xdist workers and child processes. A test of thread
+# independence sets its own number.
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ[_name] = "1"
+
 # Runs keep atmosphere tables in the user's cache folder by default; tests must neither write
 # there nor read what an earlier run left. Tests of the cache name a temporary directory.
 os.environ["ORSS_TABLE_CACHE"] = "off"
 # A measured solar spectrum in data/solar must not change what the tests compute.
 os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
+# `orss serve` looks for data beside the checkout unless a variable says where it is: here, set
+# to nothing, it says there is none. A developer's own values still reach the external tests.
+os.environ.setdefault("ORSS_MATERIAL_PACK", "")
+os.environ.setdefault("ORSS_OPENSPECLIB_DIR", "")
+os.environ.setdefault("ORSS_GAS_TABLE", "")
 
 
 @pytest.fixture(scope="session")
@@ -45,7 +57,7 @@ def clean_subprocess_env() -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def _no_asset_library(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's asset library must not change what the recipes write in tests."""
-    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    monkeypatch.setenv("ORSS_ASSET_LIBRARY", "")
 
 
 @pytest.fixture(autouse=True)

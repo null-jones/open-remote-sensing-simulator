@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="hand">
+  <node id="1" lat="45.0000000" lon="-30.0011434" version="1"/>
+  <node id="2" lat="45.0000000" lon="-29.9988566" version="1"/>
+  <node id="3" lat="45.0000000" lon="-29.9998730" version="1"/>
+  <node id="4" lat="45.0006299" lon="-29.9998730" version="1"/>
+  <node id="5" lat="45.0001080" lon="-30.0007622" version="1"/>
+  <node id="6" lat="45.0001080" lon="-30.0005336" version="1"/>
+  <node id="7" lat="45.0002160" lon="-30.0005336" version="1"/>
+  <node id="8" lat="45.0002160" lon="-30.0007622" version="1"/>
+  <node id="9" lat="45.0001080" lon="-30.0003811" version="1"/>
+  <node id="10" lat="45.0001080" lon="-30.0001779" version="1"/>
+  <node id="11" lat="45.0002340" lon="-30.0001779" version="1"/>
+  <node id="12" lat="45.0002340" lon="-30.0003811" version="1"/>
+  <node id="13" lat="45.0001260" lon="-29.9997459" version="1"/>
+  <node id="14" lat="45.0001260" lon="-29.9992123" version="1"/>
+  <node id="15" lat="45.0003059" lon="-29.9992123" version="1"/>
+  <node id="16" lat="45.0003059" lon="-29.9997459" version="1"/>
+  <node id="17" lat="45.0003599" lon="-29.9997459" version="1"/>
+  <node id="18" lat="45.0003599" lon="-29.9992123" version="1"/>
+  <node id="19" lat="45.0005579" lon="-29.9992123" version="1"/>
+  <node id="20" lat="45.0005579" lon="-29.9997459" version="1"/>
+  <node id="21" lat="44.9995051" lon="-30.0008893" version="1"/>
+  <node id="22" lat="44.9995051" lon="-30.0001270" version="1"/>
+  <node id="23" lat="44.9998920" lon="-30.0001270" version="1"/>
+  <node id="24" lat="44.9998920" lon="-30.0008893" version="1"/>
+  <node id="25" lat="44.9995051" lon="-29.9998094" version="1"/>
+  <node id="26" lat="44.9995051" lon="-29.9990472" version="1"/>
+  <node id="27" lat="44.9998200" lon="-29.9990472" version="1"/>
+  <node id="28" lat="44.9998200" lon="-29.9998094" version="1"/>
+  <way id="100" version="1"><nd ref="1"/><nd ref="2"/><tag k="highway" v="residential"/><tag k="width" v="6"/></way>
+  <way id="101" version="1"><nd ref="3"/><nd ref="4"/><tag k="highway" v="service"/></way>
+  <way id="102" version="1"><nd ref="5"/><nd ref="6"/><nd ref="7"/><nd ref="8"/><nd ref="5"/><tag k="building" v="house"/><tag k="height" v="7"/></way>
+  <way id="103" version="1"><nd ref="9"/><nd ref="10"/><nd ref="11"/><nd ref="12"/><nd ref="9"/><tag k="building" v="house"/><tag k="building:levels" v="2"/></way>
+  <way id="104" version="1"><nd ref="13"/><nd ref="14"/><nd ref="15"/><nd ref="16"/><nd ref="13"/><tag k="building" v="retail"/><tag k="height" v="6"/></way>
+  <way id="105" version="1"><nd ref="17"/><nd ref="18"/><nd ref="19"/><nd ref="20"/><nd ref="17"/><tag k="amenity" v="parking"/></way>
+  <way id="106" version="1"><nd ref="21"/><nd ref="22"/><nd ref="23"/><nd ref="24"/><nd ref="21"/><tag k="leisure" v="park"/></way>
+  <way id="107" version="1"><nd ref="25"/><nd ref="26"/><nd ref="27"/><nd ref="28"/><nd ref="25"/><tag k="natural" v="water"/></way>
+</osm>

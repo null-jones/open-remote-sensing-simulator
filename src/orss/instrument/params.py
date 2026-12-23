@@ -22,6 +22,7 @@ from orss.core import (
     SpectralGrid,
     SpectralResponse,
     SuperGaussianResponse,
+    TabulatedResponse,
 )
 from orss.errors import InvalidInstrumentParameterError, MissingApertureError
 from orss.instrument import _validate
@@ -241,13 +242,14 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
     Units of the result: ``aperture_area_m2`` in m^2, ``pixel_solid_angle_sr`` in sr,
     ``integration_time_s`` in s, electrons for charges, DN for ``bias_dn``.
 
-    Validity: on-axis, small-angle, flat-Earth nadir geometry (see ``docs/physics/instrument.md``).
+    Validity: on-axis, small-angle, flat-Earth nadir geometry (see
+    ``docs/science/physics/instrument.md``).
 
     Raises:
         MissingApertureError: ``optics.aperture_diameter_mm`` is not set.
 
     Reference: J. R. Schott, *Remote Sensing: The Image Chain Approach*, 2nd ed. (2007),
-    chapter on radiometry of imaging systems; derivation in ``docs/physics/instrument.md``.
+    chapter on radiometry of imaging systems; derivation in ``docs/science/physics/instrument.md``.
     """
     diameter_mm = spec.optics.aperture_diameter_mm
     if diameter_mm is None:
@@ -291,8 +293,8 @@ def band_set_from_spec(
     document's sorted order (:meth:`SensorSpec.band_table`: by centre wavelength, then id).
 
     Each band is a Gaussian (shape order 2) or super-Gaussian response of the given centre and
-    FWHM, peak-normalised to 1. The core's guard applies: a grid that does not resolve a band,
-    or that cuts it, is refused.
+    FWHM, peak-normalised to 1, or its own tabulated response. The core's guard applies: a grid that
+    does not resolve a band, or that cuts it, is refused.
 
     Raises:
         ResponseUndersampledError, ResponseTruncatedError, ResponseOutsideGridError: from
@@ -300,7 +302,13 @@ def band_set_from_spec(
     """
     responses: list[SpectralResponse] = []
     for band in spec.band_table():
-        if band.order == 2.0:
+        if band.response is not None:
+            responses.append(
+                TabulatedResponse.from_arrays(
+                    band.response.wavelength_nm, band.response.relative_response
+                )
+            )
+        elif band.order == 2.0:
             responses.append(GaussianResponse(band.center_nm, band.fwhm_nm))
         else:
             responses.append(SuperGaussianResponse(band.center_nm, band.fwhm_nm, band.order))

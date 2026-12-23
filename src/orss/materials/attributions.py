@@ -17,7 +17,7 @@ built with ``ANY_STATED`` carries the same attributions as one built with the de
 * ``MPL-2.0``: the Mozilla Public License 2.0 is a file-level copyleft licence. The spectra stay
   under it; the notice says so, gives the licence URL and where the source form is.
 
-``docs/physics/materials.md`` section 3.1 explains the rules. This is not legal advice.
+``docs/science/physics/materials.md`` section 3.1 explains the rules. This is not legal advice.
 """
 
 from __future__ import annotations

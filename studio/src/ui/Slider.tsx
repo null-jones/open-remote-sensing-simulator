@@ -1,5 +1,6 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { useLatest } from '../lib/latest';
 import { decimals, formatNumber, readNumber, snap, unitText, type Limits } from './numbers';
 
 type NumberProps = Limits & {
@@ -36,6 +37,9 @@ export function NumberField(props: NumberProps & { hideLabel?: boolean }) {
     reset();
     if (read.value !== value) onChange(read.value);
   };
+  // A field that goes (another page, browser back) applies what was typed into it.
+  const latest = useLatest(apply);
+  useEffect(() => () => latest.current(), [latest]);
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Enter') apply();
     if (event.key === 'Escape' && draft !== undefined) {

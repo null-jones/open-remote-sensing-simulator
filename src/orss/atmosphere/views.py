@@ -293,7 +293,7 @@ def interpolate_tables(
 
     Where a value of the stencil is zero (an opaque band) the values themselves are combined,
     and are kept at zero or more. Irradiances, sky and spherical albedo do not depend on the
-    view. The error against a direct solution is stated in ``docs/physics/atmosphere.md``,
+    view. The error against a direct solution is stated in ``docs/science/physics/atmosphere.md``,
     "Many views from one solve".
 
     Args:

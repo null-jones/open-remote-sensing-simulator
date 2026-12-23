@@ -5,7 +5,7 @@ A pack keeps partly measured spectra (NaN where unmeasured) on its own grid. A *
 own spectral grid and a sensor that needs only some wavelengths. :meth:`MaterialPack.for_run`
 returns a :class:`RunView`: the spectra measured over **every needed wavelength**, on the
 run grid, with the guarantee the renderer relies on. The rules and the decisions behind them
-are in ``docs/physics/materials.md`` section 5.3.
+are in ``docs/science/physics/materials.md`` section 5.3.
 
 **Guarantee.** Within the needed ranges (the requested ranges minus the ones left out), every
 value of every spectrum in the view is finite and in [0, 1]. Outside them a value may be NaN,
@@ -110,7 +110,7 @@ class FillPolicy(StrEnum):
     unmeasured gap the nearest value is a step, and a step is wrong where the spectrum slopes
     (laboratory vegetation in the opaque water bands: a median error of 0.19 at 1400 nm for the
     nearest value against 0.054 for the line between the edges, 0.096 against 0.013 at 1875 nm;
-    ``docs/physics/materials.md`` 5.3). Every fill value is a convex combination of measured
+    ``docs/science/physics/materials.md`` 5.3). Every fill value is a convex combination of measured
     values, so it stays in [0, 1].
     """
 

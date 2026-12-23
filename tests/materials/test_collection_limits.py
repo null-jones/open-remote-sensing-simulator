@@ -3,7 +3,7 @@
 Limits (``orss.materials.collection``): ``MAX_SAMPLES_PER_SPECTRUM`` 100 000,
 ``MAX_STRING_BYTES`` 65 536, ``MAX_ROW_GROUP_SAMPLES`` 4 194 304, ``MAX_TEXT_CHUNK_BYTES``
 8 MiB, ``MAX_FOOTER_BYTES`` 8 MiB; their origin (the largest values in OpenSpecLib v0.3.0) is in
-the module and in ``docs/physics/materials.md``.
+the module and in ``docs/science/physics/materials.md``.
 
 Two kinds of test. In-process tests check each limit's boundary and message. Subprocess tests
 (``memprobe.py``) measure the peak resident memory a read adds, with the hostile files scaled

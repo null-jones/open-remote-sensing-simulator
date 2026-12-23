@@ -26,7 +26,8 @@ from orss.errors import InvalidSurfaceParameterError, RenderError
 from orss.scene.surface import noise
 from orss.scene.surface.noise import Warp, fractal_noise, uniform_noise, warp_points
 
-#: The promise (docs/running.md): the two cores agree to 1e-12. Coordinates far from the origin
+#: The promise (docs/guides/running.md): the two cores agree to 1e-12. Coordinates far from the
+#: origin
 #: have larger rounding steps than that, so warped positions also get two of their own steps.
 TOLERANCE = 1e-12
 
