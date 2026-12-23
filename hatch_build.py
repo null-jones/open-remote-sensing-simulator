@@ -26,6 +26,7 @@ class StudioPages(BuildHookInterface):  # type: ignore[type-arg]
         root = Path(self.root)
         pages = root / "studio" / "dist"
         built = (pages / "index.html").is_file()
+        noticed = (pages / "THIRD-PARTY-NOTICES.txt").is_file()
         sdist = self.target_name == "sdist"
         if not built:
             # The sdist is built without the pages too; a wheel made from it then fails here.
@@ -36,6 +37,11 @@ class StudioPages(BuildHookInterface):  # type: ignore[type-arg]
                 "have no interface. Run `mise run studio-setup` and `mise run studio-build`, "
                 f"then build again. For a wheel without the Studio, never a release, set "
                 f"{WITHOUT_STUDIO}=1."
+            )
+        if not noticed:
+            raise RuntimeError(
+                "studio/dist has no THIRD-PARTY-NOTICES.txt, so the pages may not be passed on. "
+                "Build the Studio again with `mise run studio-build`."
             )
         build_data["force_include"][str(pages)] = "studio/dist" if sdist else "orss/studio_dist"
         # the font in the pages may only be passed on with its licence
