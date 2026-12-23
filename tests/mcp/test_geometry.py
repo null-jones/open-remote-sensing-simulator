@@ -193,7 +193,6 @@ def test_a_run_too_large_only_at_full_quality_says_so_per_quality(project: Call)
     checked = project("check_documents", project="demo").data
     assert checked["valid"]
     qualities = checked["runs"][0]["qualities"]
-    assert qualities["preview"]["can_run"] is True
-    assert "reason" not in qualities["preview"]
+    assert qualities["preview"] == {"can_run": True}
     assert not qualities["full"]["can_run"]
     assert "for one layer" in qualities["full"]["reason"]

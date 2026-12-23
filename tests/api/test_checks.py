@@ -312,6 +312,10 @@ def test_estimate_and_bands_of_a_saved_run(client: httpx.Client, run: None) -> N
     # Sentinel-2's pixel is 10 m; a preview keeps the ground and takes at most 320 pixels a side.
     assert times["full_gsd_m"] == pytest.approx(10.0, rel=1e-3, abs=0)
     assert times["preview_gsd_m"] >= times["full_gsd_m"]
+    for quality in (times["preview"], times["full"]):
+        assert quality["columns"] > 0
+        assert quality["rows"] > 0
+    assert times["preview"]["columns"] <= times["full"]["columns"]
 
     bands = client.get(f"{RUN}/bands").json()["bands"]
     # Sentinel-2 MSI has 13 bands; B4, red, is centred near 665 nm (ESA, S2 spectral responses).
@@ -370,10 +374,8 @@ def test_a_run_too_large_only_at_full_quality_keeps_its_preview(
     checked = client.get(f"{RUN}/check")
     assert checked.status_code == 200, checked.text
     qualities = checked.json()["qualities"]
-    assert (qualities["preview"]["can_run"], qualities["preview"]["reason"]) == (True, None)
-    assert qualities["preview"]["columns"] > 0
+    assert qualities["preview"] == {"can_run": True, "reason": None}
     assert qualities["full"]["can_run"] is False
-    assert qualities["full"]["columns"] is None, "no size or time for what cannot run"
     for part in ("layer 'radiance'", "layer 'surface_reflectance'", "for one layer"):
         assert part in qualities["full"]["reason"]
     assert qualities["full"]["reason"].endswith("A preview of this run is possible.")

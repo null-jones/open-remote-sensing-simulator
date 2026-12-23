@@ -25,11 +25,6 @@ class QualityCheck(_Model):
     can_run: bool
     reason: str | None = None
     """Why it cannot, for a person; null if it can."""
-    columns: int | None = None
-    """Picture size and modelled time at this quality, where it can run."""
-    rows: int | None = None
-    time_s: float | None = None
-    time_max_s: float | None = None
 
 
 class Qualities(_Model):

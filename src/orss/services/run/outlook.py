@@ -18,7 +18,11 @@ class _Model(BaseModel):
 
 
 class TimeRange(_Model):
-    """Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one."""
+    """One quality of a run: the size of its picture, and the seconds a simulation is expected to
+    take, on a quiet fast machine and on a busy one."""
+
+    columns: int
+    rows: int
 
     low_s: float
     typical_s: float
@@ -59,7 +63,11 @@ def run_times(root: str | os.PathLike[str], run_name: str) -> RunTimes:
     def at(preview: bool) -> TimeRange:
         estimate = estimate_run(bundle, preview=preview)
         return TimeRange(
-            low_s=estimate.time_s, typical_s=estimate.typical_s, high_s=estimate.time_max_s
+            columns=estimate.columns,
+            rows=estimate.rows,
+            low_s=estimate.time_s,
+            typical_s=estimate.typical_s,
+            high_s=estimate.time_max_s,
         )
 
     return RunTimes(

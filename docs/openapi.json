@@ -3982,17 +3982,6 @@
             "title": "Can Run",
             "type": "boolean"
           },
-          "columns": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Columns"
-          },
           "reason": {
             "anyOf": [
               {
@@ -4003,39 +3992,6 @@
               }
             ],
             "title": "Reason"
-          },
-          "rows": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rows"
-          },
-          "time_max_s": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Time Max S"
-          },
-          "time_s": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Time S"
           }
         },
         "required": [
@@ -5131,8 +5087,12 @@
       },
       "TimeRange": {
         "additionalProperties": false,
-        "description": "Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.",
+        "description": "One quality of a run: the size of its picture, and the seconds a simulation is expected to\ntake, on a quiet fast machine and on a busy one.",
         "properties": {
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
           "high_s": {
             "title": "High S",
             "type": "number"
@@ -5141,12 +5101,18 @@
             "title": "Low S",
             "type": "number"
           },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
           "typical_s": {
             "title": "Typical S",
             "type": "number"
           }
         },
         "required": [
+          "columns",
+          "rows",
           "low_s",
           "typical_s",
           "high_s"

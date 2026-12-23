@@ -14,7 +14,8 @@ export const canRun = (report: Report | undefined, quality: Quality) =>
 
 export const canPreview = (report: Report | undefined) => canRun(report, 'preview');
 
-/** The one place that starts a simulation of the saved run: quick unless told otherwise. */
+/** The one place that starts a simulation of the saved run, quick unless told otherwise, always
+ * with the live picture. `before` runs first; false from it starts nothing. */
 export function useSimulate(
   slug: string,
   name: string,
@@ -22,6 +23,7 @@ export function useSimulate(
   dirty: boolean,
   enabled: boolean,
   quality: Quality = 'preview',
+  before?: () => Promise<boolean>,
 ) {
   const report = useRunReport(slug, name, stamp, enabled);
   const once = useOnce();
@@ -32,7 +34,7 @@ export function useSimulate(
           params: { path: { slug } },
           body: {
             operation: 'render.run',
-            parameters: { preview: quality === 'preview' },
+            parameters: { preview: quality === 'preview', live_preview: true },
             run_name: name,
             inputs: [],
           },
@@ -47,7 +49,14 @@ export function useSimulate(
     /** The run could not be checked at all. */
     unchecked: !!report.error && !report.data,
     disabled: !ready || start.isPending,
+    pending: start.isPending,
     error: start.error,
-    start: () => once.start(() => start.mutate()),
+    start: () =>
+      once.start(
+        () =>
+          void (before ? before() : Promise.resolve(true)).then((go) =>
+            go ? start.mutate() : once.done(),
+          ),
+      ),
   };
 }

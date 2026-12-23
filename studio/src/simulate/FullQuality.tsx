@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import { useSimulate } from '../checks/useSimulate';
 import { Failure } from '../components/ui';
+import { useTimes } from '../setup/quality';
 import { Button, Info } from '../ui';
 import { timeRange } from './state';
 
@@ -12,6 +13,7 @@ const sentence = (text: string) =>
 
 export function FullQuality(props: { slug: string; run: string; stamp: string; main: boolean }) {
   const full = useSimulate(props.slug, props.run, props.stamp, false, true, 'full');
+  const times = useTimes(props.slug, props.run, props.stamp).data?.full;
   const note = useId();
   const { report } = full;
   // A run that can no longer be checked (its file is gone) offers nothing.
@@ -20,8 +22,8 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
   const why = report ? (report.materials_problem ?? quality?.reason ?? undefined) : undefined;
   const refused = why && sentence(why);
   const cost =
-    quality?.can_run && quality.columns && quality.rows && quality.time_s && quality.time_max_s
-      ? `${quality.columns} × ${quality.rows} · ${timeRange(quality.time_s, quality.time_max_s)}`
+    quality?.can_run && times
+      ? `${times.columns} × ${times.rows} · ${timeRange(times.low_s, times.high_s)}`
       : undefined;
   return (
     <>

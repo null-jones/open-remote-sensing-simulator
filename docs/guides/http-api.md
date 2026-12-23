@@ -42,9 +42,8 @@ A job that failed on a document carries its problems in `error.field_errors`: `p
 `<document>:<path in it>` (`scene:/materials/roof`) and `code` the issue code. Only errors are
 listed, at most 20. A job that found no room on the disk has the error code `disk_full`.
 
-The run check (`GET /projects/{slug}/runs/{name}/check`) gives, for each of `qualities.preview` and
-`qualities.full` that can run, the picture's `columns` and `rows` and the modelled time range
-`time_s` to `time_max_s`.
+`GET /projects/{slug}/runs/{name}/estimate` gives, for `preview` and `full`, the picture's
+`columns` and `rows` and the time it may take (`low_s`, `typical_s`, `high_s`).
 
 `GET /sun-path?date=&latitude_deg=&longitude_deg=` gives the sun through a UTC day: zenith and
 azimuth every ten minutes, `sunrise_utc`, `sunset_utc` and `polar` (`day`, `night` or null).

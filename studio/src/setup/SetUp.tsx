@@ -192,6 +192,7 @@ function Controls(props: {
           <Bands slug={slug} run={run} stamp={stamp} />
         </Fold>
         <Simulate
+          stamp={stamp}
           slug={slug}
           run={run}
           report={report.data}

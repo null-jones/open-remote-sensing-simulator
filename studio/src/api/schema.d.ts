@@ -2798,16 +2798,8 @@ export interface components {
         QualityCheck: {
             /** Can Run */
             can_run: boolean;
-            /** Columns */
-            columns?: number | null;
             /** Reason */
             reason?: string | null;
-            /** Rows */
-            rows?: number | null;
-            /** Time Max S */
-            time_max_s?: number | null;
-            /** Time S */
-            time_s?: number | null;
         };
         /** RegionSpectrum */
         RegionSpectrum: {
@@ -3261,13 +3253,18 @@ export interface components {
         };
         /**
          * TimeRange
-         * @description Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.
+         * @description One quality of a run: the size of its picture, and the seconds a simulation is expected to
+         *     take, on a quiet fast machine and on a busy one.
          */
         TimeRange: {
+            /** Columns */
+            columns: number;
             /** High S */
             high_s: number;
             /** Low S */
             low_s: number;
+            /** Rows */
+            rows: number;
             /** Typical S */
             typical_s: number;
         };
