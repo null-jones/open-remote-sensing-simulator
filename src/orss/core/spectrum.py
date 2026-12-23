@@ -41,7 +41,7 @@ class Quantity(StrEnum):
 
     A *spectral density* is "per nm": changing the spectral variable (to µm or cm^-1)
     rescales it by the Jacobian. A *point sample* is a value at a wavelength and is
-    unchanged by a change of variable. See ``docs/physics/spectral.md``.
+    unchanged by a change of variable. See ``docs/science/physics/spectral.md``.
     """
 
     REFLECTANCE = "reflectance"

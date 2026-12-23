@@ -1,7 +1,7 @@
 # ORSS Web Studio
 
 The browser interface of ORSS: projects, documents, runs and an image viewer. It only talks to
-the HTTP API (`docs/http-api.md`); all behaviour lives in `orss.services`.
+the HTTP API (`docs/guides/http-api.md`); all behaviour lives in `orss.services`.
 
 ## Use it
 
@@ -28,7 +28,7 @@ quick preview (sun and soft sky light, no atmosphere or sensor), not a simulated
 object, or choose it in the list, for its details and a link into the document; **3D view** in
 the editor selects the object the cursor is in. Exposure 0 shows a level surface of reflectance 1
 in full sun as white. It updates when a document is saved.
-Measured materials need the server's material pack ([running.md](../docs/running.md));
+Measured materials need the server's material pack ([running.md](../docs/guides/running.md));
 without one they are placeholder greys, marked "Colours missing". Explanations are behind the
 information buttons (hover, focus or tap; Escape closes). The first use of a release folder
 builds the material library, which the page says while it lasts. A scene with more triangles than
@@ -70,5 +70,5 @@ changes its own draft. A draft left by a closed tab is offered on its document.
 
 `src/api` typed client, `src/editor` YAML editor, completion, merge and history, `src/viewer`
 canvas, chart and CSV, `src/scene3d` the 3D view, `src/pages` the pages of the stages, `src/frame` the rail, project menu and theme around them, `src/ui` the design
-system (rules in `docs/design/README.md`; `pnpm dev` shows every part at `/ui`), `e2e` Playwright
+system (rules in `docs/development/design/README.md`; `pnpm dev` shows every part at `/ui`), `e2e` Playwright
 journeys.

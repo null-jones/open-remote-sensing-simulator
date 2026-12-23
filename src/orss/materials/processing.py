@@ -1,7 +1,7 @@
 """Per-spectrum processing: unit conversion, marking of samples that cannot be trusted, narrow
 gap filling, and the checks on the pack-grid result.
 
-The rules and their justification are in ``docs/physics/materials.md`` section 4. In order:
+The rules and their justification are in ``docs/science/physics/materials.md`` section 4. In order:
 
 1. **Axis to nm, ascending** (:func:`axis_to_nm`): ``λ = 1000 λ_µm`` or ``λ = 10⁷ / wavenumber``
    with :mod:`orss.core`; values are point samples (fractions), so they are not rescaled;
@@ -112,7 +112,8 @@ COARSE_MIN_RESIDUALS: Final = 10
 #: default), and its relative one this multiple of ``noise_relative_threshold`` (0.03): its
 #: windows are 3 times wider and its lag 5 times longer than the fine screen's, so curvature the
 #: fine screen's cubic removes remains in its second differences. Chosen by a grid over the
-#: factors on the release (``docs/physics/materials.md`` section 4.4): lower values flagged many
+#: factors on the release (``docs/science/physics/materials.md`` section 4.4): lower values flagged
+#: many
 #: more laboratory spectra (USGS 8.6 % to 32 % of its spectra at the first trial), and the extra
 #: windows at these values are mostly real instrument noise in the blue and at detector edges.
 COARSE_THRESHOLD_FACTOR: Final = 6.0
@@ -238,7 +239,8 @@ def axis_to_nm(
 
     ``quantity`` must be a dimensionless point-sampled quantity (reflectance, transmittance,
     emissivity): its values are unchanged by a change of spectral variable, unlike a density
-    (``docs/physics/spectral.md`` section 9). The caller has checked F8 (strictly monotonic).
+    (``docs/science/physics/spectral.md`` section 9). The caller has checked F8 (strictly
+    monotonic).
 
     Raises:
         ValueError: for a unit other than nm, um, cm-1, or a spectral-density quantity.
@@ -362,7 +364,7 @@ def find_axis_holes(wavelength_nm: NDArray[np.float64], max_gap_nm: float) -> ND
     A step ``Δ_k = λ_{k+1} - λ_k`` is a candidate when it exceeds ``max_gap_nm``. A hole must
     also exceed ``HOLE_RATIO`` (2.5) times the *typical step beside it*, so that a coarsely
     sampled instrument segment (every step 15 nm, say) is not a hole while a 60 nm omission in
-    a 15 nm axis is (``docs/physics/materials.md`` section 4.4). The typical step depends on
+    a 15 nm axis is (``docs/science/physics/materials.md`` section 4.4). The typical step depends on
     where the candidate lies:
 
     * A candidate in a run of consecutive candidates that has samples beyond it on both sides
@@ -746,7 +748,8 @@ def find_provider_bridges(
     to within float32 rounding: the deviation of a smooth curve from its chord over a width ``W`` is
     ``f'' W^2 / 8``, which reaches 1e-6 over 20 nm only for ``f'' = 2e-8`` per nm squared. A
     tolerance of 1e-4 is not usable: many sources store four decimals, and 74 % of 2 141
-    laboratory spectra of the release then contain such a "line" (``docs/physics/materials.md``
+    laboratory spectra of the release then contain such a "line"
+    (``docs/science/physics/materials.md``
     section 4.4).
 
     Args:
@@ -826,7 +829,8 @@ def coarse_noisy_mask(
     level: NDArray[np.float64],
     options: ProcessingOptions,
 ) -> NDArray[np.bool_]:
-    """Which windows of :func:`estimate_coarse_noise` are noise (``docs/physics/materials.md``
+    """Which windows of :func:`estimate_coarse_noise` are noise
+    (``docs/science/physics/materials.md``
     section 4.4): ``sigma`` above ``COARSE_THRESHOLD_FACTOR * noise_threshold`` and
     ``COARSE_RELATIVE_FACTOR * noise_relative_threshold * level``; ``ratio_up`` below
     ``COARSE_SCALE_RATIO``, or below ``COARSE_SCALE_RATIO_UNTESTED`` where ``ratio_down`` does
@@ -1171,7 +1175,7 @@ def resample_to_grid(
     """Resample spectra from the source axis onto the pack grid, one decision per pack value.
 
     Let ``f`` be the piecewise-linear interpolant of the valid source samples
-    (``docs/physics/materials.md`` section 4.5), ``λ_j`` a pack wavelength and
+    (``docs/science/physics/materials.md`` section 4.5), ``λ_j`` a pack wavelength and
     ``[a_j, b_j]`` its *full bin*: edges at the midpoints to its neighbours, the first and
     last bins symmetric about their grid point (the adjacent step on both sides). Then
 
@@ -1275,7 +1279,7 @@ def summarise_rules(rule: NDArray[np.int8]) -> tuple[str, float]:
     ``resampling`` is ``"bin_mean"`` when every finite pack value came from rule 1,
     ``"point_value"`` when every one came from rule 2, else ``"mixed"``; the second value is
     the share of the finite pack values that are bin means (0 to 1; stored in the record's
-    ``step_ratio`` field, see ``docs/physics/materials.md`` section 4.5).
+    ``step_ratio`` field, see ``docs/science/physics/materials.md`` section 4.5).
     """
     bins = int((rule == RULE_BIN_MEAN).sum())
     points = int((rule == RULE_POINT_VALUE).sum())

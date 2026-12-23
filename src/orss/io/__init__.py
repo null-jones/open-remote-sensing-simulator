@@ -12,7 +12,7 @@
 Every writer is atomic, refuses to overwrite unless asked and never writes outside its
 directory or through a symlink. Every reader treats its input as untrusted and checks
 :class:`ReadLimits` before allocating. GeoTIFF/COG and STAC are not provided here yet.
-Formats, conventions and guarantees: ``docs/products.md``.
+Formats, conventions and guarantees: ``docs/guides/products.md``.
 """
 
 from orss.io.envi import ENVI_DATA_TYPES, read_envi, write_envi
