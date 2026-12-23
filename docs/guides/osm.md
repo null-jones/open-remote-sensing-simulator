@@ -95,7 +95,7 @@ Document warnings (5):
   [unverified_reference] scene/materials/metal_light/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
 ```
 
-The warning goes away when the spectra are there.
+These warnings go away when the spectra are there.
 
 5. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
 
