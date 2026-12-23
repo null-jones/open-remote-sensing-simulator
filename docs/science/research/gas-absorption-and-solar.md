@@ -18,7 +18,7 @@ HAPI2LIBIS (GMD 2025) is close precedent: line-by-line at 0.01 cm-1 and REPTRAN 
 | Eradiate absorption tables, AER line file | No terms, and research only | Not used |
 | `sasktran2_ext` | No licence found | Not used |
 
-No solar spectrum was found that is both confirmed redistributable and good enough, so the synthetic default stays, with a loader for a fetched file.
+At the time of this research no solar spectrum was confirmed redistributable. Since then TSIS-1 HSRS was found to be CC BY 4.0 (2026-12-23), and ORSS brings it ([data-setup.md](../../development/design/data-setup.md)); the synthetic sun remains for when there is no file.
 
 ## Accuracy to expect
 
