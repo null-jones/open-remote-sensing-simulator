@@ -902,6 +902,13 @@ rounding of the bin means.
 spectrum in the view is finite and in [0, 1]. This is checked by a property test over random
 patterns of missing values and random ranges.
 
+**A run grid past the pack.** A run's transfer grid can end a few nm past the pack although no
+band does. `hold_beyond_pack=True` gives those points the spectrum's value at the pack's end
+before the run grid is checked, and lists them in `filled_ranges_nm`; a needed range is never cut
+short for them. A band that itself reaches past the pack reads that held value: the run records
+it (`gap_fills`, method `end_value_held`), refuses it under `strict_spectra`, and refuses a
+sensor whose every band lies beyond the pack.
+
 **Outside the needed ranges** a value may be NaN, and the view says so
 (`view.has_missing_outside_needed`, `view.is_finite_everywhere`). *Decision.* The renderer needs a
 finite reflectance at every transfer wavelength (ADR-0001: one NaN knot makes every band NaN), so
@@ -1372,7 +1379,8 @@ In this order; each failure is a `MaterialPackFormatError` (or a subclass) namin
      and its `source_file` is the file the sources record for its collection;
    * no id is both in the pack and in the exclusion report, and for each collection spectra plus
      exclusions equal the `num_rows` of its source (so adding or removing spectra or report
-     entries is caught).
+     entries is caught). In a report with `not_examined`, a collection may hold fewer, and what
+     all collections are short of together must equal that count.
 5. **Your policy, and where the file came from.**
    * `load(path, policy=p)` additionally requires every spectrum's licence to be admitted by `p`,
      run against the licence definitions stored **in the same file** (`PackLicenceError`, spectrum
@@ -1444,7 +1452,17 @@ back to a check and a rename, which is not atomic against another creator of the
 and a sentence with the numbers behind the decision. `report.totals` counts by reason,
 `report.excluded_licences` counts spectra refused by the licence policy per licence,
 `report.by_reason(code)` lists one reason. Accepted spectra plus excluded spectra equal the number
-of input rows. The report is plain data: `report.to_dict()` is JSON-compatible and
+of input rows, except in a pack built from a list of ids
+(`build_pack(..., spectrum_ids=...)`, as the starter packs are). Such a build examines the listed
+spectra only, and `report.not_examined` counts the other rows: no reason is given for them,
+because none was looked for. A listed spectrum that is left out has its entry and reason.
+`examine_all=True` is the audit: every row is examined, as before, and each row outside the list
+gets the first check it failed, or `name_not_selected`. The kept spectra are the same to the bit
+either way. `class_rule_matches` counts the spectra examined, so it is smaller without the audit.
+Both make the pack's content, and so its `content_sha256`, differ from that of a pack built by
+an earlier ORSS from the same files (this changed once, with the listed build). The report
+carries `not_examined` only when it is not 0; a pack without it is unchanged, and no format
+version was raised for it. The report is plain data: `report.to_dict()` is JSON-compatible and
 `ExclusionReport.from_dict` reads it back (checking that the totals agree with the entries). In a
 pack file it is the `exclusions` section (6.1): compressed, outside the footer, covered by the
 content hash, and checked on load against the sources' row counts (6.6).

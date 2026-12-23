@@ -1,5 +1,6 @@
 """WP-1.13k: every layout type over many seeds, numbers of bays and standards."""
 
+import itertools
 import math
 
 import numpy as np
@@ -8,7 +9,7 @@ from tests.scene.recipes.parking.checks import check
 
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes.parking.build import choose, make_site
-from orss.scene.recipes.parking.geometry import rectangle
+from orss.scene.recipes.parking.geometry import bounds, rectangle
 from orss.scene.recipes.parking.site import DIMS, fill, propose_aisles
 from orss.scene.recipes.parking.types import TYPES
 
@@ -71,3 +72,19 @@ def test_wp113k_an_outline_without_mapped_aisles_is_filled() -> None:
 
 def test_wp113k_a_bay_at_a_cut_corner_stays_on_the_lot_after_rounding() -> None:
     assert not check(make_site("ring", 129, "nl", 727), 129)
+
+
+def test_wp113k_no_two_islands_stand_side_by_side_closer_than_a_bay() -> None:
+    narrow = []
+    for seed in range(40):
+        site = make_site("blocks", 90, "uk", seed)
+        boxes = [
+            bounds(i.polygon)
+            for i in site.islands
+            if i.planting in ("tree", "shrubs", "grass") and len(i.polygon) == 4
+        ]
+        for a, b in itertools.permutations(boxes, 2):
+            level = abs(a[1] - b[1]) < 0.15 and abs(a[3] - b[3]) < 0.15
+            if level and 0.0 < b[0] - a[2] < 2.2:
+                narrow.append((seed, a, b))
+    assert not narrow

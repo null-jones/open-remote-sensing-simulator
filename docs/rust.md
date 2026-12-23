@@ -44,6 +44,11 @@ RUSTUP_HOME="$PWD/data/toolchains/rustup" CARGO_HOME="$PWD/data/toolchains/cargo
 
 With a rustup of your own, `mise run rust-install` adds the pinned toolchain.
 
+The shared folder's toolchain may be installed under `stable` and not under the number, and then
+`cargo +<version>` would make rustup download a second copy. `RUSTUP_AUTO_INSTALL=0` stops
+that; the mise tasks and `mise exec` set it, and it belongs beside `RUSTUP_HOME` when you call
+cargo yourself.
+
 On macOS a bare `cargo build` of the boundary crate does not link (an extension module needs
 maturin's linker flags); build it with `mise run setup` or `mise run rust-wheel`. `cargo clippy`
 and `cargo test` of `orss-kernel` work.

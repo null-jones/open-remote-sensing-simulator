@@ -1,6 +1,7 @@
 """Shared fixtures. Paths are derived from this file, never from the working directory."""
 
 import os
+import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -64,3 +65,24 @@ def _restore_default_registry() -> Iterator[None]:
 def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests neither read nor fill the user's cache of material packs."""
     monkeypatch.setenv("ORSS_PACK_CACHE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _enough_free_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A check warns when a run needs more disk than is free, so a developer's full disk would
+    change how many warnings a test sees. Tests of that warning set the free space themselves."""
+    real = shutil.disk_usage
+
+    def usage(path: str | os.PathLike[str]) -> object:
+        return real(path)._replace(free=10**12)
+
+    monkeypatch.setattr("shutil.disk_usage", usage)
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_scenes() -> None:
+    """Validated scenes are remembered by their text; a test that changes a limit, or counts
+    validations, must not see an earlier test's."""
+    module = sys.modules.get("orss.services.specs.scene_cache")
+    if module:
+        module.SCENES.clear()

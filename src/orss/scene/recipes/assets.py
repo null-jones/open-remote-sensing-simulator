@@ -62,6 +62,8 @@ class Slot:
 class Level:
     path: Path
     sha256: str
+    triangles: int = 0
+    """The manifest's ``triangle_count``; 0 if it gives none."""
 
 
 @dataclass(frozen=True)
@@ -83,8 +85,14 @@ class Asset:
     source_url: str
 
     def level_for(self, pixel_m: float) -> str:
-        """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists."""
-        order = ("L1", "L0") if pixel_m <= AIRBORNE_PIXEL_M else ("L0", "L1")
+        """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists;
+        vegetation is ``L1`` at every pixel."""
+        # A plant's L0 keeps its leaf area but in fewer, larger leaves that overlap less, so
+        # it covers more: on a grove, 6 % more pixels of tree, 2 to 4 % more shadow and red
+        # 2 to 4 % darker than L1. It is in the means, so no pixel size averages it away
+        # (docs/recipes.md). L1 costs about a sixth more CPU time there.
+        fine = self.category == "vegetation" or pixel_m <= AIRBORNE_PIXEL_M
+        order = ("L1", "L0") if fine else ("L0", "L1")
         return next(name for name in order if name in self.levels)
 
     def suits(self, pixel_m: float) -> bool:
@@ -252,7 +260,8 @@ def _levels(root: Path, directory: Path, value: object) -> dict[str, Level]:
             raise _FieldError(f"levels.{name}.sha256", "must be 64 hexadecimal digits")
         path = directory.joinpath(*relative.parts)
         if name in ("L0", "L1") and not relative.is_absolute() and _plain_file(root, path):
-            out[name] = Level(path, digest)
+            count = level.get("triangle_count", 0)
+            out[name] = Level(path, digest, count if type(count) is int and count > 0 else 0)
     return out
 
 

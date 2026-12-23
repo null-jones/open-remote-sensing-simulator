@@ -29,6 +29,17 @@ def rectangle(x0: float, y0: float, x1: float, y1: float) -> Polygon:
     return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
 
 
+def simplified(polygon: Polygon, within_m: float = 0.002) -> Polygon:
+    """``polygon`` without points that repeat the one before (which has no direction)."""
+    out: list[Point] = []
+    for p in polygon:
+        if not out or math.dist(p, out[-1]) > within_m:
+            out.append(p)
+    while len(out) > 3 and math.dist(out[0], out[-1]) <= within_m:
+        out.pop()
+    return tuple(out)
+
+
 def segment_box(a: Point, b: Point, width: float) -> Polygon:
     """The rectangle of ``width`` along ``a`` to ``b``."""
     side = left_of(unit(a, b))

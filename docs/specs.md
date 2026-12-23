@@ -64,7 +64,8 @@ down). Above 80 degrees a `high_zenith` warning is given because plane-parallel 
 degrades (sec θ is 2% from a spherical shell at 80 degrees and 7.6% at 85). Azimuths are degrees
 **clockwise from north**: 0 north, 90 east, 180 south, 270 west. Solar azimuth is the direction
 from the scene to the sun; view azimuth is the direction from the scene to the sensor. The
-sensor's `altitude_m` with `view_zenith_deg` is flat-Earth geometry in v0.
+sensor's `altitude_m` with `view_zenith_deg` places the camera: its distance is that on a
+spherical Earth where a flat one would be more than 0.1 % longer. The ground is a flat plane.
 
 **Numbers** must be finite: NaN and infinity are rejected everywhere. A number is never
 accepted as a string (`"1.5"`), and `true`/`false` are never numbers. Integer fields
@@ -204,6 +205,75 @@ A Lambertian reflectance is an albedo, so values lie in [0, 1]; slightly negativ
 noisy measurements are rejected in v0 (clip them before use).
 
 A plain number is a constant: `reflectance: 0.05` means `{type: constant, value: 0.05}`.
+
+### Terrain
+
+`ground` is the plane z = 0 unless it has `type: terrain`, and then the ground follows an
+elevation file ([ADR-0003](adr/0003-georeferencing-and-terrain.md)):
+
+```yaml
+origin: {latitude_deg: 39.95, longitude_deg: -105.29}   # required; no height_m
+ground:
+  type: terrain
+  material: soil
+  elevation:
+    path: dem/USGS_1_n40w106.tif     # beside the scene document, as meshes are
+    sha256: cdc09ccee50f0f4f2c7d69e044f4dc91c667d6563a53bb39462cc3c276e2755f
+    vertical_datum: NAVD88           # and unit: m, when the file does not say
+    unit: m
+    credit: usgs-3dep                # or copernicus-glo-30, or your own text
+```
+
+Optional: `nodata`, `fill_holes_m`, `max_triangles`, `extent_m` and `surface`. Where pixels are
+smaller than half the spacing of the posts, the ground between them is by default a `smooth`
+cubic surface through every post, which shades without facets and adds no real detail;
+`surface: facets` keeps flat triangles, which is for exact comparison with other work, not for
+scenes with objects: across the edge between two facets a tilted car stands clear or sinks by
+tens of centimetres. `summary.json` says which was used. **Heights in the document
+are above the ground** under each thing: a box resting on the ground has `z` = half its height,
+as on flat ground. Objects are placed by `seat`:
+
+| `seat` | Placed | Default for |
+|---|---|---|
+| `lowest` | upright, on the lowest ground under the footprint, so no corner stands clear | box, cylinder, extruded polygon |
+| `centre` | upright, on the ground under its position | mesh, sphere |
+| `tilt` | turned to the plane fitted to the ground under it | plane |
+
+A building's `top_m` is therefore measured from the lowest point where it meets the ground, as
+OpenStreetMap's
+[`height`](https://wiki.openstreetmap.org/wiki/Key:height) is. `level_with: <object>` puts an
+object on the level of an extruded polygon, for the other parts of one building: the level is
+the lowest ground under all of them that reach the ground. The named object may not itself have
+`level_with`. Objects of one `group` are seated as one thing.
+
+Limits: the origin must be in the elevation file and within 85 degrees of the equator; nothing
+in the scene is farther than 50 km from it in x or y; the file is beside the scene document or
+below it and not reached through a symbolic link, so copy a tile there.
+
+A terrain scene can be validated, checked, drawn as a plan and run. The 3D view refuses it
+(`terrain_unsupported`). In a run:
+
+- `platform.altitude_m` is the height above the ground at the point looked at. The camera only
+  has to be above the ground beneath it.
+- The atmosphere is computed for the mean ground elevation in view; an explicit
+  `surface_elevation_m` must be within 200 m of it.
+- The `height` layer is above the ground under each point, and comes with `ground_elevation`.
+- The atmosphere has one height. Where the ground in view is so far from it that a band is off
+  by more than 1 %, the summary names the bands.
+  The figures were measured for one case (midlatitude summer, sun 55 degrees from the zenith,
+  looking down; [rendering](physics/rendering.md)) and indicate the size rather than bound it.
+- A frame that sees past the elevation file is refused before anything is computed
+  (`frame_past_terrain`).
+- Elevation is read towards the sun as far as ground there can shade the image, at most 5 km.
+  Where the file or its posts end sooner, the summary always says how far it was read and how
+  high ground beyond would have to stand to shade the image; where 5 km were read and the sun is
+  lower than that reach covers, below which elevation shadows may be missing.
+- `summary.json` has `terrain` (datum, elevations, cell size, range of height and pixel size) and
+  `georeference` (the frame, the camera and the corners in latitude and longitude). The image is
+  not orthorectified. `credit` is written to `ATTRIBUTION.md`.
+
+`check` warns when `credit` is missing, and when objects stand
+on Copernicus GLO-30, which is a surface model that already contains buildings and trees.
 
 ### Materials by class
 
@@ -721,7 +791,8 @@ place or angles give another sun than the scene states, `orss run` warns with bo
 
 Outputs: `radiance`, `dn`, `toa_reflectance`, `surface_reflectance`, `material_id`,
 `class_mask`, `instance_mask`, `instance_id`, `abundance` (material fractions per pixel),
-`shadow_fraction`, `height`; each at most once. `instance_id` and `instance_mask` name the same
+`shadow_fraction`, `height`, `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`,
+`sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m`; each at most once. `instance_id` and `instance_mask` name the same
 layer. `dn` needs the sensor's
 `optics.aperture_diameter_mm`.
 
@@ -746,7 +817,8 @@ assembled and integrated against the band responses on the *spectral grid*, onto
 is interpolated; the atmosphere backend forms its two-way gas terms at its own resolution before
 they are sampled there. When `spectral_grid` is omitted it is derived from the sensor: from the
 lowest to the highest full band support, with step min(1 nm, narrowest FWHM / 3), on multiples
-of the step (counted back from 100 000 nm if the last multiple would pass it). Sentinel-2A gives
+of the step (counted back from the limit if the last multiple would pass it: 2600 nm for a sensor
+whose bands end by then, which every run needs, otherwise 100 000 nm). Sentinel-2A gives
 428 to 2321 nm at 1 nm. If the span and the narrowest band together need more than 100 000 grid
 points, `run:/spectral_grid` gets one `too_many` issue giving the span, the narrowest band, the
 step and the number of points; give the run an explicit `spectral_grid` with a larger step.
@@ -819,6 +891,7 @@ documents are passed to `validate_run_documents`, these rules apply:
 | `band_outside_grid` | a band's core support (2⁻⁴; ±1 FWHM for a Gaussian) is not covered by the grid | its full support (2⁻⁹; ±1.5 FWHM Gaussian, ±0.66 FWHM order 8) is not covered |
 | `grid_too_coarse` | grid step > FWHM / 2 of the narrowest band | grid step > FWHM / 3 |
 | `spectrum_outside_grid` | a tabulated material does not cover the bands' core supports | it does not cover the whole grid |
+| `thermal_not_simulated` | a band's full support (2⁻⁹), or the run's `spectral_grid`, ends beyond 2600 nm: the scene's own heat radiation is not simulated yet ([ADR-0007](adr/0007-thermal.md)) | |
 | `missing_dependency` | `dn` requested, the sensor has no aperture | |
 | `elevation_mismatch` | | scene origin height and atmosphere surface elevation differ by more than 200 m |
 | `aerosol_profile_sensitive` | | sensor below 3000 m and `aod_550nm` above 0.3, and no `aerosol_scale_height_m` given: the aerosol scale height can change at-sensor radiance by up to 14 % |
@@ -880,7 +953,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, semantic_class, instance_id, group, seat, level_with, dirt", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -956,6 +1029,27 @@ old_version)`: a function from plain data of the old version to plain data of th
 document is migrated to the current version before validation. There are no migrations yet.
 Documents for a version this ORSS does not know are rejected with `unsupported_version` rather
 than half understood.
+
+### Hashes and new fields
+
+A saved document's `content_hash` is taken over its canonical form, which leaves every field at
+its default out, so a new optional field changes no hash. By the same rule a changed default does
+not change the `content_hash` of a document that leaves the field out, although the document then
+means something else and its input hash changes. The **input hash** of a run and the
+**pattern seed** of a surface layer are taken over all fields, defaults included. A field added
+after they were fixed therefore carries a mark in its model:
+
+```python
+seat: Annotated[Seat | None, Added(NEW_FIELD, neutral=None)] = Field(default=None, ...)
+```
+
+It is left out of those hashes while it holds `neutral`, the value that means what a document
+without the field meant. If a later version changes the default, `neutral` stays, and the new
+default enters the hash. A new required field has no such value and is not marked (on a model
+that older documents use it needs a new `schema_version`). A field that changes nothing in the
+image (a record of a scene's source) is marked `NOT_IN_IMAGE` and is in neither hash. `tests/specs/test_hashed_fields.py`
+fails on an unmarked new field, and `tests/specs/test_pinned_hashes.py` pins the hashes of the
+examples and recipes. See `orss.specs.hashing`.
 
 ---
 
@@ -1044,6 +1138,10 @@ with north at the top of the image as nearly as the line of sight allows.
 | `scene_much_larger_than_image`, `scene_much_smaller_than_image` | Objects span over 5 times the footprint's longer side, or under 1/50 of its shorter side |
 | `shadow_across_image` | A shadow crosses at least 90% of the image and reaches past it |
 | `horizon_in_view`, `sun_below_horizon` | The footprint is unbounded; the image is dark |
+| `frame_past_terrain` | Terrain: the camera sees past the ground the elevation file holds |
+| `buried_by_slope` | Terrain: the ground under an object rises above its top |
+| `steep_terrain` | Terrain: ground round the objects is steeper than 30 degrees |
+| `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the elevation file does not cover the point looked at; the camera is not above the ground beneath it |
 
 Occlusion is not considered. Boxes, planes and the footprints of extruded polygons are exact, spheres and upright cylinders are round
 where two of them or the camera are concerned, and meshes are their oriented bounding boxes.

@@ -129,6 +129,8 @@ class IssueCode(StrEnum):
     """Scene and atmosphere disagree on the ground's height (warning)."""
     AEROSOL_PROFILE_SENSITIVE = "aerosol_profile_sensitive"
     """A low sensor in a thick aerosol: the result depends on its vertical profile (warning)."""
+    THERMAL_NOT_SIMULATED = "thermal_not_simulated"
+    """A band or grid reaches beyond 2600 nm, where the scene's own heat radiation matters."""
     REFERENCE_NOT_FOUND = "reference_not_found"
     """A referenced document, file or preset could not be found or read."""
     PATH_CASE_MISMATCH = "path_case_mismatch"
@@ -140,6 +142,11 @@ class IssueCode(StrEnum):
     """A library spectrum id cannot be checked because no material pack was given (warning)."""
     OVERLAP_POSSIBLE = "overlap_possible"
     """A scatter's spacing is smaller than its objects, so copies may overlap (warning)."""
+
+    MISSING_CREDIT = "missing_credit"
+    """A terrain scene does not say who made its elevation data (warning)."""
+    SURFACE_MODEL = "surface_model"
+    """Objects stand on a surface model, which already contains buildings and trees (warning)."""
 
     # ------------------------------------------------------------ resolving for a backend
     NOT_HONOURED = "not_honoured"

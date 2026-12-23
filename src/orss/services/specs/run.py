@@ -47,6 +47,7 @@ from orss.specs.base import (
     safe_count,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "MAX_GRID_POINTS",
@@ -81,6 +82,13 @@ OutputName = Literal[
     "abundance",
     "shadow_fraction",
     "height",
+    "view_zenith_deg",
+    "view_azimuth_deg",
+    "sun_zenith_deg",
+    "sun_azimuth_deg",
+    "slant_range_m",
+    "gsd_across_m",
+    "gsd_along_m",
 ]
 """Products a run can write. ``instance_id`` is the layer ``instance_mask`` also names."""
 
@@ -281,7 +289,7 @@ class RunSpec(SpecModel):
     samples_per_pixel: StrictInt = Field(
         default=64, ge=1, le=65_536, description="Monte Carlo samples per pixel."
     )
-    strict_spectra: Annotated[bool, Strict()] = Field(
+    strict_spectra: Annotated[bool, Strict(), Added(NEW_FIELD, neutral=False)] = Field(
         default=False,
         description="Refuse a library spectrum that is not measured over every wavelength the "
         "run needs. By default a gap of up to 50 nm, or an end of up to 100 nm (green "
@@ -313,7 +321,9 @@ class RunSpec(SpecModel):
         json_schema_extra={"uniqueItems": True},
         description="Products to write, each at most once. 'dn' needs the sensor's "
         "optics.aperture_diameter_mm. Truth layers: 'abundance' (per-material fraction of each "
-        "pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'.",
+        "pixel), 'shadow_fraction', 'height' (m), 'instance_id', 'material_id', 'class_mask'. "
+        "Per-pixel geometry on a spherical Earth: 'view_zenith_deg', 'view_azimuth_deg', "
+        "'sun_zenith_deg', 'sun_azimuth_deg', 'slant_range_m', 'gsd_across_m', 'gsd_along_m'.",
     )
 
     @model_validator(mode="after")

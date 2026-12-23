@@ -18,8 +18,12 @@ from orss.scene.recipes.parking.geometry import (
     Point,
     Polygon,
     add,
+    bounds,
     left_of,
+    overlaps,
     rectangle,
+    segment_box,
+    simplified,
     unit,
 )
 from orss.scene.recipes.parking.site import Aisle, Dims, Island, Planting, Run
@@ -88,14 +92,38 @@ def _runs(
     return [Run(aisle, side, 0.0, length, angle) for side in sides]
 
 
-def _chamfer(outline: Polygon, corner: int, cut: float) -> Polygon:
-    """``outline`` with one corner cut off, ``cut`` metres along both edges (less on short
-    edges)."""
-    at = corner % len(outline)
-    p, before, after = outline[at], outline[at - 1], outline[(at + 1) % len(outline)]
-    cut = min(cut, 0.45 * math.dist(p, before), 0.45 * math.dist(p, after))
-    return (*outline[:at], add(p, unit(p, before), cut), add(p, unit(p, after), cut),
-            *outline[at + 1 :])  # fmt: skip
+def _ways_kept(
+    aisles: list[Aisle], cross: list[Aisle], roads: list[tuple[Point, Point, float, int]]
+) -> list[Polygon]:
+    """What a cut corner may not touch: the aisles, and a margin of its own width on either
+    side of every cross aisle and road."""
+    out = [segment_box(a.a, a.b, a.width_m) for a in aisles]
+    out += [segment_box(a.a, a.b, 3 * a.width_m) for a in cross]
+    out += [segment_box(add(s, way, -w), add(s, way, 100.0), 3 * w) for s, way, w, _ in roads]
+    return out
+
+
+def _chamfer(
+    outline: Polygon,
+    corners: list[int],
+    first: int,
+    cut: float,
+    keep: list[Polygon],
+) -> Polygon:
+    """``outline`` with one of its ``corners`` cut off, ``cut`` metres along both edges (less on
+    short edges): the one at ``first``, else the next. The cut is shortened until it is clear of
+    every polygon of ``keep``; none is made if no corner takes a cut of 2 m."""
+    for turn in range(len(corners)):
+        at = corners[(first + turn) % len(corners)] % len(outline)
+        p, before, after = outline[at], outline[at - 1], outline[(at + 1) % len(outline)]
+        length = min(cut, 0.45 * math.dist(p, before), 0.45 * math.dist(p, after))
+        while length >= 2.0:
+            ends = (add(p, unit(p, before), length), add(p, unit(p, after), length))
+            removed = (p, ends[0], ends[1])
+            if not any(overlaps(removed, k) for k in keep):
+                return (*outline[:at], *ends, *outline[at + 1 :])
+            length *= 0.75
+    return outline
 
 
 def _row_islands(
@@ -156,6 +184,42 @@ def _between(span: tuple[float, float], holes: list[tuple[float, float]]) -> lis
     if span[1] - start >= 2.0:
         out.append((start, span[1]))
     return out
+
+
+def _building(
+    draws: Draws, outline: Polygon, way: Point, road_x: float, road_width: float
+) -> tuple[Polygon, Point]:
+    """A building by a lot whose first road leaves it north or south (``way``) at ``road_x``:
+    across the lot from the road, beside the lot, or beside the road on the street's side.
+    Returns it and where people walk to on the lot's edge."""
+    x0, y0, x1, y1 = bounds(outline)
+    where = draws.shape.random()
+    deep = draws.uniform(8.0, 18.0)
+    gap = FOOTWAY_M + draws.uniform(0.0, 4.0)
+    share, at = draws.uniform(0.4, 0.9), draws.uniform(0.0, 1.0)
+    if where >= 0.8:  # beside the road, on the wider side of it
+        low, high = max(
+            ((x0, road_x - road_width / 2 - 2.0), (road_x + road_width / 2 + 2.0, x1)),
+            key=lambda span: span[1] - span[0],
+        )
+        if high - low >= 9.0:
+            wide = max(8.0, (high - low) * share)
+            left = low + (high - low - wide) * at
+            base = y1 + gap if way[1] > 0 else y0 - gap - deep
+            door = (left + wide / 2, y1 if way[1] > 0 else y0)
+            return rectangle(left, base, left + wide, base + deep), door
+    elif where >= 0.45:  # beside the lot
+        long = (y1 - y0) * max(share - 0.1, 0.35)
+        low = y0 + (y1 - y0 - long) * at
+        east = where >= 0.62
+        left = x1 + gap if east else x0 - gap - deep
+        door = (x1 if east else x0, low + long / 2)
+        return rectangle(left, low, left + deep, low + long), door
+    wide = (x1 - x0) * share
+    left = x0 + (x1 - x0 - wide) * at
+    base = y1 + gap if way[1] < 0 else y0 - gap - deep
+    door = (left + wide / 2, y1 if way[1] < 0 else y0)
+    return rectangle(left, base, left + wide, base + deep), door
 
 
 # --------------------------------------------------------------------------- blocks
@@ -219,24 +283,23 @@ def blocks(draws: Draws, bays: int, k: float) -> Plan:
         points += [(x1, b0), (x1, b1)]
     for b0, b1, x0, _ in reversed(bands):
         points += [(x0, b1), (x0, b0)]
-    outline = tuple(points)
-    if draws.chance(0.5):
-        corner = (0, 2 * count - 1, 2 * count, 4 * count - 1)[int(draws.shape.integers(4))]
-        outline = _chamfer(outline, corner, draws.uniform(4.0, 14.0))
-    for s in spines:
-        aisles.append(Aisle((s + a / 2, 0.0), (s + a / 2, top), a))
+    # bottom right, top right, top left, bottom left; rows ending at one x repeat a point
+    ends = [points[i] for i in (0, 2 * count - 1, 2 * count, 4 * count - 1)]
+    outline = simplified(tuple(points))
+    cross = [Aisle((s + a / 2, 0.0), (s + a / 2, top), a) for s in spines]
     roads = [((spines[0] + a / 2, 0.0), (0.0, -1.0), a, 0)]
     if draws.chance(0.35):
         roads.append(((spines[-1] + a / 2, top), (0.0, 1.0), a, 0))
+    if draws.chance(0.5):
+        corners = [min(range(len(outline)), key=lambda i: math.dist(outline[i], p)) for p in ends]
+        outline = _chamfer(outline, corners, int(draws.shape.integers(4)),
+                           draws.uniform(4.0, 14.0), _ways_kept(aisles, cross, roads))  # fmt: skip
+    aisles += cross
     buildings: list[Polygon] = []
     door = (spines[0] + a / 2, 0.0)
     if draws.chance(0.55):
-        x0, x1 = extents[-1]
-        width = (x1 - x0) * draws.uniform(0.45, 0.9)
-        start = x0 + (x1 - x0 - width) * draws.uniform(0.0, 1.0)
-        base = top + FOOTWAY_M
-        buildings.append(rectangle(start, base, start + width, base + draws.uniform(8.0, 18.0)))
-        door = (start + width / 2, top)
+        building, door = _building(draws, outline, (0.0, -1.0), spines[0] + a / 2, a)
+        buildings.append(building)
     elif draws.chance(0.5):
         door = (extents[0][1], MARGIN_M)
     return Plan(outline, aisles, runs, door, draws.width, d, roads, islands, buildings)
@@ -289,26 +352,23 @@ def angled(draws: Draws, bays: int, k: float) -> Plan:
             )
         y = middle + a / 2 + (0.0 if single else deep)
     top = y + MARGIN_M
-    for x in ends_x:
-        aisles.append(Aisle((x, 0.0), (x, top), cross))
+    ends = [Aisle((x, 0.0), (x, top), cross) for x in ends_x]
     outline: Polygon = rectangle(0.0, 0.0, width, top)
-    if draws.chance(0.5):
-        outline = _chamfer(outline, int(draws.shape.integers(4)), draws.uniform(4.0, 12.0))
     way_in = int(draws.shape.integers(2))
     south = draws.chance(0.5)
     edge, out = (0.0, -1.0) if south else (top, 1.0)
     roads = [((ends_x[way_in], edge), (0.0, out), cross, 0)]
     if draws.chance(0.4) or count == 1:  # one one-way aisle alone needs both ends open
         roads.append(((ends_x[1 - way_in], edge), (0.0, out), cross, 0))
+    if draws.chance(0.5):
+        outline = _chamfer(outline, [0, 1, 2, 3], int(draws.shape.integers(4)),
+                           draws.uniform(4.0, 12.0), _ways_kept(aisles, ends, roads))  # fmt: skip
+    aisles += ends
     buildings: list[Polygon] = []
     door = (inner + k * draws.uniform(0.2, 0.8), top if south else 0.0)
     if draws.chance(0.55):
-        half = k * draws.uniform(0.2, 0.45)
-        middle_x = min(max(door[0], inner + half), inner + k - half)
-        deep_m = draws.uniform(8.0, 18.0)
-        y0 = top + FOOTWAY_M if south else -FOOTWAY_M - deep_m
-        buildings.append(rectangle(middle_x - half, y0, middle_x + half, y0 + deep_m))
-        door = (middle_x, door[1])
+        building, door = _building(draws, outline, (0.0, out), ends_x[way_in], cross)
+        buildings.append(building)
     return Plan(
         outline, aisles, runs, door, w, d, roads, islands, buildings, row_ends=(inner, inner + k)
     )
@@ -350,8 +410,7 @@ def l_shape(draws: Draws, bays: int, k: float) -> Plan:
                 draws, f"b{i}_{j}", tall_a, high - a / 2, r0, r0 + d, along_x=False
             )
     x_spine = MARGIN_M + a / 2
-    aisles.append(Aisle((x_spine, 0.0), (x_spine, height), a))
-    aisles.append(Aisle((x_spine, high), (wide_b, high), a))
+    cross = [Aisle((x_spine, 0.0), (x_spine, height), a), Aisle((x_spine, high), (wide_b, high), a)]
     outline: Polygon = (
         (0.0, 0.0),
         (width, 0.0),
@@ -360,11 +419,13 @@ def l_shape(draws: Draws, bays: int, k: float) -> Plan:
         (wide_b + MARGIN_M, height),
         (0.0, height),
     )
-    if draws.chance(0.4):
-        outline = _chamfer(outline, int(draws.shape.integers(2)), draws.uniform(4.0, 12.0))
     roads = [((x_spine, 0.0), (0.0, -1.0), a, 0)]
     if draws.chance(0.4):
         roads.append(((x_spine, height), (0.0, 1.0), a, 0))
+    if draws.chance(0.4):
+        outline = _chamfer(outline, [0, 1, 2, 4], int(draws.shape.integers(4)),
+                           draws.uniform(4.0, 12.0), _ways_kept(aisles, cross, roads))  # fmt: skip
+    aisles += cross
     gap = FOOTWAY_M + draws.uniform(0.0, 4.0)
     x0, y0 = wide_b + MARGIN_M + gap, tall_a + gap
     x1 = x0 + max(6.0, (width - x0) * draws.uniform(0.7, 1.0))
@@ -423,21 +484,19 @@ def ring(draws: Draws, bays: int, k: float) -> Plan:
         for cy0 in (MARGIN_M, height - MARGIN_M - d):
             islands.append(Island(rectangle(cx0, cy0, cx0 + d, cy0 + d), "tree"))
     outline: Polygon = rectangle(0.0, 0.0, width, height)
-    for corner in range(3, -1, -1):
-        if draws.chance(0.3):
-            outline = _chamfer(outline, corner, draws.uniform(5.0, 14.0))
     north = draws.chance(0.5)  # the building north, else south; the way in on the other side
     edge_y, out = (y0, -1.0) if north else (y1, 1.0)
     run_x = x0 if draws.chance(0.5) else x1
     roads = [((run_x, edge_y), (0.0, out), a, -1 if one_way else 0)]
     if draws.chance(0.35) or one_way:
         roads.append(((x1 if run_x == x0 else x0, edge_y), (0.0, out), a, int(one_way)))
-    half = width * draws.uniform(0.2, 0.45)
-    cx = width / 2 + (width / 2 - half) * draws.uniform(-1.0, 1.0)
-    deep = draws.uniform(10.0, 22.0)
-    base = height + FOOTWAY_M if north else -FOOTWAY_M - deep
-    buildings = [rectangle(cx - half, base, cx + half, base + deep)]
-    door = (cx, height if north else 0.0)
+    keep = _ways_kept(aisles, [], roads)
+    for corner in range(3, -1, -1):  # from the last, so that the earlier corners keep their place
+        if draws.chance(0.3):
+            outline = _chamfer(outline, [corner], 0, draws.uniform(5.0, 14.0), keep)
+    way = (0.0, -1.0) if north else (0.0, 1.0)
+    building, door = _building(draws, outline, way, run_x, a)
+    buildings = [building]
     return Plan(outline, aisles, runs, door, draws.width, d, roads, islands, buildings)
 
 
@@ -516,13 +575,17 @@ def strip(draws: Draws, bays: int, k: float) -> Plan:
     if draws.chance(0.5):
         along = unit(points[0], points[-1])
         side = left_of(along)
+        edge = upper
+        if draws.chance(0.5):
+            side, edge = (-side[0], -side[1]), lower
         mid = ((points[0][0] + points[-1][0]) / 2, (points[0][1] + points[-1][1]) / 2)
         half = k * draws.uniform(0.15, 0.35)
         depth_m = draws.uniform(8.0, 16.0)
-        reach = max(p[0] * side[0] + p[1] * side[1] for p in upper)
+        reach = max(p[0] * side[0] + p[1] * side[1] for p in edge)
         base = add(mid, side, reach - (mid[0] * side[0] + mid[1] * side[1]) + FOOTWAY_M)
         near = (add(base, along, -half), add(base, along, half))
-        buildings.append((*near, add(near[1], side, depth_m), add(near[0], side, depth_m)))
+        four = (*near, add(near[1], side, depth_m), add(near[0], side, depth_m))
+        buildings.append(four if side == left_of(along) else four[::-1])
         door = base
     return Plan(outline, aisles, runs, door, draws.width, draws.depth, roads, islands, buildings)
 
@@ -601,7 +664,7 @@ def _houses(
                 (corners[0], corners[1], add(corners[1], t, wide), add(corners[0], t, wide))
             )
             edge = add(add(p, t, s + 0.3), out, abs(road_side_m))
-            end = add(add(p, t, s + 0.3), out, road_side_m + setback)
+            end = add(add(p, t, s + 0.3), out, road_side_m + setback + 1.5)  # to the wall
             drives.append((edge, end, add(end, t, 3.0), add(edge, t, 3.0)))
             s += wide + float(rng.uniform(3.0, 9.0))
     return houses, drives

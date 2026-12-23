@@ -40,6 +40,7 @@ from orss.atmosphere.sun import solar_position
 from orss.core import SpectralGrid
 from orss.errors import GasError, SpecValidationError
 from orss.services.specs.acquisition import EffectiveAcquisition
+from orss.services.specs.optical_range import beyond_simulated_range, grid_beyond_range
 from orss.services.table_cache import (
     TABLE_CACHE_VARIABLE,
     cache_problem,
@@ -305,7 +306,7 @@ def _check_angles_and_grid(
                 f"got {zenith:.2f}",
                 zenith,
             )
-    if grid.start_nm < MIN_WAVELENGTH_NM or grid.stop_nm > MAX_WAVELENGTH_NM:
+    if grid.start_nm < MIN_WAVELENGTH_NM:
         raise _refuse(
             "run",
             "/spectral_grid",
@@ -506,13 +507,16 @@ def resolve_atmosphere(
         State, geometry, backend, grid and warnings.
 
     Raises:
-        SpecValidationError: with ``standard_profile``, a zenith angle above 70 degrees or a
-            grid outside 250 to 2600 nm; with ``single_scattering`` also a sensor below
+        SpecValidationError: with either type, a grid beyond 2600 nm, where the thermal emission
+            that is not simulated matters; with ``standard_profile``, a zenith angle above 70
+            degrees or a grid below 250 nm; with ``single_scattering`` also a sensor below
             :data:`SPACE_ALTITUDE_M` or too thick an atmosphere (the message says what would be
             accepted); a gas table that cannot be read, or does not cover the grid or the
             atmosphere; with either type, the sun below the horizon, a time-given sun without a
             place, or a surface height outside -500 to 9000 m.
     """
+    if beyond_simulated_range(grid.stop_nm):
+        raise SpecValidationError([grid_beyond_range(grid.stop_nm)])
     warnings: list[Issue] = []
     model = atmosphere.model
     backend: Backend

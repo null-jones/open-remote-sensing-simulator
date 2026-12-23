@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.scene.recipes.fake_library import make_library
+from tests.scene.recipes.fake_library import add_asset, make_library
 from tests.scene.recipes.helpers import spec_of
 
 from orss.errors import InvalidRecipeParameterError
@@ -119,3 +119,43 @@ def test_wp113k_two_car_parks_share_one_scene() -> None:
             "objects": objects,
         }
     )
+
+
+def test_wp113k_roadside_houses_come_from_the_library(tmp_path: Path) -> None:
+    root = make_library(tmp_path / "lib")
+    slots = [
+        {"name": "roof", "material_class": "roof.asphalt_shingle"},
+        {"name": "walls", "material_class": "wall.timber_cladding"},
+    ]
+    add_asset(root, "buildings", "farmhouse_american", (15.5, 19.5, 8.6), 0.1, slots)
+    document = car_park(AssetLibrary.open([root]), layout="roadside", bays=20, seed=2)
+    spec_of(document)
+    site = make_site("roadside", 20, "uk", 2)
+    built = {
+        o["instance_id"]: o
+        for n, o in document["objects"].items()
+        if n.startswith(("house", "building_h"))
+    }
+    assert len(built) == len(site.buildings) > 0
+    houses = list(built.values())
+    for house in houses:
+        at = (house["transform"]["translation_m"][0], house["transform"]["translation_m"][1])
+        assert any(contains_point(plot, at) for plot in site.buildings)
+        assert not contains_point(site.outline, at)
+    bare = car_park(layout="roadside", bays=20, seed=2)["objects"]
+    boxes = {o["instance_id"] for o in bare.values() if o["semantic_class"] == "building"}
+    assert len(boxes) == len(site.buildings)  # houses of simple shapes
+
+
+def test_wp113k_flat_roofs_drain_and_their_stains_lie_at_the_drains_and_units() -> None:
+    document = car_park(layout="l_shape", bays=80, seed=2)
+    roofs = [m for name, m in document["materials"].items() if name.startswith("roof_surface_")]
+    assert roofs
+    for roof in roofs:
+        layers = {layer["name"]: layer for layer in roof["layers"]}
+        assert {"ponding", "edge_dirt", "drain_streaks", "outlets"} <= set(layers)
+        assert all(layer["masks"] for name, layer in layers.items() if name.startswith("stain"))
+        for name in ("ponding", "edge_dirt", "drain_streaks"):
+            assert layers[name]["masks"]
+            assert layers[name]["strength"] < 0.6
+        assert roof["base"]["brightness"]["cv"] <= 0.03

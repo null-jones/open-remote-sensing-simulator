@@ -1005,3 +1005,28 @@ seen) while carrying under 0.001 percent of the light.
 is off by up to 20 percent at 0.95 and `compute` itself by about 8 percent. `compute_views`
 refuses such a state and `compute` says so in its `approximation`. No aerosol type offered
 exceeds 0.76.
+
+### Pixel geometry and control points
+
+`orss.render.view_geometry` meets each pixel's ray with a sphere (mean radius 6 371 008.8 m) at
+the height of what the pixel sees, and gives the angles from the vertical there, the range and
+the pixel's size on the ground. The one sun of the image is seen from each point's own vertical.
+The camera's distance is `sqrt((R cos z)^2 + h^2 + 2Rh) - R cos z` where the flat `h / cos z`
+differs by more than 0.1 %: a satellite 30 degrees off nadir at 600 km is 1.7 % nearer than on
+a flat Earth. Aircraft keep their bytes except at steep views (10 km beyond about 49 degrees,
+3 km beyond about 65). Refraction and the scene's own curvature are not
+modelled (the ground is the target's tangent plane).
+
+Tables are to be formed at control points of the image at most 1 degree apart in view direction
+as seen from the ground, each point from its own vertical (from 35 786 km that angle changes
+nine times faster than the angle at the camera), and blended bilinearly between them.
+Measured against interpolation at the cell's middle and edge middles
+(two atmospheres, sun 30 and 70 degrees, 65 cell centres each, turned at random; 450, 670 and
+1650 nm; no gas), maximum / 95th percentile in percent:
+
+| Spacing | path radiance | `T_up` | `t_d` |
+|---|---|---|---|
+| 1 degree | 0.11 / 0.04 | 0.12 / 0.02 | 0.02 / 0.01 |
+| 2 degrees | 0.43 / 0.16 | 0.46 / 0.07 | 0.08 / 0.04 |
+
+The maxima are at view zenith 60 to 70; below 45 degrees 2 degrees of spacing gives 0.18.

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef } from 'react';
 
+import { FOLLOW } from '../lib/poll';
 import { api, unwrap } from '../api/client';
 import { describe } from '../components/ui';
 
@@ -23,7 +24,7 @@ export function JobLog({ job, ended, tail }: { job: string; ended: boolean; tail
   const key = ['log', job, ended];
   const log = useQuery({
     queryKey: key,
-    refetchInterval: (query) => (query.state.data?.complete ? false : 1_500),
+    meta: FOLLOW,
     queryFn: async (): Promise<Read> => {
       let read = client.getQueryData<Read>(key) ?? {
         lines: [],

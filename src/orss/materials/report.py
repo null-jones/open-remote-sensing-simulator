@@ -144,14 +144,19 @@ class ExclusionReport:
 
     Attributes:
         entries: the exclusions, sorted by ``spectrum_id``.
+        not_examined: rows of the sources that are neither in the pack nor in ``entries``
+            because the pack was built from a list of ids that does not name them. Why they
+            would have been kept or left out was not looked at.
     """
 
     entries: tuple[Exclusion, ...]
+    not_examined: int = 0
 
     @classmethod
-    def from_entries(cls, entries: Iterable[Exclusion]) -> ExclusionReport:
+    def from_entries(cls, entries: Iterable[Exclusion], not_examined: int = 0) -> ExclusionReport:
         """Sort ``entries`` by spectrum id (then collection) and wrap them."""
-        return cls(tuple(sorted(entries, key=lambda e: (e.spectrum_id, e.collection_id))))
+        ordered = sorted(entries, key=lambda e: (e.spectrum_id, e.collection_id))
+        return cls(tuple(ordered), not_examined)
 
     @property
     def totals(self) -> dict[str, int]:
@@ -179,12 +184,16 @@ class ExclusionReport:
         return len(self.entries)
 
     def to_dict(self) -> dict[str, Any]:
-        """JSON-ready form stored in a pack's footer."""
-        return {
+        """JSON-ready form stored in a pack's footer. ``not_examined`` is there only when it
+        is not 0, so that a report of a build that examined everything is as it always was."""
+        data: dict[str, Any] = {
             "totals": self.totals,
             "excluded_licences": self.excluded_licences,
             "entries": [entry.to_list() for entry in self.entries],
         }
+        if self.not_examined:
+            data["not_examined"] = self.not_examined
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ExclusionReport:
@@ -192,8 +201,8 @@ class ExclusionReport:
 
         Raises:
             MaterialPackFormatError: ``data`` is not a mapping with exactly the keys ``totals``,
-                ``excluded_licences`` and ``entries``, an entry is invalid, or the totals do not
-                match the entries.
+                ``excluded_licences`` and ``entries`` (and, if not 0, ``not_examined``), an
+                entry is invalid, or the totals do not match the entries.
         """
         keys = ("totals", "excluded_licences", "entries")
         if not isinstance(data, Mapping):
@@ -202,7 +211,7 @@ class ExclusionReport:
                 f"{type(data).__name__}"
             )
         missing = [key for key in keys if key not in data]
-        unknown = sorted(str(key) for key in data if key not in keys)
+        unknown = sorted(str(key) for key in data if key not in (*keys, "not_examined"))
         if missing or unknown:
             raise MaterialPackFormatError(
                 f"exclusion report: missing {missing}, unknown {unknown}; valid keys are "
@@ -213,7 +222,13 @@ class ExclusionReport:
             raise MaterialPackFormatError(
                 f"exclusion report entries must be a list, got {type(entries).__name__}"
             )
-        report = cls(tuple(Exclusion.from_list(item) for item in entries))
+        not_examined = data.get("not_examined", 0)
+        if type(not_examined) is not int or not_examined < 0:
+            raise MaterialPackFormatError(
+                f"exclusion report: not_examined must be a whole number from 0, got "
+                f"{not_examined!r}"
+            )
+        report = cls(tuple(Exclusion.from_list(item) for item in entries), not_examined)
         if report.totals != data["totals"] or report.excluded_licences != data["excluded_licences"]:
             raise MaterialPackFormatError("exclusion totals do not match the entries")
         return report

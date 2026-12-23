@@ -459,6 +459,7 @@ class MaterialPack:
         fill: FillPolicy | str | None = None,
         include_geometry_assumed: bool = True,
         bridge: GapBridge | None = None,
+        hold_beyond_pack: bool = False,
         progress: ProgressCallback | None = None,
     ) -> RunView:
         """The spectra of this pack usable for one run, on the run's grid.
@@ -501,6 +502,10 @@ class MaterialPack:
             bridge: None (default: a spectrum not measured over every needed wavelength is left
                 out), or a :class:`~orss.materials.GapBridge` that completes one lacking only a
                 short gap or end and records each stretch (:attr:`ViewSpectrum.bridged`).
+            hold_beyond_pack: False (default: a run grid point outside the pack grid has no
+                value). True gives it the spectrum's value at that end of the pack before the
+                run grid is checked, and records it in :attr:`ViewSpectrum.filled_ranges_nm`.
+                For a transfer grid that reaches past the pack while the bands do not.
             progress: optional ``progress(stage, done, total)`` called while the pack grid is
                 checked and while spectra are resampled (counts of spectra); for long jobs.
 
@@ -521,6 +526,7 @@ class MaterialPack:
             fill=fill,
             include_geometry_assumed=include_geometry_assumed,
             bridge=bridge,
+            hold_beyond_pack=hold_beyond_pack,
             progress=progress,
         )
 
@@ -579,7 +585,8 @@ class MaterialPack:
     def _without(self, keep: list[int], dropped: list[Exclusion]) -> MaterialPack:
         """The pack of rows ``keep``, with ``dropped`` added to the exclusion report."""
         meta = self.metadata
-        report = ExclusionReport.from_entries([*self.exclusions.entries, *dropped])
+        before = self.exclusions
+        report = ExclusionReport.from_entries([*before.entries, *dropped], before.not_examined)
         meta["exclusions"] = report.to_dict()
         kept = [self.records[row] for row in keep]
         if "licences_included" in meta:  # the recorded counts must agree with the kept records
