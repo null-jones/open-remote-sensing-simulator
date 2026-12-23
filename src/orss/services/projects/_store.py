@@ -710,17 +710,24 @@ def _store_blob(layout: Layout, data: bytes, digest: str) -> None:
 
 
 def read_view(layout: Layout, kind: str, name: str) -> bytes | None:
-    """The bytes of ``documents/<kind>/<name>.yaml``; ``None`` if there is no readable regular
-    file (a link or directory there is left for the view refresh to report). A file over the
-    document limit is returned cut at one byte more, so that it compares as different."""
+    """The bytes of ``documents/<kind>/<name>.yaml``; ``None`` if there is no regular file
+    (a link or directory there is left for the view refresh to report). A file over the
+    document limit is returned cut at one byte more, so that it compares as different.
+
+    Raises:
+        DocumentEditedError: the file is there and cannot be read.
+    """
     path = layout.documents_dir(kind) / f"{name}.yaml"
     try:
         if _os.is_link_path(path) or not path.is_file():
             return None
-        with path.open("rb") as handle:
+        descriptor = _os.open(path, os.O_RDONLY)  # waits out a writer on Windows
+        with os.fdopen(descriptor, "rb") as handle:
             return handle.read(MAX_DOCUMENT_BYTES + 1)
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise _unreadable(kind, name, exc) from exc
 
 
 def keep_view(layout: Layout, kind: str, name: str) -> str | None:
@@ -745,7 +752,10 @@ class ViewState:
 
 def view_state(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> ViewState | None:
     """``None`` when there is no view or it holds the current revision."""
-    data = read_view(layout, kind, name)
+    try:
+        data = read_view(layout, kind, name)
+    except DocumentEditedError:
+        return ViewState(edited=True)  # for all anyone knows
     if data is None:
         return None
     digest = _digest(data)
@@ -785,14 +795,18 @@ def require_readable(layout: Layout, kind: str, name: str) -> None:
     except FileNotFoundError:
         return
     except OSError as exc:
-        raise DocumentEditedError(
-            f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml cannot be read "
-            f"({exc.strerror or type(exc).__name__}), so nothing was saved: saving would write "
-            "over a file that may hold changes no revision has. Make it readable, or move it "
-            "out of the project, then save again",
-            kind=kind,
-            name=name,
-        ) from None
+        raise _unreadable(kind, name, exc) from None
+
+
+def _unreadable(kind: str, name: str, exc: OSError) -> DocumentEditedError:
+    return DocumentEditedError(
+        f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml cannot be read "
+        f"({exc.strerror or type(exc).__name__}), so nothing was saved: saving would write "
+        "over a file that may hold changes no revision has. Make it readable, or move it "
+        "out of the project, then save again",
+        kind=kind,
+        name=name,
+    )
 
 
 def require_unedited(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> None:

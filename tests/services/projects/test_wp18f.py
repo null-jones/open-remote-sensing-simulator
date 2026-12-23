@@ -7,11 +7,14 @@ import os
 import shutil
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import orss.services as services
+from orss import _os
 from orss.errors import (
+    DocumentEditedError,
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
@@ -769,3 +772,40 @@ def test_delete_that_cannot_remove_names_the_hidden_directory_without_its_path(
     with pytest.raises(ProjectIOError, match=r"\.deleting-alpha-") as info:
         ws.delete("alpha")
     assert str(ws.root) not in str(info.value)
+
+
+@pytest.mark.parametrize("failures", [1, 2, 99])
+def test_a_hand_edit_that_cannot_be_read_for_a_moment_is_not_written_over(
+    root: Path, scene_text: str, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    """WP-2.14e: a virus scanner holding the file must not make a save lose the edit in it.
+    Every read after the first (the check) fails ``failures`` times."""
+    first = save_document(root, "scene", "town", scene_text).revision
+    view = root / "documents" / "scenes" / "town.yaml"
+    edited = view.read_text() + "# by hand\n"
+    view.write_text(edited)
+    real_os_open, real_path_open = _os.open, Path.open
+    seen = [0]
+
+    def fail(path: object) -> None:
+        if Path(str(path)) == view.resolve():
+            seen[0] += 1
+            if 1 < seen[0] <= 1 + failures:
+                raise PermissionError(13, "in use")
+
+    def os_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        fail(path)
+        return real_os_open(path, flags, *args, **kwargs)
+
+    def path_open(self: Path, *args: Any, **kwargs: Any) -> Any:
+        fail(self)
+        return real_path_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(_os, "open", os_open)
+    monkeypatch.setattr(Path, "open", path_open)
+    with pytest.raises(DocumentEditedError):
+        save_document(
+            root, "scene", "town", scene_text + "# again\n", base_revision=first.revision_id
+        )
+    monkeypatch.undo()
+    assert view.read_text() == edited
