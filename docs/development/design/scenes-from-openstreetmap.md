@@ -50,7 +50,7 @@ builder; a starting point is 15 % either side.
 
 Houses whose roof shape is not mapped get a gable (`pitched_roofs`, on by default): a house
 value, or a plain `yes` of 40 to 1000 m² outside commercial land, over an outline that fills
-80 % of its smallest rectangle and is 4.5 to 14 m deep. The ridge crosses the party walls, else
+95 % of its smallest rectangle and is 4.5 to 14 m deep. The ridge crosses the party walls, else
 runs along the long side; pitch (35 to 45 degrees) and tile colour (five measured tiles) are
 drawn once for a row of houses that share walls. The gable is two planes and two brick
 triangles in one group with the walls. A stated `height` is the ridge's, an assumed one the
@@ -72,9 +72,16 @@ WP-1.13h.
 - Mapped trees and tree rows use `broadleaf_tree_small`, `broadleaf_tree_island` and
   `conifer_fir_young` (by `leaf_type`); wood areas are scattered at an assumed density.
 - Hedges are solid clipped volumes of the mapped or a 0.8 m width and the mapped or a 1.2 m
-  height, in pieces of up to 4 m whose tops and widths differ a little, with a leafy top (walls
-  cannot be layered yet). They stop at buildings, water and cars. A hedge mapped as an area is
-  its outline. Walls are to be extruded boxes, fences `fence_chainlink_panel`, `_gate` and `_corner`.
+  height, in pieces of up to 2 m with ragged sides and a slowly varying top, leaves with dry
+  twigs showing. A hedge mapped as an area is its outline. Walls are to be extruded boxes, fences
+  `fence_chainlink_panel`, `_gate` and `_corner`.
+- What takes up room is one list (`footprints.py`): buildings, water, roads, paths and pavements
+  at their drawn widths, hedges at their mapped widths, cars once placed. What is mapped wins
+  over what is invented: bays, cars and assumed trees keep off all of it. Hedges stop at
+  buildings, water, roads and paths, and lie over the mostly assumed pavements; the length left
+  out is reported. Mapped trees and lamps may stand on a pavement.
+- Trees and posts are placed on a lattice in the scene frame: the same box gives the same
+  scene, but neighbouring boxes do not agree about them.
 - Models for points: `radio_tower_lattice`, `water_tower_steel`, `electricity_pylon_hv`,
   `utility_pole_wood_transformer` (the only pole), `street_lamp_two_arm`, `road_sign_*` (only
   where the sign agrees), `litter_bin_galvanised`, `wheelie_bin`, `bench_street`,
