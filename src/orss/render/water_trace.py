@@ -18,6 +18,12 @@ node; and for each depth node and bottom spectrum the bounces between bottom and
 ``rho / (1 - s rho)``, exact. A history of light from the bottom holds one term symbol and the
 bounce symbol of the same depth node.
 
+Water that scatters also sends up light that never met the bottom (``P``): its history holds one
+term symbol alone. Under the sky it has nodes of ``|u|`` like the other terms; under the sun it
+has the full grid of directions, ``len(ALONG_NODES) x len(RADIAL_NODES)`` for each depth node,
+whose symbols come after the bounces. ``P`` of the sun is gated by the sun on the surface where
+the ray enters, not along the ray through the water (WP-8.11).
+
 A mirror after a bounce shows the sun's disc without noise: it is written for every such path,
 with the path's own weight, whatever the path goes on to do.
 
@@ -51,12 +57,12 @@ from orss.render.water_column import (
     REFRACTION_INDEX,
     SKY,
     SUN,
-    absorbing_column,
     depth_weights,
     direction_weights,
     facet_factor,
     refracted_cos,
 )
+from orss.render.water_solver import ALONG_NODES, water_column
 
 if TYPE_CHECKING:
     from orss.render.layered import LayeredSurfaces
@@ -72,18 +78,23 @@ IntArray = NDArray[np.int64]
 TERMS = ("sun_path", "sun_bottom", "sky_path", "sky_bottom")
 _PATH, _BOTTOM = 0, 1
 _N_DEPTHS, _N_DIRECTIONS = len(DEPTH_NODES_M), len(RADIAL_NODES)
+#: the directions of the path light under the sun
+_N_GRID = len(ALONG_NODES) * len(RADIAL_NODES)
 #: camera hits handled at a time, so that memory does not grow with the batch
 _CHUNK = 1 << 12
 
 
-def water_records_per_pixel(spectra_per_pixel: int) -> int:
+def water_records_per_pixel(spectra_per_pixel: int, scatters: bool = False) -> int:
     """The most (history, pixel) pairs that the camera hits of one pixel of level water write,
     dimensionless: for each of the four depth nodes, four direction nodes and each bottom
     spectrum the pixel sees (1 for a plain material, the number of its materials for a layered
     one), one of the sun and one of the sky; and the two angle nodes of the reflection. A pixel
     across a step or an edge of the bottom's zones can write twice as many; reflected objects
-    and paths after a bounce add records as any surface does."""
-    return 2 * 4 * 4 * spectra_per_pixel + 2
+    and paths after a bounce add records as any surface does.
+
+    Water that scatters adds its path light: for each of the four depth nodes, 16 direction
+    nodes of the sun and 4 of the sky."""
+    return 2 * 4 * 4 * spectra_per_pixel + 2 + (4 * (16 + 4) if scatters else 0)
 
 
 #: bytes a pair takes apart from its channels, and for each of them; fitted, see
@@ -93,7 +104,11 @@ _PAIR_CHANNEL_BYTES = 110
 
 
 def water_tile_bytes(
-    pixels: int, n_sky_bases: int, spectra_per_pixel: int, n_wavelengths: int
+    pixels: int,
+    n_sky_bases: int,
+    spectra_per_pixel: int,
+    n_wavelengths: int,
+    scatters: bool = False,
 ) -> int:
     """What water adds to the peak memory of a tile, bytes: ``pixels`` (those that see water)
     times :func:`water_records_per_pixel` times
@@ -103,9 +118,11 @@ def water_tile_bytes(
     Fitted to the peak resident memory, water less none, of 128 x 128 pixels of level water,
     64 samples, 421 wavelengths, on macOS: 175 MB with 1 sky basis and 595 MB with 8.
     """
-    records = pixels * water_records_per_pixel(spectra_per_pixel)
+    records = pixels * water_records_per_pixel(spectra_per_pixel, scatters)
     pairs = records * (_PAIR_BYTES + _PAIR_CHANNEL_BYTES * (1 + n_sky_bases))
     rows = ANGLE_NODES + (len(TERMS) * _N_DIRECTIONS + spectra_per_pixel) * _N_DEPTHS
+    if scatters:
+        rows += _N_GRID * _N_DEPTHS
     return pairs + rows * n_wavelengths * 8
 
 
@@ -172,7 +189,18 @@ class WaterTrace:
     @property
     def n_rows(self) -> int:
         """Water spectra, after the materials'."""
-        return ANGLE_NODES + (len(TERMS) * _N_DIRECTIONS + len(self.bottom_symbols)) * _N_DEPTHS
+        grid = _N_GRID if self.scatters else 0
+        per_depth = len(TERMS) * _N_DIRECTIONS + len(self.bottom_symbols) + grid
+        return ANGLE_NODES + per_depth * _N_DEPTHS
+
+    @property
+    def scatters(self) -> bool:
+        return self.water.optics.scatters
+
+    def _sun_path_symbol(self, depth: np.ndarray, direction: np.ndarray) -> np.ndarray:
+        """Of the path light under the sun, at a node of the full grid."""
+        first = self._bounce_symbol(np.asarray(_N_DEPTHS), np.asarray(0))
+        return np.asarray(first + depth * _N_GRID + direction)
 
     def _symbol(self, term: int, depth: np.ndarray, direction: np.ndarray) -> np.ndarray:
         number = (term * _N_DEPTHS + depth) * _N_DIRECTIONS + direction
@@ -186,7 +214,7 @@ class WaterTrace:
     def rows(self, wavelength_nm: np.ndarray, table: np.ndarray) -> FloatArray:
         """``(n_rows, W)``: the water's spectra, given the materials' ``table`` ``(symbols, W)``
         (for the bounces). NaN where the water, or a row's bottom spectrum, is unknown."""
-        column = absorbing_column(self.water.optics, wavelength_nm, self.sun_zenith_deg)
+        column = water_column(self.water.optics, wavelength_nm, self.sun_zenith_deg)
         _, n, k = self.water.optics.evaluate(wavelength_nm)
         nodes = np.full((ANGLE_NODES, len(wavelength_nm)), np.nan)
         known = np.isfinite(n) & np.isfinite(k)
@@ -197,12 +225,19 @@ class WaterTrace:
         end = ANGLE_NODES + len(TERMS) * _N_DEPTHS * _N_DIRECTIONS
         terms = out[ANGLE_NODES:end].reshape(len(TERMS), _N_DEPTHS, _N_DIRECTIONS, -1)
         for channel, first in ((SUN, 0), (SKY, 2)):
-            terms[first + _PATH] = transmission * column.p[channel]
             terms[first + _BOTTOM] = transmission * column.b_z[channel]
+        terms[_PATH] = 0.0  # the sun's path light is on the grid, below
+        terms[2 + _PATH] = transmission * column.p_sky
         rho = table[self.bottom_symbols]
-        out[end:] = (rho[None] / (1.0 - column.s[:, None, :] * rho[None])).reshape(
+        grid = end + _N_DEPTHS * len(self.bottom_symbols)
+        out[end:grid] = (rho[None] / (1.0 - column.s[:, None, :] * rho[None])).reshape(
             -1, len(wavelength_nm)
         )
+        if self.scatters:
+            assert column.p_sun is not None  # noqa: S101 - water_column solved it
+            path = out[grid:].reshape(_N_DEPTHS, _N_GRID, -1)
+            for depth in range(_N_DEPTHS):  # one depth at a time: the table is float32
+                path[depth] = transmission * column.p_sun[depth]
         return out
 
     # -- geometry ---------------------------------------------------------------------------
@@ -309,12 +344,22 @@ class WaterTrace:
         ``u = n sin(theta)`` in the water is the horizontal part of the direction to the viewer."""
         o = -direction.astype(np.float64)
         o = o / np.linalg.norm(o, axis=1, keepdims=True)
+        along, across = self._plane(o)
+        return direction_weights(RADIAL_NODES, None, along, across)
+
+    def sun_direction_nodes(self, direction: np.ndarray) -> tuple[IntArray, FloatArray]:
+        """:meth:`direction_nodes` on the grid of the sun's path light, 16 for each ray."""
+        o = -direction.astype(np.float64)
+        o = o / np.linalg.norm(o, axis=1, keepdims=True)
+        along, across = self._plane(o)
+        return direction_weights(ALONG_NODES, RADIAL_NODES, along, across)
+
+    def _plane(self, o: FloatArray) -> tuple[FloatArray, FloatArray]:
+        """``(along, across)`` the sun's plane of the horizontal part of ``o``."""
         toward = self.sun[:2]
         length = np.linalg.norm(toward)
         e = toward / length if length > 1e-9 else np.array([1.0, 0.0])
-        along = o[:, 0] * e[0] + o[:, 1] * e[1]
-        across = o[:, 0] * e[1] - o[:, 1] * e[0]
-        return direction_weights(RADIAL_NODES, None, along, across)
+        return o[:, 0] * e[0] + o[:, 1] * e[1], o[:, 0] * e[1] - o[:, 1] * e[0]
 
     # -- the step ---------------------------------------------------------------------------
 
@@ -347,7 +392,9 @@ class WaterTrace:
             )
             for start in range(0, len(d), _CHUNK):
                 part = np.arange(start, min(start + _CHUNK, len(d)))
-                self._camera_below(tracer, recorder, paths.take(part), point[part], cos_view[part])
+                self._camera_below(
+                    tracer, recorder, paths.take(part), point[part], cos_view[part], lit[part]
+                )
             hidden = np.zeros(len(d), bool)
             if len(tracer.scene.geometry.instance_id):
                 hidden = tracer.scene.intersector.occluded(origin, mirrored)
@@ -524,6 +571,7 @@ class WaterTrace:
         paths: _Paths,
         point: FloatArray,
         cos_view: FloatArray,
+        lit_surface: NDArray[np.bool_],
     ) -> None:
         """Every node and bottom spectrum of camera hits, summed by pixel before the records."""
         depth_node, depth_weight, node, weight, shares, lit = self._below(
@@ -548,20 +596,8 @@ class WaterTrace:
         rest, symbol = np.divmod(found, n_s)
         rest, direction = np.divmod(rest, _N_DIRECTIONS)
         pixel, depth = np.divmod(rest, _N_DEPTHS)
-        count = len(found)
-        grouped = _Paths(
-            pixel,
-            np.zeros((count, 3), np.float32),
-            np.zeros((count, 3), np.float32),
-            np.ones(count, np.float32),
-            np.zeros(count, np.uint64),
-            np.zeros((count, 0), SYMBOL),
-            np.zeros(count, np.int32),
-            np.zeros(count, np.float32),
-            np.zeros(count, np.uint64),
-            np.zeros(count, bool),
-        )
-        everyone = np.arange(count)
+        grouped = _fresh(pixel)
+        everyone = np.arange(len(found))
         sky = total[:, None] * self.sky_weight[None, :]
         for term, channel, value in ((0, 0, sun[:, None]), (2, 1, sky)):
             if not value.shape[1]:
@@ -578,8 +614,71 @@ class WaterTrace:
                 channel,
                 value,
             )
-        # The path terms (light that never met the bottom) are rows of zeros in water that only
-        # absorbs: WP-8.1b writes their records.
+        if not self.scatters:
+            return
+        # light that never met the bottom: it needs no bottom spectrum, nor a bottom
+        facet = paths.weight * facet_factor(cos_view) / tracer.settings.samples_per_pixel
+        sun_node, sun_weight = self.sun_direction_nodes(paths.direction)
+        sun_value = facet * lit_surface
+        if self.sun[2] > 0:
+            self._camera_path(
+                tracer,
+                recorder,
+                paths,
+                depth_node,
+                depth_weight,
+                sun_node,
+                sun_weight,
+                sun_value[:, None],
+                0,
+            )
+        if len(self.sky_weight):
+            self._camera_path(
+                tracer,
+                recorder,
+                paths,
+                depth_node,
+                depth_weight,
+                node,
+                weight,
+                facet[:, None] * self.sky_weight[None, :],
+                1,
+            )
+
+    def _camera_path(
+        self,
+        tracer: _Tracer,
+        recorder: _Recorder,
+        paths: _Paths,
+        depth_node: IntArray,
+        depth_weight: FloatArray,
+        node: IntArray,
+        weight: FloatArray,
+        value: FloatArray,
+        channel: int,
+    ) -> None:
+        """Records of the path light of camera hits, ``value`` ``(n, k)``, summed by pixel."""
+        stride = _N_GRID if channel == 0 else _N_DIRECTIONS
+        number = (
+            (paths.pixel[:, None, None] * _N_DEPTHS + depth_node[:, :, None]) * stride
+            + node[:, None, :]
+        ).ravel()
+        both = depth_weight[:, :, None] * weight[:, None, :]
+        found, place = np.unique(number, return_inverse=True)
+        total = np.empty((len(found), value.shape[1]))
+        for k in range(value.shape[1]):
+            total[:, k] = np.bincount(
+                place, weights=(both * value[:, k][:, None, None]).ravel(), minlength=len(found)
+            )
+        rest, direction = np.divmod(found, stride)
+        pixel, depth = np.divmod(rest, _N_DEPTHS)
+        keep = np.flatnonzero(np.any(total != 0, axis=1))
+        symbol = (
+            self._sun_path_symbol(depth, direction)
+            if channel == 0
+            else self._symbol(2 + _PATH, depth, direction)
+        )
+        self._write(tracer, recorder, _fresh(pixel), keep, [symbol[keep]], channel, total[keep])
 
     def _bounced_below(
         self,
@@ -597,24 +696,18 @@ class WaterTrace:
             tracer, paths, point, cos_view
         )
         rows = np.arange(len(point))
+        entry = paths.weight * facet_factor(cos_view) * boost / tracer.settings.samples_per_pixel
         i, depth_gain = _pick(depth_weight, numbers[:, 0])
         k, direction_gain = _pick(weight, numbers[:, 1])
         u = uniform(paths.stream, bounce, MIXTURE)[:, 0].astype(np.float64)
         s, spectrum_gain = _pick(shares, u)
         survival = uniform(paths.stream, bounce, GLOSS_NUMBERS)[:, 0]
         depth, direction = depth_node[rows, i], node[rows, k]
-        value = (
-            paths.weight
-            * facet_factor(cos_view)
-            * boost
-            * depth_gain
-            * direction_gain
-            * spectrum_gain
-            / tracer.settings.samples_per_pixel
-        )
+        value = entry * depth_gain * direction_gain * spectrum_gain
         if bounce >= tracer.settings.roulette_from:
             survive = survival < tracer.settings.roulette_survival
             value = np.where(survive, value / tracer.settings.roulette_survival, 0.0)
+            entry = np.where(survive, entry / tracer.settings.roulette_survival, 0.0)
         for term, channel, scale in (
             (0, 0, (value * lit)[:, None]),
             (2, 1, value[:, None] * self.sky_weight[None, :]),
@@ -634,6 +727,54 @@ class WaterTrace:
                 channel,
                 scale[index],
             )
+        if not self.scatters:
+            return
+        # the path light: one node of the same depth node, and of the sun's grid for the sun
+        sun_node, sun_weight = self.sun_direction_nodes(paths.direction)
+        numbers_sun = uniform(paths.stream, bounce, MIXTURE, 2)[:, 1].astype(np.float64)
+        g, sun_gain = _pick(sun_weight, numbers_sun)
+        d = paths.direction.astype(np.float64)
+        sunlit = np.full(len(point), self.sun[2] > 0)
+        if sunlit.any() and len(tracer.scene.geometry.instance_id):
+            sun = np.broadcast_to(tracer.sun32, d.shape)
+            up = np.broadcast_to(np.array([0.0, 0.0, 1.0], np.float32), d.shape)
+            sunlit &= ~tracer.scene.intersector.occluded(
+                tracer.spawn(point, up, sun), np.ascontiguousarray(sun, np.float32)
+            )
+        base = entry * depth_gain
+        for channel, scale, symbol in (
+            (
+                0,
+                (base * sun_gain * sunlit)[:, None],
+                self._sun_path_symbol(depth, sun_node[rows, g]),
+            ),
+            (
+                1,
+                (base * direction_gain)[:, None] * self.sky_weight[None, :],
+                self._symbol(2 + _PATH, depth, direction),
+            ),
+        ):
+            if not scale.shape[1]:
+                continue
+            index = np.flatnonzero(np.any(scale != 0, axis=1))
+            self._write(tracer, recorder, paths, index, [symbol[index]], channel, scale[index])
+
+
+def _fresh(pixel: IntArray) -> _Paths:
+    """Camera paths with no history yet, at the pixels ``pixel``, of weight 1."""
+    count = len(pixel)
+    return _Paths(
+        pixel,
+        np.zeros((count, 3), np.float32),
+        np.zeros((count, 3), np.float32),
+        np.ones(count, np.float32),
+        np.zeros(count, np.uint64),
+        np.zeros((count, 0), SYMBOL),
+        np.zeros(count, np.int32),
+        np.zeros(count, np.float32),
+        np.zeros(count, np.uint64),
+        np.zeros(count, bool),
+    )
 
 
 def _pick(weights: FloatArray, u: FloatArray) -> tuple[IntArray, FloatArray]:
