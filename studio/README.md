@@ -55,6 +55,11 @@ Size, licence and source are behind the information marks. No text names a comma
 (`src/dataTexts.test.ts`). `e2e/data.spec.ts` runs against a server with an empty home folder and
 downloads from this computer only; its car park needs Mitsuba and the OpenSpecLib release.
 
+A scene that lacks published 3D models (switched off by default) says **Get models**, on Set up
+and in the run check; with data missing too it is one notice, one button and one bar. Mesh files
+that no fetch can bring are only named; the 3D view marks "Models missing" and pins their places. `e2e/models.spec.ts` uses a made-up release of boxes
+(`e2e/models_files.py`).
+
 ## 3D view
 
 The 3D view (the **Set up** stage) draws a saved scene, or a run with its sensor's camera and sun, so that you

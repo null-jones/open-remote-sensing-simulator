@@ -1,11 +1,11 @@
 /** What a saved run will see: summary, geometry checks and the plan, before anything renders. */
 import { ApiFailure } from '../api/client';
-import { MaterialsNotice } from '../components/MaterialsNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
-import { SunAndGas } from '../getdata/SunAndGas';
+import { useNeeded, useRunScene } from '../getdata/models';
+import { SceneNotice } from '../getdata/SceneNotice';
 import { PlanView } from './PlanView';
-import { useRunReport, type Report } from './report';
+import { onlyModels, useRunReport, type Report } from './report';
 
 const metres = (v: number) => `${Number(v.toPrecision(3))} m`;
 
@@ -20,6 +20,8 @@ export function RunChecks(props: {
   const report = useRunReport(slug, name, props.stamp);
   const refused = report.error instanceof ApiFailure ? report.error.info.issues : [];
   const problem = report.data?.materials_problem;
+  const needed = useNeeded(slug, useRunScene(slug, name));
+  const lacking = needed.lacking;
 
   return (
     <aside className="checks" aria-label="Run check">
@@ -30,15 +32,15 @@ export function RunChecks(props: {
           Check again
         </button>
       </div>
-      {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
+      <SceneNotice problem={problem} needed={needed} />
       {report.data?.simple_shapes && <SimpleShapesNotice />}
-      {!problem && report.data && <CannotRun qualities={report.data.qualities} />}
+      {!problem && !lacking && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">
         {report.isFetching ? 'Checking…' : ''}
         {props.dirty && ' Unsaved edits are not checked: save to check them.'}
       </p>
       {report.isPending && <Loading what="the check" />}
-      {report.error && (
+      {report.error && !(lacking && onlyModels(report.error)) && (
         <>
           <Failure title="This run cannot be checked." error={report.error} />
           {refused.length > 0 && (
@@ -77,6 +79,8 @@ function Found({ slug, report }: { slug: string; report: Report }) {
   const { summary, problems, counts } = report;
   const scene = report.inputs.find((i) => i.kind === 'scene')?.name;
   const count = problems.length;
+  // Missing models are said by the notice above, with the way to get them.
+  const warnings = report.warnings.filter((w) => w.code !== 'missing_models');
   const alt =
     `Plan of the scene from above, north up: ${counts.total} objects` +
     (counts.in_view === null ? '' : `, ${counts.in_view} wholly in view`) +
@@ -114,11 +118,11 @@ function Found({ slug, report }: { slug: string; report: Report }) {
           />
         </section>
       )}
-      {report.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <>
           <h3>Document warnings</h3>
           <ul aria-label="Document warnings">
-            {report.warnings.map((w, n) => (
+            {warnings.map((w, n) => (
               <li key={n}>{w.message}</li>
             ))}
           </ul>
