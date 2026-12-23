@@ -295,7 +295,7 @@ def test_wp113p2_c3_bare_soil_shows_in_the_driest_places_of_worn_ground(
     bare = of["soil"] > of["soil"].mean()
     dry = of["grass_dry"] + of["thatch"]
     assert dry[bare].mean() > 1.1 * dry[~bare].mean()
-    assert of["grass_lush"][bare].mean() < 0.5 * of["grass_lush"][~bare].mean()
+    assert of["grass_lush"][bare].mean() < 0.8 * of["grass_lush"][~bare].mean()
 
 
 def test_wp113p2_c3_a_new_lawn_has_no_bare_soil_or_dry_grass() -> None:

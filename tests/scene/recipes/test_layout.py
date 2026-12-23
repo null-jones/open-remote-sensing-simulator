@@ -17,6 +17,7 @@ from orss.scene.spec.surfaces import LayeredMaterial
 from orss.services.geometry import check_geometry
 from orss.services.specs.documents import check_text
 from orss.services.specs.serialization import dump_yaml
+from orss.specs.codes import IssueCode
 
 OUT_OF_BAY_M = 0.2
 """The furthest a car's corner may stick out of its bay."""
@@ -33,7 +34,9 @@ def _corners(box: dict[str, Any]) -> np.ndarray[Any, np.dtype[np.float64]]:
 
 def _assert_sound(document: dict[str, Any]) -> None:
     result = check_text(dump_yaml(document), kind="scene")
-    assert not result.issues, [f"{i.path}: {i.message}" for i in result.issues]
+    # the sets name spectra, which a check without a material pack cannot verify
+    issues = [i for i in result.issues if i.code != IssueCode.UNVERIFIED_REFERENCE]
+    assert not issues, [f"{i.path}: {i.message}" for i in issues]
     spec = spec_of(document)
     compile_scene(spec)
     report = check_geometry(spec)
@@ -189,7 +192,7 @@ def test_a_200_bay_car_park_is_quick_and_within_the_limits() -> None:
     result = check_text(text, kind="scene")
     took = time.perf_counter() - start
     assert result.spec is not None
-    assert not result.issues
+    assert not [i for i in result.issues if i.code != IssueCode.UNVERIFIED_REFERENCE]
     assert took < 5.0  # about 0.3 s alone; the margin is for a loaded machine
     assert len(text.encode()) < 4 * 1024 * 1024 // 4  # about 180 kB
     for name, material in result.spec.materials.items():  # type: ignore[union-attr]
@@ -236,9 +239,10 @@ def test_errors_name_the_parameter_and_what_is_valid(
 
 def test_spectra_can_be_chosen_and_illustrative_ones_are_marked() -> None:
     natural = car_park()["materials"]
-    assert natural["soil"]["reflectance"] == {
-        "type": "class", "class": "soil.dry.loam", "draw": "per_scene"
-    }  # fmt: skip
+    # the soil under the grass is that of the ramp's set of spectra, unless the role is bound
+    assert natural["soil"]["reflectance"]["type"] == "library"
+    bound = car_park(classes={"soil": "soil.dry.loam"})["materials"]["soil"]["reflectance"]
+    assert bound == {"type": "class", "class": "soil.dry.loam", "draw": "per_scene"}
     assert "illustrative_oil" in natural
     drawn = car_park(spectra="illustrative")
     assert all(

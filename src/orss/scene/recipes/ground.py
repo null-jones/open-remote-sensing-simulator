@@ -50,7 +50,8 @@ class SpectrumSet:
     thin: str
     dry: str
     thatch: str
-    """A second dry spectrum: dry places are not of one hue."""
+    """A second dry spectrum: dry places are not of one hue. ``dry`` is a dull brown-grey grass and
+    ``thatch`` a golden one, in most sets."""
     soil: str
 
 
@@ -103,64 +104,64 @@ def _sets(*rows: tuple[str, str, str, str, str]) -> tuple[SpectrumSet, ...]:
 SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
     {
         ("lawn", "spring"): _sets(
-            (_L1, _T1, _STRAW, _DULL, _SOIL1),
-            (_L2, _T3, _GOLD, _BROWN, _SOIL2),
-            (_L3, _T2, _STRAW, _BROWN, _SOIL3),
+            (_L1, _T1, _DULL, _STRAW, _SOIL1),
+            (_L2, _T3, _BROWN, _GOLD, _SOIL2),
+            (_L3, _T2, _BROWN, _STRAW, _SOIL3),
         ),
         ("lawn", "summer"): _sets(
-            (_L2, _T2, _STRAW, _DULL, _SOIL1),
-            (_L3, _T3, _GOLD, _BROWN, _SOIL2),
-            (_L1, _T4, _STRAW, _BROWN, _SOIL4),
+            (_L2, _T2, _DULL, _STRAW, _SOIL1),
+            (_L3, _T3, _BROWN, _GOLD, _SOIL2),
+            (_L1, _T4, _BROWN, _STRAW, _SOIL4),
         ),
         ("lawn", "drought"): _sets(
-            (_M4, _T7, _STRAW, _DULL, _SOIL4),
-            (_M3, _T8, _STRAW, _BROWN, _SOIL1),
-            (_M2, _T9, _GOLD, _BROWN, _SOIL2),
+            (_M4, _T7, _DULL, _STRAW, _SOIL4),
+            (_M3, _T8, _BROWN, _STRAW, _SOIL1),
+            (_M2, _T9, _BROWN, _GOLD, _SOIL2),
         ),
         ("lawn", "autumn"): _sets(
-            (_M4, _T7, _GOLD, _BROWN, _SOIL2),
-            (_M1, _T3, _GOLD, _LEAVES, _SOIL3),
-            (_M2, _T9, _STRAW, _DULL, _SOIL1),
+            (_M4, _T7, _BROWN, _GOLD, _SOIL2),
+            (_M1, _T3, _LEAVES, _GOLD, _SOIL3),
+            (_M2, _T9, _DULL, _STRAW, _SOIL1),
         ),
         ("meadow", "spring"): _sets(
-            (_M1, _T8, _STRAW, _DULL, _SOIL1),
-            (_M2, _T3, _GOLD, _BROWN, _SOIL3),
-            (_L2, _T2, _STRAW, _BROWN, _SOIL2),
+            (_M1, _T8, _DULL, _STRAW, _SOIL1),
+            (_M2, _T3, _BROWN, _GOLD, _SOIL3),
+            (_L2, _T2, _BROWN, _STRAW, _SOIL2),
         ),
         ("meadow", "summer"): _sets(
-            (_M1, _T7, _STRAW, _DULL, _SOIL1),
-            (_M2, _T9, _GOLD, _BROWN, _SOIL2),
-            (_M3, _T8, _STRAW, _BROWN, _SOIL4),
+            (_M1, _T7, _DULL, _STRAW, _SOIL1),
+            (_M2, _T9, _BROWN, _GOLD, _SOIL2),
+            (_M3, _T8, _BROWN, _STRAW, _SOIL4),
         ),
         ("meadow", "drought"): _sets(
-            (_M5, _T5, _GOLD, _BROWN, _SOIL4),
-            (_M3, _T7, _STRAW, _DULL, _SOIL1),
-            (_M4, _T7, _GOLD, _BROWN, _SOIL2),
+            (_M5, _T5, _BROWN, _GOLD, _SOIL4),
+            (_M3, _T7, _DULL, _STRAW, _SOIL1),
+            (_M4, _T7, _BROWN, _GOLD, _SOIL2),
         ),
         ("meadow", "autumn"): _sets(
-            (_M2, _T7, _GOLD, _BROWN, _SOIL3),
-            (_M3, _T8, _STRAW, _DULL, _SOIL1),
-            (_M4, _T7, _GOLD, _BROWN, _SOIL2),
+            (_M2, _T7, _BROWN, _GOLD, _SOIL3),
+            (_M3, _T8, _DULL, _STRAW, _SOIL1),
+            (_M4, _T7, _BROWN, _GOLD, _SOIL2),
         ),
         ("verge", "spring"): _sets(
-            (_L3, _T3, _STRAW, _BROWN, _SOIL1),
-            (_M1, _T7, _GOLD, _BROWN, _SOIL2),
-            (_L1, _T4, _STRAW, _DULL, _SOIL4),
+            (_L3, _T3, _BROWN, _STRAW, _SOIL1),
+            (_M1, _T7, _BROWN, _GOLD, _SOIL2),
+            (_L1, _T4, _DULL, _STRAW, _SOIL4),
         ),
         ("verge", "summer"): _sets(
-            (_L3, _T8, _STRAW, _DULL, _SOIL1),
-            (_M1, _T3, _GOLD, _BROWN, _SOIL2),
-            (_L1, _T6, _STRAW, _BROWN, _SOIL3),
+            (_L3, _T8, _DULL, _STRAW, _SOIL1),
+            (_M1, _T3, _BROWN, _GOLD, _SOIL2),
+            (_L1, _T6, _BROWN, _STRAW, _SOIL3),
         ),
         ("verge", "drought"): _sets(
-            (_M2, _T8, _STRAW, _DULL, _SOIL4),
-            (_M4, _T7, _GOLD, _BROWN, _SOIL1),
-            (_M5, _T6, _GOLD, _BROWN, _SOIL2),
+            (_M2, _T8, _DULL, _STRAW, _SOIL4),
+            (_M4, _T7, _BROWN, _GOLD, _SOIL1),
+            (_M5, _T6, _BROWN, _GOLD, _SOIL2),
         ),
         ("verge", "autumn"): _sets(
-            (_M4, _T7, _STRAW, _BROWN, _SOIL2),
-            (_M1, _T3, _GOLD, _LEAVES, _SOIL1),
-            (_M2, _T9, _GOLD, _BROWN, _SOIL3),
+            (_M4, _T7, _BROWN, _STRAW, _SOIL2),
+            (_M1, _T3, _LEAVES, _GOLD, _SOIL1),
+            (_M2, _T9, _BROWN, _GOLD, _SOIL3),
         ),
     }
 )
@@ -174,7 +175,7 @@ _SCALES_M: Mapping[str, list[float]] = MappingProxyType(
     }
 )
 _STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 2.0, "meadow": 1.6, "none": 1.2})
-_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.2, "meadow": 0.25, "none": 0.3})
+_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.35, "meadow": 0.2, "none": 0.23})
 _MOWING: Mapping[str, Mowing] = MappingProxyType(
     {"lawn": "lawn", "meadow": "meadow", "verge": "meadow"}
 )
@@ -183,7 +184,11 @@ _DRY_SEASON: Mapping[str, float] = MappingProxyType(
     {"spring": 0.4, "summer": 1.0, "drought": 2.2, "autumn": 1.3}
 )
 _MOST_DRY = 0.75
-_BRIGHT_SCALES_M = [6.0, 1.2, 0.3, 0.1]
+_BRIGHT_SCALES_M = [1.2, 0.3, 0.1]
+_GREY = (0.2, 0.22, 0.07)
+"""The variation of brightness of the greenest grass at condition 0.5, 1 and 0."""
+_LEAF_SPREAD = 0.3
+_LEAF_SCALES_M = [0.4, 0.12]
 _ROLES = ("grass_lush", "grass_thin", "grass_dry", "thatch", "soil")
 
 
@@ -355,7 +360,8 @@ def open_ground(
     if len(used) < 2:  # a ramp has two stops or more
         used, shares = ["grass_lush", "grass_thin"], {"grass_lush": 0.5, "grass_thin": 0.5}
     parts = _rounded([shares[role] for role in used])
-    grey = curve(condition, 0.11, 0.12, new=0.04)
+    at_half, at_one, new = _GREY
+    grey = curve(condition, at_half, at_one, new=new)
     stops: list[Document] = []
     for role, share in zip(used, parts, strict=True):
         stop: Document = {"material": materials[role], "share": share}
@@ -386,7 +392,7 @@ def open_ground(
         "name": "leaves",
         "material": leaf,
         "coverage": _LEAF_SHARE[cut],
-        "scales_m": [0.4, 0.12],
-        "spread": 1.0,
+        "scales_m": _LEAF_SCALES_M,
+        "spread": _LEAF_SPREAD,
     }
     return OpenGround(ramp, leaves, MappingProxyType(shares), chosen)
