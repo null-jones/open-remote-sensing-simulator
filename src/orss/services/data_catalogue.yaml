@@ -53,13 +53,14 @@ manual:
     purpose: gas absorption bands; without it runs have none and say so
     page: https://hitran.org
     terms: >-
-      needs your own HITRAN account, their redistribution terms are unknown; build it with
-      `mise run build-gas-table` (docs/science/physics/gas-table-build.md)
+      needs your own HITRAN account, their redistribution terms are unknown; build it in a
+      copy of the ORSS source code with `mise run build-gas-table`
+      (docs/science/physics/gas-table-build.md)
     put: hitran/gas_table.npz
   - name: ozone
     title: Serdyuchenko-Gorshelev ozone cross-sections (12.5 MB)
     purpose: ozone in a gas table you build yourself
     page: https://doi.org/10.5281/zenodo.5793207
     terms: >-
-      CC BY 4.0; put SerdyuchenkoGorshelev5digits_latest.dat in data/ozone/ of a checkout before
-      building the gas table
+      CC BY 4.0; only for building the gas table in a copy of the ORSS source code: put
+      SerdyuchenkoGorshelev5digits_latest.dat in its data/ozone/ first
