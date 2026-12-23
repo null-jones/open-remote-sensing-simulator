@@ -39,7 +39,7 @@ from orss.specs.base import (
     raise_problems,
 )
 from orss.specs.codes import IssueCode
-from orss.specs.hashing import Added
+from orss.specs.hashing import NEW_FIELD, Added
 
 MAX_LAYERS = 64
 """Most layers in one surface (a ground with a layer per material and label class, ADR-0002)."""
@@ -815,6 +815,13 @@ class CracksLayer(_LayerCommon, _Painted):
         return self
 
 
+_Darker = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, lt=1)]
+_DARKER_HELP = (
+    "The material's reflectance times this, at every wavelength: the same material, darker "
+    "(a seam or a patch on its own roof)."
+)
+
+
 class MarkingsLayer(_LayerCommon, _Painted):
     """Painted lines and symbols."""
 
@@ -828,6 +835,9 @@ class MarkingsLayer(_LayerCommon, _Painted):
     paint_left: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.17, le=1)] | None = Field(
         default=None,
         description="Instead of wear: the mean fraction of the painted area still covered.",
+    )
+    factor: Annotated[_Darker | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description=_DARKER_HELP
     )
 
     @model_validator(mode="after")
@@ -897,6 +907,9 @@ class SpotsLayer(_LayerCommon, _Painted):
         default=1.0, description="0 round discs."
     )
     core: Fraction = Field(default=0.3, description="How much darker the middle is than the rim.")
+    factor: Annotated[_Darker | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description=_DARKER_HELP
+    )
     droplets: Annotated[StrictInt, Field(ge=0, le=40)] = Field(
         default=0, description="Small satellite drops per spot."
     )

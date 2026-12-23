@@ -236,7 +236,7 @@ def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list
     return found
 
 
-def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
+def _object_path(scene: SceneSpec, expanded: SceneSpec, pointer: str | None, message: str) -> str:
     """Where in the scene document the renderer's complaint is about: its pointer, turned back
     from a scattered copy to the scatter entry."""
     if pointer is None:
@@ -248,6 +248,13 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     if len(parts) > 2 and parts[1] == "objects" and parts[2] not in scene.objects:
         for name in sorted(scene.scatter or {}, key=len, reverse=True):
             if parts[2].startswith(name):
+                copy = expanded.objects.get(parts[2])
+                if "detail" not in parts or copy is None:
+                    return f"/scatter/{name}"
+                for number, choice in enumerate(scene.scatter[name].choices):
+                    if (choice.geometry, choice.detail) == (copy.geometry, copy.detail):
+                        rest = "/".join(parts[3:])
+                        return f"/scatter/{name}/choices/{number}/{rest}"
                 return f"/scatter/{name}"
     return pointer
 
@@ -518,7 +525,7 @@ def _compile(
         )
     except RenderError as exc:
         message = str(exc)
-        where = _object_path(bundle.scene, exc.pointer, message)
+        where = _object_path(bundle.scene, bundle.expanded_scene, exc.pointer, message)
         raise SpecValidationError([Issue("scene", where, _refusal_code(exc), message)]) from exc
 
 

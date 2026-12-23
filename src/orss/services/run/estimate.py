@@ -16,6 +16,7 @@ from pathlib import Path
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.render.detail import MAX_SCENE_TEXELS
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import Mesh, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
@@ -363,6 +364,7 @@ def estimate_run(
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     ground, terrain_bytes = bundle.expanded_scene.ground, 0

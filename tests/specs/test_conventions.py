@@ -19,12 +19,14 @@ from orss.specs.base import SpecModel
 # Numeric fields whose quantity has no unit. Everything else numeric must end in a unit suffix.
 DIMENSIONLESS = {
     "value",  # fraction 0-1
+    "factor",  # ratio of reflectances
     "roughness",  # GGX alpha (WP-1.15d)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
     "scale",  # ratio
+    "max_change",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
     "relative_response",  # relative, peak 1 by convention
     "bit_depth",
