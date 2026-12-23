@@ -159,6 +159,8 @@ class IssueCode(StrEnum):
     """The run needs more disk than is free where its output goes (warning)."""
     UNSUPPORTED_BY_BACKEND = "unsupported_by_backend"
     """The chosen backend cannot produce a meaningful result for this value."""
+    NOT_YET_SUPPORTED = "not_yet_supported"
+    """A feature that ORSS does not have yet; it is refused rather than ignored."""
 
     # ------------------------------------------------------------ reporting
     TOO_MANY_ISSUES = "too_many_issues"
