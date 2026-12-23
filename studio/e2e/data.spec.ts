@@ -90,7 +90,14 @@ class DataServer extends Server {
         citation: 'Made up',
       };
     };
-    const set = (name: string, title: string, folder_: string, list: object[]) => ({
+    const set = (
+      name: string,
+      provides: string,
+      title: string,
+      folder_: string,
+      list: object[],
+    ) => ({
+      provides,
       name,
       title,
       purpose: 'for the journeys',
@@ -112,12 +119,13 @@ class DataServer extends Server {
       hosts: ['127.0.0.1'],
       schemes: ['http'],
       datasets: [
-        set('openspeclib', 'Material spectra', 'openspeclib/v0.3.0', spectra),
-        set('solar', 'Measured sun', 'solar', [file(SUN, path.join(files(), SUN))]),
+        set('openspeclib', 'spectra', 'Material spectra', 'openspeclib/v0.3.0', spectra),
+        set('solar', 'sun', 'Measured sun', 'solar', [file(SUN, path.join(files(), SUN))]),
       ],
       built: [
         {
           name: 'gas-table',
+          provides: 'gas',
           title: 'Gas absorption table',
           purpose: 'for the journeys',
           folder: 'hitran',
