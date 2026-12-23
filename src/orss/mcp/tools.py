@@ -163,7 +163,7 @@ class NewScene(_Args):
         "the detail of real models). car_park: bays, rows, occupancy, standard (uk or us) and "
         "single effects such as paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, "
         "depth_m, trees, dry_grass, bare_soil, desire_width_m. container_terminal: fill, "
-        "max_tiers, traffic. A wrong name is answered with the list.",
+        "max_tiers, traffic, surroundings_m. A wrong name is answered with the list.",
     )
     project: str | None = Field(
         default=None,

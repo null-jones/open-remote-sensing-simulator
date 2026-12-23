@@ -217,6 +217,9 @@ hatches, and one with `trailer_semi_reefer` parks trailers east of the gate; nei
 anything else, and without them the places stay empty. There are no terminal tractors or reach
 stackers, for want of models. The water is an opaque surface.
 
+`--set surroundings_m=600` continues the sea, the shore and the roads beyond the terminal and adds
+paved yards, rough grass and up to 350 trees, enough to fill the frame of a 5 m satellite sensor.
+
 ## Limits
 
 * Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes end

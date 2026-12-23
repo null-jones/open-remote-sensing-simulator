@@ -35,8 +35,21 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
-from orss.scene.recipes._place import mesh_object, metadata, role_of, shapes_note, stretch_note
+from orss.scene.recipes._place import (
+    matching,
+    mesh_object,
+    metadata,
+    role_of,
+    shapes_note,
+    stretch_note,
+)
 from orss.scene.recipes.assets import AssetLibrary
+from orss.scene.recipes.terminal_surroundings import (
+    ROAD_X_M,
+    land_plan,
+    trees,
+)
+from orss.scene.recipes.terminal_surroundings import surfaces as far_surfaces
 
 WIDTH_M = 424.0
 WATER_SOUTH_M, QUAY_EDGE_M, APRON_NORTH_M = -139.0, -105.0, -58.0
@@ -56,6 +69,8 @@ CARGO_BAYS = (
     (98.14, 11.05, 9, 3),
 )  # fmt: skip
 CARGO_ROW_PITCH_M = 2.48
+TREE_PIXEL_M = 1.0
+"""The pixel trees are chosen and detailed for, so that their coarse level is used."""
 PUBLIC_ROAD_M = (127.0, 135.0)
 """South and north edges of the road beyond the fence."""
 QUAY_ROAD_M = -63.0
@@ -142,6 +157,13 @@ class ContainerTerminalParams(RecipeParams):
     max_tiers: int = Field(default=4, ge=1, le=4, description="Containers stacked at most.")
     traffic: float = Field(
         default=1.0, ge=0, le=2, description="Trucks, cars and fork-lifts relative to usual."
+    )
+    surroundings_m: float = Field(
+        default=0.0,
+        ge=0,
+        le=2000,
+        description="How far sea, shore, roads, yards, grass and trees reach beyond the terminal "
+        "on each side; 600 fills the frame of a 5 m satellite sensor. 0: the terminal alone.",
     )
     pixel_m: float = Field(
         default=0.2,
@@ -486,6 +508,54 @@ def _turns() -> list[list[tuple[float, float]]]:
     return turns
 
 
+def _quay_marks(params: ContainerTerminalParams) -> list[list[tuple[float, float]]]:
+    """Paths vehicles take on the apron and the quay road: short runs, none the length of the quay.
+
+    Most turn off the quay road to a crane or to the boxes set down beside it; some come from the
+    cross aisles of the yard; the rest are passes along the road and the apron.
+    """
+    rng = stream(params.seed, "quay_marks")
+    paths: list[list[tuple[float, float]]] = []
+
+    def turn(x0: float, y0: float, x1: float, y1: float, run: float) -> list[tuple[float, float]]:
+        """From (x0, y0) along an easing curve to (x1, y1), then ``run`` metres along the quay."""
+        points = []
+        for i in range(8):
+            t = i / 7
+            ease = t * t * (3 - 2 * t)
+            points.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * ease))
+        if run:
+            points.append((x1 + run, y1 + float(rng.normal(0.0, 0.8))))
+        return [(round(x, 2), round(y, 2)) for x, y in points]
+
+    for crane in CRANES_M:
+        for _ in range(9):
+            side = -1.0 if rng.random() < 0.5 else 1.0
+            x1 = crane + float(rng.uniform(-24.0, 24.0))
+            x0 = x1 - side * float(rng.uniform(18.0, 45.0))
+            y0 = QUAY_ROAD_M + float(rng.normal(0.0, 1.8))
+            paths.append(turn(x0, y0, x1, float(rng.uniform(-93.0, -74.0)),
+                              side * float(rng.uniform(4.0, 22.0))))  # fmt: skip
+    for x in (-206.0, -70.75, 70.75, 206.0):  # out of the yard
+        for side in (-1.0, 1.0):
+            x0 = x + float(rng.normal(0.0, 1.5))
+            x1 = x0 + side * float(rng.uniform(12.0, 26.0))
+            y1 = QUAY_ROAD_M + float(rng.normal(0.0, 2.0))
+            if abs(x1) < WIDTH_M / 2 - 8:
+                paths.append(turn(x0, -53.0, x1, y1, side * float(rng.uniform(8.0, 30.0))))
+    for _ in range(34):  # passes along the road and the apron
+        x0 = float(rng.uniform(-205.0, 165.0))
+        y0 = (
+            QUAY_ROAD_M + float(rng.normal(0.0, 2.2))
+            if rng.random() < 0.7
+            else float(rng.uniform(-90.0, -70.0))
+        )
+        length = float(rng.uniform(15.0, 55.0))
+        paths.append(turn(x0, y0, x0 + length, y0 + float(rng.normal(0.0, 3.0)), 0.0))
+    order = rng.permutation(len(paths))
+    return [paths[int(k)] for k in order]
+
+
 def _repairs(params: ContainerTerminalParams) -> list[tuple[float, float, float, float]]:
     """Cut-and-filled repairs (west, south, east, north): slab sized, in the driven lanes."""
     rng = stream(params.seed, "repairs")
@@ -511,6 +581,11 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     }}  # fmt: skip
     use.illustrative.append(water)
     layers: list[Document] = []
+    far = params.surroundings_m
+    wide = half + far
+    if far > 0:
+        land = land_plan(params.seed, far, half, QUAY_EDGE_M, FENCE_NORTH_M, PUBLIC_ROAD_M)
+        layers += far_surfaces(land, use, far, half, QUAY_EDGE_M)
 
     def area(name: str, material: str, box: Document, coverage: float = 1.0,
              scales: tuple[float, ...] = (1.0,), brightness: float = 0.0,
@@ -541,12 +616,15 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
                    "material": use.tone("joint", "concrete", "asphalt_dark", 0.6)})  # fmt: skip
     yard_box = _rectangle(-half, APRON_NORTH_M, half, FENCE_NORTH_M)
     if c > 0:
-        layers.append(
-            {"type": "paths", "name": "quay_tyre_marks", "material": use("asphalt_dark"),
-             "polylines_m": [[xy(-half, y), xy(half, y)] for y in (-71.0, -78.5, -89.0)],
-             "width_m": 0.5, "gauge_m": 2.1, "softness_m": 0.25, "patchiness": 0.6,
-             "wander_m": 0.4, "strength": round(curve(c, 0.3, 0.55), 4)}
-        )  # fmt: skip
+        for n, (strength, fade_m) in enumerate(((0.45, 14.0), (0.25, 9.0))):
+            layers.append(
+                {"type": "paths", "name": f"quay_tyre_marks_{n}", "material": use("asphalt_dark"),
+                 "polylines_m": [[xy(x, y) for x, y in path]
+                                 for path in _quay_marks(params)[n::2]],
+                 "width_m": 0.45, "gauge_m": 2.1, "softness_m": 0.2, "patchiness": 0.45,
+                 "vary": 0.6, "fade_m": fade_m, "wander_m": 0.25,
+                 "strength": round(curve(c, strength * 0.6, strength), 4)}
+            )  # fmt: skip
         below = {"type": "inside_areas", "areas": [
             area_
             for x in CRANES_M
@@ -562,7 +640,7 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     if c > 0:
         area("yard_blotches", use.tone("asphalt_pale", "asphalt_aged", "concrete", 0.45), yard_box,
              coverage=curve(c, 0.25, 0.4), scales=(18.0, 6.0, 1.5), softness=1.0)  # fmt: skip
-    driven = (*AISLES_M, NORTH_ROAD_M, QUAY_ROAD_M)
+    driven = (*AISLES_M, NORTH_ROAD_M)
     lanes = [[xy(-half + 14, y + d), xy(half - 14, y + d)] for y in driven for d in (-3.0, 3.0)]
     layers.append(
         {"type": "paths", "name": "tyre_tracks", "material": use("asphalt_dark"),
@@ -630,39 +708,45 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
     layers.append({"type": "markings", "name": "lane_lines", "material": white, "strokes": dashes,
                    "semantic_class": "road_marking"})  # fmt: skip
     layers.append({"type": "markings", "name": "quay_line", "material": yellow, "strokes": [
-        {"type": "segment", "start_m": xy(-half, QUAY_EDGE_M + 1.6),
+        {"type": "segment", "start_m": xy(-wide, QUAY_EDGE_M + 1.6),
          "end_m": xy(half, QUAY_EDGE_M + 1.6), "width_m": 0.3}
     ], "semantic_class": "road_marking"})  # fmt: skip
     area("coping", use.tone("coping", "concrete", "dirt", 0.35),
-         _rectangle(-half, QUAY_EDGE_M, half, QUAY_EDGE_M + 0.9))  # fmt: skip
+         _rectangle(-wide, QUAY_EDGE_M, half, QUAY_EDGE_M + 0.9))  # fmt: skip
     if c > 0:
         area("dirt", use("grime"), yard_box,
              coverage=curve(c, 0.04, 0.12), scales=(3.0, 0.7, 0.2), softness=1.0)  # fmt: skip
     south, north = PUBLIC_ROAD_M
-    area("verge", use("grass_thin"), _rectangle(-half, FENCE_NORTH_M + 0.3, half, south),
+    area("verge", use("grass_thin"), _rectangle(-wide, FENCE_NORTH_M + 0.3, wide, south),
          label="vegetation")  # fmt: skip
-    area("public_road", use("asphalt_dark"), _rectangle(-half, south, half, north), label="road")
-    area("verge_far", use("grass_thin"), _rectangle(-half, north, half, 143.0), label="vegetation")
+    area("public_road", use("asphalt_dark"), _rectangle(-wide, south, wide, north), label="road")
+    area("verge_far", use("grass_thin"), _rectangle(-wide, north, wide, 143.0), label="vegetation")
     road: list[Document] = [
-        {"type": "segment", "start_m": xy(-half, y), "end_m": xy(half, y), "width_m": 0.15}
+        {"type": "segment", "start_m": xy(-wide, y), "end_m": xy(wide, y), "width_m": 0.15}
         for y in (south + 0.3, north - 0.3)
     ]
     road += [
         {"type": "segment", "start_m": xy(float(x), (south + north) / 2),
          "end_m": xy(float(x) + 3.0, (south + north) / 2), "width_m": 0.12}
-        for x in np.arange(-half, half - 3.0, 9.0)
+        for x in np.arange(-wide, wide - 3.0, 9.0)
     ]  # fmt: skip
     layers.append({"type": "markings", "name": "public_road_lines", "material": white,
                    "strokes": road, "semantic_class": "road_marking"})  # fmt: skip
-    area("water", water, _rectangle(-half, WATER_SOUTH_M - 10, half, QUAY_EDGE_M),
+    sea_south = min(WATER_SOUTH_M - 10, QUAY_EDGE_M - far)
+    area("water", water, _rectangle(-wide, sea_south, wide, QUAY_EDGE_M),
          label="water")  # fmt: skip
+    if far > 0:  # the road from the gate crosses the verge
+        area("gate_road", use("asphalt_dark"),
+             _rectangle(ROAD_X_M - 7.0, FENCE_NORTH_M, ROAD_X_M + 7.0, south),
+             label="road")  # fmt: skip
     return {
         "type": "layered",
         "base": {"material": use("asphalt_aged"),
                  "brightness": {"cv": round(curve(c, 0.07, 0.1, 0.03), 4),
                                 "scales_m": [30.0, 8.0, 1.5, 0.3]}},
         "layers": layers,
-        "area": {"type": "rectangle", "center_m": [0.0, -4.0], "size_m": xy(2 * half, 296.0)},
+        "area": {"type": "rectangle", "center_m": [0.0, -4.0],
+                 "size_m": xy(2 * wide, 296.0 + 2 * far)},
     }  # fmt: skip
 
 
@@ -723,6 +807,36 @@ _STAND_IN = {
 }  # fmt: skip
 
 
+def _plant(
+    objects: dict[str, Document],
+    params: ContainerTerminalParams,
+    library: AssetLibrary | None,
+    use: Materials,
+) -> None:
+    """Add the trees of the surroundings, up to the scene format's object limit."""
+    land = land_plan(
+        params.seed, params.surroundings_m, WIDTH_M / 2 + 8.0, QUAY_EDGE_M, FENCE_NORTH_M,
+        PUBLIC_ROAD_M,
+    )  # fmt: skip
+    species = matching(library, TREE_PIXEL_M, "vegetation", "tree", "conifer")
+    pick = stream(params.seed, "tree_species")
+    for n, (x, y, turn, scale) in enumerate(trees(params.seed, land, 4950 - len(objects)), 1):
+        if species:
+            tree = species[int(pick.integers(len(species)))]
+            # the coarse level: these stand far from the terminal and keep the memory small
+            entry = mesh_object(tree, TREE_PIXEL_M, use, (x, y, 0.0), turn, "tree", scale=scale)
+        else:
+            radius = round(2.6 * scale, 2)
+            entry = {
+                "geometry": {"type": "sphere", "radius_m": radius},
+                "transform": {"translation_m": [mm(x), mm(y), mm(radius + 1.2)]},
+                "material": use("leaves"),
+                "semantic_class": "tree",
+            }
+        entry["instance_id"] = len(objects) + 1
+        objects[f"tree_{n:03d}"] = entry
+
+
 def build_container_terminal(
     params: ContainerTerminalParams, library: AssetLibrary | None = None
 ) -> Document:
@@ -735,6 +849,8 @@ def build_container_terminal(
         entry = _object(place, library, params.pixel_m, use)
         entry["instance_id"] = number
         objects[f"{place.label}_{number:04d}"] = entry
+    if params.surroundings_m > 0:
+        _plant(objects, params, library, use)
     ground = _ground(params, yard, use)
     boxes = sum(p.label == "container" for p in yard.placements)
     text = description(

@@ -28,6 +28,7 @@ from orss.scene.recipes.terminal import (
     TRAILER_M,
     TRAILER_PARK,
     ContainerTerminalParams,
+    _quay_marks,
     _repairs,
     footprint,
     terminal_layout,
@@ -205,3 +206,28 @@ def test_the_command_line_writes_the_terminal(tmp_path: Path) -> None:
 def test_the_mcp_tool_takes_the_recipe() -> None:
     values = get_args(NewScene.model_fields["recipe"].annotation)
     assert "container_terminal" in values
+
+
+def test_no_tyre_mark_runs_the_length_of_the_quay() -> None:
+    for seed in (1, 5):
+        paths = _quay_marks(ContainerTerminalParams(seed=seed))
+        assert len(paths) > 40
+        assert max(max(x for x, _ in p) - min(x for x, _ in p) for p in paths) < 80.0
+
+
+def test_the_surroundings_reach_as_far_as_asked_and_move_nothing() -> None:
+    alone = container_terminal(seed=3)
+    wide = container_terminal(seed=3, surroundings_m=600)
+    spec_of(wide)
+    assert all(wide["objects"][key] == value for key, value in alone["objects"].items())
+    added = [o for k, o in wide["objects"].items() if k not in alone["objects"]]
+    assert 100 < len(added) <= 350
+    assert len(wide["objects"]) <= 5000
+    assert {o["semantic_class"] for o in added} == {"tree"}
+    for tree in added:
+        x, y, _ = tree["transform"]["translation_m"]
+        assert y > QUAY_EDGE_M + 20  # on land
+        assert not (abs(x) < 212 and -105 < y < 135)  # not on the terminal or the road
+    size = wide["materials"]["terminal_ground"]["area"]["size_m"]
+    assert size[0] > 1600
+    assert size[1] > 1400
