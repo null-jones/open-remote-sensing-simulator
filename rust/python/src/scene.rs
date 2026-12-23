@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use orss_kernel::geometry::{self, Geometry, Ground, Hits};
+use orss_kernel::sky::Sky;
 use orss_kernel::trace;
 use orss_kernel::truth::Names;
 use orss_kernel::vec::{D3, F3};
@@ -126,7 +127,7 @@ impl Scene {
                 n_symbols: keys.len().max(1),
             },
             keys,
-            sky: bases_of(sky)?,
+            sky: Sky::new(bases_of(sky)?).map_err(core_error)?,
             importance: importance.map(importance_of).transpose()?,
         };
         scene.check().map_err(core_error)?;

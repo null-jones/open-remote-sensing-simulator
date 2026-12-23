@@ -14,7 +14,7 @@ use crate::camera::Camera;
 use crate::geometry::{self, Geometry, Ground, Hits, Surface};
 use crate::histories::{Histories, Merged};
 use crate::net::{self, Net, Sobol};
-use crate::sky::{self, Basis, Importance};
+use crate::sky::{Importance, Sky};
 use crate::stream::{self, purpose};
 use crate::truth::{Names, Summary, Truth};
 use crate::vec::{self, F3};
@@ -30,7 +30,7 @@ pub struct Scene {
     pub names: Names,
     /// One random number per spectrum: a history's key is their sum.
     pub keys: Vec<u64>,
-    pub sky: Vec<Basis>,
+    pub sky: Sky,
     pub importance: Option<Importance>,
 }
 
@@ -69,9 +69,6 @@ impl Scene {
             .any(|&n| n as usize >= names)
         {
             return Err(Error::Index("material_name"));
-        }
-        for basis in &self.sky {
-            basis.check()?;
         }
         Ok(())
     }
@@ -377,7 +374,7 @@ impl Tile {
             net::link_blocks(block.key, &numbered, &pixel_net, &mut others, NOISE_GROUPS)?;
         }
         let recorder = Recorder {
-            histories: Histories::new(channels),
+            histories: Histories::new(pixels, channels),
             groups,
             spectra: noise_spectra,
             n_wavelengths,
@@ -528,7 +525,7 @@ impl Tile {
             if bounce == 0 {
                 self.truth.missed[path.pixel as usize / self.groups] = 1;
             } else if bases > 0 {
-                sky::values(&scene.sky, path.direction, &mut values);
+                scene.sky.values(path.direction, &mut values);
                 let weight = path.weight / spp;
                 for v in &mut values {
                     *v *= weight;
@@ -764,7 +761,7 @@ impl Tile {
             let leaf = scene.materials[vertex.surface.material as usize].leaf;
             let other = bsdf::density(leaf, vertex.shading, vertex.towards);
             let by = (vertex.density + other) * spp;
-            sky::values(&scene.sky, vertex.towards, &mut share);
+            scene.sky.values(vertex.towards, &mut share);
             for v in &mut share {
                 *v /= by;
             }

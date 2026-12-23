@@ -39,12 +39,19 @@ pub struct Histories {
     /// Where each history's symbols start in `symbols`, and how many there are.
     spans: Vec<(usize, u32)>,
     symbols: Vec<u16>,
-    /// (pixel << 32 | row) to pair.
-    pairs: Table<u32>,
-    pair_pixel: Vec<u32>,
-    pair_row: Vec<u32>,
-    weights: Vec<f64>,
+    /// The pairs of each pixel. Records arrive pixel by pixel, so a pixel's pairs and their
+    /// weights are kept together, which is also what the caches like.
+    pixels: Vec<Pixel>,
+    n_pairs: usize,
     n_records: u64,
+}
+
+#[derive(Default)]
+struct Pixel {
+    /// History row to the pair's place here.
+    places: Table<u32>,
+    rows: Vec<u32>,
+    weights: Vec<f64>,
 }
 
 /// The merged table, histories sorted by key.
@@ -62,9 +69,12 @@ pub struct Merged {
 }
 
 impl Histories {
-    pub fn new(n_channels: usize) -> Self {
+    pub fn new(n_pixels: usize, n_channels: usize) -> Self {
+        let mut pixels = Vec::new();
+        pixels.resize_with(n_pixels, Pixel::default);
         Self {
             n_channels,
+            pixels,
             ..Self::default()
         }
     }
@@ -88,20 +98,20 @@ impl Histories {
         &self.symbols[start..start + length as usize]
     }
 
-    /// Adds `weight` to the channels from `channel` on of the pair (`pixel`, `row`).
+    /// Adds `weight` to the channels from `channel` on of the pair (`pixel`, `row`); `pixel`
+    /// is below the store's number of pixels.
     #[inline]
     pub fn add(&mut self, pixel: u32, row: u32, channel: usize, weight: &[f32]) {
-        let next = self.pair_pixel.len() as u32;
-        let flat = (u64::from(pixel) << 32) | u64::from(row);
-        let pair = *self.pairs.entry(flat).or_insert(next);
-        if pair == next {
-            self.pair_pixel.push(pixel);
-            self.pair_row.push(row);
-            self.weights
-                .resize(self.weights.len() + self.n_channels, 0.0);
+        let own = &mut self.pixels[pixel as usize];
+        let next = own.rows.len() as u32;
+        let place = *own.places.entry(u64::from(row)).or_insert(next);
+        if place == next {
+            own.rows.push(row);
+            own.weights.resize(own.weights.len() + self.n_channels, 0.0);
+            self.n_pairs += 1;
         }
-        let start = pair as usize * self.n_channels + channel;
-        for (sum, &value) in self.weights[start..start + weight.len()]
+        let start = place as usize * self.n_channels + channel;
+        for (sum, &value) in own.weights[start..start + weight.len()]
             .iter_mut()
             .zip(weight)
         {
@@ -113,8 +123,11 @@ impl Histories {
     /// Bytes held, roughly: the arrays and their hash tables.
     pub fn bytes(&self) -> usize {
         let per_history = 8 + 16 + 20;
-        let per_pair = 8 + 8 * self.n_channels + 20;
-        self.keys.len() * per_history + self.symbols.len() * 2 + self.pair_pixel.len() * per_pair
+        let per_pair = 4 + 8 * self.n_channels + 24;
+        self.keys.len() * per_history
+            + self.symbols.len() * 2
+            + self.n_pairs * per_pair
+            + self.pixels.len() * size_of::<Pixel>()
     }
 
     pub fn merged(self) -> Merged {
@@ -128,18 +141,23 @@ impl Histories {
             symbols[i * width..i * width + own.len()].copy_from_slice(own);
             length.push(own.len() as i32);
         }
+        let key = order.iter().map(|&row| self.keys[row as usize]).collect();
+        let mut pixel = Vec::with_capacity(self.n_pairs);
+        let mut pair_key = Vec::with_capacity(self.n_pairs);
+        let mut weight = Vec::with_capacity(self.n_pairs * self.n_channels);
+        for (number, own) in self.pixels.into_iter().enumerate() {
+            pixel.extend(std::iter::repeat_n(number as i64, own.rows.len()));
+            pair_key.extend(own.rows.iter().map(|&row| self.keys[row as usize]));
+            weight.extend_from_slice(&own.weights);
+        }
         Merged {
-            key: order.iter().map(|&row| self.keys[row as usize]).collect(),
+            key,
             symbols,
             width,
             length,
-            pixel: self.pair_pixel.iter().map(|&p| i64::from(p)).collect(),
-            pair_key: self
-                .pair_row
-                .iter()
-                .map(|&row| self.keys[row as usize])
-                .collect(),
-            weight: self.weights,
+            pixel,
+            pair_key,
+            weight,
             n_records: self.n_records,
         }
     }
@@ -151,7 +169,7 @@ mod tests {
 
     #[test]
     fn signed_weights_of_any_channels_add_up_by_pixel_and_multiset() {
-        let mut store = Histories::new(3);
+        let mut store = Histories::new(5, 3);
         let (row, new) = store.row(10, &[1, 2]);
         assert!(new);
         store.add(4, row, 1, &[2.0, -1.0]);
@@ -164,8 +182,8 @@ mod tests {
         assert_eq!(merged.key, [3, 10]);
         assert_eq!(merged.length, [0, 2]);
         assert_eq!(merged.symbols, [0, 0, 1, 2]);
-        assert_eq!(merged.pixel, [4, 0]);
-        assert_eq!(merged.weight, [0.5, -1.0, 0.0, 0.0, 0.0, -4.0]);
+        assert_eq!(merged.pixel, [0, 4]);
+        assert_eq!(merged.weight, [0.0, 0.0, -4.0, 0.5, -1.0, 0.0]);
         assert_eq!(merged.n_records, 3);
     }
 }

@@ -20,6 +20,19 @@ pub enum Basis {
 }
 
 impl Basis {
+    /// What decides the bin of a direction, for a tabulated basis.
+    fn layout(&self) -> Option<(f64, &[f64], usize)> {
+        match self {
+            Self::Isotropic => None,
+            Self::Tabulated {
+                solar_azimuth_deg,
+                zenith_edges_deg,
+                azimuth_bins,
+                ..
+            } => Some((*solar_azimuth_deg, zenith_edges_deg, *azimuth_bins)),
+        }
+    }
+
     /// Refuses a table of the wrong size.
     pub fn check(&self) -> Result<(), Error> {
         match self {
@@ -43,41 +56,87 @@ impl Basis {
         }
     }
 
-    /// The value towards the unit direction `d` (z above 0).
-    pub fn value(&self, d: [f64; 3]) -> f64 {
-        match self {
-            Self::Isotropic => 1.0,
-            Self::Tabulated {
-                solar_azimuth_deg,
-                zenith_edges_deg,
-                azimuth_bins,
-                table,
-            } => {
-                let zenith = d[0].hypot(d[1]).atan2(d[2]).to_degrees().min(90.0);
-                let azimuth = d[0].atan2(d[1]).to_degrees().rem_euclid(360.0);
-                let rows = zenith_edges_deg.len() - 1;
-                let row = zenith_edges_deg
-                    .partition_point(|&edge| edge <= zenith)
-                    .saturating_sub(1)
-                    .min(rows - 1);
-                let width = 360.0 / *azimuth_bins as f64;
-                let turned = (azimuth - solar_azimuth_deg + 0.5 * width).rem_euclid(360.0);
-                let column = (turned / width).floor() as usize % azimuth_bins;
-                table[row * azimuth_bins + column]
-            }
-        }
-    }
 }
 
-/// The value of every basis towards `direction`, written into `out`; 0 below the horizon.
-pub fn values(bases: &[Basis], direction: [f32; 3], out: &mut [f32]) {
-    let d = direction.map(f64::from);
-    for (value, basis) in out.iter_mut().zip(bases) {
-        *value = if d[2] > 0.0 {
-            basis.value(d) as f32
-        } else {
-            0.0
-        };
+/// Zenith angle (at most 90) and azimuth clockwise from north of a unit direction, degrees.
+#[inline]
+fn angles_deg(d: [f64; 3]) -> (f64, f64) {
+    let zenith = d[0].hypot(d[1]).atan2(d[2]).to_degrees().min(90.0);
+    let azimuth = d[0].atan2(d[1]).to_degrees().rem_euclid(360.0);
+    (zenith, azimuth)
+}
+
+/// The bin of a direction in a table of `edges` and `columns`, azimuth from the sun.
+#[inline]
+fn bin(angles: (f64, f64), solar_azimuth_deg: f64, edges: &[f64], columns: usize) -> usize {
+    let rows = edges.len() - 1;
+    let row = edges
+        .partition_point(|&edge| edge <= angles.0)
+        .saturating_sub(1)
+        .min(rows - 1);
+    let width = 360.0 / columns as f64;
+    let turned = (angles.1 - solar_azimuth_deg + 0.5 * width).rem_euclid(360.0);
+    let column = (turned / width).floor() as usize % columns;
+    row * columns + column
+}
+
+/// The bases of a sky, and which of them share the layout of the one before.
+#[derive(Default)]
+pub struct Sky {
+    bases: Vec<Basis>,
+    /// Whether basis `i` has the bin of basis `i - 1` for every direction.
+    alike: Vec<bool>,
+}
+
+impl Sky {
+    /// # Errors
+    /// A table of the wrong size.
+    pub fn new(bases: Vec<Basis>) -> Result<Self, Error> {
+        for basis in &bases {
+            basis.check()?;
+        }
+        let alike = (0..bases.len())
+            .map(|i| i > 0 && bases[i].layout().is_some() && bases[i].layout() == bases[i - 1].layout())
+            .collect();
+        Ok(Self { bases, alike })
+    }
+
+    /// How many bases there are.
+    pub fn len(&self) -> usize {
+        self.bases.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bases.is_empty()
+    }
+
+    /// The value of every basis towards `direction`, written into `out`; 0 below the horizon.
+    ///
+    /// The angles are worked out once, and a bin once for bases whose tables are laid out alike.
+    pub fn values(&self, direction: [f32; 3], out: &mut [f32]) {
+        let d = direction.map(f64::from);
+        if d[2] <= 0.0 {
+            out.fill(0.0);
+            return;
+        }
+        let angles = angles_deg(d);
+        let mut at = 0;
+        for ((value, basis), &alike) in out.iter_mut().zip(&self.bases).zip(&self.alike) {
+            *value = match basis {
+                Basis::Isotropic => 1.0,
+                Basis::Tabulated {
+                    solar_azimuth_deg,
+                    zenith_edges_deg,
+                    azimuth_bins,
+                    table,
+                } => {
+                    if !alike {
+                        at = bin(angles, *solar_azimuth_deg, zenith_edges_deg, *azimuth_bins);
+                    }
+                    table[at] as f32
+                }
+            };
+        }
     }
 }
 

@@ -4,7 +4,7 @@
 use orss_kernel::bsdf::{self, Material};
 use orss_kernel::camera::Camera;
 use orss_kernel::net::{self, Net, Sobol};
-use orss_kernel::sky::{self, Basis, Importance};
+use orss_kernel::sky::{Basis, Importance, Sky};
 use orss_kernel::stream;
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
@@ -204,7 +204,6 @@ pub(crate) fn bases_of(rows: Vec<BasisRow>) -> PyResult<Vec<Basis>> {
                     }
                 }
             };
-            basis.check().map_err(core_error)?;
             Ok(basis)
         })
         .collect()
@@ -240,7 +239,7 @@ fn sky_sample(
     values: PyBuffer<f32>,
 ) -> PyResult<()> {
     let importance = importance_of(importance)?;
-    let bases = bases_of(bases)?;
+    let bases = Sky::new(bases_of(bases)?).map_err(core_error)?;
     let u = copy_in(py, &u)?;
     let towards = copy_in(py, &towards)?;
     let (n, m, j) = (u.len() / 2, towards.len() / 3, bases.len());
@@ -262,7 +261,7 @@ fn sky_sample(
         for i in 0..m {
             let at = [towards[3 * i], towards[3 * i + 1], towards[3 * i + 2]];
             q[i] = importance.density(at);
-            sky::values(&bases, at, &mut v[i * j..(i + 1) * j]);
+            bases.values(at, &mut v[i * j..(i + 1) * j]);
         }
         Ok(())
     })?;
