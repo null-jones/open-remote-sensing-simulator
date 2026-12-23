@@ -6,7 +6,7 @@ from functools import partial
 import numpy as np
 
 from orss.scene.recipes._common import Materials, stream
-from orss.scene.recipes.aisle import Line, aisle_layers
+from orss.scene.recipes.aisle import Line, paving_layers
 from orss.scene.recipes.car_park import CarParkParams
 
 ANGLE_DEG = 30.0
@@ -16,7 +16,7 @@ WIDTH_M = 12.0
 
 
 def _layers() -> dict[str, dict[str, object]]:
-    built = aisle_layers(
+    built = paving_layers(
         [CENTRE],
         WIDTH_M,
         0.9,
@@ -46,12 +46,3 @@ def test_strips_and_bands_of_an_aisle_at_30_degrees_follow_its_line() -> None:
     along, _ = _along_across([p for line in layers["paving_strips"]["polylines_m"] for p in line])
     assert along.min() <= -0.9  # the passes run past both ends
     assert along.max() >= 40.9
-
-
-def test_tracks_and_cracks_of_a_turned_aisle_follow_it_too() -> None:
-    layers = _layers()
-    _, across = _along_across(layers["tyre_tracks"]["polylines_m"])
-    assert np.allclose(across, [[-3.0, -3.0], [3.0, 3.0]], atol=0.003)
-    for name in ("cracks", "cracks_sealed", "fatigue"):
-        assert layers[name]["masks"]
-    assert layers["cracks"]["rotation_deg"] == ANGLE_DEG

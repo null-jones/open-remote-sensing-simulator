@@ -42,12 +42,6 @@ from orss.scene.spec.surface_checks import (
 )
 from orss.scene.spec.surfaces import LayeredMaterial
 
-# --------------------------------------------------------------------------- the ground
-
-
-# --------------------------------------------------------------------------- kerbs and planting
-
-
 # --------------------------------------------------------------------------- the document
 
 

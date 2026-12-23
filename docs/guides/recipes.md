@@ -150,7 +150,7 @@ for pixel_m, name in ((0.05, "fine.png"), (0.3, "coarse.png")):
 * The lawn's `mowing_direction_deg` (0 to 180, anticlockwise from east) sets which way the
   mower ran; by default it ran along the longer side. The passes vary in width and bow a little.
 * There is no clover: the material pack has no measured clover spectrum.
-* Illustrative asphalt is .072/.063 at 550/450 nm when dark and .173/.152 when aged, among the
+* Illustrative asphalt is .071/.063 at 550/450 nm when dark and .173/.152 when aged, among the
   pack's weathered asphalts (.07 to .20 at 550 nm). It stops weathering paler at condition 0.6;
   beyond that cracks, patches and stains carry the age. Footways darken with age.
 * The asphalt and concrete spectra and the turf changed, so documents differ from those of

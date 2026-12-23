@@ -210,28 +210,17 @@ def paving_layers(
     )
     strips["polylines_m"] = (strips["polylines_m"] + pale)[:MAX_LINES]
     layers = [strips]
-    for material in (darker(use, ageing),):
-        bands = _bands(
-            centre_lines, width_m, streams("bands_dark"), wanders, _BAND_LENGTH_M, _BAND_SHARE
-        )
-        if bands:
-            layers.append(
-                {"type": "paths", "name": "bands_dark", "material": material,
-                 "polylines_m": bands, "width_m": _BAND_WIDTH_M, "softness_m": 0.6,
-                 "strength": round(_BAND_STRENGTH * tone_strength(use, ageing, _DARKER), 4),
-                 "ragged_m": 0.0, "patchiness": 0.0, "fade_m": 1.0}
-            )  # fmt: skip
+    bands = _bands(
+        centre_lines, width_m, streams("bands_dark"), wanders, _BAND_LENGTH_M, _BAND_SHARE
+    )
+    if bands:
+        layers.append(
+            {"type": "paths", "name": "bands_dark", "material": darker(use, ageing),
+             "polylines_m": bands, "width_m": _BAND_WIDTH_M, "softness_m": 0.6,
+             "strength": round(_BAND_STRENGTH * tone_strength(use, ageing, _DARKER), 4),
+             "ragged_m": 0.0, "patchiness": 0.0, "fade_m": 1.0}
+        )  # fmt: skip
     return layers
-
-
-def lane_lines(centre_lines: Sequence[Line], width_m: float) -> list[list[list[float]]]:
-    """The middles of the two driving lanes of each aisle of width ``width_m``."""
-    out = []
-    for line in centre_lines:
-        ux, uy, start, end, middle = _frame(line)
-        for across in (middle - width_m / 4, middle + width_m / 4):
-            out.append([_at(ux, uy, start, across), _at(ux, uy, end, across)])
-    return out
 
 
 def _beside(line: list[list[float]], off_m: float) -> list[list[list[float]]]:
@@ -321,32 +310,3 @@ def crack_layers(
                         "distance_m": 1.2, "fade_m": 0.4}]}
         )  # fmt: skip
     return layers
-
-
-def aisle_layers(
-    centre_lines: Sequence[Line],
-    width_m: float,
-    condition: float,
-    streams: Streams,
-    use: Materials,
-    *,
-    ageing: float,
-) -> list[Document]:
-    """All of the above for aisles of one width: strips, bands, tracks and narrow cracks that
-    follow ``centre_lines``. The cracks are kept to the aisles and turned as the first line.
-    The base under them takes :func:`tone_brightness`."""
-    ux, uy = _frame(centre_lines[0])[:2]
-    centres = [[xy(*a), xy(*b)] for a, b in centre_lines]
-    lanes = lane_lines(centre_lines, width_m)
-    cracks = crack_layers(
-        condition, use, ageing=ageing, fatigue_lanes=lanes,
-        rotation_deg=round(math.degrees(math.atan2(uy, ux)), 3),
-    )  # fmt: skip
-    near = [{"type": "near_polyline", "polylines_m": centres, "distance_m": width_m / 2}]
-    for layer in cracks:
-        layer.setdefault("masks", near)
-    return [
-        *paving_layers(centre_lines, width_m, condition, streams, use, ageing=ageing),
-        *traffic_layers(lanes, condition, use, ageing=ageing),
-        *cracks,
-    ]

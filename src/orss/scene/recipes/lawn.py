@@ -66,7 +66,11 @@ class LawnParams(RecipeParams):
         default=None, ge=0, le=0.6, description="Share that is dead thatch and litter."
     )
     bare_soil: float | None = Field(
-        default=None, ge=0, le=0.6, description="Share of the turf worn to bare soil."
+        default=None,
+        ge=0,
+        le=0.6,
+        description="Share of the turf worn to bare soil, with dry straw "
+        "round it that adds to the dry share.",
     )
     desire_cover: float | None = Field(
         default=None, ge=0, le=1, description="Bare share in the middle of a desire line."
