@@ -230,11 +230,13 @@ def test_glass_and_metal_keep_their_mean_and_do_not_depend_on_tiles() -> None:
 
 @pytest.mark.parametrize(("side", "samples", "splits"), [(48, 16, 1), (48, 16, 16), (8, 4096, 4)])
 def test_the_memory_estimate_holds_when_every_hit_is_split(
-    side: int, samples: int, splits: int
+    side: int, samples: int, splits: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tile wholly in shadow (under a roof wider than the view), and one with many samples:
     Python's peak allocation while tracing it (tracemalloc; NumPy's arrays are counted) is
     within ``tile_bytes``, and the estimate is no more than four times it."""
+    # tracemalloc sees only the Python tracer's arrays, not what the core allocates
+    monkeypatch.setenv("ORSS_CORE", "python")
     built = parts_scene(
         [(box_mesh(), transform_matrix((0.0, -30.0, 40.0), (0, 0, 0), (400.0, 2.0, 80.0)), [0])],
         [Lambertian(curve("w", 0.5, 0.5, 0.5))],

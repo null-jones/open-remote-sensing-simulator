@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
@@ -226,8 +227,8 @@ def memory_budget_bytes() -> int:
         except (ValueError, OverflowError):
             pass
     try:
-        return int(0.8 * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-    except (AttributeError, ValueError, OSError):  # pragma: no cover - not POSIX
+        return int(0.8 * _os.physical_memory_bytes())
+    except (AttributeError, ValueError, OSError):  # pragma: no cover - it cannot be told
         return 8_000_000_000
 
 
@@ -363,8 +364,9 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    # the tiles in flight, whatever the scene holds: the renderer traces tiles that would not fit
-    # this budget as smaller ones (orss.render.renderer.Renderer.tile_size)
+    # the tiles in flight: a quarter of the machine's memory, 2 GiB at most. A single tile larger
+    # than that (up to the constant the renderer splits above) is only known from the scene, and
+    # counted when the run is planned
     tiles = memory_budget(RenderSettings())
     memory = _PROCESS_BYTES + tiles + memory_beside_renderer(pixels)
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)

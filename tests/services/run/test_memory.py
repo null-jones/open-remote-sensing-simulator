@@ -3,11 +3,16 @@ machines."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
 
+from orss.errors import RunResourceError
 from orss.render import renderer
 from orss.services.run.estimate import estimate_run
+from orss.services.run.pipeline import check_resources
+from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
 
@@ -31,3 +36,16 @@ def test_the_estimate_counts_the_tile_budget_of_the_machine(
         found[gib] = estimate_run(bundle).memory_bytes
     assert found[8] == found[16]
     assert found[8] - found[4] == 2**30
+
+
+def test_a_run_of_which_one_tile_does_not_fit_is_refused(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plan counts at least one tile; on a pretended 1 GiB machine the process and that tile
+    are more than 80 % of it, and the start says what is needed and what to lower."""
+    path = write_run(plate_scene(), sensor_document(pixels=64), samples_per_pixel=64)
+    monkeypatch.delenv("ORSS_MEMORY_BUDGET_GB", raising=False)
+    plan = plan_run(load_run_bundle(path), path.parent)
+    _pretend(monkeypatch, 1)
+    with pytest.raises(RunResourceError, match=r"GB of memory and the limit is 0\.9 GB"):
+        check_resources(plan.estimate, tmp_path / "out")

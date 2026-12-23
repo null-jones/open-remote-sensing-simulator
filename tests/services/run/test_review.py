@@ -8,6 +8,7 @@ import inspect
 import io
 import json
 import math
+import shutil
 import signal
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from tests.services.run.conftest import RunWriter, files_of, plate_scene, sensor
 from tests.services.run.test_chain import DETECTOR, EVERYTHING, busy_scene, labels_of, layers
 from typer.testing import CliRunner
 
+from orss import _os
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.cli.main import app
 from orss.core import SpectralGrid
@@ -249,7 +251,7 @@ def test_a_run_that_does_not_fit_is_refused_before_anything_slow(
 ) -> None:
     run = _small(write_run)
     if short_of == "disk":
-        monkeypatch.setattr(pipeline.shutil, "disk_usage", lambda _: SimpleNamespace(free=10))
+        monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=10))
     else:
         monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.01")
     monkeypatch.setattr("orss.services.run.api.load_run", _never)
@@ -268,7 +270,11 @@ def test_the_command_states_what_to_expect(write_run: RunWriter, tmp_path: Path)
 # --------------------------------------------------------------------------- 5: stopping
 
 
-@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])
+# Windows has no request to stop from outside: SIGTERM ends the process there
+_STOPS = [signal.SIGTERM, *([signal.SIGKILL] if sys.platform != "win32" else [])]
+
+
+@pytest.mark.parametrize("how", _STOPS)
 def test_a_stopped_run_leaves_no_partial_files(
     write_run: RunWriter, tmp_path: Path, how: signal.Signals
 ) -> None:
@@ -291,7 +297,10 @@ def test_a_stopped_run_leaves_no_partial_files(
         asked = time.monotonic()
         process.send_signal(how)
         process.wait(30)
-        assert process.returncode == (143 if how == signal.SIGTERM else -signal.SIGKILL)
+        if sys.platform == "win32":
+            assert process.returncode != 0
+        else:
+            assert process.returncode == (143 if how == signal.SIGTERM else -signal.SIGKILL)
         if how == signal.SIGTERM:
             # far less than the minutes the run has left, with room for a loaded machine
             assert time.monotonic() - asked < 20.0
@@ -441,14 +450,14 @@ def test_a_job_moves_the_summary_last(
 ) -> None:
     run = _small(write_run)
     moved: list[str] = []
-    replace = Path.replace
+    replace = _os.replace
 
-    def record(self: Path, target: Path) -> Path:
-        if Path(target).parent == tmp_path / "job":
+    def record(source: Path, target: Path) -> None:
+        if Path(target).parent == tmp_path / "job" and not Path(target).name.startswith("."):
             moved.append(Path(target).name)
-        return replace(self, target)
+        replace(source, target)
 
-    monkeypatch.setattr(Path, "replace", record)
+    monkeypatch.setattr(_os, "replace", record)
     (tmp_path / "job").mkdir()
     run_file(run, tmp_path / "job", into_existing=True)
     assert moved == ["product.zarr", "quicklook.png", "summary.json"]
@@ -557,7 +566,7 @@ def test_leaves_without_a_transmittance_pack_are_refused(
 ) -> None:
     pack, _ = _leaf_packs(tmp_path, 0.4)
     run = write_run(_leaf_scene(0.0), sensor_document(pixels=16))
-    with pytest.raises(SpecValidationError, match="--leaf-pack"):
+    with pytest.raises(SpecValidationError, match="leaf transmittance"):
         run_file(run, tmp_path / "out", materials=pack)
     assert not (tmp_path / "out").exists()
 

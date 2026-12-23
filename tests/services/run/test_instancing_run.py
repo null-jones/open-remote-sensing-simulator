@@ -44,7 +44,7 @@ def run_path(write_run: RunWriter) -> Path:
         for i in range(2)
     }
     path = write_run(scene, sensor_document(pixels=16))
-    (path.parent / "pyramid.obj").write_text(_PYRAMID)
+    (path.parent / "pyramid.obj").write_text(_PYRAMID, newline="\n")
     return path
 
 

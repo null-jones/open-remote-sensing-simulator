@@ -91,6 +91,9 @@ def groups_bomb(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     return {"warmup": write_collection(root / "warmup.parquet"), "bomb": bomb}
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_256_rows_over_many_row_groups_stay_within_one_group_of_memory(
     groups_bomb: dict[str, Path],
 ) -> None:
@@ -148,6 +151,9 @@ def test_default_footer_limit_is_24_mib() -> None:
     assert MAX_PARQUET_FOOTER_BYTES == 24 * 2**20
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_a_large_footer_is_refused_with_a_small_memory_cost(tmp_path: Path) -> None:
     """Item 3 (scaled): a 25 MiB footer is refused from its length word; the read adds under
     35 MB (parsing it first costs a multiple of its size)."""

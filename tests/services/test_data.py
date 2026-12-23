@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 from tests.services.dataserver import CONTENT, Script, catalogue, serving
 
 import orss
+from orss import _os
 from orss._fsutil import try_lock
 from orss.errors import (
     DataBusyError,
@@ -62,7 +64,8 @@ def get(server: Script, root: Path, **options: object) -> data.DataStatus:
 
 def test_shipped_catalogue() -> None:
     """WP-2.14h AC1: the shipped catalogue has the starter pack's release with sizes, sums,
-    licences and citations over https, and lists the rest to fetch by hand."""
+    licences and citations over https. WP-2.14l AC2: the sun and the ozone file too.
+    WP-2.14n2 AC1: the spectra, sun and gas table of data release data-v1."""
     shipped = load_catalogue()
     release = shipped.get("openspeclib")
     assert shipped.schemes == {"https"}
@@ -75,9 +78,18 @@ def test_shipped_catalogue() -> None:
         assert shipped.allows(file.url)
         assert file.licence
         assert file.citation
-    assert {m.name for m in shipped.manual} == {"solar", "gas-table", "ozone"}
-    with pytest.raises(UnknownDataError, match=r"hitran\.org"):
-        shipped.get("gas-table")
+    assert shipped.names() == ("spectra", "solar", "openspeclib", "ozone", "gas-table")
+    assert shipped.manual == []
+    table = shipped.get("gas-table")
+    assert table.folder == "data-v1/hitran"
+    assert [f.file for f in table.files] == ["gas_table.npz", "gas_table.NOTICE.txt"]
+    assert [d.name for d in shipped.datasets if d.optional] == ["openspeclib", "ozone"]
+    # the files of 2026-12, by size and sum
+    sun, ozone = shipped.get("solar").files[0], shipped.get("ozone").files[0]
+    assert (sun.bytes, sun.sha256[:8]) == (2_442_585, "7255573e")
+    assert (ozone.bytes, ozone.sha256[:8]) == (12_536_239, "b5001c30")
+    assert shipped.hosts >= {"lasp.colorado.edu", "zenodo.org"}
+    assert all(shipped.allows(f.url) for f in (sun, ozone))
     with pytest.raises(UnknownDataError, match="openspeclib"):
         shipped.get("nonsense")
 
@@ -228,15 +240,24 @@ def test_a_206_nobody_asked_for(server: Script, root: Path) -> None:
 
 
 def test_resumed_bytes_are_checked(server: Script, root: Path) -> None:
-    """WP-2.14h AC3: a rest with wrong bytes fails the checksum, shows nothing and keeps no
-    part (review S1a)."""
-    server.plan["a.bin"] = ["cut:1000", "wrongrest"]
+    """WP-2.14h AC3: a rest with wrong bytes fails the checksum; the file is asked for again,
+    whole (WP-2.14l AC2), and if that is wrong too nothing is shown and no part kept."""
+    server.plan["a.bin"] = ["cut:1000", "wrongrest", "changed"]
     with pytest.raises(DataDownloadError):
         get(server, root)
     with pytest.raises(DataVerificationError, match="SHA-256"):
         get(server, root)
     assert not folder(root).exists()
     assert not list((folder(root).parent / ".v1.0.0.partial").glob("a.bin*"))
+
+
+def test_a_poisoned_part_costs_no_failed_run(server: Script, root: Path) -> None:
+    """WP-2.14l AC2."""
+    server.plan["a.bin"] = ["cut:1000", "wrongrest"]
+    with pytest.raises(DataDownloadError):
+        get(server, root)
+    get(server, root)
+    assert (folder(root) / "a.bin").read_bytes() == CONTENT["a.bin"]
 
 
 @pytest.mark.parametrize("target", ["http://[::1/x", "/caf\xe9", "http://ev\x1b]0;x\x07il/x"])
@@ -285,7 +306,7 @@ def test_no_network(server: Script, root: Path) -> None:
     unused = catalogue(server).model_copy()
     with serving() as closed:
         gone = catalogue(closed)
-    with pytest.raises(DataDownloadError, match="orss data import"):
+    with pytest.raises(DataDownloadError, match=r"cannot reach|answered with error|no secure"):
         get_data("tiny", gone, root=root)
     assert unused.get("tiny")
 
@@ -429,7 +450,17 @@ def test_remove_refuses_a_linked_folder(server: Script, root: Path, tmp_path: Pa
     assert sorted(p.name for p in moved.iterdir()) == sorted(CONTENT)
 
 
-@pytest.mark.parametrize("make", ["link", "fifo", "folder"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        "link",
+        pytest.param(
+            "fifo",
+            marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no FIFOs"),
+        ),
+        "folder",
+    ],
+)
 @pytest.mark.parametrize("name", ["a.bin.part", "a.bin"])
 def test_only_plain_files_are_written_or_published(
     server: Script, root: Path, tmp_path: Path, make: str, name: str
@@ -524,7 +555,7 @@ def test_import_blames_the_source(
         return real(self, mode, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(Path, "open", opened)
-    with pytest.raises(DataError, match=f"cannot read {tmp_path / 'a.bin'}"):
+    with pytest.raises(DataError, match=re.escape(f"cannot read {tmp_path / 'a.bin'}")):
         import_data("tiny", tmp_path, catalogue(server), root=root)
 
 
@@ -543,10 +574,10 @@ def test_remove_fails(server: Script, root: Path, monkeypatch: pytest.MonkeyPatc
     """WP-2.14h AC3: a file that cannot be deleted is named."""
     get(server, root)
 
-    def refuse(self: Path, missing_ok: bool = False) -> None:
+    def refuse(path: Path, *, missing_ok: bool = False) -> None:
         raise PermissionError(errno.EACCES, "Permission denied")
 
-    monkeypatch.setattr(Path, "unlink", refuse)
+    monkeypatch.setattr(_os, "remove_file", refuse)
     with pytest.raises(DataError, match="cannot remove"):
         remove_data("tiny", catalogue(server), root=root)
 

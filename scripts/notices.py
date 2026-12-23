@@ -375,11 +375,37 @@ def _refuse(found: list[str]) -> None:
         raise NoticesError("\n".join(found))
 
 
+#: The notices of the data files that come with ORSS, as the data release ships them.
+DATA_NOTICES = Path("src/orss/services/notices")
+
+
+def data_appendix(root: Path) -> str:
+    """The terms of the data that comes with ORSS: every notice, as it is.
+
+    Raises:
+        NoticesError: there is none.
+    """
+    found = sorted((root / DATA_NOTICES).glob("*.NOTICE.txt"))
+    if not found:
+        raise NoticesError(f"no data notices in {root / DATA_NOTICES}")
+    head = (
+        "Data that comes with ORSS\n\n"
+        "ORSS comes with material spectra, a measured solar spectrum and a gas absorption table.\n"
+        "Each has its own terms, given below; ORSS's own licence does not cover them."
+    )
+    return "\n\n".join([head, *(f"--- {path.name} ---\n\n{_read(path).strip()}" for path in found)])
+
+
+def _studio_notices(root: Path, packages: Sequence[Package]) -> str:
+    title = "Third-party software and data in the ORSS Web Studio"
+    return render(title, packages, data_appendix(root))
+
+
 def write_studio(root: Path) -> None:
     studio = root / "studio"
     packages = studio_packages(studio)
     _refuse(problems(packages))
-    text = render("Third-party software in the ORSS Web Studio", packages)
+    text = _studio_notices(root, packages)
     (studio / "dist" / STUDIO_NOTICES).write_text(text, encoding="utf-8")
 
 
@@ -396,7 +422,8 @@ def write_all(root: Path, *, check: bool) -> None:
     for gap in known_gaps(python):
         print(f"known licence gap (ADR-0008, 4): {gap}")  # noqa: T201
     listed = inventory(packages)
-    text = render("Third-party software in ORSS", packages, crates_appendix(root))
+    appendix = "\n\n".join((crates_appendix(root), data_appendix(root)))
+    text = render("Third-party software and data in ORSS", packages, appendix)
     if not check:
         (root / INVENTORY).write_text(listed, encoding="utf-8")
         out = root / "build" / "notices"
@@ -407,7 +434,7 @@ def write_all(root: Path, *, check: bool) -> None:
     if not (root / INVENTORY).is_file() or _read(root / INVENTORY) != listed:
         stale.append(f"{INVENTORY} is out of date: run `mise run notices` and commit it")
     shipped = root / "studio" / "dist" / STUDIO_NOTICES
-    expected = render("Third-party software in the ORSS Web Studio", studio)
+    expected = _studio_notices(root, studio)
     if not shipped.is_file() or _read(shipped) != expected:
         stale.append("studio/dist's notices are out of date: build the Studio again")
     _refuse(stale)

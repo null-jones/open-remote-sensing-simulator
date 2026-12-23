@@ -60,7 +60,7 @@ SAID = {
     "max_chunk_bytes": "for one chunk",
     "max_files": "files in one product",
 }
-#: Metadata cannot be sized from the documents; their own limits (5000 objects, 1000 materials)
+#: Metadata cannot be sized from the documents; their own limits (20000 objects, 1000 materials)
 #: keep it far below these. write_zarr refuses it.
 WRITE_ONLY = ("max_metadata_bytes", "max_total_metadata_bytes")
 #: ENVI headers; a run writes no ENVI.

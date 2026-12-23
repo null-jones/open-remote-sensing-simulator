@@ -161,6 +161,12 @@ class AtmosphereSetup:
     warnings: tuple[Issue, ...]
 
     @property
+    def gas_table(self) -> GasTable | None:
+        """The gas table in use, or ``None``."""
+        table = getattr(self.backend, "gas_table", None)
+        return table if isinstance(table, GasTable) else None
+
+    @property
     def gas_table_sha256(self) -> str | None:
         """Checksum of the gas table in use, part of the identity of a run; else ``None``."""
         table = getattr(self.backend, "gas_table", None)
@@ -429,7 +435,7 @@ def _no_gas_warnings(model: StandardProfileAtmosphere, grid: SpectralGrid) -> li
             "/model/profile",
             IssueCode.NOT_HONOURED,
             f"no gas absorption (the profile's gases and temperatures are ignored): {cost}. "
-            f"Name a gas table in {GAS_TABLE_VARIABLE} to include it",
+            "Gas absorption needs a gas table, and none is in use",
             model.profile,
         )
     ]

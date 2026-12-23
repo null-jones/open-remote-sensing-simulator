@@ -179,11 +179,18 @@ peak of the tile at the centre of the image the estimate was 1.2 to 2.3 times it
 (`uv run python scripts/tile_memory.py`; macOS arm64, 2026-12-23, Python tracer). It was not
 fitted or checked on Linux.
 
-A tile that would not fit the budget is traced as tiles of a half, a quarter or an eighth of the
-side (16 px at least). Every random number belongs to its pixel and sample, so the paths are the
-same: truth, noise estimate and surface reflectance to the bit, the transfer to the last bit of
-float32 (1.2e-7 relative measured), since a history's spectra are multiplied in the order of the
-first path that met them. Tiles that fit are traced as before. `estimate_render(..., histories=renderer.history_load())`
+A tile estimated above 2 GiB (`TILE_LIMIT_BYTES`) is traced as tiles of a half, a quarter or an
+eighth of the side (16 px at least). The limit is a constant and the pilot is drawn from the
+run's seed, so a run's tiles, and its bytes, do not depend on the machine: one with little memory
+traces fewer tiles at once, never smaller ones, and a run of which even one tile does not fit is
+refused. The size used is in the provenance (`tile_size_px`). Every random number belongs to its
+pixel and sample, so the paths are the same whatever the tiles: truth, noise estimate and surface
+reflectance to the bit, the transfer to the last bit of float32 (1.2e-7 relative measured), since
+a history's spectra are multiplied in the order of the first path that met them. A run that is now
+split therefore differs in the last bit from the same run in ORSS before this version. The Rust
+loop (`ORSS_CORE=rust`) may hold 2 GiB a tile by its own count before it leaves a tile to the
+Python tracer, so those tiles are the same on every machine too.
+`estimate_render(..., histories=renderer.history_load())`
 gives the peak and the tiles in flight before tracing; `orss run` and `orss check` allow for the
 process, the tile budget and the run's own arrays. It counts 550 bytes for each triangle of an
 ordinary mesh, instances expanded: 526 measured as the peak of building the geometry and Embree's

@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from orss import _os
 from orss.errors import (
     ElevationFileError,
     ElevationLimitError,
@@ -92,7 +93,7 @@ def load_terrain(
     path = directory
     for part in elevation.path.split("/"):
         path = path / part
-        if path.is_symlink():
+        if _os.is_link_path(path):
             raise TerrainError("ground.elevation.path", "goes through a symbolic link")
     if not path.exists() or not stat.S_ISREG(path.stat().st_mode):
         raise TerrainError(

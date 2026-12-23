@@ -15,8 +15,8 @@ export function MaterialsNotice({ problem }: { problem: string }) {
         <Info title="Material spectra">
           <p>Here, {problem}.</p>
           <p>
-            Get them (148 MB) in a terminal with <code>orss data get openspeclib</code>, then start
-            ORSS again. The flat site needs none.
+            Get them, with the sun and the gas table (22 MB), in a terminal with{' '}
+            <code>orss data get</code>. The flat site needs none.
           </p>
         </Info>
       </span>

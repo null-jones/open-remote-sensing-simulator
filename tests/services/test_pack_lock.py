@@ -14,7 +14,6 @@ import pytest
 
 from orss.materials.starter import write_grey_panels
 
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="needs flock")
 _BUILDER = Path(__file__).with_name("packbuilder.py")
 
 

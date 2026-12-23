@@ -52,6 +52,7 @@ from zarr.core.buffer import Buffer, BufferPrototype
 from zarr.core.buffer.core import default_buffer_prototype
 from zarr.storage import LocalStore, MemoryStore
 
+from orss import _os
 from orss.errors import (
     CompressedChunkError,
     CorruptProductError,
@@ -433,7 +434,7 @@ def _refuse_source_overwrite(product: ProductSource, target: Path) -> None:
         return  # no such target: it cannot be the source
     if (info.st_dev, info.st_ino) in identities:
         raise SourceOverwriteError(
-            f"refusing to write the product over {str(target)!r}, the store it is being read "
+            f"refusing to write the product over {_os.shown(target)}, the store it is being read "
             "from: the source would be replaced while it is read. Nothing was written. Write "
             "to another name and rename it afterwards"
         )
@@ -565,8 +566,8 @@ def _check_metadata_sizes(declared: tuple[zarr.Group, list[zarr.Array[Any]]]) ->
 
 # ---------------------------------------------------------------------- reading
 
-_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
-_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NOFOLLOW = _os.O_NOFOLLOW
+_O_DIRECTORY = _os.O_DIRECTORY
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
 
@@ -729,16 +730,20 @@ def _read_beneath(root_fd: int, parts: Sequence[str], max_bytes: int, what: str)
             flags = os.O_RDONLY | _O_NOFOLLOW | _O_BINARY
             flags |= _O_NONBLOCK if is_leaf else _O_DIRECTORY
             try:
-                current_next = os.open(part, flags, dir_fd=current)
+                current_next = _os.open(part, flags, dir_fd=current)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                     try:
-                        kind = os.lstat(part, dir_fd=current).st_mode
+                        found = _os.lstat(part, dir_fd=current)
                     except OSError:
                         raise FileNotFoundError(what) from exc
-                    if stat.S_ISLNK(kind):
+                    if _os.is_link(found):
                         raise UnsafePathError(f"{what}: {part!r} is a symlink") from exc
                     raise UnsafePathError(f"{what}: {part!r} is not a regular entry") from exc
+                if isinstance(exc, PermissionError) and is_leaf:  # Windows: a directory
+                    with contextlib.suppress(OSError):
+                        if stat.S_ISDIR(_os.lstat(part, dir_fd=current).st_mode):
+                            raise UnsafePathError(f"{what} is not a regular file") from exc
                 raise
             opened.append(current_next)
             current = current_next
@@ -762,7 +767,7 @@ def _read_beneath(root_fd: int, parts: Sequence[str], max_bytes: int, what: str)
         return data
     finally:
         for fd in opened:
-            os.close(fd)
+            _os.close(fd)
 
 
 @dataclass(frozen=True)
@@ -792,8 +797,8 @@ class _StoreGuard:
     def __init__(self, root: Path, limits: ReadLimits) -> None:
         self.root = root
         self.limits = limits
-        self._fd = os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
-        self._finalizer = weakref.finalize(self, os.close, self._fd)
+        self._fd = _os.open(root, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_BINARY)
+        self._finalizer = weakref.finalize(self, _os.close, self._fd)
         self.closed = False
         self._lock = threading.Lock()
         self._in_flight = 0
@@ -802,7 +807,7 @@ class _StoreGuard:
         self.chunk_specs: dict[str, _ChunkSpec] = {}
         self._metadata_total = 0
         try:
-            info = os.fstat(self._fd)
+            info = _os.fstat(self._fd)
             self.identity = (info.st_dev, info.st_ino)
             self.check_identity()
         except BaseException:
@@ -833,7 +838,7 @@ class _StoreGuard:
         with self._lock:
             if self.closed and not (nested and self._in_flight > 0):
                 raise ProductClosedError(
-                    f"the product at {str(self.root)!r} is closed; reopen it with read_zarr"
+                    f"the product at {_os.shown(self.root)} is closed; reopen it with read_zarr"
                 )
             self._in_flight += 1
         try:
@@ -850,11 +855,11 @@ class _StoreGuard:
             info = os.lstat(self.root)
         except OSError as exc:
             raise StoreChangedError(
-                f"the store {str(self.root)!r} no longer exists ({exc}); reopen the product"
+                f"the store {_os.shown(self.root)} no longer exists ({exc}); reopen the product"
             ) from exc
-        if stat.S_ISLNK(info.st_mode) or (info.st_dev, info.st_ino) != self.identity:
+        if _os.is_link(info) or (info.st_dev, info.st_ino) != self.identity:
             raise StoreChangedError(
-                f"the store {str(self.root)!r} has been replaced since it was opened; "
+                f"the store {_os.shown(self.root)} has been replaced since it was opened; "
                 "reopen the product"
             )
 
@@ -878,7 +883,9 @@ class _StoreGuard:
         except FileNotFoundError as exc:
             raise ProductNotFoundError(f"{what} does not exist") from exc
         except OSError as exc:
-            raise ProductAccessError(f"cannot read {what} in {str(self.root)!r}: {exc}") from exc
+            raise ProductAccessError(
+                f"cannot read {what} in {_os.shown(self.root)}: {exc}"
+            ) from exc
 
     def check_unchanged(self, layer: str) -> None:
         """Raise StoreChangedError unless the store and the group and layer metadata are the
@@ -921,11 +928,13 @@ class _StoreGuard:
             )
         except FileNotFoundError as exc:
             raise MissingChunkError(
-                f"{what} is missing from {str(self.root)!r}; ORSS writes every chunk, so the "
+                f"{what} is missing from {_os.shown(self.root)}; ORSS writes every chunk, so the "
                 "store is damaged or was changed after it was opened"
             ) from exc
         except OSError as exc:
-            raise ProductAccessError(f"cannot read {what} in {str(self.root)!r}: {exc}") from exc
+            raise ProductAccessError(
+                f"cannot read {what} in {_os.shown(self.root)}: {exc}"
+            ) from exc
         self.check_identity()
         if len(data) <= _CRC32C_BYTES:
             raise TruncatedDataError(f"{what} is too short to hold a zstd frame and a checksum")
@@ -1152,17 +1161,17 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
         try:
             entries = list(os.scandir(current))
         except OSError as exc:
-            raise ProductAccessError(f"cannot list {str(current)!r}: {exc}") from exc
+            raise ProductAccessError(f"cannot list {_os.shown(current)}: {exc}") from exc
         for entry in entries:
             count += 1
             if count > limits.max_files:
                 raise LimitExceededError(
-                    f"store {str(root)!r} has more than {limits.max_files} entries"
+                    f"store {_os.shown(root)} has more than {limits.max_files} entries"
                 )
             info = entry.stat(follow_symlinks=False)
             entry_rel = (*rel, entry.name)
-            if stat.S_ISLNK(info.st_mode):
-                raise UnsafePathError(f"store contains a symlink: {entry.path!r}")
+            if _os.is_link(info):
+                raise UnsafePathError(f"store contains a symlink: {_os.shown(entry.path)}")
             if stat.S_ISDIR(info.st_mode):
                 stack.append((Path(entry.path), entry_rel))
                 if len(entry_rel) >= 2:
@@ -1173,15 +1182,17 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
                         and not _CHUNK_NAME.fullmatch(entry.name)
                     ):
                         raise CorruptProductError(
-                            f"{entry.path!r} is not a chunk key: only integers are named below c/"
+                            f"{_os.shown(entry.path)} is not a chunk key: only integers are "
+                            "named below c/"
                         )
             elif not stat.S_ISREG(info.st_mode):
-                raise UnsafePathError(f"store contains a special file: {entry.path!r}")
+                raise UnsafePathError(f"store contains a special file: {_os.shown(entry.path)}")
             elif entry.name.startswith("."):
                 continue  # hidden regular file (.DS_Store): not part of the product, ignored
             elif entry.name == "zarr.json" and len(entry_rel) > 2:
                 raise CorruptProductError(
-                    f"{entry.path!r}: a zarr.json below a layer's c/ directory is not part of "
+                    f"{_os.shown(entry.path)}: a zarr.json below a layer's c/ directory is "
+                    "not part of "
                     "an ORSS product (nested Zarr nodes are refused)"
                 )
             elif (
@@ -1190,25 +1201,26 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
                 and not _CHUNK_NAME.fullmatch(entry.name)
             ):
                 raise CorruptProductError(
-                    f"{entry.path!r} is not a chunk file: only integers are named below c/"
+                    f"{_os.shown(entry.path)} is not a chunk file: only integers are named below c/"
                 )
             elif entry.name == "zarr.json" and len(entry_rel) <= 2:
                 if info.st_size > limits.max_metadata_bytes:
                     raise LimitExceededError(
-                        f"{entry.path!r} is {info.st_size} bytes; the metadata limit is "
+                        f"{_os.shown(entry.path)} is {info.st_size} bytes; the metadata limit is "
                         f"{limits.max_metadata_bytes}"
                     )
                 metadata_total += info.st_size
                 if metadata_total > limits.max_total_metadata_bytes:
                     raise LimitExceededError(
-                        f"the zarr.json files of {str(root)!r} total more than "
+                        f"the zarr.json files of {_os.shown(root)} total more than "
                         f"{limits.max_total_metadata_bytes} bytes"
                     )
             else:
                 stored_limit = stored_chunk_limit(limits.max_chunk_bytes)
                 if info.st_size > stored_limit:
                     raise LimitExceededError(
-                        f"{entry.path!r} is {info.st_size} bytes; the stored-chunk limit is "
+                        f"{_os.shown(entry.path)} is {info.st_size} bytes; the stored-chunk "
+                        "limit is "
                         f"{stored_limit} (the zstd worst case for ReadLimits.max_chunk_bytes = "
                         f"{limits.max_chunk_bytes}, plus the 4-byte checksum)"
                     )
@@ -1508,7 +1520,7 @@ def read_zarr(
     try:
         return _read_zarr(path, limits)
     except OSError as exc:
-        raise ProductAccessError(f"cannot read Zarr product {str(path)!r}: {exc}") from exc
+        raise ProductAccessError(f"cannot read Zarr product {_os.shown(path)}: {exc}") from exc
 
 
 def _looks_like_envi_bundle(root: Path) -> bool:
@@ -1522,20 +1534,20 @@ def _read_zarr(path: str | os.PathLike[str], limits: ReadLimits) -> ZarrProduct:
     try:
         mode = os.lstat(path).st_mode
     except (FileNotFoundError, NotADirectoryError) as exc:
-        raise ProductNotFoundError(f"Zarr store {str(path)!r} does not exist") from exc
+        raise ProductNotFoundError(f"Zarr store {_os.shown(path)} does not exist") from exc
     # any other OSError (permission, path too long, ...) propagates to read_zarr's wrapper
     if not (stat.S_ISDIR(mode) or stat.S_ISLNK(mode) or stat.S_ISREG(mode)):
         raise UnsafePathError(
-            f"{str(path)!r} is a special file (a FIFO, device or socket), not a store"
+            f"{_os.shown(path)} is a special file (a FIFO, device or socket), not a store"
         )
     if not stat.S_ISDIR(mode) and not stat.S_ISLNK(mode):
         raise CorruptProductError(
-            f"{str(path)!r} is not a directory; a Zarr product is a directory (a .zarr store)"
+            f"{_os.shown(path)} is not a directory; a Zarr product is a directory (a .zarr store)"
         )
     root = untrusted_directory(path, "Zarr store")
     if not (root / "zarr.json").exists() and _looks_like_envi_bundle(root):
         raise UnsupportedProductError(
-            f"{str(root)!r} is an ENVI bundle, not a Zarr product; read it with read_envi"
+            f"{_os.shown(root)} is an ENVI bundle, not a Zarr product; read it with read_envi"
         )
     guard = _StoreGuard(root, limits)
     try:
@@ -1551,15 +1563,15 @@ def _open_store(root: Path, guard: _StoreGuard, limits: ReadLimits) -> ZarrProdu
         (root / marker).exists() for marker in (".zgroup", ".zarray", ".zmetadata")
     ):
         raise UnsupportedProductError(
-            f"{str(root)!r} is a Zarr v2 store; only Zarr format 3 products are supported"
+            f"{_os.shown(root)} is a Zarr v2 store; only Zarr format 3 products are supported"
         )
     meta = _read_metadata(guard, "zarr.json", "group")
     if meta.get("node_type") != "group":
-        raise CorruptProductError(f"{str(root)!r} is not a Zarr group")
+        raise CorruptProductError(f"{_os.shown(root)} is not a Zarr group")
     attributes = meta.get("attributes")
     if not isinstance(attributes, Mapping) or set(attributes) != _GROUP_ATTR_KEYS:
         raise CorruptProductError(
-            f"{str(root)!r} is not an ORSS product: group attributes must be exactly "
+            f"{_os.shown(root)} is not an ORSS product: group attributes must be exactly "
             f"{sorted(_GROUP_ATTR_KEYS)}"
         )
     info = attributes["orss_product"]

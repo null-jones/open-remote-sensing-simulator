@@ -23,6 +23,9 @@ from orss.core import SpectralGrid
 PROBE = Path(__file__).parent / "loadprobe.py"
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 @pytest.mark.slow
 def test_a_default_sized_pack_loads_in_seconds_and_a_fraction_of_the_old_memory(
     tmp_path: Path,

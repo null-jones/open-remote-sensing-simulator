@@ -10,7 +10,9 @@ they are extrapolated with the exponent their growth from 8 patches to 16 shows.
 
 The bytes are a model fitted to the peak resident size of tiles of 2 and 10 channels, 16 to 256
 samples and 1 to 16 splits (``scripts/tile_memory.py``, macOS arm64, 2026-12-23), where it gave
-0.9 to 2 times the measurement.
+0.9 to 2.3 times the measurement. Nothing here names a kind of surface: a new one (water) enters
+through what the pilot's tracer records, and only a table of spectra, ``4 B * rows *
+wavelengths``, is not counted.
 """
 
 from __future__ import annotations

@@ -75,7 +75,8 @@ function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => v
       <p>
         <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noreferrer">
           Licences
-        </a>
+        </a>{' '}
+        of the software and of the data: spectra, sun, gas table
       </p>
       {failed}
     </Dialog>

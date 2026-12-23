@@ -12,6 +12,7 @@ import pytest
 from tests.render.render_helpers import WL, curve, settings
 from tests.render.test_layer_average import compiled, with_lobes
 
+from orss import rust_core
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
 from orss.render import renderer as renderer_module
@@ -53,7 +54,7 @@ def _leaves() -> RenderScene:
     return parts_scene(placed, materials, Lambertian(curve("g", 0.2, 0.3, 0.4)))
 
 
-def _traced(scene: RenderScene, budget: int) -> tuple[Renderer, dict[str, np.ndarray]]:
+def _traced(scene: RenderScene) -> tuple[Renderer, dict[str, np.ndarray]]:
     renderer = Renderer(
         scene,
         Camera(48, 56, 0.15, view_zenith_deg=15.0, view_azimuth_deg=180.0),
@@ -68,7 +69,6 @@ def _traced(scene: RenderScene, budget: int) -> tuple[Renderer, dict[str, np.nda
             workers=1,
             noise_wavelength_nm=(550.0,),
             surface_reflectance=True,
-            memory_budget_bytes=budget,
         ),
     )
     shape = (48, 56)
@@ -95,19 +95,31 @@ def _traced(scene: RenderScene, budget: int) -> tuple[Renderer, dict[str, np.nda
     return renderer, out
 
 
+@pytest.mark.parametrize("loop", ["python", "rust"])
 @pytest.mark.parametrize("scene", [_leaves, lambda: with_lobes(compiled(wall=True))])
-def test_tiles_split_to_fit_give_the_same_picture(scene: Any) -> None:
-    """Leaves, and a layered ground with a gloss, a leaf and a mixture: a tile too large for the
-    budget is traced as tiles of 16 px. Surface reflectance, noise estimate and truth are the same
-    to the last bit; the transfer to a few units in the last place of float32, because a
-    history's spectra are multiplied in the order of the first path that met them, which depends
-    on the tile."""
+def test_tiles_split_to_fit_give_the_same_picture(
+    scene: Any, loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Leaves, and a layered ground with a gloss, a leaf and a mixture: a tile above the limit
+    is traced as tiles of 16 px. Surface reflectance, noise estimate and truth are the same to
+    the last bit; the transfer to a few units in the last place of float32, because a history's
+    spectra are multiplied in the order of the first path that met them, which depends on the
+    tile. With ``ORSS_CORE=rust`` the leaves are traced by the core, in small tiles too."""
+    if loop == "rust" and rust_core.module() is None:
+        pytest.skip("the Rust core is not built")
+    monkeypatch.setenv("ORSS_CORE", loop)
     built = scene()
-    whole, one = _traced(built, 2**40)
-    split, other = _traced(built, 1)
-    assert whole.tile_size() == 48
-    assert split.tile_size() == 16
+    whole, one = _traced(built)
+    assert whole.provenance()["tile_size_px"] == 48
+    monkeypatch.setattr(renderer_module, "TILE_LIMIT_BYTES", 1)
+    # the core keeps its budget here, so that it is the core that traces the small tiles
+    monkeypatch.setattr(Renderer, "_loop_budget", lambda self: 2**31)
+    split, other = _traced(built)
+    assert split.provenance()["tile_size_px"] == 16
     assert len(split.blocks()) == 12
+    # the leaves are within what the core does; the layered ground is the Python tracer's
+    assert split.tracer_name == ("python" if split.unsupported else loop)
+    assert "tiles_left_to_python_for_memory" not in split.provenance()["tracer"]
     for name, values in one.items():
         if name in ("dir", "sky"):  # 6e-8 is half a unit in the last place; 1.2e-7 was seen
             np.testing.assert_allclose(other[name], values, rtol=5e-7, atol=0, err_msg=name)
@@ -123,32 +135,47 @@ def _heavy(renderer: Renderer) -> None:
     )
 
 
-@pytest.mark.parametrize("physical_gb", [8, 16])
-def test_no_more_tiles_at_once_than_fit_in_a_pretended_memory(
-    physical_gb: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pages = physical_gb * 2**30 // 4096
+def _pretend(monkeypatch: pytest.MonkeyPatch, gib: int) -> None:
+    pages = gib * 2**30 // 4096
     monkeypatch.setattr(
         renderer_module.os, "sysconf", lambda name: {"SC_PHYS_PAGES": pages}.get(name, 4096)
     )
-    for load in (True, False):
-        renderer = Renderer(
-            _leaves(),
-            Camera(512, 512, 0.02),
-            40.0,
-            150.0,
-            settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
-        )
-        if load:
-            _heavy(renderer)
-        budget = renderer_module.memory_budget(renderer.settings)
+
+
+def test_every_machine_traces_the_same_tiles_and_fewer_at_once_on_a_small_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """6, 8, 16 and 64 GiB pretended: the heavy load's tiles have one size, no more are in
+    flight than fit a quarter of the memory (one at least), and a split render has the same
+    bytes."""
+    renderer = Renderer(
+        _leaves(),
+        Camera(512, 512, 0.02),
+        40.0,
+        150.0,
+        settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
+    )
+    _heavy(renderer)
+    sides, in_flight = set(), []
+    for gib in (6, 8, 16, 64):
+        _pretend(monkeypatch, gib)
         side = renderer.tile_size(200)
-        block = (0, 0, side, side)
-        in_flight = renderer.tiles_in_flight(200)
-        assert budget <= physical_gb * 2**30 // 4
-        assert in_flight * renderer.tile_memory(block, 200) <= budget
-        assert all(max(b[2], b[3]) <= side for b in renderer.blocks(200))
-        assert (side < 128) == load
+        sides.add(side)
+        count = renderer.tiles_in_flight(200)
+        in_flight.append(count)
+        budget = renderer_module.memory_budget(renderer.settings)
+        assert count == 1 or count * renderer.tile_memory((0, 0, side, side), 200) <= budget
+    assert len(sides) == 1
+    assert sides.pop() < 128
+    assert in_flight == sorted(in_flight)
+
+    monkeypatch.setattr(renderer_module, "TILE_LIMIT_BYTES", 1)
+    traced = []
+    for gib in (6, 8, 16, 64):
+        _pretend(monkeypatch, gib)
+        made, out = _traced(_leaves())
+        traced.append((made.provenance()["tile_size_px"], {k: v.tobytes() for k, v in out.items()}))
+    assert all(t == traced[0] for t in traced)
 
 
 def test_the_estimate_of_the_tiles_follows_the_renderer() -> None:
