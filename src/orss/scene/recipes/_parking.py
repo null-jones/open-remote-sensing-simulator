@@ -150,17 +150,76 @@ def wear_ageing(params: CarParkParams) -> float:
     return pick(params.ageing, min(params.condition, 0.6), 0.55, 0.8)
 
 
-def asphalt_surface(use: Materials, ageing: float) -> str:
+_MEASURED_ASPHALT = {
+    "slum:A009_sw": 0.072,
+    "slum:A010_sw": 0.084,
+    "slum:A006_sw": 0.102,
+    "slum:A008_sw": 0.125,
+    "slum:A004_sw": 0.161,
+    "slum:A005_sw": 0.168,
+    "slum:A002_sw": 0.176,
+    "slum:A001_sw": 0.196,
+}
+"""Measured asphalts of the starter pack by their reflectance at 550 nm (OpenSpecLib v0.3.0),
+darkest first: the hand-drawn tones of a lot take the nearest of them."""
+
+
+def _measured_tones(use: Materials) -> bool:
+    """Whether the asphalt's tones are measured spectra chosen here, not classes the person
+    named."""
+    return use.measured and not (use.named("asphalt_dark") or use.named("asphalt_aged"))
+
+
+def _spectrum(ageing: float, factor: float) -> str:
+    """The measured asphalt nearest the hand-drawn tone ``factor`` times that of a surface
+    weathered by ``ageing``; brighter than the surface's own for ``factor`` above 1 and darker
+    below, where there is one."""
+    dark = Materials.drawn_at("asphalt_dark", 550.0)
+    level = dark + ageing * (Materials.drawn_at("asphalt_aged", 550.0) - dark)
+
+    def nearest(wanted: float, among: list[str]) -> str:
+        return min(among, key=lambda i: abs(_MEASURED_ASPHALT[i] - wanted))
+
+    base = nearest(level, list(_MEASURED_ASPHALT))
+    if factor == 1.0:
+        return base
+    beyond = [
+        i for i, r in _MEASURED_ASPHALT.items()
+        if (r - _MEASURED_ASPHALT[base]) * (factor - 1.0) > 0
+    ]  # fmt: skip
+    return nearest(level * factor, beyond) if beyond else base
+
+
+def tone_strength(use: Materials, ageing: float, factor: float) -> float:
+    """The share of a layer's strength that gives a measured tone the step from the surface
+    that the hand-drawn tone has (``factor`` times the surface): measured asphalts lie further
+    apart than the hand-drawn tones."""
+    if not _measured_tones(use):
+        return 1.0
+    base = _MEASURED_ASPHALT[_spectrum(ageing, 1.0)]
+    step = _MEASURED_ASPHALT[_spectrum(ageing, factor)] / base - 1.0
+    return min(1.0, abs((factor - 1.0) / step)) if step else 1.0
+
+
+def asphalt_tone(use: Materials, name: str, ageing: float, factor: float = 1.0) -> str:
+    """The material of one tone of a lot's asphalt: ``factor`` times the surface's own, which
+    weathering moves from the dark to the aged spectrum. With ``spectra: measured`` it is a
+    measured asphalt, or the class the person named."""
+    if _measured_tones(use):
+        return use.listed(name, _spectrum(ageing, factor))
     if use.measured:
-        return use("asphalt_aged" if ageing >= 0.58 else "asphalt_dark")
-    return use.tone("asphalt", "asphalt_dark", "asphalt_aged", ageing)
+        aged = ageing >= 0.58 if factor == 1.0 else factor > 1.0
+        return use("asphalt_aged" if aged else "asphalt_dark")
+    return use.tone(name, "asphalt_dark", "asphalt_aged", ageing, factor)
+
+
+def asphalt_surface(use: Materials, ageing: float) -> str:
+    return asphalt_tone(use, "asphalt", ageing)
 
 
 def patch_asphalt(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
-    if use.measured:
-        return use("asphalt_dark")
-    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.85)
+    return asphalt_tone(use, "asphalt_patch", ageing, 0.85)
 
 
 def crack_fill(use: Materials, ageing: float) -> str:

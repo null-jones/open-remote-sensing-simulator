@@ -12,12 +12,20 @@ from collections.abc import Callable, Sequence
 import numpy as np
 
 from orss.scene.recipes._common import Document, Materials, Point, curve, mm, pick, xy
-from orss.scene.recipes._parking import crack_fill, deep_crack_fill
+from orss.scene.recipes._parking import (
+    asphalt_tone,
+    crack_fill,
+    deep_crack_fill,
+    tone_strength,
+)
 from orss.scene.spec.surfaces import MAX_LINES
 
 Line = tuple[Point, Point]
 """The two ends of a straight centre line, ``(east, north)`` in metres."""
 
+_PALER = 1.15
+_DARKER = 0.87
+"""The hand-drawn tones of polished and of binder-rich asphalt, times that of the surface."""
 Streams = Callable[[str], np.random.Generator]
 """A generator for each effect by its name, so that changing one leaves the others alone."""
 
@@ -53,16 +61,12 @@ mottling on the aerial photographs does (docs/guides/recipes.md)."""
 
 def paler(use: Materials, ageing: float) -> str:
     """Asphalt polished by wheels."""
-    if use.measured:
-        return use("asphalt_aged")
-    return use.tone("asphalt_polished", "asphalt_dark", "asphalt_aged", ageing, 1.15)
+    return asphalt_tone(use, "asphalt_polished", ageing, _PALER)
 
 
 def darker(use: Materials, ageing: float) -> str:
     """Asphalt richer in binder."""
-    if use.measured:
-        return use("asphalt_dark")
-    return use.tone("asphalt_binder", "asphalt_dark", "asphalt_aged", ageing, 0.87)
+    return asphalt_tone(use, "asphalt_binder", ageing, _DARKER)
 
 
 def tone_brightness(condition: float) -> Document:
@@ -195,7 +199,8 @@ def paving_layers(
         "type": "paths", "name": "paving_strips", "material": paler(use, ageing),
         "polylines_m": _strips(centre_lines, width_m, streams("passes"), wanders),
         "width_m": _PASS_M[0], "softness_m": 0.5, "fade_m": 3.0,
-        "strength": round(curve(condition, 0.28, 0.24, new=0.24), 4), "ragged_m": 0.0,
+        "strength": round(curve(condition, 0.28, 0.24, new=0.24)
+                          * tone_strength(use, ageing, _PALER), 4), "ragged_m": 0.0,
         "patchiness": 0.0,
     }  # fmt: skip
     # Broad paler streaks are of the passes' own material and share their layer: the scene
@@ -213,7 +218,8 @@ def paving_layers(
             layers.append(
                 {"type": "paths", "name": "bands_dark", "material": material,
                  "polylines_m": bands, "width_m": _BAND_WIDTH_M, "softness_m": 0.6,
-                 "strength": _BAND_STRENGTH, "ragged_m": 0.0, "patchiness": 0.0, "fade_m": 1.0}
+                 "strength": round(_BAND_STRENGTH * tone_strength(use, ageing, _DARKER), 4),
+                 "ragged_m": 0.0, "patchiness": 0.0, "fade_m": 1.0}
             )  # fmt: skip
     return layers
 
@@ -257,7 +263,8 @@ def traffic_layers(
         layers.append(
             {"type": "paths", "name": "tyre_tracks", "material": pale,
              "polylines_m": lanes, "width_m": 0.6, "gauge_m": 1.6, "softness_m": 0.6,
-             "strength": tracks, "patchiness": 0.5, "vary": 0.7, "wander_m": 0.2}
+             "strength": round(tracks * tone_strength(use, ageing, _PALER), 4),
+             "patchiness": 0.5, "vary": 0.7, "wander_m": 0.2}
         )  # fmt: skip
     drips = round(curve(condition, 0.08, 0.2), 4)
     # Dust bound by drips gathers where the wheels run, once a lot is no longer swept (chosen).

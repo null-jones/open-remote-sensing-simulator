@@ -366,6 +366,20 @@ class Materials:
     def measured(self) -> bool:
         return self._measured
 
+    def named(self, role: str) -> bool:
+        """Whether the person named a class for the role."""
+        return role in self._classes
+
+    def listed(self, name: str, spectrum_id: str) -> str:
+        """A material ``name`` of one measured spectrum of the pack."""
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum_id]}}
+        return name
+
+    @staticmethod
+    def drawn_at(role: str, wavelength_nm: float) -> float:
+        """The reflectance of the hand-drawn spectrum of a role at a wavelength in nm."""
+        return float(np.interp(wavelength_nm, *_ILLUSTRATIVE[role]))
+
     def tone(self, name: str, role: str, other: str | None = None, share: float = 0.0,
              factor: float = 1.0) -> str:  # fmt: skip
         """An illustrative material between the spectra of two roles: ``role`` moved ``share``

@@ -77,7 +77,8 @@ _SUPERSAMPLE = 4
 # Material names without the ``illustrative_`` prefix of hand-drawn spectra. Cracks, their
 # sealant and oil lie on the pavement and count as it; grime does on the ground only.
 _SURFACE_OF = {
-    "asphalt": ("asphalt", "asphalt_polished", "asphalt_patch", "crack", "crack_shade",
+    "asphalt": ("asphalt", "asphalt_polished", "asphalt_binder", "asphalt_patch", "crack",
+                "crack_shade",
                 "crack_deep", "sealant", "oil"),
     "concrete": ("concrete", "concrete_new"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
