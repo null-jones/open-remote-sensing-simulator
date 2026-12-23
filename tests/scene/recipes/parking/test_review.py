@@ -1,9 +1,11 @@
 """Review of WP-1.13k/m: faults that the other tests let through."""
 
+import copy
 import itertools
 import math
 from typing import Any
 
+import numpy as np
 import pytest
 from tests.scene.recipes.fake_library import add_asset, make_library
 from tests.scene.recipes.helpers import spec_of
@@ -12,12 +14,13 @@ from tests.scene.recipes.parking.geometry import shared_area
 
 from orss.errors import InvalidRecipeParameterError
 from orss.materials.starter import load_starter_definition
+from orss.scene.layered import compile_scene
 from orss.scene.recipes import car_park
 from orss.scene.recipes._common import FOLIAGE, TILE_SPECTRA
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import inscribed, polygon_of
 from orss.scene.recipes.parking.build import make_site
-from orss.scene.recipes.parking.geometry import within
+from orss.scene.recipes.parking.geometry import contains_point, within
 from orss.scene.recipes.parking.types import TYPES
 
 _LAYOUTS = list(TYPES)
@@ -43,22 +46,90 @@ def _layer(document: dict[str, Any], name: str) -> list[dict[str, Any]]:
     return [layer for layer in layers if layer["name"] == name]
 
 
+def _under_trees(document: dict[str, Any]) -> list[dict[str, Any]]:
+    layers = document["materials"]["pavement"]["layers"]
+    return [layer for layer in layers if layer["name"].startswith("tree_")]
+
+
 @pytest.mark.parametrize("layout", ["blocks", "roadside"])
-def test_review_b1_dead_litter_lies_under_the_trees_and_off_the_paving(
+def test_review_b1_the_ground_under_the_trees_lies_under_them_and_off_the_paving(
     layout: str, library: AssetLibrary
 ) -> None:
     for kwargs in ({}, {"library": library}):
         document = car_park(layout=layout, bays=30, seed=3, **kwargs)
         spec_of(document)
-        (litter,) = _layer(document, "tree_litter")
-        near, *off = litter["masks"]
-        under = [f["center_m"] for f in near["footprints"]]
+        layers = _under_trees(document)
+        assert {layer["type"] for layer in layers} == {"noise", "spots"}
+        (verge,) = _layer(document, "verge")
+        (leaves,) = [layer for layer in layers if layer["type"] == "spots"]
+        assert leaves["masks"] == verge["masks"]
+        under, reaches = [], []
+        for layer in layers:
+            if layer["type"] != "noise":
+                continue
+            near, *off = layer["masks"]
+            assert off == verge["masks"]
+            assert near["fade_m"] == near["distance_m"]  # densest at the trunk
+            if layer["name"].startswith("tree_shade"):
+                under += [f["center_m"] for f in near["footprints"]]
+                reaches.append(near["distance_m"])
         trees = [o["transform"]["translation_m"][:2] for o in _trees(document)]
         assert sorted(under) == sorted(trees)
-        (verge,) = _layer(document, "verge")
-        assert off == verge["masks"]
-        assert len({f["size_m"][0] for f in near["footprints"]}) > 1  # with the crown
-        assert near["fade_m"] <= near["distance_m"]
+        # every leaf is under some tree
+        assert all(min(math.dist(c, t) for t in trees) <= max(reaches) for c in leaves["centers_m"])
+
+
+# means at 560 nm of the starter pack's classes, built from OpenSpecLib v0.3.0 (2026-12-23)
+_MEASURED_560 = {
+    "grass_lush": 0.085, "grass_thin": 0.091, "grass_dry": 0.129, "thatch": 0.183, "soil": 0.163,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("spectra", ["natural", "illustrative"])
+def test_review_litter_is_no_brighter_than_the_lawn_and_leaves_no_ring(
+    spectra: str, library: AssetLibrary
+) -> None:
+    document = car_park(library, layout="roadside", bays=30, seed=3, spectra=spectra)
+    bare = copy.deepcopy(document)
+    pavement = bare["materials"]["pavement"]
+    pavement["layers"] = [x for x in pavement["layers"] if not x["name"].startswith("tree_")]
+    ground = [compile_scene(spec_of(d)) for d in (document, bare)]
+    site = make_site("roadside", 30, "uk", 3)
+    rng = np.random.default_rng(np.random.SeedSequence([1133, 1]))
+    under, beyond = [], []
+    for tree in _trees(document):
+        x, y = tree["transform"]["translation_m"][:2]
+        model = tree["geometry"]["path"].split("/")[2].split(".")[0]
+        crown = max(_CROWNS[model]) * tree["transform"].get("scale", [1.0])[0] / 2
+        if contains_point(site.outline, (x, y)):
+            continue
+        for found, low, high in ((under, 0.0, 0.85), (beyond, 1.0, 1.4)):
+            angle = rng.uniform(0.0, 2 * math.pi, 1500)
+            r = np.sqrt(rng.uniform(low**2, high**2, 1500)) * crown
+            found.append(np.column_stack([x + r * np.cos(angle), y + r * np.sin(angle)]))
+    points = np.concatenate(under)
+    assert len(points) >= 6000  # enough trees in the grass
+
+    def albedo(material_id: str) -> float:
+        entry = document["materials"][material_id]["reflectance"]
+        if entry["type"] == "tabulated":
+            return float(np.interp(560.0, entry["wavelength_nm"], entry["values"]))
+        return _MEASURED_560.get(material_id, 0.2)
+
+    means = []
+    for compiled in ground:
+        surface = compiled.surface(0)
+        rows = [compiled.materials[n] for n in surface.indices]
+        values = np.array([albedo(m.material_id) * m.factor for m in rows])
+        means.append(float(np.mean(values @ surface.weights(points))))
+    # no brighter under the crowns than the same ground without the trees' layers, which is
+    # the lawn
+    assert means[0] <= means[1], means
+    surface = ground[0].surface(0)
+    mine = [i for i, name in enumerate(surface.layer_names) if name.startswith("tree_")]
+    covered = surface.coverages(np.concatenate(beyond))[mine]
+    # no ring: beyond its own crown a tree's layers are empty, but for a neighbour's
+    assert float(np.mean(covered.max(axis=0) > 0.01)) < 0.03
 
 
 @pytest.mark.parametrize("layout", _LAYOUTS)

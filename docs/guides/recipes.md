@@ -40,7 +40,8 @@ A mobile home's roof and walls are one of a few measured light or neutral paints
 dark green has a 1 in 20 share.
 
 In the car park layouts other than `rows`, a broadleaf tree is four times as likely as a conifer,
-and dead leaves and twigs lie in the grass below the trees.
+and the ground under a crown in the grass has shaded grass, a little bare soil and single dead leaves,
+densest at the trunk and gone before the edge of the crown.
 
 ## Real vehicles and plants
 
