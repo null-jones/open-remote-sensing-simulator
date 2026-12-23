@@ -452,6 +452,7 @@ sys.exit(os.waitstatus_to_exitcode(status) != 0)
 """
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot fork")
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork")
 def test_a_forked_child_does_not_wait_for_its_parents_locks(
     clean_subprocess_env: dict[str, str],

@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
+from orss import _os
 from orss._fsutil import read_untrusted
 from orss.errors import (
     CorruptJobStateError,
@@ -814,7 +815,7 @@ class JobRunner:
                 # The index entry before the job: a crash then leaves an entry without a job
                 # (removed when seen), never a job that no index knows.
                 self._store.place_entry(record, "queued")
-                staging.rename(paths.directory)
+                _os.rename(staging, paths.directory)
             except BaseException:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise

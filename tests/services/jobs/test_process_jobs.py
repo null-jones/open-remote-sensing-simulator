@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import InvalidJobRequestError, JobNotFinishedError
 from orss.services.jobs import JobDetails, JobErrorInfo, JobRunner, JobStatus
 from orss.services.projects import create_project
@@ -29,6 +30,18 @@ Step = Callable[[JobRunner, str, int], JobStatus]
 
 
 # ----------------------------------------------------------------------------- lifecycle
+
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # Windows: any signal ends a process
+
+
+def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return _os.is_group_leader(pid)  # there it says whether the process runs
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 def test_submit_progress_and_complete(runner: JobRunner) -> None:
@@ -208,11 +221,10 @@ def test_non_cooperative_job_is_terminated_at_the_hard_deadline(
     assert not status.progress.stage.startswith("step 1")
     assert status.state == "cancelled"
     assert status.cancel_mode == "hard_deadline"
-    assert status.exit_code == -signal.SIGTERM
+    assert status.exit_code == (1 if sys.platform == "win32" else -signal.SIGTERM)
     assert status.outputs_partial
     assert read_json(out / "ORSS-JOB-PARTIAL.json")["state"] == "cancelled"
-    with pytest.raises(ProcessLookupError):
-        os.kill(worker_pid, 0)
+    assert not alive(worker_pid)
 
 
 # ----------------------------------------------------------------------------- crashes
@@ -250,10 +262,15 @@ def test_failure_modes_are_reported_with_error_and_exit_status(
 
     k = runner.wait(killed.job_id, 60).status
     assert k.state == "failed"
-    assert k.exit_code == -signal.SIGKILL
     assert k.error is not None
-    assert k.error.signal == "SIGKILL"
-    assert "killed by signal 9 (SIGKILL)" in k.error.message
+    if sys.platform == "win32":  # no signals: a process ended from outside has a status
+        assert k.exit_code is not None
+        assert k.exit_code > 0
+        assert k.error.signal is None
+    else:
+        assert k.exit_code == -signal.SIGKILL
+        assert k.error.signal == "SIGKILL"
+        assert "killed by signal 9 (SIGKILL)" in k.error.message
 
     assert JobErrorInfo.model_validate_json(k.error.model_dump_json()) == k.error
     outcome = runner.result(killed.job_id)
@@ -269,13 +286,17 @@ def test_worker_killed_from_outside_is_reported_failed(
     wait_for_step(runner, job.job_id, 1)
     worker_pid = runner.inspect(job.job_id).worker_pid
     assert worker_pid is not None
-    os.kill(worker_pid, signal.SIGKILL)  # a process this test started
+    os.kill(worker_pid, _KILL)  # a process this test started
     final = runner.wait(job.job_id, 60).status
     assert final.state == "failed"
-    assert final.exit_code == -signal.SIGKILL
     assert final.error is not None
     assert final.error.code == "worker_crashed"
-    assert final.error.signal == "SIGKILL"
+    if sys.platform == "win32":
+        assert final.exit_code is not None
+        assert final.exit_code > 0
+    else:
+        assert final.exit_code == -signal.SIGKILL
+        assert final.error.signal == "SIGKILL"
 
 
 def test_supervisor_and_worker_both_killed_is_failed_with_unknown_status(
@@ -286,10 +307,11 @@ def test_supervisor_and_worker_both_killed_is_failed_with_unknown_status(
     status = runner.inspect(job.job_id)
     assert status.supervisor_pid is not None
     assert status.worker_pid is not None
-    os.kill(status.supervisor_pid, signal.SIGKILL)
-    # The operation process still holds the job's lock, so the job is still running.
-    assert runner.status(job.job_id).state == "running"
-    os.kill(status.worker_pid, signal.SIGKILL)
+    os.kill(status.supervisor_pid, _KILL)
+    if sys.platform != "win32":  # on Windows the job object ends the operation with it
+        # The operation process still holds the job's lock, so the job is still running.
+        assert runner.status(job.job_id).state == "running"
+        os.kill(status.worker_pid, _KILL)
     final = runner.wait(job.job_id, 60).status
     assert final.state == "failed"
     assert final.exit_code is None

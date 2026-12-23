@@ -30,7 +30,10 @@ from orss.errors import (
 from orss.io import DEFAULT_READ_LIMITS, read_envi, write_envi, write_zarr
 from orss.io.envi import parse_envi_header
 
-not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+not_root = pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 
 BASE = (
     "ENVI\nsamples = 3\nlines = 2\nbands = 2\nheader offset = 0\ndata type = {code}\n"

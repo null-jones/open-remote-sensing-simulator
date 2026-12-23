@@ -14,7 +14,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from orss import __version__
+from orss import __version__, _os
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import doctor_report, use_found_data
@@ -639,4 +639,5 @@ app = build_app()
 
 def main() -> None:
     """Console-script entry point."""
+    _os.utf8_output()
     app()

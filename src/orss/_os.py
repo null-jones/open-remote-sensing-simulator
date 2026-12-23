@@ -27,6 +27,7 @@ that is a weaker promise it is said here and in ``docs/guides/running.md``:
 import contextlib
 import errno
 import gc
+import io
 import itertools
 import os
 import shutil
@@ -77,6 +78,7 @@ __all__ = [
     "spawn_with_lock",
     "take_lock",
     "unlink",
+    "utf8_output",
 ]
 
 O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
@@ -335,6 +337,9 @@ if sys.platform != "win32":
         return pid
 
     # ---------------------------------------------------------------- the machine
+
+    def utf8_output() -> None:
+        """Nothing to do: output is written in the locale's encoding, UTF-8 as a rule."""
 
     def physical_memory_bytes() -> int:
         """The machine's memory.
@@ -697,7 +702,10 @@ else:  # pragma: no cover - measured by the Windows CI job only
         return "-1"
 
     def adopt_lock(fd: int, lock_path: Path) -> int:
-        """Take the lock of ``lock_path``; the descriptor holding it."""
+        """Take the lock of ``lock_path``; the descriptor holding it. A descriptor ``fd`` of
+        this process (not -1) holds it already."""
+        if fd >= 0:
+            return fd
         own = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
         lock(own, blocking=True)
         return own
@@ -812,6 +820,13 @@ else:  # pragma: no cover - measured by the Windows CI job only
         raise OSError("this system cannot fork a process")
 
     # ---------------------------------------------------------------- the machine
+
+    def utf8_output() -> None:
+        """Write UTF-8 to a redirected standard output and error: Windows would otherwise use
+        the ANSI code page there, which lacks characters that names and units contain."""
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+                stream.reconfigure(encoding="utf-8")
 
     def physical_memory_bytes() -> int:
         """The machine's memory.

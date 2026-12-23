@@ -325,7 +325,9 @@ class TableCache:
         if path.is_symlink():
             return False
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(
+                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            )
             with (
                 os.fdopen(fd, "rb") as handle,
                 np.load(handle, allow_pickle=False) as archive,
@@ -622,7 +624,9 @@ class TableCache:
         try:
             # Opened here (not by np.load, which can leak its handle on a malformed file),
             # and without following a symlink that appeared since the check in ``get``.
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(
+                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            )
             with (
                 os.fdopen(fd, "rb") as handle,
                 np.load(handle, allow_pickle=False) as archive,

@@ -27,6 +27,7 @@ from orss.services.jobs._layout import StateFile
 from orss.services.jobs._store import JobStore
 
 Prepare = Callable[..., Any]
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # Windows: any signal ends a process
 QUICK = {"steps": 1, "step_interval_s": 0}
 LONG = {"steps": 100_000, "step_interval_s": 0.05}
 
@@ -36,13 +37,28 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
     procs: list[subprocess.Popen[bytes]] = []
     yield procs
     for proc in procs:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)  # only if it leads its own group
+        _os.signal_group_leader(proc.pid, force=True)
         with contextlib.suppress(ProcessLookupError):
             proc.kill()  # these pids are processes this fixture started
         proc.wait(timeout=10)
         if proc.stdout is not None:
             proc.stdout.close()
+
+
+_HOLD_ON_WINDOWS = """
+import sys, time
+from pathlib import Path
+from orss import _os
+_os.adopt_lock(int(sys.argv[2]), Path(sys.argv[1]))
+time.sleep(600)
+"""
+
+
+def _hold_on_windows(path: Path, fd: int) -> "subprocess.Popen[bytes]":
+    """Windows cannot pass the lock on: the sleeping process takes it itself."""
+    with _os.open_append(path.parent / "holder.log") as log:
+        command = [sys.executable, "-P", "-c", _HOLD_ON_WINDOWS, str(path)]
+        return _os.spawn_with_lock(command, fd, path, log=log, cwd=path.parent)
 
 
 def hold_lock(
@@ -51,11 +67,14 @@ def hold_lock(
     """Start a sleeping process that holds ``flock`` on ``path`` (as a job's worker does)."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     _os.lock(fd, blocking=True)
-    proc = subprocess.Popen(
-        [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
-        pass_fds=(fd,),
-        start_new_session=new_session,
-    )
+    if sys.platform == "win32":
+        proc = _hold_on_windows(path, fd)
+    else:
+        proc = subprocess.Popen(
+            [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
+            pass_fds=(fd,),
+            start_new_session=new_session,
+        )
     os.close(fd)
     procs.append(proc)
     return proc
@@ -284,6 +303,8 @@ def quick_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return _os.is_group_leader(pid)  # there it says whether the process runs
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -291,6 +312,10 @@ def alive(pid: int) -> bool:
     return True
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a job ends with its supervisor: no operation is left to enforce a deadline on",
+)
 @pytest.mark.parametrize("observer", ["status", "list_jobs", "wait"])
 def test_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
     runner: JobRunner,
@@ -308,7 +333,7 @@ def test_any_observer_enforces_the_deadline_when_the_supervisor_is_dead(
     started = runner.inspect(job.job_id)
     assert started.supervisor_pid is not None
     assert started.worker_pid is not None
-    os.kill(started.supervisor_pid, signal.SIGKILL)  # a process this test started
+    os.kill(started.supervisor_pid, _KILL)  # a process this test started
     poll(lambda: not _supervisor_lock_held(runner, job.job_id))
     runner.cancel(job.job_id)
 
@@ -409,6 +434,7 @@ def test_a_process_that_is_not_a_session_leader_is_never_signalled(
     assert proc.poll() is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="there are no process groups")
 def test_killpg_is_not_even_called_for_a_pid_that_is_not_a_group_leader(
     runner: JobRunner,
     prepare: Prepare,
@@ -442,11 +468,14 @@ def test_a_dead_supervisor_and_a_leader_pid_are_enough_to_terminate_and_finalise
     assert first.state == "running"
     state = settle(runner, "j1")
     assert (state.state, state.cancel_mode) == ("cancelled", "hard_deadline")
-    assert proc.wait(timeout=10) == -signal.SIGTERM
+    assert proc.wait(timeout=10) == (1 if sys.platform == "win32" else -signal.SIGTERM)
     assert runner.status("j1").state == "cancelled"
     time.sleep(0)  # (no timing assertion: the process is already reaped by wait())
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="SIGTERM cannot be ignored: ending a process is immediate"
+)
 def test_sigterm_ignored_escalates_to_sigkill(
     runner: JobRunner,
     prepare: Prepare,

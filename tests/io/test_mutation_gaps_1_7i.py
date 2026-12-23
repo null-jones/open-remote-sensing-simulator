@@ -34,6 +34,8 @@ def test_a_fifo_swapped_in_as_a_chunk_is_refused_within_a_timeout(tmp_path: Path
     opened = read_zarr(store)
     chunk = store / "labels" / "c" / "0" / "0"
     chunk.unlink()
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(chunk)
     outcome: list[BaseException | str] = []
 

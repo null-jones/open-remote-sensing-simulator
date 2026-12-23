@@ -4,10 +4,8 @@ unguarded (item 10).
 Timing assertions here have a margin of at least 10 times; none depends on a fast machine.
 """
 
-import contextlib
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -335,6 +333,5 @@ def test_no_test_left_a_process_running(runner: JobRunner) -> None:
     runner.wait(job.job_id, 60)
     for pid in pids:
         if pid:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, 0)
-    assert signal.SIGKILL
+            _os.is_group_leader(pid)
+    assert pids

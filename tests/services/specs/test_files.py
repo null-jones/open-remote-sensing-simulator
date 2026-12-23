@@ -44,7 +44,8 @@ def test_missing_base_directory(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    os.name == "nt"
+    or (hasattr(os, "geteuid") and (not hasattr(os, "geteuid") or os.geteuid() == 0)),
     reason="needs POSIX permissions as non-root",
 )
 def test_unreadable_file(tmp_path: Path) -> None:

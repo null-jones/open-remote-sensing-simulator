@@ -8,6 +8,7 @@ the real command lines, in ``test_process_jobs.py``.
 import json
 import os
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -309,7 +310,8 @@ def test_supervise_escalates_to_sigkill_when_sigterm_is_ignored(
     state = final_state(tmp_path, "j1")
     assert state.state == "cancelled"
     assert state.cancel_mode == "hard_deadline"
-    assert state.exit_code == -signal.SIGKILL  # SIGTERM was ignored, so only SIGKILL ended it
+    # SIGTERM was ignored, so only SIGKILL ended it; Windows ends the job object, with status 1
+    assert state.exit_code == (1 if sys.platform == "win32" else -signal.SIGKILL)
 
 
 def test_supervise_lets_a_cooperative_job_finish_inside_the_grace_period(

@@ -392,7 +392,7 @@ def _restore(backup: Path, target: Path, cause: BaseException, *, superseded_ok:
     as the only copy of the old product: it is kept and named in the error.
     """
     try:
-        _os.replace(backup, target)
+        _os.rename(backup, target)
         return
     except OSError as exc:
         restore_error = exc
@@ -412,7 +412,7 @@ def _commit_directory(
         exists = _check_existing(target, want_dir=True, overwrite=overwrite)
         if not exists:
             try:
-                tmp.rename(target)
+                _os.rename(tmp, target)
             except OSError as exc:
                 if exc.errno in _EXISTS_ERRNOS:
                     continue  # someone else created the target meanwhile; re-inspect it
@@ -421,7 +421,7 @@ def _commit_directory(
         _refuse_working_directory(target)
         backup = target.parent / _temp_name(target.name, "old")
         try:
-            target.rename(backup)
+            _os.rename(target, backup)
         except FileNotFoundError:
             continue  # the target vanished meanwhile (another writer); re-inspect
         try:
@@ -430,7 +430,7 @@ def _commit_directory(
             _restore(backup, target, exc, superseded_ok=False)
             raise
         try:
-            tmp.rename(target)
+            _os.rename(tmp, target)
         except OSError as exc:
             if exc.errno in _OCCUPIED_ERRNOS:
                 # A non-empty directory was at the target when we tried: another writer
@@ -498,7 +498,7 @@ def _commit_file(tmp: Path, target: Path, *, overwrite: bool) -> None:
         if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV):
             raise
         _check_existing(target, want_dir=False, overwrite=False)
-        tmp.rename(target)
+        _os.rename(tmp, target)
         return
     with contextlib.suppress(OSError):  # committed already; a stray temporary is only clutter
         tmp.unlink()

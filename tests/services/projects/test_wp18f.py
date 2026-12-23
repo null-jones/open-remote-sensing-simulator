@@ -55,7 +55,7 @@ atmosphere: {preset: midlatitude_summer_clear}
 seed: 3
 outputs: [radiance]
 """
-ROOT_USER = os.geteuid() == 0
+ROOT_USER = not hasattr(os, "geteuid") or os.geteuid() == 0
 
 
 @pytest.fixture
@@ -315,7 +315,7 @@ def test_snapshot_retries_when_a_pinned_document_changes(
 # ---------------------------------------------------------------------- item 6: leaks
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root ignores permissions")
+@pytest.mark.skipif(ROOT_USER, reason="root and Windows ignore permissions")
 def test_resolve_in_project_wraps_permission_errors(root: Path) -> None:
     (root / "outputs" / "a").mkdir()
     (root / "outputs" / "a").chmod(0o000)
@@ -336,7 +336,7 @@ def test_resolve_in_project_bounds_the_path_before_the_system_sees_it(root: Path
     assert resolve_in_project(root, "outputs", "/".join(["d"] * 16)).name == "d"
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root ignores permissions")
+@pytest.mark.skipif(ROOT_USER, reason="root and Windows ignore permissions")
 def test_an_unreadable_record_is_a_project_io_error(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
     record = root / "revisions" / "scenes" / "flat" / "000001.json"
@@ -350,7 +350,7 @@ def test_an_unreadable_record_is_a_project_io_error(root: Path, scene_text: str)
     assert str(root) not in str(info.value)
 
 
-@pytest.mark.skipif(ROOT_USER, reason="root ignores permissions")
+@pytest.mark.skipif(ROOT_USER, reason="root and Windows ignore permissions")
 def test_an_unreadable_content_file_is_a_project_io_error(root: Path, scene_text: str) -> None:
     save_document(root, "scene", "flat", scene_text)
     head = document_history(root, "scene", "flat").revisions[0]

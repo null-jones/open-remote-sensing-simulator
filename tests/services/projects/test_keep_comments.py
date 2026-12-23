@@ -618,7 +618,9 @@ def test_no_change_compares_with_what_the_text_means_now(tmp_path: Path) -> None
         RunSpec.model_rebuild(force=True)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0), reason="root and Windows read any file here"
+)
 def test_a_save_does_not_write_over_a_file_that_cannot_be_read(tmp_path: Path) -> None:
     root = _site(tmp_path)
     view = root / "documents" / "scenes" / "s.yaml"

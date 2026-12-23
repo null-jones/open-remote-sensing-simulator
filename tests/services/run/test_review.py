@@ -265,7 +265,11 @@ def test_the_command_states_what_to_expect(write_run: RunWriter, tmp_path: Path)
 # --------------------------------------------------------------------------- 5: stopping
 
 
-@pytest.mark.parametrize("how", [signal.SIGTERM, signal.SIGKILL])
+# Windows has no request to stop from outside: SIGTERM ends the process there
+_STOPS = [signal.SIGTERM, *([signal.SIGKILL] if sys.platform != "win32" else [])]
+
+
+@pytest.mark.parametrize("how", _STOPS)
 def test_a_stopped_run_leaves_no_partial_files(
     write_run: RunWriter, tmp_path: Path, how: signal.Signals
 ) -> None:
@@ -288,7 +292,10 @@ def test_a_stopped_run_leaves_no_partial_files(
         asked = time.monotonic()
         process.send_signal(how)
         process.wait(30)
-        assert process.returncode == (143 if how == signal.SIGTERM else -signal.SIGKILL)
+        if sys.platform == "win32":
+            assert process.returncode != 0
+        else:
+            assert process.returncode == (143 if how == signal.SIGTERM else -signal.SIGKILL)
         if how == signal.SIGTERM:
             # far less than the minutes the run has left, with room for a loaded machine
             assert time.monotonic() - asked < 20.0

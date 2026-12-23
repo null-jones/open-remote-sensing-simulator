@@ -17,7 +17,10 @@ import orss.io._fs as fs
 from orss.errors import ProductWriteError, UnreplaceableTargetError
 from orss.io import read_envi, read_zarr, write_envi, write_zarr
 
-not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+not_root = pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 
 
 def accepts_marked(path: Path) -> str | None:
@@ -40,6 +43,8 @@ def _obstruct_file(path: Path) -> None:
 
 
 def _obstruct_fifo(path: Path) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("Windows has no FIFOs")
     os.mkfifo(path)
 
 

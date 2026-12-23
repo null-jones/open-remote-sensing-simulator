@@ -25,11 +25,14 @@ from orss.services.jobs._safedir import open_chain
 from orss.services.jobs.context import CancellationToken, JobContext, ProgressReporter
 from orss.services.projects import create_project
 
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # Windows: any signal ends a process
 QUICK = {"steps": 1, "step_interval_s": 0}
 LONG = {"steps": 100_000, "step_interval_s": 0.05}
 
 
 def alive(pid: int) -> bool:
+    if sys.platform == "win32":
+        return _os.is_group_leader(pid)  # there it says whether the process runs
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -42,8 +45,7 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
     procs: list[subprocess.Popen[bytes]] = []
     yield procs
     for proc in procs:  # processes this fixture started
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        _os.signal_group_leader(proc.pid, force=True)
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
         proc.wait(timeout=10)
@@ -51,15 +53,34 @@ def spawned() -> Iterator[list[subprocess.Popen[bytes]]]:
             proc.stdout.close()
 
 
+_HOLD_ON_WINDOWS = """
+import sys, time
+from pathlib import Path
+from orss import _os
+_os.adopt_lock(int(sys.argv[2]), Path(sys.argv[1]))
+time.sleep(600)
+"""
+
+
+def _hold_on_windows(path: Path, fd: int) -> "subprocess.Popen[bytes]":
+    """Windows cannot pass the lock on: the sleeping process takes it itself."""
+    with _os.open_append(path.parent / "holder.log") as log:
+        command = [sys.executable, "-P", "-c", _HOLD_ON_WINDOWS, str(path)]
+        return _os.spawn_with_lock(command, fd, path, log=log, cwd=path.parent)
+
+
 def hold(path: Path, procs: list[subprocess.Popen[bytes]]) -> subprocess.Popen[bytes]:
     """A sleeping session leader holding ``flock`` on ``path``, as a job's processes do."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     _os.lock(fd, blocking=True)
-    proc = subprocess.Popen(
-        [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
-        pass_fds=(fd,),
-        start_new_session=True,
-    )
+    if sys.platform == "win32":
+        proc = _hold_on_windows(path, fd)
+    else:
+        proc = subprocess.Popen(
+            [sys.executable, "-P", "-c", "import time; time.sleep(600)"],
+            pass_fds=(fd,),
+            start_new_session=True,
+        )
     os.close(fd)
     procs.append(proc)
     return proc
@@ -171,6 +192,10 @@ def test_prune_reads_the_state_again_under_the_lock_before_deleting(
 # ----------------------------------------------------------------- a stray process holding the lock
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="only POSIX can fork or leave a process holding a lock; a job object ends both",
+)
 @pytest.mark.parametrize("mode", ["grandchild", "fork_holder"])
 def test_a_stray_process_holding_the_lock_does_not_keep_a_finished_job_running(
     runner: JobRunner, poll: Callable[..., Any], mode: str
@@ -179,7 +204,7 @@ def test_a_stray_process_holding_the_lock_does_not_keep_a_finished_job_running(
         "test.stress", {"mode": mode, "delay_s": 1.5, "interval_s": 40, "note": "x"}
     )
     details = poll(lambda: (d := runner.inspect(job.job_id)).worker_pid and d.supervisor_pid and d)
-    os.kill(details.supervisor_pid, signal.SIGKILL)  # processes this test started
+    os.kill(details.supervisor_pid, _KILL)  # processes this test started
     stray: int | None = None
     try:
         final = runner.wait(job.job_id, 40).status
@@ -192,9 +217,13 @@ def test_a_stray_process_holding_the_lock_does_not_keep_a_finished_job_running(
                 stray = int(runner.result(job.job_id).result["text"])  # type: ignore[index,arg-type]
         if stray:
             with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.kill(stray, signal.SIGKILL)  # the pid the operation reported
+                os.kill(stray, _KILL)  # the pid the operation reported
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="no lock is passed on, and the job object ends what a job started",
+)
 def test_the_lock_descriptor_is_not_inherited_by_programs_the_operation_starts(
     runner: JobRunner, poll: Callable[..., Any]
 ) -> None:
@@ -209,12 +238,15 @@ def test_the_lock_descriptor_is_not_inherited_by_programs_the_operation_starts(
         assert alive(stray)  # freed while the program it started still runs: not inherited
     finally:
         with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(stray, signal.SIGKILL)
+            os.kill(stray, _KILL)
 
 
 # ----------------------------------------------------------------- the deadline path
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="SIGTERM cannot be ignored: ending a process is immediate"
+)
 def test_enforcing_a_deadline_never_sleeps_while_holding_the_directory_lock(
     runner: JobRunner,
     prepare: Any,
@@ -256,6 +288,7 @@ def test_enforcing_a_deadline_never_sleeps_while_holding_the_directory_lock(
     assert stubborn.wait(timeout=10) == -signal.SIGKILL
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a process cannot be stopped with a signal")
 def test_a_stopped_supervisor_does_not_block_the_deadline_for_ever(
     runner: JobRunner,
     prepare: Any,
@@ -323,7 +356,7 @@ def test_the_cancel_grace_is_neither_ignored_nor_exceeded_by_much(
     )
     wait_for_start(runner, job.job_id)
     if who == "status":
-        os.kill(runner.inspect(job.job_id).supervisor_pid or 0, signal.SIGKILL)
+        os.kill(runner.inspect(job.job_id).supervisor_pid or 0, _KILL)
     began = time.monotonic()
     runner.cancel(job.job_id)
     status = runner.wait(job.job_id, 60).status
@@ -333,6 +366,9 @@ def test_the_cancel_grace_is_neither_ignored_nor_exceeded_by_much(
     assert elapsed < 10 * (grace + 2.0 + 5.0)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the lock cannot be handed to an operation process"
+)
 def test_a_worker_whose_supervisor_never_recorded_it_can_still_be_cancelled(
     runner: JobRunner,
     prepare: Any,

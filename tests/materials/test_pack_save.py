@@ -142,7 +142,10 @@ def test_a_symbolic_link_as_target_is_refused_and_not_followed(
     assert not (tmp_path / "nowhere").exists()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_a_read_only_directory_is_the_packages_error_with_the_cause(
     tmp_path: Path, pack: MaterialPack
 ) -> None:

@@ -43,7 +43,10 @@ def _zarr(product: Product, directory: Path, name: str, *, overwrite: bool = Fal
 
 
 WRITERS = pytest.mark.parametrize("write", [_envi, _zarr], ids=["envi", "zarr"])
-not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+not_root = pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 
 
 def other_product() -> Product:

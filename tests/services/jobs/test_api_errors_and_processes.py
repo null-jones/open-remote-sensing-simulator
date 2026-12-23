@@ -154,8 +154,8 @@ def test_a_deleted_or_read_only_jobs_directory_raises_job_errors(
     damage: Callable[[Path], None],
     call: str,
 ) -> None:
-    if damage is _read_only and os.geteuid() == 0:
-        pytest.skip("root ignores directory permissions")
+    if damage is _read_only and (not hasattr(os, "geteuid") or os.geteuid() == 0):
+        pytest.skip("root and Windows ignore directory permissions")
     runner = make_runner()
     damage(runner.jobs_dir)
     try:

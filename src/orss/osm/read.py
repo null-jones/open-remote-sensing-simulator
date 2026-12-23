@@ -81,7 +81,9 @@ def read_osm(path: str | os.PathLike[str]) -> OsmExtract:
     try:
         # Non-blocking, so that a FIFO cannot stall the reader before it is refused.
         try:
-            fd = os.open(file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+            fd = os.open(
+                file, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            )
         except ValueError:  # a NUL in the path
             raise OsmFileError(f"{name}: not a usable file name") from None
         try:  # before open(), which would fail on a directory and leave fd open

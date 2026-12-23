@@ -236,6 +236,9 @@ def big_grid_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return pack.save(tmp_path_factory.mktemp("big") / "big.parquet")
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_an_oversize_grid_is_refused_in_a_few_megabytes(warmup: Path, big_grid_file: Path) -> None:
     """Finding 2 (the reviewer's grid bomb, scaled to 300 spectra of 20,001 points): with the
     default limit of 10,000 points the file is refused as ``max_grid_points`` and the load adds
@@ -254,6 +257,9 @@ def test_an_oversize_grid_is_refused_in_a_few_megabytes(warmup: Path, big_grid_f
     assert max(loaded["delta_mb"], loaded["traced_mb"]) > 20
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_the_tight_preset_refuses_the_oversize_grid_too(warmup: Path, big_grid_file: Path) -> None:
     """Finding 2: the preset for untrusted input refuses the 20,001-point file, and refuses it
     cheaply."""
@@ -262,6 +268,9 @@ def test_the_tight_preset_refuses_the_oversize_grid_too(warmup: Path, big_grid_f
     assert report["delta_mb"] < 20
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_many_rows_are_refused_from_the_footer_in_a_few_megabytes(
     warmup: Path, tmp_path: Path
 ) -> None:
@@ -275,6 +284,9 @@ def test_many_rows_are_refused_from_the_footer_in_a_few_megabytes(
     assert report["delta_mb"] < 15
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_a_dictionary_string_bomb_is_refused_before_expansion(warmup: Path, tmp_path: Path) -> None:
     """Finding 2: a 16 KiB string repeated in the ``name`` column of 4,000 spectra (65 MB if each
     row held its own copy, as a plain reader would build) is refused as ``max_record_bytes`` (limit
@@ -292,6 +304,9 @@ def test_a_dictionary_string_bomb_is_refused_before_expansion(warmup: Path, tmp_
     assert report["delta_mb"] < 30
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_a_section_bomb_is_refused_without_reading_it(warmup: Path, tmp_path: Path) -> None:
     """Finding 2: an exclusion report of 60 MB of JSON (a repetitive text that compresses to a few
     hundred KB, so the file is small) against ``max_section_bytes`` of 8 MiB is refused from the
@@ -308,6 +323,9 @@ def test_a_section_bomb_is_refused_without_reading_it(warmup: Path, tmp_path: Pa
     assert report["delta_mb"] < 15
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 def test_a_footer_bomb_is_refused_without_parsing_it(warmup: Path, tmp_path: Path) -> None:
     """Finding 2: a footer whose JSON carries 5 MB of text, against ``max_footer_bytes`` of 1 MiB,
     is refused from the length word; the load adds under 15 MB (measured about 1)."""
