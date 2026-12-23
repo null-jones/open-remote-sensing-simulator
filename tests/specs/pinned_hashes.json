@@ -29,18 +29,19 @@
   "input": "sha256:84966335a236ecd796cde11aca13e6b1dabca3230e06d75e32036d758ca022ed"
  },
  "recipe:car_park-default": {
-  "content": "e5bde75eee1ab8b857a8a52bcda7fb95b18d1a57b8e58e761f2392dc9ac4a731",
-  "input": "sha256:82ed094d6ac6254ab75de6e2e270f136e26615501963231e37f25fc6b41f82b6",
+  "content": "55902374054430aba9c0867b677095e9ebd733bdfcf31ab98c48d013c53525c5",
+  "input": "sha256:1f10a710dd73d843e4baadd795f2fd4ef75432f857ef10a283677a0909056f88",
   "layers": {
    "island_surface": [
-    "name:soil"
+    "name:soil",
+    "name:kerb_litter"
    ],
    "pavement": [
+    "name:paving_strips",
+    "name:bands_dark",
     "name:tyre_tracks",
-    "name:pale_aisles",
     "name:drip_line",
     "name:patches",
-    "name:trench",
     "name:cracks_sealed",
     "name:cracks",
     "name:oil_drips",
@@ -48,23 +49,22 @@
     "name:concrete",
     "name:slabs_replaced",
     "name:slab_joints",
-    "name:foot_grime",
     "name:bay_lines",
     "name:accessible_marks",
     "name:aisle_marks",
-    "name:crossing_wear",
     "name:drains",
     "name:kerb_dirt",
-    "name:silt",
     "name:dirt",
     "name:weeds",
     "name:litter",
     "name:verge",
+    "name:verge_drier",
+    "name:verge_edge",
     "name:verge_soil",
     "name:desire_path"
    ],
    "roof_surface": [
-    "name:stains"
+    "name:ponding"
    ],
    "surface_car_001": [
     "name:glazing"
@@ -195,18 +195,19 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "177819c7b265cc202d2d4f24cc406da1710009a9444565ca2678ab184ff3e36c",
-  "input": "sha256:efe80fdc50d2b7bc1e3fadc6df6334d249464581db96a3bad8e57a27309f4509",
+  "content": "4a500571874407400129aa02323b56a462360423d6a14d0bc27d4bd88bbbb59d",
+  "input": "sha256:90e65ab53f6552cea1211c4b2edb02bd284a8c72edb0baf3f38aab5b92cd99ac",
   "layers": {
    "island_surface": [
-    "name:soil"
+    "name:soil",
+    "name:kerb_litter"
    ],
    "pavement": [
+    "name:paving_strips",
+    "name:bands_dark",
     "name:tyre_tracks",
-    "name:pale_aisles",
     "name:drip_line",
     "name:patches",
-    "name:trench",
     "name:cracks_sealed",
     "name:cracks",
     "name:oil_drips",
@@ -214,23 +215,22 @@
     "name:concrete",
     "name:slabs_replaced",
     "name:slab_joints",
-    "name:foot_grime",
     "name:bay_lines",
     "name:accessible_marks",
     "name:aisle_marks",
-    "name:crossing_wear",
     "name:drains",
     "name:kerb_dirt",
-    "name:silt",
     "name:dirt",
     "name:weeds",
     "name:litter",
     "name:verge",
+    "name:verge_drier",
+    "name:verge_edge",
     "name:verge_soil",
     "name:desire_path"
    ],
    "roof_surface": [
-    "name:stains"
+    "name:ponding"
    ],
    "surface_car_001": [
     "name:glazing"
@@ -361,12 +361,18 @@
   }
  },
  "recipe:lawn-default": {
-  "content": "d911700793716fd5ee4a36fb550b9f5357fa36715c25ca41121d15619c0cb476",
-  "input": "sha256:1160955fe4adffd43a22c67ce0436c6e0d35ab174162d2fa10314b774fc58431",
+  "content": "ac619750c0d03ba9ebe7e14dfe170a289250de708e710659a3bee4e483f63ff0",
+  "input": "sha256:75e62c27983167879fc9cb2ef0ab90aa497eabf1b2b77c95b5025edf3181a868",
   "layers": {
    "lawn": [
     "name:mowing",
+    "name:streaks_pale",
+    "name:streaks_dark",
+    "name:swathes_pale",
+    "name:swathes_dark",
+    "name:dry_areas",
     "name:weeds",
+    "name:bare_straw",
     "name:bare_patches",
     "name:trampled",
     "name:under_trees",
@@ -381,12 +387,18 @@
   }
  },
  "recipe:lawn-other": {
-  "content": "c6f4ea2849c6721419a66162447005980c13e015a6ca412f89b0e4b8da10bbb4",
-  "input": "sha256:34d1b61773ca3c8a0624e9016ff8c294134fcd69bf5ff0608ab590a8edc8140a",
+  "content": "ea65538cd0a7a464009ea06de27be30882574b7915a757555d5ea0e251b8543c",
+  "input": "sha256:03c04b05318b75391698d1fa7eb9a7b7d5e0cac6ab9580224d9b9905ffe03e13",
   "layers": {
    "lawn": [
     "name:mowing",
+    "name:streaks_pale",
+    "name:streaks_dark",
+    "name:swathes_pale",
+    "name:swathes_dark",
+    "name:dry_areas",
     "name:weeds",
+    "name:bare_straw",
     "name:bare_patches",
     "name:trampled",
     "name:under_trees",
