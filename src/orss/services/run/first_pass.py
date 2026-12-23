@@ -110,9 +110,10 @@ def error_bound(
     """Most that the radiance of each band differs between the environment ``used`` and the
     ``true`` one, W m^-2 sr^-1 nm^-1, for pixels with ``0 <= K_iso <= k_iso_max``.
 
-    With per-pixel views the two are compared at the corners and the centre of the frame.
+    With per-pixel views the two are compared at the corners and the centre of the traced
+    image. A blur's weights are positive and sum to one, so the bound holds after it too.
     """
-    rows, columns = plan.camera.rows, plan.camera.columns
+    rows, columns = used[0].image_shape
     nodes = plan.transfer_nm.size
     bases = len(tables.sky_bases)
     places = [(0, 0)]

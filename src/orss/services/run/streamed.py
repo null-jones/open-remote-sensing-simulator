@@ -17,9 +17,9 @@ and the 8-bit picture.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,7 @@ from orss.services.run.first_pass import FirstPass, error_bound, run_first_pass
 from orss.services.run.live import PreviewSink, live_preview
 from orss.services.run.plan import RunPlan
 from orss.services.run.renderer import RenderTile, Window
+from orss.services.run.streamed_blur import BlurredRows
 
 __all__ = ["execute_streamed"]
 
@@ -174,12 +175,42 @@ class _Run:
             block.noise[(*into, slice(None), slice(1, None))] = np.moveaxis(
                 tile.noise.k_sky, (0, 1), (2, 3)
             )[of]
-            shadow = np.asarray(tile.truth["shadow_fraction"][of], np.float32)
-            sunlit, shadowed = shadow <= SUNLIT, shadow >= SHADOWED
-            self.category[top:bottom, left:right] = sunlit * 1 + shadowed * 2
+            self.note_shadows(
+                (slice(top, bottom), slice(left, right)), tile.truth["shadow_fraction"][of]
+            )
         for name, array in block.truth.items():
             array[into] = tile.truth[_truth_key(name)][of]
         block.missing -= (bottom - top) * (right - left)
+
+    def note_shadows(self, where: tuple[slice, slice], shadow_fraction: NDArray[Any]) -> None:
+        shadow = np.asarray(shadow_fraction, np.float32)
+        self.category[where] = (shadow <= SUNLIT) * 1 + (shadow >= SHADOWED) * 2
+
+    def noise_values(self, noise: NDArray[np.float32]) -> dict[str, NDArray[np.float32]]:
+        """The noise layers from estimates ``(rows, cols, groups, 1 + bases, K)``."""
+        assert self.noise_factors is not None  # noqa: S101 - made with noise_nm
+        sun, sky, offset = self.noise_factors
+        moved = np.moveaxis(noise, (2, 3), (0, 1))
+        estimates = NoiseSamples(np.asarray(self.made.noise_nm), moved[:, 0], moved[:, 1:])
+        error = relative_standard_error(estimates, sun=sun, sky=sky, offset=offset)
+        return {
+            noise_layer_name(wavelength): np.asarray(error[:, :, i], np.float32)
+            for i, wavelength in enumerate(self.made.noise_nm)
+        }
+
+    def view_values(
+        self, where: tuple[slice, slice], truth: Mapping[str, NDArray[Any]]
+    ) -> dict[str, NDArray[Any]]:
+        """The per-pixel geometry layers of the frame pixels ``where``."""
+        if not self.views_wanted:
+            return {}
+        return run_pipeline._view_values(
+            self.plan,
+            self.views_wanted,
+            *where,
+            truth["height"],
+            truth.get("ground_elevation"),
+        )
 
     def write(self, writer: ZarrWriter, at: Window, block: _Block, names: set[str]) -> None:
         """Assemble a full block and give every layer its pixels, a few rows at a time: the
@@ -220,44 +251,25 @@ class _Run:
         )
         values: dict[str, NDArray[Any]] = {**block.truth, **cubes}
         if block.noise is not None:
-            assert self.noise_factors is not None  # noqa: S101 - made with noise_nm
-            sun, sky, offset = self.noise_factors
-            moved = np.moveaxis(block.noise, (2, 3), (0, 1))
-            estimates = NoiseSamples(np.asarray(self.made.noise_nm), moved[:, 0], moved[:, 1:])
-            error = relative_standard_error(estimates, sun=sun, sky=sky, offset=offset)
-            for i, wavelength in enumerate(self.made.noise_nm):
-                values[noise_layer_name(wavelength)] = np.asarray(error[:, :, i], np.float32)
-        if self.views_wanted:
-            values.update(
-                run_pipeline._view_values(
-                    plan,
-                    self.views_wanted,
-                    *where,
-                    block.truth["height"],
-                    block.truth.get("ground_elevation"),
-                )
-            )
+            values.update(self.noise_values(block.noise))
+        values.update(self.view_values(where, block.truth))
         for name in names:
             writer.write(name, *where, values[name])
 
 
-def _render_and_write(
+def _render(
     run: _Run,
-    writer: ZarrWriter,
-    names: set[str],
-    accumulator: EnvironmentAccumulator,
     render: Callable[[Window], RenderTile],
+    take: Callable[[Window, RenderTile], None],
     tell: run_pipeline.Progress,
     check_cancelled: Callable[[], None] | None,
     tile_order: run_pipeline.TileOrder | None,
 ) -> None:
-    """Every tile traced; every block assembled and written as soon as it is full."""
+    """Every tile traced and handed to ``take``."""
     renderer = run.made.renderer
     tiles = renderer.windows()
     order = tiles if tile_order is None else list(tile_order(tiles))
     workers = renderer.workers
-    height, width = run.height, COLUMN_GROUP_WIDTH
-    blocks: dict[tuple[int, int], _Block] = {}
     pool = ThreadPoolExecutor(workers)
     try:
         for start in range(0, len(order), workers):
@@ -271,26 +283,47 @@ def _render_and_write(
                 check_cancelled()
             for window, future in zip(group, pending, strict=True):
                 tile = future.result()
-                accumulator.add(tile.transfer)
                 largest = np.fmax.reduce(tile.transfer.k_sky[0], axis=None, initial=1.0)
                 run.k_iso_max = max(run.k_iso_max, float(largest))
-                last_row = window.row + window.rows - 1
-                last_column = window.column + window.columns - 1
-                for i in range(window.row // height, last_row // height + 1):
-                    for j in range(window.column // width, last_column // width + 1):
-                        at = Window(
-                            i * height,
-                            j * width,
-                            min(height, run.rows - i * height),
-                            min(width, run.columns - j * width),
-                        )
-                        if (i, j) not in blocks:
-                            blocks[i, j] = run.new_block(at, tile)
-                        run.put(blocks[i, j], at, window, tile)
-                        if blocks[i, j].missing == 0:
-                            run.write(writer, at, blocks.pop((i, j)), names)
+                take(window, tile)
     finally:
         pool.shutdown(cancel_futures=True)
+
+
+class _Columns:
+    """Tiles gathered into blocks of a tile's rows and a column group, each assembled and
+    written as soon as it is full."""
+
+    def __init__(
+        self,
+        run: _Run,
+        writer: ZarrWriter,
+        names: set[str],
+        accumulator: EnvironmentAccumulator,
+    ) -> None:
+        self.run, self.writer, self.names = run, writer, names
+        self.accumulator = accumulator
+        self.blocks: dict[tuple[int, int], _Block] = {}
+
+    def take(self, window: Window, tile: RenderTile) -> None:
+        run = self.run
+        self.accumulator.add(tile.transfer)
+        height, width = run.height, COLUMN_GROUP_WIDTH
+        last_row = window.row + window.rows - 1
+        last_column = window.column + window.columns - 1
+        for i in range(window.row // height, last_row // height + 1):
+            for j in range(window.column // width, last_column // width + 1):
+                at = Window(
+                    i * height,
+                    j * width,
+                    min(height, run.rows - i * height),
+                    min(width, run.columns - j * width),
+                )
+                if (i, j) not in self.blocks:
+                    self.blocks[i, j] = run.new_block(at, tile)
+                run.put(self.blocks[i, j], at, window, tile)
+                if self.blocks[i, j].missing == 0:
+                    run.write(self.writer, at, self.blocks.pop((i, j)), self.names)
 
 
 def execute_streamed(
@@ -317,6 +350,9 @@ def execute_streamed(
             environment = first.environment
         else:  # stated: nothing is taken from the accumulator
             environment = run_pipeline._environment(plan, made.tables, accumulator)
+        if plan.blur is not None:  # pixels are assembled where they were traced, margin too
+            traced = plan.traced_camera
+            environment = replace(environment, image_shape=(traced.rows, traced.columns))
         run = _Run(plan, made, environment, max(w.rows for w in renderer.windows()))
         layers = run.layers()
         names = tuple(layer.name for layer in layers)
@@ -328,16 +364,12 @@ def execute_streamed(
             )
             started = None if live is None else live.started(renderer, made.tables)
             render = renderer.render if started is None else started.watch(renderer.render)
-            _render_and_write(
-                run,
-                writer,
-                set(names),
-                accumulator,
-                render,
-                tell,
-                check_cancelled,
-                tile_order,
-            )
+            gathered: _Columns | BlurredRows
+            if plan.blur is None:
+                gathered = _Columns(run, writer, set(names), accumulator)
+            else:
+                gathered = BlurredRows(run, writer, set(names), accumulator, plan.blur)
+            _render(run, render, gathered.take, tell, check_cancelled, tile_order)
             clock.lap("render")
             if live is not None:
                 live.stage("finishing")
@@ -382,7 +414,7 @@ def _first_pass_record(
         plan,
         made.tables,
         (run.environment, run.assembler),
-        (true, assembler),
+        (replace(true, image_shape=run.environment.image_shape), assembler),
         run.k_iso_max,
     )
     total = np.zeros(plan.band_set.n_bands)

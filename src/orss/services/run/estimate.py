@@ -399,16 +399,21 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    streamed = blur.is_identity and "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
+    streamed = "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
     beside = memory_beside_renderer(pixels)
     if streamed and run.surroundings is None:  # a glint pass at full size is not counted
         small = first_pass_size(camera.rows, camera.columns, samples, False)
         seconds += small[0] * small[1] * small[2] / _SAMPLES_PER_S
     if streamed:
-        # the blocks in work and, at most, one row of unfinished chunks of every layer
-        block = min(pixels, _STREAM_BLOCK_PIXELS) * scratch
+        # at most one row of unfinished chunks of every layer
         chunk_row = min(camera.rows, 256) * camera.columns * output
-        beside = 4 * STRIP_BYTES + 2 * block + chunk_row + pixels * _STREAM_PIXEL_BYTES
+        if blur.is_identity:  # the blocks in work
+            work = 2 * min(pixels, _STREAM_BLOCK_PIXELS) * scratch
+        else:  # rows of tiles and the margin, at the full width, held and gathered
+            held = 2 * 128 + 2 * blur.margin(camera.rows, camera.columns)
+            sharp = 4 * bands * (2 if "dn" in outputs else 1) + noisy * 4 * 4 * (1 + bases)
+            work = 2 * min(traced.rows, held) * traced.columns * sharp
+        beside = 4 * STRIP_BYTES + work + chunk_row + pixels * _STREAM_PIXEL_BYTES
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
