@@ -29,9 +29,10 @@ export function DataList() {
             <span>
               {item.title}
               {!present(item) && <span className="ui-label"> · not here</span>}
+              {item.state === 'included' && <span className="ui-label"> · included</span>}
             </span>
             <Info title={item.title}>
-              <Sources items={[item]} untitled />
+              <Sources items={[item]} untitled credit />
               {item.notice && <p>{item.notice}</p>}
             </Info>
           </li>

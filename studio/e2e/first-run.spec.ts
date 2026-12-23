@@ -303,7 +303,10 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await page.getByRole('button', { name: /caveats?, worst/ }).click();
     await page.locator('summary', { hasText: 'Preview quality' }).click();
     await expect(page.getByText(/Preview: coarse pixels/)).toBeVisible();
+    // The pointer away first: left over the mark, it opens the note again, over what comes next.
+    await page.mouse.move(0, 0);
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('group', { name: 'Caveats' })).toBeHidden();
     await openDisplay(page);
     await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Car park.* · /);
 

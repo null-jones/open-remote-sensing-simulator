@@ -4,7 +4,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -14,7 +14,10 @@ import { expect, freePort, Server, shot, test as base, homeEnv } from './server'
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const PYTHON = path.join(ROOT, '.venv/bin/python');
-const RELEASE = process.env['ORSS_OPENSPECLIB_DIR'] ?? path.join(ROOT, 'data/openspeclib/v0.3.0');
+/** The files of the data release data-v1, as the shipped catalogue pins them
+ * (scripts/build_data_release.py makes them). Without them the journeys that need them skip. */
+const DATA_V1 = process.env['ORSS_DATA_V1'] ?? '';
+const HAS_DATA_V1 = !!DATA_V1 && existsSync(path.join(DATA_V1, 'spectra.parquet'));
 const GAS = process.env['ORSS_GAS_TABLE'] ?? path.join(ROOT, 'data/hitran/gas_table.npz');
 const CAN_RENDER = spawnSync(PYTHON, ['-c', 'import mitsuba']).status === 0;
 
@@ -28,9 +31,12 @@ let folder: string | undefined;
 function files() {
   if (folder) return folder;
   folder = mkdtempSync(path.join(tmpdir(), 'orss-e2e-files-'));
-  const args = ['studio/e2e/data_files.py', folder, ...(existsSync(RELEASE) ? [RELEASE] : [])];
-  const made = spawnSync(PYTHON, args, { cwd: ROOT, encoding: 'utf8' });
+  const made = spawnSync(PYTHON, ['studio/e2e/data_files.py', folder], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
   if (made.status !== 0) throw new Error(made.stderr);
+  if (HAS_DATA_V1) cpSync(DATA_V1, path.join(folder, 'data-v1'), { recursive: true });
   return folder;
 }
 process.on('exit', () => folder && rmSync(folder, { recursive: true, force: true }));
@@ -38,8 +44,10 @@ process.on('exit', () => folder && rmSync(folder, { recursive: true, force: true
 type Control = Record<string, { mode?: string; after?: number; rate?: number }>;
 
 interface Options {
-  /** Spectra that build, from the release; else made-up bytes. */
-  real?: boolean;
+  /** The shipped catalogue and the real files of data-v1; else made-up ones. */
+  shipped?: boolean;
+  /** The application came with the data: nothing to fetch. */
+  included?: boolean;
   /** Also offer the gas table, as a ready-made file. */
   gas?: boolean;
   /** Files whose size the catalogue states wrongly: more than any disk holds. */
@@ -105,12 +113,7 @@ class DataServer extends Server {
       licence: 'CC BY 4.0',
       files: list,
     });
-    const spectra = SPECTRA.map((n) =>
-      file(
-        this.options.real ? `real/${n}` : n,
-        path.join(files(), this.options.real ? 'real' : '', n),
-      ),
-    );
+    const spectra = SPECTRA.map((n) => file(n, path.join(files(), n)));
     const gas = this.options.gas && existsSync(GAS);
     if (gas) writeFileSync(path.join(files(), 'gas_table.npz'), readFileSync(GAS));
     return {
@@ -149,14 +152,23 @@ class DataServer extends Server {
     return spawn(PYTHON, ['studio/e2e/data_server.py', this.written, ...this.args()], {
       cwd: ROOT,
       stdio: process.env['ORSS_E2E_LOG'] ? 'inherit' : 'ignore',
-      env: { ...env, ...homeEnv(this.home), PYTHONPATH: ROOT },
+      env: {
+        ...env,
+        ...homeEnv(this.home),
+        PYTHONPATH: ROOT,
+        ...(this.options.included ? { ORSS_TEST_INCLUDED: DATA_V1 } : {}),
+      },
     });
   }
 
   override async start() {
     const port = await this.serveFiles();
-    this.written = path.join(this.home, 'catalogue.json');
-    writeFileSync(this.written, JSON.stringify(this.catalogue(port)));
+    if (this.options.shipped || this.options.included)
+      this.written = `shipped@http://127.0.0.1:${port}/data-v1`;
+    else {
+      this.written = path.join(this.home, 'catalogue.json');
+      writeFileSync(this.written, JSON.stringify(this.catalogue(port)));
+    }
     await super.start();
   }
 
@@ -299,9 +311,9 @@ base('failure: a full disk is said plainly', async ({ page }) => {
 });
 
 base('what is missing has the button where it is missing', async ({ page }) => {
-  // With the release, spectra that build, so that the colours can be seen to arrive.
-  const real = existsSync(RELEASE);
-  await withServer({ real }, async (server) => {
+  // With the real files, spectra that build, so that the colours can be seen to arrive.
+  const real = HAS_DATA_V1;
+  await withServer({ shipped: real }, async (server) => {
     await page.goto(server.url);
     await page.getByRole('button', { name: 'Car park example' }).click();
     await expect(spectraNote(page)).toContainText('This scene needs material spectra.');
@@ -336,7 +348,9 @@ base('what is missing has the button where it is missing', async ({ page }) => {
     // The page updates by itself.
     await expect(spectraNote(page)).toHaveCount(0, { timeout: 60_000 });
     if (real) await expect(view.getByText('Colours missing')).toHaveCount(0, { timeout: 90_000 });
-    await expect(sunNote(page)).toContainText('No measured sun.');
+    await expect(sunNote(page)).toContainText(
+      real ? 'No measured sun or gas bands.' : 'No measured sun.',
+    );
     await expect(sunNote(page).getByRole('button', { name: /^Get data · / })).toBeVisible();
     await looks(page, 'd2-sun');
     await sunNote(page)
@@ -387,14 +401,13 @@ base('About lists the data, with size, licence and source behind the mark', asyn
 });
 
 base('from an empty computer to a simulated car park', async ({ page }) => {
-  base.skip(
-    !CAN_RENDER || !existsSync(RELEASE),
-    'needs Mitsuba and the OpenSpecLib release (for spectra that build)',
-  );
+  base.skip(!CAN_RENDER || !HAS_DATA_V1, 'needs Mitsuba and the data-v1 files');
   base.setTimeout(600_000);
-  await withServer({ real: true, gas: true }, async (server) => {
+  await withServer({ shipped: true }, async (server) => {
     await page.goto(server.url);
-    await expect(line(page)).toBeVisible();
+    // Spectra, sun and gas table; the extras are not counted.
+    await expect(getData(page)).toHaveText('Get data · 22 MB');
+    await looks(page, 'd6-shipped-start');
     await getData(page).click();
     await expect(ready(page)).toBeVisible({ timeout: 60_000 });
     await expect(line(page)).toHaveCount(0);
@@ -441,5 +454,45 @@ base('a picture made without them offers them for the next one', async ({ page }
     await looks(page, 'd2-look-caveat');
     await inside.getByRole('button', { name: /^Get data · / }).click();
     await expect(ready(page)).toBeVisible({ timeout: 60_000 });
+  });
+});
+
+base('everything came with the application: nothing to get, and it is said', async ({ page }) => {
+  base.skip(!CAN_RENDER || !HAS_DATA_V1, 'needs Mitsuba and the data-v1 files');
+  base.setTimeout(400_000);
+  await withServer({ included: true }, async (server) => {
+    await page.goto(server.url);
+    await expect(page.getByRole('button', { name: 'Car park example' })).toBeVisible();
+    await expect(line(page)).toHaveCount(0);
+    await expect(getData(page)).toHaveCount(0);
+    await looks(page, 'd7-included-start');
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    await expect(page.getByRole('button', { name: 'Simulate' })).toBeEnabled({
+      timeout: 120_000,
+    });
+    await expect(spectraNote(page)).toHaveCount(0);
+    await expect(sunNote(page)).toHaveCount(0);
+    await expect(page.getByText('Colours missing')).toHaveCount(0);
+    await expect(getData(page)).toHaveCount(0);
+    await looks(page, 'd7-included-set-up');
+
+    await page.getByRole('button', { name: 'About ORSS' }).click();
+    const about = page.getByRole('dialog');
+    await expect(about.getByRole('button', { name: /^Get data · / })).toHaveCount(0);
+    for (const [title, credit, licence] of [
+      ['material spectra (starter pack)', 'spectra.NOTICE.txt', 'mixed, by file'],
+      ['TSIS-1 HSRS measured solar spectrum', 'Coddington', 'CC BY 4.0'],
+      ['gas absorption table', 'HITRAN2024', 'see the notice'],
+    ]) {
+      const entry = about.getByRole('listitem').filter({ hasText: title! });
+      await expect(entry).toContainText('· included');
+      await entry.getByRole('button', { name: new RegExp('^About ') }).click();
+      await expect(entry).toContainText(credit!);
+      await expect(entry).toContainText(licence!);
+      await expect(entry.getByRole('link', { name: 'Source' })).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+    await looks(page, 'd7-included-about');
+    expect(server.requests).toEqual([]);
   });
 });

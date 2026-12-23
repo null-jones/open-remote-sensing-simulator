@@ -22,8 +22,10 @@ export function GetData({ kinds, kind }: { kinds?: readonly Provides[]; kind?: '
   );
 }
 
-/** Size, licence and source of each set, and why one cannot be got. */
-export function Sources({ items, untitled }: { items: readonly Item[]; untitled?: boolean }) {
+/** Size, licence and source of each set, and why one cannot be got; with `credit`, also whom
+ * to credit for it. */
+export function Sources(props: { items: readonly Item[]; untitled?: boolean; credit?: boolean }) {
+  const { items, untitled, credit } = props;
   return (
     <>
       {items.map((item) => (
@@ -37,6 +39,13 @@ export function Sources({ items, untitled }: { items: readonly Item[]; untitled?
           {/* A blocked set's size is what building it would download: it says nothing here. */}
           {!item.blocked && item.bytes != null && <>{megabytes(item.bytes)} · </>}
           {item.licence}
+          {credit &&
+            [...new Set((item.files ?? []).map((f) => f.citation))].map((c) => (
+              <span key={c}>
+                <br />
+                {c}
+              </span>
+            ))}
           {item.blocked && (
             <>
               <br />
