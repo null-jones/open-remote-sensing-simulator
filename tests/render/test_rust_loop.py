@@ -14,7 +14,7 @@ import types
 import numpy as np
 import pytest
 
-from orss.render import streams
+from orss.render import sampling, streams
 
 
 @pytest.fixture(scope="module")
@@ -48,3 +48,33 @@ def test_streams_and_numbers_are_the_same_bytes(core: types.ModuleType, key: int
         )
         assert of.tobytes() == wanted.tobytes()
         assert numbers.tobytes() == streams.uniform(wanted, bounce, purpose, count).tobytes()
+
+
+# -- step 2: nets -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("samples", [1, 3, 4, 16, 64])
+@pytest.mark.parametrize("linked", [(), (1,), (1, 2, 4)])
+def test_nets_are_the_same_bytes(
+    core: types.ModuleType, samples: int, linked: tuple[int, ...]
+) -> None:
+    """WP-1.16d1 equality, nets (linked groups and split replicates too): same bytes."""
+    key = 987654321987
+    pixels = np.array([0, 1, 17, 4095, 2**33 + 7], np.uint64)
+    size = 1 << (samples - 1).bit_length()
+    if linked and size < 4:
+        pytest.skip("linking needs at least one point in each of the four groups")
+    nets = [sampling.ScrambledNet(key, pixels, samples, n) for n in (0, *linked)]
+    if linked:
+        sampling.link_blocks(key, pixels, nets[0], list(zip(linked, nets[1:], strict=True)), 4)
+    net = nets[-1]
+    at = np.repeat(np.arange(len(pixels)), size)
+    sample = np.tile(np.arange(size), len(pixels))
+    for replicate in (0, 1, 3):
+        order = np.zeros(len(at), np.int64)
+        points = np.zeros((len(at), 2), np.float32)
+        core.net_points(key, pixels, samples, [0, *linked], replicate, order, points.ravel())
+        assert order.tobytes() == net.order[at, sample].astype(np.int64).tobytes()
+        which = np.full(len(at), replicate)
+        wanted = sampling.nested_points(net, at, sample, which, 4)
+        assert points.tobytes() == wanted.tobytes()

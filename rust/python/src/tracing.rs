@@ -1,6 +1,7 @@
 //! The tracing loop of plain scenes (WP-1.16d1) as Python sees it: the pieces that the tests
 //! compare against the Python tracer, and the loop itself.
 
+use orss_kernel::net::{self, Net, Sobol};
 use orss_kernel::stream;
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
@@ -52,7 +53,61 @@ fn stream_numbers(
     numbers.copy_from_slice(py, &values)
 }
 
+/// Net number `numbers[0]` of each of `pixels` and, linked to it in blocks of a quarter, those
+/// of `numbers[1..]`: the point of replicate `replicate` of every sample of the last one, written
+/// into `out` (pixels * points * 2), and its order into `order` (pixels * points).
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+fn net_points(
+    py: Python<'_>,
+    key: u64,
+    pixels: PyBuffer<u64>,
+    samples: usize,
+    numbers: Vec<u64>,
+    replicate: usize,
+    order: PyBuffer<i64>,
+    out: PyBuffer<f32>,
+) -> PyResult<()> {
+    let pixels = copy_in(py, &pixels)?;
+    let size = samples.max(1).next_power_of_two();
+    let count = pixels.len() * size;
+    if numbers.is_empty() || order.item_count() != count || out.item_count() != 2 * count {
+        return Err(input_error("out", "has the wrong length"));
+    }
+    if replicate >= 16 {
+        return Err(input_error("replicate", "must be below 16"));
+    }
+    let mut placed = zeros::<i64>(count)?;
+    let mut values = zeros::<f32>(2 * count)?;
+    detached(py, || {
+        let mut nets = numbers
+            .iter()
+            .map(|&number| Net::new(key, &pixels, samples, number))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (first, rest) = nets.split_at_mut(1);
+        if !rest.is_empty() {
+            let mut others: Vec<(u64, &mut Net)> =
+                numbers[1..].iter().copied().zip(rest.iter_mut()).collect();
+            net::link_blocks(key, &pixels, &first[0], &mut others, 4)?;
+        }
+        let net = &nets[nets.len() - 1];
+        let sobol = Sobol::new(size * (replicate + 1));
+        for p in 0..pixels.len() {
+            for s in 0..size {
+                let at = p * size + s;
+                placed[at] = net.index(p, s) as i64;
+                let point = net.nested_point(p, s, replicate, &sobol);
+                values[2 * at..2 * at + 2].copy_from_slice(&point);
+            }
+        }
+        Ok(())
+    })?;
+    order.copy_from_slice(py, &placed)?;
+    out.copy_from_slice(py, &values)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stream_numbers, m)?)?;
+    m.add_function(wrap_pyfunction!(net_points, m)?)?;
     Ok(())
 }

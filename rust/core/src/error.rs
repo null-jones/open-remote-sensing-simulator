@@ -11,6 +11,10 @@ pub enum Error {
     Number(&'static str),
     /// An array of the wrong length.
     Length(&'static str),
+    /// An index that points outside its table.
+    Index(&'static str),
+    /// More than the core takes, or more memory than it may use.
+    Limit(&'static str),
 }
 
 impl Error {
@@ -18,7 +22,7 @@ impl Error {
     pub fn parameter(&self) -> &'static str {
         match self {
             Self::Point => "points_m",
-            Self::Number(name) | Self::Length(name) => name,
+            Self::Number(name) | Self::Length(name) | Self::Index(name) | Self::Limit(name) => name,
         }
     }
 
@@ -28,6 +32,8 @@ impl Error {
             Self::Point => "must be finite and within +/-1e+08 m",
             Self::Number(_) => "must be a number (a step must be above 0)",
             Self::Length(_) => "has the wrong length",
+            Self::Index(_) => "has an index outside its table",
+            Self::Limit(_) => "is beyond what the core takes",
         }
     }
 }

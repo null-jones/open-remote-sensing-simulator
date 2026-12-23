@@ -8,6 +8,7 @@
 //! fuse a multiplication and an addition.
 
 mod error;
+pub mod net;
 pub mod noise;
 pub mod stream;
 
