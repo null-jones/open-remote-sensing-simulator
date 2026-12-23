@@ -14,6 +14,7 @@ it raises :class:`~orss.errors.SceneBuildError` naming the element.
 import copy
 import dataclasses
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -36,10 +37,16 @@ from orss.services.osm_scene.buildings import (
     rows_of,
     terraces_of,
 )
-from orss.services.osm_scene.ground import build_ground, road_width, shared_corners
+from orss.services.osm_scene.footprints import Footprints
+from orss.services.osm_scene.ground import (
+    build_ground,
+    drawn_footprints,
+    road_width,
+    shared_corners,
+)
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
-from orss.services.osm_scene.parking import CarPark, car_parks, furnish
+from orss.services.osm_scene.parking import CarPark, bays_in, car_parks, furnish
 from orss.services.osm_scene.planting import plant
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
@@ -188,6 +195,7 @@ def _build(
     detail: _Detail,
     parks: Sequence[CarPark],
     library: AssetLibrary | None,
+    drawn: Footprints,
 ) -> BuiltScene:
     report = copy.deepcopy(prepared)
     use = Materials()
@@ -197,21 +205,24 @@ def _build(
         underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches,
     )  # fmt: skip
     if not detail.pitched:
-        solids = [dataclasses.replace(s, gable=None) for s in solids]
+        solids = [
+            dataclasses.replace(s, gable=None, top_m=s.flat_top_m) if s.gable else s for s in solids
+        ]
     objects, object_sources = build_objects(solids, seed, use, report, detail.tolerance_m, shared)
     recipe = RecipeMaterials(
         RecipeParams(seed=seed, condition=options.wear, pixel_m=options.pixel_m)
     )
     added = furnish(
         parks, seed, options.occupancy, options.wear, options.pixel_m, library, use, recipe,
-        report,
+        report, rect_m,
     )  # fmt: skip
     planted, dropped = plant(
         features, rect_m, seed, library, options.pixel_m, recipe, parks, gardens, added.objects,
-        len(objects), detail.scatter, options.assume_planting, report,
+        len(objects), detail.scatter, options.assume_planting, report, drawn, use,
     )  # fmt: skip
     if dropped:
-        report.note(f"{len(dropped)} car(s) left out: they would reach into water or a building")
+        where = "a building, water, a way or a hedge"
+        report.note(f"{len(dropped)} car(s) left out: they would reach into {where}")
     for key, value in recipe.table.items():  # ours win where a role has one id in both
         use.table.setdefault(key, value)
     standing = {n: e for n, e in added.objects.items() if n not in dropped}
@@ -324,8 +335,11 @@ def build_scene(
     options = options or BuilderOptions()
     prepared = BuildReport()
     solids = prepare_buildings(features, seed, options, prepared, terraces, rows)
-    parks = car_parks(features, prepared) if options.car_parks else []
-    cars = sum(round(options.occupancy * len(park.bays)) for park in parks)
+    drawn = drawn_footprints(features, options)
+    for solid in solids:
+        drawn.area("building", solid.outline, solid.holes)
+    parks = car_parks(features, drawn, prepared) if options.car_parks else []
+    cars = round(options.occupancy * bays_in(parks, rect_m))
     if len(solids) + cars > MAX_OBJECTS:
         raise SceneTooLargeError(
             f"{len(solids)} buildings and {cars} cars are above the limit of {MAX_OBJECTS} "
@@ -338,7 +352,9 @@ def build_scene(
         given_up.append("pitched roofs are built flat to fit the limits")
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
-        built = _build(features, solids, prepared, rect_m, seed, chosen, detail, parks, library)
+        built = _build(
+            features, solids, prepared, rect_m, seed, chosen, detail, parks, library, drawn
+        )
         issues = check_data(built.document, "scene").issues
         errors = [i for i in issues if i.severity == "error"]
         if not errors:
@@ -360,6 +376,15 @@ def build_scene(
 
 
 def _check_bbox(bbox: tuple[float, float, float, float]) -> None:
+    given: object = bbox  # a caller may pass anything
+    if not (
+        isinstance(given, tuple | list)
+        and len(given) == 4
+        and all(isinstance(v, numbers.Real) and not isinstance(v, bool) for v in given)
+    ):
+        raise InvalidGeoValueError(
+            "bbox", "must be four numbers (south, west, north, east), in degrees"
+        )
     south, west, north, east = bbox
     if not all(map(math.isfinite, bbox)):
         raise InvalidGeoValueError("bbox", "must be four finite numbers, south west north east")
@@ -452,6 +477,12 @@ def scene_from_extract(
     notes = []
     if not any(getattr(features, name) for name in _CATEGORIES):
         if not options.allow_empty:
+            left_out = features.report()[:3]
+            if left_out:
+                raise SceneEmptyError(
+                    "nothing in the bbox can be built (or set allow_empty); left out: "
+                    + "; ".join(left_out)
+                )
             raise SceneEmptyError(
                 "nothing in the extract touches the bbox: check the box, or set allow_empty"
             )

@@ -8,6 +8,7 @@ and the cars in them are is invented, by the car park recipe's placement
 import functools
 import itertools
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -21,9 +22,11 @@ from orss.scene.recipes.parking.site import DIMS, Aisle, Bay, Run, Site, fill, p
 from orss.scene.spec.surfaces import MAX_CENTERS, MAX_STROKES
 from orss.services.osm_scene import geometry
 from orss.services.osm_scene.buildings import element_key, element_rng
+from orss.services.osm_scene.footprints import Footprints
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.report import BuildReport
 
+Rectangle = tuple[float, float, float, float]
 STANDARD = "nl"
 _STRAIGHT_M = 0.6  # a bend that leaves the chord by less than this is one straight aisle
 _SHORTEST_AISLE_M = 8.0
@@ -123,30 +126,24 @@ def _place(
     aisles: Sequence[Aisle],
     runs: Sequence[Run],
     door: geometry.Point,
-    blocked: Sequence[Sequence[geometry.Point]],
+    drawn: Footprints,
+    holes: Sequence[Sequence[geometry.Point]],
     trees: Sequence[geometry.Point],
     accessible: int,
 ) -> list[Bay]:
-    """The bays that fit, clear of buildings, holes and mapped trees."""
+    """The bays that fit, clear of all that is drawn, of holes and of mapped trees."""
     found = fill(outline, aisles, runs, DIMS[STANDARD], door, accessible=accessible)
     return [
         bay
         for bay in found.bays
-        if not _touches(bay, blocked)
+        if drawn.free(bay.polygon)
+        and not _touches(bay, holes)
         and not any(geometry.inside(tree, bay.polygon) for tree in trees)
     ]
 
 
-def car_parks(features: Features, report: BuildReport) -> list[CarPark]:
-    """The car parks on the ground, with their bays."""
-    blocks = [list(p.outer) for b in features.buildings if not b.part for p in b.polygons]
-    blocks += [list(p.outer) for w in features.water_areas for p in w.polygons]
-    for barrier in features.barriers:
-        if barrier.kind == "hedge":
-            blocks += _strips(barrier.line, 0.2)
-    for water in features.water_lines:
-        if not water.source.tunnel:
-            blocks += _strips(water.line, water.width_m or 1.5)
+def car_parks(features: Features, drawn: Footprints, report: BuildReport) -> list[CarPark]:
+    """The car parks on the ground, with their bays; no bay on anything ``drawn``."""
     trees = [t.position for t in features.trees]
     trees += [s.position for s in features.standing if s.value == "street_lamp" and not s.on_road]
     parks: list[CarPark] = []
@@ -172,18 +169,23 @@ def car_parks(features: Features, report: BuildReport) -> list[CarPark]:
                 runs = [Run(r.aisle, r.side, r.s0, r.s1, angle) for r in runs]
             door = _door(features, outline)
             holes = [list(h) for h in polygon.holes]
-            near = [r for r in (*blocks, *holes) if _near(r, outline)]
-
-            place = functools.partial(_place, outline, aisles, runs, door, near, trees)
+            capacity = _capacity(source, report)
+            if capacity == 0:
+                report.note(f"{source.kind} {source.id}: capacity is 0, no bays drawn")
+                continue
+            place = functools.partial(_place, outline, aisles, runs, door, drawn, holes, trees)
             count = len(place(0))
             bays = place(accessible_bays(count)) if count else []
-            capacity = source.tags.get("capacity", "")
-            limited = capacity.isdigit() and int(capacity) < len(bays)
+            limited = capacity is not None and capacity < len(bays)
             if limited:
-                bays = sorted(bays, key=lambda b: math.dist(b.centre, door))[: int(capacity)]
+                bays = sorted(bays, key=lambda b: math.dist(b.centre, door))[:capacity]
             if not bays:
                 report.note(f"{source.kind} {source.id}: no parking bay fits, none drawn")
                 continue
+            if capacity is not None and capacity > len(bays):
+                report.note(
+                    f"{source.kind} {source.id}: {capacity} bays mapped, only {len(bays)} fit"
+                )
             report.note(
                 f"{source.kind} {source.id}: {len(bays)} parking bays laid out "
                 f"({'from capacity' if limited else 'as many as fit'}, along "
@@ -191,27 +193,19 @@ def car_parks(features: Features, report: BuildReport) -> list[CarPark]:
                 "invented, not mapped"
             )
             parks.append(CarPark(source, outline, tuple(aisles), tuple(bays), door, mapped))
+    if parks:
+        report.note("parking bays are of the Dutch size, whatever the country")
     return parks
 
 
-def _strips(line: Sequence[geometry.Point], width_m: float) -> list[list[geometry.Point]]:
-    """A quadrilateral for each segment of a line with a width."""
-    out = []
-    for a, b in itertools.pairwise(line):
-        length = math.dist(a, b)
-        if not length:
-            continue
-        nx = -(b[1] - a[1]) / length * width_m / 2
-        ny = (b[0] - a[0]) / length * width_m / 2
-        out.append([(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny),
-                    (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)])  # fmt: skip
-    return out
-
-
-def _near(ring: Sequence[geometry.Point], outline: Sequence[geometry.Point]) -> bool:
-    ax, ay = [p[0] for p in ring], [p[1] for p in ring]
-    bx, by = [p[0] for p in outline], [p[1] for p in outline]
-    return min(ax) <= max(bx) and max(ax) >= min(bx) and min(ay) <= max(by) and max(ay) >= min(by)
+def _capacity(source: Source, report: BuildReport) -> int | None:
+    value = source.tags.get("capacity", "")
+    if not value:
+        return None
+    if re.fullmatch(r"\s*\d{1,6}\s*", value, re.ASCII):
+        return int(value)
+    report.note(f"{source.kind} {source.id}: capacity {value[:20]!r} is not a count, ignored")
+    return None
 
 
 def _by_row(park: CarPark, seed: int, occupancy: float) -> list[tuple[list[Bay], float]]:
@@ -289,6 +283,39 @@ def bay_lines(parks: Sequence[CarPark], width_m: float = 0.12) -> list[dict[str,
     return strokes
 
 
+def _in(at: Sequence[float], rect_m: Rectangle) -> bool:
+    return rect_m[0] <= at[0] <= rect_m[2] and rect_m[1] <= at[1] <= rect_m[3]
+
+
+def bays_in(parks: Sequence[CarPark], rect_m: Rectangle) -> int:
+    return sum(_in(b.centre, rect_m) for p in parks for b in p.bays)
+
+
+def _clipped(strokes: list[dict[str, Any]], rect_m: Rectangle) -> list[dict[str, Any]]:
+    """Straight strokes cut to the rectangle; those outside it are left out."""
+    out = []
+    for stroke in strokes:
+        start, end = stroke["start_m"], stroke["end_m"]
+        low, high = 0.0, 1.0
+        for axis in (0, 1):
+            step = end[axis] - start[axis]
+            for bound, sign in ((rect_m[axis], 1.0), (rect_m[axis + 2], -1.0)):
+                room = sign * (start[axis] - bound)
+                if step == 0:
+                    if room < 0:
+                        low, high = 1.0, 0.0
+                elif sign * step > 0:
+                    low = max(low, -room / (sign * step))
+                else:
+                    high = min(high, -room / (sign * step))
+        ends = [
+            [geometry.mm(start[k] + (end[k] - start[k]) * t) for k in (0, 1)] for t in (low, high)
+        ]
+        if low < high and math.dist(*ends) > 0.05:
+            out.append({**stroke, "start_m": ends[0], "end_m": ends[1]})
+    return out
+
+
 @dataclass(frozen=True)
 class Furnished:
     """What the car parks add to a scene."""
@@ -309,8 +336,12 @@ def furnish(
     use: Materials,
     recipe: RecipeMaterials,
     report: BuildReport,
+    rect_m: Rectangle,
 ) -> Furnished:
     """The bay lines, drips, oil stains and cars of the car parks. All of it is invented.
+
+    Laid out over each whole car park, then cut to ``rect_m``: a car whose centre is outside
+    goes, one across the edge stays whole, lines and stains are clipped.
 
     ``recipe`` is the recipes' materials table of the cars."""
     if not parks:
@@ -331,9 +362,12 @@ def furnish(
                 prefix=f"park_{element_key(source)}_{len(objects)}_{row}_",
             )  # fmt: skip
             for name, entry in parked.objects:
+                if not _in(entry["transform"]["translation_m"], rect_m):
+                    continue
                 objects[name] = entry
                 sources[name] = source
             stains += parked.stains
+    stains = [s for s in stains if _in(s, rect_m)]
     layers: list[dict[str, Any]] = []
     if stains:
         layers.append(
@@ -341,14 +375,14 @@ def furnish(
              "centers_m": stains[:MAX_CENTERS], "diameter_m": [0.2, 0.6],
              "strength": [0.15, 0.45], "softness": 0.7, "droplets": 8, "scatter_m": 0.2}
         )  # fmt: skip
-    drips = drip_lines(parks, seed)
+    drips = _clipped(drip_lines(parks, seed), rect_m)
     for start in range(0, len(drips), MAX_STROKES):
         layers.append(
             {"type": "markings", "name": f"drip_lines_{start // MAX_STROKES + 1}",
              "material": use("oil"), "wear": 0.6,
              "strokes": drips[start : start + MAX_STROKES]}
         )  # fmt: skip
-    strokes = bay_lines(parks)
+    strokes = _clipped(bay_lines(parks), rect_m)
     for start in range(0, len(strokes), MAX_STROKES):
         layers.append(
             {"type": "markings", "name": f"bay_lines_{start // MAX_STROKES + 1}",

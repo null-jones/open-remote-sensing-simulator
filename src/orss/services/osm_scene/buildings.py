@@ -147,6 +147,8 @@ class Solid:
     commercial: bool = False
     """Of a commercial value, or in commercial or industrial land use."""
     gable: gables.Gable | None = None
+    flat_top_m: float = 0.0
+    """``top_m`` of the same building without its gable."""
 
     @property
     def key(self) -> ElementKey:
@@ -252,8 +254,11 @@ def _set_height(
         top, solid.assumed = inherited.top_m, inherited.assumed
     else:
         kind = height_kind(b.value, b.source.tags)
-        source = b.source
         first = terraces.get(solid.key, solid.key)
+        small = geometry.ring_area(solid.outline) < assumptions.SMALL_M2.value
+        if b.value == "yes" and small and first == solid.key and not b.part:
+            kind = "shed"
+        source = b.source
         if first != solid.key and not base:
             source = replace(source, kind=first[0], id=first[1], index=None)
         spread = options.height_spread
@@ -493,9 +498,7 @@ def _set_gables(
         if fitted is None:
             continue
         eave, solid.gable = fitted
-        solid.top_m = geometry.mm(eave)
-        if b.roof_shape is None:
-            report.tally("buildings: roof shape", True, solid.key)
+        solid.flat_top_m, solid.top_m = solid.top_m, geometry.mm(eave)
 
 
 def _terraces_by_walls(solids: Sequence[Solid]) -> dict[ElementKey, ElementKey]:
@@ -650,7 +653,7 @@ def build_objects(
     roofs: dict[str, list[tuple[Ring, list[Ring]]]] = {}
     objects: dict[str, Any] = {}
     sources: dict[str, Source] = {}
-    shaped = 0
+    shaped, gabled = 0, 0
     for instance, solid in enumerate(solids, start=1):
         building, source = solid.building, solid.building.source
         element = (source.kind, source.id)
@@ -666,6 +669,10 @@ def build_objects(
             _simplified(solid, shared, tolerance_m) if tolerance_m else (solid.outline, solid.holes)
         )
         tags = source.tags
+        report.tally("buildings: roof shape", building.roof_shape is None, element)
+        if solid.gable is not None:
+            report.tally("buildings: roof pitch", True, element)
+            gabled += building.roof_shape is None
         if solid.gable is None and (
             building.roof_shape not in (None, "flat")
             or "roof:height" in tags
@@ -733,5 +740,7 @@ def build_objects(
                 sources[label] = source
     if shaped:
         report.note(f"{shaped} mapped roof shape(s) built flat")
+    if gabled:
+        report.note(f"{gabled} of the assumed roofs are gables, the rest flat")
     _roofs(use, roofs)
     return objects, sources

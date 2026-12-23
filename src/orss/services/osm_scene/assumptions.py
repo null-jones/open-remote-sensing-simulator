@@ -24,6 +24,7 @@ GAP_M = Assumed(
 )
 YARD_M = Assumed(15.0, "assumed: unmapped ground this near a commercial building is a yard")
 GARDEN_M = Assumed(12.0, "assumed: unmapped ground this near another building is a garden")
+SMALL_M2 = Assumed(40.0, "assumed: a smaller plain building=yes with no height is a shed")
 LARGE_ROOF_M2 = Assumed(1000.0, "assumed: a larger flat roof of a commercial building is light")
 SEAM_SPACING_M = Assumed(1.0, "assumed: the cover width of profiled metal roof sheets")
 SEAM_WIDTH_M = 0.1

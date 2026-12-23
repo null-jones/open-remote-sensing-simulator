@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from orss.osm.features import Area, Features, Polygon, Road, Source
+from orss.osm.features import Area, Features, Polygon, Road, Source, WaterLine
 from orss.scene.recipes._common import curve
 from orss.scene.spec.surfaces import (
     MAX_AREAS,
@@ -22,8 +22,9 @@ from orss.scene.spec.surfaces import (
     MAX_MASK_CORNERS,
     MAX_WIDTH_LINES,
 )
-from orss.services.osm_scene import assumptions, geometry, unmapped
+from orss.services.osm_scene import assumptions, geometry, hedges, unmapped
 from orss.services.osm_scene.buildings import is_large_commercial
+from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.report import BuildReport
@@ -371,8 +372,6 @@ def _classify(
     if category in ("grass", "wood", "wetland", "hedge"):
         key = {"grass": "grass", "wood": "floor", "wetland": "=wetland", "hedge": "floor"}[category]
         report.tally(f"{category} areas: cover mix", True, element)
-        if category == "hedge":
-            report.group("hedges mapped as areas drawn as woodland floor", name)
         return category, category, key, {"cover mix"}
     if category == "sand":
         return category, category, "=sand", set()
@@ -435,16 +434,10 @@ def _ground_areas(features: Features, out: Layers, report: BuildReport,
         )  # fmt: skip
 
 
-def _water(features: Features, out: Layers, report: BuildReport, options: BuilderOptions) -> None:
-    areas = []
-    for lake in features.water_areas:
-        if _buried(lake.source):
-            report.group("water areas under the ground, not drawn", _element(lake.source))
-        else:
-            areas.append((lake.source, lake.polygons))
-    out.areas("water", "water", areas, "water")
-    lines = []
-    assumed: set[ElementKey] = set()
+def _waterways(
+    features: Features, options: BuilderOptions, report: BuildReport
+) -> Iterator[tuple[WaterLine, float, bool]]:
+    """``(line, drawn width, assumed)`` of the waterways that are drawn."""
     for water in features.water_lines:
         source = water.source
         if _buried(source):
@@ -455,9 +448,56 @@ def _water(features: Features, out: Layers, report: BuildReport, options: Builde
             report.group("waterways with a width out of range, assumed instead", _element(source))
             width = None
         report.tally("waterways: width", width is None, (source.kind, source.id))
+        assumed = width is None
         if width is None:
             kind = water.value if water.value in assumptions.WATER_WIDTHS_M else "other"
             width = options.water_width(kind)
+        yield water, width, assumed
+
+
+def drawn_footprints(features: Features, options: BuilderOptions) -> Footprints:
+    """What takes up room on the ground, as it is drawn there: water, roads, paths, pavements
+    and mapped hedges. The builder adds the buildings."""
+    drawn = Footprints()
+    silent = BuildReport()
+    for lake in features.water_areas:
+        if not _buried(lake.source):
+            for polygon in lake.polygons:
+                drawn.area("water", polygon.outer, polygon.holes)
+    for water, width, _ in _waterways(features, options, silent):
+        drawn.line("water", water.line, width)
+    for road in features.roads:
+        if _buried(road.source):
+            continue
+        width, _ = road_width(road, options)
+        drawn.line("path" if road.value in FOOT else "road", road.line, width)
+        if not road.source.bridge:
+            for _, line, pavement in _pavements(road, width, options, silent):
+                drawn.line("pavement", line, pavement)
+    for barrier in features.barriers:
+        if barrier.kind == "hedge":
+            width, _ = hedges.width_of(barrier)
+            drawn.line("hedge", barrier.line, width + 2 * HEDGE_RAGGED_M)
+    for area in features.areas:
+        if area.category == "hedge" and not area.source.underground:
+            for polygon in area.polygons:
+                drawn.area("hedge", polygon.outer, polygon.holes)
+    return drawn
+
+
+def _water(features: Features, out: Layers, report: BuildReport, options: BuilderOptions) -> None:
+    areas = []
+    for lake in features.water_areas:
+        if _buried(lake.source):
+            report.group("water areas under the ground, not drawn", _element(lake.source))
+        else:
+            areas.append((lake.source, lake.polygons))
+    out.areas("water", "water", areas, "water")
+    lines = []
+    assumed: set[ElementKey] = set()
+    for water, width, width_assumed in _waterways(features, options, report):
+        source = water.source
+        if width_assumed:
             assumed.add((source.kind, source.id))
         line = out.line(water.line)
         if width <= assumptions.MAX_LINE_M:
@@ -850,11 +890,18 @@ def build_ground(
     _water(features, out, report, options)
     _wear(_roads(features, out, report, options), out, options, patches)
     gardens = []
+    report.note("the terrain is flat: heights of the ground are not read")
+    if options.wear and any(
+        layer["name"].startswith(("cracks", "patches")) for layer in out.layers
+    ):
+        report.note("the wear of the roads (patches, cracks) is invented")
     if options.unmapped_ground == "auto":
         gardens = _unmapped(features, out, report)
         if not underlay:
             _drop_underlay(out)
     _edges(out, kerbs)
+    if any(layer["name"].startswith(("kerbs", "water_rim")) for layer in out.layers):
+        report.note("kerbs and water rims are assumed")
     x0, y0, x1, y1 = rect_m
     material = {
         "type": "layered",

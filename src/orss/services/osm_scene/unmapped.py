@@ -64,16 +64,30 @@ class Raster:
         return slice(i0, max(i0, i1)), slice(j0, max(j0, j1)), gx, gy
 
     def polygon(self, rings: Sequence[Sequence[Sequence[float]]]) -> tuple[slice, slice, Bools]:
-        """The cells inside the first ring and outside the others (even-odd)."""
+        """The cells inside the first ring and outside the others (even-odd).
+
+        A scanline fill: each edge is visited once for each row it crosses, not once for each
+        cell of the window."""
         i, j, gx, gy = self._window(geometry.bounds(rings[0]))
-        found = np.zeros(gx.shape, bool)
+        rows, columns = gx.shape
+        if not rows or not columns:
+            return i, j, np.zeros(gx.shape, bool)
+        xs, ys = gx[0], gy[:, 0]
+        at_row, before = [], []
         for ring in rings:
             for (ax, ay), (bx, by) in zip(ring, [*ring[1:], ring[0]], strict=True):
-                if ay != by:
-                    found ^= ((ay > gy) != (by > gy)) & (
-                        gx < ax + (gy - ay) * (bx - ax) / (by - ay)
-                    )
-        return i, j, found
+                low, high = np.searchsorted(ys, (min(ay, by), max(ay, by)))
+                if high > low:  # rows with min(ay, by) <= y < max(ay, by)
+                    x = ax + (ys[low:high] - ay) * (bx - ax) / (by - ay)
+                    at_row.append(np.arange(low, high))
+                    before.append(np.searchsorted(xs, x))  # the columns left of the crossing
+        if not at_row:
+            return i, j, np.zeros(gx.shape, bool)
+        row = np.concatenate(at_row)
+        width = columns + 1
+        counts = np.bincount(row * width + np.concatenate(before), minlength=rows * width)
+        upto = np.cumsum(counts.reshape(rows, width), axis=1)
+        return i, j, np.asarray((upto[:, -1:] - upto[:, :-1]) % 2 == 1, bool)
 
     def line(
         self, points: Sequence[Sequence[float]], width_m: float
