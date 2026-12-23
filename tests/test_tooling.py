@@ -719,6 +719,12 @@ def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any,
 
 # --------------------------------------------------------------------- WP-0.5 changed files
 
+#: For the tests that run a script of a task: those run in CI on Linux, and on macOS. On
+#: Windows ``bash`` may be only the stub of an absent WSL.
+runs_task_script = pytest.mark.skipif(
+    sys.platform == "win32", reason="runs a task's bash script, which CI runs on Linux only"
+)
+
 
 def _git(repo: Path, *args: str) -> str:
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
@@ -742,6 +748,7 @@ def _changes(mise: dict[str, Any], repo: Path, event: str, base: str, env: dict[
     return completed.stdout.strip()
 
 
+@runs_task_script
 @pytest.mark.parametrize(
     ("paths", "expected"),
     [
@@ -779,6 +786,7 @@ def test_only_documentation_paths_are_classed_as_docs(
         assert _changes(mise, tmp_path, event, base, clean_subprocess_env) == expected
 
 
+@runs_task_script
 def test_doubtful_changes_are_classed_as_code(
     mise: dict[str, Any], tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:
@@ -825,6 +833,7 @@ def test_check_docs_runs_every_test_file_that_reads_documentation(
         assert (repo_root / name).is_file(), name
 
 
+@runs_task_script
 def test_release_task_runs_the_release_tests_with_at_most_three_workers(
     mise: dict[str, Any], tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:

@@ -71,13 +71,17 @@ def _brace_header(separator: bytes, size: int) -> bytes:
 
 
 def _cpu_seconds(parse: Callable[[bytes], object], data: bytes) -> float:
-    """Processor time of ``parse(data)``: the best of three, each at least a clock tick."""
+    """Processor time of ``parse(data)``: the best of three, each timed over enough calls to
+    last 0.2 s (the clock of Windows counts in steps of 15.6 ms)."""
     best = float("inf")
     for _ in range(3):
-        start = time.process_time()
-        parse(data)
-        best = min(best, time.process_time() - start)
-    return max(best, 1e-4)
+        calls, spent, start = 0, 0.0, time.process_time()
+        while spent < 0.2:
+            parse(data)
+            calls += 1
+            spent = time.process_time() - start
+        best = min(best, spent / calls)
+    return best
 
 
 @pytest.mark.parametrize(
