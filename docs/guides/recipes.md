@@ -125,27 +125,56 @@ photographs are not in the repository. Run `validation/surface_contrast.py` (asp
 | Photographs, the two sites used to set the recipe | 0.047 | 0.044 | 0.039 |
 | Photographs, two sites held out | 0.057 | 0.054 | 0.049 |
 | Photographs, lowest to highest site | 0.044 to 0.070 | 0.041 to 0.068 | 0.034 to 0.064 |
-| Recipe, condition 0.1 | 0.048 | 0.044 | 0.036 |
-| Recipe, condition 0.3 | 0.046 | 0.043 | 0.035 |
-| Recipe, condition 0.5 | 0.050 | 0.045 | 0.037 |
-| Recipe, condition 0.9 (unverified) | 0.060 | 0.056 | 0.043 |
+| Recipe, condition 0.1 | 0.048 | 0.045 | 0.037 |
+| Recipe, condition 0.3 | 0.047 | 0.043 | 0.036 |
+| Recipe, condition 0.5 | 0.051 | 0.046 | 0.037 |
+| Recipe, condition 0.9 (unverified) | 0.062 | 0.058 | 0.045 |
+
+Asphalt by distance (root mean square difference of two pixels that far apart, over the mean):
+
+| Open asphalt | 0.1 m | 0.2 m | 0.5 m | 1 m | 2 m |
+|---|---|---|---|---|---|
+| Photographs, tuning sites | 0.014 | 0.021 | 0.038 | 0.050 | 0.064 |
+| Photographs, held-out sites | 0.013 | 0.020 | 0.038 | 0.059 | 0.089 |
+| Recipe, condition 0.3 | 0.013 | 0.020 | 0.038 | 0.053 | 0.064 |
+| Recipe, condition 0.5 | 0.013 | 0.021 | 0.044 | 0.057 | 0.069 |
+| Recipe, condition 0.9 (unverified) | 0.021 | 0.034 | 0.061 | 0.078 | 0.086 |
+
+Turf by distance, green band, the same measure. The photographs are three lawns; the recipe is
+fitted to their middle one and stays within a factor of 1.3 of it from 0.2 m up:
+
+| Turf | 0.1 m | 0.2 m | 0.5 m | 1 m | 2 m | 5 m | 10 m |
+|---|---|---|---|---|---|---|---|
+| Photographs, lowest | 0.041 | 0.061 | 0.083 | 0.091 | 0.095 | 0.099 | 0.116 |
+| Photographs, middle | 0.052 | 0.085 | 0.131 | 0.143 | 0.153 | 0.165 | 0.163 |
+| Photographs, highest | 0.103 | 0.159 | 0.196 | 0.208 | 0.220 | 0.231 | 0.247 |
+| Lawn, condition 0.3 | 0.050 | 0.085 | 0.122 | 0.128 | 0.136 | 0.138 | 0.143 |
+| Lawn, condition 0.5 | 0.047 | 0.079 | 0.117 | 0.129 | 0.144 | 0.146 | 0.146 |
+| Lawn, condition 0.9 (unverified) | 0.040 | 0.066 | 0.101 | 0.116 | 0.135 | 0.138 | 0.137 |
+| Verge, condition 0.3 | 0.063 | 0.106 | 0.142 | 0.139 | 0.142 | 0.147 | 0.145 |
+| Verge, condition 0.5 | 0.059 | 0.099 | 0.133 | 0.130 | 0.134 | 0.141 | 0.138 |
+| Verge, condition 0.9 (unverified) | 0.055 | 0.093 | 0.124 | 0.122 | 0.125 | 0.133 | 0.129 |
+
+These come from the documents' weights, so they hold no sampling noise; a render at few samples
+per pixel adds grain of its own.
 
 | Turf, luminance | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.084 to 0.178 | 0.073 to 0.139 | 0.061 to 0.095 | 0.044 to 0.064 |
-| Recipe, condition 0.1 | 0.081 | 0.067 | 0.051 | 0.029 |
-| Recipe, condition 0.5 | 0.105 | 0.096 | 0.077 | 0.042 |
-| Recipe, condition 0.9 (unverified) | 0.110 | 0.102 | 0.084 | 0.046 |
+| Recipe, condition 0.1 | 0.105 | 0.082 | 0.053 | 0.030 |
+| Recipe, condition 0.5 | 0.118 | 0.102 | 0.077 | 0.042 |
+| Recipe, condition 0.9 (unverified) | 0.115 | 0.104 | 0.084 | 0.046 |
 
 | Turf, red over green | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.041 to 0.068 | 0.040 to 0.067 | 0.035 to 0.062 | 0.027 to 0.056 |
-| Recipe, condition 0.1 | 0.046 | 0.045 | 0.037 | 0.021 |
-| Recipe, condition 0.3 | 0.085 | 0.083 | 0.069 | 0.039 |
-| Recipe, condition 0.5 | 0.113 | 0.110 | 0.092 | 0.053 |
-| Recipe, condition 0.9 (unverified) | 0.101 | 0.099 | 0.085 | 0.046 |
+| Recipe, condition 0.1 | 0.048 | 0.045 | 0.037 | 0.021 |
+| Recipe, condition 0.3 | 0.086 | 0.083 | 0.069 | 0.040 |
+| Recipe, condition 0.5 | 0.113 | 0.110 | 0.092 | 0.052 |
+| Recipe, condition 0.9 (unverified) | 0.102 | 0.099 | 0.085 | 0.047 |
 
-From condition 0.3 up, turf varies more in colour than the photographed grass. No photograph
+From condition 0.3 up, turf varies more in colour than the photographed grass: thin grass is
+drawn with less red than it was when the mix was set, and the mix does not make up for it. No photograph
 shows ground as neglected as condition 0.9, so nothing checks it. The photographs show car parks
 mostly as broad, soft changes of tone with faint thin lines and hardly any sharp cracks.
 

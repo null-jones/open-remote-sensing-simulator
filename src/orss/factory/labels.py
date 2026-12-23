@@ -78,7 +78,7 @@ _SUPERSAMPLE = 4
 # sealant and oil lie on the pavement and count as it; grime does on the ground only.
 _SURFACE_OF = {
     "asphalt": ("asphalt", "asphalt_polished", "asphalt_patch", "crack", "crack_shade",
-                "sealant", "oil"),
+                "crack_deep", "sealant", "oil"),
     "concrete": ("concrete", "concrete_new"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
     "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch"),

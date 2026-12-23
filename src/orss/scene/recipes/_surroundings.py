@@ -1,17 +1,16 @@
 """The ground round a paved site: quiet grass with broad, soft patches.
 
-On aerial photographs at 8 cm the grass beside a car park has little contrast at a metre and
-much at 5 to 30 m: broad patches of greener and drier growth (the blend and ``verge_drier``), a
-greener band where water runs off the paving or a wall gives shade, and worn strips where people
-walk (chosen by eye against the photographs of docs/guides/recipes.md). It uses the turf of the lawn
-recipe with a third of its mottle and only broad mixing.
+It is the lawn's turf (``_grass.turf``): grain at 10 to 60 cm and patches up to several metres,
+fitted scale by scale to lawns on aerial photographs (docs/guides/recipes.md), with a drier
+patch here and there, a greener band where water runs off the paving or a wall gives shade, and
+thinner soil beside the paving.
 """
 
 from orss.scene.recipes import _grass
 from orss.scene.recipes._common import Document, Materials, curve
 
-_MOTTLE = {"cv": 0.07, "scales_m": [0.6, 0.25]}
-_BROAD_M = [24.0, 9.0]
+# The mottle is a little less than the lawn's: no mower's passes of one tone lie over it.
+_DRIER = (0.4, 0.55, 0.7)  # strength of the drier patches: new, worn, neglected
 
 
 def surroundings(
@@ -29,10 +28,11 @@ def surroundings(
     c = condition
     turf = _grass.turf(
         use,
-        curve(c, 0.4, 0.6, new=0.25),
-        dry=curve(c, 0.1, 0.25),
-        mottle=_MOTTLE,
-        scales_m=_BROAD_M,
+        curve(c, 0.5, 0.7, new=0.3),
+        dry=curve(c, 0.1, 0.3),
+        thatch=curve(c, 0.03, 0.08),
+        # neglected grass is rougher
+        mottle={**_grass._MOTTLE, "cv": round(curve(c, 0.265, 0.3, new=0.25), 4)},
     )
     layers: list[Document] = [{"type": "blend", "name": "verge", "masks": outside, **turf}]
 
@@ -42,8 +42,8 @@ def surroundings(
         layers.append({**layer, "strength": strength, "spread": spread})
 
     near = {"type": "near_polyline", "polylines_m": edges_m}
-    patch("verge_drier", "grass_dry", round(curve(c, 0.25, 0.4, new=0.12), 4), [9.0, 2.5],
-          0.4, outside, spread=2.0)  # fmt: skip
+    patch("verge_drier", "grass_dry", round(curve(c, 0.25, 0.4, new=0.12), 4), [9.0],
+          round(curve(c, _DRIER[1], _DRIER[2], new=_DRIER[0]), 4), outside, spread=1.6)  # fmt: skip
     patch("verge_edge", "grass_lush", 0.8, [4.0], 0.8,
           [*outside, {**near, "distance_m": 1.5, "fade_m": 1.2}])  # fmt: skip
     soil = curve(c, 0.05, 0.2)

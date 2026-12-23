@@ -29,8 +29,8 @@
   "input": "sha256:84966335a236ecd796cde11aca13e6b1dabca3230e06d75e32036d758ca022ed"
  },
  "recipe:car_park-default": {
-  "content": "55902374054430aba9c0867b677095e9ebd733bdfcf31ab98c48d013c53525c5",
-  "input": "sha256:1f10a710dd73d843e4baadd795f2fd4ef75432f857ef10a283677a0909056f88",
+  "content": "93943e7138f7373523860ecdb773678d763444865b04906ece06a44ea0167c59",
+  "input": "sha256:09eeafbfc5fd7d5213a336b9d5e5d7b61c1f277d0e75910fe49ff5f88ab71425",
   "layers": {
    "island_surface": [
     "name:soil",
@@ -44,6 +44,7 @@
     "name:patches",
     "name:cracks_sealed",
     "name:cracks",
+    "name:fatigue",
     "name:oil_drips",
     "name:oil_stains",
     "name:concrete",
@@ -195,8 +196,8 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "4a500571874407400129aa02323b56a462360423d6a14d0bc27d4bd88bbbb59d",
-  "input": "sha256:90e65ab53f6552cea1211c4b2edb02bd284a8c72edb0baf3f38aab5b92cd99ac",
+  "content": "f8599269b9baa2683bc96c39187e3e04ce5e2988c35a0efe686afc90c41a5eb5",
+  "input": "sha256:9b642e9f7762f37b1cee864fa95776396f3deba6ed016864167cea762523d419",
   "layers": {
    "island_surface": [
     "name:soil",
@@ -210,6 +211,7 @@
     "name:patches",
     "name:cracks_sealed",
     "name:cracks",
+    "name:fatigue",
     "name:oil_drips",
     "name:oil_stains",
     "name:concrete",
@@ -361,8 +363,8 @@
   }
  },
  "recipe:lawn-default": {
-  "content": "ac619750c0d03ba9ebe7e14dfe170a289250de708e710659a3bee4e483f63ff0",
-  "input": "sha256:75e62c27983167879fc9cb2ef0ab90aa497eabf1b2b77c95b5025edf3181a868",
+  "content": "b18063d7a0b48ab56b6579f81b1801f70d62e2ccbbde548e828f05f4d9bf23b8",
+  "input": "sha256:f706d7ce0d24be64ea1ac8f60a742842714054979b3b4c243784ef9086ec4a51",
   "layers": {
    "lawn": [
     "name:mowing",
@@ -387,8 +389,8 @@
   }
  },
  "recipe:lawn-other": {
-  "content": "ea65538cd0a7a464009ea06de27be30882574b7915a757555d5ea0e251b8543c",
-  "input": "sha256:03c04b05318b75391698d1fa7eb9a7b7d5e0cac6ab9580224d9b9905ffe03e13",
+  "content": "367b60aedde9b549bd387f2ed58d1a4eb7b61ce016bc9a1e33d9ba89223fa970",
+  "input": "sha256:4f80117af5be603f9a1030cc7e28b5fe49cbfd56d52719a089ae400203282d7e",
   "layers": {
    "lawn": [
     "name:mowing",

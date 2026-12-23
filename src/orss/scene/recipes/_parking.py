@@ -166,12 +166,17 @@ def patch_asphalt(use: Materials, ageing: float) -> str:
     """Newer than what is round it."""
     if use.measured:
         return use("asphalt_dark")
-    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.90)
+    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.85)
 
 
 def crack_fill(use: Materials, ageing: float) -> str:
     """The shaded inside of a crack."""
-    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.55)
+    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.62)
+
+
+def deep_crack_fill(use: Materials, ageing: float) -> str:
+    """A crack that wheels keep open and dirty."""
+    return use.tone("crack_deep", "asphalt_dark", "asphalt_aged", ageing, 0.5)
 
 
 def oil_drips(params: CarParkParams, use: Materials, stains: list[list[float]]) -> list[Document]:
@@ -180,11 +185,11 @@ def oil_drips(params: CarParkParams, use: Materials, stains: list[list[float]]) 
     size = curve(params.condition, 0.35, 0.6, new=0.15)
     return [
         {"type": "spots", "name": "oil_drips", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.12, 0.35], "softness": 1.0,
-         "droplets": 16, "scatter_m": 0.25},
+         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.1, 0.3], "softness": 1.0,
+         "droplets": 6, "scatter_m": 0.25},
         {"type": "spots", "name": "oil_stains", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.5, 0.95], "softness": 0.6,
-         "droplets": 6, "scatter_m": 0.15},
+         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.3, 0.9], "softness": 0.85,
+         "droplets": 3, "scatter_m": 0.15},
     ]  # fmt: skip
 
 

@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 import numpy as np
 
 from orss.scene.recipes._common import Document, Materials, Point, curve, mm, pick, xy
+from orss.scene.recipes._parking import crack_fill, deep_crack_fill
 from orss.scene.spec.surfaces import MAX_LINES
 
 Line = tuple[Point, Point]
@@ -62,11 +63,6 @@ def darker(use: Materials, ageing: float) -> str:
     if use.measured:
         return use("asphalt_dark")
     return use.tone("asphalt_binder", "asphalt_dark", "asphalt_aged", ageing, 0.87)
-
-
-def crack_shade(use: Materials, ageing: float) -> str:
-    """The shaded inside of a crack."""
-    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.7)
 
 
 def tone_brightness(condition: float) -> Document:
@@ -296,9 +292,9 @@ def crack_layers(
     if share is None:
         share = 0.5 if condition <= 0.5 else round(0.5 - 0.6 * (condition - 0.5), 4)
     for name, material, part, width in (
-        ("cracks_sealed", use("sealant"), share, 0.022),
-        ("cracks", crack_shade(use, ageing), 1.0 - share,
-         curve(condition, 0.005, 0.012, new=0.005)),
+        ("cracks_sealed", use("sealant"), share, 0.026),
+        ("cracks", crack_fill(use, ageing), 1.0 - share,
+         curve(condition, 0.0055, 0.0155, new=0.0055)),
     ):  # fmt: skip
         wanted = length * part
         if wanted >= 0.002:
@@ -308,11 +304,12 @@ def crack_layers(
                  "width_m": mm(width),
                  "broken": BROKEN, "rotation_deg": rotation_deg, "jagged_m": 0.02}
             )  # fmt: skip
-    fatigue = round(max(0.0, curve(condition, 0.0, 0.3)), 4)
+    # along the wheel paths, where an old lot cracks first and darkest (chosen)
+    fatigue = round(curve(condition, 0.06, 0.3), 4)
     if crack_m_per_m2 is None and fatigue > 0:
         layers.append(
-            {"type": "cracks", "name": "fatigue", "material": crack_shade(use, ageing),
-             "pattern": "block", "spacing_m": 0.3, "width_m": 0.008, "area_fraction": fatigue,
+            {"type": "cracks", "name": "fatigue", "material": deep_crack_fill(use, ageing),
+             "pattern": "block", "spacing_m": 0.3, "width_m": 0.01, "area_fraction": fatigue,
              "masks": [{"type": "near_polyline", "polylines_m": fatigue_lanes,
                         "distance_m": 1.2, "fade_m": 0.4}]}
         )  # fmt: skip

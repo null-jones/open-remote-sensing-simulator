@@ -51,8 +51,10 @@ from orss.scene.recipes._parking import (
 from orss.scene.recipes._parking import VEHICLE_WORDS as _MODELS
 from orss.scene.recipes._parking import Standard as _Standard
 from orss.scene.recipes._parking import asphalt_surface as _asphalt
+from orss.scene.recipes._parking import crack_fill as _crack
 from orss.scene.recipes._parking import engine_at_back as _engine_at_back
 from orss.scene.recipes._parking import model_shares as _model_shares
+from orss.scene.recipes._parking import oil_drips as _oil_layers
 from orss.scene.recipes._parking import paint_arrow as _arrow
 from orss.scene.recipes._parking import paint_segment as _segment
 from orss.scene.recipes._parking import parametric_tree as _tree
@@ -68,7 +70,6 @@ from orss.scene.recipes.aisle import (
     tone_brightness,
     traffic_layers,
 )
-from orss.scene.recipes.aisle import crack_shade as _crack
 from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.recipes.parking.document import build_layout
 
@@ -441,22 +442,6 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
     return layers
 
 
-def _oil_layers(
-    params: CarParkParams, plan: Layout, use: Materials, stains: list[list[float]]
-) -> list[Document]:
-    if not stains:
-        return []
-    size = curve(params.condition, 0.35, 0.6, new=0.15)
-    return [
-        {"type": "spots", "name": "oil_drips", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.1, 0.3], "softness": 1.0,
-         "droplets": 6, "scatter_m": 0.25},
-        {"type": "spots", "name": "oil_stains", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.3, 0.9], "softness": 0.85,
-         "droplets": 3, "scatter_m": 0.15},
-    ]  # fmt: skip
-
-
 def _concrete_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     c = params.condition
     walk0, walk1 = plan.walkway_x
@@ -548,7 +533,7 @@ def _dirt_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Do
     field = pick(params.dirt, c, 0.02, 0.08)
     if field > 0:
         layers.append(
-            {**_grass.noise("dirt", use("grime"), field, [3.0, 0.8, 0.2]),
+            {**_grass.noise("dirt", use("grime"), field, [3.0, 0.6]),
              "spread": 1.5, "modulation": {"scale_m": 11.0, "contrast": 1.0}}
         )  # fmt: skip
     weeds = pick(params.weeds, c, 0.08, 0.35)
@@ -924,7 +909,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))
     layers = _layers(params, plan, use)
-    layers += _oil_layers(params, plan, use, _stains(params, plan))
+    layers += _oil_layers(params, use, _stains(params, plan))
     layers += _concrete_layers(params, plan, use)
     layers += _marking_layers(params, plan, use)
     layers += _dirt_layers(params, plan, use)

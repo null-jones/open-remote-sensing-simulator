@@ -8,8 +8,9 @@ metres, more at decimetres.
 
 from orss.scene.recipes._common import Document, Materials
 
-# Fitted to the brightness of turf on aerial photographs at 8 cm to 3 m (docs/guides/recipes.md).
-_MOTTLE = {"cv": 0.2, "scales_m": [0.6, 0.25, 0.1]}
+# Grain at 10 to 60 cm, fitted scale by scale to the green band of three lawns on aerial
+# photographs (docs/guides/recipes.md, validation/turf_contrast.py).
+_MOTTLE = {"cv": 0.34, "scales_m": [0.6, 0.25, 0.1]}
 
 
 def noise(

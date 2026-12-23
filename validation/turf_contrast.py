@@ -17,6 +17,7 @@ import argparse
 import io
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -25,6 +26,7 @@ from scipy import ndimage
 from surface_contrast import BLUR_CM, GSD_M, JPEG, blocks, linear
 
 from orss.scene.layered import compile_scene
+from orss.scene.recipes.car_park import car_park
 from orss.scene.recipes.lawn import lawn
 from orss.scene.scatter import expand_scatter
 from orss.services.specs.documents import check_text
@@ -41,6 +43,8 @@ SITES = {
     "lawn_2": ((200, 720), (330, 560), (480, 450), (200, 880), (450, 600)),
 }
 CONDITIONS = (0.1, 0.3, 0.5, 0.9)
+LAGS = {"0.1 m": 1, "0.2 m": 2, "0.5 m": 6, "1 m": 12, "2 m": 25, "5 m": 62, "10 m": 125}
+"""Distances of ``differences``, in 8 cm pixels."""
 CENTRES_M = ((-10.0, 1.5), (7.0, 1.5))
 """Middles of the two windows of a 40 by 30 m lawn, clear of its footways."""
 
@@ -74,9 +78,31 @@ def statistics(window: Array) -> dict[str, tuple[float, float]]:
     return out
 
 
+def differences(window: Array) -> list[float]:
+    """Contrast of the green band by distance: the root mean square difference of pixels a lag
+    apart, along both axes, over the mean."""
+    green = window[..., 1]
+    out = []
+    for k in LAGS.values():
+        down = np.mean((green[k:] - green[:-k]) ** 2)
+        across = np.mean((green[:, k:] - green[:, :-k]) ** 2)
+        out.append(float(np.sqrt((down + across) / 2.0) / green.mean()))
+    return out
+
+
 def recipe_windows(condition: float, seed: int) -> list[Array]:
     """The ground of a lawn without trees as linear RGB reflectance."""
     document = lawn(condition=condition, seed=seed, trees=0, spectra="illustrative")
+    return _windows(document, CENTRES_M, seed)
+
+
+def verge_windows(condition: float, seed: int) -> list[Array]:
+    """The grass far outside a car park, which has the surroundings' layers and no kerb."""
+    document = car_park(condition=condition, seed=seed, ball_trees=False, spectra="illustrative")
+    return _windows(document, ((150.0, 0.0), (-150.0, 60.0)), seed)
+
+
+def _windows(document: Any, centres_m: tuple[tuple[float, float], ...], seed: int) -> list[Array]:
     spec = check_text(dump_yaml(document), kind="scene").spec
     if spec is None:
         raise ValueError("the recipe's document is not a valid scene")
@@ -91,7 +117,7 @@ def recipe_windows(condition: float, seed: int) -> list[Array]:
     matrix = np.asarray(values).T  # (3, materials)
     offsets = (np.arange(SIDE) + 0.5) * GSD_M - SIDE * GSD_M / 2
     out = []
-    for cx, cy in CENTRES_M:
+    for cx, cy in centres_m:
         window = np.zeros((SIDE, SIDE, 3))
         for dx in (-GSD_M / 4, GSD_M / 4):
             for dy in (-GSD_M / 4, GSD_M / 4):
@@ -123,6 +149,11 @@ def row(name: str, windows: list[Array]) -> str:
     return f"| {name} | {cells[0]} | {cells[1]} |\n"
 
 
+def difference_row(name: str, windows: list[Array]) -> str:
+    values = np.median([differences(w) for w in windows], axis=0)
+    return f"| {name} | " + " | ".join(f"{v:.3f}" for v in values) + " |\n"
+
+
 def display(window: Array) -> Image.Image:
     encoded = np.clip(window, 0, 1) ** (1 / 2.2)
     return Image.fromarray((encoded * 255).astype(np.uint8))
@@ -149,6 +180,17 @@ def main() -> None:
         sys.stdout.write(row(f"recipe {condition}", seen))
         shown.append((f"recipe {condition}", [seen[0], seen[2], seen[4]]))
         sys.stdout.flush()
+    by_lag = " | ".join(LAGS)
+    sys.stdout.write(f"\n| green, by distance | {by_lag} |\n|---|" + "---|" * len(LAGS) + "\n")
+    for site, windows in photos.items():
+        sys.stdout.write(difference_row(f"photograph {site}", windows))
+    for name, build in (("lawn", recipe_windows), ("verge", verge_windows)):
+        for condition in (0.3, 0.5, 0.9):
+            built = [w for seed in (1, 2, 3) for w in build(condition, seed)]
+            gain = level / float(np.median([w[..., 1].mean() for w in built]))
+            seen = [camera(w, gain) for w in built]
+            sys.stdout.write(difference_row(f"{name} {condition}", seen))
+            sys.stdout.flush()
     if args.sheet:
         sheet = Image.new("RGB", (3 * (SIDE + 4), len(shown) * (SIDE + 16)), "white")
         draw = ImageDraw.Draw(sheet)

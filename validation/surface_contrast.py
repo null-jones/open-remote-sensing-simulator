@@ -257,6 +257,24 @@ def window_cvs(a: Array, b: Array, corners: list[tuple[int, int]]) -> dict[str, 
     return out
 
 
+LAGS = {"0.1 m": 1, "0.2 m": 2, "0.5 m": 6, "1 m": 12, "2 m": 25}
+"""Distances of ``difference_row``, in pixels."""
+
+
+def difference_row(windows: list[Array]) -> str:
+    """By distance: the root mean square difference of pixels a lag apart, along both axes,
+    over the window's mean; the median of the windows."""
+    every = [
+        [
+            math.sqrt((np.mean((w[k:] - w[:-k]) ** 2) + np.mean((w[:, k:] - w[:, :-k]) ** 2)) / 2)
+            / w.mean()
+            for k in LAGS.values()
+        ]
+        for w in windows
+    ]
+    return " | ".join(f"{v:.3f}" for v in np.median(every, axis=0))
+
+
 def directional(window: Array, size_m: float) -> tuple[float, float]:
     """Contrast along and across a window's banding at one size.
 
@@ -378,6 +396,9 @@ def main() -> None:
     )
     for name, windows in banding.items():
         sys.stdout.write(f"| {name} | {direction_row(windows)} |\n")
+    sys.stdout.write(f"\n| by distance | {' | '.join(LAGS)} |\n|---|" + "---|" * len(LAGS) + "\n")
+    for name, windows in banding.items():
+        sys.stdout.write(f"| {name} | {difference_row(windows)} |\n")
     if args.sheet:
         sheet = Image.new("L", (6 * 204, len(shown) * 218), 255)
         draw = ImageDraw.Draw(sheet)
