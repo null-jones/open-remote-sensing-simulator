@@ -63,6 +63,7 @@ from orss.services.run.notes import sun_override_warning
 from orss.services.run.product import product_issues, require_product
 from orss.services.run.renderer import RenderBackend, default_backend
 from orss.services.run.terrain import RunGround, load_run_ground
+from orss.services.run.views import frame_views
 from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
@@ -235,7 +236,7 @@ def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list
     return found
 
 
-def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
+def _object_path(scene: SceneSpec, expanded: SceneSpec, pointer: str | None, message: str) -> str:
     """Where in the scene document the renderer's complaint is about: its pointer, turned back
     from a scattered copy to the scatter entry."""
     if pointer is None:
@@ -247,6 +248,13 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     if len(parts) > 2 and parts[1] == "objects" and parts[2] not in scene.objects:
         for name in sorted(scene.scatter or {}, key=len, reverse=True):
             if parts[2].startswith(name):
+                copy = expanded.objects.get(parts[2])
+                if "detail" not in parts or copy is None:
+                    return f"/scatter/{name}"
+                for number, choice in enumerate(scene.scatter[name].choices):
+                    if (choice.geometry, choice.detail) == (copy.geometry, copy.detail):
+                        rest = "/".join(parts[3:])
+                        return f"/scatter/{name}/choices/{number}/{rest}"
                 return f"/scatter/{name}"
     return pointer
 
@@ -517,7 +525,7 @@ def _compile(
         )
     except RenderError as exc:
         message = str(exc)
-        where = _object_path(bundle.scene, exc.pointer, message)
+        where = _object_path(bundle.scene, bundle.expanded_scene, exc.pointer, message)
         raise SpecValidationError([Issue("scene", where, _refusal_code(exc), message)]) from exc
 
 
@@ -781,9 +789,7 @@ def plan_run(
         if ground is None
         else ground.surface.triangle_count * 200 + (SEATING_BYTES if compiled.instances else 0),
     )
-    if atmosphere.gas_table_sha256 is not None:
-        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm)
-    return RunPlan(
+    plan = RunPlan(
         bundle,
         base,
         scene_dir,
@@ -815,4 +821,11 @@ def plan_run(
         resolver.gap_fills,
         ground,
         None if ground is None else seen,
+    )
+    if atmosphere.gas_table_sha256 is None:
+        return plan
+    views, _ = frame_views(plan)
+    count = 0 if views is None else len(views.nodes)
+    return replace(
+        plan, estimate=with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm, count)
     )

@@ -78,6 +78,17 @@ class RecipeParams(BaseModel):
         "measured. 'measured': material classes and ids of the material pack where one "
         "exists; the rest stays illustrative.",
     )
+    maps: bool = Field(
+        default=True,
+        description="Write the surface maps of library assets into the scene's 'details'.",
+    )
+    map_max_side: int | None = Field(
+        default=None,
+        ge=16,
+        le=4096,
+        description="Scale library maps down to this many pixels on their longer side "
+        "(a large scene can otherwise hold more map pixels than the renderer takes).",
+    )
     glossy: bool = Field(
         default=False,
         description="Glass windows that reflect sun and sky, from tables of optical constants. "
@@ -146,6 +157,8 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "weeds": (0.03, 0.045, 0.095, 0.055, 0.45, 0.30, 0.17, 0.09),
     "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
+    "brick": (0.07, 0.08, 0.12, 0.24, 0.32, 0.42, 0.40, 0.34),
+    "membrane": (0.06, 0.065, 0.07, 0.075, 0.08, 0.09, 0.09, 0.09),
     "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
     # roofs and walls, drawn by hand like the rest; measured classes where the pack has them
     "roof_shingle": (0.05, 0.06, 0.07, 0.08, 0.11, 0.14, 0.12, 0.10),
@@ -206,6 +219,8 @@ MEASURED: dict[str, str] = {
     "asphalt_dark": "slum:A009_sw",
     "asphalt_aged": "slum:A002_sw",
     "concrete": "pavement.concrete",
+    "brick": "wall.brick",
+    "membrane": "roof.bitumen_membrane",
     "soil": "soil.dry.loam",
     "dirt": "soil.dry.sandy_loam",
     "grass_lush": "surface.lawn",
@@ -227,6 +242,67 @@ NATURAL = (
     "roof_shingle", "roof_tile", "roof_slab", "roof_bitumen", "roof_metal", "wall_brick",
 )  # fmt: skip
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
+
+
+FOLIAGE: dict[str, tuple[str, ...]] = {
+    "needles": (
+        # Abies balsamea, then Picea abies (CABO 2018-2019, in the starter pack)
+        "ecosis:651b4b0f9dbf036835615b96",
+        "ecosis:651b4b129dbf036835615be5",
+        "ecosis:651b4aa29dbf036835614eb9",
+        "ecosis:651b4b069dbf036835615a9a",
+        "ecosis:651b4b069dbf036835615a95",
+        "ecosis:651b4b059dbf036835615a75",
+    ),
+    "leaves": (
+        # Betula papyrifera, Acer rubrum, Populus tremuloides
+        "ecosis:651b4a889dbf036835614afe",
+        "ecosis:651b4b059dbf036835615a7e",
+        "ecosis:651b4a849dbf036835614a6e",
+        "ecosis:651b4a989dbf036835614d56",
+        "ecosis:651b4a9f9dbf036835614e45",
+        "ecosis:651b4a959dbf036835614ce1",
+    ),
+}
+"""Leaf spectra, each with a transmittance measured on the same leaf, that the trees and shrubs
+of an asset library choose from: one per object, seeded. Needle spectra are per needle area, as
+published; they are applied to the models' needle-shaped triangles without conversion."""
+
+
+TILE_SPECTRA: dict[str, tuple[str, ...]] = {
+    # clay, weathered: 0.10 to 0.17 reflectance at 650 nm
+    "roof_tile": (
+        "slum:R010_sw",
+        "slum:R012_sw",
+        "slum:R013_sw",
+        "ecostress:manmade.roofingmaterial.tile.solid.all.0484uuupot.jhu.becknic",
+    ),
+    # concrete: slate grey and autumn red. The pack has them new only; its bright new rustic
+    # red (R008, 0.30 at 650 nm) shows salmon-pink in the quicklook and is left out.
+    "roof_slab": ("slum:R006_sw", "slum:R009_sw"),
+}
+"""The spectra a tiled pitched roof may have, by role."""
+
+
+_USGS = "usgs_splib07:splib07a_"
+HOME_PAINTS: dict[str, tuple[tuple[str, float], ...]] = {
+    # (spectrum of the starter pack, share): light and neutral, dark green now and then
+    "roof": (
+        (f"{_USGS}Fiberglass_GDS335_Wh_Roofing_ASDFRa_AREF", 0.25),
+        (f"{_USGS}Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF", 0.3),
+        ("slum:V002_sw", 0.2),  # light grey PVC
+        ("slum:Z005_sw", 0.2),  # slate grey painted metal
+        ("slum:Z003_sw", 0.05),  # dark green painted metal
+    ),
+    "wall": (
+        (f"{_USGS}Plastic_PVC_GDS338_White_ASDFRa_AREF", 0.4),
+        (f"{_USGS}Plastic_HDPE_GDS384_Wht_Opaq_ASDFRa_AREF", 0.2),
+        (f"{_USGS}Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF", 0.2),
+        ("slum:V002_sw", 0.15),
+        ("slum:Z003_sw", 0.05),
+    ),
+}
+"""What the roof and walls of a mobile home can be."""
 
 
 # Roughness is GGX alpha. Glass 0.01 is the sharpest the renderer takes beside a mirror: float
@@ -256,6 +332,9 @@ class Materials:
     def __init__(self, params: RecipeParams) -> None:
         self.table: Document = {}
         self.illustrative: list[str] = []
+        self.details: dict[str, Document] = {}  # one set of slot maps for each library model used
+        self.maps = params.maps
+        self.map_max_side = params.map_max_side
         self._ids: dict[str, str] = {}
         self._classes = params.classes or {}
         if params.classes and params.spectra == "illustrative":
@@ -269,6 +348,7 @@ class Materials:
             )
         self._glossy = params.glossy
         self._measured = params.spectra == "measured"
+        self._drawn = params.spectra == "illustrative"
         self._roles = {
             "measured": MEASURED,
             "natural": {k: v for k, v in MEASURED.items() if k in NATURAL},
@@ -301,17 +381,75 @@ class Materials:
             self.illustrative.append(key)
         return key
 
+    def from_pack(self, role: str) -> bool:
+        """Whether the role takes a measured spectrum, which this recipe does not know."""
+        return self._classes.get(role, self._roles.get(role)) is not None
+
+    def foliage(self, role: str) -> str:
+        """The material of the leaves or needles of a modelled plant: :data:`FOLIAGE`, unless
+        the parameters ask for hand-drawn spectra or name a class for the role."""
+        if role in self._classes or self._drawn:
+            return self(role)
+        name = f"plant_{role}"
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": list(FOLIAGE[role])}}
+        return name
+
+    def tile_roof(self, role: str, draw: float, avoid: str | None = None) -> str:
+        """The material of one tiled pitched roof: one of :data:`TILE_SPECTRA` for the role,
+        chosen by ``draw`` in [0, 1), but not the material ``avoid`` (the neighbour's). With
+        hand-drawn spectra, or a class named for the role, the role's own material."""
+        if role in self._classes or self._drawn:
+            return self(role)
+        spectra = TILE_SPECTRA[role]
+        names = [f"house_{role}_{i}" for i in range(len(spectra))]
+        choices = [i for i, name in enumerate(names) if name != avoid]
+        number = choices[min(int(draw * len(choices)), len(choices) - 1)]
+        self.table[names[number]] = {
+            "reflectance": {"type": "library", "spectrum_ids": [spectra[number]]}
+        }
+        return names[number]
+
+    def home_paint(self, part: str, draw: float) -> str | None:
+        """The material of one mobile home's ``part`` (``roof`` or ``wall``), ``draw`` in
+        [0, 1) choosing among :data:`HOME_PAINTS`; None with hand-drawn spectra."""
+        if self._drawn:
+            return None
+        paints = HOME_PAINTS[part]
+        upto = np.cumsum([share for _, share in paints])
+        number = min(int(np.searchsorted(upto, draw, side="right")), len(paints) - 1)
+        spectrum = paints[number][0]
+        name = f"home_{part}_{number}"
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum]}}
+        return name
+
     def __call__(self, role: str) -> str:
         """The id of the material of a role, adding it to the table."""
         if not self._glossy and role not in self._classes:
             role = _MATTE.get(role, role)
         if role in self._ids:
             return self._ids[role]
-        source = self._classes.get(role, self._roles.get(role))
         if self._glossy and role in GLOSSY and role not in self._classes:
             self.table[role] = dict(GLOSSY[role])
             self._ids[role] = role
             return role
+        return self._add(role, role)
+
+    def glazed(self, role: str) -> bool:
+        """Whether the role's material is glass, which has no reflectance to map."""
+        return self._glossy and role in GLOSSY and role not in self._classes
+
+    def matte(self, role: str) -> str:
+        """The id of a matte material of a role, for where a map mixes it in: a map has no
+        glint, so windows drawn by one stay matte with ``glossy``."""
+        if not self.glazed(role):
+            return self(role)
+        plain = _MATTE.get(role, role)
+        key = f"matte_{plain}"
+        return self._ids[key] if key in self._ids else self._add(plain, key)
+
+    def _add(self, role: str, key: str) -> str:
+        """Add the matte material of ``role`` to the table, remembered as ``key``."""
+        source = self._classes.get(role, self._roles.get(role))
         if source is None:
             name = f"illustrative_{role}"
             self.illustrative.append(name)
@@ -321,13 +459,13 @@ class Materials:
                 "values": list(_ILLUSTRATIVE[role][1]),
             }
         else:
-            name = role
+            name = key
             if ":" in source:
                 spectrum = {"type": "library", "spectrum_ids": [source]}
             else:
                 spectrum = {"type": "class", "class": source, "draw": "per_scene"}
         self.table[name] = {"reflectance": spectrum}
-        self._ids[role] = name
+        self._ids[key] = name
         return name
 
 

@@ -686,6 +686,11 @@ def _scatter(
     # textures: the fraction of the second spectrum and a factor on the weight
     weight = paths.weight
     mix = table.mix[material].copy()
+    tint = np.ones(len(material), np.float32)  # the factor on a mixture's first spectrum
+    which = table.tint_texture[material]
+    for t in np.unique(which[which >= 0]):
+        at = which == t
+        tint[at] = sample_texture(table.textures[t], surface.uv[at])
     textured = (table.mix_texture[material] >= 0) | (table.scale_texture[material] >= 0)
     if textured.any():
         weight = weight.copy()
@@ -701,7 +706,7 @@ def _scatter(
     symbol_1 = table.first[material]
     symbol_2 = np.where(mix > 0, table.second[material], symbol_1)
     vertex = _Vertex(
-        paths, material, kind, geometric, shading, wo, cos_o, weight, mix, symbol_1, symbol_2
+        paths, material, kind, geometric, shading, wo, cos_o, weight, mix, symbol_1, symbol_2, tint
     )
 
     # the sun
@@ -721,7 +726,7 @@ def _scatter(
         # a camera path's weight is 1, so here ``weight`` is the factor of the scale map
         seen = reflected & lit
         if shadow is None:
-            truth.first_hit(paths.pixel // truth.groups, surface, seen, mix, parts, weight)
+            truth.first_hit(paths.pixel // truth.groups, surface, seen, mix, parts, weight, tint)
         else:  # once for each camera sample, whose own entries come first
             own = np.arange(len(shadow.dark))
             truth.first_hit(
@@ -731,6 +736,7 @@ def _scatter(
                 mix[own],
                 [_first(part, len(own)) for part in parts],
                 weight[own] * shadow.times,
+                tint[own],
             )
     fresnel = np.flatnonzero(kind == SPECULAR)
     if len(fresnel):
@@ -765,6 +771,11 @@ def _scatter(
     symbol = symbol_1.copy()
     chosen = mixed[uniform(paths.stream[mixed], bounce, MIXTURE)[:, 0] < mix[mixed]]
     symbol[chosen] = symbol_2[chosen]
+    if (tint != 1).any():  # a path that goes on from the first spectrum carries its factor
+        first_taken = np.ones(len(material), np.float32)
+        first_taken[chosen] = 0
+        first_taken[kind == GLOSS] = 0  # only its substrate has the map: see _sample_gloss
+        weight = weight * np.where(first_taken > 0, tint, 1.0).astype(np.float32)
     u = uniform(paths.stream, bounce, BSDF, 3)
     if stratified is not None:
         u[:, :2] = stratified
@@ -772,7 +783,7 @@ def _scatter(
         uniform(paths.stream, bounce, GLOSS_NUMBERS)[:, 0] if (kind == GLOSS).any() else None
     )
     new_direction, symbol, factor = _sample(
-        table, material, symbol, shading, wo, cos_o, u, gloss_pick
+        table, material, symbol, shading, wo, cos_o, u, gloss_pick, tint
     )
     extra = None
     sharp = np.zeros(len(material), bool)
@@ -921,6 +932,7 @@ class _Vertex:
     mix: Float32
     symbol_1: NDArray[np.int64]
     symbol_2: NDArray[np.int64]
+    tint: Float32
 
 
 @dataclass
@@ -977,7 +989,7 @@ def _split(
 def _extended(parts: list[Part], source: np.ndarray, count: int) -> list[Part]:
     """The fractions with those of the replicates, which lie where their hits do."""
     out: list[Part] = []
-    for at, rows, fractions, classes in parts:
+    for at, rows, fractions, classes, under_map in parts:
         place = np.full(count, -1, np.int64)
         place[at] = np.arange(len(at))
         of = place[source]
@@ -988,6 +1000,7 @@ def _extended(parts: list[Part], source: np.ndarray, count: int) -> list[Part]:
                 rows,
                 np.concatenate([fractions, fractions[:, of[have]]], axis=1),
                 classes,
+                under_map,
             )
         )
     return out
@@ -995,9 +1008,9 @@ def _extended(parts: list[Part], source: np.ndarray, count: int) -> list[Part]:
 
 def _first(part: Part, count: int) -> Part:
     """The entries of ``part`` among the first ``count``."""
-    at, rows, fractions, classes = part
+    at, rows, fractions, classes, under_map = part
     own = at < count
-    return at[own], rows, fractions[:, own], classes
+    return at[own], rows, fractions[:, own], classes, under_map
 
 
 def _originals(paths: _Paths, index: np.ndarray) -> int:
@@ -1085,7 +1098,14 @@ def _light_records(
         )
     mix = vertex.mix[index]
     paths = vertex.paths.take(index)
-    _record(tracer, histories, paths, first, channel, share * (base * (1 - mix))[:, None])
+    _record(
+        tracer,
+        histories,
+        paths,
+        first,
+        channel,
+        share * (base * (1 - mix) * vertex.tint[index])[:, None],
+    )
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
@@ -1268,6 +1288,7 @@ def _sample(
     cos_o: np.ndarray,
     u: Float32,
     gloss_pick: Float32 | None,
+    tint: np.ndarray,
 ) -> tuple[Float32, np.ndarray, Float32]:
     """Next direction, the symbol of the sampled term and its wavelength-independent weight."""
     count = len(material)
@@ -1286,7 +1307,7 @@ def _sample(
     if len(gloss):
         assert gloss_pick is not None  # noqa: S101 - drawn where there is gloss
         _sample_gloss(
-            gloss, table, material, n, wo, cos_o, u, gloss_pick, direction, symbol, factor
+            gloss, table, material, n, wo, cos_o, u, gloss_pick, direction, symbol, factor, tint
         )
     return direction.astype(np.float32), symbol, factor
 
@@ -1303,6 +1324,7 @@ def _sample_gloss(
     direction: np.ndarray,
     symbol: np.ndarray,
     factor: np.ndarray,
+    tint: np.ndarray,
 ) -> None:
     """One-sample mixture of cosine and GGX-normal sampling, then one spectral term.
 
@@ -1332,7 +1354,8 @@ def _sample_gloss(
     symbol[index] = np.where(
         is_diffuse, symbol[index], np.where(is_f0, table.second[material[index]], NO_SYMBOL)
     )
-    factor[index] = np.where(ok, total / np.maximum(pdf, 1e-12), 0.0)
+    mapped = np.where(is_diffuse, tint[index], 1.0)  # the substrate's map
+    factor[index] = np.where(ok, mapped * total / np.maximum(pdf, 1e-12), 0.0)
     direction[index] = wi
 
 
@@ -1370,13 +1393,16 @@ class _TruthSums:
         mix: np.ndarray,
         parts: list[Part],
         scale: np.ndarray,
+        tint: np.ndarray,
     ) -> None:
         scene, n = self.scene, self.n_pix
         slot = np.where(surface.instance < 0, len(self.ids) - 1, surface.instance)
         first, second = 1 - mix, mix
+        # whether the hit's own spectra make up its reflectance (not on a layered surface)
+        own = np.ones(len(pixel), np.float32)
         if parts:  # a layered surface adds its fractions, not the material that was picked
             plain = np.ones(len(pixel), np.float32)
-            for at, rows, fractions, labels in parts:
+            for at, rows, fractions, labels, under_map in parts:
                 for label, fraction in zip(labels, fractions, strict=True):
                     if label >= 0:  # this much of the hit is the layer's class, not its own
                         for name, sign in ((label, 1), (self.classes_of[slot[at]], -1)):
@@ -1385,8 +1411,13 @@ class _TruthSums:
                                 weights=fraction,
                                 minlength=self.classes.size,
                             )
-                plain[at] = 0.0
-                for row, fraction in zip(rows, fractions, strict=True):
+                # under a map the hit's own entry stands for the first of the materials,
+                # with the others (dirt) already in its spectra
+                taken = 1 if under_map else 0
+                plain[at] = fractions[0] if under_map else 0.0
+                if not under_map:
+                    own[at] = 0.0
+                for row, fraction in zip(rows[taken:], fractions[taken:], strict=True):
                     self.material += np.bincount(
                         pixel[at] * scene.n_material_names + scene.material_name[row],
                         weights=fraction,
@@ -1400,7 +1431,11 @@ class _TruthSums:
                 minlength=self.material.size,
             )
         if self.shares is not None:
-            self._add_shares(pixel, surface.material, first * scale, second * scale, parts)
+            layered = [part for part in parts if not part[4]]
+            share = own * scale
+            self._add_shares(
+                pixel, surface.material, (1 - mix) * share * tint, mix * share, layered
+            )
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
         )
@@ -1459,7 +1494,7 @@ class _TruthSums:
 
         add(pixel, table.first[material], first)
         add(pixel, table.second[material], second)
-        for at, rows, fractions, _ in parts:
+        for at, rows, fractions, _, _ in parts:
             where = pixel[at]
             for row, fraction in zip(rows, fractions, strict=True):
                 mix = table.mix[row]

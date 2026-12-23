@@ -66,6 +66,12 @@ class CarParkParams(RecipeParams):
         )
     )
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
+    building: str | None = Field(
+        default=None,
+        max_length=64,
+        description="The building beside a 'rows' car park: a library asset's id, or 'box'. "
+        "Default: a library building that fits (by the seed), the box without a library.",
+    )
     glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
     ball_trees: bool = Field(
         default=True,

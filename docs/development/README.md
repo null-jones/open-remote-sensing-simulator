@@ -15,4 +15,5 @@ To work on the code yourself, start with [CONTRIBUTING.md](../../CONTRIBUTING.md
 | [Reviews](reviews/) | Reviews of the whole project |
 | [Job runner internals](jobs-internals.md) | How jobs keep state and survive crashes |
 | [Rust core](rust.md) | The optional compiled part of the renderer |
+| [Release folder](releases.md) | How the folder of a download is built. None is published yet |
 | [Asset library](ASSET_LIBRARY.md) | The separate repository of 3D models |

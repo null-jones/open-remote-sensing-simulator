@@ -354,6 +354,8 @@ def estimate_render(
     peak = _PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + in_flight * each
     peak += read * _MESH_TRIANGLE_BYTES
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
+    # the maps of mesh slots, held once whatever the copies
+    peak += sum(texture.values.nbytes for texture in scene.materials.textures)
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))

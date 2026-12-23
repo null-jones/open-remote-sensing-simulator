@@ -436,19 +436,20 @@ def _unwrap(tp: Any, constraints: list[Any]) -> Any:
         return tp
 
 
-def _union_variants(tp: Any) -> dict[str, type[BaseModel]] | None:
-    """For a tagged union of models, map each tag to its model: the ``Tag`` of a member of a
-    union with a callable discriminator, else the values of its ``type`` field."""
+def _union_variants(tp: Any) -> dict[str, Any] | None:
+    """For a tagged union, map each tag to its member: the ``Tag`` of a member of a union with
+    a callable discriminator, else the values of a model's ``type`` field."""
     if get_origin(tp) not in (typing.Union, types.UnionType):
         return None
-    variants: dict[str, type[BaseModel]] = {}
+    variants: dict[str, Any] = {}
     for member in get_args(tp):
         metadata: list[Any] = []
-        member = _unwrap(member, metadata)
+        core = _unwrap(member, metadata)
         tags = [item.tag for item in metadata if isinstance(item, Tag)]
-        if tags and _is_model(member):
-            variants.update(dict.fromkeys(tags, member))
+        if tags:  # other than a model: with its annotations, which hold its limits
+            variants.update(dict.fromkeys(tags, core if _is_model(core) else member))
             continue
+        member = core
         if not _is_model(member) or "type" not in member.model_fields:
             return None
         for tag in get_args(member.model_fields["type"].annotation):
@@ -531,8 +532,11 @@ def _expected(where: _Location) -> str:
         return "a mapping of ids to entries"
     if _is_model(leaf):
         return f"a mapping with fields {name_listing(_document_names(leaf), quote=False)}"
-    if _union_variants(leaf) is not None:
-        return "a mapping with a 'type' field"
+    variants = _union_variants(leaf)
+    if variants is not None:
+        if all(_is_model(member) for member in variants.values()):
+            return "a mapping with a 'type' field"
+        return "a mapping or a name"
     if origin is Literal:
         return "one of " + ", ".join(json.dumps(a) for a in get_args(leaf))
     return "a value of the right type"
