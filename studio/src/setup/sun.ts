@@ -16,6 +16,10 @@ type Scene = {
 
 export type Change = { in: 'run' | 'scene'; patch: Record<string, unknown> };
 
+/** A change made from the sun as it is by then: a value typed a moment ago is not on the screen
+ * yet, and a place or a time is written whole. */
+export type Make = (now: Sun) => Change | undefined;
+
 export type Sun =
   | {
       mode: 'time';
