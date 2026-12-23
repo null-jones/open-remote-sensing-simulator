@@ -95,6 +95,13 @@ OutputName = Literal[
 OUTPUT_NAMES: tuple[str, ...] = get_args(OutputName)
 
 
+def _integer(value: object) -> object:
+    """Refuse what only compares equal to an allowed integer (``true``, ``4.0``)."""
+    if type(value) is not int:
+        raise ValueError(f"must be a whole number, one of 1, 2, 4, 8 and 16: {value!r}")
+    return value
+
+
 class SceneRef(SpecModel):
     """Where to find the scene document."""
 
@@ -289,7 +296,9 @@ class RunSpec(SpecModel):
     samples_per_pixel: StrictInt = Field(
         default=64, ge=1, le=65_536, description="Monte Carlo samples per pixel."
     )
-    shadow_splits: Annotated[Literal[1, 2, 4, 8, 16], Added(NEW_FIELD, neutral=1)] = Field(
+    shadow_splits: Annotated[
+        Literal[1, 2, 4, 8, 16], BeforeValidator(_integer), Added(NEW_FIELD, neutral=1)
+    ] = Field(
         default=4,
         description="How many times a camera hit that gets no direct sun is followed, each with "
         "its share of the weight: less noise in shadow for more rays there; sunlit pixels are "

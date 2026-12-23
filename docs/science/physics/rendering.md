@@ -235,7 +235,7 @@ calibration and the run does not use it.
 A camera hit that gets no direct sun (it faces away from it, or something is in the way; a leaf lit
 from behind counts as lit) is where the noise of an image is. With `shadow_splits` = M (default 4)
 that first vertex is followed M times, each with 1/M of the weight: M draws of the sky, of the next
-direction and, on layered ground, of the material. Sunlit samples are untouched, byte for byte.
+direction and, on layered ground, of the material. Sunlit samples are untouched: their sums agree to within rounding.
 The decision looks at geometry and the sun alone, never at a random number of the sample, which
 would bias it. Truth layers are counted once for each camera sample.
 

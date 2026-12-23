@@ -11,7 +11,8 @@ direction are stratified (:mod:`orss.render.sampling`). Estimator, per path with
 
 where ``w_i = f cos / pdf`` at vertex i is one spectrum times a wavelength-independent number.
 ``K_dir`` is per unit irradiance on a plane normal to the beam, ``K_sky,j`` radiance per unit
-radiance of the basis ``g_j``. All randomness comes from the generator passed in.
+radiance of the basis ``g_j``. Every random number is keyed by the run's seed, the pixel, the
+sample, the bounce and its use (:mod:`orss.render.streams`); no generator is drawn from in order.
 
 The ground is the endless plane z = 0, intersected here exactly, and blocks light from both
 sides; or the terrain mesh of :mod:`orss.render.terrain`, if the scene has one.
@@ -542,34 +543,17 @@ def trace_block(
                 parts = scene.layered.fractions(surface.material, xy)
             shadow = None
             if bounce == 0 and replicates > 1:
-                # Decided by geometry and the sun alone, before anything random: a choice
-                # that looked at a random number of the sample would bias it.
-                shadow = _probe_sun(tracer, surface, paths.direction)
-                source = np.repeat(np.flatnonzero(shadow.dark), replicates - 1)
-                which = np.tile(np.arange(1, replicates), len(source) // (replicates - 1)).astype(
-                    np.int64
+                paths, surface, parts, shadow, numbers = _split_shadowed(
+                    tracer,
+                    paths,
+                    surface,
+                    parts,
+                    replicates,
+                    (net_pixel[index], point[index]),
+                    (direction_net, sky_net, sun_net, pick_net),
+                    (stratified, stratified_sky, stratified_sun, stratified_pick),
                 )
-                shadow.times = np.where(shadow.dark, replicates, 1).astype(np.float32)
-                whose, number = net_pixel[index][source], point[index][source]
-                n_hits = len(index)
-                paths, surface = _split(paths, surface, shadow, source, which)
-                parts = _extended(parts, source, n_hits)
-                assert stratified is not None  # noqa: S101
-                assert stratified_sky is not None  # noqa: S101
-                stratified = np.concatenate(
-                    [stratified, nested_points(direction_net, whose, number, which, replicates)]
-                )
-                stratified_sky = np.concatenate(
-                    [stratified_sky, nested_points(sky_net, whose, number, which, replicates)]
-                )
-                if sun_net is not None:
-                    assert stratified_sun is not None  # noqa: S101
-                    more = nested_points(sun_net, whose, number, which, replicates)
-                    stratified_sun = np.concatenate([stratified_sun, more])
-                if pick_net is not None:
-                    assert stratified_pick is not None  # noqa: S101
-                    more = nested_points(pick_net, whose, number, which, replicates)
-                    stratified_pick = np.concatenate([stratified_pick, more[:, 0]])
+                stratified, stratified_sky, stratified_sun, stratified_pick = numbers
             if scene.layered is not None and scene.layered.picks:
                 pick = uniform(paths.stream, bounce, PICK)[:, 0]
                 if stratified_pick is not None:
@@ -600,6 +584,41 @@ def trace_block(
     result = truth.result(histories, truncated / (n_pix * spp), vertices / (n_pix * spp))
     edge = None if scene.terrain is None else tracer.edge_rays
     return replace(result, noise=recorder.group_estimates(spp), edge_rays=edge)
+
+
+def _split_shadowed(
+    tracer: _Tracer,
+    paths: _Paths,
+    surface: _Surface,
+    parts: list[Part],
+    ways: int,
+    drawn: tuple[NDArray[np.int64], NDArray[np.int64]],
+    nets: tuple[ScrambledNet | None, ...],
+    numbers: tuple[Float32 | None, ...],
+) -> tuple[_Paths, _Surface, list[Part], _Shadow, list[Float32 | None]]:
+    """Camera hits that get no direct sun, each followed ``ways`` times.
+
+    ``drawn`` is each hit's (net pixel, point of its nets); ``nets`` and ``numbers`` are the
+    direction, sky, sun and pick nets and the numbers the hits took from them, ``None`` where
+    there is none. The further replicates come after the hits, in every array returned.
+    """
+    # Decided by geometry and the sun alone, before anything random: a choice that looked at
+    # a random number of the sample would bias it.
+    shadow = _probe_sun(tracer, surface, paths.direction)
+    source = np.repeat(np.flatnonzero(shadow.dark), ways - 1)
+    which = np.tile(np.arange(1, ways), len(source) // (ways - 1)).astype(np.int64)
+    shadow.times = np.where(shadow.dark, ways, 1).astype(np.float32)
+    whose, number = drawn[0][source], drawn[1][source]
+    parts = _extended(parts, source, len(paths.pixel))
+    paths, surface = _split(paths, surface, shadow, source, which)
+    extended = list(numbers)
+    for k, (net, taken) in enumerate(zip(nets, numbers, strict=True)):
+        if net is None:
+            continue
+        assert taken is not None  # noqa: S101
+        more = nested_points(net, whose, number, which, ways)
+        extended[k] = np.concatenate([taken, more if taken.ndim == 2 else more[:, 0]])
+    return paths, surface, parts, shadow, extended
 
 
 def _camera_paths(
