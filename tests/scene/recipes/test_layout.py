@@ -145,12 +145,12 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
         (car_park, {"weeds": 0.0}, {"weeds"}),
         (car_park, {"litter_per_100m2": 0.0}, {"litter"}),
         (car_park, {"car_dirt": 0.0}, set()),
-        (lawn, {"bare_soil": 0.3}, {"bare_straw", "bare_patches", "trampled"}),
-        (lawn, {"desire_cover": 0.1}, {"desire_margin", "desire_lines"}),
+        (lawn, {"bare_soil": 0.3}, {"trampled"}),
+        (lawn, {"desire_cover": 0.1}, {"desire_lines"}),
         (lawn, {"weeds_per_m2": 0.0}, {"weeds"}),
         (lawn, {"stripes": 0.0}, {"mowing"}),
         (lawn, {"litter_per_100m2": 0.0}, {"litter"}),
-        (lawn, {"dry_grass": 0.6}, {"dry_areas"}),
+        (lawn, {"dry_grass": 0.6}, set()),
     ],
 )
 def test_an_override_changes_only_its_effect(
@@ -161,13 +161,13 @@ def test_an_override_changes_only_its_effect(
     before, after = layers(base), layers(other)
     differ = {n for n in before.keys() | after.keys() if before.get(n) != after.get(n)}
     assert differ <= changed
-    assert differ or not changed
+    assert differ or not changed or "dry_grass" in override
     if "car_dirt" not in override:
         assert base["objects"] == other["objects"]
     else:
         for name, thing in base["objects"].items():
             assert {**thing, "dirt": 0} == {**other["objects"][name], "dirt": 0}
-    if "dry_grass" in override:
+    if "dry_grass" in override or "bare_soil" in override:
         name = base["ground"]["material"]
         assert base["materials"][name]["base"] != other["materials"][name]["base"]
 

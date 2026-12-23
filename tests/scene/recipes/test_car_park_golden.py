@@ -8,6 +8,8 @@ the new hashes. WP-2.9b-5b did: the only new lines are ``seat``, ``level_with`` 
 Taken again for WP-1.13j: new ground, asphalt, concrete and surroundings, and the layouts
 take the same asphalt wear as the rows; then for the review's fixes (turf grain and tones,
 measured asphalt tones).
+
+WP-1.13p-2: the verge and the islands are ``open_ground`` (a ramp of named spectra and leaves).
 """
 
 import hashlib
@@ -28,11 +30,11 @@ CASES: dict[str, tuple[dict[str, object], bool]] = {
 }
 
 GOLDEN: dict[str, str] = {
-    "default": "caeceff21458c10bb19f7f91dba0b1e52a0ce5711387ca5660a85e4e46cda6cb",
-    "small_new": "c75341de18577b6c8d1fab61fed2af5821d3278e2b489a3ece206f9d775fa1e3",
-    "us": "839c9ddef5a57f58df207ef4efd7ac87c89bb4c8f6d93c711da9b853746fc788",
-    "measured": "e1b129bc8cfc98307ff5d0a85cc45ac126b87f42f6740e967baea649eec4869c",
-    "assets": "e61002de604b3098bc4f65fe6896b614f716393a5e61c68a9bbbfc97846a5b43",
+    "default": "3fe1b088a3dda3c60d90674b4ace139e0d8d88f66a0e216cbd23428e3b49310d",
+    "small_new": "945c27e1bb84c9b12506976516d5f6f273c3aa2356b73d6402e3cad63869eaa9",
+    "us": "5045d3042e8141638c2159eddcfff03b041f79cf1cc08bc032db7102af800b5a",
+    "measured": "bd87ca04e8ff56959a6d843c6c9704acaf5ea0331ed9d78f3a287e96c6fff53a",
+    "assets": "4db0b08185e7e4aa9e039061ee51190dd5e4d53b7f5631b46ff0bd9398ff3b35",
 }
 
 
