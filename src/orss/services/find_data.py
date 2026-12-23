@@ -1,7 +1,8 @@
 """Finding spectra, models, the measured sun and the gas table by itself.
 
-``orss serve`` uses what is found and ``orss doctor`` reports it; nothing else calls this, so
-library code, command-line runs and the tests read only what their environment names.
+``orss serve`` uses what is found and ``orss doctor`` reports it. Other commands take only the
+spectra that ``orss data`` fetched (:func:`use_fetched_spectra`), so library code and the tests
+read only what their environment names.
 
 The rules (WP-2.0f, 2.0g, 2.14a):
 
@@ -10,6 +11,8 @@ The rules (WP-2.0f, 2.0g, 2.14a):
   folder instead (:func:`orss._folders.data_dir`): ``openspeclib/vX.Y.Z``, ``solar/``,
   ``hitran/gas_table.npz``, ``assets/`` and saved packs in ``packs/reflectance.parquet`` and
   ``packs/leaves.parquet``.
+* Spectra fetched with ``orss data`` (in the data folder) are found by a checkout too, after
+  its own, and by the command line (:func:`use_fetched_spectra`).
 * A variable that is set, even to nothing, wins: with ``ORSS_ASSET_LIBRARY`` set no models are
   looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra, and so
   for ``ORSS_SOLAR_SPECTRUM`` and ``ORSS_GAS_TABLE``.
@@ -58,6 +61,7 @@ __all__ = [
     "in_checkout",
     "library_loads",
     "sun_problem",
+    "use_fetched_spectra",
     "use_found_data",
 ]
 
@@ -493,7 +497,28 @@ def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
         release = _newest_release(checkout / "data" / "openspeclib")
         if release is not None:
             return Finding(RELEASE_VARIABLE, release, note=note)
+    fetched = _fetched_release()
+    if fetched is not None:
+        return Finding(RELEASE_VARIABLE, fetched, note="in the data folder")
     return Finding(RELEASE_VARIABLE, note="no complete release in data/openspeclib")
+
+
+def _fetched_release() -> Path | None:
+    data = data_dir()
+    return None if data is None else _newest_release(data / "openspeclib")
+
+
+def use_fetched_spectra(environ: MutableMapping[str, str] | None = None) -> Path | None:
+    """For a command that is not the server: if the environment says nothing about spectra and
+    the data folder holds a release (``orss data get``), name it in ``environ`` and return it.
+    A checkout's own ``data`` is not used here."""
+    environ = os.environ if environ is None else environ
+    if _spectra_switch(environ) is not None:
+        return None
+    release = _fetched_release()
+    if release is not None:
+        environ[RELEASE_VARIABLE] = str(release)
+    return release
 
 
 def _data_file(root: Path, relative: str) -> Finding | None:

@@ -39,8 +39,10 @@ def _stop() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_look(monkeypatch: pytest.MonkeyPatch) -> None:
+def _no_look(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settling, "_current", None)
+    # this machine's fetched data is not the tests'
+    monkeypatch.setattr(finding, "data_dir", lambda: tmp_path / "no-data")
 
 
 def _project(folder: Path, name: str) -> None:

@@ -22,11 +22,18 @@ from rich.text import Text
 
 from orss import __version__
 from orss._folders import workspace_dir
+from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
-from orss.services.find_data import doctor_report, in_checkout, use_found_data
+from orss.services.find_data import (
+    doctor_report,
+    in_checkout,
+    use_fetched_spectra,
+    use_found_data,
+)
 
 if TYPE_CHECKING:
+    from orss.services.data import Catalogue
     from orss.services.run.estimate import RunEstimate
 
 __all__ = ["app", "build_app", "main", "render_report"]
@@ -97,11 +104,20 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
+def _take_fetched() -> None:
+    """Use the spectra of ``orss data get`` if the environment says nothing about spectra."""
+    if release := use_fetched_spectra():
+        typer.echo(f"Data: spectra {release} (in the data folder)", err=True)
+
+
+def build_app(
+    collect: ReportCollector = doctor_report, catalogue: "Catalogue | None" = None
+) -> typer.Typer:
     """Build the ``orss`` Typer application.
 
     ``collect`` produces the environment report for ``orss doctor``; tests pass
-    a fake so results do not depend on the host.
+    a fake so results do not depend on the host. ``catalogue`` replaces the data sets of
+    ``orss data``; only code can give one.
     """
     app = typer.Typer(
         name="orss",
@@ -179,6 +195,7 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         from orss.errors import SpecError
         from orss.services.geometry import check_run_file, render_check
 
+        _take_fetched()
         try:
             result = check_run_file(run)
         except SpecError as exc:
@@ -267,6 +284,7 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
+        _take_fetched()
         try:
             with stop_on_sigterm():
                 report = run_file(
@@ -536,11 +554,22 @@ def build_app(collect: ReportCollector = doctor_report) -> typer.Typer:
         except OrssError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
+        _take_fetched()
         server.log_to_stderr()
         if http:
             server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
         else:
             server.run_stdio(opened)
+
+    data_app = typer.Typer(
+        name="data",
+        help="Data ORSS can use: see what is there and fetch it (docs/guides/data.md).",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(data_app)
+    add_data_commands(data_app, catalogue)
 
     return app
 
@@ -709,6 +738,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 if not quiet:
                     typer.echo(message, err=True)
 
+            _take_fetched()
             spec = load_dataset(document.read_bytes())
             report = build_dataset(
                 spec,
@@ -788,6 +818,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             from orss.services.recipes import asset_library
             from orss.services.run import open_materials
 
+            _take_fetched()
             written = dataset_chip(
                 load_dataset(document.read_bytes()),
                 index,
