@@ -17,6 +17,8 @@ import shutil
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -289,7 +291,9 @@ def _sources(pack: MaterialPack | None, leaves: MaterialPack | None) -> dict[str
         try:
             with np.load(gas, allow_pickle=False) as table:
                 said = json.loads(str(table["metadata"]))["source_terms"]
-        except (OSError, ValueError, KeyError, TypeError):
+        except (
+            OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error,
+        ):  # fmt: skip
             said = "Its file does not say what it was made from"
         # HITRAN's terms are for whoever builds a table, not for a card
         terms += ". " + str(said).split(" HITRAN's terms")[0].rstrip(".")

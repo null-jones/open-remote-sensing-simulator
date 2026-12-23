@@ -574,7 +574,7 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
     spectra = _spectra_switch(environ)
     if spectra is None:
         release = _newest_release(data / "openspeclib")
-        note = "" if release else f"no complete release in {data / 'openspeclib'}"
+        note = _DATA_NOTE if release else f"no complete release in {data / 'openspeclib'}"
         if release is None and (release := _newest_release(included_dir() / "openspeclib")):
             note = _INCLUDED_NOTE
         spectra = Finding(RELEASE_VARIABLE, release, note=note)

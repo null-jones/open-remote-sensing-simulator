@@ -26,9 +26,11 @@ import shutil
 import socket
 import ssl
 import stat
+import threading
 import urllib.error
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
@@ -52,6 +54,7 @@ from orss.errors import (
     DataError,
     DataSpaceError,
     DataVerificationError,
+    OrssError,
     UnknownDataError,
 )
 from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_problem
@@ -469,18 +472,14 @@ def _manual_status(entry: ManualData, root: Path) -> DataStatus:
     )
 
 
-#: the kind of data in use (:func:`orss.services.find_data.data_in_use`) of a catalogue entry
-_KINDS = {"openspeclib": "spectra", "solar": "sun", "gas-table": "gas"}
-
-
 def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatus:
-    if (kind := _KINDS.get(status.name)) not in used:
+    if (kind := status.provides) is None or kind not in used:
         return status
     path, why = used[kind]
     state = status.state
     if status.kind != "manual" and state in ("missing", "partial"):
         state = "elsewhere"
-    notice = _notice(path) if status.name == "gas-table" else ""
+    notice = _notice(path) if status.provides == "gas" else ""
     return replace(status, state=state, in_use=path, in_use_from=why, notice=notice)
 
 
@@ -489,7 +488,7 @@ def _notice(path: str) -> str:
     try:
         with np.load(path, allow_pickle=False) as table:
             return str(json.loads(str(table["metadata"]))["source_terms"])[:2000]
-    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+    except (OSError, EOFError, ValueError, KeyError, TypeError, zipfile.BadZipFile, zlib.error):
         return ""
 
 
@@ -516,8 +515,11 @@ def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
     needed.update({b.name: False for b in catalogue.built if b.ready is None})
     for built in catalogue.built:
         status = by_name[built.name]
-        if built.name == "gas-table" and built.ready and status.in_use is not None:
-            needed[built.name] = _gas_rejected(status.in_use)
+        if built.provides == "gas" and built.ready and status.in_use is not None:
+            # one that was installed is judged, whatever a variable names besides
+            installed = status.state == "installed" and status.path is not None
+            own = str(Path(status.path) / built.file) if installed else status.in_use  # type: ignore[arg-type]
+            needed[built.name] = _gas_rejected(own)
     only_for_builds = {n for b in catalogue.built for n in b.needs}
     for name in only_for_builds:
         users = [b for b in catalogue.built if name in b.needs]
@@ -555,7 +557,7 @@ def list_data(
 def mark_changed(root: Path | None = None) -> None:
     """Note that data was installed or removed, so that a running server looks again
     (:func:`orss.services.find_data.refresh_data`). Never raises: the data is in place."""
-    with contextlib.suppress(OSError, DataError):
+    with contextlib.suppress(OSError, OrssError):
         folder = _root(root)
         folder.mkdir(parents=True, exist_ok=True)
         atomic_write(
@@ -734,6 +736,49 @@ def _ask(catalogue: Catalogue, file: DataFile, have: int, timeout_s: float) -> t
     return response, have
 
 
+def _ask_unless_cancelled(
+    catalogue: Catalogue,
+    file: DataFile,
+    have: int,
+    timeout_s: float,
+    cancelled: Cancelled | None,
+) -> tuple[Any, int]:
+    """:func:`_ask`, looking at ``cancelled`` while the headers are still coming: a server
+    that drips them would otherwise hold the call. An abandoned answer is closed."""
+    if cancelled is None:
+        return _ask(catalogue, file, have, timeout_s)
+    answered = threading.Event()
+    lock = threading.Lock()
+    box: list[tuple[Any, int] | BaseException] = []
+    abandoned = False
+
+    def ask() -> None:
+        result: tuple[Any, int] | BaseException
+        try:
+            result = _ask(catalogue, file, have, timeout_s)
+        except BaseException as exc:  # handed to the caller
+            result = exc
+        with lock:
+            if abandoned and not isinstance(result, BaseException):
+                result[0].close()
+            box.append(result)
+        answered.set()
+
+    threading.Thread(target=ask, name="orss-data-open", daemon=True).start()
+    while not answered.wait(0.2):
+        if cancelled():
+            with lock:
+                abandoned = True
+                for late in box:
+                    if not isinstance(late, BaseException):
+                        late[0].close()
+            _stop_if(cancelled)
+    result = box[0]
+    if isinstance(result, BaseException):
+        raise result
+    return result
+
+
 def _starts_at(response: Any, start: int, file: DataFile) -> int:
     """The byte the response begins at, after checking that it can be the file."""
     kind = response.headers.get("Content-Type", "")
@@ -776,7 +821,7 @@ def _download(
     if have == file.bytes:
         return
     cut = "the download of {} was cut off after {:.1f} of {:.1f} MB; run again to go on"
-    opened, have = _ask(catalogue, file, have, timeout_s)
+    opened, have = _ask_unless_cancelled(catalogue, file, have, timeout_s, cancelled)
     with opened as response:
         have = _starts_at(response, have, file)
         flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
@@ -965,9 +1010,16 @@ def get_data(
 
     def from_one(file: DataFile, staged: Path, report: Callable[[int], None]) -> None:
         part = staged / f"{file.file}.part"
-        _download(catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s)
-        if _sha256(part, cancelled) != file.sha256:
+        while True:
+            resumed = bool(_size(part))
+            _download(
+                catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s
+            )
+            if _sha256(part, cancelled) == file.sha256:
+                break
             part.unlink()
+            if resumed:  # what was kept from before may be what is wrong
+                continue
             raise DataVerificationError(
                 f"{file.file} has the wrong SHA-256 checksum (damaged or changed on the way); "
                 "it was deleted. Run again"

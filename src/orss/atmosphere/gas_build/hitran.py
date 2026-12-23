@@ -58,16 +58,20 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
             look like a key. The value itself is never part of the message.
     """
     value = (os.environ if environ is None else environ).get(_ENV, "").strip()
+    source = _ENV
     if not value:
         file = key_file_path() if path is None else path
         try:
             mode = file.stat().st_mode
+            source = str(file)
+            if not stat.S_ISREG(mode):  # a pipe would be waited on for ever
+                raise GasBuildError(f"{file} is not a plain file; save the key in one")
             # Windows has no such mode; the file lies in the user's own profile there
             if sys.platform != "win32" and stat.S_IMODE(mode) & 0o077:
                 raise GasBuildError(
                     f"{file} can be read by other users; run: chmod 600 {file}"
                 )  # fmt: skip
-            value = file.read_text(encoding="ascii", errors="replace").strip()
+            value = file.read_text(encoding="utf-8-sig", errors="replace").strip()
         except OSError:
             raise GasBuildError(
                 "no HITRAN API key. Register at https://hitran.org, copy the key from your "
@@ -75,7 +79,7 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
                 f"(or set {_ENV})"
             ) from None
     if not _KEY_PATTERN.fullmatch(value):
-        raise GasBuildError("the HITRAN API key has characters or a length no key has")
+        raise GasBuildError(f"the HITRAN API key in {source} has characters or a length no key has")
     return value
 
 
