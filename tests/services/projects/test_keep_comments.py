@@ -1,10 +1,13 @@
 """WP-2.0c: saving a document keeps the person's YAML comments and layout."""
 
+import contextlib
 import difflib
 import hashlib
 import json
 import os
 import shutil
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -618,14 +621,34 @@ def test_no_change_compares_with_what_the_text_means_now(tmp_path: Path) -> None
         RunSpec.model_rebuild(force=True)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+@contextlib.contextmanager
+def _unreadable(path: Path) -> Iterator[None]:
+    """A file this process cannot read: no permission, or on Windows held open by a program
+    that shares it with no one."""
+    if sys.platform == "win32":
+        import _winapi
+
+        generic_read, open_existing = 0x8000_0000, 3
+        handle = _winapi.CreateFile(str(path), generic_read, 0, 0, open_existing, 0, 0)
+        try:
+            yield
+        finally:
+            _winapi.CloseHandle(handle)
+        return
+    path.chmod(0)
+    try:
+        yield
+    finally:
+        path.chmod(0o644)
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads any file")
 def test_a_save_does_not_write_over_a_file_that_cannot_be_read(tmp_path: Path) -> None:
     root = _site(tmp_path)
     view = root / "documents" / "scenes" / "s.yaml"
     view.write_text("# my unsaved work\n")
     base = get_document(root, "scene", "s").revision.revision_id
-    view.chmod(0)
-    try:
+    with _unreadable(view):
         for dry_run in (True, False):
             with pytest.raises(
                 DocumentEditedError, match=r"documents/scenes/s\.yaml cannot be read"
@@ -639,6 +662,4 @@ def test_a_save_does_not_write_over_a_file_that_cannot_be_read(tmp_path: Path) -
                     base_revision=base,
                     dry_run=dry_run,
                 )
-    finally:
-        view.chmod(0o644)
     assert view.read_text() == "# my unsaved work\n"

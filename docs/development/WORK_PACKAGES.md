@@ -149,6 +149,14 @@ The repository becomes public, with a documentation site on GitHub Pages, downlo
 | WP-2.13f Complex scenes | Several large, varied scenes from recipes and the asset library, each run with several sensors, with time and memory recorded | 1.13h, 1.13j, 1.13m, 1.15d and 2.10b for the final look; 1.17 for the largest | B, and pictures seen by the orchestrator |
 | WP-2.13g Showcase | Beautiful, honest renders of those scenes for the README and the site: true colour, infrared, labels, spectra, the same place by several sensors | e, f | orchestrator |
 | WP-2.14a to k Releases | The packages of [ADR-0008](adr/0008-releases.md), section 7. a (an `orss` that works when installed) first; e (Windows) once the repository is public | see there | see there |
+| WP-2.14l Data without a terminal: service | One list of all data with size, source and state; one job fetches everything missing, with progress and cancelling, over HTTP and as `orss data get`; it includes the measured sun, ozone and building the gas table; the running server uses new data at once; `run`, `check` and `mcp` find the sun and the gas table as `serve` does. A design study says what may be included or hosted ready-made | 2.14h | B, security |
+| WP-2.14m Data in the Studio | On first start one button gets everything that is missing, with sizes, terms under an information icon, progress and cancel; every "missing" notice has a button instead of a command; no text asks for a terminal. Browser journeys from an empty computer to a simulated car park | l (routes) | B, used by hand |
+| WP-2.14n Data in the application | Three parts, with acceptance criteria in [the design](design/data-setup.md): n1 the data files with their notices, one file per source that could have to be taken out; n2 the build puts them into the download, which simulates the car park without network; n3 every product credits the sun and the gas table it used | l, the design | A for the arrays, B |
+| WP-2.14k Models by need | Every model as two small archives of release `models-v1`; an index comes with the application, recipes choose from it, and only what a scene lacks is fetched; the same seed gives the same scene either way; several libraries at once, private ones included. Then a button in the Studio | l, the design | B, security |
+
+Known and left open on Windows (WP-2.14e): starting a job holds the job lock until the worker has imported ORSS (up to 60 s), so status calls wait; a job's process is recognised by its id alone, which Windows may give to another process; Ctrl+C does not interrupt a wait for a lock; a project named by another case, a trailing dot or an 8.3 name counts as another project in job lists.
+
+Skipped on Windows, so never tried there: what needs a signal, `fork`, a process group, a FIFO or POSIX shell script (the end-to-end `orss doctor` tests that fake `uvspec` and `nvidia-smi`, the test browser of the Studio); what needs permissions that Windows does not have (unreadable or read-only folders, root checks, owners and write bits in the search for data, `--allow` modes of the download key); two tests that hold a lock with `flock` itself; guard pages and `ps` in the renderer's tests.
 
 **Deferred until after M2:** editing by dragging in the 3D view, sensor designer and comparison views; OpenUSD (the YAML scene spec and glTF are enough until M3); asset breadth beyond ten. **Cut:** the engine comparison and Godot work, Pyxel integration, and the custom GPU renderer unless WP-1.5a fails.
 
@@ -391,15 +399,45 @@ Every package in this phase is verified by using the running app or, for the MCP
 
 ## Later phases (outline)
 
+In the order of work; the numbers are names and stay as they are.
+
 | Phase | Content | Milestone |
 |---|---|---|
 | 3 | Instrument spatial and geometric model: PSF and MTF, smile, keystone, pushbroom with per-line pose, orbits and flight lines, RPC output; L4 suite | M3 |
 | 4 | Scenes and truth: OpenUSD contract and schema, mesh import, geodata scene builder, target library, BRDF models, vegetation, truth layers; L3 (RAMI/ROMC) | M4 |
 | 5 | Dataset factory: randomisation, batch runs, ML dataset writers, STAC; L5 real-data comparison; L6 train-on-synthetic pilot | M5 (optical v1.0) |
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
+| 9 | Water and bathymetry (owner's request of 2026-12-21; since 2026-12-23 before thermal and the active sensors): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) and WP-8 below | M9 |
 | 7 | Thermal infrared, 3 to 14 µm: WP-6.1 to WP-6.17, listed in [ADR-0007, section 9](adr/0007-thermal.md#9-packages) | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
-| 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
+
+## Water and bathymetry (WP-8, milestone M9)
+
+Design, criteria and planted faults: [ADR-0009](adr/0009-water.md) (proposed). About a day each, in this order. Data D1 to D8 wait for the owner's approval; until then the packages use values marked illustrative.
+
+| Package | Acceptance in short | Needs |
+|---|---|---|
+| WP-8.0 Design | ADR-0009 and [water.md](../science/physics/water.md), after scientific review | none |
+| WP-8.1a Closed-form column | Water that only absorbs, behind the final interface; Beer–Lambert | 8.0 |
+| WP-8.2 Flat water in the tracer | Reflection, refracted ray, level bottom; Fresnel, absorption and furnace cases; other scenes unchanged to the byte | 8.1a |
+| WP-8.3 Water in documents and Studio | `water` block and presets, old hashes unchanged; a pool over sand seen in the Studio at 1, 3 and 10 m | 8.2 |
+| WP-8.1b Solver | Scattering behind the same interface; Mobley 1 and 6, furnace, bounce order | 8.1a |
+| WP-8.4a Reference tracer, flat | Agrees with 8.1b at sun 30° and 60°; table of sideways spread with its own test | 8.1b |
+| WP-8.5 Constituents | Fresh and sea water, minerals, algae, cyanobacteria with vacuoles, dissolved matter; Secchi depth and `Kd(490)` | 8.3, 8.1b; D2–D4, D8 |
+| WP-8.6 Truth layers | Depth seen and depth below, bottom elevation with datum, glint, water-leaving light, bottom share; parts add up within 1e-6 | 8.3, 8.1b |
+| WP-8.7 Wind and glint | Cox–Munk glint within 1 %, second water hit, whitecaps, warnings and refusals | 8.2 |
+| WP-8.8 Waves | Wave spectrum and swell; slope variance independent of pixel size within 2 % | 8.7 |
+| WP-8.9 Depth grids and shore | Slope, grid, datum, tide, outline, shoreline; tilted bottom within 3 % to 20° | 8.3, 8.1b |
+| WP-8.10 Benthic cover | Layered bottoms; edges within 0.06 of the contrast | 8.4a, 8.9; D5–D7 |
+| WP-8.4b Reference tracer, waves and walls | Reference images of rough water, ships, walls and edges | 8.4a, 8.8 |
+| WP-8.11 Shadows and walls | Ship shadow within 0.03 (clear) and 0.15 (coastal) of open water; the upward ray | 8.4b, 8.10 |
+| WP-8.13 Scum | Patches of floating cyanobacteria as a surface material | 8.5 |
+| WP-8.14 Studio and guide | Water panel, presets, depth views, warnings, limits in plain words | 8.6, 8.10 |
+| WP-8.15 Validation report | All cases of ADR-0009, section 9 | 8.5, 8.8 |
+| WP-8.16 Bathymetry study | Known depth recovered in clear water, lost in turbid water, where predicted | 8.6, 8.10, 8.15 |
+| WP-8.12 Focus | Light focused by waves on the bottom, seen at 0.05 m pixels | 8.8, 8.9 |
+| WP-8.18 Layers in depth | Up to 8 layers of different content | 8.5 |
+| WP-8.17 Rust | The water parts of the loop, with the proofs of ADR-0006 | 1.16d3, 8.16 |
 
 ## Backlog
 

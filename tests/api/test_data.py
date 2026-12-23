@@ -13,11 +13,13 @@ import numpy as np
 import pytest
 from tests.services.dataserver import CONTENT, Script, serving
 
+from orss._folders import data_dir
 from orss.atmosphere.solar_file import load_solar_irradiance_netcdf
 from orss.services import data, data_jobs, data_setup, find_data, settling
 from orss.services.data import Catalogue, list_data, load_catalogue
-from orss.services.jobs import DEFAULT_REGISTRY
+from orss.services.jobs import DEFAULT_REGISTRY, JobRunner, OperationRegistry
 from orss.services.jobs.models import OperationSpec
+from orss.services.projects import Workspace
 from orss.services.solar import open_solar
 
 SUN = "hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc"
@@ -69,6 +71,7 @@ def _set(source: Script, name: str, folder: str, *names: str) -> dict[str, objec
         "folder": folder,
         "page": "https://example.invalid/page",
         "licence": "made up",
+        "provides": {"openspeclib": "spectra", "solar": "sun"}.get(name),
         "files": [_file(source, n, CONTENT[n]) for n in names],
     }
 
@@ -93,6 +96,7 @@ def catalogue(source: Script) -> Catalogue:
                     "file": "gas_table.npz",
                     "page": "https://example.invalid/gas",
                     "licence": "made up",
+                    "provides": "gas",
                     "download_bytes": 10,
                     "minutes": 1,
                 }
@@ -106,7 +110,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, catalogue: Catalogue) 
     found = tmp_path / "data"
     for module in (data, data_setup):
         monkeypatch.setattr(module, "load_catalogue", lambda: catalogue)
-    for module in (data, data_setup, find_data):
+    for module in (data, find_data):
         monkeypatch.setattr(module, "data_dir", lambda: found)
     monkeypatch.setattr(settling, "_current", None)
     monkeypatch.setattr(find_data, "_checkout", lambda _: None)  # as an installed ORSS
@@ -264,3 +268,35 @@ def test_every_item_says_whether_it_is_optional(
     assert not any(item["needed"] and item["optional"] for item in found["items"])
     needed = sum(item["bytes"] - item["present_bytes"] for item in found["items"] if item["needed"])
     assert found["total_bytes"] == needed
+
+
+def test_a_job_process_looks_again_after_a_fetch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l AC4: data installed since the server started is used by the next run's
+    process."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2]))
+    monkeypatch.setenv("ORSS_FOUND", "")
+    monkeypatch.setenv("ORSS_FOUND_MARK", "before")
+    folder = data_dir()
+    assert folder is not None
+    assert tmp_path in folder.parents
+    folder.mkdir(parents=True)
+    (folder / find_data.CHANGE_MARK).write_text("after")
+    registry = OperationRegistry()
+    registry.register(
+        OperationSpec(
+            name="test.mark",
+            function="tests.services.data_job:mark_job",
+            parameters="tests.services.data_job:Nothing",
+            result="tests.services.data_job:Mark",
+            description="test",
+        )
+    )
+    workspace = Workspace(tmp_path / "ws", create=True)
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    job = runner.submit("test.mark", {})
+    assert not runner.wait(job.job_id, 60).timed_out
+    assert runner.result(job.job_id).result == {"mark": "after"}

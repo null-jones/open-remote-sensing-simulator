@@ -557,24 +557,9 @@ Durations assume one to two engineers and are estimates.
 
 **Exit:** L2 tolerances met on the full suite; at least a tenfold throughput gain at 200+ bands.
 
-### Phase 6: Thermal (MWIR/LWIR)
+### Phase 8: Water and bathymetry (before thermal)
 
-Design: [ADR-0007](adr/0007-thermal.md), 3 to 14 µm, packages WP-6.1 to 6.17. Built after optical v1.0; until then bands beyond 2600 nm are refused (WP-6.0b).
-
-- **Radiation first:** emission joins the path histories of the one trace; temperatures given by the user, sunlit and shaded; night runs. Needs no new data.
-- **Then the air:** a second gas table (HITRAN 689–3930 cm⁻¹, continuum from the user's own copy), path emission and downwelling; reflected sun in the MWIR; scattering last.
-- **Then a one-dimensional heat balance** with weather, shadow history and sky view from the renderer. Coupled three-dimensional heat transfer is out of scope.
-- **Instrument and labels:** NEdT, warm optics, two-point calibration, brightness temperature; surface temperature and emissivity truth.
-- Validation: closed forms (isothermal cavity, two plates), then a lake at night, ECOSTRESS, Landsat TIRS, SURFRAD and HyTES, subject to the owner's approval of the data.
-
-### Phase 7: Active sensors
-
-- LiDAR first (time-of-flight on the existing ray tracer, waveform and discrete returns), validated against HELIOS++.
-- SAR last: coherent simulation is a different rendering problem (phase history, speckle, layover) and should be scoped as its own project.
-
-### Phase 8: Water and bathymetry (much later)
-
-Owner's request of 2026-12-21. The aim is water realistic enough to develop and test bathymetry methods: the depth is known exactly, and the light travels through the surface, down, off the bottom and back.
+Owner's request of 2026-12-21, moved ahead of thermal and the active sensors on 2026-12-23 because it serves optical remote sensing. Phase numbers are names, not an order: this phase comes before Phases 6 and 7. The aim is water realistic enough to develop and test bathymetry methods: the depth is known exactly, and the light travels through the surface, down, off the bottom and back.
 
 **What the user can set**
 
@@ -616,6 +601,21 @@ Owner's request of 2026-12-21. The aim is water realistic enough to develop and 
 **Exit:** all validation cases pass, and simulated depth retrieval is documented with its limits.
 
 ---
+
+### Phase 6: Thermal (MWIR/LWIR)
+
+Design: [ADR-0007](adr/0007-thermal.md), 3 to 14 µm, packages WP-6.1 to 6.17. Built after optical v1.0; until then bands beyond 2600 nm are refused (WP-6.0b).
+
+- **Radiation first:** emission joins the path histories of the one trace; temperatures given by the user, sunlit and shaded; night runs. Needs no new data.
+- **Then the air:** a second gas table (HITRAN 689–3930 cm⁻¹, continuum from the user's own copy), path emission and downwelling; reflected sun in the MWIR; scattering last.
+- **Then a one-dimensional heat balance** with weather, shadow history and sky view from the renderer. Coupled three-dimensional heat transfer is out of scope.
+- **Instrument and labels:** NEdT, warm optics, two-point calibration, brightness temperature; surface temperature and emissivity truth.
+- Validation: closed forms (isothermal cavity, two plates), then a lake at night, ECOSTRESS, Landsat TIRS, SURFRAD and HyTES, subject to the owner's approval of the data.
+
+### Phase 7: Active sensors
+
+- LiDAR first (time-of-flight on the existing ray tracer, waveform and discrete returns), validated against HELIOS++.
+- SAR last: coherent simulation is a different rendering problem (phase history, speckle, layover) and should be scoped as its own project.
 
 ## 10. Repository layout and engineering practice
 

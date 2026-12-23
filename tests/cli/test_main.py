@@ -354,7 +354,6 @@ def test_doctor_end_to_end_detects_fake_components(
     assert "HEAVY=\n" in stderr, "the CLI process imported a heavy library"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="fake executables are POSIX shell scripts")
 def test_doctor_end_to_end_without_optional_components_exits_zero(
     tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:
@@ -395,7 +394,6 @@ def _console_script() -> str:
     return script
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="fake executables are POSIX shell scripts")
 def test_doctor_ignores_modules_planted_in_the_working_directory(
     tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:

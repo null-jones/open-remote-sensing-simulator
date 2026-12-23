@@ -66,7 +66,7 @@ in its data folder, with the same variables winning:
 | `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
 | `assets/` | a model library |
 
-| Folder | macOS | Linux | Windows (ORSS does not run there yet) |
+| Folder | macOS | Linux | Windows |
 |---|---|---|---|
 | Data | `~/Library/Application Support/ORSS` | `$XDG_DATA_HOME/orss`, else `~/.local/share/orss` | `%LOCALAPPDATA%\ORSS\data` |
 | Caches | `~/Library/Caches/orss` | `$XDG_CACHE_HOME/orss`, else `~/.cache/orss` | `%LOCALAPPDATA%\ORSS\cache` |
@@ -130,7 +130,7 @@ These environment variables apply to it:
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. [Get the data](data.md) says how to have it |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
 | `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, the measured sun is looked for in a checkout's `data/solar`, the data folder and what came with ORSS ([Get the data](data.md)); with none, the synthetic (black body) sun is used, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`; a download has it). The spectrum's hash is in the input hash, and its file hash in the provenance. A run that used a measured sun or a gas table credits both (see `ATTRIBUTION.md`) |
-| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
+| `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, `%LOCALAPPDATA%\ORSS\cache` on Windows, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
 | `ORSS_SCENE_CACHE_MB` | Memory for what is remembered of scene texts, in MB, a whole number, default 128; 0 is off. A text takes its validated scene, its canonical text and that of its entries, and its entry marks: at 5,000 boxes about 14 MB, and 8 MB more for each further version of it |
@@ -212,8 +212,11 @@ material pack.
 The output appears only when the run is complete: it is assembled in a hidden directory beside it
 and renamed. An interrupted or failed run leaves the directory as it was, and the hidden
 directory is removed: by the run, by a small watcher process if the run is killed, or by the next
-run into the same place. The same documents,
-seed and pack give identical files.
+run into the same place. A finished run is never removed: if it cannot be put in place (on
+Windows, a viewer holding the earlier output open), it is kept in a hidden directory
+(`.<name>.finished-<token>`) that the error names. A run killed while it replaces an earlier one
+can leave that one as `.<name>.old-<token>`; the next run into the same place puts it back and
+says so. The same documents, seed and pack give identical files.
 
 ### The same bytes
 
@@ -349,6 +352,35 @@ from orss.services.run import run_file
 report = run_file("examples/vehicles_uav.run.yaml", "outputs/vehicles", preview=True)
 print("\n".join(report.lines()))
 ```
+
+## Windows
+
+ORSS runs on Windows x64 without WSL: `orss run`, `serve` and `mcp` are the same commands, and
+the Python renderer makes the images (the Rust core is not built there yet). It is tried by the
+test suite on a Windows runner, not yet by a person at a Windows desktop. Never tried: the Web
+Studio in a browser there, Windows on ARM, a workspace on a network share, and paths longer
+than 260 characters. Unless long paths are switched on in Windows, expect such a path to fail:
+keep workspaces and outputs near the root of a drive. What differs:
+
+- A job's processes are held in a job object. Cancelling ends them at once, without first asking
+  them to end, and nothing a job started survives it. If the job's supervising process dies, the
+  job dies with it and is reported as crashed; on macOS and Linux it finishes.
+- The protection against a directory being swapped for a link while ORSS writes into it is
+  weaker. The path is checked before each use, but a swap made between the check and the use is
+  not caught. Only someone who can already write that directory can do it.
+- `orss dataset build` runs the build in a second process. Ctrl+C reaches both, but ending the
+  first process alone (from Task Manager, say) leaves the build running, and only a crash of the
+  renderer is reported as such.
+- Windows does not pass on a variable that is set to nothing, so `ORSS_ASSET_LIBRARY=` and its
+  like do not mean "none" there: it is as if the variable were not set.
+- Ctrl+C in the terminal stops `orss studio` as elsewhere. Closing the window or ending the
+  process leaves its record behind, which the next start removes.
+- A folder cannot be synced to disk, so after a power failure a file just renamed into place may
+  be missing. A power failure is the only way to lose it.
+- A file that another program has open cannot be replaced or removed at once, so ORSS tries for
+  about two seconds before it gives up. Close viewers of an output before `--overwrite`.
+- Data beside the checkout is used by itself only when it lies under your home directory: the
+  permissions of files elsewhere are not read. Set the variable for it otherwise.
 
 ## Limits
 

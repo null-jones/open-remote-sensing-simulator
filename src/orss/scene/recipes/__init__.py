@@ -4,5 +4,14 @@ from orss.scene.recipes._parking import CarParkParams
 from orss.scene.recipes._place import NO_LIBRARY
 from orss.scene.recipes.car_park import car_park
 from orss.scene.recipes.lawn import LawnParams, lawn
+from orss.scene.recipes.terminal import ContainerTerminalParams, container_terminal
 
-__all__ = ["NO_LIBRARY", "CarParkParams", "LawnParams", "car_park", "lawn"]
+__all__ = [
+    "NO_LIBRARY",
+    "CarParkParams",
+    "ContainerTerminalParams",
+    "LawnParams",
+    "car_park",
+    "container_terminal",
+    "lawn",
+]

@@ -570,6 +570,33 @@ def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
     assert macos["steps"] == _check_job(workflow, "ubuntu")["steps"]
 
 
+def test_windows_workflow_runs_only_when_started(
+    all_workflows: dict[str, dict[Any, Any]], repo_root: Path
+) -> None:
+    """WP-2.14e: Windows x64 is tried by hand, in one job with a read-only token, to the end
+    however many tests fail. Runner minutes are scarce: nothing else starts it."""
+    workflow = all_workflows["windows.yml"]
+    triggers = _triggers(workflow)
+    assert set(triggers) == {"workflow_dispatch"}
+    chosen = triggers["workflow_dispatch"]["inputs"]["tests"]["default"].split()
+    assert "tests/test_os.py" in chosen
+    assert [path for path in chosen if not (repo_root / path).exists()] == []
+    (job,) = workflow["jobs"].values()
+    assert job["runs-on"] == "windows-2025"
+    assert job["timeout-minutes"] == 45
+    assert "strategy" not in job
+    assert job["permissions"] == {"contents": "read"}
+    setup, smoke, tests = _commands(job)
+    assert setup == "mise run setup"
+    assert smoke == "mise exec -- uv run --locked orss --help"
+    assert "mise run test -- $TESTS $more || status=1" in tests
+    # once more as a user's console has it, and either failure fails the job
+    assert "env -u PYTHONUTF8 mise run test -- tests/cli tests/services/jobs " in tests
+    assert tests.splitlines()[-1] == "exit $status"
+    # the chosen tests reach the shell as a variable, never as part of the script
+    assert "${{" not in tests
+
+
 def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]) -> None:
     """WP-0.1 AC7: no continue-on-error, and no `if:` except those of the two macOS jobs
     (the check: asked for; the wheel, WP-1.16b: asked for, or a pull request that changes the
@@ -702,6 +729,12 @@ def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any,
 
 # --------------------------------------------------------------------- WP-0.5 changed files
 
+#: For the tests that run a script of a task: those run in CI on Linux, and on macOS. On
+#: Windows ``bash`` may be only the stub of an absent WSL.
+runs_task_script = pytest.mark.skipif(
+    sys.platform == "win32", reason="runs a task's bash script, which CI runs on Linux only"
+)
+
 
 def _git(repo: Path, *args: str) -> str:
     identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
@@ -725,6 +758,7 @@ def _changes(mise: dict[str, Any], repo: Path, event: str, base: str, env: dict[
     return completed.stdout.strip()
 
 
+@runs_task_script
 @pytest.mark.parametrize(
     ("paths", "expected"),
     [
@@ -762,6 +796,7 @@ def test_only_documentation_paths_are_classed_as_docs(
         assert _changes(mise, tmp_path, event, base, clean_subprocess_env) == expected
 
 
+@runs_task_script
 def test_doubtful_changes_are_classed_as_code(
     mise: dict[str, Any], tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:
@@ -808,6 +843,7 @@ def test_check_docs_runs_every_test_file_that_reads_documentation(
         assert (repo_root / name).is_file(), name
 
 
+@runs_task_script
 def test_release_task_runs_the_release_tests_with_at_most_three_workers(
     mise: dict[str, Any], tmp_path: Path, clean_subprocess_env: dict[str, str]
 ) -> None:

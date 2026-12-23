@@ -120,8 +120,12 @@ def test_wp27_p4_a_second_build_into_one_folder_is_refused_and_names_the_first(
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cache", "out"]
 
 
-@pytest.mark.parametrize("number", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
-def test_wp27_p4_a_signal_to_the_command_alone_reaches_the_build(number: int) -> None:
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows cannot signal one process; Ctrl+C reaches both"
+)
+@pytest.mark.parametrize("name", ["SIGHUP", "SIGINT", "SIGTERM"])
+def test_wp27_p4_a_signal_to_the_command_alone_reaches_the_build(name: str) -> None:
+    number = getattr(signal, name)
     child = "import os, time; print(os.getpid(), flush=True); time.sleep(60)"
     parent = (
         "import signal, sys\n"

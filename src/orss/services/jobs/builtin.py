@@ -13,6 +13,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from orss import _os
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import CostEstimate, JobInput
 
@@ -127,7 +128,7 @@ def fail(parameters: FailParameters, context: JobContext) -> FailResult:
     if parameters.mode == "exit":
         os._exit(parameters.exit_status)
     if parameters.mode == "kill_self":
-        os.kill(os.getpid(), signal.SIGKILL)
+        _os.kill_self()
         time.sleep(60)  # pragma: no cover - the signal ends the process first
     raise RuntimeError(parameters.message)
 
@@ -208,12 +209,7 @@ def stress(parameters: StressParameters, context: JobContext) -> StressResult:
         )
         return StressResult(text=str(child.pid))
     if mode == "fork_holder":
-        pid = os.fork()
-        if pid == 0:  # pragma: no cover - runs in the forked child
-            os.setsid()
-            time.sleep(parameters.interval_s)
-            os._exit(0)
-        return StressResult(text=str(pid))
+        return StressResult(text=str(_os.fork_sleeper(parameters.interval_s)))
     if mode == "subdir":
         name = parameters.note or "store.zarr"
         with context.output_subdir(name) as sub:

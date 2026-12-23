@@ -307,7 +307,7 @@ The exact pixel arithmetic is in the `orss.io.quicklook` docstring. In short: Na
 - Output is built beside the target and renamed into place, so a failed write leaves nothing partial. Symlinks are refused.
 - `overwrite=True` replaces only a product of the same format that the reader can read, with nothing else in its folder (not even `.DS_Store`). Else: `UnreplaceableTargetError`. A target containing the current folder is refused.
 - `write_zarr` of a lazy product onto its own store raises `SourceOverwriteError`. If the source changes while it is copied, `StoreChangedError`.
-- After a hard kill you may find `.<name>.<16 hex>.tmp` (a partial new product) or `.old` (the old one). Delete them; but if the target is missing, rename `.old` back first.
+- After a hard kill you may find `.<name>.<16 hex>.tmp` (a partial new product) or `.old` (the old one). Delete them; but if the target is missing, rename `.old` back first, or write with overwrite again: that puts it back itself and logs a warning.
 - Zarr and ENVI output carries no timestamps. Byte equality of Zarr chunks across library versions is not promised; the values are.
 
 ### Untrusted files

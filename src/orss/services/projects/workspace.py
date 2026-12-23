@@ -16,12 +16,12 @@ The slug is the directory name inside the workspace; it is not the manifest's ``
 import os
 import re
 import secrets
-import shutil
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from orss import _os
 from orss._fsutil import check_path_arg
 from orss.errors import (
     InvalidProductError,
@@ -72,7 +72,7 @@ def _files_by_hand(layout: Layout) -> int:
         if here == Path():
             folders[:] = [f for f in folders if f == "documents" or f not in _OWN_ENTRIES]
             files = [f for f in files if f not in _OWN_ENTRIES]
-        links = [f for f in folders if Path(place, f).is_symlink()]
+        links = [f for f in folders if _os.is_link_path(Path(place, f))]
         folders[:] = [f for f in folders if not f.startswith(".")]
         found += sum(1 for f in (*files, *links) if not f.startswith(".") and here / f not in saved)
     return found
@@ -132,17 +132,18 @@ class Workspace:
                 path.mkdir(exist_ok=True)
             except OSError as exc:
                 raise ProjectIOError(
-                    f"cannot create the workspace directory {str(path)!r}: {exc.strerror or exc}"
+                    f"cannot create the workspace directory {_os.shown(path)}: "
+                    f"{exc.strerror or exc}"
                 ) from exc
         try:
             resolved = path.resolve(strict=True)
         except OSError:
             raise InvalidProjectError(
-                f"workspace root {str(path)!r} does not exist; create the folder, or use "
+                f"workspace root {_os.shown(path)} does not exist; create the folder, or use "
                 "--create (create=True in Python)"
             ) from None
         if not resolved.is_dir():
-            raise InvalidProjectError(f"workspace root {str(resolved)!r} is not a directory")
+            raise InvalidProjectError(f"workspace root {_os.shown(resolved)} is not a directory")
         self._root = resolved
 
     @property
@@ -158,8 +159,8 @@ class Workspace:
             yield
         except OrssError as exc:
             shown = str(exc)
-            if str(self._root) in shown:
-                exc.args = (shown.replace(str(self._root), "<workspace>"),)
+            if (hidden := _os.replace_path(shown, str(self._root), "<workspace>")) != shown:
+                exc.args = (hidden,)
             raise
 
     def _slugs(self) -> list[str]:
@@ -191,7 +192,7 @@ class Workspace:
             raise ProjectNotFoundError(
                 f"the workspace has no project {slug!r}; existing projects: {have}"
             ) from None
-        if candidate.is_symlink():
+        if _os.is_link_path(candidate):
             raise UnsafePathError(
                 f"project {slug!r} is a symbolic link; a workspace must not contain links"
             )
@@ -293,7 +294,7 @@ class Workspace:
         directory = self.path(slug)
         trash = self._root / f".deleting-{slug}-{secrets.token_hex(4)}"
         with self._confined():
-            directory.rename(trash)
+            _os.rename(directory, trash)
             try:
                 layout = open_layout(trash)
                 documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
@@ -340,7 +341,7 @@ class Workspace:
         a removal pass find a directory refilled; a few passes let it drain."""
         for attempt in range(_REMOVE_ATTEMPTS):
             try:
-                shutil.rmtree(trash)
+                _os.remove_tree(trash)
                 return
             except OSError:
                 if attempt == _REMOVE_ATTEMPTS - 1 or not trash.exists():
@@ -350,7 +351,7 @@ class Workspace:
     def _restore(self, trash: Path, directory: Path, slug: str) -> None:
         """Rename a project back from the trash after a refused delete."""
         try:
-            trash.rename(directory)
+            _os.rename(trash, directory)
         except OSError as exc:
             raise ProjectIOError(
                 f"the delete of project {slug!r} was refused, but putting the project back "

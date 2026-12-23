@@ -24,6 +24,7 @@ import tifffile
 from numpy.typing import NDArray
 from PIL import Image, ImageDraw
 
+from orss import _os
 from orss.core import SpectralGrid
 from orss.errors import OrssError
 from orss.factory.labels import (
@@ -236,7 +237,9 @@ def _tiff(
 
 
 def _json(path: Path, value: Any) -> None:
-    path.write_text(json.dumps(value, indent=1, sort_keys=True) + "\n")
+    path.write_text(
+        json.dumps(value, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+    )
 
 
 def draw_overlay(
@@ -474,17 +477,17 @@ def export_chip(
         _json(staging / "attributions.json", attributions)
         _json(staging / "chip.json", chip)
         shutil.copyfile(run_dir / _ATTRIBUTION, staging / _ATTRIBUTION)
-        with (staging / _ATTRIBUTION).open("a", encoding="utf-8") as attribution:
+        with (staging / _ATTRIBUTION).open("a", encoding="utf-8", newline="\n") as attribution:
             attribution.write(_sources_section(sources or {}))
         staging.chmod(0o755)
         try:
-            staging.rename(out)
+            _os.rename(staging, out)
         except OSError:
             if out.exists():
                 raise exists from None
             raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
+        _os.remove_tree(staging, ignore_errors=True)
     return chip
 
 
