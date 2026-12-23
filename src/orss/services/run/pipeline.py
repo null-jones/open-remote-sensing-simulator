@@ -1488,6 +1488,14 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def _gas_record(plan: RunPlan) -> dict[str, Any]:
+    """The gas table a run used, with the notice and citation it carries."""
+    table = getattr(plan.atmosphere.backend, "gas_table", None)
+    if table is None:
+        return {}
+    return {"gas_table": {"sha256": table.content_sha256, "source_terms": table.source_terms}}
+
+
 def _provenance(
     plan: RunPlan,
     made: _Simulated,
@@ -1513,6 +1521,7 @@ def _provenance(
         "attributions": list(plan.attributions),
         **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],
+        **_gas_record(plan),
         "geometry_problems": list(plan.geometry_problems),
         "quicklook_stretch": stretch,
         "preview": plan.preview,

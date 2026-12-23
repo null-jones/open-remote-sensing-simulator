@@ -21,7 +21,13 @@ _STATE = {
     "installed": "there",
     "partial": "partly there",
     "missing": "missing",
-    "elsewhere": "not looked for",
+    "included": "included with ORSS",
+    "elsewhere": "in use from elsewhere",
+}
+_HEADINGS = {
+    "fetch": "Fetched by `orss data get`",
+    "build": "Comes with ORSS; `orss data get NAME` builds it here with your own HITRAN key",
+    "manual": "Fetch these yourself",
 }
 _JSON = typer.Option("--json", help="Print the result as JSON for machines.")
 _YES = typer.Option("--yes", "-y", help="Do not ask first.")
@@ -47,20 +53,24 @@ def _status(catalogue: Catalogue | None, name: str) -> DataStatus:
 
 def _lines(found: tuple[DataStatus, ...]) -> list[str]:
     lines = []
-    for kind in ("fetch", "manual"):
-        lines.append(
-            "Fetched by `orss data get NAME`" if kind == "fetch" else "Fetch these yourself"
-        )
-        for status in (s for s in found if s.kind == kind):
+    for kind in ("fetch", "build", "manual"):
+        of_kind = [s for s in found if s.kind == kind]
+        if not of_kind:
+            continue
+        lines.append(_HEADINGS[kind])
+        for status in of_kind:
             size = "" if status.bytes is None else f"  {_mb(status.bytes)}"
-            used = status.in_use is not None and status.state != "installed"
-            state = "in use from elsewhere" if used else _STATE[status.state]
+            state = _STATE[status.state]
+            if status.kind == "manual" and status.in_use is not None:
+                state = "in use from elsewhere"
             lines.append(f"  {status.name}  {state}{size}  {status.title}")
             lines.append(f"      for: {status.purpose}")
             if status.in_use is not None:
                 lines.append(f"      in use: {status.in_use} ({status.in_use_from})")
-            if kind == "fetch":
+            if kind != "manual":
                 lines.append(f"      licence: {status.licence}")
+                if status.notice:
+                    lines.append(f"      notice: {status.notice}")
                 lines.append(f"      data folder: {status.path}")
             else:
                 lines.append(f"      from: {status.page}")

@@ -45,6 +45,11 @@ def _no_look(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(finding, "data_dir", lambda: tmp_path / "no-data")
 
 
+def _set_here(environ: dict[str, str]) -> dict[str, str]:
+    """``environ`` without the note of what ORSS itself put there."""
+    return {k: v for k, v in environ.items() if not k.startswith("ORSS_FOUND")}
+
+
 def _project(folder: Path, name: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "pyproject.toml").write_text(f'[project]\nname = "{name}"\n')
@@ -195,7 +200,7 @@ def test_a_set_variable_wins_for_models(package: Path, value: str) -> None:
     _assets(package.parents[3])
     environ = {"ORSS_ASSET_LIBRARY": value}
     assert use_found_data(lambda _: None, environ, package) is None
-    assert environ == {"ORSS_ASSET_LIBRARY": value}
+    assert _set_here(environ) == {"ORSS_ASSET_LIBRARY": value}
 
 
 def test_a_worktree_looks_in_the_main_checkouts_data(tmp_path: Path) -> None:
@@ -302,7 +307,15 @@ def test_nothing_else_looks(
             if any(n.startswith("orss.services.find_data") for n in names):
                 importers.add(source.relative_to(SRC).as_posix())
     # besides the commands: `orss studio`, and `orss data list`
-    assert importers == {"cli/main.py", "api/studio.py", "services/data.py"}
+    # and those that look again after data was installed (a server's requests and its jobs)
+    assert importers == {
+        "cli/main.py",
+        "api/studio.py",
+        "api/context.py",
+        "services/data.py",
+        "services/data_setup.py",
+        "services/jobs/_child.py",
+    }
 
     def never(*_: object, **__: object) -> None:
         raise AssertionError("looked for data")
@@ -364,7 +377,7 @@ def test_the_sun_and_the_gas_table_of_the_checkout_are_used(package: Path) -> No
     sun, table = _sun_file(root), _table(root)
     environ: dict[str, str] = {}
     said = _served(package, environ)
-    assert environ == {"ORSS_SOLAR_SPECTRUM": str(sun), "ORSS_GAS_TABLE": str(table)}
+    assert _set_here(environ) == {"ORSS_SOLAR_SPECTRUM": str(sun), "ORSS_GAS_TABLE": str(table)}
     assert [line.split()[1] for line in said] == ["no", "no", "measured", "gas"]
     assert "ORSS_GAS_TABLE= turns gas off" in said[-1]
     listed = components(find_data({}, package))
@@ -402,7 +415,7 @@ def test_a_set_variable_wins_for_the_sun_and_the_gas(package: Path, value: str) 
     _table(root)
     environ = {"ORSS_SOLAR_SPECTRUM": value, "ORSS_GAS_TABLE": value}
     _served(package, environ)
-    assert environ == {"ORSS_SOLAR_SPECTRUM": value, "ORSS_GAS_TABLE": value}
+    assert _set_here(environ) == {"ORSS_SOLAR_SPECTRUM": value, "ORSS_GAS_TABLE": value}
 
 
 def test_without_the_solar_extra_the_sun_is_left(
@@ -506,7 +519,7 @@ def test_a_job_waits_until_the_gas_table_has_been_looked_at(
     release.set()
     submit.join(60)
     thread.join(60)
-    assert done[0][1] == {"ORSS_GAS_TABLE": str(table)}  # type: ignore[index]
+    assert _set_here(done[0][1]) == {"ORSS_GAS_TABLE": str(table)}  # type: ignore[index]
 
 
 def test_a_look_that_takes_too_long_is_given_up_for_good(
@@ -525,7 +538,7 @@ def test_a_look_that_takes_too_long_is_given_up_for_good(
     assert "restart orss serve" in said[-1]
     release.set()
     thread.join(60)
-    assert environ == {}
+    assert _set_here(environ) == {}
     assert not settling.settling()
 
 

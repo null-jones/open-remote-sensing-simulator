@@ -19,28 +19,32 @@ import contextlib
 import errno
 import hashlib
 import http.client
+import json
 import os
+import secrets
 import shutil
 import socket
 import ssl
 import stat
 import urllib.error
 import urllib.request
+import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
-from functools import cache
+from functools import cache, lru_cache
 from http.client import HTTPMessage
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, Literal
+from typing import IO, Any, Literal, Self
 from urllib.parse import urljoin, urlsplit
 
+import numpy as np
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 import orss
-from orss._folders import data_dir
-from orss._fsutil import FILE_NAME_PATTERN, try_lock
+from orss._folders import data_dir, included_dir
+from orss._fsutil import FILE_NAME_PATTERN, atomic_write, try_lock
 from orss.errors import (
     DataBusyError,
     DataCancelledError,
@@ -50,9 +54,10 @@ from orss.errors import (
     DataVerificationError,
     UnknownDataError,
 )
-from orss.services.find_data import data_in_use
+from orss.services.find_data import CHANGE_MARK, data_in_use, gas_table_problem
 
 __all__ = [
+    "BuiltData",
     "Catalogue",
     "DataFile",
     "DataProgress",
@@ -65,6 +70,7 @@ __all__ = [
     "import_data",
     "list_data",
     "load_catalogue",
+    "mark_changed",
     "plan_install",
     "plan_removal",
     "remove_data",
@@ -136,6 +142,52 @@ class ManualData(_Model):
     put: str | None = None
 
 
+class BuiltData(_Model):
+    """Data ORSS makes on this computer from downloads (the gas table). ``ready``, a file with
+    an address and a checksum, replaces the making with a download."""
+
+    name: str
+    title: str
+    purpose: str
+    folder: str
+    file: str
+    page: str
+    licence: str
+    needs: list[str] = Field(default_factory=list)
+    download_bytes: int = Field(gt=0)
+    minutes: int = Field(gt=0)
+    ready: DataFile | None = None
+
+    _folder = field_validator("folder")(_inside)
+
+    @field_validator("file")
+    @classmethod
+    def _plain(cls, value: str) -> str:
+        if not FILE_NAME_PATTERN.fullmatch(value):
+            raise ValueError(f"{value!r} is not a plain file name")
+        return value
+
+    @model_validator(mode="after")
+    def _ready_is_the_file(self) -> Self:
+        if self.ready is not None and self.ready.file != self.file:
+            raise ValueError(f"ready.file must be {self.file!r}")
+        return self
+
+    def as_download(self) -> DataSet | None:
+        """The download that replaces the making, if there is one."""
+        if self.ready is None:
+            return None
+        return DataSet(
+            name=self.name,
+            title=self.title,
+            purpose=self.purpose,
+            folder=self.folder,
+            page=self.page,
+            licence=self.ready.licence,
+            files=[self.ready],
+        )
+
+
 class Catalogue(_Model):
     """The data sets, and the hosts and schemes a download may use.
 
@@ -146,6 +198,7 @@ class Catalogue(_Model):
     schema_version: Literal["1.0.0"]
     hosts: frozenset[str]
     datasets: list[DataSet]
+    built: list[BuiltData] = Field(default_factory=list)
     manual: list[ManualData] = Field(default_factory=list)
     schemes: frozenset[str] = frozenset({"https"})
 
@@ -153,8 +206,16 @@ class Catalogue(_Model):
         """The data set ``name``.
 
         Raises:
-            UnknownDataError: there is none, or it must be fetched by hand.
+            UnknownDataError: there is none, or it is not downloaded as files.
         """
+        for built in self.built:
+            if built.name == name:
+                if download := built.as_download():
+                    return download
+                raise UnknownDataError(
+                    f"{name} is made on this computer, not downloaded; `orss data get {name}` "
+                    "does that"
+                )
         for dataset in self.datasets:
             if dataset.name == name:
                 return dataset
@@ -164,8 +225,13 @@ class Catalogue(_Model):
                     f"{name} is not fetched by ORSS; fetch it yourself from {entry.page}: "
                     f"{entry.terms}"
                 )
-        known = ", ".join(d.name for d in self.datasets)
+        known = ", ".join(self.names())
         raise UnknownDataError(f"no data set {name[:60]!r}; `orss data get` can fetch: {known}")
+
+    def names(self) -> tuple[str, ...]:
+        """What ``orss data get`` fetches, in the order it is fetched: a built entry after what
+        it needs."""
+        return (*(d.name for d in self.datasets), *(b.name for b in self.built))
 
     def allows(self, url: str) -> bool:
         """Whether a download may ask ``url``."""
@@ -189,7 +255,9 @@ def load_catalogue() -> Catalogue:
     if "schemes" in raw:
         raise ValueError("data_catalogue.yaml cannot set schemes")
     catalogue = Catalogue.model_validate(raw)
-    refused = [f.url for d in catalogue.datasets for f in d.files if not catalogue.allows(f.url)]
+    listed = [f for d in catalogue.datasets for f in d.files]
+    listed += [b.ready for b in catalogue.built if b.ready is not None]
+    refused = [f.url for f in listed if not catalogue.allows(f.url)]
     if refused:
         raise ValueError(f"data_catalogue.yaml: addresses outside its hosts: {refused}")
     return catalogue
@@ -211,25 +279,31 @@ type Cancelled = Callable[[], bool]
 
 @dataclass(frozen=True)
 class DataStatus:
-    """One entry of the catalogue, what of it is in the data folder and what is in use.
+    """One entry of the catalogue, what of it is here and what is in use.
 
     Attributes:
-        kind: ``"fetch"`` (``orss data get``) or ``"manual"``.
-        state: of the data folder: ``"installed"``, ``"partial"``, ``"missing"`` or, for what
-            does not go there, ``"elsewhere"``. Installed means that the files are there with
-            the stated size; ``get`` also compares their SHA-256.
-        bytes: size of the whole set, or ``None`` if the catalogue does not state it.
+        kind: ``"fetch"``, ``"build"`` (made on this computer) or ``"manual"``.
+        state: ``"installed"`` (in the data folder), ``"included"`` (came with the
+            application), ``"elsewhere"`` (ORSS takes it from a variable or the checkout, or,
+            for a manual entry, does not look for it), ``"partial"`` or ``"missing"``.
+            Installed means that the files are there with the stated size; ``get`` also
+            compares their SHA-256.
+        bytes: size of the whole set (for a build, about what it downloads), or ``None`` if the
+            catalogue does not state it.
         present_bytes: bytes of it that are already downloaded or installed.
         path: where it goes, or ``None``.
         in_use: the file or folder ORSS takes this kind of data from now, or ``None``.
         in_use_from: why that one: a variable, the checkout or the data folder.
+        needed: whether "fetch everything" would fetch or build it.
+        minutes: about how long a build takes, else ``None``.
+        blocked: why it cannot be fetched or built here, or ``None``.
     """
 
     name: str
-    kind: Literal["fetch", "manual"]
+    kind: Literal["fetch", "build", "manual"]
     title: str
     purpose: str
-    state: Literal["installed", "partial", "missing", "elsewhere"]
+    state: Literal["installed", "included", "partial", "missing", "elsewhere"]
     bytes: int | None
     present_bytes: int
     licence: str
@@ -238,6 +312,10 @@ class DataStatus:
     files: tuple[DataFile, ...] = ()
     in_use: str | None = None
     in_use_from: str = ""
+    needed: bool = False
+    minutes: int | None = None
+    blocked: str | None = None
+    notice: str = ""
 
 
 @dataclass(frozen=True)
@@ -292,6 +370,15 @@ def _partial(folder: Path) -> Path:
     return folder.with_name(f".{folder.name}.partial")
 
 
+def _included(folder: str, files: tuple[tuple[str, int | None], ...]) -> bool:
+    """Whether the application came with every file (and of the stated size, where stated)."""
+    base = included_dir() / folder
+    return all(
+        (_size(base / name) is not None) and size in (None, _size(base / name))
+        for name, size in files
+    )
+
+
 def _status(dataset: DataSet, root: Path) -> DataStatus:
     folder = _folder(dataset, root)
     present, complete = 0, True
@@ -303,19 +390,49 @@ def _status(dataset: DataSet, root: Path) -> DataStatus:
         staged = _partial(folder)
         kept = _size(staged / file.file) or _size(staged / f"{file.file}.part") or 0
         present += min(kept, file.bytes)
-    state: Literal["installed", "partial", "missing"] = "partial" if present else "missing"
+    state: Literal["installed", "included", "partial", "missing"]
+    state = "installed" if complete else "partial" if present else "missing"
+    if not complete and _included(dataset.folder, tuple((f.file, f.bytes) for f in dataset.files)):
+        state = "included"
     return DataStatus(
         dataset.name,
         "fetch",
         dataset.title,
         dataset.purpose,
-        "installed" if complete else state,
+        state,
         dataset.bytes,
         present,
         dataset.licence,
         dataset.page,
         str(folder),
         tuple(dataset.files),
+    )
+
+
+def _built_status(built: BuiltData, root: Path) -> DataStatus:
+    if download := built.as_download():
+        return _status(download, root)
+    folder = (root / built.folder).resolve()
+    path = folder / built.file
+    state: Literal["installed", "included", "partial", "missing"] = "missing"
+    if path.is_file():
+        state = "installed"
+    elif _included(built.folder, ((built.file, None),)):
+        state = "included"
+    elif folder.is_dir() and any(folder.iterdir()):
+        state = "partial"
+    return DataStatus(
+        built.name,
+        "build",
+        built.title,
+        built.purpose,
+        state,
+        built.download_bytes,
+        _size(path) or 0,
+        built.licence,
+        built.page,
+        str(folder),
+        minutes=built.minutes,
     )
 
 
@@ -342,6 +459,61 @@ def _manual_status(entry: ManualData, root: Path) -> DataStatus:
 _KINDS = {"openspeclib": "spectra", "solar": "sun", "gas-table": "gas"}
 
 
+def _with_use(status: DataStatus, used: dict[str, tuple[str, str]]) -> DataStatus:
+    if (kind := _KINDS.get(status.name)) not in used:
+        return status
+    path, why = used[kind]
+    state = status.state
+    if status.kind != "manual" and state in ("missing", "partial"):
+        state = "elsewhere"
+    notice = _notice(path) if status.name == "gas-table" else ""
+    return replace(status, state=state, in_use=path, in_use_from=why, notice=notice)
+
+
+def _notice(path: str) -> str:
+    """The ``source_terms`` a gas table carries; ``""`` if it cannot be read."""
+    try:
+        with np.load(path, allow_pickle=False) as table:
+            return str(json.loads(str(table["metadata"]))["source_terms"])[:2000]
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile):
+        return ""
+
+
+def _gas_rejected(path: str) -> bool:
+    """Whether the gas table ORSS would take is not good enough to be used."""
+    try:
+        found = Path(path).stat()
+    except OSError:
+        return True
+    return _judged(path, found.st_mtime_ns, found.st_size)
+
+
+@lru_cache(maxsize=4)
+def _judged(path: str, _mtime_ns: int, _size_bytes: int) -> bool:
+    return gas_table_problem(Path(path)) is not None
+
+
+def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
+    """``listed`` with ``needed`` set: what is not here, or a gas table that would not be used;
+    a set that only a build needs, when that build is."""
+    by_name = {s.name: s for s in listed}
+    needed = {s.name: s.kind != "manual" and s.state in ("missing", "partial") for s in listed}
+    # nothing is built unasked
+    needed.update({b.name: False for b in catalogue.built if b.ready is None})
+    for built in catalogue.built:
+        status = by_name[built.name]
+        if built.name == "gas-table" and built.ready and status.in_use is not None:
+            needed[built.name] = _gas_rejected(status.in_use)
+    only_for_builds = {n for b in catalogue.built for n in b.needs}
+    for name in only_for_builds:
+        users = [b for b in catalogue.built if name in b.needs]
+        # a build reads it from the data folder, wherever else it may also be
+        needed[name] = by_name[name].state != "installed" and any(
+            needed[b.name] and b.ready is None for b in users
+        )
+    return [replace(s, needed=needed[s.name]) for s in listed]
+
+
 def list_data(
     catalogue: Catalogue | None = None, *, root: Path | None = None
 ) -> tuple[DataStatus, ...]:
@@ -360,13 +532,21 @@ def list_data(
     used = data_in_use()
     listed = [
         *(_status(d, found) for d in catalogue.datasets),
+        *(_built_status(b, found) for b in catalogue.built),
         *(_manual_status(m, found) for m in catalogue.manual),
     ]
-    for index, status in enumerate(listed):
-        if (kind := _KINDS.get(status.name)) in used:
-            path, why = used[kind]
-            listed[index] = replace(status, in_use=path, in_use_from=why)
-    return tuple(listed)
+    return tuple(_wanted([_with_use(s, used) for s in listed], catalogue))
+
+
+def mark_changed(root: Path | None = None) -> None:
+    """Note that data was installed or removed, so that a running server looks again
+    (:func:`orss.services.find_data.refresh_data`). Never raises: the data is in place."""
+    with contextlib.suppress(OSError, DataError):
+        folder = _root(root)
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_write(
+            folder, CHANGE_MARK, secrets.token_hex(8).encode(), overwrite=True, allow_hidden=True
+        )
 
 
 def _mode(path: Path) -> int | None:
@@ -690,6 +870,7 @@ def _install(
                 report(0, before=done)
             if missing:
                 _publish(dataset, folder)
+                mark_changed(root)
             else:
                 with contextlib.suppress(OSError):
                     staged.rmdir()  # empty, left by a process that was killed
@@ -919,4 +1100,6 @@ def remove_data(
                     empty.rmdir()
     except OSError as exc:
         raise DataError(f"cannot remove {name} from {folder}: {exc.strerror or exc}") from None
+    if removed:
+        mark_changed(root)
     return Removal(folder, tuple(removed), tuple(p.name for p in keep))

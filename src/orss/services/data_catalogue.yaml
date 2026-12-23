@@ -1,8 +1,14 @@
 # The data sets ORSS can use (`orss data`). Addresses, sizes and SHA-256 sums are part of ORSS and
 # never read from the network. Sizes and sums are of the OpenSpecLib v0.3.0 release files.
 schema_version: "1.0.0"
-# the only hosts a download may be asked from or redirected to (GitHub and its release storage)
-hosts: [github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
+# the only hosts a download may be asked from or redirected to (GitHub and its release storage,
+# LASP and Zenodo)
+hosts:
+  - github.com
+  - release-assets.githubusercontent.com
+  - objects.githubusercontent.com
+  - lasp.colorado.edu
+  - zenodo.org
 datasets:
   - name: openspeclib
     title: OpenSpecLib 0.3.0 material spectra
@@ -41,26 +47,47 @@ datasets:
         sha256: d58f78ca502ef422bd338909c382e53b7dd16bbfb61bc56ccaba49377e638e68
         licence: "US Government work, public domain"
         citation: "Kokaly, R.F. et al., 2017. USGS Spectral Library Version 7: U.S. Geological Survey Data Series 1035. https://doi.org/10.3133/ds1035"
-manual:
   - name: solar
-    title: TSIS-1 HSRS measured solar spectrum (2.4 MB)
+    title: TSIS-1 HSRS measured solar spectrum
     purpose: a measured sun; without it runs use a black body sun and say so
+    folder: solar
     page: https://doi.org/10.25980/ta3f-7h90
-    terms: fetch from LASP under their terms (no licence statement was found)
-    put: solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
+    licence: "LASP's terms (no licence statement was found); fetched from LASP, never passed on by ORSS"
+    files:
+      - file: hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
+        url: https://lasp.colorado.edu/lisird/resources/lasp/hsrs/v2/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
+        bytes: 2442585
+        sha256: 7255573e45e41dda651a760188d5f4275dfb5139c76bc514a72ab3ae400e9bf4
+        licence: "LASP's terms (no licence statement was found)"
+        citation: "Coddington, O. M. et al., 2021. The TSIS-1 Hybrid Solar Reference Spectrum. Geophys. Res. Lett. 48, e2020GL091709. https://doi.org/10.1029/2020GL091709"
+  - name: ozone
+    title: Serdyuchenko-Gorshelev ozone cross-sections
+    purpose: ozone in the gas table that ORSS builds
+    folder: ozone
+    page: https://doi.org/10.5281/zenodo.5793207
+    licence: "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)"
+    files:
+      - file: SerdyuchenkoGorshelev5digits_latest.dat
+        url: https://zenodo.org/records/5793207/files/SerdyuchenkoGorshelev5digits_latest.dat
+        bytes: 12536239
+        sha256: b5001c303b8cd74e92b906e443f30b7141432d9f5ff2071e248351f77db51fdb
+        licence: "CC BY 4.0"
+        citation: "Serdyuchenko, A., Gorshelev, V., Weber, M. and Burrows, J. P., Zenodo, https://doi.org/10.5281/zenodo.5793207; Gorshelev et al. 2014, https://doi.org/10.5194/amt-7-609-2014"
+built:
   - name: gas-table
     title: gas absorption table, built from HITRAN lines
     purpose: gas absorption bands; without it runs have none and say so
+    folder: hitran
+    file: gas_table.npz
     page: https://hitran.org
-    terms: >-
-      needs your own HITRAN account, their redistribution terms are unknown; build it in a
-      copy of the ORSS source code with `mise run build-gas-table`
-      (docs/science/physics/gas-table-build.md)
-    put: hitran/gas_table.npz
-  - name: ozone
-    title: Serdyuchenko-Gorshelev ozone cross-sections (12.5 MB)
-    purpose: ozone in a gas table you build yourself
-    page: https://doi.org/10.5281/zenodo.5793207
-    terms: >-
-      CC BY 4.0; only for building the gas table in a copy of the ORSS source code: put
-      SerdyuchenkoGorshelev5digits_latest.dat in its data/ozone/ first
+    licence: >-
+      derived from HITRAN line lists and collision files (Gordon et al. 2022,
+      doi:10.1016/j.jqsrt.2021.107949); the table's own notice states its terms
+    needs: [ozone]
+    # measured from the line lists and collision files of 2026-12-21; HITRAN states no size
+    download_bytes: 141000000
+    minutes: 30
+    # The table normally comes with the application. A ready-made file with a checksum (a
+    # DataFile, as under `files`; `file` must be gas_table.npz) is what is fetched where it did
+    # not. Building it is for `orss data get gas-table` on the command line only.
+    ready: null

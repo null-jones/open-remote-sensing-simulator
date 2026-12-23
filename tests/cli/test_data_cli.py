@@ -227,8 +227,8 @@ def test_list_shows_what_is_in_use(
     shipped = CliRunner().invoke(build_app(), ["data", "list"]).stdout
     assert "openspeclib  in use from elsewhere" in shipped
     assert "in use: /r/v0.3.0 (from the main checkout of this worktree)" in shipped
-    assert f"put it at: {root / 'hitran' / 'gas_table.npz'}" in shipped
-    assert "ozone  not looked for" in shipped
+    assert f"data folder: {root / 'hitran'}" in shipped
+    assert "gas-table  missing" in shipped
 
 
 @pytest.mark.parametrize(

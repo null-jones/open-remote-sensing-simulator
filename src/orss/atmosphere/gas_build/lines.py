@@ -206,6 +206,7 @@ def download_all(
     *,
     numin_cm1: float = NUMIN_CM1,
     numax_cm1: float = NUMAX_CM1,
+    check: Callable[[], None] = lambda: None,
 ) -> dict[str, Any]:
     """Fetch every line list and collision file not already in ``directory``.
 
@@ -213,6 +214,9 @@ def download_all(
     extended by the missing part only. Each range is requested once. The first failure stops
     the run; nothing is retried (a range without lines, HTTP 404, is not a failure when a
     file is being extended).
+
+    ``check`` is called before each file and may raise to stop. A new file that cannot be
+    used is deleted, so that the next run asks for it again.
 
     Raises:
         GasBuildError: no key, a failed request, or an unusable file.
@@ -224,6 +228,7 @@ def download_all(
     report(REDISTRIBUTION_NOTICE)
     results_dir: str | None = None
     for molecule in MOLECULES:
+        check()
         name = f"{molecule.name}.data"
         if _have(directory, manifest, name):
             low, high = manifest["files"][name]["requested_cm1"]
@@ -246,7 +251,11 @@ def download_all(
                 results_dir = client.results_dir()
             report(f"{molecule.name}: requesting {numin_cm1:g} to {numax_cm1:g} cm-1")
             client.transitions(molecule.iso_ids, numin_cm1, numax_cm1, results_dir, target)
-        rows, low, high = _check_lines(target, molecule, numin_cm1, numax_cm1)
+        try:
+            rows, low, high = _check_lines(target, molecule, numin_cm1, numax_cm1)
+        except GasBuildError:
+            target.unlink()
+            raise
         _write_header(target, molecule.name, rows)
         manifest["files"][name] = {
             "date": today,
@@ -260,6 +269,7 @@ def download_all(
         _write_manifest(directory, manifest)
         report(f"{molecule.name}: {rows} lines, {low:.1f} to {high:.1f} cm-1")
     for name in CIA_FILES:
+        check()
         if _have(directory, manifest, name):
             report(f"{name}: already downloaded")
             continue

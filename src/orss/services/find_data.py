@@ -11,8 +11,10 @@ The rules (WP-2.0f, 2.0g, 2.14a):
   folder instead (:func:`orss._folders.data_dir`): ``openspeclib/vX.Y.Z``, ``solar/``,
   ``hitran/gas_table.npz``, ``assets/`` and saved packs in ``packs/reflectance.parquet`` and
   ``packs/leaves.parquet``.
-* Spectra, one rule: what a variable says, else the checkout's ``data/`` (for a worktree, then
-  the main checkout's), else the data folder, where ``orss data get`` puts them.
+* One rule for spectra, the measured sun and the gas table: what a variable says, else the
+  checkout's ``data/`` (for a worktree, then the main checkout's), else the data folder, where
+  ``orss data get`` puts them, else what came with the application
+  (:func:`orss._folders.included_dir`).
 * A variable that is set, even to nothing, wins: with ``ORSS_ASSET_LIBRARY`` set no models are
   looked for, with ``ORSS_MATERIAL_PACK`` or ``ORSS_OPENSPECLIB_DIR`` set no spectra, and so
   for ``ORSS_SOLAR_SPECTRUM`` and ``ORSS_GAS_TABLE``.
@@ -23,11 +25,14 @@ The rules (WP-2.0f, 2.0g, 2.14a):
   this user (or root) and nobody else can write to them: they are outside the checkout.
 * Measured sun: the TSIS-1 file in ``data/solar`` (the main checkout's, for a worktree), if the
   ``solar`` extra is installed and it reads.
-* Gas table: ``data/hitran/gas_table.npz``, likewise. It is opened and judged (it loads, its
+* Gas table: ``hitran/gas_table.npz``, likewise. It is opened and judged (it loads, its
   checksum holds, it has ozone and covers 400 to 2500 nm), one that fails is named, and a good
   one is used (:data:`GAS_BY_DEFAULT`): ``ORSS_GAS_TABLE=`` (empty) turns gas absorption off.
 * What has to be opened is opened beside the start; jobs wait for it
   (:mod:`orss.services.settling`).
+* What ORSS itself put into the environment is listed in ``ORSS_FOUND``, so that it is not
+  taken for the user's word and can be looked for again when data is installed
+  (:func:`refresh_data`).
 """
 
 from __future__ import annotations
@@ -46,12 +51,13 @@ from functools import partial
 from pathlib import Path
 
 import orss
-from orss._folders import data_dir
+from orss._folders import data_dir, included_dir
 from orss.services import settling
 from orss.services.environment import ComponentStatus, EnvironmentReport, collect_report
 from orss.services.renderer_state import RendererState, check_renderer
 
 __all__ = [
+    "CHANGE_MARK",
     "Finding",
     "Findings",
     "components",
@@ -61,7 +67,9 @@ __all__ = [
     "gas_table_problem",
     "in_checkout",
     "library_loads",
+    "refresh_data",
     "sun_problem",
+    "use_data",
     "use_found_data",
     "use_spectra",
 ]
@@ -77,6 +85,12 @@ GAS_VARIABLE = "ORSS_GAS_TABLE"
 _SUN_FILE = "data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc"
 _GAS_FILE = "data/hitran/gas_table.npz"
 _MAIN_NOTE = "from the main checkout of this worktree"
+_DATA_NOTE = "in the data folder"
+_INCLUDED_NOTE = "included with the application"
+#: changed in the data folder whenever ORSS installs or removes data
+CHANGE_MARK = ".changed"
+_FOUND = "ORSS_FOUND"  # the variables ORSS set itself, comma separated
+_FOUND_MARK = "ORSS_FOUND_MARK"  # CHANGE_MARK's content at the last look
 #: Whether a good gas table is used unasked. On (WP-2.0g): whoever has one built it, or was
 #: given it, to have its bands in the image, and the cost is paid once per atmosphere and sensor.
 GAS_BY_DEFAULT = True
@@ -171,11 +185,21 @@ def find_data(
     environ = os.environ if environ is None else environ
     root = _checkout(Path(package_file or orss.__file__).resolve())
     if root is not None:
+        spectra = _spectra(root, environ)
+        packs: tuple[Finding | None, Finding | None] = (None, None)
+        if spectra.path is None and not spectra.given:
+            packs = (
+                _included_pack(PACK_VARIABLE, "reflectance")
+                if PACK_VARIABLE not in environ
+                else None,
+                _included_pack(LEAF_VARIABLE, "leaves") if LEAF_VARIABLE not in environ else None,
+            )
         findings = Findings(
-            _spectra(root, environ),
+            spectra,
             _models(root, environ),
             _sun(root, environ),
             _gas(root, environ),
+            *packs,
         )
     else:
         data = data_dir()
@@ -265,14 +289,16 @@ def use_found_data(
     used until the server is started again.
     """
     environ = os.environ if environ is None else environ
-    findings = find_data(environ, package_file, load=False)
+    environ[_FOUND_MARK] = _change_mark()
+    findings = find_data(_theirs(environ), package_file, load=False)
     if findings is None:
         return None
+    environ.setdefault(_FOUND, "")
     later = [f for f in (findings.sun, findings.gas) if f.path is not None]
     for name, _, finding in findings.named():
         if finding not in later:
             if finding.path is not None:
-                environ[finding.variable] = str(finding.path)
+                _set(environ, finding)
             say(_line(name, finding))
     models = findings.models.path
     if models is None and not later:
@@ -314,7 +340,7 @@ def _take(
     environ: MutableMapping[str, str], finding: Finding, say: Callable[[str], None], line: str
 ) -> None:
     if finding.path is not None:
-        environ[finding.variable] = str(finding.path)
+        _set(environ, finding)
     say(line)
 
 
@@ -324,6 +350,100 @@ def _keep_library(
     if not loads:
         environ.pop(ASSET_VARIABLE, None)
         say(f"The asset library {models} does not load, so it is not used.")
+
+
+def _owned(environ: Mapping[str, str]) -> set[str]:
+    return set(filter(None, environ.get(_FOUND, "").split(",")))
+
+
+def _theirs(environ: Mapping[str, str]) -> dict[str, str]:
+    """``environ`` without what ORSS itself put there."""
+    owned = _owned(environ)
+    return {k: v for k, v in environ.items() if k not in owned}
+
+
+def _set(environ: MutableMapping[str, str], finding: Finding, mark: bool = True) -> None:
+    environ[finding.variable] = str(finding.path)
+    if mark:
+        environ[_FOUND] = ",".join(sorted(_owned(environ) | {finding.variable}))
+
+
+def _change_mark() -> str:
+    data = data_dir()
+    if data is None:
+        return ""
+    try:
+        return (data / CHANGE_MARK).read_text(encoding="ascii")[:64]
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+_refreshing = threading.Lock()
+
+
+def refresh_data(
+    environ: MutableMapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+) -> bool:
+    """Look again if data was installed or removed since the last look, and put what is found
+    now into ``environ``. Only where ORSS put data there before (a server, ``run``, ``check``,
+    ``mcp`` and their job processes); the user's own variables are never touched.
+
+    Returns whether it looked again.
+    """
+    environ = os.environ if environ is None else environ
+    if _FOUND not in environ or _change_mark() == environ.get(_FOUND_MARK, ""):
+        return False
+    settling.wait_for_data()
+    with _refreshing:
+        mark = _change_mark()
+        if mark == environ.get(_FOUND_MARK, ""):
+            return False
+        findings = find_data(_theirs(environ), package_file)
+        if findings is not None:
+            found = [f for *_, f in findings.named() if f.path is not None]
+            for finding in found:
+                environ[finding.variable] = str(finding.path)
+            for variable in _owned(environ) - {f.variable for f in found}:
+                environ.pop(variable, None)
+            environ[_FOUND] = ",".join(sorted(f.variable for f in found))
+        environ[_FOUND_MARK] = mark
+    return True
+
+
+def use_data(
+    environ: MutableMapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+    *,
+    mark: bool = False,
+) -> tuple[str, ...]:
+    """For ``run``, ``check`` and ``mcp``: what :func:`use_spectra` does, and the measured sun
+    and the gas table that ``orss serve`` would use. The returned lines name both, or say that
+    there is none.
+
+    ``mark`` notes what was put there, for a process that goes on running and calls
+    :func:`refresh_data` (the MCP server)."""
+    environ = os.environ if environ is None else environ
+    if mark:
+        environ[_FOUND_MARK] = _change_mark()
+    lines = list(use_spectra(environ, package_file, mark=mark))
+    findings = find_data(_theirs(environ), package_file, load=False)
+    if findings is None:
+        return tuple(lines)
+    if mark:
+        environ.setdefault(_FOUND, "")
+    for name, finding in (("measured sun", findings.sun), ("gas table", findings.gas)):
+        if finding.given:  # the environment says which: name that
+            value = environ.get(finding.variable, "")
+            none = value in ("", "synthetic")
+            shown = f"no {name}" if none else f"{name} {value}"
+            lines.append(f"Data: {shown} [{finding.variable}]")
+            continue
+        tried = _tried(finding)
+        if tried.path is not None:
+            _set(environ, tried, mark)
+        lines.append(_line(name, tried))
+    return tuple(lines)
 
 
 def library_loads(path: Path) -> bool:
@@ -444,13 +564,19 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
         elif RELEASE_VARIABLE in environ:  # a variable wins over what is saved here
             packs[variable] = Finding(variable, note=f"not looked for: {RELEASE_VARIABLE} is set")
         elif (data / relative).is_file():
-            packs[variable] = Finding(variable, data / relative, note="in the data folder")
+            packs[variable] = Finding(variable, data / relative, note=_DATA_NOTE)
+        elif _newest_release(data / "openspeclib") is None and (
+            included := _included_pack(variable, file)
+        ):
+            packs[variable] = included
         else:
             packs[variable] = Finding(variable, note=f"no {data / relative}")
     spectra = _spectra_switch(environ)
     if spectra is None:
         release = _newest_release(data / "openspeclib")
         note = "" if release else f"no complete release in {data / 'openspeclib'}"
+        if release is None and (release := _newest_release(included_dir() / "openspeclib")):
+            note = _INCLUDED_NOTE
         spectra = Finding(RELEASE_VARIABLE, release, note=note)
     library = (data / "assets").resolve()
     if ASSET_VARIABLE in environ:
@@ -471,9 +597,13 @@ def _installed_data(data: Path, environ: Mapping[str, str]) -> Findings:
     )
 
 
-def _file_in(data: Path, relative: str) -> Finding | None:
-    path = data / relative.removeprefix("data/")
-    return Finding("", path) if path.is_file() else None
+def _file_in(data: Path | None, relative: str) -> Finding | None:
+    """``relative`` (a path below ``data/``) in the data folder, else what came with ORSS."""
+    name = relative.removeprefix("data/")
+    for base, note in ((data, _DATA_NOTE), (included_dir(), _INCLUDED_NOTE)):
+        if base is not None and (base / name).is_file():
+            return Finding("", base / name, note=note)
+    return None
 
 
 def _switched(variable: str, environ: Mapping[str, str]) -> Finding:
@@ -502,8 +632,16 @@ def _spectra(root: Path, environ: Mapping[str, str]) -> Finding:
             return Finding(RELEASE_VARIABLE, release, note=note)
     fetched = _fetched_release()
     if fetched is not None:
-        return Finding(RELEASE_VARIABLE, fetched, note="in the data folder")
+        return Finding(RELEASE_VARIABLE, fetched, note=_DATA_NOTE)
+    included = _newest_release(included_dir() / "openspeclib")
+    if included is not None:
+        return Finding(RELEASE_VARIABLE, included, note=_INCLUDED_NOTE)
     return Finding(RELEASE_VARIABLE, note="no complete release in data/openspeclib")
+
+
+def _included_pack(variable: str, file: str) -> Finding | None:
+    path = included_dir() / "packs" / f"{file}.parquet"
+    return Finding(variable, path, note=_INCLUDED_NOTE) if path.is_file() else None
 
 
 def _fetched_release() -> Path | None:
@@ -514,13 +652,17 @@ def _fetched_release() -> Path | None:
 def use_spectra(
     environ: MutableMapping[str, str] | None = None,
     package_file: str | os.PathLike[str] | None = None,
+    *,
+    mark: bool = False,
 ) -> tuple[str, ...]:
     """For a command that is not the server: put into ``environ`` the spectra that ``orss
     serve`` would use (the same :func:`find_data`), and return a line for each."""
     environ = os.environ if environ is None else environ
-    findings = find_data(environ, package_file, load=False)
+    findings = find_data(_theirs(environ), package_file, load=False)
     if findings is None:
         return ()
+    if mark:
+        environ.setdefault(_FOUND, "")
     lines = []
     for name, finding in (
         ("material pack", findings.pack),
@@ -528,7 +670,7 @@ def use_spectra(
         ("spectra", findings.spectra),
     ):
         if finding is not None and finding.path is not None:
-            environ[finding.variable] = str(finding.path)
+            _set(environ, finding, mark)
             lines.append(_line(name, finding))
     return tuple(lines)
 
@@ -539,20 +681,20 @@ def data_in_use(
 ) -> dict[str, tuple[str, str]]:
     """``{"spectra" | "sun" | "gas": (path, why that one)}`` of what is used now: what a
     variable names, else what :func:`find_data` finds. A kind with nothing has no entry."""
-    environ = os.environ if environ is None else environ
+    environ = _theirs(os.environ if environ is None else environ)
     findings = find_data(environ, package_file, load=False)
     if findings is None:
         return {}
     used = {}
     for kind, variables, finding in (
-        ("spectra", (PACK_VARIABLE, RELEASE_VARIABLE), findings.pack),
+        ("spectra", (PACK_VARIABLE,), findings.pack),
         ("spectra", (RELEASE_VARIABLE,), findings.spectra),
         ("sun", (SUN_VARIABLE,), findings.sun),
         ("gas", (GAS_VARIABLE,), findings.gas),
     ):
         if kind in used:
             continue
-        named = next((v for v in variables if environ.get(v)), None)
+        named = next((v for v in variables if environ.get(v) not in (None, "", "synthetic")), None)
         if named is not None:
             used[kind] = (environ[named], f"set by {named}")
         elif finding is not None and finding.path is not None:
@@ -561,11 +703,12 @@ def data_in_use(
 
 
 def _data_file(root: Path, relative: str) -> Finding | None:
-    """``relative`` in the checkout, or in the main checkout of a worktree."""
+    """``relative`` in the checkout, or in the main checkout of a worktree, else as
+    :func:`_file_in`."""
     for checkout, note in ((root, ""), (_main_checkout(root), _MAIN_NOTE)):
         if checkout is not None and (checkout / relative).is_file():
             return Finding("", checkout / relative, note=note)
-    return None
+    return _file_in(data_dir(), relative)
 
 
 def _given(variable: str, environ: Mapping[str, str]) -> Finding:

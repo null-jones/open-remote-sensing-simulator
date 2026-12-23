@@ -1,6 +1,7 @@
 """Which sun a run uses: a measured spectrum where one is to be found, else the synthetic one.
 
-``ORSS_SOLAR_SPECTRUM`` names a file (the TSIS-1 HSRS NetCDF, or a two-column text file, see
+``ORSS_SOLAR_SPECTRUM`` (empty: none) names a file (the TSIS-1 HSRS NetCDF, or a two-column text
+file, see
 :func:`orss.atmosphere.solar_irradiance.load_solar_irradiance_text`), or ``synthetic``.
 Without it, :data:`DEFAULT_SOLAR_PATH` under the working directory is used if it is there.
 """
@@ -55,7 +56,7 @@ def open_solar() -> OpenedSun:
         SpecValidationError: the file named, or found in the default place, cannot be read.
     """
     given = os.environ.get(SOLAR_VARIABLE, "").strip()
-    if given.lower() == "synthetic":
+    if given.lower() == "synthetic" or (not given and SOLAR_VARIABLE in os.environ):
         return OpenedSun(synthetic_solar_irradiance())
     path = Path(given) if given else DEFAULT_SOLAR_PATH
     if not given and not path.is_file():

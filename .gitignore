@@ -48,3 +48,6 @@ out/
 
 # Rust build output
 rust/target/
+
+# data the release build places in the package; never committed
+src/orss/included/

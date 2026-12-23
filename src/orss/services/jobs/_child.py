@@ -140,6 +140,10 @@ def run_job(jobs_dir: str, job_id: str, lock_fd: int | None = None) -> int:
     error: JobErrorInfo | None = None
     fd: int | None = None
     try:
+        if "ORSS_FOUND" in os.environ:  # data may have been fetched since the server started
+            from orss.services.find_data import refresh_data
+
+            refresh_data()
         operation = resolve_spec(record.operation)
         parameters = operation.parameters_model.model_validate(record.parameters)
         output_dir, fd = prepare_output_dir(record, store.root)

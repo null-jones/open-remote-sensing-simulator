@@ -12,6 +12,7 @@ import json
 import os
 import re
 import stat
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -20,11 +21,20 @@ from typing import IO, Any
 
 from orss.errors import GasBuildError
 
-__all__ = ["HOST", "HitranClient", "NoLinesError", "key_file_path", "read_api_key"]
+__all__ = [
+    "HOST",
+    "MAX_DOWNLOAD_BYTES",
+    "HitranClient",
+    "NoLinesError",
+    "key_file_path",
+    "read_api_key",
+]
 
 HOST = "https://hitran.org"
 _ENV = "HITRAN_API_KEY"
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9-]{16,128}")
+#: far above the largest line list (about 50 MB)
+MAX_DOWNLOAD_BYTES = 500_000_000
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_+.-]+")
 _CHUNK = 1 << 20
 
@@ -52,7 +62,8 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
         file = key_file_path() if path is None else path
         try:
             mode = file.stat().st_mode
-            if stat.S_IMODE(mode) & 0o077:
+            # Windows has no such mode; the file lies in the user's own profile there
+            if sys.platform != "win32" and stat.S_IMODE(mode) & 0o077:
                 raise GasBuildError(
                     f"{file} can be read by other users; run: chmod 600 {file}"
                 )  # fmt: skip
@@ -111,10 +122,20 @@ class HitranClient:
         try:
             with self._open(HOST + path) as response:
                 if part is None:
-                    return response.read(), ""
+                    body = response.read(MAX_DOWNLOAD_BYTES + 1)
+                    if len(body) > MAX_DOWNLOAD_BYTES:
+                        return b"", "the answer is larger than any HITRAN sends"
+                    return body, ""
+                size = 0
                 with part.open("wb") as out:
                     while chunk := response.read(_CHUNK):
+                        size += len(chunk)
+                        if size > MAX_DOWNLOAD_BYTES:
+                            break
                         out.write(chunk)
+                if size > MAX_DOWNLOAD_BYTES:
+                    part.unlink()
+                    return b"", "the file is larger than any HITRAN sends"
             part.replace(target)  # type: ignore[arg-type]
             return b"", ""
         except urllib.error.HTTPError as exc:
