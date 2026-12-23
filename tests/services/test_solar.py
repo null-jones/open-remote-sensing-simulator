@@ -7,11 +7,13 @@ import numpy as np
 import pytest
 
 from orss.errors import SpecValidationError
-from orss.services import solar
 from orss.services.solar import open_solar
+
+IN_DATA = "data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc"
 
 
 def spectrum(path: Path, level: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
     wavelength = np.arange(300.0, 2600.0, 0.5)
     with h5py.File(path, "w") as file:
         file.create_dataset("Vacuum Wavelength", data=wavelength).attrs["units"] = "nm"
@@ -25,12 +27,11 @@ def test_named_default_and_synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyP
     named = spectrum(tmp_path / "s.nc", 1.5)
     monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(named))
     assert not open_solar().spectrum.is_synthetic
-    monkeypatch.delenv("ORSS_SOLAR_SPECTRUM")
+    spectrum(tmp_path / IN_DATA, 1.5)
     monkeypatch.chdir(tmp_path)
-    assert open_solar().spectrum.is_synthetic  # nothing in the default place
-    (tmp_path / "data" / "solar").mkdir(parents=True)
-    spectrum(tmp_path / solar.DEFAULT_SOLAR_PATH, 1.5)
-    assert not open_solar().spectrum.is_synthetic
+    monkeypatch.delenv("ORSS_SOLAR_SPECTRUM")
+    # WP-2.14l AC5: no file is taken from the current directory
+    assert open_solar().spectrum.is_synthetic
     monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", "synthetic")
     assert open_solar().spectrum.is_synthetic
 
@@ -41,15 +42,10 @@ def test_a_bad_file_is_refused_by_name(tmp_path: Path, monkeypatch: pytest.Monke
         open_solar()
 
 
-def test_without_the_reader_the_default_file_is_left_with_a_note(
+def test_without_the_reader_a_named_file_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("ORSS_SOLAR_SPECTRUM")
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "data" / "solar").mkdir(parents=True)
-    spectrum(tmp_path / solar.DEFAULT_SOLAR_PATH, 1.5)
+    monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(spectrum(tmp_path / "s.nc", 1.5)))
     monkeypatch.setitem(__import__("sys").modules, "h5py", None)
-    opened = open_solar()
-    assert opened.spectrum.is_synthetic
-    assert opened.note is not None
-    assert "'solar' extra" in opened.note
+    with pytest.raises(SpecValidationError, match="'solar' extra"):
+        open_solar()
