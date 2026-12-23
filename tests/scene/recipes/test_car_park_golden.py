@@ -3,6 +3,8 @@
 The hashes were made on main before WP-1.13k changed the recipe. A change of the recipe on
 purpose changes them: run this file, check that only the intended documents differ, and paste
 the new hashes.
+
+Taken again for WP-1.13j: new ground, asphalt, concrete and surroundings.
 """
 
 import hashlib
@@ -23,11 +25,11 @@ CASES: dict[str, tuple[dict[str, object], bool]] = {
 }
 
 GOLDEN: dict[str, str] = {
-    "default": "357d20bb31c981c36cc7db1d4e1211aba87499fea558bbc25a5468ded490115f",
-    "small_new": "ddd7230849ccb178d9145b69a2dbbe7d4400d6fe2b74e75ad57dc411e2b1a986",
-    "us": "70428d53b928fd9f4cb4d30fd896c26b8a3041944e970072a0f20cff9c8627b0",
-    "measured": "1845c37250077c595b1637c0975464aa1e44a07bd7aff54fdfa21928e2368c85",
-    "assets": "011b6b09ec970ca47615d9da2bdf63ac8e0137a4b2ffd1bf31adb391369872fc",
+    "default": "f7a8e98a4d8afa034b2d59ba847996856e668cbb21d92e72c244765bb7da1117",
+    "small_new": "ad0d25df76bc774c65400ee0bad1c61c363ea26d3a5e329280dc8c9e274abd70",
+    "us": "f7ed82c934b6da18008a8564db8fed76a9f78007f7c2ab592d55c3d34700b8ef",
+    "measured": "b75d61ef23a4664f7331eca79193a73a595eb67c0ac79e7e54f0821d0ff8c549",
+    "assets": "0138695d92ce14a42a3df8d7300b75a27f7671b2e368523e1f143ad8aa464d1a",
 }
 
 
