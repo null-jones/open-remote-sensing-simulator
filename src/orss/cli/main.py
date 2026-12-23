@@ -34,6 +34,8 @@ from orss.services.find_data import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from orss.services.data import Catalogue
     from orss.services.run.estimate import RunEstimate
 
@@ -150,6 +152,18 @@ def _spectra_hint(exc: Exception) -> None:
             "--leaf-pack (ORSS_MATERIAL_PACK, ORSS_LEAF_PACK, ORSS_OPENSPECLIB_DIR)",
             err=True,
         )
+
+
+def _models_command(ids: "Sequence[str]", fine: bool) -> str:
+    return f"orss data get models {' '.join(ids)}" + (" --fine" if fine else "")
+
+
+def _models_hint(exc: Exception) -> None:
+    """How this command line gets the published models something is without."""
+    from orss.errors import ModelsMissingError
+
+    if isinstance(exc, ModelsMissingError):
+        typer.echo(f"`{_models_command(exc.models, exc.fine)}` fetches them", err=True)
 
 
 def build_app(
@@ -710,6 +724,7 @@ def _dataset_errors(work: Callable[[], bool]) -> None:
     except OrssError as exc:
         typer.echo(f"error: {exc}", err=True)
         _spectra_hint(exc)
+        _models_hint(exc)
         raise typer.Exit(code=1) from None
     except (OSError, MemoryError) as exc:
         typer.echo(f"error: {exc or type(exc).__name__}", err=True)
@@ -790,6 +805,16 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
+            if found.missing_models:
+                total = sum(m.download_bytes for m in found.missing_models)
+                typer.echo(f"models to fetch before the build ({total / 1e6:.1f} MB):")
+                for m in found.missing_models:
+                    typer.echo(f"  {m.id}  {m.download_bytes / 1e6:.1f} MB")
+                fine = any(m.fine for m in found.missing_models)
+                ids = [m.id for m in found.missing_models]
+                typer.echo(f"`{_models_command(ids, fine)}` fetches them")
+                if found.scenes_looked_at < found.count:
+                    typer.echo(f"(from {found.scenes_looked_at} scenes; later ones may need more)")
             for kind, state, warning in input_gaps():
                 typer.echo(f"warning: {warning}; {_data_hint(kind, state)}", err=True)
             return True

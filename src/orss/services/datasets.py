@@ -25,13 +25,13 @@ from dataclasses import dataclass
 from functools import lru_cache, partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from pydantic import ValidationError
 
 from orss import rust_core
-from orss.errors import OrssError, SpecValidationError
+from orss.errors import ModelsMissingError, OrssError, SpecValidationError
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import (
     damaged_files,
@@ -53,6 +53,9 @@ from orss.scene.spec.models import SceneSpec
 from orss.services.file_lock import held
 from orss.services.specs.serialization import dump_yaml, parse_yaml
 from orss.specs.issues import issues_from_validation_error
+
+if TYPE_CHECKING:
+    from orss.services.models import NeededModel
 
 __all__ = [
     "BuildReport",
@@ -200,6 +203,14 @@ class DatasetPlan:
     """One copy of the chips; a build needs as much again for its cache."""
     held_out_assets: tuple[str, ...]
     noise: tuple[str, ...] = ()
+    missing_models: "tuple[NeededModel, ...]" = ()
+    """Published models its scenes name that have not been fetched."""
+    scenes_looked_at: int = 0
+    """For ``missing_models``; below ``count``, later scenes may name more."""
+
+
+_PLAN_SCENES = 500
+"""Most scenes a plan writes to find missing models; a build writes all."""
 
 
 def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> DatasetPlan:
@@ -222,6 +233,10 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
 
     recipes = counts([d.recipe for d in draws])
     samples = {"car_park": spec.samples_per_pixel.car_park, "lawn": spec.samples_per_pixel.lawn}
+    from orss.services.models import dataset_requests, needed_models
+
+    requests = dataset_requests(spec, library, scenes=_PLAN_SCENES)
+    missing = needed_models(requests).models if requests else ()
     return DatasetPlan(
         spec.count,
         counts([d.split for d in draws]),
@@ -229,6 +244,8 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
         tuple(noise_outlook(recipe, samples[recipe]) for recipe in recipes),
+        missing,
+        min(spec.count, _PLAN_SCENES),
     )
 
 
@@ -589,6 +606,7 @@ def build_dataset(
     target = _destination(out, root)
     if library is not None:
         check_held_out(spec, library)
+        _refuse_unfetched(spec, library, progress, check_cancelled)
 
     def another(owner: str) -> None:
         raise OrssError(f"another build (process {owner}) is writing {target}")
@@ -610,6 +628,31 @@ def build_dataset(
             check_cancelled=check_cancelled,
             clock=clock,
         )
+
+
+def _refuse_unfetched(
+    spec: DatasetSpec,
+    library: AssetLibrary,
+    progress: Progress | None,
+    check_cancelled: Callable[[], None] | None,
+) -> None:
+    """Refuse, before anything is written or rendered, a build some scene of which names a
+    published model that has not been fetched."""
+    from orss.services.models import dataset_requests, needed_models
+
+    if not any(a.published for a in library.assets.values()):
+        return
+    if progress is not None:
+        progress(0.0, "looking for models that have to be fetched")
+    requests = dataset_requests(spec, library, check_cancelled=check_cancelled)
+    if not requests:
+        return
+    size = needed_models(requests).total_bytes
+    raise ModelsMissingError(
+        list(requests),
+        f"to build this dataset ({size / 1e6:.1f} MB to download)",
+        fine=any(requests.values()),
+    )
 
 
 def _build(

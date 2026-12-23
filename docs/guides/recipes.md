@@ -92,6 +92,11 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   A parked vehicle's `kind` is one of hatchback, saloon, estate, suv, mpv, van, pickup, coupe
   and truck: it is parked as often as that kind is (a truck rarely), it must fit a bay, and a
   dataset can hold it out. Adding a mark changes what a seed draws from that library.
+* Published models that are not on this computer are fetched by the web app's `POST
+  /models/fetch`, by the MCP tool `fetch_models`, or on the command line:
+  `orss data get models --scene site/car_park.yaml`, or `orss data get models ID...`.
+  `orss dataset plan` names the ones a dataset needs, and `dataset build` refuses to start
+  without them.
 * A scene names a mesh by a path beside itself, so the files used are copied to
   `assets/<category>/<id>.<tag>/` next to the document (`documents/scenes/assets/` in a
   project), once each, checked against the manifest's SHA-256, with each asset's `asset.yaml`

@@ -81,5 +81,5 @@ Tests name them as "WP-2.14l AC1" and so on. The Studio's side is WP-2.14m.
 |---|---|---|
 | 1 | Include the 53 ECOSTRESS spectra? The site says all rights reserved, asks for a citation and a credit line, and says nothing on passing data on (F3). OpenSpecLib already publishes them | Yes, with both citations and the credit line, and send the letter. Without them four classes have no spectrum: bark and three dry soils |
 | 2 | Publish the models as release files of the simulator, leaving the asset repository private? | Yes. Make a second copy of the geometry first, whatever the answer |
-| 3 | Are the six military models in it? Their licences allow it | Leave them out of `models-v1`: they are a matter of policy, and the car park does not use them |
+| 3 | Are the six military models in it? | Decided by the owner on 2026-12-23: all models may be published, so they are part of `models-v1` |
 | 4 | Send the letters to HITRAN and ECOSTRESS? | Yes, both. A written answer is the only thing that replaces our reading |

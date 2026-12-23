@@ -34,9 +34,18 @@ from orss.errors import (
     DataSpaceError,
     DataVerificationError,
     ModelArchiveError,
+    ModelsMissingError,
     UnknownModelError,
 )
-from orss.scene.recipes.assets import AssetLibrary, install_assets, used_assets
+from orss.factory.documents import scene_documents
+from orss.factory.draws import draw_scene
+from orss.factory.spec import DatasetSpec
+from orss.scene.recipes.assets import (
+    AIRBORNE_PIXEL_M,
+    AssetLibrary,
+    install_assets,
+    used_assets,
+)
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
 from orss.services import data
@@ -49,6 +58,7 @@ from orss.services.data import (
     load_catalogue,
 )
 from orss.services.projects import get_document, open_project
+from orss.services.specs.serialization import parse_yaml
 
 __all__ = [
     "BASE_URL",
@@ -188,23 +198,17 @@ def scene_requests(
     return _lacking(document, library, Path(root) / "documents" / "scenes")
 
 
-def scene_models(
-    root: str | os.PathLike[str],
-    scene: str,
-    library: AssetLibrary,
+def needed_models(
+    requests: Mapping[str, bool],
     *,
     index: ModelIndex | None = None,
     cache: Path | None = None,
 ) -> SceneModels:
-    """Which published models the scene ``scene`` still needs and what they download. Models
-    of the user's own libraries are not listed. Nothing is written.
-
-    Raises:
-        as :func:`scene_requests`.
-    """
+    """``requests`` (``{model id: with its L1}``) with what each is and what fetching it
+    downloads; an id the index does not have is left out. Nothing is written."""
     index, folder = index or shipped_index(), _cache(cache)
     found = []
-    for model_id, fine in sorted(scene_requests(root, scene, library).items()):
+    for model_id, fine in sorted(requests.items()):
         entry = index.get(model_id)
         if entry is None:
             continue
@@ -222,6 +226,108 @@ def scene_models(
             )
         )
     return SceneModels(tuple(found))
+
+
+def scene_models(
+    root: str | os.PathLike[str],
+    scene: str,
+    library: AssetLibrary,
+    *,
+    index: ModelIndex | None = None,
+    cache: Path | None = None,
+) -> SceneModels:
+    """Which published models the scene ``scene`` still needs and what they download. Models
+    of the user's own libraries are not listed. Nothing is written.
+
+    Raises:
+        as :func:`scene_requests`.
+    """
+    requests = scene_requests(root, scene, library)
+    return needed_models(requests, index=index, cache=cache)
+
+
+def _file_document(path: Path) -> Mapping[str, object]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise AssetLibraryError(f"the scene file {path.name} cannot be read: {exc}") from None
+    found = parse_yaml(text, document="scene").data
+    if not isinstance(found, dict) or not isinstance(found.get("objects", {}), dict):
+        raise AssetLibraryError(f"{path.name} is not a scene document")
+    return found
+
+
+def missing_in_scene(root: str | os.PathLike[str], scene: str) -> SceneModels:
+    """Which published models the saved scene still needs, for a client that has no library
+    object. Empty if the scene does not validate, or names none.
+
+    Raises:
+        as :func:`scene_requests`, for a project or scene that is not there.
+    """
+    from orss.services.recipes import asset_library
+
+    open_project(root)
+    if not isinstance(get_document(root, "scene", scene).data, dict):
+        return SceneModels(())
+    library = asset_library(published=True)
+    if library is None:
+        return SceneModels(())
+    return scene_models(root, scene, library)
+
+
+def file_requests(path: str | os.PathLike[str], library: AssetLibrary) -> dict[str, bool]:
+    """As :func:`scene_requests`, for a scene document that is a file, in a project or not.
+
+    Raises:
+        AssetLibraryError, SpecLoadError: the file cannot be read.
+    """
+    return _lacking(_file_document(Path(path)), library, Path(path).parent)
+
+
+def install_beside(path: str | os.PathLike[str], library: AssetLibrary) -> list[str]:
+    """Copy the fetched models a scene file names beside it (as :func:`install_into_scene`)."""
+    return install_assets(_file_document(Path(path)), library, Path(path).parent)
+
+
+def dataset_requests(
+    spec: DatasetSpec,
+    library: AssetLibrary | None,
+    *,
+    scenes: int | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+) -> dict[str, bool]:
+    """``{model id: with its L1}`` of the published models not yet fetched that the scenes of a
+    dataset name. Writes the first ``scenes`` scene documents (all without it) and renders
+    nothing; it stops as soon as every model not fetched is among them.
+
+    Raises:
+        AssetLibraryError: as :func:`~orss.factory.documents.scene_documents`.
+    """
+    if library is None:
+        return {}
+    unfetched = {
+        asset.id: "L1" in asset.levels
+        for asset in library.assets.values()
+        if asset.published and not all(x.path.is_file() for x in asset.levels.values())
+    }
+    found: dict[str, bool] = {}
+    for number in range(spec.count if scenes is None else min(scenes, spec.count)):
+        if all(i in found and (found[i] or not fine) for i, fine in unfetched.items()):
+            break
+        if check_cancelled is not None:
+            check_cancelled()
+        draw = draw_scene(spec, number)
+        try:
+            document = scene_documents(spec, draw, library).scene
+        except ModelsMissingError as exc:  # the recipe has to read its mesh or maps
+            for model_id in exc.models:
+                found[model_id] = found.get(model_id, False) or draw.view.gsd_m <= AIRBORNE_PIXEL_M
+            continue
+        for relative, asset in used_assets(document, library).items():
+            level = PurePosixPath(relative).stem.upper()
+            if asset.published and not asset.levels[level].path.is_file():
+                found[asset.id] = found.get(asset.id, False) or level == "L1"
+    return found
 
 
 def install_into_scene(

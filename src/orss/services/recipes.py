@@ -295,7 +295,7 @@ def save_recipe(
     if absent:
         note = (
             f"{saved.message} Note: {len(absent)} published model(s) have to be fetched before "
-            "this scene can be simulated (POST /models/fetch)."
+            "this scene can be simulated."
         )
         saved = saved.model_copy(update={"message": note})
     return saved

@@ -1633,22 +1633,23 @@ class DuplicateModelError(AssetLibraryError):
 
 
 class ModelsMissingError(AssetLibraryError):
-    """Published models that are needed have not been fetched. Fetch them (``POST
-    /models/fetch``), then try again."""
+    """Published models that are needed have not been fetched. Fetch them, then try again."""
 
     code = "models_missing"
 
-    def __init__(self, models: Sequence[str], purpose: str = "") -> None:
+    def __init__(self, models: Sequence[str], purpose: str = "", *, fine: bool = False) -> None:
         self.models = tuple(sorted(set(models)))
+        self.fine = fine
+        """Whether their finer level is among what is needed."""
         named = ", ".join(self.models[:20]) + (" and more" if len(self.models) > 20 else "")
         super().__init__(
             f"these published models have to be fetched {purpose or 'first'}: {named}; fetch "
-            "them (POST /models/fetch) and try again"
+            "them and try again"
         )
 
     @property
     def details(self) -> dict[str, object]:
-        return {"models": list(self.models)}
+        return {"models": list(self.models), "fine": self.fine}
 
 
 class GeoError(OrssError):
