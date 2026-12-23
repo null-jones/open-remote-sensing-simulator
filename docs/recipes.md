@@ -204,9 +204,10 @@ orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
 of vehicles. With a library that has the models, containers, cranes, vehicles, boats and
 buildings are real models; without one they are boxes. The layout is chosen, not surveyed.
 
-Room is left, empty, for models the library does not have yet: a 180 m berth for a feeder ship
-in front of the cranes, and places for semi-trailers in a row east of the gate and behind some
-road trucks (`terminal_layout(params).trailer_slots`). The water is an opaque surface.
+A library with `ship_container_panamax` moors that ship at the quay with containers on its
+hatches, and one with `trailer_semi_reefer` parks trailers east of the gate; neither moves
+anything else, and without them the places stay empty. There are no terminal tractors or reach
+stackers, for want of models. The water is an opaque surface.
 
 ## Limits
 

@@ -3,7 +3,7 @@
 Layout in metres (x east, y north, centred on the origin), about 420 by 250:
 
 * y -139 to -105: water, a narrow strip (it is an opaque surface, not water optics), with a
-  berth from x -140 to 40 left empty for a feeder ship of up to 180 by 30 m;
+  berth from x -172 to 62 where a container ship of 228 by 32 m lies, if the library has it;
 * y -105 to -59: the quay apron with mobile harbour cranes and the quay road;
 * y -52 to 56: the stacking yard, four rows of three blocks with driving aisles between;
 * y 58 to 66: the perimeter road; north of it the depot (warehouse, offices, staff parking,
@@ -40,8 +40,22 @@ from orss.scene.recipes.assets import AssetLibrary
 
 WIDTH_M = 424.0
 WATER_SOUTH_M, QUAY_EDGE_M, APRON_NORTH_M = -139.0, -105.0, -58.0
-BERTH_M = (-140.0, 40.0)
-"""x of the empty berth: nothing is moored or afloat there, for a feeder ship to come."""
+BERTH_M = (-172.0, 62.0)
+"""x of the berth: only the container ship is moored there; no boats."""
+SHIP = "ship_container_panamax"
+SHIP_M = (-55.0, -122.2)
+"""Centre of the moored ship, which lies bow east."""
+TRAILER = "trailer_semi_reefer"
+#: The ship's cargo bays, from its manifest: x, floor above the water, rows across, most tiers.
+CARGO_BAYS = (
+    (-107.11, 10.45, 12, 5), (-94.65, 10.45, 13, 5), (-82.22, 10.45, 13, 5),
+    (-69.79, 10.45, 13, 5), (-57.37, 10.45, 13, 5), (-44.94, 10.45, 13, 5),
+    (-32.51, 10.45, 13, 5), (-0.89, 10.45, 13, 5), (11.54, 10.45, 13, 4),
+    (23.97, 10.45, 13, 4), (36.4, 10.45, 13, 4), (48.83, 10.45, 13, 4),
+    (61.25, 10.45, 13, 3), (73.67, 10.45, 13, 3), (86.07, 10.45, 13, 3),
+    (98.14, 11.05, 9, 3),
+)  # fmt: skip
+CARGO_ROW_PITCH_M = 2.48
 QUAY_ROAD_M = -63.0
 FENCE_NORTH_M = 123.0
 FENCE_SIDE_M = 212.0
@@ -59,6 +73,8 @@ GATE_LANES_M = (150.0, 156.0, 162.0)
 CRANES_M = (-100.0, 10.0)
 """x of the mobile cranes; their boom reaches over the water."""
 CRANE_Y_M = -97.0
+CRANE_TIP_Y_M = -127.0
+"""How far south the mobile cranes reach."""
 
 #: Container paints and how often each occurs (chosen).
 CONTAINER_COLOURS = (
@@ -80,13 +96,15 @@ _TRUCKS = (
     "truck_box_cabover", "truck_box_cabover_deflector", "truck_recovery_flatbed",
     "truck_utility_service_body", "truck_service_pickup", "van_full_size", "van_panel_large",
 )  # fmt: skip
-TRAILER_M = (13.6, 2.55)
-"""Length and width of the standard semi-trailer that :attr:`Yard.trailer_slots` leave room for."""
+TRAILER_M = (13.9, 2.55)
+"""Length and width of the library's semi-trailer that :attr:`Yard.trailer_slots` leave room for."""
 #: The trailer park east of the gate: x of the first bay, y of the row, bay pitch and number.
 TRAILER_PARK = (173.5, 90.0, 3.8, 10)
 _BOATS = ("boat_motor_yacht", "boat_cabin_cruiser", "boat_inflatable")
 #: Length, width and height in metres of what stands in when there is no library.
 _SIZES: Mapping[str, tuple[float, float, float]] = {
+    SHIP: (228.4, 32.2, 42.3),
+    TRAILER: (13.9, 2.55, 4.01),
     "iso_container_20ft": (6.058, 2.438, 2.591),
     "iso_container_40ft": (12.192, 2.438, 2.591),
     "harbour_crane_mobile": (55.85, 12.19, 48.37),
@@ -215,7 +233,7 @@ def _quay(yard: Yard, params: ContainerTerminalParams) -> None:
     rng = stream(params.seed, "quay")
     for x in CRANES_M:
         yard.add("harbour_crane_mobile", x, CRANE_Y_M, 270.0 + float(rng.normal(0.0, 3.0)), "crane")
-    for n, x in enumerate((-188.0, -166.0, 72.0, 108.0, 172.0)):
+    for n, x in enumerate((-192.0, 80.0, 116.0, 150.0, 185.0)):
         asset = _BOATS[n % len(_BOATS)]
         x += float(rng.uniform(-3.0, 3.0))
         heading = 180.0 * int(rng.integers(2)) + float(rng.normal(0.0, 4.0))
@@ -306,6 +324,53 @@ def _fence(yard: Yard) -> None:
             yard.add("fence_chainlink_panel", x, float(y) + 0.5, 90.0, "fence")
 
 
+def _cargo(yard: Yard, params: ContainerTerminalParams) -> None:
+    """The ship and the boxes on its hatches; heights differ by bay and by row."""
+    rng = stream(params.seed, "cargo")
+    x0, y0 = SHIP_M
+    yard.add(SHIP, x0, y0, 0.0, "ship")
+    colour = _choose(rng, CONTAINER_COLOURS)
+    for bay_x, floor_m, rows, tiers in CARGO_BAYS:
+        level = float(rng.uniform(0.55, 1.0)) * tiers
+        height = level
+        for row in range(rows):
+            y = y0 + (row - (rows - 1) / 2) * CARGO_ROW_PITCH_M
+            height += 0.6 * (level - height) + float(rng.normal(0.0, 0.6))
+            if rng.random() > min(1.0, 1.15 * params.fill):
+                continue
+            twenties = rng.random() < 0.2
+            for end in (-1, 1) if twenties else (0,):
+                x = x0 + bay_x + end * 3.06
+                high = int(np.clip(round(height), 1, tiers))
+                # a crane's hook hangs over the near rows: the bay it works holds one tier there
+                reach_m = 6.1 + (3.1 if twenties else 6.1) + 0.3
+                if y + 1.22 > CRANE_TIP_Y_M and min(abs(x - c) for c in CRANES_M) < reach_m:
+                    high = 1
+                for tier in range(high):
+                    if rng.random() > 0.6:  # boxes of one owner stand together
+                        colour = _choose(rng, CONTAINER_COLOURS)
+                    yard.add(
+                        f"iso_container_{'20' if twenties else '40'}ft",
+                        x,
+                        y,
+                        180.0 * int(rng.integers(2)),
+                        "container",
+                        z=floor_m + tier * CONTAINER_HEIGHT_M,
+                        paint=f"{colour}/{_wear(rng, params.condition)}",
+                    )
+
+
+def _trailers(yard: Yard, params: ContainerTerminalParams) -> None:
+    """Trailers standing in some bays of the trailer park."""
+    rng = stream(params.seed, "trailers")
+    paints = (("white", 0.6), ("silver", 0.2), ("blue", 0.1), ("grey", 0.1))
+    for x, y, heading in yard.trailer_slots[: TRAILER_PARK[3]]:
+        if rng.random() < 0.65:
+            x += float(rng.normal(0.0, 0.1))
+            heading += float(rng.normal(0.0, 0.8))
+            yard.add(TRAILER, x, y, heading, "vehicle", paint=f"car_{_choose(rng, paints)}")
+
+
 def _length_m(truck: str) -> float:
     """Room a road vehicle takes along its lane, generous for the library's models."""
     return 9.0 if truck == "truck_recovery_flatbed" else 6.6
@@ -355,8 +420,14 @@ def _trailer_slots(yard: Yard) -> None:
             taken.append(box)
 
 
-def terminal_layout(params: ContainerTerminalParams) -> Yard:
-    """Where everything stands; the same parameters give the same places."""
+def terminal_layout(
+    params: ContainerTerminalParams, *, ship: bool = False, trailers: bool = False
+) -> Yard:
+    """Where everything stands; the same parameters give the same places.
+
+    ``ship`` moors the container ship with its cargo, ``trailers`` parks semi-trailers; neither
+    moves anything else.
+    """
     yard = Yard()
     _stacks(yard, params)
     _quay(yard, params)
@@ -364,6 +435,10 @@ def terminal_layout(params: ContainerTerminalParams) -> Yard:
     _depot(yard, params)
     _fence(yard)
     _trailer_slots(yard)
+    if ship:
+        _cargo(yard, params)
+    if trailers:
+        _trailers(yard, params)
     return yard
 
 
@@ -496,6 +571,9 @@ def _object(
     place: Placement, library: AssetLibrary | None, pixel_m: float, use: Materials
 ) -> Document:
     asset = None if library is None else library.get(place.asset, pixel_m)
+    if library is not None and place.asset == SHIP:
+        # the only ship there is: used below its finest pixel too, which the document records
+        asset = library.assets[SHIP]
     paint = place.paint
     if paint is not None and "/" in paint:
         paint = _container_paint(use, paint)
@@ -528,6 +606,7 @@ def _object(
 
 
 _STAND_IN = {
+    "ship": "car_black",
     "container": "metal", "crane": "metal", "vehicle": "car_grey", "boat": "car_white",
     "building": "roof_metal", "lamp": "galvanised", "fence": "galvanised", "barrier": "concrete",
     "pallet": "wall_timber",
@@ -539,7 +618,8 @@ def build_container_terminal(
 ) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
     use = Materials(params)
-    yard = terminal_layout(params)
+    have = frozenset() if library is None else frozenset(library.assets)
+    yard = terminal_layout(params, ship=SHIP in have, trailers=TRAILER in have)
     objects: dict[str, Document] = {}
     for number, place in enumerate(yard.placements, start=1):
         entry = _object(place, library, params.pixel_m, use)
@@ -553,9 +633,16 @@ def build_container_terminal(
             f"{boxes} containers, condition {params.condition:g}, seed {params.seed}. Written by "
             "the container_terminal recipe; edit freely.",
             "The water along the quay is an opaque surface with a drawn spectrum: its depth, "
-            f"glint and what lies below are not simulated. The berth from x {BERTH_M[0]:g} to "
-            f"{BERTH_M[1]:g} is empty: the asset library has no container ship yet, and no "
-            "terminal tractor or reach stacker.",
+            "glint and what lies below are not simulated. The library has no terminal tractor "
+            "or reach stacker, so there are none.",
+            *(
+                []
+                if SHIP in have
+                else [
+                    f"The berth from x {BERTH_M[0]:g} to {BERTH_M[1]:g} is empty: the library "
+                    "has no container ship."
+                ]
+            ),
             shapes_note(library),
             *stretch_note(objects, library, params.pixel_m),
         ],

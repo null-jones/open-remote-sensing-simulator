@@ -13,8 +13,13 @@ from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.terminal import (
     _SIZES,
     BERTH_M,
+    CARGO_BAYS,
     CONTAINER_HEIGHT_M,
+    CRANE_TIP_Y_M,
+    CRANES_M,
     QUAY_EDGE_M,
+    SHIP_M,
+    TRAILER,
     TRAILER_M,
     TRAILER_PARK,
     ContainerTerminalParams,
@@ -65,11 +70,42 @@ def test_every_upper_container_stands_on_one() -> None:
         ), box
 
 
-def test_the_berth_is_left_for_a_ship() -> None:
-    places = terminal_layout(ContainerTerminalParams(seed=2, traffic=2.0)).placements
-    afloat = [p for p in places if p.y < QUAY_EDGE_M and p.label != "crane"]
+def test_the_ship_takes_the_berth_and_moves_nothing_else() -> None:
+    params = ContainerTerminalParams(seed=2, traffic=2.0)
+    without = terminal_layout(params)
+    with_ship = terminal_layout(params, ship=True, trailers=True)
+    assert with_ship.placements[: len(without.placements)] == without.placements
+    afloat = [p for p in without.placements if p.y < QUAY_EDGE_M and p.label != "crane"]
     assert afloat
     assert not [p for p in afloat if BERTH_M[0] - 6 < p.x < BERTH_M[1] + 6]
+    added = with_ship.placements[len(without.placements) :]
+    assert [p.label for p in added].count("ship") == 1
+    trailers = [p for p in added if p.asset == TRAILER]
+    assert trailers
+    assert all(abs(p.y - TRAILER_PARK[1]) < 0.5 for p in trailers)
+    assert len(without.placements) + len(added) <= 5000
+
+
+def test_the_cargo_stands_on_the_hatches() -> None:
+    yard = terminal_layout(ContainerTerminalParams(seed=2), ship=True)
+    boxes = [p for p in yard.placements if p.label == "container" and p.y < QUAY_EDGE_M]
+    assert len(boxes) > 400
+    west, south, east, north = footprint(*SHIP_M, 0.0, 228.4, 32.2)
+    assert all(west < p.x < east and south < p.y < north for p in boxes)
+    under = [p for p in boxes if abs(p.x - CRANES_M[0]) < 6 and p.y > CRANE_TIP_Y_M]
+    assert under
+    assert max(p.z for p in under) < 11.1
+    floors = {floor for _, floor, _, _ in CARGO_BAYS}
+    tiers = {(p.z - floor) / CONTAINER_HEIGHT_M for p in boxes for floor in floors}
+    assert {0.0, 1.0, 2.0, 3.0, 4.0} <= {round(t, 6) for t in tiers}
+    for box in boxes:
+        if box.z > 11.1:
+            assert any(
+                abs(box.z - p.z - CONTAINER_HEIGHT_M) < 1e-6
+                and abs(box.x - p.x) < 0.1
+                and abs(box.y - p.y) < 0.1
+                for p in boxes
+            ), box
 
 
 def test_wear_and_colours_vary_and_a_new_yard_is_not_rusty() -> None:
