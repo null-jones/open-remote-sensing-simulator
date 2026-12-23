@@ -195,9 +195,7 @@ def test_a_pixel_takes_the_terms_at_its_centre(clear: _Frame) -> None:
         nodes: set[ViewNode] = set()
         for z, a in (left, right):
             nodes.update(n for n, _ in view_stencil(z, a - SUN_AZIMUTH_DEG))
-        lattice = clear.backend.compute_views(
-            STATE, _geometry(0.0, 0.0), clear.grid, sorted(nodes)
-        )
+        lattice = clear.backend.compute_views(STATE, _geometry(0.0, 0.0), clear.grid, sorted(nodes))
         return ViewAssembler(
             lattice, clear.centre, clear.environment, lines, lines, zenith, azimuth
         )

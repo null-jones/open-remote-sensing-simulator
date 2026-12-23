@@ -94,6 +94,7 @@ from orss.services.run.estimate import (
     STRIP_BYTES,
     VIEW_LAYERS,
     RunEstimate,
+    gas_views_seconds,
     memory_budget_bytes,
 )
 from orss.services.run.fills import fill_brief, fill_note
@@ -589,6 +590,13 @@ def _atmosphere_stage(plan: RunPlan, views: FrameViews | None) -> str:
         return "reading the atmosphere from the cache"
     if plan.atmosphere.gas_table_sha256 is None:
         return "computing the atmosphere"
+    if views is not None:
+        span_nm = plan.grid.wavelength_nm[-1] - plan.grid.wavelength_nm[0]
+        seconds = 2.0 + gas_views_seconds(float(span_nm), len(views.nodes))
+        return (
+            f"computing the atmosphere with gas absorption for {len(views.nodes)} views (about "
+            f"{seconds:.0f} s the first time; cached afterwards)"
+        )
     return (
         "computing the atmosphere with gas absorption (up to half a minute the first time; "
         "cached afterwards)"
