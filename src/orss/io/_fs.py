@@ -437,7 +437,12 @@ def _commit_directory(
                 # to decide: it may have moved on already. Replace theirs.
                 _remove_backup(backup, target)
                 continue
+            # Windows only (POSIX was answered above): whatever held the name may already have
+            # been moved on by another writer. Then put ours back and look again.
+            gone = exc.errno in (errno.EEXIST, errno.ENOTEMPTY) and not os.path.lexists(target)
             _restore(backup, target, exc, superseded_ok=True)
+            if gone:
+                continue
             raise
         except BaseException as exc:
             _restore(backup, target, exc, superseded_ok=True)

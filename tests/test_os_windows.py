@@ -492,6 +492,31 @@ def test_the_old_product_survives_what_appears_between_the_renames(
     assert (backup / "who").read_text() == "OLD"
 
 
+def test_what_held_the_name_and_is_already_gone_is_tried_again(
+    windows: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another writer moved its product on before it could be looked at: retry, do not fail."""
+    with fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=_any) as tmp:
+        (tmp / "who").write_text("OLD")
+    real_rename = Path.rename
+    refused: list[Path] = []
+
+    def rename(self: Path, to: Path) -> Path:
+        if self.name.endswith(".tmp") and not refused:
+            refused.append(self)
+            raise FileExistsError(errno.EEXIST, "exists", str(to))
+        return real_rename(self, to)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    monkeypatch.setattr(fs._os, "directory_in_the_way", windows.directory_in_the_way)
+    with fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=_any) as tmp:
+        (tmp / "who").write_text("NEW")
+    monkeypatch.undo()
+    assert refused
+    assert (tmp_path / "t" / "who").read_text() == "NEW"
+    assert [path.name for path in tmp_path.iterdir()] == ["t"]
+
+
 def test_touching_a_marker(windows: Any, tmp_path: Path) -> None:
     marker = tmp_path / "asked"
     windows.touch(marker)
