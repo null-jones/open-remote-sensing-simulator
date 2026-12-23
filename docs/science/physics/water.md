@@ -158,17 +158,25 @@ Backward paths from the viewer; validation only.
 
 ## Comparison with published values
 
-Mobley et al. (1993), means of several codes, as tabulated in the AOMC documentation; sun 60°, 0.5 W m⁻² nm⁻¹ on the surface, `n` = 1.34, `τ` optical depth. `Ed` downward irradiance, `Eou` upward scalar irradiance, `Lu` nadir radiance.
+Mobley et al. (1993), means of several codes and their spread (CV), as tabulated in the [AOMC documentation](https://mgimond.github.io/aomc/input_docs/comparison.html) (read 2026-12-23; the paper itself was not read); sun 60°, 0.5 W m⁻² nm⁻¹ on the level surface, `n` = 1.34, `τ` optical depth. `Ed` downward irradiance, `Eou` upward scalar irradiance, `Lu` nadir radiance. "Own MC" is the plain forward Monte Carlo of `tests/render/water_mc.py`, 1.6 million photons, sharing no code.
 
-| Case | Published `Ed`, `Eou`, `Lu` | Column prototype |
-|---|---|---|
-| Problem 1, albedo 0.9, `τ` = 1 | 0.366, 0.372, 0.0485 | 0.366, 0.373, 0.0487 |
-| `τ` = 10 | 0.00316, 0.00320, 0.000437 | 0.00314, 0.00315, 0.000418 |
-| Problem 6: albedo 0.2, bottom 0.5 at `τ` = 5; at the bottom | 0.00228, 0.00228, 0.00036 | 0.00230, 0.00230, 0.000367 |
+| Problem 1 (Rayleigh) | `τ` | Published `Ed`, `Eou`, `Lu` | Solver | Own MC |
+|---|---|---|---|---|
+| Albedo 0.9 | 1 | 0.366, 0.372, 0.0485 | 0.3660, 0.3727, 0.04879 | 0.3662, 0.3725, 0.04879 |
+| | 5 | 0.0433, 0.0435, 0.00559 | 0.04329, 0.04354, 0.005783 | 0.04339, 0.04367, 0.005801 |
+| | 10 | 0.00316, 0.00320, 0.000437 | 0.003147, 0.003158, 0.0004205 | 0.003146, 0.003173, 0.0004231 |
+| Albedo 0.2 | 1 | 0.141, 0.0134, 0.00172 | 0.1415, 0.01339, 0.001706 | |
+| | 5 | 1.07e-3, 1.0e-4, 1.37e-5 | 1.066e-3, 9.92e-5, 1.296e-5 | |
+| | 10 | 2.9e-6, 3e-7, – | 3.03e-6, 2.70e-7, 3.76e-8 | |
 
-At albedo 0.2 the largest differences are in `Lu`: 9 % at `τ` = 1 of problem 6 and 8 % at `τ` = 5 of problem 1. The spread between the published codes at albedo 0.2 was not noted.
+All within twice the published spread (at least 1 %), with a few per cent more where the published value has one or two digits.
 
-The reviewer's independent Monte Carlo gave 0.366, 0.373 and 0.0487 for the first row, and `Lu` = 0.000423 ± 0.000015 for the second.
+| Problem 6: albedo 0.2, bottom 0.5 at `τ` = 5 | Published | Solver | Own MC |
+|---|---|---|---|
+| `τ` = 1 | 0.162, 9.81e-4, 6.84e-5 | 0.1624, 9.49e-4, 7.42e-5 | 0.1626, 9.12e-4 ± 0.26e-4, 7.34e-5 ± 0.13e-5 |
+| `τ` = 5 (the bottom) | 0.00228, 0.00228, 0.00036 | 0.002303, 0.002303, 0.0003666 | 0.002299, 0.002271, 0.000366 |
+
+Problem 6 uses Petzold's average particle, whose table was not read: here Fournier and Forand's function (backscattering 0.0183) stands in, so `Eou` and `Lu` at `τ` = 1, which follow the backward part, differ by −3 and +8 %. Problem 2 (Petzold, deep) agreed with the stand-in to 9 % or better and is not part of the tests.
 
 ## Constants
 
