@@ -99,9 +99,7 @@ def test_a_scene_in_a_project_and_a_scene_on_the_screen(fresh: Path) -> None:
 
 
 @pytest.mark.parametrize("command", ["check", "run"])
-def test_a_run_of_a_scene_without_its_models_names_both_ways_out(
-    fresh: Path, command: str
-) -> None:
+def test_a_run_of_a_scene_without_its_models_names_both_ways_out(fresh: Path, command: str) -> None:
     """Points 1 and 2: ``orss check`` and ``orss run`` refuse, with the command and the way
     without a network."""
     orss("scene", "new", "osm", "area.osm", "--bbox", BBOX, "--seed", "7", "--out", "scene.json")

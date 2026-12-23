@@ -31,13 +31,16 @@ __all__ = [
 NAME = "car_park"
 """The name of the example's scene and run."""
 MESSAGE = "From the car park example"
-"""The revision message of what the example writes; a scene whose latest revision has it is
-the example as written, which can be written again."""
+"""The revision message of what the example writes; a scene with the text of such a revision
+is the example as written, which can be written again."""
 SIMPLE_MESSAGE = "Simple shapes, from the car park example"
 SENSOR = "uav_multispectral"
 _SIMPLE_OCCUPANCY = 0.35
 """Share of bays with a car when the cars are simple shapes: enough to show what a car park
 is, few enough that the shapes do not fill the picture. It plants no ball-shaped trees either."""
+
+_HISTORY = 100
+"""Revisions looked back over for the one the example wrote."""
 
 _TIME_UTC = "2024-06-21T10:30:00Z"
 _LATITUDE_DEG = 51.5
@@ -136,14 +139,16 @@ class SimpleShapes:
 
 def can_use_simple_shapes(root: str | os.PathLike[str], scene: str) -> bool:
     """Whether the scene is the car park example as written, so that it can be written again
-    without published models."""
+    without published models. A restore to the example's text counts, as after Undo."""
     if scene != NAME:
         return False
     try:
-        latest = document_history(root, "scene", scene, limit=1).revisions
+        revisions = document_history(root, "scene", scene, limit=_HISTORY).revisions
     except DocumentNotFoundError:
         return False
-    return bool(latest) and latest[0].message == MESSAGE
+    return bool(revisions) and any(
+        r.message == MESSAGE and r.text_hash == revisions[0].text_hash for r in revisions
+    )
 
 
 def use_simple_shapes(root: str | os.PathLike[str], scene: str, *, author: str) -> SimpleShapes:

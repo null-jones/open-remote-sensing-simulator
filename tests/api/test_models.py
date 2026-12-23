@@ -194,6 +194,10 @@ def test_the_example_says_what_it_lacks_and_can_be_written_with_simple_shapes(
         restored = client.post(f"{url}/restore", json={"revision": 1, "base_revision": 2})
         assert restored.status_code == 200, restored.text
         assert needed()["models"] == missing["models"]
+        # undone, it is the example as written again, and can be chosen again
+        assert needed()["simple_shapes"]
+        again = client.post("/models/simple-shapes", json=at)
+        assert again.json() == {"revision": 4, "previous": 3}, again.text
 
 
 def test_an_edited_scene_is_not_rewritten(
