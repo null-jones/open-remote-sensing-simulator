@@ -128,7 +128,7 @@ def mesh_object(
     slots = {}
     for slot in asset.slots:
         painted = paint is not None and PAINT_VARIANTS in slot.variants
-        role = paint if painted and paint else role_of(slot.material_class, asset.category)
+        role = paint if painted and paint else role_of(slot.material_class, asset.draws_as)
         slots[slot.name] = use.foliage(role) if role in FOLIAGE else use(role)
     transform: Document = {
         "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
@@ -171,7 +171,7 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
             continue
         maps = slot.maps
         item: Document = {}
-        if use.glazed(role_of(slot.material_class, asset.category)):
+        if use.glazed(role_of(slot.material_class, asset.draws_as)):
             continue  # glass reflects by its optical constants: nothing to map
         if maps.mix is not None:
             material = use.matte(role_of(maps.mix_class))
@@ -199,8 +199,8 @@ def matching(
     return [
         asset
         for asset_id, asset in sorted(library.assets.items())
-        if asset.category == category
-        and any(_named(asset_id, n) for n in names)
+        if asset.draws_as == category
+        and (asset.kind in names if asset.plays else any(_named(asset_id, n) for n in names))
         and asset.suits(pixel_m)
     ]
 

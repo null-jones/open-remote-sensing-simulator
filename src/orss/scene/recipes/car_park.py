@@ -995,7 +995,7 @@ def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None)
         return None
     if params.building is not None:
         asset = library.assets.get(params.building)
-        if asset is None or asset.category != "buildings" or not asset.suits(params.pixel_m):
+        if asset is None or asset.draws_as != "buildings" or not asset.suits(params.pixel_m):
             raise InvalidRecipeParameterError(
                 "building",
                 f"is not 'box' or a building of the library that suits {params.pixel_m:g} m pixels",
@@ -1004,7 +1004,7 @@ def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None)
     fitting = [
         asset
         for _, asset in sorted(library.assets.items())
-        if asset.category == "buildings"
+        if asset.draws_as == "buildings"
         and asset.suits(params.pixel_m)
         and asset.length_m <= plan.width_m * 0.9
         and asset.height_m <= _TALLEST_M

@@ -348,6 +348,7 @@ def _build_key(
         parts += [
             f"{name}:{hashlib.sha256(asset.manifest).hexdigest()}:"
             f"{hashlib.sha256(asset.attribution).hexdigest()}"
+            + (f":{asset.plays}:{asset.kind}" if asset.plays else "")
             for name, asset in sorted(library.assets.items())
         ]
     if gas := os.environ.get("ORSS_GAS_TABLE"):

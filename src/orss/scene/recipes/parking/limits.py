@@ -35,7 +35,7 @@ def within_triangles(objects: dict[str, Document], library: AssetLibrary | None)
         count, triangles = len(meshes[path]), asset.levels[level].triangles
         # a large scene stores a repeated plant once and places it (render.intersect), and
         # plants keep their finer level, so they are counted as they are stored
-        if asset.category == "vegetation" and count > 1:
+        if asset.draws_as == "vegetation" and count > 1:
             return triangles + count
         return triangles * count
 
@@ -59,6 +59,6 @@ def within_triangles(objects: dict[str, Document], library: AssetLibrary | None)
 
 
 def _coarser(asset: Asset, level: str) -> str | None:
-    if asset.category == "vegetation" or level != "L1" or "L0" not in asset.levels:
+    if asset.draws_as == "vegetation" or level != "L1" or "L0" not in asset.levels:
         return None
     return "L0" if asset.levels["L0"].triangles < asset.levels["L1"].triangles else None

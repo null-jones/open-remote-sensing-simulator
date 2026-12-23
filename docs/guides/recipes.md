@@ -77,6 +77,21 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   be repeated. Two folders that give one id to **different** models are refused, with both
   places named; the same model twice (same manifest and `ATTRIBUTION.md`) is one model.
   Against a published model of the same id, yours wins.
+* A library of yours may hold further category folders, and a `library.yaml` at its top says
+  what the recipes may use each for. Without the file those folders are not read.
+
+  ```yaml
+  schema_version: 1
+  categories:
+    army_vehicles: {role: parked_vehicle, kind: truck}
+    shelters: {role: building}                  # beside a car park; kind: house for streets
+    bushes: {role: plant, kind: shrub}          # tree, conifer or shrub
+    floodlights: {role: street_object, kind: street_lamp}   # street_lamp or bench
+  ```
+
+  A parked vehicle's `kind` is one of hatchback, saloon, estate, suv, mpv, van, pickup, coupe
+  and truck: it is parked as often as that kind is (a truck rarely), it must fit a bay, and a
+  dataset can hold it out. Adding a mark changes what a seed draws from that library.
 * A scene names a mesh by a path beside itself, so the files used are copied to
   `assets/<category>/<id>.<tag>/` next to the document (`documents/scenes/assets/` in a
   project), once each, checked against the manifest's SHA-256, with each asset's `asset.yaml`

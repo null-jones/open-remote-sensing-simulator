@@ -31,6 +31,7 @@ from typing import Any, Protocol
 import yaml
 
 from orss.errors import AssetLibraryError, DuplicateModelError, ModelsMissingError
+from orss.scene.recipes.library_roles import read_roles
 
 CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings")
 MAX_MANIFEST_BYTES = 256 * 1024
@@ -126,6 +127,15 @@ class Asset:
     """From the published index: its files may still have to be fetched."""
     roofs: Mapping[str, Any] = field(default_factory=dict, compare=False)
     """A published model's roof input by level (:class:`~.model_index.RoofInput`)."""
+    plays: str = ""
+    """The built-in category it stands in for, if its library marks its own category."""
+    kind: str = ""
+    """With ``plays``: which of those it is (:class:`~.library_roles.Role`)."""
+
+    @property
+    def draws_as(self) -> str:
+        """The built-in category the recipes treat it as."""
+        return self.plays or self.category
 
     def level_for(self, pixel_m: float) -> str:
         """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists;
@@ -134,7 +144,7 @@ class Asset:
         # it covers more: on a grove, 6 % more pixels of tree, 2 to 4 % more shadow and red
         # 2 to 4 % darker than L1. It is in the means, so no pixel size averages it away
         # (docs/guides/recipes.md). L1 costs about a sixth more CPU time there.
-        fine = self.category == "vegetation" or pixel_m <= AIRBORNE_PIXEL_M
+        fine = self.draws_as == "vegetation" or pixel_m <= AIRBORNE_PIXEL_M
         order = ("L1", "L0") if fine else ("L0", "L1")
         return next(name for name in order if name in self.levels)
 
@@ -254,11 +264,14 @@ class AssetLibrary:
             if not root.is_dir():
                 raise AssetLibraryError(f"the asset library {root} is not a directory")
             root = root.resolve()
-            for category in CATEGORIES:
+            roles = read_roles(root, CATEGORIES)
+            for category in (*CATEGORIES, *sorted(roles)):
                 for manifest in sorted((root / category).glob("*/asset.yaml")):
                     asset = _read(root, manifest)
                     if asset is None:
                         continue
+                    if role := roles.get(category):
+                        asset = replace(asset, plays=role.plays, kind=role.kind)
                     if asset.id not in found:
                         found[asset.id], where[asset.id] = asset, manifest.parent
                         if len(found) > MAX_ASSETS:
