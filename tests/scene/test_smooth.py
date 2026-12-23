@@ -101,7 +101,16 @@ def test_glass_and_metal_have_no_brightness() -> None:
 @pytest.mark.parametrize(
     ("material", "name"),
     [
-        ({"type": "glass", "glass": "green", "thickness_mm": 5, "roughness": 0}, "glass_green"),
+        (
+            {
+                "type": "glass",
+                "glass": "green",
+                "thickness_mm": 5,
+                "roughness": 0,
+                "interior": 0.3,  # not the default, so that a lost one shows
+            },
+            "glass_green",
+        ),
         ({"type": "metal", "metal": "aluminium"}, "aluminium"),
     ],
 )
@@ -118,9 +127,15 @@ def test_the_compiled_material_is_the_fresnel_one(material: dict[str, Any], name
         from orss.render.materials import constant_curve
 
         want = Specular.pane(
-            "want", constants, 0.0, grid, thickness_mm=5.0, interior=constant_curve(0.05)
+            "want", constants, 0.0, grid, thickness_mm=5.0, interior=constant_curve(0.3)
         )
     assert np.array_equal(found.reflectance_nodes, want.reflectance_nodes)
+    if material["type"] == "glass":
+        assert np.array_equal(found.transmittance_nodes, want.transmittance_nodes)
+        assert found.interior is not None
+        assert want.interior is not None
+        assert np.array_equal(found.interior.values, want.interior.values)
+        assert found.interior.values == pytest.approx([0.3], abs=1e-12)
     assert found.alpha == want.alpha
 
 
