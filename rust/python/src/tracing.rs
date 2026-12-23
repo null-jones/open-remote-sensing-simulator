@@ -1,11 +1,14 @@
 //! The tracing loop of plain scenes (WP-1.16d1) as Python sees it: the pieces that the tests
 //! compare against the Python tracer, and the loop itself.
 
+use std::sync::Arc;
+
 use orss_kernel::bsdf::{self, Material};
 use orss_kernel::camera::Camera;
 use orss_kernel::net::{self, Net, Sobol};
 use orss_kernel::sky::{Basis, Importance, Sky};
 use orss_kernel::stream;
+use orss_kernel::texture::{Texels, Texture};
 use pyo3::buffer::PyBuffer;
 use pyo3::prelude::*;
 
@@ -265,10 +268,18 @@ fn sky_sample(
 
 /// A material as Python passes it: whether a leaf, the two spectra (-1: none) and the weight of
 /// the second.
-pub(crate) type MaterialRow = (bool, i64, i64, f32);
+/// Leaf, first and second spectrum (-1: none), mix, and the textures of the scale, tint and mix
+/// maps (-1: none).
+pub(crate) type MaterialRow = (bool, i64, i64, f32, i64, i64, i64);
 
 pub(crate) fn material_of(row: MaterialRow) -> PyResult<Material> {
-    let (leaf, first, second, mix) = row;
+    let (leaf, first, second, mix, scale, tint, weight) = row;
+    let map = |t: i64| match t {
+        -1 => Ok(None),
+        _ => u32::try_from(t)
+            .map(Some)
+            .map_err(|_| input_error("materials", "has a texture out of range")),
+    };
     let symbol = |s: i64| match s {
         -1 => Ok(bsdf::NO_SYMBOL),
         _ => u32::try_from(s).map_err(|_| input_error("materials", "has a symbol out of range")),
@@ -278,6 +289,9 @@ pub(crate) fn material_of(row: MaterialRow) -> PyResult<Material> {
         first: symbol(first)?,
         second: symbol(second)?,
         mix,
+        scale: map(scale)?,
+        tint: map(tint)?,
+        weight: map(weight)?,
     })
 }
 
@@ -328,7 +342,29 @@ fn surface_sample(
     density.copy_from_slice(py, &p)
 }
 
+/// For tests: one texture, looked up at the coordinates `uv` (n, 2).
+#[pyfunction]
+fn texture_sample(
+    py: Python<'_>,
+    texture: (usize, usize, Vec<f32>),
+    values: PyBuffer<f32>,
+    uv: PyBuffer<f32>,
+    out: PyBuffer<f32>,
+) -> PyResult<()> {
+    let (height, width, table) = texture;
+    let texels = Arc::new(Texels::Values(copy_in(py, &values)?));
+    let texture = Texture::new(height, width, texels, table).map_err(core_error)?;
+    let uv = copy_in(py, &uv)?;
+    let (pairs, rest) = uv.as_chunks::<2>();
+    if !rest.is_empty() || out.item_count() != pairs.len() {
+        return Err(input_error("uv", "has the wrong length"));
+    }
+    let sampled: Vec<f32> = pairs.iter().map(|&at| texture.sample(at)).collect();
+    out.copy_from_slice(py, &sampled)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(texture_sample, m)?)?;
     m.add_function(wrap_pyfunction!(stream_numbers, m)?)?;
     m.add_function(wrap_pyfunction!(net_points, m)?)?;
     m.add_function(wrap_pyfunction!(camera_rays, m)?)?;

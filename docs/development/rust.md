@@ -35,7 +35,6 @@ any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES
 - terrain
 - gloss
 - glass or bare metal
-- texture maps
 - a sky basis other than the isotropic and tabulated ones
 - more than 65,536 samples per pixel
 

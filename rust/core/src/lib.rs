@@ -17,6 +17,7 @@ pub mod net;
 pub mod noise;
 pub mod sky;
 pub mod stream;
+pub mod texture;
 pub mod trace;
 pub mod trig;
 pub mod truth;

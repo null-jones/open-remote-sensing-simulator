@@ -17,6 +17,9 @@ pub struct Entry {
     pub classes: Vec<i64>,
     /// The marker is itself the mixture of the materials: nothing is picked.
     pub mixed: bool,
+    /// The marker is the mapped material itself, with the others (dirt) in its spectra: the
+    /// first of the materials stands for what the marker shows.
+    pub under_map: bool,
 }
 
 /// The layered surfaces of a scene; empty where it has none.
@@ -114,13 +117,13 @@ pub fn split_shares(
     picked: u32,
     pool: &mut Vec<(u16, f32)>,
 ) {
-    if entry.mixed || materials[picked as usize].leaf {
+    if entry.mixed || !materials[picked as usize].diffuse() {
         return;
     }
     let start = pool.len();
     for (&row, &fraction) in entry.rows.iter().zip(fractions) {
         let material = &materials[row as usize];
-        if material.leaf || fraction == 0.0 {
+        if !material.diffuse() || fraction == 0.0 {
             continue;
         }
         for (symbol, part) in spectra_of(material) {

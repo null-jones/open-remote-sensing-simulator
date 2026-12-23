@@ -23,7 +23,7 @@ from orss.render.geometry import Geometry
 from orss.render.histories import SYMBOL, Histories, symbol_keys
 from orss.render.intersect import Hits
 from orss.render.layered import LayeredSurfaces, Part
-from orss.render.materials import GLOSS, LEAF, MaterialTable
+from orss.render.materials import GLOSS, LEAF, MaterialTable, Texture
 from orss.render.sampling import SkyImportance
 from orss.render.tracer import TraceResult, TraceScene, TraceSettings, group_estimates
 
@@ -58,7 +58,6 @@ UNSUPPORTED_FEATURES = (
     "terrain",
     "gloss",
     "glass or bare metal",
-    "texture maps",
     "a sky basis other than the isotropic and tabulated ones",
     "more than 65,536 samples per pixel",
 )
@@ -73,8 +72,6 @@ def unsupported_features(
         scene.terrain is not None,
         bool((table.kind == GLOSS).any()),
         table.has_specular,
-        bool(table.textures)
-        or (scene.layered is not None and any(e.under_map for e in scene.layered.entries)),
         not supported_sky(sky),
         settings.samples_per_pixel > 1 << 16,
     )
@@ -170,25 +167,47 @@ def hit_tables(found: Hits) -> dict[str, np.ndarray]:
     }
 
 
-def material_rows(table: MaterialTable) -> list[tuple[bool, int, int, float]]:
-    """The rows of a table of plain materials (:func:`unsupported_features`)."""
+def material_rows(table: MaterialTable) -> list[tuple[object, ...]]:
+    """The rows of a table of Lambertian surfaces and leaves (:func:`unsupported_features`)."""
     return [
-        (kind == LEAF, first, second, mix)
-        for kind, first, second, mix in zip(
+        (kind == LEAF, first, second, mix, scale, tint, weight)
+        for kind, first, second, mix, scale, tint, weight in zip(
             table.kind.tolist(),
             table.first.tolist(),
             table.second.tolist(),
             table.mix.tolist(),
+            table.scale_texture.tolist(),
+            table.tint_texture.tolist(),
+            table.mix_texture.tolist(),
             strict=True,
         )
     ]
+
+
+def texture_rows(textures: Sequence[Texture]) -> tuple[list[np.ndarray], list[tuple[object, ...]]]:
+    """The images of ``textures``, each once, and per texture (image, height, width, values of
+    the 8-bit levels, empty for float texels)."""
+    images: list[np.ndarray] = []
+    number: dict[int, int] = {}
+    rows: list[tuple[object, ...]] = []
+    for texture in textures:
+        values = texture.values
+        if id(values) not in number:
+            number[id(values)] = len(images)
+            kind = np.float32 if texture.table is None else np.uint8
+            images.append(np.ascontiguousarray(values, kind).ravel())
+        table = [] if texture.table is None else texture.table.tolist()
+        rows.append((number[id(values)], values.shape[0], values.shape[1], table))
+    return images, rows
 
 
 def layer_rows(layered: LayeredSurfaces | None) -> tuple[object, ...] | None:
     """The layered surfaces for the core."""
     if layered is None:
         return None
-    entries = [(e.materials.tolist(), e.classes.tolist(), e.mixed) for e in layered.entries]
+    entries = [
+        (e.materials.tolist(), e.classes.tolist(), e.mixed, e.under_map) for e in layered.entries
+    ]
     return layered.entry_of.tolist(), entries
 
 
@@ -277,6 +296,7 @@ def compile_scene(
             sky=sky_rows(sky),
             importance=importance,
             layers=layer_rows(scene.layered),
+            textures=texture_rows(scene.materials.textures),
         )
 
 

@@ -17,6 +17,7 @@ use crate::layers::{self, Answer, Layers, Request};
 use crate::net::{self, Net, Sobol};
 use crate::sky::{Importance, Sky};
 use crate::stream::{self, purpose};
+use crate::texture::Texture;
 use crate::truth::{Names, Summary, Truth};
 use crate::vec::{self, F3};
 
@@ -28,6 +29,7 @@ pub struct Scene {
     pub geometry: Geometry,
     pub ground: Ground,
     pub materials: Vec<Material>,
+    pub textures: Vec<Texture>,
     pub layers: Layers,
     pub names: Names,
     /// One random number per spectrum: a history's key is their sum.
@@ -49,6 +51,14 @@ impl Scene {
         let fits = |s: u32| s == NO_SYMBOL || (s as usize) < symbols;
         for m in &self.materials {
             if m.first as usize >= symbols || !fits(m.second) {
+                return Err(Error::Index("materials"));
+            }
+            let maps = [m.scale, m.tint, m.weight];
+            if maps
+                .iter()
+                .flatten()
+                .any(|&t| t as usize >= self.textures.len())
+            {
                 return Err(Error::Index("materials"));
             }
             if !(0.0..=1.0).contains(&m.mix) || ((m.leaf || m.mix > 0.0) && m.second == NO_SYMBOL) {
@@ -169,6 +179,9 @@ struct Vertex {
     /// Towards the sky's sampled direction, and its density.
     towards: F3,
     density: f32,
+    /// The second spectrum's weight and the factor on a mixture's first spectrum, here.
+    mix: f32,
+    tint: f32,
     /// The vertex this one is a way of (itself where the hit is not split).
     source: u32,
     /// On a layered surface: its entry and the hit's place in the request, else [`NONE`].
@@ -664,6 +677,8 @@ impl Tile {
                 times: 1.0,
                 towards: [0.0; 3],
                 density: 0.0,
+                mix: 0.0,
+                tint: 1.0,
                 source: self.at_vertex.len() as u32,
                 entry: scene
                     .layers
@@ -768,6 +783,8 @@ impl Tile {
                     times: ways as f32,
                     towards: [0.0; 3],
                     density: 0.0,
+                    mix: 0.0,
+                    tint: 1.0,
                     source,
                     entry,
                     hit: NONE,
@@ -905,6 +922,18 @@ impl Tile {
         for (&i, (&hit, ray)) in self.ray_of.iter().zip(blocked.iter().zip(&self.rays)) {
             self.at_vertex[i as usize].lit = !(hit != 0 || (below_ground && ray.0[2] < 0.0));
         }
+        // the maps of each vertex's material, now that it is known
+        for vertex in &mut self.at_vertex {
+            let material = &scene.materials[vertex.surface.material as usize];
+            let look = |map: Option<u32>| {
+                map.map(|t| scene.textures[t as usize].sample(vertex.surface.uv))
+            };
+            vertex.mix = look(material.weight).unwrap_or(material.mix);
+            vertex.tint = look(material.tint).unwrap_or(1.0);
+            if let Some(scale) = look(material.scale) {
+                vertex.path.weight *= scale;
+            }
+        }
         if self.bounce == 0 {
             for vertex in self.at_vertex.iter().filter(|v| v.path.replicate == 0) {
                 let layered = (vertex.entry != NONE).then(|| {
@@ -919,6 +948,7 @@ impl Tile {
                     &scene.materials[vertex.surface.material as usize],
                     layered,
                     &scene.materials,
+                    (vertex.mix, vertex.tint),
                     vertex.path.weight * vertex.times,
                     &scene.names,
                     &scene.geometry,
@@ -992,8 +1022,8 @@ impl Tile {
         };
         let base = vertex.path.weight * cosine.abs() * (1.0 / std::f64::consts::PI) as f32;
         let terms = [
-            (first, base * (1.0 - material.mix)),
-            (material.mixed(), base * material.mix),
+            (first, base * (1.0 - vertex.mix) * vertex.tint),
+            (material.mixed_at(vertex.mix), base * vertex.mix),
         ];
         let symbols = self.vertex_symbols.symbols_of(i);
         // one channel for the sun, one per basis for the sky
@@ -1031,10 +1061,13 @@ impl Tile {
             let mut path = vertex.path;
             let material = &scene.materials[vertex.surface.material as usize];
             let mut symbol = material.first;
-            if material.mix > 0.0
-                && stream::uniform(path.stream, bounce, purpose::MIXTURE) < material.mix
-            {
-                symbol = material.mixed();
+            let second = vertex.mix > 0.0
+                && stream::uniform(path.stream, bounce, purpose::MIXTURE) < vertex.mix;
+            if second {
+                symbol = material.mixed_at(vertex.mix);
+            } else {
+                // a path that goes on from the first spectrum carries its factor
+                path.weight *= vertex.tint;
             }
             let mut u = [0, 1, 2].map(|d| stream::uniform(path.stream, bounce, purpose::BSDF + d));
             if bounce == 0 {
