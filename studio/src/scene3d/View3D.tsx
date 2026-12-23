@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
+import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
 import { About } from './About';
@@ -16,7 +17,9 @@ import {
   place,
   type Info,
   type ViewObject,
+  onlyTooSmall,
 } from './geometry';
+import { PATCH_M } from './patch';
 import { Simulated } from './Simulated';
 import { Stage, type Mode, type Overlay, type View } from './stage';
 import './view3d.css';
@@ -26,21 +29,18 @@ type Source = { kind: 'scene' | 'run'; name: string };
 const LIST_LIMIT = 200;
 const SCALE_PX = 120;
 
-function useSources(slug: string) {
-  return useQuery({
-    queryKey: ['documents', slug],
-    queryFn: () =>
-      unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      ),
-  });
-}
+/** The scene seen from straight above, and what stands in it. */
+export type TopView = { picture: HTMLCanvasElement; classes: string[] };
 
-export function View3D(props: { slug: string; kind?: string; name?: string }) {
+export function View3D(props: {
+  slug: string;
+  kind?: string;
+  name?: string;
+  /** Called with each picture from above, once the scene is drawn. */
+  onTopView?: (view: TopView) => void;
+}) {
   const { slug, kind, name } = props;
-  const documents = useSources(slug);
+  const documents = useQuery(documentsQuery(slug));
   const found = (documents.data?.documents ?? []).filter(
     (d) => d.kind === 'scene' || d.kind === 'run',
   );
@@ -81,11 +81,22 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
       slug={slug}
       source={source}
       choices={found.map((d) => `${d.kind}/${d.name}`)}
+      onTopView={props.onTopView}
     />
   );
 }
 
-function Scene3D({ slug, source, choices }: { slug: string; source: Source; choices: string[] }) {
+function Scene3D({
+  slug,
+  source,
+  choices,
+  onTopView,
+}: {
+  slug: string;
+  source: Source;
+  choices: string[];
+  onTopView?: (view: TopView) => void;
+}) {
   const query = { [source.kind]: source.name } as { scene?: string; run?: string };
   const ask = async (detail: 'first' | 'full') =>
     (await unwrap(
@@ -140,6 +151,8 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   );
   // The objects of the check chosen in the list, outlined together.
   const [framed, setFramed] = useState<string[]>();
+  // The tools and the list of objects are behind "Details", so that the picture has the room.
+  const [wanted, setWanted] = useState(false);
   const [overlay, setOverlay] = useState<Overlay>();
   const [noWebGL, setNoWebGL] = useState<string>();
   const [drawn, setDrawn] = useState<string>();
@@ -219,6 +232,13 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   useEffect(() => stage.current?.setExposure(exposure), [exposure, drawn]);
   useEffect(() => stage.current?.setSelected(selected), [selected, drawn]);
   useEffect(() => stage.current?.setView(view, true), [view, drawn, shape]);
+  // After the effects above, so that it is of what is now on screen.
+  useEffect(() => {
+    if (!drawn || !onTopView || !info.data) return;
+    const picture = stage.current?.topView(PATCH_M, 420, 252);
+    if (picture) onTopView({ picture, classes: info.data.objects.map((o) => o.semantic_class) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawn]);
   const select = (chosen: string | undefined) => {
     setFramed(undefined);
     setSelected(chosen);
@@ -297,28 +317,44 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
       ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
       : 'Drawing';
 
+  const runs = choices.filter((c) => c.startsWith('run/')).length;
+  const flagged =
+    data?.objects.filter((o) => o.problems.length && !onlyTooSmall(o.problems)).length ?? 0;
+  // Something selected has its card, and without a picture the list is all there is.
+  const open = wanted || selected !== undefined || !!framed || !!noWebGL;
+  useEffect(() => stage.current?.markAll(open), [open, drawn]);
+  const details = (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => {
+        setWanted(!open);
+        if (open) select(undefined);
+      }}
+    >
+      Details
+    </button>
+  );
+
   return (
     <div className="view3d">
       <div className="toolbar">
-        <label className="view3d-source">
-          <span className="sr">Scene or run shown</span>
-          <select
-            value={`${kindLabel}/${label}`}
-            onChange={(e) => navigate(projectHref(slug, 'view3d', ...e.target.value.split('/')))}
+        <div role="group" aria-label="View" className="segmented">
+          <button type="button" aria-pressed={view !== 'sensor'} onClick={reset}>
+            3D
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === 'sensor'}
+            disabled={!camera}
+            onClick={() => setView('sensor')}
+            title={
+              camera ? 'What the camera sees (S)' : 'Choose a run: a scene alone has no camera'
+            }
           >
-            {!choices.includes(`${kindLabel}/${label}`) && (
-              <option value={`${kindLabel}/${label}`}>
-                {kindLabel} {label}
-              </option>
-            )}
-            {choices.map((c) => (
-              <option key={c} value={c}>
-                {c.replace('/', ': ')}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Link to={projectHref(slug, 'documents', source.kind, source.name)}>Open document</Link>
+            Sensor
+          </button>
+        </div>
         <span className="view3d-mark">
           Preview
           <About label="About this preview">
@@ -348,66 +384,89 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             </About>
           </span>
         )}
+        {flagged > 0 && !open && (
+          <button type="button" className="view3d-mark warning" onClick={() => setWanted(true)}>
+            {flagged} flagged
+          </button>
+        )}
         <span className="spacer" />
-        <div role="group" aria-label="Colour by" className="segmented">
-          {(
-            [
-              ['natural', 'Natural colour'],
-              ['class', 'By class'],
-              ['material', 'By material'],
-            ] as const
-          ).map(([value, text]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={mode === value}
-              onClick={() => setMode(value)}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
-        <div role="group" aria-label="View" className="segmented">
-          <button type="button" onClick={reset} title="Reset the view (R)">
-            Reset
-          </button>
-          <button
-            type="button"
-            aria-pressed={view === 'top'}
-            onClick={() => setView('top')}
-            title="From above, north up (T)"
-          >
-            Top
-          </button>
-          <button
-            type="button"
-            aria-pressed={view === 'sensor'}
-            disabled={!camera}
-            onClick={() => setView('sensor')}
-            title={
-              camera ? 'What the camera sees (S)' : 'Choose a run: a scene alone has no camera'
-            }
-          >
-            From sensor
-          </button>
-        </div>
-        <label className="view3d-exposure">
-          Exposure
-          <input
-            type="range"
-            min={-2}
-            max={3}
-            step={0.25}
-            value={exposure}
-            aria-valuetext={`${exposure} stops`}
-            onChange={(e) => setExposure(Number(e.target.value))}
-          />
-          <output>{exposure > 0 ? `+${exposure}` : exposure} EV</output>
-        </label>
-        <button type="button" disabled={exposure === 0} onClick={() => setExposure(0)}>
-          Reset exposure
-        </button>
+        {details}
       </div>
+      {open && (
+        <div className="toolbar">
+          {(source.kind === 'scene' ? choices.length > 1 : runs > 1) && (
+            <label className="view3d-source">
+              <span className="sr">Scene or run shown</span>
+              <select
+                value={`${kindLabel}/${label}`}
+                onChange={(e) =>
+                  navigate(projectHref(slug, 'view3d', ...e.target.value.split('/')))
+                }
+              >
+                {!choices.includes(`${kindLabel}/${label}`) && (
+                  <option value={`${kindLabel}/${label}`}>
+                    {kindLabel} {label}
+                  </option>
+                )}
+                {choices.map((c) => (
+                  <option key={c} value={c}>
+                    {c.replace('/', ': ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div role="group" aria-label="Colour by" className="segmented">
+            {(
+              [
+                ['natural', 'Natural colour'],
+                ['class', 'By class'],
+                ['material', 'By material'],
+              ] as const
+            ).map(([value, text]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={mode === value}
+                onClick={() => setMode(value)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <div role="group" aria-label="Camera" className="segmented">
+            <button type="button" onClick={reset} title="Reset the view (R)">
+              Reset
+            </button>
+            <button
+              type="button"
+              aria-pressed={view === 'top'}
+              onClick={() => setView('top')}
+              title="From above, north up (T)"
+            >
+              Top
+            </button>
+          </div>
+          <label className="view3d-exposure">
+            Exposure
+            <input
+              type="range"
+              min={-2}
+              max={3}
+              step={0.25}
+              value={exposure}
+              aria-valuetext={`${exposure} stops`}
+              onChange={(e) => setExposure(Number(e.target.value))}
+            />
+            <output>{exposure > 0 ? `+${exposure}` : exposure} EV</output>
+          </label>
+          {exposure !== 0 && (
+            <button type="button" onClick={() => setExposure(0)}>
+              Reset exposure
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="view3d-body">
         <div className="view3d-stage" ref={holder}>
@@ -423,7 +482,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             data-detail={drawn?.endsWith('coarse') ? 'first' : drawn && 'full'}
             tabIndex={0}
             role="application"
-            aria-label={`3D view of ${kindLabel} ${label}. Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. The list beside it says what is there.`}
+            aria-label={`3D view of ${kindLabel} ${label}. Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. Details lists what is there.`}
             onKeyDown={keys}
           />
           {overlay && data && !error && !noWebGL && <Compass overlay={overlay} view={view} />}
@@ -455,15 +514,17 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
             </div>
           )}
         </div>
-        <Side
-          slug={slug}
-          source={source}
-          info={data}
-          mode={mode}
-          selected={selected}
-          onSelect={select}
-          onShow={show}
-        />
+        {open && (
+          <Side
+            slug={slug}
+            source={source}
+            info={data}
+            mode={mode}
+            selected={selected}
+            onSelect={select}
+            onShow={show}
+          />
+        )}
       </div>
     </div>
   );
@@ -749,6 +810,9 @@ function Side(props: {
   const flagged = objects.filter((o) => o.problems.length).length;
   return (
     <aside className="view3d-side" aria-label="What is in the scene">
+      <Link to={projectHref(props.slug, 'documents', props.source.kind, props.source.name)}>
+        Open document
+      </Link>
       {colours && (
         <section aria-label="Legend">
           <h2>{mode === 'class' ? 'Classes' : 'Materials'}</h2>

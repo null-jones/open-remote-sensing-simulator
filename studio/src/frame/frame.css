@@ -395,3 +395,8 @@
     outline-offset: -2px;
   }
 }
+
+/* What the rail only announces must not hang a pixel below a narrow window. */
+.frame-rail:is(.ui, #ui) > .ui-sr {
+  top: 0;
+}
