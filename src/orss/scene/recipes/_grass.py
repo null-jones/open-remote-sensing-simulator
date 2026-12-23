@@ -8,7 +8,7 @@ metres, more at decimetres.
 
 from orss.scene.recipes._common import Document, Materials
 
-# Fitted to the brightness of turf on aerial photographs at 8 cm to 3 m (docs/recipes.md).
+# Fitted to the brightness of turf on aerial photographs at 8 cm to 3 m (docs/guides/recipes.md).
 _MOTTLE = {"cv": 0.2, "scales_m": [0.6, 0.25, 0.1]}
 
 

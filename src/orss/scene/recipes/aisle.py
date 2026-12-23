@@ -2,7 +2,7 @@
 
 Every car park layout uses these, so that their asphalt looks alike. A surface holds at most
 32 layers with different names, so each function takes all the aisles of a surface at once and
-returns one layer per effect. The amounts follow the aerial photographs of docs/recipes.md
+returns one layer per effect. The amounts follow the aerial photographs of docs/guides/recipes.md
 where that says so; the others are chosen.
 """
 
@@ -35,7 +35,7 @@ _WANDER = ((0.18, (14.0, 18.0)), (0.12, (20.0, 26.0)))
 _VERTEX_M = 8.0
 # (the scene checker charges for every vertex, so there are no more than the waves need)
 # Bands drawn out along the driving direction, 5 to 8 times as long as wide, as the aerial
-# photographs of docs/recipes.md show. The share of the area and the strength are chosen.
+# photographs of docs/guides/recipes.md show. The share of the area and the strength are chosen.
 _BAND_WIDTH_M = 1.2
 _BAND_LENGTH_M = (6.0, 9.6)
 _PALE_LENGTH_M = (10.0, 20.0)
@@ -47,7 +47,7 @@ _ROUND_SHARE = 0.35
 """How much of the binder's soft variation is left round; the bands carry the rest."""
 _TONE_SCALES_M = [6.0, 2.5, 1.2]
 """The sizes of the binder's uneven ageing: most of it shows within a few metres, as the soft
-mottling on the aerial photographs does (docs/recipes.md)."""
+mottling on the aerial photographs does (docs/guides/recipes.md)."""
 
 
 def paler(use: Materials, ageing: float) -> str:

@@ -3,7 +3,7 @@
 On aerial photographs at 8 cm the grass beside a car park has little contrast at a metre and
 much at 5 to 30 m: broad patches of greener and drier growth (the blend and ``verge_drier``), a
 greener band where water runs off the paving or a wall gives shade, and worn strips where people
-walk (chosen by eye against the photographs of docs/recipes.md). It uses the turf of the lawn
+walk (chosen by eye against the photographs of docs/guides/recipes.md). It uses the turf of the lawn
 recipe with a third of its mottle and only broad mixing.
 """
 
