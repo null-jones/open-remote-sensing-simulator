@@ -175,11 +175,14 @@ of the band), and warns above 1 part in 1000 of the dark pixel. For dark water t
 its radiance may be off by that share of its own value, which is more than the share of the
 picture's average. Its digital numbers are not the same numbers as the whole-image way's: any
 change of radiance, however small, draws the noise anew, with the same statistics. `summary.json`
-of every run written this way has `"streamed": true`. It needs the disk the product takes and memory that grows by
-8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
+of every run written this way has `"streamed": true`.
+
+Such a run needs the disk the product takes and memory that grows by 8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
 2048 x 1024 pixels and 2.0 GB for 2048 x 4096. With 5 bands from 450 to 2200 nm (363 transfer
-nodes), 4 samples and no stated surroundings, 2048 x 1024 pixels peaked at 2.6 GB (the check
-said at most 3.8), and at 2.5 GB with a sensor blur (at most 3.2). Every other run keeps the whole image in scratch files until it is assembled.
+nodes), 4 samples and no stated surroundings, 2048 x 1024 pixels peaked at 2.6 GB, and at
+2.5 GB with a sensor blur.
+
+Every other run keeps the whole image in scratch files until it is assembled.
 
 A run whose product could not be written or read back is refused too, by `orss check` as well as
 by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
