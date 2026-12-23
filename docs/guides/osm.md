@@ -8,21 +8,9 @@ You bring an OpenStreetMap extract of a place; you get a scene of its ground, ro
 2. Build the scene. The box is south, west, north, east, in degrees; change it to your area:
 
 <!-- run -->
-```python
-import json
-import pathlib
-
-from orss.osm import read_osm
-from orss.services.osm_scene import scene_from_extract
-
-extract = read_osm("area.osm")  # or .osm.pbf, or an Overpass JSON file
-built = scene_from_extract(extract, (44.9993, -30.0012, 45.0007, -29.9988), seed=7)
-pathlib.Path("scene.json").write_text(json.dumps(built.document))
-print(len(built.document["objects"]), "objects from", len(extract.ways), "ways")
-print(*built.report, sep="\n")
+```bash
+orss scene new osm area.osm --bbox 44.9993,-30.0012,45.0007,-29.9988 --seed 7 -o scene.json
 ```
-
-For a made-up hamlet of eight ways in place of a real extract, it prints:
 
 <!-- output -->
 ```text
@@ -36,9 +24,12 @@ the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 
 2 of 2 roads and paths: surface assumed
 1 of 2 roads and paths: width assumed
 unmapped ground within 15 m of 2 parking area(s) and commercial building(s) is assumed paved
+Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
 ```
 
-The report says what the map did not state and ORSS assumed. Read it.
+The report says what the map did not state and ORSS assumed. Read it. The last line is the credit you owe (see below).
+
+`-o` takes `.json` or `.yaml`; an existing file is replaced only with `--overwrite`. The extract may be OSM XML, `.osm.pbf` or Overpass JSON. A box outside the extract is refused, and `--allow-empty` writes bare ground where nothing is mapped. To change widths and heights (`BuilderOptions`), call `orss.services.osm_scene.scene_from_extract` from Python.
 
 3. Copy [`examples/sensors/aerial_rgbn.yaml`](../../examples/sensors/aerial_rgbn.yaml) to `sensor.yaml`, and save this as `run.yaml`:
 
@@ -103,7 +94,7 @@ The data is © OpenStreetMap contributors, under the [Open Database License 1.0]
 - The ground is flat and painted: land use, parks, paved and green areas, water, pavements, paths and roads with wear.
 - Buildings are flat-roofed solids. Where the map gives no height, level count or material, one is assumed and reported; `BuilderOptions` changes widths and heights.
 - Trees, hedges, walls, fences, standing things and car parks are read but not built yet. Tunnels are left out.
-- Python only for now: no command or Studio button builds the scene.
+- No Studio button, HTTP route or MCP tool builds the scene yet; the command does.
 - About 3 500 plain houses fit one scene. A larger box gives up detail and says so, or is refused.
 
 ## Reading extracts
