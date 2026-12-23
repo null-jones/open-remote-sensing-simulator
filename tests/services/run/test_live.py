@@ -12,7 +12,7 @@ import json
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -77,6 +77,11 @@ class Sink:
         self.pictures: list[tuple[bytes, LiveState]] = []
         self.lines: list[str] = []
         self.withdrawn = 0
+        #: seconds since somebody asked for the picture; 0 is being watched
+        self.asked_age_s: float | None = 0.0
+
+    def preview_asked_age_s(self) -> float | None:
+        return self.asked_age_s
 
     def withdraw_preview(self) -> None:
         self.withdrawn += 1
@@ -695,6 +700,46 @@ def test_c2_the_last_tiles_are_shown_and_pictures_are_paced(
             found._abort.set()
         found.close(abort=abort)
         assert len(sink.pictures) == expected
+    assert not found.failed
+
+
+@pytest.mark.parametrize("age_s", [None, live.WATCHED_S + 1.0])
+def test_a_picture_nobody_asks_for_is_made_rarely_and_not_refined(
+    run_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_s: float | None
+) -> None:
+    found = _finished(run_path, tmp_path / "out", monkeypatch)
+    monkeypatch.setattr(live, "MIN_INTERVAL_S", 0.0)
+    monkeypatch.setattr(live, "_COST_MULTIPLE", 0.0)
+    monkeypatch.setattr(live, "IDLE_INTERVAL_S", 1e9)
+    monkeypatch.setattr(live, "_REFINE_OVER_S", 0.01)
+    refined: list[None] = []
+
+    def steps() -> Iterator[None]:
+        while True:
+            refined.append(None)
+            yield None
+
+    found.sink = sink = Sink()
+    sink.asked_age_s = age_s
+    found._tiles = ["coarse"] * 9
+    found._queue = queue.Queue()
+    found._refinement = steps()
+    found._extra_budget = 1.0
+    found._abort.clear()
+    found._thread = threading.Thread(target=found._loop)
+    found._thread.start()
+    while not sink.pictures:
+        time.sleep(0.01)
+    found._queue.put(_tile_of(0, 0, 0.02))
+    time.sleep(0.5)
+    assert len(sink.pictures) == 1
+    assert not refined
+    sink.asked_age_s = 0.0  # somebody opens the page
+    deadline = time.monotonic() + 30.0
+    while not (len(sink.pictures) > 1 and refined):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    found.close(abort=True)
     assert not found.failed
 
 

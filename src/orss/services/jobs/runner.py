@@ -319,6 +319,17 @@ def _estimate_of(op: ResolvedOperation, instance: BaseModel, *run: object) -> Co
     return estimate
 
 
+def _touch(marker: Path) -> None:
+    """Set ``marker``'s time of change to now, creating it; best effort, and never through a
+    link."""
+    with contextlib.suppress(OSError):
+        descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            os.utime(descriptor)
+        finally:
+            os.close(descriptor)
+
+
 class JobRunner:
     """Runs registered operations as jobs in worker processes.
 
@@ -1152,6 +1163,7 @@ class JobRunner:
         """
         _check_text(job_id, "job_id")
         paths = self._store.require_job(job_id)
+        _touch(paths.preview_asked)
         limits = (
             (paths.preview_state, "preview state", 4 << 20),
             (paths.preview_image, "preview picture", 32 << 20),

@@ -86,6 +86,10 @@ _REFINE_OVER_S = 30.0
 #: Least time between two pictures, s, and as a multiple of what the last one cost.
 MIN_INTERVAL_S = 2.0
 _COST_MULTIPLE = 30.0
+#: A picture that nobody has asked for in this long is nobody's: pictures then come no oftener than
+#: :data:`IDLE_INTERVAL_S`, and the coarse picture is not refined.
+WATCHED_S = 10.0
+IDLE_INTERVAL_S = 20.0
 #: Points (pixel x spectral sample) a second of what follows the last tile: assembly, blur, noise
 #: estimate and writing together (the car park demo: 1.2 million pixels x 471 in about 110 s).
 FINISH_POINTS_PER_S = 5e6
@@ -99,6 +103,8 @@ class PreviewSink(Protocol):
     def publish_preview(self, image: bytes, state: str) -> None: ...
 
     def withdraw_preview(self) -> None: ...
+
+    def preview_asked_age_s(self) -> float | None: ...
 
     def log(self, message: str) -> None: ...
 
@@ -476,8 +482,10 @@ class LivePreview:
             now = time.monotonic()
             # spread the refinement over the first half minute
             due = spent_at_start * min(1.0, (now - self._started) / _REFINE_OVER_S)
-            refine = refining and spent_at_start - self._extra_budget <= due
-            if dirty and (urgent or now - last >= wait_s):
+            age = self.sink.preview_asked_age_s()
+            watched = age is not None and age <= WATCHED_S
+            refine = watched and refining and spent_at_start - self._extra_budget <= due
+            if dirty and (urgent or now - last >= (wait_s if watched else IDLE_INTERVAL_S)):
                 cost = self._publish()
                 last, dirty, urgent = time.monotonic(), False, False
                 wait_s = max(MIN_INTERVAL_S, _COST_MULTIPLE * cost)

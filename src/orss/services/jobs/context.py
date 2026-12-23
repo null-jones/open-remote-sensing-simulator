@@ -31,6 +31,7 @@ import math
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -150,6 +151,16 @@ class ProgressReporter:
         with self._lock:
             if self._last is not None:
                 self._write(self._last.fraction)
+
+    def preview_asked_age_s(self) -> float | None:
+        """Seconds since somebody asked for the live picture (``JobRunner.preview_files``);
+        None if nobody has. For an operation to make its pictures no oftener than they are
+        looked at; it must not change what the operation produces."""
+        try:
+            asked = os.lstat(self._progress_path.parent / "preview.asked").st_mtime
+        except OSError:
+            return None
+        return max(0.0, time.time() - asked)
 
     def withdraw_preview(self) -> None:
         """Take the picture back, when no newer one will come: a picture and figures that no
