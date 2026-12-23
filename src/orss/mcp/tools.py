@@ -155,7 +155,7 @@ class WriteDocument(_Args):
 
 
 class NewScene(_Args):
-    recipe: Literal["car_park", "lawn", "container_terminal"]
+    recipe: Literal["car_park", "lawn", "container_terminal", "pool"]
     parameters: dict[str, Any] = Field(
         default_factory=dict,
         description="All optional. Both: condition (0 new to 1 neglected), seed, spectra. "
@@ -163,7 +163,9 @@ class NewScene(_Args):
         "the detail of real models). car_park: bays, rows, occupancy, standard (uk or us) and "
         "single effects such as paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, "
         "depth_m, trees, dry_grass, bare_soil, desire_width_m. container_terminal: fill, "
-        "max_tiers, traffic, surroundings_m. A wrong name is answered with the list.",
+        "max_tiers, traffic, surroundings_m. pool "
+        "(water over sand; no condition or spectra): deep_m, deck_m, seed. A wrong name is "
+        "answered with the list.",
     )
     project: str | None = Field(
         default=None,
@@ -1030,9 +1032,9 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "new_scene",
-        "Write a realistic car park or lawn scene (markings, cars, wear, dirt, worn grass) from a "
-        "few numbers, as an ordinary scene you can then edit. Start here instead of writing "
-        "these by hand.",
+        "Write a realistic car park or lawn scene (markings, cars, wear, dirt, worn grass) or a "
+        "pool over sand from a few numbers, as an ordinary scene you can then edit. Start here "
+        "instead of writing these by hand.",
         NewScene,
         _new_scene,
         read_only=False,

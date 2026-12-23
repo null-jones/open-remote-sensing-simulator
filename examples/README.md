@@ -10,6 +10,7 @@ references and checked across documents. See [docs/guides/specs.md](../docs/guid
 | [`vehicles_uav.run.yaml`](vehicles_uav.run.yaml) | [`scenes/vehicles.yaml`](scenes/vehicles.yaml) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | [`atmospheres/hazy_urban.yaml`](atmospheres/hazy_urban.yaml) |
 | [`field_spectrometer.run.yaml`](field_spectrometer.run.yaml) | [`scenes/geolocated_field.yaml`](scenes/geolocated_field.yaml) | [`sensors/airborne_spectrometer.yaml`](sensors/airborne_spectrometer.yaml) | [`atmospheres/high_altitude_site.yaml`](atmospheres/high_altitude_site.yaml) |
 | [`orchard.run.yaml`](orchard.run.yaml) | [`scenes/orchard.yaml`](scenes/orchard.yaml) (trees in rows around a shed) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
+| [`pool.run.yaml`](pool.run.yaml) | [`scenes/pool.yaml`](scenes/pool.yaml) (water over sand, 1, 3 and 10 m deep) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 | [`car_park.run.yaml`](car_park.run.yaml) | [`scenes/car_park.yaml`](scenes/car_park.yaml) (200 cars parked in rows, class paints) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 | [`car_park_demo.run.yaml`](car_park_demo.run.yaml) | [`scenes/car_park_demo.yaml`](scenes/car_park_demo.yaml) (the car park with measured ground, wall and roof spectra; illustrative paints; needs `--pack`) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 
@@ -17,7 +18,7 @@ What each run needs (`orss run examples/<name>.run.yaml`; see [docs/guides/runni
 
 | Run | Needs |
 |---|---|
-| `flat_site_sentinel2`, `vehicles_uav` | nothing |
+| `flat_site_sentinel2`, `vehicles_uav`, `pool` | nothing |
 | `car_park_demo`, `orchard` | a material pack (`--pack`, `ORSS_MATERIAL_PACK` or `ORSS_OPENSPECLIB_DIR`; [how to make one](../docs/guides/running.md#material-packs)) |
 | `car_park` | a pack with `paint.automotive.*` spectra; the starter pack has none, so it is refused |
 | `field_spectrometer` | a pack holding the two placeholder ids of its scene; no real pack does, so it is refused |
