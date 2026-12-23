@@ -51,7 +51,10 @@ test('full quality: beside a quick picture, main once it was looked at, and it r
 
     await look(page).click();
     await expect(page).toHaveURL(/\/images\//);
-    await expect(page.locator('canvas').first()).toBeVisible();
+    // Looked at once the picture itself is on the screen, which comes after its canvas.
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png', {
+      timeout: 120_000,
+    });
     await page.goBack();
     await expect(full(page)).toHaveAttribute('data-kind', 'main');
     await expect(look(page)).toHaveAttribute('data-kind', 'plain');

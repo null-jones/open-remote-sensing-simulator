@@ -192,9 +192,9 @@ test('on an image wider than it can be sent, the picture and the pixels agree', 
 test('a malformed address and a project removed while open', async ({ page, request, server }) => {
   await page.goto('/p/%E0%A4%A/documents');
   await expect(page.getByText('There is nothing at this address')).toBeVisible();
-  await createProject(request, 'doomed');
-  await page.goto('/p/doomed/runs');
+  await createProject(request, 'place-doomed');
+  await page.goto('/p/place-doomed/runs');
   await expect(page.getByRole('heading', { name: 'Simulate' })).toBeVisible();
-  server.remove('doomed');
+  server.remove('place-doomed');
   await expect(page.getByText('This project is not there')).toBeVisible();
 });
