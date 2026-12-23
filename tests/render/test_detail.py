@@ -19,6 +19,7 @@ from orss.render.camera import Camera
 from orss.render.detail import _grey_png
 from orss.render.layered import LayeredSurfaces
 from orss.render.materials import (
+    Curve,
     Lambertian,
     MaterialTable,
     Mixture,
@@ -801,3 +802,87 @@ def test_the_renderer_counts_the_memory_of_the_maps(tmp_path):
     with_maps = estimate_render(built, camera, settings, 1, 2).peak_bytes
     built.materials.textures.clear()
     assert with_maps - estimate_render(built, camera, settings, 1, 2).peak_bytes == held
+
+
+class Library:
+    """One library spectrum: the run sees it up to ``stop_nm``, the pack holds all of it."""
+
+    WAVELENGTH = np.array([450.0, 700.0, 2400.0])
+    VALUES = np.array([0.7, 0.7, 0.9])
+
+    def __init__(self, stop_nm: float) -> None:
+        self.run = self.WAVELENGTH[stop_nm >= self.WAVELENGTH]
+
+    def spectrum(self, spectrum_id: str) -> Curve:
+        return Curve("pack:test:x", self.run, self.VALUES[: self.run.size])
+
+    def draw(self, class_id, rng) -> Curve:
+        raise AssertionError("no class here")
+
+    def whole(self, curve: Curve) -> Curve:
+        return (
+            Curve("whole:test:x", self.WAVELENGTH, self.VALUES)
+            if curve.key == "pack:test:x"
+            else curve
+        )
+
+
+@pytest.mark.parametrize("dirty", [False, True], ids=["clean", "dirt"])
+def test_the_cap_does_not_depend_on_the_wavelengths_of_the_run(tmp_path, dirty):
+    """The spectrum is brightest (0.9) beyond the shorter run; both runs hold the map back at
+    the same factor and draw 550 nm alike."""
+    more = {"dirt": {"material": "grime", "amount": 0.2}} if dirty else {}
+    spec = scene(tmp_path, png(np.full((4, 4), 255)), {"brightness": 0.3}, **more)
+    data = spec.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+    data["materials"]["slot"] = {"reflectance": {"type": "library", "spectrum_ids": ["test:x"]}}
+    spec = SceneSpec.model_validate(data)
+    found = []
+    for stop_nm in (700.0, 2400.0):
+        built = compile_scene(spec, assets_dir=tmp_path, resolver=Library(stop_nm))
+        settings = RenderSettings(samples_per_pixel=16, seed=1, surface_reflectance=True)
+        (tile,) = Renderer(built, Camera(8, 8, 0.5), 30.0, 90.0, settings=settings).tiles()
+        found.append(tile.surface_reflectance(np.array([550.0, 600.0]))[2:6, 2:6, 0])
+    np.testing.assert_allclose(found[0], found[1], rtol=1e-6)
+    # 1.3 is held at 1 / peak, the peak being 0.9, or 0.8 * 0.9 + 0.2 * 0.2 under dirt
+    peak = 0.8 * 0.9 + 0.2 * DIRT[0] if dirty else 0.9
+    base = 0.8 * 0.7 + 0.2 * DIRT[0] if dirty else 0.7
+    np.testing.assert_allclose(found[0], base * min(1.3, 1 / peak), rtol=1e-3)
+
+
+def test_a_brightness_map_alone_holds_on_every_bounce(tmp_path):
+    """On slopes that light each other, a map of one level gives what the slot's spectrum
+    itself multiplied gives, path for path."""
+    path = vee(tmp_path)
+    mapped = scene(tmp_path, png(np.full((4, 4), 1)), {"brightness": 0.3}, path=path)
+    data = mapped.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+    del data["objects"]["face"]["detail"]
+    data["materials"]["slot"] = spectrum(np.multiply(SLOT, 0.7))  # 1 + 0.3 (1 - 128) / 127
+    _, a = render(tmp_path, mapped, depth=6, spp=256)
+    _, plain = render(tmp_path, SceneSpec.model_validate(data), depth=6, spp=256)
+    ours, theirs = a.transfer(WL), plain.transfer(WL)
+    np.testing.assert_allclose(ours.k_dir, theirs.k_dir, rtol=1e-4)  # float32 sums
+    np.testing.assert_allclose(ours.k_sky, theirs.k_sky, rtol=1e-4)  # float32 sums
+
+
+def test_a_mix_map_alone_holds_on_every_bounce(tmp_path):
+    """A mix map of one level w against a plain material of the mean spectrum: for Lambertian
+    surfaces the two have the same expected radiance after any number of bounces."""
+    level = 153
+    w = level / 255
+    path = vee(tmp_path)
+    mapped = scene(tmp_path, png(np.full((4, 4), level)), {"mix": "second"}, path=path)
+    data = mapped.model_dump(mode="json", by_alias=True, exclude_defaults=True)
+    del data["objects"]["face"]["detail"]
+    data["materials"]["slot"] = spectrum((1 - w) * np.array(SLOT) + w * np.array(SECOND))
+    plain = SceneSpec.model_validate(data)
+    seeds = np.random.SeedSequence(20261222).generate_state(12)
+    means = []
+    for spec in (mapped, plain):
+        runs = [render(tmp_path, spec, depth=6, spp=256, seed=int(s))[1] for s in seeds]
+        means.append(np.array([r.transfer(WL).k_dir.mean((0, 1)) for r in runs]))
+    ours, theirs = means
+    error = np.sqrt((ours.var(0, ddof=1) + theirs.var(0, ddof=1)) / len(seeds))
+    assert np.all(np.abs(ours.mean(0) - theirs.mean(0)) < 5 * error), (ours.mean(0), theirs.mean(0))
+    # the later bounces that a fault would get wrong are far larger than what can be told apart
+    shallow = render(tmp_path, plain, depth=1, spp=256)[1].transfer(WL).k_dir.mean((0, 1))
+    assert np.all(theirs.mean(0) - shallow > 20 * error)

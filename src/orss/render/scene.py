@@ -21,15 +21,7 @@ from orss.errors import RenderError, SpecValidationError
 from orss.geo import TerrainSurface
 from orss.render import intersect
 from orss.render.assets import AssetFiles
-from orss.render.detail import (
-    MAX_UV,
-    MIX_TABLE,
-    MapFiles,
-    brightness_factors,
-    brightness_table,
-    covered,
-    texel_problem,
-)
+from orss.render.detail import MapFiles, texel_problem
 from orss.render.geometry import (
     Geometry,
     Instance,
@@ -41,6 +33,7 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
+from orss.render.mapped import MappedSlots, mixed_curve
 from orss.render.materials import (
     BiLambertian,
     Curve,
@@ -51,7 +44,7 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
-from orss.scene.layered import CompiledMaterial, CompiledSurface, brightness_use
+from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.placement import seat_scene
 from orss.scene.polygon import extrude, make_polygon
@@ -88,12 +81,6 @@ __all__ = [
 
 _DRAW_STREAM = 0x5DEC
 #: farthest a sphere's facets may lie from the sphere when the pixel size is not given
-CAP_SHARE_REPORTED = 0.01
-"""Share of a mapped slot held back by the cap on a brightness map above which a note says so."""
-MATT_MAPS_NOTE = (
-    "surface maps are drawn as matt materials: windows and windscreens have no glint and do not "
-    "change with view angle"
-)
 SPHERE_ERROR_M = 0.005
 #: farthest the facets lie, as a fraction of the radius, by subdivision level
 SPHERE_RADIUS_ERROR = (0.146, 0.0379, 0.0096, 0.0024, 0.0006, 0.00015)
@@ -106,7 +93,9 @@ class SpectrumResolver(Protocol):
 
     A resolver may also have ``transmittance(reflectance: Curve) -> Curve | None``: the
     transmittance of the same leaf. Planes and meshes (thin surfaces) with such a spectrum are
-    then rendered as two-sided leaves; solid primitives stay opaque.
+    then rendered as two-sided leaves; solid primitives stay opaque. It may also have
+    ``whole(reflectance: Curve) -> Curve``: the same spectrum over all it was measured on,
+    whatever the run asks for, which is what caps a brightness map.
     """
 
     def spectrum(self, spectrum_id: str) -> Curve:
@@ -323,32 +312,6 @@ def _has_layers(scene: SceneSpec) -> bool:
     return any(isinstance(scene.materials[name], LayeredMaterial) for name in used)
 
 
-def _mixed(paint: Curve, dirt: Curve, amount: float) -> Curve:
-    """``(1 - amount) paint + amount dirt`` per wavelength, unknown (NaN) where either
-    spectrum with a share is.
-
-    For opaque Lambertian materials in fixed shares, the radiance is linear in each bounce's
-    reflectance and the choices at different bounces are independent, so reflecting with this
-    mean gives the same expected radiance as choosing one of the two for each path, without
-    the noise of choosing.
-    """
-    if amount <= 0:
-        return paint
-    if amount >= 1:
-        return dirt
-    key = f"mix:{paint.key}:{amount!r}:{dirt.key}"
-    grids = [c.wavelength_nm for c in (paint, dirt) if c.wavelength_nm is not None]
-    if not grids:
-        return Curve(key, None, (1 - amount) * paint.values + amount * dirt.values)
-    grid = np.unique(np.concatenate(grids))
-    grid = grid[(grid >= max(g[0] for g in grids)) & (grid <= min(g[-1] for g in grids))]
-    if not grid.size:  # no wavelength in common: unknown everywhere
-        grid, values = grids[0], np.full(grids[0].shape, np.nan)
-    else:
-        values = (1 - amount) * paint.evaluate(grid) + amount * dirt.evaluate(grid)
-    return Curve(key, grid, values)
-
-
 def _brightened(scene: SceneSpec, found: CompiledMaterial, curve: Curve) -> Curve:
     """``curve`` times the brightness factor, refused if that exceeds 1 anywhere."""
     values = curve.values * found.factor
@@ -535,123 +498,6 @@ def compile_scene(
         curves[material_index[key]] = curve
         return material_index[key]
 
-    mapped_index: dict[tuple[object, ...], int] = {}
-    slot_uvs: dict[tuple[int, int], np.ndarray] = {}  # per (mesh, slot), checked
-    #: per (mesh, slot, map): the texels of each level that the slot's faces lie on
-    slot_levels: dict[tuple[int, int, str], np.ndarray] = {}
-
-    def mapped(obj: SceneObject, object_id: str, slot: str, name: str, mesh: TriangleMesh) -> int:
-        """The table entry of a slot with a map (``detail``)."""
-        detail = slot_maps(scene, obj.detail)[slot]
-        where = ("objects", object_id, "detail", slot)
-
-        def refuse(message: str, *more: str) -> RenderError:
-            return RenderError(f"slot {slot!r}: {message}", pointer=json_pointer([*where, *more]))
-
-        number = mesh.slots.index(slot)
-        if mesh.uvs is None:
-            raise refuse("a map needs a mesh with texture coordinates; this one has none")
-        if (id(mesh), number) not in slot_uvs:
-            faces = mesh.face_slot == number
-            if mesh.face_uv is not None and not mesh.face_uv[faces].all():
-                raise refuse(
-                    "a map needs texture coordinates on every face of the slot; some of the "
-                    "file's primitives with this material have none"
-                )
-            uvs = mesh.uvs[faces]
-            if not np.isfinite(uvs).all() or np.abs(uvs).max(initial=0.0) > MAX_UV:
-                raise refuse(f"its texture coordinates must be finite and at most {MAX_UV:g}")
-            slot_uvs[id(mesh), number] = uvs
-        uvs = slot_uvs[id(mesh), number]
-
-        levels, second, shade = {}, None, None
-        for kind, chosen in detail.maps():
-            try:
-                levels[kind] = maps.levels(chosen.path, chosen.sha256)
-            except RenderError as exc:
-                raise refuse(str(exc), kind, "map") from exc
-        if detail.mix is not None:
-            second = detail.mix.material
-        if detail.brightness is not None:
-            shade = levels["brightness"]
-
-        names_used = (name, second) if second is not None else (name,)
-        if any(isinstance(scene.materials[n], LayeredMaterial) for n in names_used):
-            raise refuse("a map needs materials with a 'reflectance', not layered ones")
-        curves_used = [spectra.curve(n, obj.instance_id) for n in names_used]
-        through = getattr(resolver, "transmittance", None)
-        if through is not None and any(through(c) is not None for c in curves_used):
-            raise refuse("a leaf spectrum (with a transmittance) cannot be mapped")
-
-        dirt_entry: tuple[CompiledSurface, tuple[int, ...]] | None = None
-        if obj.dirt is not None and layering is not None:
-            # two rows even when the dirt is of the slot's material: under a mix it still
-            # covers its share of the second one
-            compiled = layering.surface(obj.instance_id, slot, object_id=object_id).dirt_apart()
-            rows = tuple(part(layering.materials[i], obj.instance_id) for i in compiled.indices)
-            dirt_entry = (compiled, rows)
-            curves_used = [_mixed(c, curves[rows[1]], obj.dirt.amount) for c in curves_used]
-
-        key = (
-            names_used,
-            tuple(c.key for c in curves_used),
-            tuple((kind, chosen.sha256) for kind, chosen in detail.maps()),
-            None if detail.brightness is None else detail.brightness.max_change,
-            None
-            if dirt_entry is None
-            else (dirt_entry[1], dirt_entry[0].row_classes, obj.dirt and obj.dirt.amount),
-        )
-        if key not in mapped_index:
-            made: Material
-            factor = None
-            if detail.brightness is not None:  # of the slot's own material only
-                assert shade is not None  # noqa: S101
-                limit, sha256 = detail.brightness.max_change, detail.brightness.map.sha256
-                values = curves_used[0].values
-                peak = float(np.nanmax(values, initial=0.0))
-                factors = brightness_factors(limit)
-                factor = maps.texture(sha256, brightness_table(limit, peak))
-                if peak > 0 and factors.max() * peak > 1:
-                    if (id(mesh), number, sha256) not in slot_levels:
-                        on = covered(uvs, shade.shape)
-                        slot_levels[id(mesh), number, sha256] = np.bincount(
-                            shade[on], minlength=256
-                        )
-                    counts = slot_levels[id(mesh), number, sha256]
-                    share = float(counts[factors * peak > 1].sum() / max(counts.sum(), 1))
-                    held = np.minimum(factors, 1 / peak)
-                    loss = 1 - float((counts * held).sum() / max((counts * factors).sum(), 1e-12))
-                    note = (
-                        f"{json_pointer(where)}: on {share:.0%} of the slot the brightness "
-                        f"map is held back so that {name!r} does not reflect more than it "
-                        f"receives; at its brightest wavelength the slot reflects {loss:.1%} "
-                        "less on average than the map asks for"
-                    )
-                    if share > CAP_SHARE_REPORTED:
-                        notes.append(note)
-            if detail.mix is not None:
-                weight = maps.texture(detail.mix.map.sha256, MIX_TABLE)
-                made = Mixture(curves_used[0], curves_used[1], weight, factor)
-                notes.append(MATT_MAPS_NOTE)
-            else:
-                assert factor is not None  # noqa: S101
-                made = Lambertian(curves_used[0], factor)
-            mapped_index[key] = len(materials)
-            materials.append(made)
-            names.append((name, second) if second is not None else name)
-            if dirt_entry is not None:
-                compiled, rows = dirt_entry
-                labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]
-                entry = SurfaceEntry(
-                    compiled,
-                    np.array(rows, np.int64),
-                    np.array(labels, np.int64),
-                    mixed=True,
-                    under_map=True,
-                )
-                entries.append((mapped_index[key], entry))
-        return mapped_index[key]
-
     def surface(
         name: str,
         instance_id: int,
@@ -679,7 +525,7 @@ def compile_scene(
             table = materials[rows[0]]
             if mixed and len(rows) == 2:
                 amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
-                table = Lambertian(_mixed(curves[rows[0]], curves[rows[1]], amount))
+                table = Lambertian(mixed_curve(curves[rows[0]], curves[rows[1]], amount))
             materials.append(table)
             names.append(names[rows[0]])
             labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]
@@ -689,6 +535,19 @@ def compile_scene(
             entries.append((marker_index[key], entry))
         return marker_index[key]
 
+    mapped = MappedSlots(
+        scene,
+        spectra=spectra.curve,
+        maps=maps,
+        layering=layering,
+        classes=classes,
+        resolver=resolver,
+        materials=materials,
+        names=names,
+        entries=entries,
+        curves=curves,
+        part=part,
+    )
     ground = surface(scene.ground.material, 0)
     instances: list[Instance] = []
     for object_id, obj in scene.objects.items():
@@ -738,7 +597,7 @@ def compile_scene(
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
             if slot is not None and slot in detail:
-                per_slot.append(mapped(obj, object_id, slot, chosen, meshes[index]))
+                per_slot.append(mapped.entry(obj, object_id, slot, chosen, meshes[index]))
                 continue
             thin = isinstance(geometry, Plane | Mesh)
             dirty = obj.dirt is not None
@@ -801,6 +660,7 @@ def compile_scene(
         )
     noted: dict[str, str] = getattr(resolver, "issues", {})
     used = {curve.key for curve in compiled.materials.curves}
+    notes += mapped.notes()
     notes = list(dict.fromkeys(notes))  # one note however many slots it is about
     notes += [noted[key] for key in sorted(used & set(noted))]
     notes += [
