@@ -11,7 +11,7 @@ import { format, unitLabel, zoomAt, type View } from '../viewer/math';
 import { shapeOf } from '../viewer/shapes';
 import { useDisplay, type Product } from '../viewer/useDisplay';
 import { useImages } from '../viewer/useImages';
-import { COLORS, useMaskAt, useSelections, useValueAt } from '../viewer/useSelections';
+import { pinColor, useMaskAt, useSelections, useValueAt } from '../viewer/useSelections';
 import { classText, valueText } from '../viewer/values';
 import { caveatsOf, type KeyCaveat } from './caveats';
 import { Display } from './Display';
@@ -118,6 +118,8 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
 
   const [view, setView] = useState<View | null>(null);
   const [tool, setTool] = useState<Tool>('inspect');
+  // The next tap adds a spot where it would have moved the one there is: a phone has no Shift.
+  const [adding, setAdding] = useState(false);
   const [hover, setHover] = useState<{ row: number; col: number } | null>(null);
   const [display, setDisplay] = useState(false);
   const stageBox = useRef<HTMLDivElement>(null);
@@ -159,7 +161,7 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
     ...s,
     id: String(s.slot),
     label: String(s.slot + 1),
-    color: COLORS[s.slot]!,
+    color: pinColor(s.slot),
     shape: s.area ? 'square' : shapeOf(s.slot),
   }));
   const bandText = (b: number) =>
@@ -240,7 +242,10 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
             opacity={overlay.opacity}
             marks={marks}
             tool={tool}
-            onSelect={picked.select}
+            onSelect={(rect, area, add) => {
+              picked.select(rect, area, add || adding);
+              setAdding(false);
+            }}
             onHover={setHover}
             view={view}
             onView={setView}
@@ -291,8 +296,9 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
           </span>
           <Info title="this picture">
             <p>
-              Click a pixel for its spectrum; Shift-click adds one; dragging takes the mean of an
-              area. Scroll to zoom. Keys: arrows move, Enter picks, 0 fits, 1 is one to one, H pans.
+              Click a pixel for its spectrum; to add one, press + by CSV first, or Shift-click.
+              Dragging takes the mean of an area. Scroll to zoom. Keys: arrows move, Enter picks, 0
+              fits, 1 is one to one, H pans.
             </p>
             {!state.masksOnly && <p>{shownText}</p>}
             {stretchText && <p>{stretchText}</p>}
@@ -330,6 +336,8 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
         current={current?.slot}
         onCurrent={setChosen}
         finding={picks.finding}
+        adding={adding}
+        onAdding={setAdding}
         approx={approx}
         // What says no more than the name is not said twice.
         chips={chips.map((c, i) => (c === named[i] || c === '…' ? '' : c))}

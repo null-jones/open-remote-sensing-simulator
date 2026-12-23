@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { describe } from '../components/ui';
 import { Button, IconButton, Info, Segmented, icons } from '../ui';
 import { toCsv } from '../viewer/csv';
-import { format, nearestBand, unitLabel } from '../viewer/math';
+import { format, nearestBand, threeDigits, unitLabel } from '../viewer/math';
 import { SpectrumChart } from '../viewer/SpectrumChart';
 import type { DisplayState, LayerInfo } from '../viewer/useDisplay';
 import { selectionName, type useSelections } from '../viewer/useSelections';
@@ -52,6 +52,9 @@ export function Spectra(props: {
   onCurrent: (slot: number) => void;
   /** Still looking for the pixels to start with. */
   finding: boolean;
+  /** The next tap on the picture adds a spot. */
+  adding: boolean;
+  onAdding: (adding: boolean) => void;
   /** Slots where enough of the spectrum was typed in, not measured. */
   approx: ReadonlySet<number>;
   /** What each pixel is under the labels shown, in words, or nothing. */
@@ -94,7 +97,7 @@ export function Spectra(props: {
   // Where the columns do not all fit, those in view are whole: a number cut short reads as
   // another number.
   const [frame, width] = useWidth();
-  const written = (v: number | null) => (v === null ? '–' : format(v * scale, 3));
+  const written = (v: number | null) => (v === null ? '–' : threeDigits(v * scale));
   const longest = Math.max(
     0,
     ...curves.flatMap((c) => c.values.map((v) => written(v).length + (approx.has(c.slot) ? 1 : 0))),
@@ -104,6 +107,8 @@ export function Spectra(props: {
   const fits = Math.max(1, Math.floor(free / valuePx));
   const scrolls = numbered && free > 0 && count > fits;
   const title = TITLES[layer.name] ?? layer.name;
+  // What the columns ask for, for the layout to give them as far as it can.
+  const needs = NAME_PX + (numbered ? count * valuePx : 0) + REMOVE_PX;
   const download = () => {
     const text = toCsv(
       { name: wavelengths.length ? 'wavelength_nm' : 'band', values: x },
@@ -121,7 +126,11 @@ export function Spectra(props: {
     spectral && curves.length > 0 && curves.every((c) => c.values.every((v) => v === null));
 
   return (
-    <section className="look-spectra" aria-label="Spectra">
+    <section
+      className="look-spectra"
+      aria-label="Spectra"
+      style={{ '--table': `${needs + 2}px` } as React.CSSProperties}
+    >
       <div className="look-spectra-head">
         {props.choices.length < 2 && <h2>{title}</h2>}
         <Info title={title}>
@@ -143,6 +152,17 @@ export function Spectra(props: {
         )}
         <span className="look-spacer" />
         <span className="look-actions">
+          {selections.length > 0 && (
+            <Button
+              kind="quiet"
+              pressed={props.adding}
+              aria-label="Add a spot"
+              title="Add a spot"
+              onClick={() => props.onAdding(!props.adding)}
+            >
+              +
+            </Button>
+          )}
           {selections.length > 0 && !state.masksOnly && (
             <Button
               kind="quiet"
@@ -220,9 +240,7 @@ export function Spectra(props: {
             className="look-table"
             aria-label="Picked pixels"
             style={
-              scrolls
-                ? { width: NAME_PX + count * (free / fits) + REMOVE_PX }
-                : { minWidth: NAME_PX + (numbered ? count * valuePx : 0) + REMOVE_PX }
+              scrolls ? { width: NAME_PX + count * (free / fits) + REMOVE_PX } : { minWidth: needs }
             }
           >
             {numbered && <caption>{unit}</caption>}

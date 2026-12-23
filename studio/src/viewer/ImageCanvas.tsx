@@ -18,6 +18,7 @@ import type { Shape } from './shapes';
 export interface Mark extends Rect {
   id: string;
   label: string;
+  /** A colour, or a custom property as `var(--x)`, read where the picture is drawn. */
   color: string;
   area: boolean;
   /** The outline of a pixel's mark; an area is always a rectangle. */
@@ -171,8 +172,20 @@ export function ImageCanvas(props: Props) {
         }
         g.restore();
       }
-      // Every outline is dark under light, to be seen on any image.
-      const outline = (rect: Rect, color: string, dash: number[] = [], shape: Shape = 'square') => {
+      // A mark has its pin's colour, as the chart and the table have, over a rim of the theme's
+      // ground, which is what that colour was chosen against.
+      const styles = getComputedStyle(element);
+      const resolved = (color: string) =>
+        color.startsWith('var(') ? styles.getPropertyValue(color.slice(4, -1)).trim() : color;
+      const ground = resolved('var(--ui-bg)');
+      const dark = 'rgb(0 0 0 / 0.75)';
+      const outline = (
+        rect: Rect,
+        color: string,
+        dash: number[] = [],
+        shape: Shape = 'square',
+        rim = dark,
+      ) => {
         const x = view.x + rect.col * view.scale;
         const y = view.y + rect.row * view.scale;
         const cw = Math.max(rect.cols * view.scale, 1);
@@ -196,7 +209,7 @@ export function ImageCanvas(props: Props) {
           path.closePath();
         } else path.rect(bx, by, w, h);
         g.lineWidth = 4;
-        g.strokeStyle = 'rgb(0 0 0 / 0.75)';
+        g.strokeStyle = rim;
         g.stroke(path);
         g.lineWidth = 2;
         g.strokeStyle = color;
@@ -207,15 +220,15 @@ export function ImageCanvas(props: Props) {
       g.font = '600 13px system-ui, sans-serif';
       const drawn = props.marks.map((mark) => ({
         mark,
-        around: outline(mark, mark.color, [], mark.area ? 'square' : mark.shape),
+        around: outline(mark, resolved(mark.color), [], mark.area ? 'square' : mark.shape, ground),
       }));
       const taken: Box[] = drawn.map((d) => d.around);
       for (const { mark, around } of drawn) {
         const at = placeLabel(around, g.measureText(mark.label).width + 8, 16, taken);
         taken.push(at);
-        g.fillStyle = 'rgb(0 0 0 / 0.75)';
+        g.fillStyle = resolved(mark.color);
         g.fillRect(at.x, at.y, at.width, at.height);
-        g.fillStyle = mark.color;
+        g.fillStyle = ground;
         g.fillText(mark.label, at.x + 4, at.y + 12);
       }
       if (band) outline(band, '#fff', [5, 3]);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
-import { format, lineRuns, nearestBand, ticks } from './math';
+import { format, threeDigits, lineRuns, nearestBand, ticks } from './math';
 import { shapeOf, type Shape } from './shapes';
 
 export interface Curve {
@@ -237,7 +237,7 @@ export function SpectrumChart(props: {
             <div key={c.id}>
               <span className="swatch" style={{ background: c.color }} /> {c.label ?? c.name}{' '}
               {c.approx && c.values[band] !== null && '≈'}
-              {format(c.values[band], 3)}
+              {threeDigits(c.values[band])}
               {c.std && c.values[band] !== null && (
                 <span className="muted"> ± {format(c.std[band], 2)}</span>
               )}{' '}

@@ -72,7 +72,7 @@ test('a number is the service’s, as a percentage, to three digits', async ({ p
     )
   ).json();
   const expected = pixel.values.map((v: number | null) =>
-    v === null ? '–' : String(Number((v * 100).toPrecision(3))),
+    v === null ? '–' : (v * 100).toPrecision(3),
   );
   await expect(rows(page).first().locator('td:not(.look-col-end)')).toHaveText(expected);
   await expect(page.locator('.look-table caption')).toHaveText('%');
@@ -201,3 +201,111 @@ test('at 390 px nothing scrolls on into an empty area', async ({ page }) => {
   expect(spare.past).toBeGreaterThan(spare.window - 120);
   expect(spare.document).toBeLessThanOrEqual(spare.window + 1);
 });
+
+/** A tap on the picture, at these fractions of its stage. */
+async function tap(page: Page, x: number, y: number, shift = false) {
+  const stage = page.locator('.stage');
+  const box = (await stage.boundingBox())!;
+  await stage.click({
+    position: { x: box.width * x, y: box.height * y },
+    modifiers: shift ? ['Shift'] : [],
+  });
+}
+
+/** Eight pins: the three to start with, four added with the button and one with Shift. */
+async function eightPins(page: Page) {
+  await expect(rows(page)).toHaveCount(3);
+  const add = page.getByRole('button', { name: 'Add a spot' });
+  for (const [i, x] of [0.35, 0.42, 0.5, 0.58].entries()) {
+    await add.click();
+    await expect(add).toHaveAttribute('aria-pressed', 'true');
+    await tap(page, x, 0.4);
+    await expect(rows(page)).toHaveCount(4 + i);
+    await expect(add).toHaveAttribute('aria-pressed', 'false');
+  }
+  await tap(page, 0.64, 0.6, true);
+  await expect(rows(page)).toHaveCount(8);
+}
+
+test('a spot is added by its button, and a plain tap still moves', async ({ page }) => {
+  await open(page, 'b5');
+  await expect(rows(page)).toHaveCount(3);
+  await page.getByRole('button', { name: 'Add a spot' }).click();
+  await tap(page, 0.5, 0.5);
+  await expect(rows(page)).toHaveCount(4);
+  await tap(page, 0.4, 0.5);
+  await expect(rows(page)).toHaveCount(1);
+});
+
+for (const scheme of ['dark', 'light'] as const) {
+  test(`eight pins have one colour each on the picture, chart and table, ${scheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await open(page, 'b5');
+    await eightPins(page);
+    const colors = await rows(page)
+      .locator('.look-pin')
+      .evaluateAll((marks) => marks.map((m) => getComputedStyle(m).backgroundColor));
+    expect(new Set(colors).size).toBe(8);
+    const curves = await page
+      .locator('.look-curves svg path')
+      .evaluateAll((paths) => paths.map((p) => getComputedStyle(p).stroke));
+    for (const color of colors) expect(curves).toContain(color);
+    // Each pin's number stands on a label of its colour, drawn on the canvas.
+    const painted = () =>
+      page.locator('.stage canvas').evaluate((canvas: HTMLCanvasElement, wanted: string[]) => {
+        const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+        return wanted.map((color) => {
+          const [r, g, b] = color.match(/\d+/g)!.map(Number);
+          let n = 0;
+          for (let i = 0; i < data.length; i += 4)
+            if (
+              Math.abs(data[i]! - r!) <= 2 &&
+              Math.abs(data[i + 1]! - g!) <= 2 &&
+              Math.abs(data[i + 2]! - b!) <= 2
+            )
+              n += 1;
+          return n;
+        });
+      }, colors);
+    // A label is at least 14 by 16 pixels, much of it around the number.
+    await expect.poll(async () => Math.min(...(await painted()))).toBeGreaterThan(60);
+    await shot(page, `66-pins-${scheme}`);
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [1024, 768],
+] as const) {
+  test(`at ${width} px all five columns fit, and the wavelengths stay above the rows`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, 'b5');
+    await eightPins(page);
+    const frame = page.locator('.look-table-scroll');
+    const over = await frame.evaluate((e) => [
+      e.scrollWidth - e.clientWidth,
+      e.scrollHeight - e.clientHeight,
+    ]);
+    expect(over[0]).toBeLessThanOrEqual(0);
+    // Eight rows do not fit: there is something to scroll.
+    expect(over[1]).toBeGreaterThan(0);
+    await frame.evaluate((e) => (e.scrollTop = 1e6));
+    const head = page.locator('.look-table thead th').nth(1);
+    const [top, header] = [(await frame.boundingBox())!, (await head.boundingBox())!];
+    expect(header.y).toBeGreaterThanOrEqual(top.y - 1);
+    expect(header.y).toBeLessThan(top.y + 2 * header.height);
+    // Nothing scrolls over it.
+    expect(
+      await head.evaluate((th) => {
+        const r = th.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === th;
+      }),
+    ).toBe(true);
+    expect((await alignment(page)).worst).toBeLessThanOrEqual(1);
+    await shot(page, `67-scrolled-${width}`);
+  });
+}

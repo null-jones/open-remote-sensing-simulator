@@ -93,6 +93,14 @@ export function format(value: number | null | undefined, digits = 4): string {
   return String(Number(value.toPrecision(digits)));
 }
 
+/** A number to exactly three significant digits, zeros kept, so that a column lines up. */
+export function threeDigits(value: number | null | undefined): string {
+  if (value === null || value === undefined) return '—';
+  const size = Math.abs(value);
+  if (size !== 0 && (size >= 1e5 || size < 1e-3)) return value.toExponential(2);
+  return size >= 1000 ? value.toFixed(0) : value.toPrecision(3);
+}
+
 export function nearestBand(wavelengths: number[], nm: number): number {
   let best = 0;
   wavelengths.forEach((w, i) => {

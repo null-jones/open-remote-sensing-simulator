@@ -7,17 +7,10 @@ import type { Rect } from './math';
 import type { Curve } from './SpectrumChart';
 import type { LayerInfo } from './useDisplay';
 
-/** Okabe and Ito's colours, which stay apart under colour blindness. */
-export const COLORS = [
-  '#e69f00',
-  '#56b4e9',
-  '#d98bb8',
-  '#f0e442',
-  '#009e73',
-  '#d55e00',
-  '#4d9fd6',
-  '#999999',
-];
+/** As many pins as there are colours for them: `--series-N`, in styles.css and look.css. */
+export const MAX_PINS = 8;
+
+export const pinColor = (slot: number) => `var(--series-${slot})`;
 
 export interface Selection extends Rect {
   slot: number;
@@ -52,7 +45,7 @@ export function useSelections(slug: string, id: string, layer: LayerInfo | undef
       const kept = add ? now : [];
       let slot = 0;
       while (kept.some((s) => s.slot === slot)) slot += 1;
-      if (slot >= COLORS.length) return { selections: kept, refused: true };
+      if (slot >= MAX_PINS) return { selections: kept, refused: true };
       return { selections: [...kept, { ...rect, area, slot }], refused: false };
     });
   }, []);
@@ -93,7 +86,7 @@ export function useSelections(slug: string, id: string, layer: LayerInfo | undef
           {
             id: String(s.slot),
             name: selectionName(s),
-            color: `var(--series-${s.slot})`,
+            color: pinColor(s.slot),
             slot: s.slot,
             ...data,
           },

@@ -111,7 +111,7 @@
     'head head' auto
     'curves bands' auto
     'curves pins' minmax(0, 1fr)
-    / minmax(0, 3fr) minmax(220px, 2fr);
+    / minmax(0, 1fr) clamp(220px, var(--table), 52%);
   column-gap: var(--ui-3);
   min-width: 0;
   min-height: 0;
@@ -148,7 +148,7 @@
   overflow: auto;
   /* It comes to rest on whole columns, beside the names and short of the remove buttons. */
   scroll-snap-type: x mandatory;
-  scroll-padding: 0 30px 0 112px;
+  scroll-padding: 22px 30px 0 112px;
   & th:not(.look-col-name, .look-col-end),
   & td:not(.look-col-end) {
     scroll-snap-align: start;
@@ -179,7 +179,11 @@
     text-align: right;
     white-space: nowrap;
   }
+  /* The wavelengths stay above their values however far the rows scroll. */
   & thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
     color: var(--ui-muted);
   }
   & tr[data-current] th,
@@ -198,6 +202,10 @@
     padding: 0;
     /* Nothing of the button reaches past the table, which would make it scroll. */
     overflow: hidden;
+  }
+  & thead .look-col-name,
+  & thead .look-col-end {
+    z-index: 2;
   }
   & tbody tr {
     cursor: pointer;
@@ -391,7 +399,7 @@
     grid-template-columns: minmax(0, 1fr) 240px;
   }
   .look:is(.ui, #ui) .look-spectra {
-    grid-template-columns: minmax(0, 1fr) minmax(370px, 1.3fr);
+    grid-template-columns: minmax(0, 1fr) clamp(220px, var(--table), 64%);
   }
 }
 /* Too narrow for numbers beside the curves: they go underneath. */
