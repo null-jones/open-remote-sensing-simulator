@@ -3,6 +3,7 @@ holds the whole image."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,13 @@ from orss.services.specs.crosscheck import load_run_bundle
 
 from .conftest import RunWriter, plate_scene, sensor_document
 from .test_glint_run import _glazed, _mirrored_scene
-from .test_streamed import _files, _layers, _same_products
+from .test_streamed import (
+    _DETECTOR,
+    _digital_numbers_tell,
+    _files,
+    _layers,
+    _same_products,
+)
 
 #: more than two rows of tiles, and neither side a multiple of the coarse pixels (2 and 3)
 ROWS, COLS = 301, 170
@@ -39,7 +46,7 @@ OUTPUTS = [
 
 
 def _sensor(rows: int = ROWS, columns: int = COLS) -> dict[str, Any]:
-    sensor = sensor_document(gsd_m=0.25, detector={"integration_time_s": 0.00002})
+    sensor = sensor_document(gsd_m=0.25, detector=_DETECTOR)
     sensor["camera"] = {  # 0.25 m at 500 m: 10 um / 20 mm
         "type": "framing",
         "focal_length_mm": 20.0,
@@ -93,6 +100,7 @@ def test_a_streamed_blurred_run_is_the_run_of_the_whole_image(
     monkeypatch.setattr(pipeline, "_memmap", no_scratch)
     monkeypatch.setattr(streamed_blur, "STRIP_BYTES", 500_000)  # many short runs of rows
     run_file(path, tmp_path / "blocks")
+    _digital_numbers_tell(tmp_path / "whole")
     a, b = _same_products(tmp_path / "whole", tmp_path / "blocks")
     assert b["blur_mtf"] == a["blur_mtf"]
     # the convolution is a direct sum: not merely close
@@ -138,3 +146,32 @@ def test_glints_of_a_blurred_run_are_counted_as_for_the_whole_image(
     a, b = _same_products(tmp_path / "whole", tmp_path / "blocks")
     assert b["glint"] == a["glint"]
     assert a["glint"]["pixels"] > 0
+
+
+def test_glass_blur_and_a_first_pass_together(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    path = write_run(
+        _mirrored_scene(),
+        _sensor(96, 100),
+        atmosphere="midlatitude_summer_clear",
+        samples_per_pixel=16,
+        outputs=["radiance", "dn"],
+        noise_estimate=False,
+    )
+    run_file(path, tmp_path / "whole")
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    run_file(path, tmp_path / "blocks")
+    whole = np.asarray(_layers(tmp_path / "whole")["radiance"], np.float64)
+    blocks = np.asarray(_layers(tmp_path / "blocks")["radiance"], np.float64)
+    error = np.abs(blocks - whole)
+    assert (error / whole).max() < 1e-3
+    a, b = (json.loads((tmp_path / d / "summary.json").read_text()) for d in ("whole", "blocks"))
+    record = b["surroundings_first_pass"]
+    assert (record["rows"], record["columns"], record["samples_per_pixel"]) == (96, 100, 4)
+    bound = np.array(record["radiance_error_bound_w_m2_sr_nm"])
+    # 1e-6 for the float32 layers
+    assert (error.max(axis=(0, 1)) <= bound + 1e-6 * whole.max(axis=(0, 1))).all()
+    assert b["glint"]["pixels"] == a["glint"]["pixels"] > 0
+    assert b["blur_mtf"] == a["blur_mtf"]

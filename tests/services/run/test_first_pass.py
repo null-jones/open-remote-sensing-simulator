@@ -4,6 +4,7 @@ and says how far off that can have left the radiance."""
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -11,11 +12,12 @@ from typing import Any
 import numpy as np
 import pytest
 
-from orss.io import read_zarr
+from orss.io import read_zarr, zarr_io
 from orss.services.run import estimate as estimate_module
 from orss.services.run import renderer as run_renderer
+from orss.services.run import streamed
 from orss.services.run.api import run_file, run_simulation
-from orss.services.run.estimate import first_pass_size
+from orss.services.run.estimate import estimate_run, first_pass_size
 from orss.services.specs.crosscheck import load_run_bundle
 
 from .conftest import RunWriter, plate_scene, sensor_document
@@ -74,6 +76,15 @@ def _compare(tmp_path: Path, path: Path, monkeypatch: pytest.MonkeyPatch) -> dic
     share = bound / blocks.mean(axis=(0, 1))
     assert record["of_band_mean_radiance"] == pytest.approx(share, rel=1e-6, abs=0)
     assert record["largest_of_band_mean_radiance"] == pytest.approx(share.max(), rel=1e-6, abs=0)
+    # and as a share of a dark pixel, the 1st percentile of each band, from at most 65 536
+    # pixels taken regularly; rel 1e-6 for numpy interpolating in float32 or float64
+    every = math.ceil(math.sqrt(blocks.shape[0] * blocks.shape[1] / 65_536))
+    dark = np.percentile(blocks[::every, ::every].reshape(-1, blocks.shape[-1]), 1.0, axis=0)
+    assert record["dark_pixel_radiance_w_m2_sr_nm"] == pytest.approx(dark, rel=1e-6, abs=0)
+    assert record["of_dark_pixel_radiance"] == pytest.approx(bound / dark, rel=1e-6, abs=0)
+    assert record["largest_of_dark_pixel_radiance"] == pytest.approx(
+        (bound / dark).max(), rel=1e-6, abs=0
+    )
     with read_zarr(tmp_path / "blocks" / "product.zarr") as product:
         extra = product.provenance.extra
     stored = extra["surroundings_first_pass"]
@@ -166,3 +177,100 @@ def test_the_same_bytes_for_any_order_with_a_first_pass(
         return {str(p.relative_to(store)): p.read_bytes() for p in store.rglob("*") if p.is_file()}
 
     assert files("a") == files("b", tile_order=backwards)
+
+
+def test_the_warning_goes_by_the_dark_pixel_and_the_record_says_what_dn_are(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    monkeypatch.setattr(estimate_module, "_FIRST_PASS_SAMPLES", (400, 400))
+    path = write_run(
+        _contrasted(),
+        sensor_document(pixels=200),
+        atmosphere="midlatitude_summer_clear",
+        samples_per_pixel=4,
+        outputs=["radiance", "dn"],
+        noise_estimate=False,
+    )
+
+    def summary(out: str) -> dict[str, Any]:
+        run_file(path, tmp_path / out)
+        found: dict[str, Any] = json.loads((tmp_path / out / "summary.json").read_text())
+        return found
+
+    record = summary("a")["surroundings_first_pass"]
+    mean, dark = record["largest_of_band_mean_radiance"], record["largest_of_dark_pixel_radiance"]
+    assert dark > 1.2 * mean > 0  # dark ground beside a bright slab
+    assert "the same statistics, not the same numbers" in record["digital_numbers"]
+    # a threshold between the two: the dark pixel is what counts
+    monkeypatch.setattr(streamed, "_SURROUNDINGS_WARNING", (mean + dark) / 2)
+    warned = summary("b")
+    for said in (warned["warnings"], warned["key_warnings"]):
+        assert any("of its own value" in note for note in said)
+
+
+def test_the_dark_pixel_of_a_large_frame_is_taken_from_a_regular_sample(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    monkeypatch.setattr(streamed, "DARK_SAMPLE_PIXELS", 1000)  # every 10th of 300 each way
+    # chunks of 32 pixels a side, which 10 does not divide
+    monkeypatch.setattr(zarr_io, "MAX_DEFAULT_CHUNK_BYTES", 32 * 32 * 3 * 4)
+    path = write_run(
+        _contrasted(),
+        sensor_document(pixels=300),
+        atmosphere="midlatitude_summer_clear",
+        samples_per_pixel=2,
+        outputs=["radiance"],
+        noise_estimate=False,
+    )
+    run_file(path, tmp_path / "out")
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    record = summary["surroundings_first_pass"]
+    assert "every pixel step of 10" in record["dark_pixel"]
+    sample = _radiance(tmp_path / "out")[::10, ::10].reshape(-1, 3)
+    dark = np.percentile(sample, 1.0, axis=0)
+    assert record["dark_pixel_radiance_w_m2_sr_nm"] == pytest.approx(dark, rel=1e-6, abs=0)
+
+
+def test_the_full_size_pass_for_glass_is_in_the_estimate(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+
+    def seconds(material: dict[str, Any], name: str) -> float:
+        scene = _contrasted()
+        scene["materials"]["white"] = material
+        path = write_run(scene, sensor_document(pixels=600), name=name, samples_per_pixel=16)
+        return estimate_run(load_run_bundle(path)).typical_s
+
+    matt, glass = seconds({"reflectance": 0.8}, "matt"), seconds({"type": "glass"}, "glass")
+    reduced = math.prod(first_pass_size(600, 600, 16, False))
+    full = math.prod(first_pass_size(600, 600, 16, True))
+    assert full == 600 * 600 * 4
+    # 5e5 camera samples a second (estimate._SAMPLES_PER_S)
+    assert glass - matt == pytest.approx((full - reduced) / 5e5, rel=1e-6, abs=0)
+
+
+def test_progress_is_told_during_the_first_pass(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    path = write_run(_mirrored_scene(), sensor_document(pixels=300), samples_per_pixel=8)
+    told: list[tuple[float, str]] = []
+    run_simulation(
+        load_run_bundle(path),
+        path.parent,
+        tmp_path / "out",
+        progress=lambda fraction, stage: told.append((fraction, stage)),
+    )
+    during = [fraction for fraction, stage in told if stage.startswith("first pass")]
+    assert len(during) > 1
+    fractions = [fraction for fraction, _ in told]
+    assert fractions == sorted(fractions)
+    # 4 of the 4 + 8 samples are the pass's
+    assert max(during) < 0.1 + 0.85 / 3
+    assert min(f for f, stage in told if stage.startswith("rendering")) == pytest.approx(
+        0.1 + 0.85 / 3, rel=1e-6, abs=0
+    )

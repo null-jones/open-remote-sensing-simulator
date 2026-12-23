@@ -3,12 +3,15 @@ and is the run that holds the whole image in scratch files."""
 
 from __future__ import annotations
 
+import errno
 import io
 import itertools
 import json
 import os
+import threading
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,13 +19,17 @@ from typing import Any
 import numpy as np
 import pytest
 from PIL import Image
+from zarr.storage import LocalStore
 
-from orss.io import read_zarr
+from orss.errors import ProductWriteError, RenderError
+from orss.io import ZarrWriter, read_zarr, zarr_io
 from orss.services.run import estimate as estimate_module
 from orss.services.run import live, pipeline, streamed
 from orss.services.run import renderer as run_renderer
 from orss.services.run.api import run_file, run_simulation
 from orss.services.run.estimate import estimate_run
+from orss.services.run.execute import execute_run
+from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
 from .conftest import RunWriter, plate_scene, sensor_document
@@ -50,6 +57,23 @@ OUTPUTS = [
 ]
 
 
+#: An exposure that saturates almost nothing, so that equal digital numbers say something (the
+#: default one saturates nearly every pixel), with every fixed-pattern figure of the detector.
+_DETECTOR = {
+    "integration_time_s": 5e-6,
+    "prnu_relative_std": 0.01,
+    "drnu_relative_std": 0.1,
+    "offset_nonuniformity_electrons": 20.0,
+}
+
+
+def _digital_numbers_tell(out: Path) -> None:
+    """Few pixels saturate and the numbers vary: comparing them compares something."""
+    layers = _layers(out)
+    assert layers["saturated"].mean() < 0.01
+    assert len(np.unique(layers["dn"])) > 100
+
+
 def _case(write_run: RunWriter, *, name: str, **run: Any) -> Path:
     scene = plate_scene(0.2)
     scene["materials"]["white"] = {"reflectance": 0.7}
@@ -61,7 +85,7 @@ def _case(write_run: RunWriter, *, name: str, **run: Any) -> Path:
             "instance_id": 1,
         }
     }
-    sensor = sensor_document(gsd_m=0.5)
+    sensor = sensor_document(gsd_m=0.5, detector=_DETECTOR)
     sensor["camera"] = {"type": "gsd", "gsd_m": 0.5, "swath_m": 0.5 * COLS}
     sensor["camera"]["along_track_m"] = 0.5 * ROWS
     return write_run(
@@ -124,7 +148,10 @@ def test_a_streamed_run_is_the_run_held_in_scratch_files(
     monkeypatch.setattr(streamed, "STRIP_BYTES", 2_000_000)
     run_file(path, tmp_path / "blocks")
 
+    _digital_numbers_tell(tmp_path / "whole")
     a, b = _same_products(tmp_path / "whole", tmp_path / "blocks")
+    assert b["streamed"] is True
+    assert "streamed" not in a
     for group in ("sunlit", "shadowed"):
         then, now = a["sampling_noise"][group], b["sampling_noise"][group]
         assert now["pixels"] == then["pixels"]
@@ -142,7 +169,7 @@ def test_glints_are_counted_as_for_the_whole_image(
     monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
     path = write_run(
         _mirrored_scene(),
-        sensor_document(pixels=270),
+        sensor_document(pixels=270, detector=_DETECTOR),
         surroundings={"reflectance": {"type": "constant", "value": 0.2}},
         samples_per_pixel=2,
         outputs=["radiance", "dn"],
@@ -192,6 +219,7 @@ def test_the_same_bytes_for_any_order_and_number_of_workers(
         return _files(tmp_path / out)
 
     first = run("one", 1)
+    _digital_numbers_tell(tmp_path / "one")
     assert run("two", 2) == first
     assert run("reversed", 2, tile_order=backwards) == first
 
@@ -264,3 +292,129 @@ def test_the_last_live_picture_is_the_same_whole_or_streamed_and_does_not_follow
         assert final.preview_samples - first.preview_samples <= 64 * 64 * 16
     np.testing.assert_array_equal(last(racing), last(stopped))
     np.testing.assert_array_equal(last(blocks), last(stopped))
+
+
+@pytest.mark.parametrize("bands", [3, 41])
+def test_the_store_is_read_back_by_whole_chunks(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bands: int
+) -> None:
+    """A read that follows the chunks decodes each once a pass, however many bands there are."""
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    # chunks of 32 pixels a side at 3 bands, of 16 at 41
+    monkeypatch.setattr(zarr_io, "MAX_DEFAULT_CHUNK_BYTES", 32 * 32 * 3 * 4)
+    sensor = sensor_document(pixels=90, detector=_DETECTOR)
+    if bands == 41:
+        sensor["bands"] = {
+            "type": "regular",
+            "start_nm": 420.0,
+            "stop_nm": 620.0,
+            "step_nm": 5.0,
+            "fwhm_nm": 6.0,
+        }
+    path = write_run(plate_scene(), sensor, samples_per_pixel=16, outputs=["radiance", "dn"])
+    reads: list[tuple[str, int, slice, slice]] = []
+    read_block = ZarrWriter.read_block
+
+    def spy(
+        writer: ZarrWriter,
+        name: str,
+        rows: slice,
+        cols: slice = slice(None),
+        bands: Any = slice(None),
+    ) -> Any:
+        reads.append((name, writer.chunks(name)[0], rows, cols))
+        return read_block(writer, name, rows, cols, bands)
+
+    monkeypatch.setattr(ZarrWriter, "read_block", spy)
+    run_file(path, tmp_path / "out")
+
+    assert {name for name, *_ in reads} >= {"radiance", "radiance_noise_560nm"}
+    for name, side, rows, cols in reads:
+        assert rows.start % side == 0, name
+        assert rows.stop in (rows.start + side, 90), (name, rows, side)
+        if cols != slice(None):
+            assert cols.start % side == 0, name
+            assert cols.stop in (cols.start + side, 90), name
+
+
+@pytest.mark.parametrize("surroundings", [True, False], ids=["stated", "first pass"])
+def test_cancelling_is_polled_while_tiles_are_traced(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, surroundings: bool
+) -> None:
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    stated = {"surroundings": {"reflectance": {"type": "constant", "value": 0.3}}}
+    path = write_run(plate_scene(), sensor_document(), **(stated if surroundings else {}))
+    tracing, asked = threading.Event(), threading.Event()
+    asked_while_tracing: list[bool] = []
+    render = run_renderer._PathHistories.render
+
+    def held(renderer: Any, window: Any) -> Any:
+        """A tile that does not finish until cancelling has been asked about."""
+        tracing.set()
+        asked_while_tracing.append(asked.wait(20))
+        return render(renderer, window)
+
+    class StopError(Exception):
+        pass
+
+    def check() -> None:
+        if tracing.is_set():
+            asked.set()
+            raise StopError
+
+    monkeypatch.setattr(run_renderer._PathHistories, "render", held)
+    with pytest.raises(StopError):
+        run_simulation(load_run_bundle(path), path.parent, tmp_path / "out", check_cancelled=check)
+    assert asked_while_tracing
+    assert all(asked_while_tracing)
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("where", ["a chunk", "the picture", "the summary"])
+def test_a_full_disk_is_the_products_own_error(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    path = write_run(plate_scene(), sensor_document())
+
+    def full() -> OSError:
+        return OSError(errno.ENOSPC, "No space left on device")
+
+    if where == "a chunk":
+        put = LocalStore.set
+
+        async def set_or_fail(store: LocalStore, key: str, value: Any) -> None:
+            if key.startswith("radiance/c/"):
+                raise full()
+            await put(store, key, value)
+
+        monkeypatch.setattr(LocalStore, "set", set_or_fail)
+    elif where == "the picture":
+
+        def save(*args: Any, **kwargs: Any) -> None:
+            raise full()
+
+        monkeypatch.setattr(Image.Image, "save", save)
+    else:
+        write_text = Path.write_text
+
+        def write(target: Path, *args: Any, **kwargs: Any) -> int:
+            if target.name == "summary.json":
+                raise full()
+            return write_text(target, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", write)
+    with pytest.raises(ProductWriteError, match="No space left on device"):
+        run_file(path, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    assert not list(tmp_path.glob(".out.partial-*"))
+
+
+def test_a_run_that_cannot_be_streamed_is_refused(write_run: RunWriter, tmp_path: Path) -> None:
+    path = write_run(plate_scene(), sensor_document(), outputs=["dn"])
+    plan = plan_run(load_run_bundle(path), path.parent)
+    assert not plan.estimate.streamed
+    forced = replace(plan, estimate=replace(plan.estimate, streamed=True))
+    with pytest.raises(RenderError, match="does not write radiance"):
+        execute_run(forced, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
