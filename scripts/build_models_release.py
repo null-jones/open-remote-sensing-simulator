@@ -37,8 +37,8 @@ from typing import Any
 
 import yaml
 
-from orss.errors import AssetLibraryError
-from orss.scene.recipes import assets, model_index
+from orss.errors import AssetLibraryError, RenderError
+from orss.scene.recipes import assets, model_index, roof_input
 
 LICENCES = {
     "CC0-1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
@@ -287,6 +287,29 @@ def read_model(
     return entry, files
 
 
+def roof_inputs(
+    manifest: Mapping[str, Any], files: Mapping[str, bytes]
+) -> dict[str, model_index.RoofInput]:
+    """For each level, what the recipes read of a building's roof, where small enough."""
+    slots = tuple(
+        str(s.get("name"))
+        for s in manifest.get("slots") or ()
+        if roof_input.is_roof_class(str(s.get("material_class")))
+    )
+    found: dict[str, model_index.RoofInput] = {}
+    if manifest.get("category") != "buildings" or not slots:
+        return found
+    for level, stated in manifest["levels"].items():
+        try:
+            mesh = roof_input.from_mesh(files[stated["file"]], "model.glb")
+        except RenderError:
+            continue  # the recipes keep the plain material of such a mesh too
+        held = None if mesh is None else roof_input.encode(mesh, slots)
+        if held is not None:
+            found[level] = held
+    return found
+
+
 def zip_bytes(members: Mapping[str, bytes]) -> bytes:
     """A zip that depends only on the names and contents."""
     out = io.BytesIO()
@@ -371,6 +394,7 @@ def build(
         fine = parsed["levels"].get("L1", {}).get("file")
         base = {path: data for path, data in files.items() if path != fine}
         values = dict(entry.__dict__)
+        values["roofs"] = roof_inputs(parsed, files)
         values["base"] = _archive(out, f"{entry.id}.base.zip", folder, base)
         if fine:
             values["l1"] = _archive(

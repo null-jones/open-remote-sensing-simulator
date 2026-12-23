@@ -133,7 +133,8 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 ## Published models
 
 ORSS carries the index of the 118 third-party models of the release `models-v1` (their
-manifests, credits, sizes and SHA-256 sums; no geometry). With
+manifests, credits, sizes and SHA-256 sums, and no model's geometry but the roof triangles of
+buildings). With
 `ORSS_PUBLISHED_MODELS=on` the recipes choose from it, together with your own libraries, whether
 a model has been fetched or not: **the same seed gives the same scene before and after**, and a
 complete local library gives the same scene and the same hashes as before. It is off by default
@@ -149,8 +150,10 @@ until the release exists and the Studio can fetch from it.
 * Fetched models lie in the data folder, `models/models-v1/<category>/<id>/`, laid out as a
   library. An archive is used only if it has the stated size and SHA-256 and holds exactly the
   listed files; a model appears whole or not at all.
-* With `maps: false` (or `map_max_side`) the recipe reads a building's mesh or maps to write the
-  scene, so ORSS asks you to fetch that model first.
+* Where a building's roof has no map, or with `maps: false`, the recipe draws the roof from its
+  mesh. The index carries the little it needs of that; two buildings are too large for it
+  (`apartment_block_panel_9`, `office_wedge_block`, used only when named), and like maps scaled
+  by `map_max_side` they ask you to fetch the model first.
 
 The four calibration targets of our own are in the asset repository only; no recipe uses them,
 and a local library that holds them works as before.

@@ -58,5 +58,5 @@ def published_library(index: ModelIndex, cache: Path) -> assets.AssetLibrary:
                 f"the published index entry {entry.id!r} cannot be read: {str(exc)[:200]}"
             ) from None
         if asset is not None:
-            found[asset.id] = replace(asset, published=True)
+            found[asset.id] = replace(asset, published=True, roofs=entry.roofs)
     return assets.AssetLibrary(found)

@@ -2,8 +2,9 @@
 are on this computer (WP-2.14k).
 
 ``scripts/build_models_release.py`` writes it from an asset library, together with the archives
-of the release it names. A copy ships with ORSS (``models_index.json.gz``). It holds no
-geometry and no address: where the archives are is a constant of the code that fetches them.
+of the release it names. A copy ships with ORSS (``models_index.json.gz``). Of geometry it holds
+only what the recipes read of buildings' roofs (:class:`RoofInput`), and it holds no address:
+where the archives are is a constant of the code that fetches them.
 """
 
 import gzip
@@ -75,6 +76,21 @@ class Archive(_Model):
         return value
 
 
+class RoofInput(_Model):
+    """What the recipes read from a building's mesh to draw its roof's surfaces, for one level,
+    so that they need not have the mesh (:mod:`orss.scene.recipes.roof_input`). Each value is
+    zlib-compressed little-endian numbers in base64."""
+
+    slots: tuple[str, ...]
+    """The roof's material slots."""
+    triangles: str
+    """``float32`` corners, 9 for each triangle of the roof's slots, in the mesh's order."""
+    triangle_slot: str
+    """``uint8``: for each triangle its index in ``slots``."""
+    above: str
+    """``float64`` x, y, z of the other faces' centres that are higher than the lowest roof."""
+
+
 class IndexedModel(_Model):
     """One model: its manifest and attribution as the library has them, and its archives."""
 
@@ -92,6 +108,8 @@ class IndexedModel(_Model):
     """The finer level."""
     map_sides: dict[str, int] = Field(default_factory=dict)
     """The longer side of each map in pixels, by member path."""
+    roofs: dict[str, RoofInput] = Field(default_factory=dict)
+    """By level (``L0``, ``L1``), where it is small enough to carry."""
 
     @field_validator("id", "category")
     @classmethod

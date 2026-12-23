@@ -124,6 +124,8 @@ class Asset:
     """Map files the manifest names that are not in the library."""
     published: bool = field(default=False, compare=False)
     """From the published index: its files may still have to be fetched."""
+    roofs: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    """A published model's roof input by level (:class:`~.model_index.RoofInput`)."""
 
     def level_for(self, pixel_m: float) -> str:
         """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists;

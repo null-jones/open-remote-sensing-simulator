@@ -49,3 +49,9 @@ Rust crates
 Pictures
   The design pictures in docs/development/design/ show third-party 3D models, credited in
   docs/development/design/README.md.
+
+3D models
+  src/orss/scene/recipes/models_index.json.gz lists third-party 3D models under CC BY 4.0 and
+  CC0, each with its author, source, licence and changes (the "attribution" and "manifest" of
+  its entry). Of their geometry it holds only the roof triangles of buildings and the positions
+  of parts above them, taken from those models and changed in that way.

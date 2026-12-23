@@ -9,10 +9,13 @@ import stat
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 import yaml
 from tests.scene.recipes.published_fixtures import add_model, publishable_library
+from tests.scene.recipes.test_roofs import mesh_of, slab
 from tests.services.dataserver import CONTENT, Script, serving
 
 from orss.errors import (
@@ -21,16 +24,23 @@ from orss.errors import (
     DataSpaceError,
     DataVerificationError,
     DuplicateModelError,
+    InvalidJobRequestError,
+    JobCancelledError,
     ModelArchiveError,
     ModelsMissingError,
     UnknownModelError,
 )
+from orss.render import meshio
+from orss.render.geometry import TriangleMesh
+from orss.scene.recipes import roof_input
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.scene.recipes.model_index import ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
-from orss.services import data, models
+from orss.services import data, model_jobs, models
 from orss.services.data import Catalogue
-from orss.services.projects import create_project
+from orss.services.jobs.models import JobInput
+from orss.services.model_jobs import ModelFetchParameters
+from orss.services.projects import create_project, get_document
 from orss.services.recipes import asset_library, recipe_document, save_recipe
 
 FINE_M, COARSE_M = 0.1, 0.5
@@ -482,3 +492,123 @@ def test_private_folders_with_the_published_models(
     needed = {m.id for m in models.scene_models(project, "park", library).models}
     assert "suv_compact" not in needed
     assert not needed & {"van_secret", "target_own"}
+
+
+# ---------------------------------------------------------------- roofs without a map
+
+
+def _building_mesh() -> TriangleMesh:
+    """A membrane roof at 9 m, a metal one at 6 m, units above both and a floor below."""
+    parts = (
+        ("top", slab(-9, -6, 9, 6, 9.0)),
+        ("shed", slab(10, -6, 22, 6, 6.0)),
+        ("frame", slab(-6.2, -3.1, -4.0, -1.0, 10.0)),
+        ("frame", slab(1.0, 1.4, 3.3, 3.0, 10.5)),
+        ("frame", slab(1.0, 1.4, 3.3, 3.0, 9.8)),  # the same place, lower
+        ("frame", slab(13.0, -2.0, 15.0, 0.0, 7.0)),
+        ("frame", slab(-9, -6, 9, 6, 0.0)),
+    )
+    vertices, faces = mesh_of(*(quad for _, quad in parts))
+    slots = ("top", "shed", "frame")
+    face_slot = np.repeat([slots.index(name) for name, _ in parts], 2)
+    return TriangleMesh(vertices, faces, face_slot=face_slot, slots=slots)
+
+
+def _roofed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, ModelIndex]:
+    mesh = _building_mesh()
+    monkeypatch.setattr(meshio, "load_mesh", lambda data, name: mesh)
+    library = tmp_path / "roofed"
+    add_model(library, "buildings", "shed_two_roofs", (32.0, 12.0, 10.5), None, [
+        {"name": "top", "material_class": "roof.bitumen_membrane"},
+        {"name": "shed", "material_class": "roof.metal_sheet"},
+        {"name": "frame", "material_class": "metal.galvanised_steel"},
+    ])  # fmt: skip
+    path = Path(__file__).resolve().parents[2] / "scripts/build_models_release.py"
+    spec = importlib.util.spec_from_file_location("orss_build_models_release_4", path)
+    assert spec
+    assert spec.loader
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    index, refused = script.build(library, tmp_path / "out", names=())
+    assert not refused
+    return library, index
+
+
+def test_a_roof_without_a_map_is_the_same_before_fetching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The index carries the little of a building's mesh that its roof's surfaces are drawn
+    from, so a scene with such a building needs nothing fetched."""
+    library, index = _roofed(tmp_path, monkeypatch)
+    local = AssetLibrary.open([library])
+    published = published_library(index, tmp_path / "nothing")
+    values = {"seed": 4, "pixel_m": 0.3, "building": "shed_two_roofs"}
+    for maps in (True, False):
+        expected = recipe_document("car_park", {**values, "maps": maps}, local).text
+        assert "membrane_roof_surface" in expected
+        assert "metal_roof_surface" in expected
+        assert recipe_document("car_park", {**values, "maps": maps}, published).text == expected
+
+
+def test_a_roof_too_large_for_the_index_needs_its_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roof_input, "MAX_ENCODED_BYTES", 10)
+    _, index = _roofed(tmp_path, monkeypatch)
+    assert index.models[0].roofs == {}
+    with pytest.raises(ModelsMissingError) as error:
+        recipe_document(
+            "car_park",
+            {"seed": 4, "building": "shed_two_roofs"},
+            published_library(index, tmp_path / "nothing"),
+        )
+    assert error.value.models == ("shed_two_roofs",)
+
+
+# ---------------------------------------------------------------- the job, in this process
+
+
+def _context(project: Path | None = None, *, cancel: bool = False) -> SimpleNamespace:
+    inputs = []
+    if project is not None:
+        head = get_document(project, "scene", "park").revision
+        inputs = [JobInput(kind="scene", name="park", revision_id=head.revision_id)]
+    reported: list[tuple[float, str]] = []
+    return SimpleNamespace(
+        output_dir=None if project is None else project / "cache" / "job-1",
+        inputs=inputs,
+        progress=SimpleNamespace(report=lambda f, s: reported.append((f, s))),
+        cancel=SimpleNamespace(is_cancelled=lambda: cancel),
+        reported=reported,
+    )
+
+
+def test_the_job(
+    published: AssetLibrary,
+    server: Script,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``models.fetch`` of a scene fetches, installs and reports; cancelled, it says so."""
+    monkeypatch.setattr(models, "load_catalogue", lambda: _catalogue(server))
+    monkeypatch.setattr(models, "BASE_URL", server.url(""))
+    _save(project, published, pixel_m=FINE_M)
+    with pytest.raises(JobCancelledError):
+        model_jobs.model_fetch_job(
+            ModelFetchParameters(scene="park"), _context(project, cancel=True)
+        )
+    context = _context(project)
+    result = model_jobs.model_fetch_job(ModelFetchParameters(scene="park"), context)
+    assert result.fetched
+    assert result.files_installed > 0
+    assert context.reported[-1][0] == 1.0
+    ids = ModelFetchParameters(models=["bench_park"])
+    assert model_jobs.model_fetch_job(ids, _context()).fetched in ((), ("bench_park",))
+    with pytest.raises(InvalidJobRequestError):
+        model_jobs.model_fetch_job(ModelFetchParameters(scene="park"), _context())
+    no_input = _context(project)
+    no_input.inputs = []
+    with pytest.raises(InvalidJobRequestError):
+        model_jobs.model_fetch_job(ModelFetchParameters(scene="park"), no_input)
+    with pytest.raises(ValueError, match="either scene or models"):
+        ModelFetchParameters()
