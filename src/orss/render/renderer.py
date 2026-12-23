@@ -44,6 +44,8 @@ from orss.render.streams import MAX_BOUNCES
 from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
+from orss.render.water import water_shape_sha256
+from orss.render.water_column import DEEPEST_NODE_M, pure_water
 from orss.render.water_trace import WaterTrace
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
@@ -394,7 +396,8 @@ class TruthBlock:
     ``material_id`` and ``class_id`` are the most abundant (a tie of classes goes to the class
     of the pixel's ``instance_id``); ``instance_id`` the most frequent (0 ground); all -1 where
     nothing was seen. ``shadow_fraction`` is the share of the visible
-    surface that the sun does not light, ``height_m`` the mean height above the ground plane,
+    surface that the sun does not light (over water, of the water's surface, not the
+    bottom), ``height_m`` the mean height above the ground plane,
     or above the terrain under each point, averaged over what has terrain under it (NaN where
     nothing was seen, or only objects past its edge). With terrain,
     ``ground_elevation_m`` is the mean elevation of that terrain in its vertical datum.
@@ -527,6 +530,7 @@ class Tile:
             if table.ndim != 2 or table.shape[1] != wavelength.size:
                 raise RenderError("spectra must be (symbols, wavelengths)")
             self.renderer.scene.materials.check_spectra(table)
+        self.renderer._check_water(wavelength)
         rows, cols = self.missed.shape
         # float32 as shaded: the block makes the one float64 copy
         water = self.renderer._water
@@ -677,7 +681,6 @@ class Renderer:
             self.sky_bases,
             scene.materials,
             scene.layered,
-            self.camera,
             origin,
             scene.labels.materials,
             scene.labels.classes,
@@ -690,6 +693,22 @@ class Renderer:
         self._notes.append(
             "water: flat and clear, absorption only (no scattering, waves or walls yet)"
         )
+        if water.optics is pure_water():
+            self._notes.append("water: its absorption below 700 nm is illustrative, not measured")
+        self._notes.append(
+            "water: the sky on the bottom is that of endless water; walls, hulls and other "
+            "objects do not hide it"
+        )
+        self._notes.append(
+            "water: sunlight mirrored by the surface onto walls and hulls is left out"
+        )
+        self._notes.append(
+            "water: polarisation is ignored; the reflected sky can be wrong by tens of per cent"
+        )
+        if max(zone.depth_m for zone in water.bottom) > DEEPEST_NODE_M:
+            self._notes.append(
+                f"water: a bottom deeper than {DEEPEST_NODE_M:.0f} m is not seen; no bottom there"
+            )
         return trace, water.level_m
 
     def _choose_loop(self) -> None:
@@ -983,6 +1002,27 @@ class Renderer:
             if note not in self._notes:
                 self._notes.append(note)
 
+    def _check_water(self, wavelength_nm: np.ndarray) -> None:
+        """As :meth:`_check_missing`, for the water's optical constants."""
+        water = self.scene.water
+        if water is None:
+            return
+        missing = wavelength_nm[np.isnan(water.optics.evaluate(wavelength_nm)[0])]
+        if not missing.size:
+            return
+        low, high = self.required_nm or (wavelength_nm[0], wavelength_nm[-1])
+        grid = water.optics.wavelength_nm
+        span = f"the water has optical constants from {grid[0]:g} to {grid[-1]:g} nm"
+        inside = missing[(missing >= low) & (missing <= high)]
+        if inside.size:
+            raise RenderError(
+                f"water: no optical constants from {inside[0]:g} to {inside[-1]:g} nm, which "
+                f"the run needs; {span}"
+            )
+        note = f"{span}; the transfer is NaN outside (not needed by the sensor's bands)"
+        if note not in self._notes:
+            self._notes.append(note)
+
     def provenance(self) -> dict[str, Any]:
         """What the image depends on besides the documents: JSON serialisable."""
         terrain = {}
@@ -1024,11 +1064,18 @@ class Renderer:
             return {}
         optics = water.optics
         numbers = (optics.wavelength_nm, optics.absorption_per_m, optics.n, optics.k)
+        materials, names = self.scene.materials, self.labels.spectra
         return {
             "water": {
                 "level_m": water.level_m,
                 "outline": water.outline is not None,
                 "depths_m": [zone.depth_m for zone in water.bottom],
+                "shapes_sha256": water_shape_sha256(water),
+                "bottom": [
+                    {"material": zone.material, "spectrum": names[materials.first[zone.material]]}
+                    for zone in water.bottom
+                ],
+                "sun_angular_radius_deg": self.sun_angular_radius_deg,
                 "optics_sha256": hashlib.sha256(np.concatenate(numbers).tobytes()).hexdigest(),
             }
         }

@@ -15,6 +15,8 @@ through it and only cast shadows on the bottom.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -29,7 +31,7 @@ from orss.scene.surface.areas import InsideAreas
 if TYPE_CHECKING:
     from orss.render.scene import RenderScene
 
-__all__ = ["WATER_LABEL", "BottomZone", "Water", "with_water"]
+__all__ = ["WATER_LABEL", "BottomZone", "Water", "water_shape_sha256", "with_water"]
 
 WATER_LABEL = "water"
 """The material and class of the surface in the truth layers."""
@@ -86,6 +88,29 @@ class Water:
             raise RenderError(
                 "water.level_m must be 0 with an outline: the ground beside the water is at 0"
             )
+
+
+def water_shape_sha256(water: Water) -> str:
+    """A digest of where the water and the zones of its bottom are: the outline and, zone by
+    zone, depth, material and areas."""
+
+    def shape(areas: InsideAreas | None) -> object:
+        if areas is None:
+            return None
+        outlines = [
+            [np.asarray(ring, np.float64).tolist() for ring in (outer, *holes)]
+            for outer, holes in areas.areas
+        ]
+        lines = [
+            [np.asarray(points, np.float64).tolist(), float(width)] for points, width in areas.lines
+        ]
+        return [outlines, lines]
+
+    record = [
+        shape(water.outline),
+        [[zone.depth_m, zone.material, shape(zone.areas)] for zone in water.bottom],
+    ]
+    return hashlib.sha256(json.dumps(record).encode()).hexdigest()
 
 
 def _check_bottom(scene: RenderScene, materials: Sequence[int]) -> None:

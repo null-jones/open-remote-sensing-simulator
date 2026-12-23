@@ -25,6 +25,7 @@ from orss.render.renderer import Renderer
 from orss.render.scene import RenderScene
 from orss.render.water import BottomZone, Water, with_water
 from orss.render.water_column import WaterOptics, pure_water
+from orss.render.water_trace import water_records_per_pixel, water_tile_bytes
 from orss.scene.surface.areas import InsideAreas
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
@@ -206,10 +207,7 @@ def test_wp82_an_absorbing_pool_over_grey(view: float, sun: float) -> None:
 
 def test_wp82_an_absorbing_pool_over_two_greys_within_the_noise() -> None:
     """WP-8.2: the middle pixel sees half 0.2 and half 0.4 bottom, so the camera's samples carry
-    noise; 10 seeds, |z| < 5 and 0.5 % of the closed form's mean of the two.
-
-    The bounces are expanded about the mean bottom, 0.3: its error is -(s q 0.1)^2, below 0.2 %.
-    """
+    noise; 10 seeds, |z| < 5 and 0.5 % of the closed form's mean of the two."""
     scene = pool([(2.0, 1, rectangle(-99, -99, 0.0, 99)), (2.0, 0, None)], [grey(0.4), grey(0.2)])
 
     def make(seed: int) -> Renderer:
@@ -390,12 +388,12 @@ def test_wp82_noise_estimate_and_new_spectra_without_a_new_trace() -> None:
     assert new == pytest.approx(np.broadcast_to(want, new.shape), rel=5e-3, abs=0)
 
 
-def test_wp82_a_missing_wavelength_of_water_is_nan() -> None:
+def test_wp82_a_missing_wavelength_of_water_is_refused_or_noted() -> None:
+    """WP-8.2: outside the water's constants a run that needs the wavelength is refused."""
     scene = pool([(2.0, 0, None)], [grey(0.3)])
     (tile,) = look(scene).tiles()
-    block = tile.transfer([300.0, 450.0])
-    assert np.isnan(block.k_dir[..., 0]).all()
-    assert np.isfinite(block.k_dir[..., 1]).all()
+    with pytest.raises(RenderError, match="water"):
+        tile.transfer([300.0, 450.0])
 
 
 def test_wp82_the_rust_loop_leaves_water_to_python() -> None:
@@ -513,3 +511,231 @@ def test_wp82_a_lit_wall_is_seen_in_the_water() -> None:
     want = _fresnel(math.cos(math.radians(45)), N) * 0.6 * math.cos(math.radians(45)) / math.pi
     # one of two angle nodes is taken at random: 256 samples, 3 %
     assert k_dir == pytest.approx(np.full((1, 2, 3), want), rel=0.03, abs=0)
+
+
+# -- findings of the scientific review ----------------------------------------------------------
+
+
+def mirror(value: float) -> Specular:
+    """A sharp mirror of reflectance ``value`` at every angle."""
+    return Specular("mirror", np.array([400.0, 900.0]), np.full((24, 2), value), 0.0)
+
+
+def mirrored_disc(angle: float, *extra_boxes) -> tuple[Renderer, float]:
+    """Camera (east, ``angle`` from nadir) -> polished wall 3 m west -> water -> sun (east, at
+    ``angle``); the ray meets the wall 1 m above the water. Returns the renderer and ``R F /
+    Omega``: the disc's radiance over its irradiance, seen in water and wall."""
+    wall = ((-3.0, 0.0, 5.0), (0.2, 60.0, 10.0), 1)
+    scene = pool([(2.0, 0, None)], [grey(0.0), mirror(0.9), grey(0.0)], [wall, *extra_boxes])
+    target = -2.9 - math.tan(math.radians(angle))
+    renderer = look(
+        scene, angle, 90.0, sun=(angle, 90.0), rows=1, cols=1, gsd=0.01, target=(target, 0.0)
+    )
+    radius = math.radians(renderer.sun_angular_radius_deg)
+    solid = 2 * math.pi * (1 - math.cos(radius))
+    return renderer, 0.9 * _fresnel(math.cos(math.radians(angle)), N) / solid
+
+
+@pytest.mark.parametrize("angle", [30.0, 45.0, 60.0, 75.0])
+def test_wp82_the_suns_disc_in_water_seen_in_a_mirror(angle: float) -> None:
+    """Review H1: the disc after a mirror is ``R F / Omega``, within 2 % (angle nodes), with
+    no noise from the choice between mirroring and going below."""
+    renderer, want = mirrored_disc(angle)
+    assert image(renderer)[0] == pytest.approx(np.full((1, 1, 3), want), rel=0.02, abs=0)
+
+
+def test_wp82_an_object_hides_the_disc_seen_in_a_mirror() -> None:
+    """Review M3: a small black box on the way from the water to the sun, clear of the camera's
+    ray to the wall and of the wall's way down: no disc."""
+    tan = math.tan(math.radians(45.0))
+    box = ((-2.9 + 2 * tan, 0.0, 1.0), (0.2, 0.4, 0.2), 2)
+    renderer, _ = mirrored_disc(45.0, box)
+    assert np.all(image(renderer)[0] == 0)
+
+
+@pytest.mark.parametrize("depth", [0.002, 0.02, 0.04])
+def test_wp82_a_shallow_bottom_under_strong_absorption(depth: float) -> None:
+    """Review H2: centimetres of water at infrared absorptions (12, 126 and 576 m^-1), bottom
+    0.4. Tolerance 0.0005 in reflectance, the interpolation in depth."""
+    a = (12.0, 126.0, 576.0)
+    scene = pool([(depth, 0, None)], [grey(0.4)], optics=optics(a))
+    k_dir, _ = image(look(scene, rows=1, cols=1))
+    want = [closed_sun(30, 0, depth, v, 0.4) for v in a]
+    to_reflectance = math.pi / math.cos(math.radians(30))
+    assert k_dir[0, 0] * to_reflectance == pytest.approx(np.array(want) * to_reflectance, abs=5e-4)
+
+
+def test_wp82_deep_bottoms_are_seen_down_to_325_m_and_no_further() -> None:
+    """Review H3: with little absorption a bottom at 300 m shows as the closed form says (not as
+    one at 40 m); beyond the last node, 325 m, there is no bottom, and the run says so."""
+    a = (0.0002, 0.002, 0.01)
+    scene = pool([(300.0, 0, None)], [grey(0.4)], optics=optics(a))
+    renderer = look(scene, rows=1, cols=1)
+    want = [closed_sun(30, 0, 300.0, v, 0.4) for v in a]
+    assert image(renderer)[0][0, 0] == pytest.approx(np.array(want), rel=0.02, abs=1e-6)
+    assert not any("no bottom" in note for note in renderer.issues)
+    deep = look(pool([(1000.0, 0, None)], [grey(0.4)], optics=optics((0.0, 0.0, 0.0))))
+    k_dir, k_sky = image(deep)
+    assert np.all(k_dir == 0)
+    mirrored = _fresnel(1.0, N)
+    assert k_sky == pytest.approx(np.full(k_sky.shape, mirrored), abs=4e-3)
+    assert any("no bottom" in note for note in deep.issues)
+
+
+def test_wp82_a_patch_in_a_dark_lake_does_not_depend_on_the_frame() -> None:
+    """Review M1: the same point, a white patch (0.8) in a dark (0.05) lake that absorbs nothing,
+    seen in frames of 2 m and 20 m: the closed form ``rho / (1 - s rho)`` in both."""
+    patch = rectangle(-1.0, -1.0, 1.0, 1.0)
+    scene = pool(
+        [(1.0, 0, patch), (1.0, 1, None)],
+        [grey(0.8), grey(0.05)],
+        optics=optics((0.0, 0.0, 0.0)),
+    )
+    want = closed_sun(30, 0, 1.0, 0.0, 0.8)
+    for side in (8, 80):
+        k_dir, _ = image(look(scene, rows=side, cols=side, gsd=0.25, samples_per_pixel=2))
+        assert k_dir[side // 2, side // 2] == pytest.approx(np.full(3, want), rel=1e-4, abs=0)
+
+
+@pytest.mark.parametrize(("view", "bottom"), [(75.0, 0.0), (30.0, 0.8)])
+def test_wp82_roulette_of_a_path_through_water_is_made_good(view: float, bottom: float) -> None:
+    """Review M3: with roulette from the first bounce, a mirror beside clear water still shows
+    ``R`` times the water: the mirrored sky (at 75 degrees, black bottom) and the light from
+    below (a white-ish bottom). 2 %, over |z| < 5 of the 2^16 samples' noise (0.6 %)."""
+    wall = ((-3.0, 0.0, 5.0), (0.2, 60.0, 10.0), 1)
+    clear = optics((0.0, 0.0, 0.0))
+    scene = pool([(2.0, 0, None)], [grey(bottom), mirror(0.9)], [wall], optics=clear)
+    target = -2.9 - math.tan(math.radians(view))
+    renderer = look(
+        scene,
+        view,
+        90.0,
+        sun=(30.0, 90.0),
+        rows=1,
+        cols=1,
+        gsd=0.01,
+        target=(target, 0.0),
+        samples_per_pixel=1 << 16,
+        samples_per_batch=1 << 12,
+        roulette_from=1,
+        roulette_survival=0.5,
+    )
+    _, k_sky = image(renderer)
+    want = 0.9 * closed_sky(view, 2.0, 0.0, bottom)
+    assert k_sky[0, 0] == pytest.approx(np.full(3, want), rel=0.03, abs=0)
+
+
+def test_wp82_a_mirrored_path_takes_both_angle_nodes_after_a_bounce() -> None:
+    """Review M3: at 80 degrees the reflectance's two angle nodes differ by about 8 %; a mirror
+    beside water over a black bottom shows ``R F`` interpolated between them, within 3 %."""
+    angle = 80.0
+    wall = ((-3.0, 0.0, 15.0), (0.2, 60.0, 30.0), 1)
+    scene = pool([(2.0, 0, None)], [grey(0.0), mirror(0.9)], [wall])
+    target = -2.9 - math.tan(math.radians(angle))
+    renderer = look(
+        scene,
+        angle,
+        90.0,
+        sun=(30.0, 90.0),
+        rows=1,
+        cols=1,
+        gsd=0.01,
+        target=(target, 0.0),
+        samples_per_pixel=1 << 16,
+        samples_per_batch=1 << 12,
+    )
+    _, k_sky = image(renderer)
+    want = 0.9 * _fresnel(math.cos(math.radians(angle)), N)
+    assert k_sky[0, 0] == pytest.approx(np.full(3, want), rel=0.03, abs=0)
+
+
+def test_wp82_a_sky_brighter_overhead_enters_the_water_by_its_weight() -> None:
+    """Review M3: a sky basis that varies with zenith (3 overhead, 0.5 at the horizon). Its share
+    of a uniform sky's light into water is ``int (1-F) g cos / int (1-F) cos``; 1 % (the
+    table is read between its rows, as here)."""
+    table = [[3.0 - 2.5 * i / 12] * 36 for i in range(13)]
+    sky = TabulatedSky(0.0, table)
+    scene = pool([(2.0, 0, None)], [grey(0.3)], optics=optics((0.0, 0.0, 0.0)))
+    camera = Camera(1, 1, 0.1, view_zenith_deg=0.0, projection="orthographic")
+    renderer = Renderer(
+        scene, camera, 30.0, 180.0, sky_bases=(IsotropicSky(), sky), settings=settings()
+    )
+    (tile,) = renderer.tiles()
+    block = tile.transfer(WL)
+    x, w = np.polynomial.legendre.leggauss(80)
+    cos, weight = (x + 1) / 2, w / 2
+    into = np.array([wi * c * (1 - _fresnel(c, N)) for c, wi in zip(cos, weight, strict=True)])
+    values = np.array(
+        [sky.evaluate(np.array([math.degrees(math.acos(c))]), np.array([0.0]))[0] for c in cos]
+    )
+    share = float(into @ values / into.sum())
+    assert abs(share - 1) > 0.3  # the case tells a weight of 1 apart
+    seen = _fresnel(1.0, N)
+    mirrored = float(sky.evaluate(np.array([0.0]), np.array([0.0]))[0])
+    want = seen * mirrored + share * (closed_sky(0.0, 2.0, 0.0, 0.3) - seen)
+    assert block.k_sky[1, 0, 0] == pytest.approx(np.full(3, want), rel=0.01, abs=0)
+
+
+def test_wp82_the_shadow_of_water_is_that_of_its_surface() -> None:
+    """Review M3 and L4: the truth's shadow fraction over water is 1 where a box keeps the sun
+    from the surface (1 m up, sun 45 degrees east) and 0 where it does not."""
+    box = ((0.0, 0.0, 1.0), (1.0, 1.0, 0.2), 0)
+    scene = pool([(2.0, 0, None)], [grey(0.3)], [box])
+    for target, want in ((-1.1, 1.0), (1.5, 0.0)):
+        (tile,) = look(
+            scene, sun=(45.0, 90.0), rows=1, cols=1, gsd=0.05, target=(target, 0.0)
+        ).tiles()
+        assert tile.truth.shadow_fraction[0, 0] == want
+
+
+def test_wp82_the_notes_name_the_main_limits() -> None:
+    """Review M2: each main limit of the water in a short note of its own."""
+    notes = look(pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water())).issues
+    for words in ("absorption only", "illustrative", "endless", "onto walls", "polarisation"):
+        assert sum(words in note for note in notes) == 1, words
+    own = look(pool([(2.0, 0, None)], [grey(0.3)])).issues
+    assert not any("illustrative" in note for note in own)
+
+
+def test_wp82_provenance_tells_water_scenes_apart() -> None:
+    """Review M5: outline, zone shapes, bottom materials and the sun's disc are recorded."""
+
+    def record(zone, material=0, outline=None, **kw):
+        scene = pool(
+            [(1.0, material, zone), (2.0, 0, None)],
+            [grey(0.3), Lambertian(curve("sand", 0.2, 0.2, 0.2))],
+            outline=outline,
+        )
+        return look(scene, **kw).provenance()["water"]
+
+    base = record(rectangle(0, 0, 1, 1))
+    assert base == record(rectangle(0, 0, 1, 1))
+    assert base != record(rectangle(0, 0, 2, 1))
+    assert base != record(rectangle(0, 0, 1, 1), material=1)
+    assert record(rectangle(0, 0, 1, 1), outline=rectangle(-5, -5, 5, 5)) != record(
+        rectangle(0, 0, 1, 1), outline=rectangle(-5, -5, 6, 5)
+    )
+    assert base["sun_angular_radius_deg"] > 0
+
+
+def test_wp82_what_water_adds_to_a_tile_is_stated() -> None:
+    """Review M4: the records of a water pixel and the bytes, which the estimate can call."""
+    scene = pool([(2.0, 1, rectangle(-99, -99, 0.0, 99)), (2.0, 0, None)], [grey(0.4), grey(0.2)])
+    (tile,) = look(scene, rows=1, cols=1, gsd=1.0).tiles()
+    assert len(tile.histories.pixel) <= water_records_per_pixel(2)
+    (tile,) = look(pool([(2.0, 0, None)], [grey(0.3)]), rows=1, cols=1).tiles()
+    assert len(tile.histories.pixel) <= water_records_per_pixel(1)
+    one = water_tile_bytes(1000, n_sky_bases=1, spectra_per_pixel=1, n_wavelengths=100)
+    eight = water_tile_bytes(1000, n_sky_bases=8, spectra_per_pixel=1, n_wavelengths=100)
+    assert eight > one > 1000 * water_records_per_pixel(1) * 8
+
+
+def test_wp82_water_constants_reach_beyond_2500_nm_and_are_never_silently_missing() -> None:
+    """Review L1: the built-in water has constants to 4000 nm; outside, a run is refused."""
+    scene = pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water())
+    (tile,) = look(scene).tiles()
+    block = tile.transfer([450.0, 2500.0, 2520.0])
+    assert np.all(np.isfinite(block.k_dir))
+    assert np.all(np.isfinite(block.k_sky))
+    with pytest.raises(RenderError, match=r"water.*4100"):
+        tile.transfer([450.0, 4100.0])
