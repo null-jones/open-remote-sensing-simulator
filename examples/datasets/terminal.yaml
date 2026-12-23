@@ -1,0 +1,18 @@
+# A training set of container terminals seen by a small aerial camera at 0.3 to 0.5 m.
+# orss dataset plan examples/datasets/terminal.yaml   (docs/guides/datasets.md)
+kind: dataset
+schema_version: 0
+metadata:
+  name: Container terminal chips
+  description: Container terminals at 0.3 to 0.5 m ground pixel.
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal:
+  share: 1
+view:
+  gsd_m: {min: 0.3, max: 0.5}
+sensor:
+  altitude_m: 2000

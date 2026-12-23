@@ -89,12 +89,12 @@ and `json` read them.
 | `radiance.tif` | float32: the at-sensor radiance without the sensor's noise, **blurred** by the camera, W m⁻² sr⁻¹ nm⁻¹ |
 | `surface_reflectance.tif` | float32: truth, the albedo of the surfaces in each pixel, **not blurred** |
 | `rgb.png` | red, green, blue of `image.tif`, white at reflectance 0.45 in every chip, gamma 2.2 |
-| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench; 255 nothing |
+| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing |
 | `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other; 255 nothing |
 | `abundance.npy` | float32 `(rows, columns, 8)`: the share of each surface |
 | `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
 | `shadow.tif` | float32: the shaded share of each pixel |
-| `annotations.json` | COCO: `images`, `annotations`, `categories` (only `vehicle`) |
+| `annotations.json` | COCO: `images`, `annotations`, `categories` (`vehicle`, `container`, `ship`, `crane`, `truck`) |
 | `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, the camera's blur (`blur`, null for none), saturated share, the run's input hash, seed, versions, core, pack hashes and assets, and a SHA-256 of the values in each image |
 | `ATTRIBUTION.md` | the run's credits, and what cites the sun and the gas table: keep it with the chip |
 
@@ -241,6 +241,30 @@ chips:
 
 `check.json` also gives, per split, the class and surface shares, image percentiles per band,
 chips without vehicles, and the green part of the grass.
+
+## Container terminals
+
+`terminal.share` turns that share of the train, val and test scenes into container terminals
+(the `container_terminal` recipe). `examples/datasets/terminal.yaml` is a whole set at 0.3 to
+0.5 m, `terminal_5m.yaml` one at 5 m (the Dragonette's ground pixel, with the generic five
+bands, not the satellite's). Seed, sun, air, `fill`, `max_tiers`, `traffic`, `ship_share` and
+wear vary; with `surroundings_m` 200 to 700 there is land beyond the terminal.
+
+```bash
+orss dataset build examples/datasets/terminal.yaml --out terminals
+```
+
+The classes are those of the table above: `ground` is the quay and the yards, `vegetation`
+grass and crops, `vehicle` cars, vans and fork-lifts, `truck` trucks and trailers, `tree` trees
+and hedges, `other object` fences, barriers and pallets. There is no railway in the recipe, so
+no class for one. Containers, ships, cranes, trucks and vehicles are annotated one by one
+(`iscrowd` under 20 visible pixels, which at 5 m is nearly every one of them). At 5 m most
+pixels are mixed: `abundance.npy` has the share of each surface in a pixel; `mask_class.png`
+has only the largest class, and there are no shares by class. Ship, trees and the storage tank
+need an asset library. Markings have the class of the ground they are painted on. The samples
+(`samples_per_pixel.terminal`, default 64) have not been tried against the noise rule on many
+scenes, and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
+of terminals only.
 
 ## Noise and samples
 

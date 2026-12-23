@@ -372,7 +372,9 @@ def test_wp27_p3_annotations_are_coco_boxes_and_masks(
     out, facts = chip
     coco = json.loads((out / "annotations.json").read_text())
     assert coco["images"] == [{"id": 7, "file_name": "rgb.png", "width": 40, "height": 40}]
-    assert coco["categories"] == [{"id": 1, "name": "vehicle"}]
+    names = ["vehicle", "container", "ship", "crane", "truck"]
+    assert coco["categories"] == [{"id": i, "name": n} for i, n in enumerate(names, 1)]
+    assert facts["instances"] == 1
     (car,) = coco["annotations"]
     assert (car["id"], car["image_id"], car["category_id"]) == (7 * 65536 + 1, 7, 1)
     assert (car["asset_id"], car["kind"]) == (None, None)  # a plain shape
@@ -647,3 +649,17 @@ def test_a_held_region_is_judged_by_its_root_mean_square() -> None:
     assert found.ratios["trees_and_shrubs"] == (pytest.approx(0.5), "840")
     (line,) = found.lines
     assert line.startswith("sunlit ground, 840 nm: render 0.0090")
+
+
+@pytest.mark.parametrize(("kind", "category"), [("container", 2), ("ship", 3), ("truck", 5)])
+def test_wp213k_an_object_of_an_instance_class_is_annotated_in_its_category(
+    tmp_path: Path, kind: str, category: int
+) -> None:
+    run = _run(tmp_path / "run")
+    scene = _scene(semantic_class=kind)
+    facts = export_chip(run, scene, SENSOR, tmp_path, tmp_path / "chip", "00007", image_id=7)
+    coco = json.loads((tmp_path / "chip" / "annotations.json").read_text())
+    (one,) = coco["annotations"]
+    assert (one["category_id"], one["instance_id"]) == (category, 1)
+    assert facts["instances"] == 1
+    assert facts["vehicles"] == int(kind == "truck")
