@@ -167,9 +167,15 @@ writes `radiance`, tiles are assembled as they come and go straight into the pro
 scratch files. A run that states its `surroundings` gives the same values (to
 1 part in a million) and digital numbers. One that does not is lit by a first, smaller pass
 over the frame (at full size for a scene with glass or metal): its radiance differs slightly from
-the whole-image way (at most 2 parts in 10 000 in the cases measured), the same way everywhere.
-`summary.json` states the most it can be off (`surroundings_first_pass`), and warns above 1 part
-in 1000 of a band's mean. It needs the disk the product takes and memory that grows by
+the whole-image way (in most cases measured by parts in 10 000; by a few parts in 1000 with 1 sample a
+pixel). This is not noise: pixels move together, by amounts that differ from pixel to
+pixel and band to band. `summary.json` states the most it can be off
+(`surroundings_first_pass`) as a share of a band's mean and of a dark pixel (the 1st percentile
+of the band), and warns above 1 part in 1000 of the dark pixel. For dark water this means that
+its radiance may be off by that share of its own value, which is more than the share of the
+picture's average. Its digital numbers are not the same numbers as the whole-image way's: any
+change of radiance, however small, draws the noise anew, with the same statistics. `summary.json`
+of every run written this way has `"streamed": true`. It needs the disk the product takes and memory that grows by
 8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
 2048 x 1024 pixels and 2.0 GB for 2048 x 4096. With 5 bands from 450 to 2200 nm (363 transfer
 nodes), 4 samples and no stated surroundings, 2048 x 1024 pixels peaked at 2.6 GB (the check

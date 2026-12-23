@@ -14,6 +14,11 @@ proposed):
 - **Keyed noise groups** (WP-1.10h): the noise estimate is made per block from the tile's groups.
 - **Still held for every pixel**: the accumulator's two masks, which pixels are in shadow and
   the 8-bit picture, 8 bytes in all.
+- **The plan's memory** counts the blocks in work, the pixels' 8 bytes and the chunks a block
+  leaves unfinished: a row of them for each layer whose chunk side does not divide the block's
+  rows (for every layer of a blurred run, whose rows are written in runs of any length).
+- **Reading back** (picture, noise figures, glints, first-pass error) follows the chunks, so
+  each is decoded once a pass.
 - **Peak memory, measured** (step 4; 2048 columns, 3 bands, 8 samples, macOS footprint):
   1.85 GB at 1024 rows, 2.0 GB at 4096 rows. A block is assembled a few rows at a time, as a
   strip is; a whole block at once peaked near 3.7 GB.
@@ -38,14 +43,25 @@ they are rare). Glass does: `K_dir` is clipped at 1/pi pixel by pixel, and a coa
 holds some glass is clipped more than the fine pixels it stands for, so less is removed. So a
 scene with glass or metal gets its **first pass at full size and 4 samples** (small glass
 against a 64-sample run: 1.7e-4), every other scene the reduced pass of section 3. The bound
-of section 3 was never below what was observed, and 3 to 4 times it.
+of section 3 was never below what was observed; on those scenes it was 3 to 4 times that, but
+this is not a margin to count on (below).
 
 **The reported bound** is the larger of the differences at `K_iso = 0` and `K_iso = k`, where
 `k` is the largest isotropic-sky transfer of any pixel (at least 1), taken wavelength by
 wavelength before the band mean, at the corners and centre of a frame with per-pixel views. It
-is in `summary.json` (`surroundings_first_pass`) and the provenance, and becomes a warning
-above 1e-3 of a band's mean radiance. It bounds the radiance before the noise; a digital number
-can differ by one where the two radiances round apart.
+is in `summary.json` (`surroundings_first_pass`) and the provenance, as a share of the band's
+mean radiance and of a dark pixel (the 1st percentile of the band, from a regular sample of at
+most 65 536 pixels), and becomes a warning above 1e-3 of the dark pixel: relative to its own
+value a dark pixel, such as dark water, may be that far off, more than the picture's average.
+The margin of the bound is nearly zero for a pixel with `K_iso = k`: over 6 frames with
+per-pixel views the largest observed over bound was 1.0000, and in real runs it was 0.50 to
+0.998. The worst pixel's relative error was more than 5 times the bound's share of the band mean.
+
+It bounds the radiance before the noise. **Digital numbers are not bounded by it.** The Poisson
+sampler takes a number of random values that depends on its mean, so a tiny change of radiance
+gives a new noise pattern for the rest of that row's column group: the same statistics, not the
+same numbers. In the cases measured, up to 45 % of the digital numbers differed, by up to 46.
+The run's record says so (`digital_numbers`).
 
 **Step 6.** View layers and glint counts came with steps 4 and 5. A blurred run keeps **rows of
 tiles of band and photon radiance at the full traced width**, not tiles of a column group: each
