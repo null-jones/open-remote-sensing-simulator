@@ -1,7 +1,16 @@
 /** A server that cannot render: Simulate is off wherever it can be pressed, and says why. */
 import type { Page } from '@playwright/test';
 
-import { expect, freePort, saveExample, createProject, Server, shot, test } from './server';
+import {
+  createProject,
+  expect,
+  freePort,
+  nextTheme,
+  saveExample,
+  Server,
+  shot,
+  test,
+} from './server';
 
 const COMMAND = 'mise exec -- uv sync --locked --inexact --extra render';
 
@@ -75,6 +84,16 @@ test('a renderer installed meanwhile is noticed when the window gets focus', asy
   await page.goto(`${server.url}/p/flat/view3d`);
   await expect(note(page)).toBeVisible();
   await expect(simulate(page)).toBeDisabled();
+  // On a phone and in the light theme the way out still fits.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await nextTheme(page);
+  await note(page).getByRole('button', { name: 'About Renderer' }).click();
+  await expect(note(page).getByRole('button', { name: 'Copy command' })).toBeInViewport({
+    ratio: 1,
+  });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot(page, '63-no-renderer-390-light');
+  await page.keyboard.press('Escape');
   installed = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(note(page)).toHaveCount(0);
