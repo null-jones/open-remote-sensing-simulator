@@ -5,6 +5,7 @@ shapes what comes back. A new operation (rendering) adds one entry to :data:`TOO
 """
 
 import datetime
+import io
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -13,12 +14,19 @@ from typing import Any, Literal
 
 import anyio
 import mcp_types as types
-from pydantic import BaseModel, ConfigDict, Field
+from PIL import Image
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from orss.errors import AssetLibraryError, SpecLoadError, SpecValidationError
 from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
 from orss.services.catalog import PresetKind, get_preset, get_schema
+from orss.services.dataset_jobs import (
+    chip_picture_png,
+    contact_sheet_png,
+    dataset_report,
+    plan_project_dataset,
+)
 from orss.services.drafts import DraftStore, patch_draft
 from orss.services.geometry import (
     RunCheck,
@@ -743,6 +751,76 @@ def _start_run(context: Context, args: StartRun) -> types.CallToolResult:
     return results.result(data)
 
 
+class PlanDataset(_Args):
+    project: str = Project
+    dataset: str = Name
+
+
+class StartDataset(_Args):
+    project: str = Project
+    dataset: str = Name
+    confirm_long: StrictBool = Field(
+        default=False,
+        description="Only after the user agreed to a build estimated over 24 hours or needing "
+        "over half of the free disk.",
+    )
+
+
+class DatasetReportArgs(_Args):
+    job_id: str = Field(description="The job id start_dataset returned.", max_length=64)
+    cursor: str | None = Cursor
+
+
+class ViewChip(_Args):
+    job_id: str = Field(description="The job id start_dataset returned.", max_length=64)
+    chip: str = Field(description="A chip id of get_dataset_report, such as 00000.", max_length=8)
+
+
+def _picture(png: bytes) -> types.ImageContent:
+    """``png``, halved until it fits an image block."""
+    while len(png) > results.MAX_IMAGE_BYTES:
+        image = Image.open(io.BytesIO(png))
+        buffer = io.BytesIO()
+        image.resize((image.width // 2, image.height // 2)).save(buffer, "PNG")
+        png = buffer.getvalue()
+    return results.png_image(png)
+
+
+def _plan_dataset(context: Context, args: PlanDataset) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    try:
+        plan = plan_project_dataset(str(root), args.dataset)
+    except AssetLibraryError as exc:
+        raise _without_paths(exc) from None
+    return results.result(plan.model_dump(mode="json"))
+
+
+def _start_dataset(context: Context, args: StartDataset) -> types.CallToolResult:
+    status = context.runner.submit(
+        "dataset.build",
+        {"dataset": args.dataset, "confirm_long": args.confirm_long},
+        project=args.project,
+    )
+    data = _job(status)
+    if status.cost_estimate is not None:
+        data["estimate"] = status.cost_estimate.model_dump(mode="json")
+    data["next_step"] = f"watch_job, then get_dataset_report(job_id={status.job_id!r})"
+    return results.result(data)
+
+
+def _dataset_report(context: Context, args: DatasetReportArgs) -> types.CallToolResult:
+    report = dataset_report(context.runner, args.job_id, args.cursor)
+    images = []
+    if report.output is not None and report.chips and args.cursor is None:
+        images = [_picture(contact_sheet_png(context.runner, args.job_id))]
+    return results.result(report.model_dump(mode="json", exclude_defaults=False), images=images)
+
+
+def _view_chip(context: Context, args: ViewChip) -> types.CallToolResult:
+    png = chip_picture_png(context.runner, args.job_id, args.chip)
+    return results.result({"chip": args.chip}, images=[_picture(png)])
+
+
 def _list_jobs(context: Context, args: ListJobs) -> types.CallToolResult:
     listing = context.runner.list_jobs(
         project=args.project,
@@ -777,6 +855,8 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
         outputs_partial=status.outputs_partial or None,
     )
     images = []
+    if status.state == "succeeded" and status.operation == "dataset.build":
+        data["next_step"] = f"get_dataset_report(job_id={args.job_id!r})"
     if status.state == "succeeded":
         data["result"] = context.runner.result(args.job_id).result
         if status.operation == "render.run" and status.project and status.output_path:
@@ -960,8 +1040,9 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "get_schema",
-        "How to write a scene, sensor, atmosphere or run. Returns a minimal and a commented full "
-        "example to copy; detail=json_schema lists every field and bound. Use before writing.",
+        "How to write a scene, sensor, atmosphere, run or dataset. Returns a minimal and a "
+        "commented full example to copy; detail=json_schema lists every field and bound. Use "
+        "before writing.",
         GetSchema,
         _get_schema,
     ),
@@ -1085,5 +1166,37 @@ TOOLS: tuple[ToolSpec, ...] = (
         _cancel_job,
         read_only=False,
         needs_operations=True,
+    ),
+    ToolSpec(
+        "plan_dataset",
+        "What building a saved dataset document would make, its time and disk. Renders nothing.",
+        PlanDataset,
+        _plan_dataset,
+        operation="dataset.build",
+    ),
+    ToolSpec(
+        "start_dataset",
+        "Build a saved dataset of labelled image chips. Returns a job_id at once; hours for "
+        "large sets. Finished chips are kept, so starting again after a cancel or failure "
+        "resumes.",
+        StartDataset,
+        _start_dataset,
+        read_only=False,
+        operation="dataset.build",
+    ),
+    ToolSpec(
+        "get_dataset_report",
+        "Complete or not, for release or not and why, and what to do next; then the numbers, "
+        "chip ids by page and a contact sheet.",
+        DatasetReportArgs,
+        _dataset_report,
+        operation="dataset.build",
+    ),
+    ToolSpec(
+        "view_dataset_chip",
+        "One chip of a finished build as a picture with its vehicle boxes.",
+        ViewChip,
+        _view_chip,
+        operation="dataset.build",
     ),
 )

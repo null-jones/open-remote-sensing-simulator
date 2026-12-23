@@ -11,6 +11,7 @@ import orss
 from orss.api import (
     routes_catalog,
     routes_checks,
+    routes_datasets,
     routes_documents,
     routes_jobs,
     routes_products,
@@ -126,6 +127,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_catalog, "catalog"),
         (routes_documents, "projects"),
         (routes_jobs, "jobs"),
+        (routes_datasets, "datasets"),
         (routes_products, "products"),
         (routes_checks, "checks"),
         (routes_scene3d, "view3d"),

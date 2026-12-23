@@ -59,13 +59,14 @@ __all__ = [
     "strict_json",
 ]
 
-type DocumentKind = Literal["scene", "sensor", "atmosphere", "run"]
+type DocumentKind = Literal["scene", "sensor", "atmosphere", "run", "dataset"]
 
 KIND_DIRECTORIES: dict[str, str] = {
     "scene": "scenes",
     "sensor": "sensors",
     "atmosphere": "atmospheres",
     "run": "runs",
+    "dataset": "datasets",
 }
 """Directory name of each document kind under ``documents/`` (and ``revisions/``). A run
 document refers to ``scenes/<name>.yaml``, ``sensors/<name>.yaml`` or

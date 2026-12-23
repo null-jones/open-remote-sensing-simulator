@@ -35,6 +35,23 @@ def test_kept_tiles_give_the_same_values_as_building_for_the_points(
     assert kept.max() > 0
 
 
+def test_thinly_spread_tiles_are_built_on_the_second_visit_with_the_same_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """About 100 points in each of 484 tiles: once, they are done in groups and nothing is
+    kept; again, their tiles are built and kept."""
+    monkeypatch.setattr(_scatter, "STORE", _scatter._Store())  # empty, and this test's own
+    points = np.random.default_rng(4).uniform(0.0, 352.0, (48_000, 2))
+    field = Patches(seed=8, coverage=0.3)
+    first = field.evaluate(points)
+    grouped = _scatter.STORE.bytes
+    second = field.evaluate(points)
+    assert grouped < 0.2 * _scatter.STORE.bytes  # only the fullest tiles at once
+    assert np.array_equal(first, second)
+    assert np.array_equal(first, field.evaluate(points))
+    assert first.max() > 0
+
+
 def test_kept_shapes_are_not_pickled_and_the_cache_stays_within_its_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
