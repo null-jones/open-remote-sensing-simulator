@@ -608,6 +608,14 @@ def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]
         if name == "site.yml":  # WP-2.13b: only publishing is conditional, never the build
             assert [path for path, _ in conditions] == ["/jobs/deploy"]
             continue
+        # WP-2.14f: the Windows switch, and what depends on it (tests/test_release_workflow.py)
+        if name == "release.yml":
+            assert [path for path, _ in conditions] == [
+                "/jobs/build-windows",
+                "/jobs/assemble",
+                "/jobs/draft",
+            ]
+            continue
         if name != "ci.yml":
             assert conditions == []
             continue
@@ -617,14 +625,21 @@ def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]
         }
 
 
-def _jobs(all_workflows: dict[str, dict[Any, Any]]) -> list[dict[str, Any]]:
-    """Every job that runs the repository's code. The Pages deployment does not: it checks out
-    nothing and only publishes what the site's build job made (see the site tests below)."""
+#: Jobs that check out nothing: they only publish what another job made.
+NO_CHECKOUT = {("site.yml", "deploy"), ("release.yml", "draft")}
+#: Jobs that try a finished download: they must not have the development tools.
+NO_TOOLS = {("release.yml", f"smoke-{system}") for system in ("macos", "linux", "windows")}
+
+
+def _jobs(
+    all_workflows: dict[str, dict[Any, Any]], without: set[tuple[str, str]] = NO_CHECKOUT
+) -> list[dict[str, Any]]:
+    """Every job that runs the repository's code, without those of ``without``."""
     return [
         job
         for name, workflow in all_workflows.items()
         for key, job in workflow["jobs"].items()
-        if (name, key) != ("site.yml", "deploy")
+        if (name, key) not in without
     ]
 
 
@@ -632,7 +647,7 @@ def test_ci_uses_the_official_mise_action_with_install(
     all_workflows: dict[str, dict[Any, Any]],
 ) -> None:
     """WP-0.1 AC7: every job installs tools through jdx/mise-action, so CI matches mise.toml."""
-    for job in _jobs(all_workflows):
+    for job in _jobs(all_workflows, NO_CHECKOUT | NO_TOOLS):
         steps = [s for s in job["steps"] if s.get("uses", "").startswith("jdx/mise-action@")]
         assert len(steps) == 1
         assert steps[0].get("with", {}).get("install", True) is not False
@@ -642,7 +657,7 @@ def test_ci_pins_mise_to_the_project_minimum(
     all_workflows: dict[str, dict[Any, Any]], mise: dict[str, Any]
 ) -> None:
     """WP-0.1 AC7: CI uses the same mise version that mise.toml requires."""
-    for job in _jobs(all_workflows):
+    for job in _jobs(all_workflows, NO_CHECKOUT | NO_TOOLS):
         step = next(s for s in job["steps"] if s.get("uses", "").startswith("jdx/mise-action@"))
         assert str(step["with"]["version"]) == mise["min_version"]
 

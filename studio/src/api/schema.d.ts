@@ -303,6 +303,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/models/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch */
+        post: operations["fetchModels"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models/needed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Needed
+         * @description The published models the scene names and lacks, and what fetching them downloads.
+         */
+        get: operations["listNeededModels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations": {
         parameters: {
             query?: never;
@@ -1647,6 +1684,23 @@ export interface components {
             names?: string[];
         };
         /**
+         * FetchModels
+         * @description Either ``project`` and ``scene``, or ``models``.
+         */
+        FetchModels: {
+            /**
+             * Fine
+             * @default false
+             */
+            fine: boolean;
+            /** Models */
+            models?: string[];
+            /** Project */
+            project?: string | null;
+            /** Scene */
+            scene?: string | null;
+        };
+        /**
          * FieldError
          * @description One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.
          */
@@ -1958,9 +2012,10 @@ export interface components {
          *     ``worker_crashed``, ...). ``message`` says what was wrong and what would be valid;
          *     ``field_errors`` names the field paths; ``valid`` lists accepted names; ``details`` is the
          *     structured data of a :class:`~orss.errors.JobError` raised in the job (``path`` for
-         *     ``unsafe_job_output``), as bounded JSON. For a failed job, ``exception_type`` and ``detail``
-         *     (a bounded traceback or the end of the worker's output) and, for a crashed worker,
-         *     ``exit_code`` and ``signal`` say how it ended.
+         *     ``unsafe_job_output``) and, for a failed fetch of data or models, ``reason``
+         *     (:data:`~orss.errors.DataFailReason`), as bounded JSON. For a failed job, ``exception_type``
+         *     and ``detail`` (a bounded traceback or the end of the worker's output) and, for a crashed
+         *     worker, ``exit_code`` and ``signal`` say how it ended.
          */
         JobErrorInfo: {
             /** Code */
@@ -2455,6 +2510,69 @@ export interface components {
             /** Share */
             share?: number | null;
         };
+        /**
+         * MissingModel
+         * @description A published model the dataset's scenes name that has not been fetched.
+         */
+        MissingModel: {
+            /** Download Bytes */
+            download_bytes: number;
+            /**
+             * Fine
+             * @description Its finer level is needed too.
+             */
+            fine: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ModelNeeded
+         * @description A published model a scene names and lacks.
+         */
+        ModelNeeded: {
+            /** Author */
+            author: string;
+            /** Category */
+            category: string;
+            /**
+             * Download Bytes
+             * @description 0 if it is on this computer already.
+             */
+            download_bytes: number;
+            /**
+             * Fine
+             * @description The finer level (L1) is needed too.
+             */
+            fine: boolean;
+            /** Id */
+            id: string;
+            /** Licence */
+            licence: string;
+            /** Name */
+            name: string;
+            /** Source Url */
+            source_url: string;
+        };
+        /** ModelsNeeded */
+        ModelsNeeded: {
+            /** @description The fetch of models that is queued or running. */
+            job: components["schemas"]["JobStatus"] | null;
+            /** Models */
+            models: components["schemas"]["ModelNeeded"][];
+            /**
+             * Total Bytes
+             * @description What fetching them downloads.
+             */
+            total_bytes: number;
+            /**
+             * Unknown Paths
+             * @description Mesh files that are not there and that no fetch can bring.
+             * @default []
+             */
+            unknown_paths: string[];
+        };
         /** NoiseEstimate */
         NoiseEstimate: {
             /**
@@ -2815,6 +2933,12 @@ export interface components {
             free_disk_bytes: number;
             /** Held Out Assets */
             held_out_assets: string[];
+            /**
+             * Missing Models
+             * @description Published models to fetch before the build, which refuses without them.
+             * @default []
+             */
+            missing_models: components["schemas"]["MissingModel"][];
             /** Needs Confirm Long */
             needs_confirm_long: boolean;
             /** Next Step */
@@ -2828,6 +2952,12 @@ export interface components {
             recipes: {
                 [key: string]: number;
             };
+            /**
+             * Scenes Looked At
+             * @description Scenes read to find missing models; below chips, later ones may need more.
+             * @default 0
+             */
+            scenes_looked_at: number;
             /** Splits */
             splits: {
                 [key: string]: number;
@@ -4456,6 +4586,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaterialLibraryState"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    fetchModels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchModels"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listNeededModels: {
+        parameters: {
+            query: {
+                project: string;
+                scene: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelsNeeded"];
                 };
             };
             /** @description The request was refused. */

@@ -15,6 +15,7 @@ from orss.api import (
     routes_datasets,
     routes_documents,
     routes_jobs,
+    routes_models,
     routes_products,
     routes_scene3d,
     routes_studio,
@@ -25,6 +26,7 @@ from orss.api.security import MAX_BODY_BYTES, SecurityMiddleware
 from orss.services.data_jobs import register_data_operation
 from orss.services.errors_info import ServiceErrorInfo
 from orss.services.jobs import DEFAULT_REGISTRY, JobRunner, OperationRegistry
+from orss.services.model_jobs import register_models_operation
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
 from orss.services.studio import HELLO_PATH, StudioSession
@@ -114,6 +116,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
     if settings.test_operations:
         options["registry"] = OperationRegistry.with_builtins()
     register_data_operation(options.get("registry", DEFAULT_REGISTRY))
+    register_models_operation(options.get("registry", DEFAULT_REGISTRY))
     runner = JobRunner.for_workspace(
         workspace, max_concurrent=settings.max_concurrent_jobs, **options
     )
@@ -140,6 +143,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_products, "products"),
         (routes_checks, "checks"),
         (routes_data, "data"),
+        (routes_models, "models"),
         (routes_scene3d, "view3d"),
         (routes_studio, "studio"),
     ):

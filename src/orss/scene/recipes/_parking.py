@@ -358,9 +358,15 @@ def vehicle_models(
         return {}
     out = {}
     for kind, ids in VEHICLE_WORDS.items():
+        # the library's marked categories after the listed models, so that without a mark
+        # the order, and what a seed draws, stay as they were
+        marked = sorted(
+            i for i, a in library.assets.items()
+            if a.plays == "vehicles" and a.kind == kind and i not in ids
+        )  # fmt: skip
         fitting = [
             a
-            for a in (library.get(i, pixel_m) for i in ids)
+            for a in (library.get(i, pixel_m) for i in (*ids, *marked))
             if a is not None
             and a.length_m <= std.bay_depth_m + OVERHANG_M
             and a.width_m <= std.bay_width_m - CLEARANCE_M

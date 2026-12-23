@@ -135,9 +135,10 @@ class JobErrorInfo(_Model):
     ``worker_crashed``, ...). ``message`` says what was wrong and what would be valid;
     ``field_errors`` names the field paths; ``valid`` lists accepted names; ``details`` is the
     structured data of a :class:`~orss.errors.JobError` raised in the job (``path`` for
-    ``unsafe_job_output``), as bounded JSON. For a failed job, ``exception_type`` and ``detail``
-    (a bounded traceback or the end of the worker's output) and, for a crashed worker,
-    ``exit_code`` and ``signal`` say how it ended.
+    ``unsafe_job_output``) and, for a failed fetch of data or models, ``reason``
+    (:data:`~orss.errors.DataFailReason`), as bounded JSON. For a failed job, ``exception_type``
+    and ``detail`` (a bounded traceback or the end of the worker's output) and, for a crashed
+    worker, ``exit_code`` and ``signal`` say how it ended.
     """
 
     schema_version: int = JOB_SCHEMA_VERSION

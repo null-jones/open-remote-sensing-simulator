@@ -209,6 +209,7 @@ A product is a Zarr store under `outputs/`; its `product_id` is that path with `
 | `GET P/datasets/{name}/plan` | A [dataset](datasets.md)'s plan |
 | `GET /jobs/{job_id}/dataset`, `.../chips` | A built dataset (`cursor`) |
 | `GET /jobs/{job_id}/dataset/contact-sheet.png`, `.../chips/{chip}/overlay.png` | Its pictures |
+| `GET /models/needed?project=&scene=`, `POST /models/fetch` | The [published models](recipes.md#published-models) a scene lacks, and fetching them as a job |
 
 ### Studio
 

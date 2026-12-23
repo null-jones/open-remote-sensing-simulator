@@ -815,7 +815,28 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
                 tuple(_sorted(issues)),
                 _map_pixels(expanded, base_dir, scene_dir),
             )
+    if isinstance(scene, SceneSpec):
+        folder = base_dir / run.scene.path.rpartition("/")[0]
+        issues = _with_missing_models(issues, scene, folder, scene_source)
     raise SpecValidationError(_sorted(issues))
+
+
+def _with_missing_models(
+    issues: list[Issue], scene: SceneSpec, scene_dir: Path, source: str
+) -> list[Issue]:
+    """``issues`` with one ``missing_models`` in place of a "no file" for each mesh of a
+    published model that has not been fetched."""
+    from orss.services.models import missing_model_issues  # it reads documents through here
+
+    missing = missing_model_issues(scene, scene_dir)
+    if not missing:
+        return issues
+    kept = [
+        i
+        for i in issues
+        if not (i.code is IssueCode.REFERENCE_NOT_FOUND and "assets/" in i.message)
+    ]
+    return [*with_source(missing, source), *kept]
 
 
 def _sorted(issues: Sequence[Issue]) -> list[Issue]:
