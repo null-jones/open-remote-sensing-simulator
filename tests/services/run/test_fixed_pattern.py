@@ -19,9 +19,7 @@ from numpy.typing import NDArray
 from orss.factory.chip import export_chip
 from orss.instrument import (
     analytic_snr,
-    band_set_from_spec,
     calibration,
-    detector_parameters_from_spec,
     make_dark_current_map,
     make_offset_map,
     make_prnu_map,
@@ -34,7 +32,7 @@ from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
 from .conftest import RunWriter, plate_scene, sensor_document
-from .test_streamed import _files, _layers, _same_products
+from .test_streamed import _layers, _same_products
 
 #: two column groups of the detector, so that a tile's first column matters
 COLS = 300
