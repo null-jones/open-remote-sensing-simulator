@@ -16,6 +16,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from numpy.typing import NDArray
 
+from orss import _os
 from orss.core import SpectralGrid
 from orss.errors import (
     InvalidGridError,
@@ -627,7 +628,9 @@ def load_pack(
         exc.args = (f"{path}: {exc.args[0]}", *exc.args[1:])
         raise
     except FileNotFoundError as exc:
-        raise PackNotFoundError(f"no pack file at {str(path)!r}: {exc.strerror or exc}") from exc
+        raise PackNotFoundError(
+            f"no pack file at {_os.shown(path)}: {exc.strerror or exc}"
+        ) from exc
     except (
         KeyError,
         TypeError,

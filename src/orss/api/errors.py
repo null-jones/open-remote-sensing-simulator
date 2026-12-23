@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from orss import _os
 from orss.errors import OrssError
 from orss.services._common import escape_text
 from orss.services.errors_info import FieldError, ServiceErrorInfo, error_info
@@ -241,7 +242,7 @@ def error_response(status: int, info: ServiceErrorInfo) -> JSONResponse:
 def _scrub(value: Any, roots: tuple[str, ...]) -> Any:
     if isinstance(value, str):
         for root in roots:
-            value = value.replace(root, "<workspace>")
+            value = _os.replace_path(value, root, "<workspace>")
         return value
     if isinstance(value, list):
         return [_scrub(v, roots) for v in value]

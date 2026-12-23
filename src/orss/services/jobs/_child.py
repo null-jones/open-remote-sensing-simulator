@@ -75,7 +75,7 @@ def prepare_output_dir(record: JobRecord, jobs_root: Path) -> tuple[Path | None,
         if str(expected) != record.output_dir:
             raise UnsafeJobOutputError(
                 f"output directory {record.output_dir!r} does not match the project layout "
-                f"{str(expected)!r}"
+                f"{_os.shown(expected)}"
             )
         if record.project_id is not None and current_project_id(record.project_root) != (
             record.project_id

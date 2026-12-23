@@ -342,6 +342,10 @@ the Python renderer makes the images (the Rust core is not built there yet). Wha
 - `orss dataset build` runs the build in a second process. Ctrl+C reaches both, but ending the
   first process alone (from Task Manager, say) leaves the build running, and only a crash of the
   renderer is reported as such.
+- Windows does not pass on a variable that is set to nothing, so `ORSS_ASSET_LIBRARY=` and its
+  like do not mean "none" there: it is as if the variable were not set.
+- A folder cannot be synced to disk, so after a power failure a file just renamed into place may
+  be missing. A power failure is the only way to lose it.
 - A file that another program has open cannot be replaced or removed at once, so ORSS tries for
   about two seconds before it gives up. Close viewers of an output before `--overwrite`.
 - Data beside the checkout is used by itself only when it lies under your home directory: the

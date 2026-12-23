@@ -13,6 +13,7 @@ from typing import BinaryIO
 
 import pyarrow as pa
 
+from orss import _os
 from orss.errors import OrssError, PackExistsError, PackWriteError
 
 
@@ -35,10 +36,10 @@ def _check_target(target: Path, *, overwrite: bool) -> None:
     except FileNotFoundError:
         return
     if stat.S_ISLNK(info.st_mode):
-        raise PackWriteError(f"refusing to write through the symbolic link {str(target)!r}")
+        raise PackWriteError(f"refusing to write through the symbolic link {_os.shown(target)}")
     if not stat.S_ISREG(info.st_mode):
         raise PackWriteError(
-            f"{str(target)!r} exists and is not a regular file (a directory?); "
+            f"{_os.shown(target)} exists and is not a regular file (a directory?); "
             "give the name of the pack file"
         )
     if not overwrite:
@@ -82,7 +83,7 @@ def atomic_write(target: Path, write: Callable[[BinaryIO], None], *, overwrite: 
     except OSError as exc:
         if isinstance(exc, OrssError):
             raise
-        raise PackWriteError(f"cannot write {str(target)!r}: {exc}") from exc
+        raise PackWriteError(f"cannot write {_os.shown(target)}: {exc}") from exc
     try:
         with os.fdopen(fd, "wb") as handle:
             write(handle)
@@ -94,5 +95,5 @@ def atomic_write(target: Path, write: Callable[[BinaryIO], None], *, overwrite: 
             temporary.unlink()
         if isinstance(exc, OrssError) or not isinstance(exc, OSError | pa.ArrowException):
             raise
-        raise PackWriteError(f"cannot write {str(target)!r}: {exc}") from exc
+        raise PackWriteError(f"cannot write {_os.shown(target)}: {exc}") from exc
     _fsync_directory(target.parent)

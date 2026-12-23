@@ -82,7 +82,7 @@ def _explain_at(exc: OSError, directory: int, part: str, relative: str) -> FileP
     return _explain(exc, relative)
 
 
-def _case_problem(directory: int, part: str, relative: str) -> FileProblem | None:
+def _case_problem(directory: int | Path, part: str, relative: str) -> FileProblem | None:
     """A problem if ``part`` is not spelled exactly like its entry in ``directory``.
 
     A case-sensitive file system never opens a misspelled name, so a cheap probe
@@ -92,7 +92,10 @@ def _case_problem(directory: int, part: str, relative: str) -> FileProblem | Non
     if swapped == part:
         return None
     try:
-        os.stat(swapped, dir_fd=directory, follow_symlinks=False)
+        if isinstance(directory, Path):
+            (directory / swapped).lstat()
+        else:
+            os.stat(swapped, dir_fd=directory, follow_symlinks=False)
     except OSError:
         return None
     with os.scandir(directory) as entries:
@@ -130,6 +133,10 @@ def read_regular_file(path: Path, limit: int) -> bytes:
     try:
         fd = os.open(path, _BASE_FLAGS | _NONBLOCK)
     except OSError as exc:
+        if isinstance(exc, PermissionError) and path.is_dir():  # Windows
+            raise FileProblem(
+                IssueCode.INVALID_PATH, f"{_short(path.name)!r} is not a regular file"
+            ) from None
         raise _explain(exc, path.name) from None
     try:
         return _read_fd(fd, path.name, limit)
@@ -137,6 +144,28 @@ def read_regular_file(path: Path, limit: int) -> bytes:
         raise _explain(exc, path.name) from None
     finally:
         os.close(fd)
+
+
+def _read_by_path(base_dir: Path, parts: list[str], relative: str, limit: int) -> bytes:
+    """:func:`read_relative_file` where files cannot be opened relative to a directory
+    (Windows): each component is checked by its path before the file is opened, so a
+    component swapped in between is not caught."""
+    target = base_dir
+    for part in parts:
+        parent, target = target, target / part
+        try:
+            os.lstat(target)
+        except OSError as exc:
+            raise _explain(exc, relative) from None
+        if target.is_symlink() or target.is_junction():
+            raise _explain(OSError(errno.ELOOP, "symbolic link"), relative)
+        if (problem := _case_problem(parent, part, relative)) is not None:
+            raise problem
+    if not target.resolve().is_relative_to(base_dir.resolve()):
+        raise FileProblem(
+            IssueCode.INVALID_PATH, f"{_short(relative)!r} leaves the document's directory"
+        )
+    return read_regular_file(target, limit)
 
 
 def read_relative_file(base_dir: Path, relative: str, limit: int) -> bytes:
@@ -151,12 +180,7 @@ def read_relative_file(base_dir: Path, relative: str, limit: int) -> bytes:
     """
     parts = relative.split("/")
     if os.open not in os.supports_dir_fd or not _NOFOLLOW:  # pragma: no cover - Windows
-        target = base_dir.joinpath(*parts)
-        if target.is_symlink() or not target.resolve().is_relative_to(base_dir.resolve()):
-            raise FileProblem(
-                IssueCode.INVALID_PATH, f"{_short(relative)!r} leaves the document's directory"
-            )
-        return read_regular_file(target, limit)
+        return _read_by_path(base_dir, parts, relative, limit)
     try:
         directory = os.open(base_dir, _BASE_FLAGS | _DIRECTORY)
     except OSError as exc:

@@ -33,7 +33,7 @@ _OPEN_DIR = os.O_RDONLY | _os.O_DIRECTORY | _os.O_NOFOLLOW | _os.O_CLOEXEC
 
 def _parts(path: Path) -> tuple[str, ...]:
     if not path.is_absolute():
-        raise UnsafeJobOutputError(f"output path {str(path)!r} must be absolute")
+        raise UnsafeJobOutputError(f"output path {_os.shown(path)} must be absolute")
     return path.parts[1:]
 
 
@@ -43,7 +43,7 @@ def _open_component(fd: int, part: str, path: Path) -> int:
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise UnsafeJobOutputError(
-                f"refusing output path {str(path)!r}: component {part!r} is a symbolic link or "
+                f"refusing output path {_os.shown(path)}: component {part!r} is a symbolic link or "
                 "not a directory; outputs must stay inside their directory (was it replaced "
                 "while the job ran?)"
             ) from exc
@@ -157,19 +157,22 @@ def check_free_output_dir(path: Path, jobs_root: Path, *, check_empty: bool) -> 
         )
     if real == home or real in home.parents:
         raise UnsafeJobOutputError(
-            f"output_dir {str(real)!r} is the home directory or one of its parents; give a "
+            f"output_dir {_os.shown(real)} is the home directory or one of its parents; give a "
             "new or empty directory below it"
         )
     if real == jobs or jobs in real.parents or real in jobs.parents:
         raise UnsafeJobOutputError(
-            f"output_dir {str(real)!r} overlaps the jobs directory {str(jobs)!r}; choose another"
+            f"output_dir {_os.shown(real)} overlaps the jobs directory {_os.shown(jobs)}; "
+            "choose another"
         )
     if real.exists():
         if not real.is_dir():
-            raise UnsafeJobOutputError(f"output_dir {str(real)!r} exists and is not a directory")
+            raise UnsafeJobOutputError(
+                f"output_dir {_os.shown(real)} exists and is not a directory"
+            )
         if check_empty and any(real.iterdir()):
             raise UnsafeJobOutputError(
-                f"output_dir {str(real)!r} is an existing directory that is not empty; give a "
+                f"output_dir {_os.shown(real)} is an existing directory that is not empty; give a "
                 "new or empty directory (jobs never write into existing data), or run the job "
                 "in a project, where outputs get a directory of their own"
             )

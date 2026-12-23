@@ -285,7 +285,7 @@ class TableCache:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise CacheDirectoryError(
-                f"cache directory {str(path)!r} is not a directory and cannot be created: {exc}"
+                f"cache directory {_os.shown(path)} is not a directory and cannot be created: {exc}"
             ) from exc
         self._directory = path
         # Per-key locks for get_or_compute. ``_registry_lock`` guards only the dict and the
@@ -315,7 +315,7 @@ class TableCache:
             return []
         except OSError as exc:
             raise CacheDirectoryError(
-                f"cache directory {str(self._directory)!r} cannot be listed: {exc}"
+                f"cache directory {_os.shown(self._directory)} cannot be listed: {exc}"
             ) from exc
 
     def _is_current(self, key: str) -> bool:
@@ -476,7 +476,9 @@ class TableCache:
         )
         path = self._path(key)
         if path.is_symlink():
-            raise CacheEntryPathError(f"cache entry {str(path)!r} is a symlink; refusing to write")
+            raise CacheEntryPathError(
+                f"cache entry {_os.shown(path)} is a symlink; refusing to write"
+            )
         arrays = _entry_arrays(tables, key, backend_class)
         tmp_name: str | None = None
         try:
@@ -490,7 +492,7 @@ class TableCache:
         except OSError as exc:
             self._discard(tmp_name)
             raise CacheStoreError(
-                f"cannot store cache entry {str(path)!r}: {exc}; the tables themselves are "
+                f"cannot store cache entry {_os.shown(path)}: {exc}; the tables themselves are "
                 "unaffected"
             ) from exc
         except BaseException:

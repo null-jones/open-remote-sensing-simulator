@@ -270,8 +270,7 @@ class _Scrub:
 
     def text(self, value: str) -> str:
         for needle, name in self._pairs:
-            if needle in value:
-                value = value.replace(needle, name)
+            value = _os.replace_path(value, needle, name)
         return value
 
     def json(self, value: JsonValue) -> JsonValue:

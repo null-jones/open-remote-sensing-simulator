@@ -168,7 +168,7 @@ class JobStore:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise InvalidJobRequestError(
-                f"cannot use {str(path)!r} as the jobs directory: {exc}. Give a writable "
+                f"cannot use {_os.shown(path)} as the jobs directory: {exc}. Give a writable "
                 "directory (it is created if missing)"
             ) from exc
         self.root = path
@@ -215,7 +215,8 @@ class JobStore:
                 (self.root / name).mkdir(exist_ok=True)
         except OSError as exc:
             raise JobStorageError(
-                f"cannot prepare the jobs directory {str(self.root)!r}: {exc}. It must be writable",
+                f"cannot prepare the jobs directory {_os.shown(self.root)}: {exc}. It must "
+                "be writable",
                 details={"path": str(self.root), "os_error": f"{type(exc).__name__}: {exc}"},
             ) from exc
 
@@ -230,7 +231,7 @@ class JobStore:
             ]
         if legacy:
             raise CorruptJobStateError(
-                f"{str(self.root)!r} holds jobs written by an older version of ORSS (schema "
+                f"{_os.shown(self.root)} holds jobs written by an older version of ORSS (schema "
                 f"version 1, no .config.json); this version reads schema version "
                 f"{JOB_SCHEMA_VERSION} and cannot use them. Use a new jobs directory, or "
                 "remove the old one if its jobs are not needed"
@@ -422,16 +423,18 @@ class JobStore:
             raw = read_untrusted(path, what, limit)
         except ProductNotFoundError:
             raise CorruptJobStateError(
-                f"{what} file {str(path)!r} is missing; the job directory is damaged. Remove "
+                f"{what} file {_os.shown(path)} is missing; the job directory is damaged. Remove "
                 "the directory if the job is not needed"
             ) from None
         except LimitExceededError:
             raise CorruptJobStateError(
-                f"{what} file {str(path)!r} is larger than the limit of {limit} bytes and is "
+                f"{what} file {_os.shown(path)} is larger than the limit of {limit} bytes and is "
                 "not read"
             ) from None
         except (OSError, ProductError) as exc:
-            raise CorruptJobStateError(f"{what} file {str(path)!r} cannot be read: {exc}") from exc
+            raise CorruptJobStateError(
+                f"{what} file {_os.shown(path)} cannot be read: {exc}"
+            ) from exc
         text = raw.decode("utf-8", errors="replace")
         try:
             document = json.loads(text)
@@ -441,7 +444,7 @@ class JobStore:
             version = document.get("schema_version")
             if isinstance(version, int) and version != JOB_SCHEMA_VERSION:
                 raise CorruptJobStateError(
-                    f"{what} file {str(path)!r} has schema_version {version}; this version of "
+                    f"{what} file {_os.shown(path)} has schema_version {version}; this version of "
                     f"ORSS reads schema_version {JOB_SCHEMA_VERSION}"
                     + (
                         " (written by an older version: those jobs cannot be read; use a new "
@@ -457,7 +460,8 @@ class JobStore:
             first = exc.errors()[0]
             where = ".".join(str(p) for p in first["loc"]) or "(whole file)"
             raise CorruptJobStateError(
-                f"{what} file {str(path)!r} is truncated or invalid at {where}: {first['msg']}. "
+                f"{what} file {_os.shown(path)} is truncated or invalid at {where}: "
+                f"{first['msg']}. "
                 "The file is left as it is; remove the job directory if the job is not needed"
             ) from exc
 

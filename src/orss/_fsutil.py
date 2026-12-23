@@ -406,6 +406,8 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
     try:
         fd = _os.open(path, os.O_RDONLY | _os.O_NOFOLLOW | O_BINARY | O_NONBLOCK)
     except OSError as exc:
+        if isinstance(exc, PermissionError) and stat.S_ISDIR(info.st_mode):  # Windows
+            raise UnsafePathError(f"{what} {Path(path).name!r} is not a regular file") from exc
         if exc.errno == errno.ELOOP:
             raise UnsafePathError(f"refusing to read {what} through a symlink") from exc
         raise access_error(exc, what, path, verb="open") from exc

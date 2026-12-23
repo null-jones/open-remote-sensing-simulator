@@ -33,6 +33,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from orss import _os
 from orss._fsutil import atomic_file, atomic_write, check_path_arg, read_untrusted
 from orss.errors import (
     CorruptRevisionError,
@@ -761,8 +762,11 @@ def require_readable(layout: Layout, kind: str, name: str) -> None:
     try:
         if path.is_symlink() or not path.is_file():
             return
-        with path.open("rb") as handle:
-            handle.read(1)
+        descriptor = _os.open(path, os.O_RDONLY)  # waits out a writer on Windows
+        try:
+            os.read(descriptor, 1)
+        finally:
+            os.close(descriptor)
     except FileNotFoundError:
         return
     except OSError as exc:

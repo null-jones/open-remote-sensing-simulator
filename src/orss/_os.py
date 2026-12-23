@@ -52,6 +52,7 @@ __all__ = [
     "clone_or_copy",
     "close",
     "ended_by",
+    "entry_stat",
     "forget",
     "fork_sleeper",
     "fstat",
@@ -78,7 +79,9 @@ __all__ = [
     "rename",
     "rename_at",
     "replace",
+    "replace_path",
     "run_apart",
+    "shown",
     "signal_group_leader",
     "spawn_watcher",
     "spawn_with_lock",
@@ -191,6 +194,18 @@ if sys.platform != "win32":
         """What ended a process with this exit code, or ``None`` if it ended by itself."""
         return signal.Signals(-code).name if code < 0 else None
 
+    def entry_stat(entry: "os.DirEntry[str]") -> os.stat_result:
+        """The status of a directory entry, not following a link."""
+        return entry.stat(follow_symlinks=False)
+
+    def shown(path: object) -> str:
+        """``path`` quoted, as a message shows it."""
+        return repr(str(path))
+
+    def replace_path(text: str, path: str, name: str) -> str:
+        """``text`` with every mention of ``path`` replaced by ``name``."""
+        return text.replace(path, name)
+
     def rename_at(source: str, target: str, *, dir_fd: int) -> None:
         """Rename ``source`` over ``target`` inside an open directory."""
         os.rename(source, target, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
@@ -213,7 +228,10 @@ if sys.platform != "win32":
 
     def remove_tree(path: str | os.PathLike[str], *, ignore_errors: bool = False) -> None:
         """``shutil.rmtree``."""
-        shutil.rmtree(path, ignore_errors=ignore_errors)
+        if ignore_errors:
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            shutil.rmtree(path)
 
     def release_frames(exc: BaseException) -> None:
         """Nothing to do: an open or mapped file does not stop its removal here."""
@@ -873,6 +891,23 @@ else:  # pragma: no cover - measured by the Windows CI job only
         a crash shows (an NTSTATUS error code); a process ended from outside looks like one
         that exited."""
         return f"exit code 0x{code:08X}" if code >= 0xC000_0000 else None
+
+    def entry_stat(entry: "os.DirEntry[str]") -> os.stat_result:
+        """The status of a directory entry, not following a link. By its path: Windows'
+        ``DirEntry.stat`` leaves the device and the file's identity zero."""
+        return os.lstat(entry.path)
+
+    def shown(path: object) -> str:
+        """``path`` quoted, as a message shows it: with its backslashes single, so that it can
+        be read and copied."""
+        return repr(str(path)).replace("\\\\", "\\")
+
+    def replace_path(text: str, path: str, name: str) -> str:
+        """``text`` with every mention of ``path`` replaced by ``name``, also where it was
+        written with doubled backslashes (in a ``repr``) or with forward slashes."""
+        for form in (repr(path)[1:-1], path, path.replace("\\", "/")):
+            text = text.replace(form, name)
+        return text
 
     def is_group_leader(pid: int) -> bool:
         """True if a process ``pid`` is running. Windows cannot say whose it is; callers ask

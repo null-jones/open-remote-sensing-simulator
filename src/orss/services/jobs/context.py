@@ -284,7 +284,8 @@ class JobContext:
             return
         if not same_directory(self.output_dir, self.output_dir_fd):
             raise UnsafeJobOutputError(
-                f"the output directory {str(self.output_dir)!r} is no longer the directory this "
+                f"the output directory {_os.shown(self.output_dir)} is no longer the "
+                "directory this "
                 "job was given (it was replaced, moved or made a symbolic link while the job "
                 "ran); stopping so that nothing is written outside it"
             )
