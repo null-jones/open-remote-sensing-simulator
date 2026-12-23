@@ -4,6 +4,9 @@
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
+The asset library of 3D models is not public yet. Everything on this page works without it, with
+simple shapes: cars are boxes and trees are spheres.
+
 ```bash
 orss scene new car-park --bays 60 --condition 0.6 --seed 3 --out car_park.yaml
 orss scene new lawn --width-m 30 --depth-m 22 --set bare_soil=0.15 --project demo --name turf

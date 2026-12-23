@@ -170,7 +170,7 @@ assert provenance.spectra[0].license == "CC0-1.0"
 * `orss_product` holds `format` (`orss.product`), `format_version` (1) and the ordered list
   of layer names.
 * `provenance` (group attribute) is the provenance block as JSON.
-* `georeference` is an opaque JSON object the caller supplies (the geometry work packages will
+* `georeference` is an opaque JSON object the caller supplies (later georeferencing work will
   define its content), stored and returned unchanged; `null` if none was given.
 * Each array's `orss_layer` attribute holds `kind`, `unit`, `nodata` (`"NaN"` for float
   layers, an integer, or null), `description`, `source_dtype` and `bands`

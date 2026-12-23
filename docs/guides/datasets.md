@@ -130,7 +130,7 @@ numbers are turned back into radiance with one linear calibration per band
     reflectance = radiance * reflectance_per_radiance
 
 where the last factor is the run's own, pi / (E_toa cos(solar zenith)), E_toa being the band's
-solar irradiance above the atmosphere. There is **no optical blur or motion blur** (WP-1.7d):
+solar irradiance above the atmosphere. There is **no optical blur or motion blur**:
 images are sharper than a real camera's. The renderer's sampling noise comes on top of the sensor's; `chip.json` gives
 both for the median sunlit and shadowed pixel. The renderer's figure is its own upper estimate.
 

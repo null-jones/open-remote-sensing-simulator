@@ -20,6 +20,10 @@ mise exec -- uv run orss serve --workspace ~/orss-workspace
 Then open <http://127.0.0.1:8000/>. Ctrl+C stops the server. The workspace folder is created
 if it is not there; it holds your projects.
 
+The **Car park example** needs measured spectra, which are not in the repository.
+[Get them](getting-started.md#2-get-the-spectra) into `data/openspeclib/v0.3.0/` before you start
+the server. It finds them there by itself and says so.
+
 Already have the checkout? `git pull`, then the last three commands. If the browser says the
 Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add
 `--port 8010`.
@@ -53,8 +57,9 @@ reached.
 2. **Simulate**, top right: a preview of the saved run.
 3. **Open image** when it ends, then click a pixel for its spectrum.
 
-The car park takes spectra from a material pack: start the server with `ORSS_MATERIAL_PACK` (a
-saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
+The car park takes spectra from a material pack: an OpenSpecLib release in
+`data/openspeclib/` (see above), or what `ORSS_MATERIAL_PACK` (a saved pack) or
+`ORSS_OPENSPECLIB_DIR` (a release folder) names. Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
 
 The car park is written by the [car park recipe](recipes.md) as the example is made. With

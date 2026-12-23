@@ -47,6 +47,13 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 }
 ```
 
+### Spectra
+
+Unlike `orss serve`, `orss mcp` does not look for data by itself. For scenes that use measured
+spectra, such as the car park, set `ORSS_OPENSPECLIB_DIR` to the release folder
+([getting it](getting-started.md#2-get-the-spectra)) in the server's environment; in Claude
+Desktop that is an `env` block beside `command` and `args`.
+
 ## Tools
 
 | Tool | What it does |

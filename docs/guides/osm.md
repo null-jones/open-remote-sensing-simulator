@@ -147,15 +147,19 @@ scene document and a report; command line and Studio come later. The same input 
 the same scene. Ground, roads and buildings are built; vegetation and car parks come next.
 
 ```python
+import json
+import pathlib
+
 from orss.osm import read_osm
 from orss.services.osm_scene import scene_from_extract
 
 extract = read_osm("extract.xml")  # a saved extract of the place
 built = scene_from_extract(extract, (52.1158, 5.1303, 52.1199, 5.1370), seed=7)
-pathlib.Path("scene.json").write_text(json.dumps(built.document))  # then: orss check scene.json
+pathlib.Path("scene.json").write_text(json.dumps(built.document))
 ```
 
-(With `import json, pathlib`; the box is south, west, north, east in degrees, and `built.report`
+To simulate it, write a [run document](specs.md#run) that names `scene.json`, a sensor and an
+atmosphere, and check that with `orss check`. (The box is south, west, north, east in degrees, and `built.report`
 lists what was assumed and what was left out.)
 
 - The origin is the centre of the bbox. Every feature that touches it is kept, buildings whole.
