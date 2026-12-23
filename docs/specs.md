@@ -617,8 +617,15 @@ either end (`out_of_range` at the centre otherwise; the message gives the allowe
 band's shape). The minimum FWHM is 3 times the run's minimum grid step (0.001 nm), so that the
 grid derived for any accepted band (step FWHM / 3) is valid. The document keeps bands in
 the order written; `SensorSpec.band_table()` returns them sorted by centre (then id), each with
-its shape order. Tabulated (measured) response functions will be added as an option of a band
-list.
+its shape order. 
+**Tabulated response.** A listed band may give `response: {wavelength_nm: [...],
+relative_response: [...]}` instead of a shape: linear between the entries, zero outside, 2 to 20 000
+points, at least 0 everywhere and below half its maximum at both ends. `center_nm` and `fwhm_nm`
+are still required; they label the band and must be within a tenth of its width of the table's
+half-maximum midpoint and width. Its support runs from the first to the last point at 2⁻ᴸ of the
+peak or more, widened so that each side leaves out at most 2⁻⁽ᴸ⁺²⁾ of the integral, so that a low
+floor of leakage is inside the grid. Band averages use the projected rule on such bands
+([spectral](physics/spectral.md)).
 
 **Native pixel size.** A listed band may give `native_gsd_m`, the ground size of its own pixel
 where it is coarser than the camera's (Sentinel-2's 20 and 60 m bands on a 10 m image): the band is
@@ -678,12 +685,16 @@ or above the full well (`detector_saturation`); full well / gain above 2^bits �
 | `sentinel2a_msi`, `sentinel2b_msi`, `sentinel2c_msi` | ESA SentiWiki, S2 Mission, Spectral Resolution, Tables 3 and 4 (reflecting S2-SRF COPE-GSEG-EOPG-TN-15-0007 issue 4.0) |
 | `landsat8_oli` | Barsi et al. (2014), *Remote Sensing* 6(10):10232, Table 4 (centre and bandwidth columns) |
 | `generic_vnir_swir_10nm` | Synthetic: 211 Gaussian bands, 400 to 2500 nm every 10 nm, 10 nm FWHM, illustrative SWIR-capable detector |
+| `wyvern_dragonette_001` to `_005` | Wyvern's published response curves; detector and blur assumed ([sensor presets](sensors.md)) |
+| `worldview_legion` | Published band edges, GSD and orbit; shapes assumed ([sensor presets](sensors.md)) |
+| `safran_seeing230_ident` | Published optics; multispectral bands and detector assumed ([sensor presets](sensors.md)) |
 
 Sentinel-2 centres are response barycentres ("equivalent wavelengths"); Landsat centres are
 FWHM midpoints. The Sentinel-2 and Landsat presets use order-8 super-Gaussians. They are nominal
 approximations, not the measured spectral response functions; ESA's published bandwidths for B8
 and B12 differ between its own tables. Preset cameras cover a 256-pixel chip, not the full
-swath. The real-sensor presets have no aperture, so a run cannot ask them for `dn`.
+swath. The Sentinel-2, Landsat 8 and WorldView Legion presets have no aperture, so a run cannot
+ask them for `dn`.
 
 **Blur and pixel sizes in the presets.** Sentinel-2A, B and C: system MTF at Nyquist per band and
 direction as measured in flight in 2025 (ESA, L1C Data Quality Report, October 2026, issue 128.0,

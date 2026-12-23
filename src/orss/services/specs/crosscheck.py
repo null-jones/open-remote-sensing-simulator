@@ -342,7 +342,8 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
             f"/outputs/{index}",
             IssueCode.MISSING_DEPENDENCY,
             "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
-            "add it to the sensor or remove 'dn' (the real-sensor presets have none)",
+            "add it to the sensor or remove 'dn' (the Sentinel-2, Landsat and WorldView presets "
+            "have none)",
             "dn",
         )
     ]

@@ -48,8 +48,9 @@ EXAMPLE_NOTES: dict[str, str] = {
     "atmosphere": _SHARED_NOTE,
     "run": _SHARED_NOTE
     + " To switch a run from a document to a preset with a merge patch, delete the path: "
-    '{"sensor": {"preset": "landsat8_oli", "path": null}}. The real-sensor presets have no '
-    "aperture, so a run using one cannot ask for dn; generic_vnir_swir_10nm has one.",
+    '{"sensor": {"preset": "landsat8_oli", "path": null}}. The Sentinel-2, Landsat and '
+    "WorldView presets have no aperture, so a run using one cannot ask for dn; the Wyvern, "
+    "Safran and generic presets have one.",
 }
 
 GUIDE = """\

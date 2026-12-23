@@ -18,6 +18,7 @@ New here? Read [getting-started.md](getting-started.md).
 | Page | For whom |
 |---|---|
 | [Spec documents](specs.md) | Writing scene, sensor, atmosphere and run files |
+| [Sensor presets](sensors.md) | The sensors that ship, and what in each is published or assumed |
 | [Examples](../examples/README.md) | Copying a working file |
 | [Recipes](recipes.md) | A car park or a lawn from a few numbers |
 | [OpenStreetMap](osm.md) | A scene from a saved map extract (Python only) |
