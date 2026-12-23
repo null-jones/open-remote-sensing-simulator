@@ -8,6 +8,7 @@ does that. It does not run on Windows, where the real calls are tested.
 import ctypes
 import errno
 import importlib.util
+import io
 import os
 import stat
 import subprocess
@@ -515,6 +516,44 @@ def test_what_held_the_name_and_is_already_gone_is_tried_again(
     assert refused
     assert (tmp_path / "t" / "who").read_text() == "NEW"
     assert [path.name for path in tmp_path.iterdir()] == ["t"]
+
+
+@pytest.mark.parametrize("failure", ["resume", "no thread", "open"])
+def test_a_job_that_cannot_be_resumed_is_an_error_not_a_job_that_never_ends(
+    windows: Any, tmp_path: Path, failure: str
+) -> None:
+    name, answer = {
+        "resume": ("_resume_thread", 0xFFFFFFFF),
+        "open": ("_open_thread", 0),
+        "no thread": ("_first_thread", 0),
+    }[failure]
+    setattr(windows, name, lambda *_: answer)
+    with (tmp_path / "log").open("wb") as log, (tmp_path / "lock").open("wb") as lock:
+        command = [sys.executable, "-c", "import time; time.sleep(60)"]
+        with pytest.raises(OSError, match=r"error|resume"):
+            windows.ProcessGroup(command, lock.fileno(), log=log, cwd=tmp_path)
+    (pid,) = windows.kernel.jobs
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_a_junction_is_a_link(windows: Any) -> None:
+    for tag, linked in ((0xA0000003, True), (0xA000000C, True), (0, False)):
+        info = types.SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=tag)
+        assert windows.is_link(info) is linked
+
+
+def test_utf8_output_keeps_how_errors_are_handled(
+    windows: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    written = io.BytesIO()
+    stream = io.TextIOWrapper(written, encoding="ascii", errors="backslashreplace")
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(sys, "stderr", stream)
+    windows.utf8_output()
+    stream.write("\udcff")
+    stream.flush()
+    assert written.getvalue() == b"\\udcff"
 
 
 def test_touching_a_marker(windows: Any, tmp_path: Path) -> None:

@@ -35,7 +35,7 @@ def _check_target(target: Path, *, overwrite: bool) -> None:
         info = os.lstat(target)
     except FileNotFoundError:
         return
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise PackWriteError(f"refusing to write through the symbolic link {_os.shown(target)}")
     if not stat.S_ISREG(info.st_mode):
         raise PackWriteError(

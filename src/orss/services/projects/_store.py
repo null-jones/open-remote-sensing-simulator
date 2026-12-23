@@ -232,7 +232,7 @@ def _by_its_name(given: Path) -> Path:
     the given name, the path is gone once the project is renamed, so
     :func:`check_still_present` sees it. A link is followed (the caller named the link).
     """
-    if given.name in ("", "..") or given.is_symlink() or given.is_junction():
+    if given.name in ("", "..") or _os.is_link_path(given) or given.is_junction():
         return given.resolve()
     return given.parent.resolve() / given.name
 
@@ -465,7 +465,8 @@ def scan_documents(layout: Layout, kind: str) -> tuple[list[str], list[Problem]]
     try:
         with os.scandir(base) as entries:
             found = sorted(
-                (e.name, e.is_symlink(), e.is_dir(follow_symlinks=False)) for e in entries
+                (e.name, e.is_symlink() or e.is_junction(), e.is_dir(follow_symlinks=False))
+                for e in entries
             )
     except FileNotFoundError:
         return [], []
@@ -714,7 +715,7 @@ def read_view(layout: Layout, kind: str, name: str) -> bytes | None:
     document limit is returned cut at one byte more, so that it compares as different."""
     path = layout.documents_dir(kind) / f"{name}.yaml"
     try:
-        if path.is_symlink() or not path.is_file():
+        if _os.is_link_path(path) or not path.is_file():
             return None
         with path.open("rb") as handle:
             return handle.read(MAX_DOCUMENT_BYTES + 1)
@@ -774,7 +775,7 @@ def require_readable(layout: Layout, kind: str, name: str) -> None:
     read: whether it holds a hand edit cannot be told, so it is not written over."""
     path = layout.documents_dir(kind) / f"{name}.yaml"
     try:
-        if path.is_symlink() or not path.is_file():
+        if _os.is_link_path(path) or not path.is_file():
             return
         descriptor = _os.open(path, os.O_RDONLY)  # waits out a writer on Windows
         try:

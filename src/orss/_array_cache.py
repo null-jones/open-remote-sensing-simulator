@@ -71,7 +71,7 @@ def _checksum(arrays: Arrays) -> NDArray[np.uint8]:
 
 def _read(path: Path) -> Arrays | None:
     try:
-        if not path.is_file() or path.is_symlink():
+        if not path.is_file() or _os.is_link_path(path):
             return None
         # opened here: numpy leaves a file it cannot parse open
         with path.open("rb") as source, np.load(source, allow_pickle=False) as found:

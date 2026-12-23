@@ -380,7 +380,7 @@ class JobStore:
                 for name in self.entry_names(kind):
                     entry = directory / name
                     try:
-                        if entry.is_dir() and not entry.is_symlink():
+                        if entry.is_dir() and not (entry.is_symlink() or entry.is_junction()):
                             _os.remove_tree(entry)
                         else:
                             entry.unlink()

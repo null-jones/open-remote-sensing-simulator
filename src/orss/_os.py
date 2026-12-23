@@ -58,6 +58,8 @@ __all__ = [
     "fork_sleeper",
     "fstat",
     "is_group_leader",
+    "is_link",
+    "is_link_path",
     "kill_self",
     "listdir",
     "lock",
@@ -75,6 +77,7 @@ __all__ = [
     "pwrite",
     "release_for_move",
     "release_frames",
+    "remove_file",
     "remove_locked",
     "remove_tree",
     "rename",
@@ -209,6 +212,18 @@ if sys.platform != "win32":
         something in it is there. The error says so, and no look at ``target`` is taken: with
         concurrent writers it comes and goes."""
         return error.errno in (errno.ENOTEMPTY, errno.EEXIST)
+
+    def is_link(info: os.stat_result) -> bool:
+        """Whether a status taken without following links is that of a link."""
+        return stat.S_ISLNK(info.st_mode)
+
+    def is_link_path(path: Path) -> bool:
+        """``Path.is_symlink``."""
+        return path.is_symlink()
+
+    def remove_file(path: Path, *, missing_ok: bool = False) -> None:
+        """``Path.unlink``."""
+        path.unlink(missing_ok=missing_ok)
 
     def entry_stat(entry: "os.DirEntry[str]") -> os.stat_result:
         """The status of a directory entry, not following a link."""
@@ -457,12 +472,14 @@ else:  # pragma: no cover - measured by the Windows CI job only
                 time.sleep(wait)
         return action()
 
-    def _is_link(info: os.stat_result) -> bool:
+    def is_link(info: os.stat_result) -> bool:
+        """Whether a status taken without following links is that of a symbolic link or a
+        junction, which needs no privilege to make and is not ``S_ISLNK``."""
         return stat.S_ISLNK(info.st_mode) or info.st_reparse_tag in _LINK_TAGS
 
     def _register(path: Path) -> int:
         info = os.lstat(path)
-        if _is_link(info):
+        if is_link(info):
             raise OSError(errno.ELOOP, "a symbolic link or junction", str(path))
         if not stat.S_ISDIR(info.st_mode):
             raise NotADirectoryError(errno.ENOTDIR, "not a directory", str(path))
@@ -477,7 +494,7 @@ else:  # pragma: no cover - measured by the Windows CI job only
             return Path(name)
         path, opened = _directories[dir_fd]
         now = os.lstat(path)
-        if _is_link(now) or (now.st_dev, now.st_ino) != (opened.st_dev, opened.st_ino):
+        if is_link(now) or (now.st_dev, now.st_ino) != (opened.st_dev, opened.st_ino):
             raise OSError(errno.ELOOP, "the directory was moved or replaced", str(path))
         return path / name
 
@@ -494,7 +511,7 @@ else:  # pragma: no cover - measured by the Windows CI job only
             except FileNotFoundError:
                 pass
             else:
-                if _is_link(info):
+                if is_link(info):
                     raise OSError(errno.ELOOP, "a symbolic link or junction", str(target))
         real = (flags & ~(O_NOFOLLOW | O_DIRECTORY)) | os.O_BINARY
         if os.path.isdir(target):  # refused at once: waiting would not help
@@ -550,6 +567,17 @@ else:  # pragma: no cover - measured by the Windows CI job only
     def rename(source: Path, target: Path) -> None:
         """``Path.rename``, tried again while a file below is open elsewhere."""
         _retrying(lambda: source.rename(target))
+
+    def is_link_path(path: Path) -> bool:
+        """Whether ``path`` is a symbolic link or a junction; False if it cannot be told."""
+        try:
+            return is_link(os.lstat(path))
+        except (OSError, ValueError):
+            return False
+
+    def remove_file(path: Path, *, missing_ok: bool = False) -> None:
+        """``Path.unlink``, tried again while the file is open elsewhere."""
+        _retrying(lambda: path.unlink(missing_ok=missing_ok))
 
     def remove_tree(path: str | os.PathLike[str], *, ignore_errors: bool = False) -> None:
         """``shutil.rmtree``, tried again while a file in it is open or mapped."""
@@ -795,18 +823,28 @@ else:  # pragma: no cover - measured by the Windows CI job only
     def _resume(pid: int) -> None:
         """Resume the threads of a process started suspended."""
         threads = _snapshot(0x4, 0)
+        if threads in (0, None, ctypes.c_void_p(-1).value):
+            raise _failed()
         entry = _ThreadEntry(size=ctypes.sizeof(_ThreadEntry))
+        resumed = 0
         try:
             more = _first_thread(threads, ctypes.byref(entry))
             while more:
                 if entry.owner_process_id == pid:
                     thread = _open_thread(0x0002, False, entry.thread_id)
-                    if thread:
-                        _resume_thread(thread)
+                    if not thread:
+                        raise _failed()
+                    try:
+                        if _resume_thread(thread) == 0xFFFFFFFF:
+                            raise _failed()
+                    finally:
                         _close_handle(thread)
+                    resumed += 1
                 more = _next_thread(threads, ctypes.byref(entry))
         finally:
             _close_handle(threads)
+        if not resumed:
+            raise OSError(errno.ESRCH, "the started process has no thread to resume")
 
     class ProcessGroup:
         """A started program and whatever it starts, held in a job object of their own, which
@@ -835,7 +873,12 @@ else:  # pragma: no cover - measured by the Windows CI job only
             finally:
                 if handle:
                     _close_handle(handle)
-            _resume(self.process.pid)
+            try:
+                _resume(self.process.pid)
+            except OSError:
+                self.process.kill()
+                self.process.wait()
+                raise
 
         def terminate(self) -> None:
             """End every process of the job. Windows has no request to end."""
@@ -911,7 +954,7 @@ else:  # pragma: no cover - measured by the Windows CI job only
     def touch(path: Path) -> None:
         """Set the time of change of ``path`` to now, creating it; a link is refused."""
         with contextlib.suppress(FileNotFoundError):
-            if _is_link(os.lstat(path)):
+            if is_link(os.lstat(path)):
                 raise OSError(errno.ELOOP, "a symbolic link or junction", str(path))
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
         os.utime(path)  # Windows cannot set a time by descriptor
@@ -925,7 +968,7 @@ else:  # pragma: no cover - measured by the Windows CI job only
             return False
         try:
             info = os.lstat(target)
-            if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+            if is_link(info) or not stat.S_ISDIR(info.st_mode):
                 return False
             return any(target.iterdir())
         except OSError:
@@ -993,7 +1036,7 @@ else:  # pragma: no cover - measured by the Windows CI job only
         the ANSI code page there, which lacks characters that names and units contain."""
         for stream in (sys.stdout, sys.stderr):
             if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
-                stream.reconfigure(encoding="utf-8")
+                stream.reconfigure(encoding="utf-8", errors=stream.errors)
 
     def physical_memory_bytes() -> int:
         """The machine's memory.

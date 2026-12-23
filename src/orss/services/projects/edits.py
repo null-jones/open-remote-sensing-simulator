@@ -11,6 +11,7 @@ import os
 import re
 from dataclasses import dataclass
 
+from orss import _os
 from orss.errors import DocumentNotFoundError, HandEditNotDiscardableError, OrssError
 from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
@@ -172,7 +173,7 @@ def file_edit_content(root: str | os.PathLike[str], kind: str, name: str) -> Fil
     data = read_view(layout, doc_kind, name)
     if state is None:
         # A file that is there and cannot be read differs for all anyone knows.
-        if data is not None or path.is_symlink() or not path.is_file():
+        if data is not None or _os.is_link_path(path) or not path.is_file():
             raise DocumentNotFoundError(
                 f"the file of the {doc_kind} document {name!r} has no hand edit"
             )
@@ -339,7 +340,7 @@ def discard_document_edit(root: str | os.PathLike[str], kind: str, name: str) ->
 def _require_keepable(layout: Layout, kind: DocumentKind, name: str) -> None:
     """Refuse to discard a file of which no copy can be kept, or that was never saved."""
     path = layout.documents_dir(kind) / f"{name}.yaml"
-    if path.is_symlink() or not path.is_file():
+    if _os.is_link_path(path) or not path.is_file():
         return
     shown = _path(kind, name)
     data = read_view(layout, kind, name)

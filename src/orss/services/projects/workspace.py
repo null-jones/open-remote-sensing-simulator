@@ -72,7 +72,7 @@ def _files_by_hand(layout: Layout) -> int:
         if here == Path():
             folders[:] = [f for f in folders if f == "documents" or f not in _OWN_ENTRIES]
             files = [f for f in files if f not in _OWN_ENTRIES]
-        links = [f for f in folders if Path(place, f).is_symlink()]
+        links = [f for f in folders if _os.is_link_path(Path(place, f))]
         folders[:] = [f for f in folders if not f.startswith(".")]
         found += sum(1 for f in (*files, *links) if not f.startswith(".") and here / f not in saved)
     return found
@@ -192,7 +192,7 @@ class Workspace:
             raise ProjectNotFoundError(
                 f"the workspace has no project {slug!r}; existing projects: {have}"
             ) from None
-        if candidate.is_symlink():
+        if _os.is_link_path(candidate):
             raise UnsafePathError(
                 f"project {slug!r} is a symbolic link; a workspace must not contain links"
             )

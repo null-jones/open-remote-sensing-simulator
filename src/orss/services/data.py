@@ -39,6 +39,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import orss
+from orss import _os
 from orss._folders import data_dir
 from orss._fsutil import FILE_NAME_PATTERN, try_lock
 from orss.errors import (
@@ -381,7 +382,7 @@ def _mode(path: Path) -> int | None:
 def _alone(dataset: DataSet, folder: Path) -> Iterator[None]:
     """Be the only process that writes or removes this data set."""
     for path in (folder, _partial(folder)):
-        if path.is_symlink():
+        if _os.is_link_path(path):
             raise DataError(
                 f"{path} is a symbolic link; ORSS does not write or remove through a link in "
                 "place of the set's own folder. Put a folder there, or link a folder above it"

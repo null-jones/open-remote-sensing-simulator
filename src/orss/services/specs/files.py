@@ -25,6 +25,7 @@ import os
 import stat
 from pathlib import Path
 
+from orss import _os
 from orss.specs.codes import IssueCode
 
 __all__ = ["FileProblem", "read_regular_file", "read_relative_file"]
@@ -157,7 +158,7 @@ def _read_by_path(base_dir: Path, parts: list[str], relative: str, limit: int) -
             os.lstat(target)
         except OSError as exc:
             raise _explain(exc, relative) from None
-        if target.is_symlink() or target.is_junction():
+        if _os.is_link_path(target) or target.is_junction():
             raise _explain(OSError(errno.ELOOP, "symbolic link"), relative)
         if (problem := _case_problem(parent, part, relative)) is not None:
             raise problem

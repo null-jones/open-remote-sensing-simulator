@@ -26,6 +26,7 @@ from typing import Any
 
 import yaml
 
+from orss import _os
 from orss.errors import AssetLibraryError
 
 CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings")
@@ -276,12 +277,12 @@ def _plain_file(root: Path, path: Path) -> bool:
             return False
         current = current / part
         try:
-            mode = current.lstat().st_mode
+            info = current.lstat()
         except OSError:
             return False
-        if stat.S_ISLNK(mode):
+        if _os.is_link(info):
             return False
-    return stat.S_ISREG(mode)
+    return stat.S_ISREG(info.st_mode)
 
 
 class _ManifestLoader(yaml.SafeLoader):
@@ -575,7 +576,7 @@ def _differs(target: Path, data: bytes, name: str) -> bool:
     """Whether ``target`` still has to be written; refuses anything else than the same bytes."""
     if not os.path.lexists(target):
         return True
-    if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
+    if _os.is_link_path(target) or not target.is_file() or target.read_bytes() != data:
         raise AssetLibraryError(
             f"{name} exists and differs from the library's file; it is not overwritten"
         )
@@ -646,7 +647,7 @@ def install_assets(
             current = base
             for part in relative.split("/"):
                 current = current / part
-                if current.is_symlink():
+                if _os.is_link_path(current):
                     raise AssetLibraryError(f"{relative}: there is a link in the way")
             if _differs(current, data, relative):
                 to_write.append(relative)

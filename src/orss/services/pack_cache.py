@@ -118,7 +118,7 @@ def _trim(root: Path, limit_bytes: int) -> None:
     entries: list[tuple[float, int, Path]] = []
     with contextlib.suppress(OSError):
         for folder in root.iterdir():
-            if not _FOLDER_NAME.fullmatch(folder.name) or folder.is_symlink():
+            if not _FOLDER_NAME.fullmatch(folder.name) or _os.is_link_path(folder):
                 continue
             for path in folder.iterdir():
                 if _ENTRY_NAME.fullmatch(path.name):
@@ -141,7 +141,7 @@ def _entry(kind: str, sources: Sequence[Path]) -> Path | None:
 
 
 def _read(path: Path) -> MaterialPack | None:
-    if not path.is_file() or path.is_symlink():
+    if not path.is_file() or _os.is_link_path(path):
         return None
     try:
         pack = MaterialPack.load(path)

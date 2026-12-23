@@ -77,7 +77,7 @@ def _manifest(output: Path) -> frozenset[str] | None:
     """The files the run in ``output`` says it wrote; ``None`` if it does not hold a run."""
     marker = output / SUMMARY_NAME
     try:
-        if marker.is_symlink() or not marker.is_file():
+        if _os.is_link_path(marker) or not marker.is_file():
             return None
         if marker.stat().st_size > _MAX_SUMMARY_BYTES:
             return None
@@ -104,7 +104,9 @@ def _strangers(output: Path, files: frozenset[str]) -> list[str]:
                         pending.append(Path(entry.path))
                     else:
                         found.append(f"{name}/")
-                elif entry.name not in _IGNORED and (entry.is_symlink() or name not in files):
+                elif entry.name not in _IGNORED and (
+                    entry.is_symlink() or entry.is_junction() or name not in files
+                ):
                     found.append(name)
     return sorted(found)
 
@@ -116,7 +118,7 @@ def check_output(output: Path, overwrite: bool) -> None:
     Raises:
         RunOutputError: naming what is in the way.
     """
-    if output.is_symlink() or (output.exists() and not output.is_dir()):
+    if _os.is_link_path(output) or (output.exists() and not output.is_dir()):
         raise RunOutputError(f"{output} exists and is not a directory; choose another --output")
     if not output.exists() or all(p.name in _IGNORED for p in output.iterdir()):
         return
@@ -151,7 +153,7 @@ def _remove_written(directory: Path, files: frozenset[str]) -> None:
                 Path(folder, name).unlink(missing_ok=True)
         for name in folders:
             path = Path(folder, name)
-            if not path.is_symlink() and not any(path.iterdir()):
+            if not _os.is_link_path(path) and not any(path.iterdir()):
                 path.rmdir()
     if not any(directory.iterdir()):
         directory.rmdir()
@@ -200,9 +202,9 @@ def sweep_dead_runs(parent: Path, name: str) -> None:
         return
     for path in parent.iterdir():
         lock = path / _LOCK
-        if not path.name.startswith(f".{name}.partial-") or path.is_symlink():
+        if not path.name.startswith(f".{name}.partial-") or _os.is_link_path(path):
             continue
-        if lock.is_symlink() or not lock.is_file():
+        if _os.is_link_path(lock) or not lock.is_file():
             continue
         descriptor = _locked(lock)
         if descriptor is not None:

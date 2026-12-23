@@ -193,6 +193,10 @@ def _open_directory(directory: Path) -> int | None:
     """
     directory_flag = getattr(os, "O_DIRECTORY", 0)
     if not (directory_flag and O_NOFOLLOW and os.link in os.supports_dir_fd):
+        if _os.is_link_path(directory):  # Windows: a junction needs no privilege to make
+            raise UnsafePathError(
+                f"refusing to write in directory {directory.name!r}: it is a link or a junction"
+            )
         return None
     try:
         return os.open(directory, os.O_RDONLY | directory_flag | O_NOFOLLOW)
@@ -212,7 +216,7 @@ def _check_target(name: str, dir_fd: int | None, parent: Path, *, overwrite: boo
         info = os.lstat(name if dir_fd is not None else parent / name, **_dir_kwargs(dir_fd))
     except FileNotFoundError:
         return
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise UnsafePathError(f"refusing to write through the symbolic link {name!r}")
     if not overwrite:
         raise TargetExistsError(f"{name!r} already exists and is not overwritten")
@@ -401,7 +405,7 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
         info = os.lstat(path)
     except OSError as exc:
         raise access_error(exc, what, path) from exc
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise UnsafePathError(f"refusing to read {what} through the symlink {Path(path).name!r}")
     try:
         fd = _os.open(path, os.O_RDONLY | _os.O_NOFOLLOW | O_BINARY | O_NONBLOCK)

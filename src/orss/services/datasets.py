@@ -456,7 +456,7 @@ class BuildReport:
 def _destination(out: str | os.PathLike[str], cache: Path) -> Path:
     """``out`` resolved, refused where writing a dataset there would harm something."""
     given = Path(out)
-    if given.is_symlink():
+    if _os.is_link_path(given):
         raise OrssError(f"{given} is a link; name the folder itself")
     target = given.resolve()
     if target == Path.cwd().resolve():
@@ -479,7 +479,7 @@ def _move_into_place(staging: Path, target: Path) -> Path:
     final = target
     for number in range(2, 1000):
         try:
-            if final.is_dir() and not final.is_symlink():
+            if final.is_dir() and not _os.is_link_path(final):
                 final.rmdir()  # only an empty one
             if not os.path.lexists(final):
                 _os.rename(staging, final)

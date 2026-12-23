@@ -24,6 +24,7 @@ from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import Any, Literal, cast
 
+from orss import _os
 from orss.errors import (
     InvalidArgumentError,
     InvalidCursorError,
@@ -192,7 +193,7 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
         found = bool(parts) and ".." not in parts and not PurePosixPath(mesh).is_absolute()
         for part in parts if found else ():
             walked = walked / part
-            if walked.is_symlink():
+            if _os.is_link_path(walked):
                 found = False
                 break
         if not (found and walked.is_file()):
@@ -1336,7 +1337,9 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
             view = layout.documents_dir(kind) / f"{name}.yaml"
             try:
                 actual = (
-                    view.read_text("utf-8") if view.is_file() and not view.is_symlink() else None
+                    view.read_text("utf-8")
+                    if view.is_file() and not _os.is_link_path(view)
+                    else None
                 )
             except (OSError, UnicodeDecodeError):
                 actual = None

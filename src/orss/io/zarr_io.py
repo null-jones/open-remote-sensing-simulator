@@ -734,10 +734,10 @@ def _read_beneath(root_fd: int, parts: Sequence[str], max_bytes: int, what: str)
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
                     try:
-                        kind = _os.lstat(part, dir_fd=current).st_mode
+                        found = _os.lstat(part, dir_fd=current)
                     except OSError:
                         raise FileNotFoundError(what) from exc
-                    if stat.S_ISLNK(kind):
+                    if _os.is_link(found):
                         raise UnsafePathError(f"{what}: {part!r} is a symlink") from exc
                     raise UnsafePathError(f"{what}: {part!r} is not a regular entry") from exc
                 if isinstance(exc, PermissionError) and is_leaf:  # Windows: a directory
@@ -857,7 +857,7 @@ class _StoreGuard:
             raise StoreChangedError(
                 f"the store {_os.shown(self.root)} no longer exists ({exc}); reopen the product"
             ) from exc
-        if stat.S_ISLNK(info.st_mode) or (info.st_dev, info.st_ino) != self.identity:
+        if _os.is_link(info) or (info.st_dev, info.st_ino) != self.identity:
             raise StoreChangedError(
                 f"the store {_os.shown(self.root)} has been replaced since it was opened; "
                 "reopen the product"
@@ -1170,7 +1170,7 @@ def _walk_store(root: Path, limits: ReadLimits) -> _WalkResult:
                 )
             info = entry.stat(follow_symlinks=False)
             entry_rel = (*rel, entry.name)
-            if stat.S_ISLNK(info.st_mode):
+            if _os.is_link(info):
                 raise UnsafePathError(f"store contains a symlink: {_os.shown(entry.path)}")
             if stat.S_ISDIR(info.st_mode):
                 stack.append((Path(entry.path), entry_rel))

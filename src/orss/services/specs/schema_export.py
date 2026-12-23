@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from orss import _os
 from orss.errors import SchemaExportError
 from orss.materials.request import BUILD_REQUEST_KIND, build_request_json_schema
 from orss.services.specs.documents import SPEC_MODELS
@@ -89,7 +90,7 @@ def render_json_schemas() -> dict[str, str]:
 
 
 def _prepare_directory(out_dir: Path) -> None:
-    if out_dir.is_symlink():
+    if _os.is_link_path(out_dir):
         raise SchemaExportError(f"{out_dir} is a symbolic link; give a real directory")
     if out_dir.exists() and not out_dir.is_dir():
         raise SchemaExportError(f"{out_dir} exists and is not a directory")
@@ -100,7 +101,7 @@ def _prepare_directory(out_dir: Path) -> None:
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
-    if path.is_symlink():
+    if _os.is_link_path(path):
         raise SchemaExportError(f"{path} is a symbolic link; refusing to write through it")
     if path.exists() and not path.is_file():
         raise SchemaExportError(f"{path} exists and is not a regular file")
@@ -158,7 +159,7 @@ def check_json_schemas(out_dir: Path) -> SchemaCheck:
     for name, text in expected.items():
         path = out_dir / name
         try:
-            current = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+            current = path.read_bytes() if path.is_file() and not _os.is_link_path(path) else None
         except OSError:
             current = None
         if current != text.encode("utf-8"):

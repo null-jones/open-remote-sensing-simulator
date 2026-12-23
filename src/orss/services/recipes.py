@@ -11,6 +11,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from orss import _os
 from orss.errors import AssetLibraryError, InvalidRecipeParameterError, MaterialError
 from orss.scene.catalog import ClassNames, MaterialCatalog
 from orss.scene.recipes import CarParkParams, LawnParams, car_park, lawn
@@ -256,7 +257,7 @@ def save_recipe(
     folder = Path(root)
     for part in ("documents", "scenes"):
         folder = folder / part
-        if folder.is_symlink():
+        if _os.is_link_path(folder):
             raise AssetLibraryError(f"documents/scenes: {part!r} is a link; nothing is written")
     install_assets(built.document, library, folder)
     return save(False)

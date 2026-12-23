@@ -322,7 +322,7 @@ class TableCache:
         """Whether the file is a readable regular file whose metadata says current format and
         this key (the rest is validated by :meth:`get`)."""
         path = self._path(key)
-        if path.is_symlink():
+        if _os.is_link_path(path):
             return False
         try:
             fd = os.open(
@@ -375,7 +375,7 @@ class TableCache:
         removed: list[str] = []
         for key in self._entry_names():
             path = self._path(key)
-            if path.is_symlink() or self._is_current(key):
+            if _os.is_link_path(path) or self._is_current(key):
                 continue
             try:
                 path.unlink()
@@ -419,7 +419,7 @@ class TableCache:
             view_node,
         )
         path = self._path(key)
-        if path.is_symlink() or not path.exists():
+        if _os.is_link_path(path) or not path.exists():
             return None
         tables, remove = self._load(
             path,
@@ -475,7 +475,7 @@ class TableCache:
             view_node,
         )
         path = self._path(key)
-        if path.is_symlink():
+        if _os.is_link_path(path):
             raise CacheEntryPathError(
                 f"cache entry {_os.shown(path)} is a symlink; refusing to write"
             )

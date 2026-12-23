@@ -179,7 +179,7 @@ def _check_existing(target: Path, *, want_dir: bool, overwrite: bool) -> bool:
         info = os.lstat(target)
     except FileNotFoundError:
         return False
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise UnsafePathError(f"refusing to write through the symlink {_os.shown(target)}")
     is_dir = stat.S_ISDIR(info.st_mode)
     if want_dir and not is_dir:
@@ -533,7 +533,7 @@ def untrusted_directory(path: str | os.PathLike[str], what: str) -> Path:
         info = os.lstat(candidate)
     except OSError as exc:
         raise _access_error(exc, what, path) from exc
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise UnsafePathError(f"refusing to read {what} through the symlink {_os.shown(path)}")
     if not stat.S_ISDIR(info.st_mode):
         raise UnsafePathError(f"{what} {_os.shown(path)} is not a directory")
@@ -555,7 +555,7 @@ def open_untrusted(path: Path, what: str) -> tuple[io.BufferedReader, int]:
         info = os.lstat(path)
     except OSError as exc:
         raise _access_error(exc, what, path) from exc
-    if stat.S_ISLNK(info.st_mode):
+    if _os.is_link(info):
         raise UnsafePathError(f"refusing to read {what} through the symlink {_os.shown(path)}")
     try:
         fd = _os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_BINARY | _O_NONBLOCK)

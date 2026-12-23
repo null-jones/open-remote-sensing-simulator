@@ -24,6 +24,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from orss import _os
 from orss._folders import cache_dir
 from orss.atmosphere.cache import TableCache, backend_class_name, cache_key
 from orss.atmosphere.model import AtmosphereState, AtmosphereTables, Backend, SunViewGeometry
@@ -102,7 +103,7 @@ def _trim(root: Path, limit_bytes: int) -> None:
     entries: list[tuple[float, int, Path]] = []
     with contextlib.suppress(OSError):
         for folder in root.iterdir():
-            if not _FINGERPRINT_NAME.fullmatch(folder.name) or folder.is_symlink():
+            if not _FINGERPRINT_NAME.fullmatch(folder.name) or _os.is_link_path(folder):
                 continue
             for path in folder.iterdir():
                 if _ENTRY_NAME.fullmatch(path.name):
