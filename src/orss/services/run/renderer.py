@@ -17,12 +17,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import SkyBasis
-from orss.errors import RenderError
 from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
 from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import Curve
-from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
+from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render, pilot_load
 from orss.render.renderer import Renderer as PathRenderer
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
@@ -223,12 +222,7 @@ class PathHistoryBackend:
     ) -> int:
         settings = _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits)
         seen = render_camera(camera)
-        try:
-            histories = PathRenderer(
-                scene, seen, solar_zenith_deg, solar_azimuth_deg, settings=settings
-            ).history_load()
-        except RenderError:
-            histories = None  # preparing the render says what is wrong
+        histories = pilot_load(scene, seen, solar_zenith_deg, solar_azimuth_deg, settings)
         return estimate_render(
             scene, seen, settings, n_sky_bases, n_wavelengths, histories=histories
         ).peak_bytes

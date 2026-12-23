@@ -1,0 +1,33 @@
+"""WP-1.16g: what `orss check` and the start of a run say about memory on small and large
+machines."""
+
+from __future__ import annotations
+
+import pytest
+from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
+
+from orss.render import renderer
+from orss.services.run.estimate import estimate_run
+from orss.services.specs.crosscheck import load_run_bundle
+
+
+def _pretend(monkeypatch: pytest.MonkeyPatch, gib: int) -> None:
+    pages = gib * 2**30 // 4096
+    monkeypatch.setattr(
+        renderer.os, "sysconf", lambda name: {"SC_PHYS_PAGES": pages}.get(name, 4096)
+    )
+
+
+def test_the_estimate_counts_the_tile_budget_of_the_machine(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tiles in flight stay within a quarter of the machine's memory, 2 GiB at most, so
+    that is what is counted for them: 1 GiB less on a 4 GiB machine than on an 8 or 16 GiB
+    one."""
+    bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=16)))
+    found = {}
+    for gib in (4, 8, 16):
+        _pretend(monkeypatch, gib)
+        found[gib] = estimate_run(bundle).memory_bytes
+    assert found[8] == found[16]
+    assert found[8] - found[4] == 2**30

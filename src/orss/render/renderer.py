@@ -7,8 +7,9 @@
         truth = tile.truth                        # labels from the same camera samples
 
 Every random number belongs to its pixel and sample, so results do not depend on the tiles, the
-order or number of workers (tiles move the last bit at most). A tile that would not fit the memory budget is traced as smaller ones
-(:meth:`Renderer.blocks`). The settings are recorded by :meth:`Renderer.provenance`.
+order or number of workers (tiles move the last bit at most). A tile that would not fit the
+memory budget is traced as smaller ones (:meth:`Renderer.blocks`). The settings are recorded by
+:meth:`Renderer.provenance`.
 A tile keeps its histories, so new spectra need only shading.
 """
 
@@ -345,6 +346,24 @@ def fitting_tile_size(
     while side > _SMALLEST_TILE_PX and tile(side) > budget:
         side = max(side // 2, _SMALLEST_TILE_PX)
     return side
+
+
+def pilot_load(
+    scene: RenderScene,
+    camera: Camera,
+    sun_zenith_deg: float,
+    sun_azimuth_deg: float,
+    settings: RenderSettings,
+) -> HistoryLoad | None:
+    """:meth:`Renderer.history_load` of a scene before a renderer is made for it, for
+    :func:`estimate_render`. ``None`` too where no renderer can be made: preparing the render
+    says why."""
+    try:
+        return Renderer(
+            scene, camera, sun_zenith_deg, sun_azimuth_deg, settings=settings
+        ).history_load()
+    except RenderError:
+        return None
 
 
 def estimate_render(

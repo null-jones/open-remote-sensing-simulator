@@ -171,9 +171,11 @@ the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's tracing
 histories depend on the scene far more than on anything known beforehand (from 24 (pixel,
 history) pairs a pixel on a worn car park to 760 among leaves at 256 samples), so a pilot traces
 up to 256 pixels in 16 patches spread over the image, with the run's samples, depth and splits:
-about 1.6 % of one tile of 128 px, and seconds at most. Tiles of 1024 pixels or fewer are not
+about 1.6 % of one tile of 128 px (0.7 to 13 s measured on a busy machine, made once when a run is
+planned and once by the renderer). Tiles of 1024 pixels or fewer are not
 piloted. `orss.render.load` holds the model that turns the pilot into bytes. Against the measured
-peak of the tile at the centre of the image the estimate was FIGURES
+peak of the tile at the centre of the image the estimate was 1.2 to 2.3 times it in 14 cases, few to
+400 spectra, leaves at 16 to 256 samples, a grove and a worn car park
 (`uv run python scripts/tile_memory.py`; macOS arm64, 2026-12-23, Python tracer). It was not
 fitted or checked on Linux.
 

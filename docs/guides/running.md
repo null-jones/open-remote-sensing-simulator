@@ -153,6 +153,10 @@ copy; a message that exceeds it says to use fewer different meshes, a coarser le
 size; the time figure does not look at meshes, so dense vegetation takes longer than it says.
 `summary.json` says `"intersector": "embree-instanced"` for such a run.
 
+A tile of a scene with many leaves can need gigabytes for its light paths. A few pixels of the
+scene are traced first to see what it needs, and a tile that would not fit 2 GiB (a quarter of the
+machine's memory, if that is less) is traced as smaller ones, with the same picture to the last bit.
+
 The command first prints what to expect. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
 (1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
