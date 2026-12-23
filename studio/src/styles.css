@@ -26,11 +26,11 @@
   --nodata-b: #6d7480;
   --series-0: #e69f00;
   --series-1: #56b4e9;
-  --series-2: #009e73;
+  --series-2: #d98bb8;
   --series-3: #f0e442;
-  --series-4: #cc79a7;
+  --series-4: #009e73;
   --series-5: #d55e00;
-  --series-6: #4d9fd6;
+  --series-6: #f2f2f2;
   --series-7: #999999;
 }
 [data-theme='light'] {
@@ -57,9 +57,9 @@
   --nodata-b: #8b919c;
   --series-0: #a86f00;
   --series-1: #0672b0;
-  --series-2: #007a59;
+  --series-2: #9c4478;
   --series-3: #6f6a00;
-  --series-4: #9c4478;
+  --series-4: #007a59;
   --series-5: #b34700;
   --series-6: #1b1b1b;
   --series-7: #6b6b6b;
@@ -482,9 +482,6 @@ a.stretch::after {
   flex: none;
   flex-wrap: wrap;
 }
-.toolbar.compact {
-  padding: 4px 8px;
-}
 .state {
   color: var(--muted);
 }
@@ -722,39 +719,6 @@ a.stretch::after {
 .chip {
   margin-right: 10px;
 }
-
-.viewer {
-  display: flex;
-  height: 100%;
-  min-height: 0;
-}
-.controls {
-  width: 250px;
-  flex: none;
-  overflow: auto;
-  border-right: 1px solid var(--line);
-  background: var(--panel);
-  padding: 10px;
-}
-.controls select {
-  width: 100%;
-}
-.controls fieldset {
-  border: none;
-  border-top: 1px solid var(--line);
-  margin: 0 0 8px;
-  padding: 8px 0 0;
-  min-width: 0;
-}
-.controls legend {
-  padding: 0;
-  float: left;
-  width: 100%;
-  margin-bottom: 6px;
-}
-.controls legend + * {
-  clear: both;
-}
 .segmented {
   display: flex;
 }
@@ -792,40 +756,15 @@ a.stretch::after {
 .band output {
   text-align: right;
 }
-.legend {
-  list-style: none;
-  padding: 0;
-}
-.legend li {
-  display: grid;
-  grid-template-columns: 14px minmax(40px, 1fr) max-content;
-  gap: 6px;
-  align-items: center;
-}
 .swatch {
   display: inline-block;
   width: 12px;
   height: 12px;
   border: 1px solid var(--control-line);
 }
-
-.workspace {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
 .zoom {
   min-width: 46px;
   text-align: center;
-}
-.hint {
-  font-size: 11.5px;
-}
-.stage-box {
-  flex: 1;
-  position: relative;
-  min-height: 160px;
 }
 .stage {
   position: absolute;
@@ -877,38 +816,6 @@ a.stretch::after {
   row-gap: 0;
   flex: none;
 }
-.spectra {
-  height: 34%;
-  min-height: 220px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  padding: 6px 10px;
-}
-.spectra header {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.spectra header ul {
-  display: flex;
-  gap: 4px 14px;
-  flex-wrap: wrap;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  max-height: 52px;
-  overflow: auto;
-}
-.spectra header li {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-}
-.placeholder {
-  margin: auto;
-}
 .chart {
   flex: 1;
   min-height: 0;
@@ -929,6 +836,9 @@ a.stretch::after {
 }
 .chart .grid {
   stroke: var(--line);
+}
+.chart .band {
+  stroke: var(--muted);
 }
 .chart .shown {
   stroke: var(--muted);
@@ -968,33 +878,21 @@ a.stretch::after {
   .sidebar.wide {
     width: 250px;
   }
-  .controls {
-    width: 210px;
-  }
-  .hint {
-    display: none;
-  }
   .history {
     width: 240px;
   }
 }
 @media (max-width: 700px) {
-  .split,
-  .viewer {
+  .split {
     flex-direction: column;
     height: auto;
   }
   .sidebar,
-  .sidebar.wide,
-  .controls {
+  .sidebar.wide {
     width: 100%;
     border-right: none;
     border-bottom: 1px solid var(--line);
     max-height: 40vh;
-  }
-  .stage-box {
-    height: 60vh;
-    flex: none;
   }
   .editor {
     height: 75vh;
@@ -1030,19 +928,6 @@ a.stretch::after {
   height: 0.9rem;
   vertical-align: -0.1rem;
   background: repeating-linear-gradient(135deg, var(--nodata-a) 0 3px, var(--nodata-b) 3px 5px);
-}
-
-ul.values {
-  list-style: none;
-  margin: 0;
-  padding: 0.5rem 0;
-}
-
-ul.values li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  padding: 0.15rem 0;
 }
 
 /* The check of a run, beside its text. */
@@ -1106,13 +991,4 @@ ul.values li {
     border-left: 0;
     border-top: 1px solid var(--line);
   }
-}
-
-.limits summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.limits details[open] summary {
-  color: var(--muted, inherit);
 }

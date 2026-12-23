@@ -18,6 +18,7 @@ from orss.errors import (
     RunRequestError,
     SpecValidationError,
 )
+from orss.io import read_zarr
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import JobInput
@@ -135,6 +136,22 @@ def test_a_submitted_job_runs_and_returns_its_files(
     assert result["rows"] == result["columns"] == 16
     assert result["warning_count"] >= len(result["warnings"])
     assert any("Illustrative" in note for note in result["key_warnings"])
+    assert [c["text"] for c in result["key_caveats"]] == result["key_warnings"]
+    typed_note = next(c for c in result["key_caveats"] if c["code"] == "typed_spectra")
+    assert typed_note["severity"] == "caution"
+    with read_zarr(output / result["product"]) as product:
+        assert product.provenance is not None
+        made_with = product.provenance.extra["settings"]
+    assert made_with["typed_materials"]
+    # each name under its own key: the documents' names
+    for key, kind, name in (("sensor", "sensor", "main"), ("air", "atmosphere", "none")):
+        document = yaml.safe_load(get_document(workspace.path("yard"), kind, name).text)
+        assert made_with[key] == (document.get("metadata") or {}).get("name", name)
+    assert made_with["sensor"] != made_with["air"]
+    # every class that wears a typed-in spectrum says which
+    assert made_with["typed_classes"]
+    typed = set(made_with["typed_materials"])
+    assert all(names and set(names) <= typed for names in made_with["typed_classes"].values())
     assert not list(output.glob(".partial-*"))
     assert runner.status(job.job_id).progress.fraction == 1.0
 

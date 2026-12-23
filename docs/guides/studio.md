@@ -117,7 +117,10 @@ A run's picture opens as its `quicklook.png`, and **True colour** is the same ba
 alone keeps its range; **Black**, **White** or other bands stretch between percentiles instead,
 exactly as set. A range the Studio chooses itself is at least 5 % of the value and twenty times
 the recorded sampling noise, so noise does not look like contrast. **Reset contrast** returns to
-the start. Images are listed newest first; the run's notes are under **Limits of this picture**.
+the start. Images are listed newest first; the run's notes are under **Caveats**.
+
+Look picks three pixels on different materials; **≈** and hollow points mean that more than 5 %
+of that pixel or area has a typed-in spectrum, not a measured one (older pictures show no mark).
 
 ## Before rendering
 

@@ -179,6 +179,8 @@ for `/`. Pixel `(row, col)` has row 0 at the top and columns run to the right.
 | `/layers/{layer}/pixel?row&col` | spectrum, or the one value of a 2-D layer; missing values are null |
 | `/layers/{layer}/region?row&col&rows&cols` | mean, population standard deviation and count per band |
 | `/layers/{layer}/labels.png`, `/legend` | a label layer coloured by value; colours, counts and names |
+| `/typed?row&col&rows&cols` | the share of a pixel or area that wears typed-in spectra, and which; null where the product does not say |
+| `/picks` | up to three pixels on clearly different materials, to look at first; none without data |
 
 **Images.** `band` (once or three times) or `wavelength_nm`, else true colour or grey. Stretch:
 percentiles `p_low`, `p_high` (default 2 and 98, of what is shown), or fixed `lo` and `hi` in data
@@ -191,6 +193,21 @@ reflectance layer is at least 5 % of the middle value and twenty standard errors
 `radiance_noise_*nm` layer, shifted to stay between zero and the white of the run's quicklook
 where that is recorded. `widened` in `image.json` (header `X-Orss-Widened`) says when. Limits and
 percentiles that are given are used as they are.
+
+**Picks.** The same pixels every time for one product. Labels are `material_id`, else the largest
+`abundance`, `class_mask` or `instance_mask`; spectra are `surface_reflectance`, else radiance. The
+largest surface comes first, then surfaces that differ most from those taken, large ones counting
+for more. Each pixel has data, is lit, away from the others, among the purest of its surface and
+well inside it. The search reads one chunk at a time and keeps every n-th pixel (about 66,000 of
+them) in at most 60 bands; the answer is kept until the product changes, and searches take turns.
+A product with no spectra gives none.
+
+**What made it.** A run writes `provenance.extra.settings`: the names of its `scene`, `sensor` and
+`air`, `typed_materials`, the materials whose spectra were typed in rather than measured, and
+`typed_classes`, for each label class the typed-in ones it wears.
+A run's result also gives `key_caveats`: each of `key_warnings` with a `code` and a `severity`
+(`note` or `caution`), so that a viewer need not read the sentence to title it.
+Products written before this have no `settings`.
 
 **Order.** Products are listed newest first, by when their store was written.
 
