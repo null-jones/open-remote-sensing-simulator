@@ -173,7 +173,7 @@ photographs are not in the repository. Run `validation/surface_contrast.py` (asp
 | Recipe, condition 0.1 | 0.048 | 0.045 | 0.037 |
 | Recipe, condition 0.3 | 0.047 | 0.043 | 0.036 |
 | Recipe, condition 0.5 | 0.051 | 0.046 | 0.037 |
-| Recipe, condition 0.9 (unverified) | 0.062 | 0.058 | 0.045 |
+| Recipe, condition 0.9 (unverified) | 0.062 | 0.058 | 0.046 |
 
 Asphalt by distance (root mean square difference of two pixels that far apart, over the mean):
 
@@ -181,9 +181,9 @@ Asphalt by distance (root mean square difference of two pixels that far apart, o
 |---|---|---|---|---|---|
 | Photographs, tuning sites | 0.014 | 0.021 | 0.038 | 0.050 | 0.064 |
 | Photographs, held-out sites | 0.013 | 0.020 | 0.038 | 0.059 | 0.089 |
-| Recipe, condition 0.3 | 0.013 | 0.020 | 0.038 | 0.053 | 0.064 |
-| Recipe, condition 0.5 | 0.013 | 0.021 | 0.044 | 0.057 | 0.069 |
-| Recipe, condition 0.9 (unverified) | 0.021 | 0.034 | 0.061 | 0.078 | 0.086 |
+| Recipe, condition 0.3 | 0.014 | 0.020 | 0.038 | 0.053 | 0.064 |
+| Recipe, condition 0.5 | 0.014 | 0.021 | 0.045 | 0.058 | 0.069 |
+| Recipe, condition 0.9 (unverified) | 0.021 | 0.034 | 0.059 | 0.079 | 0.088 |
 
 Turf by distance, green band, the same measure. The photographs are three lawns; the recipe is
 fitted to their middle one and stays within a factor of 1.3 of it from 0.2 m up:
@@ -193,12 +193,12 @@ fitted to their middle one and stays within a factor of 1.3 of it from 0.2 m up:
 | Photographs, lowest | 0.041 | 0.061 | 0.083 | 0.091 | 0.095 | 0.099 | 0.116 |
 | Photographs, middle | 0.052 | 0.085 | 0.131 | 0.143 | 0.153 | 0.165 | 0.163 |
 | Photographs, highest | 0.103 | 0.159 | 0.196 | 0.208 | 0.220 | 0.231 | 0.247 |
-| Lawn, condition 0.3 | 0.050 | 0.085 | 0.122 | 0.128 | 0.136 | 0.138 | 0.143 |
-| Lawn, condition 0.5 | 0.047 | 0.079 | 0.117 | 0.129 | 0.144 | 0.146 | 0.146 |
-| Lawn, condition 0.9 (unverified) | 0.040 | 0.066 | 0.101 | 0.116 | 0.135 | 0.138 | 0.137 |
-| Verge, condition 0.3 | 0.063 | 0.106 | 0.142 | 0.139 | 0.142 | 0.147 | 0.145 |
-| Verge, condition 0.5 | 0.059 | 0.099 | 0.133 | 0.130 | 0.134 | 0.141 | 0.138 |
-| Verge, condition 0.9 (unverified) | 0.055 | 0.093 | 0.124 | 0.122 | 0.125 | 0.133 | 0.129 |
+| Lawn, condition 0.3 | 0.047 | 0.080 | 0.122 | 0.136 | 0.149 | 0.156 | 0.160 |
+| Lawn, condition 0.5 | 0.044 | 0.074 | 0.113 | 0.127 | 0.141 | 0.148 | 0.152 |
+| Lawn, condition 0.9 (unverified) | 0.047 | 0.079 | 0.138 | 0.170 | 0.197 | 0.191 | 0.190 |
+| Verge, condition 0.3 | 0.062 | 0.105 | 0.141 | 0.137 | 0.139 | 0.150 | 0.146 |
+| Verge, condition 0.5 | 0.058 | 0.098 | 0.131 | 0.127 | 0.131 | 0.143 | 0.138 |
+| Verge, condition 0.9 (unverified) | 0.054 | 0.091 | 0.122 | 0.119 | 0.124 | 0.134 | 0.128 |
 
 These come from the documents' weights, so they hold no sampling noise; a render at few samples
 per pixel adds grain of its own.
@@ -206,39 +206,56 @@ per pixel adds grain of its own.
 | Turf, luminance | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.084 to 0.178 | 0.073 to 0.139 | 0.061 to 0.095 | 0.044 to 0.064 |
-| Recipe, condition 0.1 | 0.105 | 0.082 | 0.053 | 0.030 |
-| Recipe, condition 0.5 | 0.118 | 0.102 | 0.077 | 0.042 |
-| Recipe, condition 0.9 (unverified) | 0.115 | 0.104 | 0.084 | 0.046 |
+| Recipe, condition 0.1 | 0.129 | 0.115 | 0.088 | 0.047 |
+| Recipe, condition 0.5 | 0.117 | 0.104 | 0.079 | 0.046 |
+| Recipe, condition 0.9 (unverified) | 0.158 | 0.146 | 0.116 | 0.052 |
 
 | Turf, red over green | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.041 to 0.068 | 0.040 to 0.067 | 0.035 to 0.062 | 0.027 to 0.056 |
-| Recipe, condition 0.1 | 0.048 | 0.045 | 0.037 | 0.021 |
-| Recipe, condition 0.3 | 0.086 | 0.083 | 0.069 | 0.040 |
-| Recipe, condition 0.5 | 0.113 | 0.110 | 0.092 | 0.052 |
-| Recipe, condition 0.9 (unverified) | 0.102 | 0.099 | 0.085 | 0.047 |
+| Recipe, condition 0.1 | 0.056 | 0.054 | 0.043 | 0.021 |
+| Recipe, condition 0.3 | 0.064 | 0.062 | 0.048 | 0.026 |
+| Recipe, condition 0.5 | 0.067 | 0.064 | 0.051 | 0.024 |
+| Recipe, condition 0.9 (unverified) | 0.093 | 0.090 | 0.074 | 0.034 |
 
-From condition 0.3 up, turf varies more in colour than the photographed grass: thin grass is
-drawn with less red than it was when the mix was set, and the mix does not make up for it. No photograph
+Turf is measured with the default spectra and without the worn lines people walk, which the
+photographed lawns do not have. Up to condition 0.5 its red over green is within the
+photographs' range; a neglected lawn (0.9) varies more, with its bare and dry patches. No photograph
 shows ground as neglected as condition 0.9, so nothing checks it. The photographs show car parks
 mostly as broad, soft changes of tone with faint thin lines and hardly any sharp cracks. At condition 0.9 the
 recipe's asphalt varies more than the photographs' at 10 cm (0.021 against 0.013 to 0.014 by
 distance); that is kept, since no photograph shows a lot so neglected.
 
+What the figures hold for, and what they do not:
+
+* **Asphalt:** the tables are for the hand-drawn spectra (the default). With `spectra=measured`
+  the tones are measured asphalts graded by brightness, and at 550 nm the contrast is about the
+  same (without camera, 10 cm / 30 cm / 1 m at condition 0.5: 0.051 / 0.046 / 0.037 against
+  0.051 / 0.046 / 0.036); at 450 and 850 nm it differs by up to a fifth, because measured
+  asphalts differ in colour.
+* **Near infrared:** the turf's grain is one grey factor, the same at every wavelength, so turf
+  varies about as much at 850 nm as in green. On the colour-infrared photographs of the lawn the
+  grain is fitted to, the contrast is 0.045 / 0.034 / 0.020 (8 / 32 / 96 cm); the recipe's is
+  about 0.126 / 0.101 / 0.071 at condition 0.5, three times as much (the two other lawns: 0.080
+  to 0.137 at 8 cm). Studies of infrared texture should not rely on it. No asphalt figure has
+  been checked outside the visible.
+
 ## Car park layouts
 
 `--set layout=NAME` (default `rows`) draws the car park from the seed. `rows` is the straight
-layout this page's photograph figures were fitted to, and its documents are unchanged without
-an asset library; with one they differ (measured leaves and needles). Version 2 of the material
+layout this page's photograph figures were fitted to. Version 2 of the material
 pack also lets a class draw pick another spectrum, in about half of the seeds, without changing
 the document or its hash.
 
-Every layout takes its asphalt wear (paving passes, tracks, cracks) and its grass from the same
-functions as `rows`; the photograph figures above were measured for `rows` only. The scene
-checker bounds what a surface may cost to evaluate. A layout close to that bound (mostly a large,
-neglected lot with many trees) gives up, in this order and only as far as needed: the dark paving
-bands, every second paving strip, the greener band beside paving, and the weeds and grime of the
-footways.
+Every layout takes its asphalt wear (paving passes, tracks, cracks), its dirt and its grass from
+the same functions as `rows`; the photograph figures above were measured for `rows` only. The
+scene checker bounds what a surface may cost to evaluate. A layout close to that bound (in
+practice one of several hundred bays) gives up, in this order and only as far as needed: every
+second paving strip, the weeds on the footways, the greener band beside paving, the grime on the
+footways, and last the dark paving bands, without which the asphalt's contrast at 96 cm falls
+from 0.037 to 0.024. The scene's description says what was left out. Lots of up to 60 bays leave
+nothing out. Because size, condition and overrides all move the estimate, changing one setting
+of a large lot can bring back something another setting left out.
 
 | `layout` | What it looks like | Bays | Weight in `any` |
 |---|---|---|---|
