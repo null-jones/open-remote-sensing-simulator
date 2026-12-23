@@ -97,6 +97,7 @@ from orss.services.run.estimate import (
 )
 from orss.services.run.fills import fill_brief, fill_note
 from orss.services.run.live import LivePreview, PreviewSink, live_preview
+from orss.services.run.materials import used_constants
 from orss.services.run.notes import (
     ILLUSTRATIVE,
     Caveat,
@@ -596,6 +597,7 @@ def _write(
         plan.credits,
         plan.spectra,
         plan.attributions,
+        used_constants(plan.bundle.expanded_scene),
         data=plan.bundle.scene.provenance,
         elevation=elevation,
     )

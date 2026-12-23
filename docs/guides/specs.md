@@ -161,7 +161,7 @@ origin: {latitude_deg: 35.2, longitude_deg: -115.6, height_m: 1500}
 sun: {type: time, time_utc: "2024-06-21T19:00:00Z"}
 ```
 
-More: [many copies or rows of objects](#scatter), [real terrain](terrain.md), [an OpenStreetMap place](osm.md), [worn and marked surfaces](#layered-surfaces), [ready-made recipes](recipes.md).
+More: [many copies or rows of objects](#scatter), [real terrain](terrain.md), [an OpenStreetMap place](osm.md), [glass and bare metal](#glass-and-bare-metal), [worn and marked surfaces](#layered-surfaces), [ready-made recipes](recipes.md).
 
 ## Sensor
 
@@ -441,7 +441,32 @@ materials:
   paint: {reflectance: {type: class, class: "paint.automotive.*"}}   # quote the '*'
 ```
 
-`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. A misspelt class is only found when a material pack is available.
+`class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it, or with `--pack` on `orss check` and `orss run`. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
+
+### Glass and bare metal
+
+```yaml
+materials:
+  windscreen: {type: glass, thickness_mm: 5}
+  window:     {type: glass, glass: green}
+  greenhouse: {type: glass, glass: low_iron, roughness: 0.03, interior: 0.2}
+  roof:       {type: metal, metal: aluminium, roughness: 0.25}
+```
+
+| Field | Values | Default |
+|---|---|---|
+| `glass.glass` | `clear`, `low_iron`, `green`, `grey` (soda-lime, Rubin 1985) | `clear` |
+| `glass.thickness_mm` | above 0, at most 100 | 4 |
+| `glass.interior` | reflectance behind the pane: a number or a `tabulated` spectrum | 0.05 |
+| `glass.roughness` | 0, or 0.01 to 1 (GGX alpha) | 0.01 |
+| `metal.metal` | `aluminium`, `stainless_steel`, `chromium`, `iron` | required |
+| `metal.roughness` | 0, or 0.01 to 1 | 0.2 |
+
+They work wherever a material id does, layers and dirt included. A bare metal is right only for polished, unweathered metal; no recipe or model uses one unless a document asks. Weathered metal (galvanised steel, rust, anodised or oxidised sheet) is a known gap: keep it a measured spectrum, as painted metal. The optical constants are tables of the package ([optics](../science/physics/optics.md)); a run cites them in `ATTRIBUTION.md`. A sensor band outside a table (green glass below 320 nm, stainless steel above 2500 nm) is refused. In `surface_reflectance` and the 3D view the material stands as its reflectance at normal incidence (glass: pane and interior).
+
+**Roughness.** Float glass is very flat: a specification for solar-mirror glass allows about ±1 mrad of slope (Sandia report CSP-1598, seen only in a search summary), against the 4.7 mrad radius of the sun. The default of 0.01, the smallest rough value, is a choice and not a measurement, probably rougher than flat window glass: a flat window larger than a pixel then glints several times too dim, over a wider range of angles. `roughness` can be set. Use 0 for a mirror-flat pane, which glints only at the exact angle.
+
+**Assumed, not measured:** 4 mm for windows, 5 mm for windscreens, green car side windows. The recipes use these only with `glossy: true` ([recipes](recipes.md)).
 
 ### Layered surfaces
 

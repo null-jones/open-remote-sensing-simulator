@@ -116,6 +116,8 @@ class _Detail:
 class BuiltScene:
     document: dict[str, Any]
     report: tuple[str, ...]
+    summary: tuple[str, ...]
+    """``report`` in a few lines."""
     object_sources: Mapping[str, Source]
     layer_sources: Mapping[str, list[Source]]
 
@@ -179,9 +181,11 @@ def _not_built(features: Features, report: BuildReport) -> None:
     """What is mapped and not built yet, counted by kind."""
     walls = [b.value for b in features.barriers if b.kind != "hedge"]
     if walls:
+        report.lost("walls and fences", len(walls))
         report.note(f"{len(walls)} wall(s) and fence(s) not built yet: {_counted(walls)}")
     standing = [s.value for s in features.standing if s.value != "street_lamp"]
     if standing:
+        report.lost("standing things", len(standing))
         report.note(f"{len(standing)} standing thing(s) not built yet: {_counted(standing)}")
 
 
@@ -247,6 +251,8 @@ def _build(
         layer_assumed[name] = {"cars"} if stains else {"bay positions"}
     _not_built(features, report)
     report.extend(features.report())
+    report.lost("with unusable geometry", len(features.skipped))
+    report.lost("with tags ORSS does not draw", sum(u.count for u in features.unused))
     lines = [
         "A scene built from OpenStreetMap data.",
         f"{features.attribution}, {features.licence} ({features.licence_url}).",
@@ -287,7 +293,7 @@ def _build(
         "objects": objects,
         "materials": {**use.table, "ground_surface": ground},
     }
-    return BuiltScene(document, report.lines(), object_sources, layer_sources)
+    return BuiltScene(document, report.lines(), report.summary(), object_sources, layer_sources)
 
 
 def _culprit(issue: Issue, built: BuiltScene) -> str:
@@ -358,7 +364,10 @@ def build_scene(
         issues = check_data(built.document, "scene").issues
         errors = [i for i in issues if i.severity == "error"]
         if not errors:
-            return dataclasses.replace(built, report=(*built.report, *given_up))
+            left_out = ("; ".join(given_up),) if given_up else ()
+            return dataclasses.replace(
+                built, report=(*built.report, *given_up), summary=(*built.summary, *left_out)
+            )
         other = next((i for i in errors if i.code not in _SIZE_CODES), None)
         if other is not None:
             raise SceneBuildError(
@@ -498,4 +507,6 @@ def scene_from_extract(
     built = build_scene(
         features, rect, seed, options, library, terraces_of(extract), rows_of(extract)
     )
-    return dataclasses.replace(built, report=(*notes, *built.report))
+    return dataclasses.replace(
+        built, report=(*notes, *built.report), summary=(*notes, *built.summary)
+    )

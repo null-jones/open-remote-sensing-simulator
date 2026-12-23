@@ -8,48 +8,24 @@ You bring an OpenStreetMap extract of a place; you get a scene of its ground, ro
 2. Build the scene. The box is south, west, north, east, in degrees; change it to your area:
 
 <!-- run -->
-```python
-import json
-import pathlib
-
-from orss.osm import read_osm
-from orss.services.osm_scene import scene_from_extract
-
-extract = read_osm("area.osm")  # or .osm.pbf, or an Overpass JSON file
-built = scene_from_extract(extract, (44.9993, -30.0012, 45.0007, -29.9988), seed=7)
-pathlib.Path("scene.json").write_text(json.dumps(built.document))
-print(len(built.document["objects"]), "objects from", len(extract.ways), "ways")
-print(*built.report, sep="\n")
+```bash
+orss scene new osm area.osm --bbox 44.9993,-30.0012,45.0007,-29.9988 --seed 7 -o scene.json
 ```
-
-For a made-up hamlet of eight ways in place of a real extract, it prints:
 
 <!-- output -->
 ```text
 32 objects from 8 ways
 the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
-1 of 1 buildings: level height assumed
-3 of 3 buildings: roof material assumed
-1 of 1 buildings: roof pitch assumed
-3 of 3 buildings: roof shape assumed
-3 of 3 buildings: wall material assumed
-1 of 1 car parks: bay positions assumed
-1 of 1 car parks: cars assumed
-1 of 1 leisure areas: surface assumed
-1 of 1 parking areas: surface assumed
-2 of 2 roads and paths: surface assumed
-1 of 2 roads and paths: width assumed
-way 105: 31 parking bays laid out (as many as fit, along assumed aisles); bays and cars are invented, not mapped
-parking bays are of the Dutch size, whatever the country
-the terrain is flat: heights of the ground are not read
-the wear of the roads (patches, cracks) is invented
+assumed for buildings: level height (1 of 1), roof material (3 of 3), roof pitch (1 of 1), roof shape (3 of 3) and 1 more
+assumed elsewhere: car parks bay positions (1 of 1), car parks cars (1 of 1), leisure areas surface (1 of 1), parking areas surface (1 of 1) and 2 more
 unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
-kerbs and water rims are assumed
-assumed roofs built as gables: 1, the rest flat
-10 tree(s): species and size assumed (a mapped height or crown is used), and for those not mapped one by one, their number and places
+-v lists all 20 lines
+Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
 ```
 
-The report says what the map did not state and ORSS assumed. Read it.
+The report says what the map did not state and ORSS assumed, and how much that is mapped is not drawn. Read it; `-v` lists every item. The last line is the credit you owe (see below).
+
+`-o` takes `.json` or `.yaml`; an existing file is replaced only with `--overwrite`. The extract may be OSM XML, `.osm.pbf` or Overpass JSON. A box outside the extract is refused, and `--allow-empty` writes bare ground where nothing is mapped. To change widths and heights (`BuilderOptions`), call `orss.services.osm_scene.scene_from_extract` from Python.
 
 3. Copy [`examples/sensors/aerial_rgbn.yaml`](../../examples/sensors/aerial_rgbn.yaml) to `sensor.yaml`, and save this as `run.yaml`:
 
@@ -135,7 +111,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- A command or a Studio button: Python only for now.
+- A Studio button, HTTP route or MCP tool: the command and Python build the scene.
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 

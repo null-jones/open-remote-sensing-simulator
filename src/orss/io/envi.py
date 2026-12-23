@@ -64,6 +64,7 @@ from orss.io.limits import (
     ReadLimits,
     check_layer_size,
     check_writable_layer,
+    metadata_problems,
 )
 from orss.io.product import (
     LAYER_NAME_PATTERN,
@@ -370,6 +371,8 @@ def write_envi(
     file_dtype = selected.dtype.newbyteorder("<" if byte_order == "little" else ">")
     provenance_bytes = provenance.to_json_bytes()
     provenance_file = selected.name + PROVENANCE_SUFFIX
+    for problem in metadata_problems({provenance_file: len(provenance_bytes)}):
+        raise InvalidProductError(problem.message)
 
     provenance_sha256 = hashlib.sha256(provenance_bytes).hexdigest()
 

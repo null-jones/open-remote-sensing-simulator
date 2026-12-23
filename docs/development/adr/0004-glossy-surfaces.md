@@ -62,7 +62,7 @@ The sun has a radius of 0.266°. With `alpha ≥ 0.01` the lobe is much wider th
 materials:
   windscreen: {type: glass}
   greenhouse: {type: glass, thickness_mm: 4, roughness: 0.03, interior: 0.2}
-  roof:       {type: metal, metal: zinc, roughness: 0.25}
+  roof:       {type: metal, metal: aluminium, roughness: 0.25}
   ladder:     {type: metal, metal: aluminium}
 ```
 
@@ -71,7 +71,7 @@ materials:
 | `glass.thickness_mm` | 4 |
 | `glass.interior` (reflectance behind the pane, number or spectrum) | 0.05 |
 | `glass.roughness` | 0.01 |
-| `metal.metal` | required: `aluminium`, `stainless_steel`, `zinc`, `chromium`, `iron` |
+| `metal.metal` | required: `aluminium`, `stainless_steel`, `chromium`, `iron` |
 | `metal.roughness` | 0.2 |
 
 These work wherever a material id does, including as layers (dirt on glass): ADR-0002's choice of layer is already flat. Painted metal stays paint.
@@ -101,11 +101,14 @@ The [refractiveindex.info database](https://refractiveindex.info/about) is **CC0
 | Clear soda-lime glass | `glass/misc/soda-lime/nk/Rubin-clear.yml` | Rubin 1985; 0.31–4.6 µm; `n` = 1.5130 − 0.003169λ² + 0.003962λ⁻² (λ in µm), `k` tabulated |
 | Aluminium | `main/Al/nk/Rakic.yml` | Rakić 1995; covers the range |
 | Stainless steel | `other/alloys/stainless steel/nk/Karlsson-austenitic.yml` | Karlsson and Ribbing 1982, SS316-like, read from a figure; 0.2–2.5 µm |
-| Zinc | `main/Zn/nk/Werner.yml` | Werner 2009; stops at 2.48 µm (the last 20 nm would be NaN; `Querry.yml` is the alternative) |
 | Chromium | `main/Cr/nk/Johnson.yml`, `Rakic-BB.yml` | ranges not checked |
 | Iron (stand-in for bare steel) | `main/Fe/nk/Johnson.yml`, `Ordal.yml`, `Querry.yml` | 0.19–1.94 µm, 0.67–286 µm, 0.21–55.6 µm |
 
-These are clean, smooth metals. Weathered zinc or rusted steel are not metals optically; measured library spectra serve them better. Committing the tables needs the owner's approval to download them.
+These are clean, smooth metals. Weathered metal or rusted steel are not metals optically; measured library spectra serve them better.
+
+**Chosen** (the owner approved the download and the files in the repository, 2026-12-22; commit and checksums in `src/orss/render/optical_data/README.md`): the four Rubin glasses; aluminium Rakić; chromium Rakić-BB; iron Querry; stainless steel Karlsson-austenitic.
+
+**No zinc.** The Querry table, chosen to reach 2500 nm, was taken out: at 560 nm it gives `n` = 13.9, `k` = 4.0, which is not metallic in the visible and contradicts Werner 2009 in the same database (0.93, 4.99). Zinc returns with a sound source. The zinc column of section 1 compares methods only.
 
 ## 6. Acceptance tests
 
@@ -142,12 +145,12 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 
 - **Accepted:** caustic roughening to `alpha` 0.1 after a diffuse bounce, with the test, provenance and notes of section 2.
 - **Accepted for now:** thin pane over a dark interior, no real transmission.
-- **Open:** downloading the CC0 tables (asked of the owner). Until then only the published glass formula is built in.
+- **Accepted:** the CC0 tables of section 5 are in the package (2026-12-22).
 - 1.15b starts when layered surfaces are on main, since both change the renderer's materials.
 
 ## Note, 2026-12-22 (WP-1.15b)
 
-- Section 1 said the energy lobe uses the existing `lobe_albedo`. Its 128 midpoints overstate `E` by up to 0.0026 at `alpha` 0.05, so a white metal read 0.996. The specular material has its own finer quadrature. The same midpoints are up to 0.0035 low near `alpha` 0.063, so `Gloss` with `f0 = 1` over a white substrate reaches an albedo of 1.0025 (for paint, about 1e-4). `Gloss` is unchanged here; fixing it changes its bytes and is a change of its own.
+- Section 1 said the energy lobe uses the existing `lobe_albedo`. Its 128 midpoints overstate `E` by up to 0.0026 at `alpha` 0.05, so a white metal read 0.996. The specular material has its own finer quadrature. The same midpoints are up to 0.0035 low near `alpha` 0.063, so `Gloss` with `f0 = 1` over a white substrate reaches an albedo of 1.0025 (for paint, about 1e-4). `Gloss` took over the finer quadrature afterwards, which changes its bytes.
 - Section 4's `R + T²ρ ≤ 1` also holds for rough panes: by quadrature the albedo stays below 1.001 with `ρ` = 1 and the bounces below (`n` 1.3–2.4). No change to the interior weighting is needed.
 - Sampling needs a third density, for the energy lobe: it peaks near grazing, and visible normals and cosine alone give sample weights of several hundred on a nearly smooth surface.
 - Section 4 dropped the bounces between pane and interior. They are now included as `ρ/(1 − ρ F̄)`, `F̄` the pane's cosine-weighted mean reflectance (about 3 % at `ρ` = 0.2, which greenhouses have).
@@ -157,3 +160,12 @@ These are clean, smooth metals. Weathered zinc or rusted steel are not metals op
 - **`alpha` = 0 is allowed** besides [0.01, 1] (changes section 1; approved). Float glass is flatter than 0.01: slope errors of a few milliradians against the sun's 4.7 mrad. The mirror direction is followed exactly and tested against the disc; there is no energy lobe. Values between 0 and 0.01 stay refused.
 - The adjacency clip applies **only to scenes with glass or metal**, so that other scenes keep the same bytes. **Known inconsistency:** light above 1/π also comes from interreflection between matt surfaces and from highlights on glossy paint, and it enters the adjacency mean unclipped or clipped depending on whether there is glass or metal somewhere in the scene. Measured in the worn car park (192 × 256 pixels, 64 samples, two sun directions): without glass or metal no pixel exceeds 1/π, the largest `K_dir` being 0.63/π with the sun mirrored into the view. With its windscreens as glass (`alpha` 0.02) and the sun mirrored, 1476 of 49 152 pixels glint and the clip removes up to 68 % of the image's mean `K_dir`, which would otherwise have entered the surroundings' light.
 - The switch for caustic roughening is a renderer setting; a field in the run document can follow when documents can make these materials.
+
+## Note, 2026-12-22 (WP-1.15d, documents)
+
+- Scene documents have `glass` and `metal` materials (section 3), with `glass.glass` for the tint. **Departure:** `glass.interior` takes a number or a `tabulated` spectrum, not a library or class spectrum.
+- Fresnel tables are made every 5 nm from 250 to 3000 nm, within the range of the constants.
+- Walls of extruded buildings may be glass or metal; brightness variation on them is refused.
+- Where only a reflectance is wanted (truth, 3D view, notes) the material stands as its reflectance at normal incidence.
+- The glass roughness default stays 0.01. A specification for solar-mirror float glass allows about ±1 mrad of slope (Sandia CSP-1598, seen only in a search summary), so a fresh flat pane is nearer to `alpha` = 0; the default avoids all-or-nothing glints and is a choice, not a measurement.
+- Recipes are matte unless `glossy: true` (the owner sees pictures before the default changes). Then: building windows 4 mm clear, windscreens 5 mm clear, car side windows 4 mm green (thicknesses and tint assumed). No recipe or model becomes a bare metal: galvanised and weathered metal scatter diffusely through an oxide layer and keep their measured spectra. Bare metals are for documents that ask for them (polished, unweathered); weathered metal is a known gap.

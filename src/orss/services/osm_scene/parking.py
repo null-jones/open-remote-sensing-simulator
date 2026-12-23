@@ -220,11 +220,11 @@ def _note_fit(fitted: fitting.Fitted, source: Source, report: BuildReport) -> No
     if fitted.lanes_m:
         low, high = min(fitted.lanes_m), max(fitted.lanes_m)
         width = f"{low:.1f}" if high - low < 0.05 else f"{low:.1f} to {high:.1f}"
-        report.note(
+        report.assume(
             f"{name}: {fitted.lined} row(s) of bays lined up with a hedge or edge, lane {width} m"
         )
     if fitted.dropped:
-        report.note(
+        report.assume(
             f"{name}: {fitted.dropped} row(s) of bays dropped in places, no room by a hedge or edge"
         )
 

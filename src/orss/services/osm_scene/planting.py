@@ -368,6 +368,7 @@ def plant(
 
     def refuse(what: str) -> None:
         missed[what] = missed.get(what, 0) + 1
+        report.lost("trees" if "tree" in what else "street lamps")
 
     for tree in features.trees:
         source = tree.source

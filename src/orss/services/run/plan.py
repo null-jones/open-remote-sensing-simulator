@@ -42,6 +42,7 @@ from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
+from orss.services.material_classes import class_catalog
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
@@ -80,6 +81,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_needs_spectra",
     "spectra_issues",
 ]
 
@@ -235,6 +237,19 @@ def _object_path(scene: SceneSpec, pointer: str | None, message: str) -> str:
     return pointer
 
 
+def run_needs_spectra(run_path: str | os.PathLike[str]) -> bool:
+    """Whether the run takes spectra from a material pack; ``False`` for documents that are
+    not valid, which the run itself reports."""
+    try:
+        bundle = load_run_bundle(Path(run_path))
+    except (OrssError, OSError):
+        return False
+    surroundings = bundle.run.surroundings
+    return needs_pack(
+        bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
+    )
+
+
 def materials_problem() -> str | None:
     """Why :func:`open_materials` without a source would not find a usable pack, or ``None``.
 
@@ -257,7 +272,7 @@ def materials_problem() -> str | None:
         return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up"
+        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
     if not Path(folder).is_dir():
         return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
     try:
@@ -340,10 +355,12 @@ def load_run(
     ):
         return bundle, None
     pack = open_materials(materials)
-    if pack is not None:
-        catalog = MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
-        bundle = load_run_bundle(path, catalog=catalog)
-    return bundle, pack
+    catalog = (
+        class_catalog()  # no pack: an unknown class is still the first thing to say
+        if pack is None
+        else MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+    )
+    return load_run_bundle(path, catalog=catalog), pack
 
 
 def _view(
@@ -409,21 +426,25 @@ def _run_spectra(
 
 
 def spectra_issues(
-    bundle: RunBundle, *, preview: bool = False, preview_settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    preview_settings: PreviewSettings | None = None,
+    pack: MaterialPack | None = None,
 ) -> tuple[Issue, ...]:
     """Why :func:`plan_run` would refuse this run for its spectra; empty if it would not.
 
     The same calls the run makes, without the renderer: the surroundings, then every material of
-    the scene, against the configured pack. Says nothing where there is no pack to hand (a run
-    without one is refused for that, see :func:`materials_problem`, and a starter pack that is
-    not built yet is not built here). Spectra of leaf transmittance are not looked at.
+    the scene, against ``pack``, else the configured one. Says nothing where there is no pack to
+    hand (a run without one is refused for that, see :func:`materials_problem`, and a starter
+    pack that is not built yet is not built here). Spectra of leaf transmittance are not looked at.
     """
     surroundings = bundle.run.surroundings
     source = None if surroundings is None else surroundings.reflectance
     if not needs_pack(bundle.expanded_scene, source):
         return ()
     try:
-        pack = _pack_to_hand()
+        pack = pack or pack_to_hand()
     except (OrssError, OSError):
         return ()  # materials_problem, or the run, says what is wrong with it
     if pack is None:
@@ -440,7 +461,7 @@ def spectra_issues(
     return ()
 
 
-def _pack_to_hand() -> MaterialPack | None:
+def pack_to_hand() -> MaterialPack | None:
     """The configured pack if it can be read without building one, kept for the next check."""
     from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
     from orss.services.pack_cache import starter_pack_cached
