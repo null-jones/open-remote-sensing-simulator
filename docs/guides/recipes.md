@@ -221,7 +221,9 @@ per pixel adds grain of its own.
 From condition 0.3 up, turf varies more in colour than the photographed grass: thin grass is
 drawn with less red than it was when the mix was set, and the mix does not make up for it. No photograph
 shows ground as neglected as condition 0.9, so nothing checks it. The photographs show car parks
-mostly as broad, soft changes of tone with faint thin lines and hardly any sharp cracks.
+mostly as broad, soft changes of tone with faint thin lines and hardly any sharp cracks. At condition 0.9 the
+recipe's asphalt varies more than the photographs' at 10 cm (0.021 against 0.013 to 0.014 by
+distance); that is kept, since no photograph shows a lot so neglected.
 
 ## Car park layouts
 
@@ -230,6 +232,13 @@ layout this page's photograph figures were fitted to, and its documents are unch
 an asset library; with one they differ (measured leaves and needles). Version 2 of the material
 pack also lets a class draw pick another spectrum, in about half of the seeds, without changing
 the document or its hash.
+
+Every layout takes its asphalt wear (paving passes, tracks, cracks) and its grass from the same
+functions as `rows`; the photograph figures above were measured for `rows` only. The scene
+checker bounds what a surface may cost to evaluate. A layout close to that bound (mostly a large,
+neglected lot with many trees) gives up, in this order and only as far as needed: the dark paving
+bands, every second paving strip, the greener band beside paving, and the weeds and grime of the
+footways.
 
 | `layout` | What it looks like | Bays | Weight in `any` |
 |---|---|---|---|
