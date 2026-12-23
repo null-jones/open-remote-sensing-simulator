@@ -73,6 +73,30 @@ export interface PinFacts {
 /** Below this, a material is not worth naming. */
 const TRACE = 0.05;
 
+type Values = readonly (number | null)[] | undefined;
+
+/** What one pixel's readings say of it. */
+export function factsOf(
+  read: { label?: Values; abundance?: Values; shadow?: Values; reflectance?: Values },
+  mixes: readonly string[],
+  names: Record<string, string>,
+): PinFacts {
+  const shares = (read.abundance ?? [])
+    .map((share, k) => ({ material: mixes[k] ?? String(k), share: share ?? 0 }))
+    .filter((m) => m.share >= TRACE)
+    .sort((a, b) => b.share - a.share)
+    .slice(0, 2);
+  const value = read.label?.[0];
+  return {
+    shares,
+    material:
+      shares[0]?.material ??
+      (value === null || value === undefined ? undefined : names[String(value)]),
+    shadow: read.shadow?.[0] ?? undefined,
+    level: flatLevel(read.reflectance),
+  };
+}
+
 export function usePinFacts(
   slug: string,
   id: string,
@@ -111,19 +135,6 @@ export function usePinFacts(
     const [label, abundance, shadow, reflectance] = wanted.map(
       (_, k) => results[i * wanted.length + k]?.data?.values,
     );
-    const shares = (abundance ?? [])
-      .map((share, k) => ({ material: mixes![k] ?? String(k), share: share ?? 0 }))
-      .filter((m) => m.share >= TRACE)
-      .sort((a, b) => b.share - a.share)
-      .slice(0, 2);
-    const value = label?.[0];
-    return {
-      shares,
-      material:
-        shares[0]?.material ??
-        (value === null || value === undefined ? undefined : names[String(value)]),
-      shadow: shadow?.[0] ?? undefined,
-      level: flatLevel(reflectance),
-    };
+    return factsOf({ label, abundance, shadow, reflectance }, mixes ?? [], names);
   });
 }

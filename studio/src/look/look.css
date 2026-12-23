@@ -154,6 +154,10 @@
     scroll-snap-align: start;
   }
 }
+/* There is more to the side: the edge says so. */
+.look:is(.ui, #ui) .look-table-scroll[data-more] .look-col-end {
+  box-shadow: -8px 0 8px -4px var(--ui-edge);
+}
 .look:is(.ui, #ui) .look-table {
   width: 100%;
   table-layout: fixed;
@@ -385,7 +389,7 @@
     grid-template-columns: minmax(0, 1fr) 240px;
   }
   .look:is(.ui, #ui) .look-spectra {
-    grid-template-columns: minmax(0, 1fr) minmax(290px, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(370px, 1.3fr);
   }
 }
 /* Too narrow for numbers beside the curves: they go underneath. */

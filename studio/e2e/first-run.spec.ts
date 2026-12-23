@@ -254,23 +254,25 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.locator('.look-pins tr')).toHaveCount(3);
     for (const text of ['Car park', 'UAV', 'UTC', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
-    for (const name of ['Lawn', 'White paint', 'Concrete'])
+    for (const name of ['Asphalt', 'White', 'grass'])
       await expect(page.locator('.look-pins')).toContainText(name);
-    // The white paint's spectrum was typed in, the lawn's measured.
+    // The car's paint was typed in, the grass measured.
+    const pin = page.getByLabel('Picked pixel', { exact: true });
     await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
-    await expect(page.locator('.look-pins tr').nth(0)).not.toContainText('≈');
-    await expect(page.getByLabel('Picked pixel', { exact: true })).not.toContainText(
-      'Not measured',
-    );
+    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
+    await page.locator('.look-pin-row').nth(2).click();
+    await expect(pin).not.toContainText('Not measured');
     await page.locator('.look-pin-row').nth(1).click();
-    await expect(page.getByLabel('Picked pixel', { exact: true })).toContainText('≈ Not measured');
-    // The mark holds in radiance, and stays off the measured lawn.
+    await expect(pin).toContainText('≈ Not measured');
+    // The mark holds in radiance, and stays off the measured grass.
     await page.getByRole('radio', { name: 'Radiance' }).check({ force: true });
     await expect(page.locator('.look-pins tr').nth(1)).toContainText('≈');
-    await expect(page.locator('.look-pins tr').nth(0)).not.toContainText('≈');
+    await expect(page.locator('.look-pins tr').nth(2)).not.toContainText('≈');
     await page.getByRole('radio', { name: 'Reflectance' }).check({ force: true });
     // Numbers stay under their bands whichever labels are on.
-    const labels = page.getByRole('radiogroup', { name: 'Label layer' }).getByRole('radio');
+    const labels = page.getByRole('group', { name: 'Label layer' }).getByRole('radio');
+    // None and every layer there is: the loop must not be empty.
+    await expect(labels).toHaveCount(4);
     for (let layer = 0; layer < (await labels.count()); layer += 1) {
       await labels.nth(layer).check({ force: true });
       const found = await alignment(page);
@@ -284,6 +286,8 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     // A band clicked in the reflectance curves is shown as the picture.
     await page.locator('.chart svg > rect').click({ position: { x: 5, y: 30 } });
     await expect(page.getByTestId('shown')).toHaveText(/^\d+ nm$/);
+    await page.getByRole('radio', { name: 'True colour' }).check({ force: true });
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png');
     await shot(page, '32-after-third-click');
     await page.locator('.stage').click(); // 4
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(1);

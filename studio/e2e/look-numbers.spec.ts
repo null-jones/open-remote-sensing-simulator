@@ -1,4 +1,6 @@
 /** The numbers on Look: under their own bands, in percent, marked where they are estimates. */
+import { readFileSync } from 'node:fs';
+
 import type { Page } from '@playwright/test';
 
 import { alignment, createProject, expect, shot, test } from './server';
@@ -27,7 +29,9 @@ for (const [width, height] of [
       await open(page, `b${bands}`);
       await expect(rows(page)).toHaveCount(3);
       await expect(page.locator('.look-table tbody td').first()).toHaveText(/\d/);
-      const labels = page.getByRole('radiogroup', { name: 'Label layer' }).getByRole('radio');
+      const labels = page.getByRole('group', { name: 'Label layer' }).getByRole('radio');
+      // None and every layer there is: the loop must not be empty.
+      await expect(labels).toHaveCount(2);
       for (let layer = 0; layer < (await labels.count()); layer += 1) {
         await labels.nth(layer).check({ force: true });
         const found = await alignment(page);
@@ -71,6 +75,16 @@ test('a number is the service’s, as a percentage, to three digits', async ({ p
   );
   await expect(rows(page).first().locator('td:not(.look-col-end)')).toHaveText(expected);
   await expect(page.locator('.look-table caption')).toHaveText('%');
+  // The file keeps the layer's own unit and numbers, not the percentages on screen.
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Export CSV' }).click(),
+  ]);
+  const [head, ...lines] = readFileSync(await download.path(), 'utf8')
+    .trim()
+    .split('\n');
+  expect(head).toContain('[1]');
+  expect(Number(lines[0]!.split(',')[1])).toBeCloseTo(pixel.values[0], 6);
 });
 
 async function openLayer(page: Page, layer: string) {

@@ -21,7 +21,10 @@ const TITLES: Record<string, string> = {
 const NUMBERED = 16;
 /** Widths of the table's columns, pixels: what is left over goes to the values. */
 const NAME_PX = 112;
-const VALUE_PX = 54;
+/** Of a digit of a value, and the air beside a column's text. */
+const DIGIT_PX = 6.5;
+const AIR_PX = 10;
+const LEAST_VALUE_PX = 40;
 const REMOVE_PX = 30;
 
 /** The width of the table's frame, as it is now. */
@@ -91,8 +94,14 @@ export function Spectra(props: {
   // Where the columns do not all fit, those in view are whole: a number cut short reads as
   // another number.
   const [frame, width] = useWidth();
+  const written = (v: number | null) => (v === null ? '–' : format(v * scale, 3));
+  const longest = Math.max(
+    0,
+    ...curves.flatMap((c) => c.values.map((v) => written(v).length + (approx.has(c.slot) ? 1 : 0))),
+  );
+  const valuePx = Math.max(LEAST_VALUE_PX, Math.ceil(longest * DIGIT_PX) + AIR_PX);
   const free = width - NAME_PX - REMOVE_PX;
-  const fits = Math.max(1, Math.floor(free / VALUE_PX));
+  const fits = Math.max(1, Math.floor(free / valuePx));
   const scrolls = numbered && free > 0 && count > fits;
   const title = TITLES[layer.name] ?? layer.name;
   const download = () => {
@@ -200,11 +209,21 @@ export function Spectra(props: {
         ) : null}
       </div>
       {selections.length > 0 && (
-        <div className="look-table-scroll" ref={frame}>
+        // Where there is more to the side, the frame can be reached and scrolled by keyboard.
+        <div
+          className="look-table-scroll"
+          ref={frame}
+          data-more={scrolls || undefined}
+          tabIndex={scrolls ? 0 : undefined}
+        >
           <table
             className="look-table"
             aria-label="Picked pixels"
-            style={scrolls ? { width: NAME_PX + count * (free / fits) + REMOVE_PX } : undefined}
+            style={
+              scrolls
+                ? { width: NAME_PX + count * (free / fits) + REMOVE_PX }
+                : { minWidth: NAME_PX + (numbered ? count * valuePx : 0) + REMOVE_PX }
+            }
           >
             {numbered && <caption>{unit}</caption>}
             <colgroup>
@@ -271,7 +290,7 @@ export function Spectra(props: {
                             {v !== undefined && v !== null && approx.has(s.slot) && (
                               <span className="look-caution">≈</span>
                             )}
-                            {v === undefined ? '' : v === null ? '–' : format(v * scale, 3)}
+                            {v === undefined ? '' : written(v)}
                           </td>
                         );
                       })}
