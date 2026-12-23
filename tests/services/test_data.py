@@ -81,7 +81,7 @@ def test_shipped_catalogue() -> None:
     table = shipped.get("gas-table")
     assert table.folder == "data-v1/hitran"
     assert [f.file for f in table.files] == ["gas_table.npz", "gas_table.NOTICE.txt"]
-    assert [d.name for d in shipped.datasets if d.optional] == ["openspeclib"]
+    assert [d.name for d in shipped.datasets if d.optional] == ["openspeclib", "ozone"]
     # the files of 2026-12, by size and sum
     sun, ozone = shipped.get("solar").files[0], shipped.get("ozone").files[0]
     assert (sun.bytes, sun.sha256[:8]) == (2_442_585, "7255573e")

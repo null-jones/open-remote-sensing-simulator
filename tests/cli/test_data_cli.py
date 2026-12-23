@@ -36,8 +36,8 @@ def test_list_get_remove(server: Script, root: Path) -> None:
     """WP-2.14h AC2: list, get after a yes, remove; JSON for machines."""
     listed = orss(server, "list")
     assert listed.exit_code == 0
-    assert "tiny  missing" in listed.stdout
-    assert "Fetch these yourself" in listed.stdout
+    assert listed.stdout.splitlines()[0].split()[:2] == ["tiny", "missing"]
+    assert "Fetch these yourself" in orss(server, "list", "--long").stdout
 
     said_no = orss(server, "get", "tiny", answer="n\n")
     assert said_no.exit_code == 1
@@ -224,7 +224,7 @@ def test_list_shows_what_is_in_use(
         "data_in_use",
         lambda: {"spectra": ("/r/v0.3.0", "from the main checkout of this worktree")},
     )
-    shipped = CliRunner().invoke(build_app(), ["data", "list"]).stdout
+    shipped = CliRunner().invoke(build_app(), ["data", "list", "--long"]).stdout
     assert "openspeclib  in use from elsewhere" in shipped
     assert "in use: /r/v0.3.0 (from the main checkout of this worktree)" in shipped
     assert f"data folder: {root / 'data-v1' / 'hitran'}" in shipped
@@ -263,3 +263,27 @@ def test_the_first_message_names_the_command(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", "")
     monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
     assert "material spectra" in str(plan.materials_problem())
+
+
+def test_the_list_is_one_line_each(root: Path) -> None:
+    """WP-2.14n2: name, state, size and what for, on one line each; the rest with --long."""
+    short = CliRunner().invoke(build_app(), ["data", "list"]).stdout.splitlines()
+    names = [line.split()[0] for line in short[:-1]]
+    assert names == ["spectra", "solar", "openspeclib", "ozone", "gas-table"]
+    assert all(len(line) <= 100 and " MB " in line for line in short[:-1])
+    assert "--long" in short[-1]
+    long = CliRunner().invoke(build_app(), ["data", "list", "-l"]).stdout
+    assert "licence: " in long
+    assert "data folder: " in long
+
+
+def test_what_was_fetched_and_is_used_reads_in_use(
+    server: Script, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14n2: after a get, "in use", not "there"."""
+    orss(server, "get", "tiny", "--yes")
+    assert orss(server, "list").stdout.split()[:2] == ["tiny", "there"]
+    folder = root / "sets" / "v1.0.0"
+    monkeypatch.setattr(data, "data_in_use", lambda: {"spectra": (str(folder), "in the folder")})
+    monkeypatch.setitem(data._KINDS, "tiny", "spectra")
+    assert orss(server, "list").stdout.split()[:3] == ["tiny", "in", "use"]

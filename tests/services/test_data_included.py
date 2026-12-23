@@ -14,6 +14,7 @@ from orss.materials import parts
 from orss.services import data, data_files
 from orss.services import find_data as finding
 from orss.services.data import list_data, load_catalogue
+from orss.services.data_setup import data_overview
 from orss.services.find_data import find_data
 
 PACKS = (*data_files.SPECTRA_FOUND, *data_files.LEAVES_FOUND)
@@ -165,3 +166,20 @@ def test_a_gas_table_that_cannot_be_used_is_passed_over(
     assert found.gas.path == good
     assert f"{old} is passed over" in found.gas.note
     assert "gas-table" not in {s.name for s in list_data() if s.needed}
+
+
+def test_needed_never_contains_an_optional_item(
+    places: tuple[Path, Path, Path],
+) -> None:
+    """WP-2.14n2: ``optional`` comes from the catalogue; "needed" and the total size of "get
+    everything" leave it out, also where a build would want it."""
+    catalogue = load_catalogue()
+    listed = list_data()
+    assert {s.name for s in listed if s.optional} == {"openspeclib", "ozone"}
+    assert not any(s.needed for s in listed if s.optional)
+    needed = sum(catalogue.get(name).bytes for name in NEEDED)
+    assert data_overview().total_bytes == needed
+    # were the table to be built unasked, its ozone file would still not be needed if optional
+    built = catalogue.built[0].model_copy(update={"ready": None, "ready_notice": None})
+    unready = catalogue.model_copy(update={"built": [built]})
+    assert not any(s.needed for s in list_data(unready) if s.optional)

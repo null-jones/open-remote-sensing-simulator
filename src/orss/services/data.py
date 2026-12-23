@@ -135,7 +135,7 @@ class DataSet(_Model):
     files: list[DataFile] = Field(min_length=1)
     provides: Provides | None = None
     optional: bool = False
-    """An extra: "fetch everything" does not get it."""
+    """No normal run needs it: never needed, so "fetch everything" does not get it."""
 
     _folder = field_validator("folder")(_inside)
 
@@ -316,7 +316,8 @@ class DataStatus:
         path: where it goes, or ``None``.
         in_use: the file or folder ORSS takes this kind of data from now, or ``None``.
         in_use_from: why that one: a variable, the checkout or the data folder.
-        needed: whether "fetch everything" would fetch or build it.
+        needed: whether "fetch everything" would fetch or build it; never for an optional one.
+        optional: no normal run needs it (the catalogue says so).
         minutes: about how long a build takes, else ``None``.
         blocked: why it cannot be fetched or built here, or ``None``.
     """
@@ -339,6 +340,7 @@ class DataStatus:
     blocked: str | None = None
     notice: str = ""
     provides: Provides | None = None
+    optional: bool = False
 
 
 @dataclass(frozen=True)
@@ -430,6 +432,7 @@ def _status(dataset: DataSet, root: Path) -> DataStatus:
         str(folder),
         tuple(dataset.files),
         provides=dataset.provides,
+        optional=dataset.optional,
     )
 
 
@@ -512,17 +515,16 @@ def _notice(path: str) -> str:
 
 
 def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
-    """``listed`` with ``needed`` set: what is not here (extras apart), a gas table that would
-    not be used, or a folder of spectra that lacks a file; a set that only a build needs, when
-    that build is."""
+    """``listed`` with ``needed`` set: what is not here, a gas table that would not be used, or
+    a folder of spectra that lacks a file; a set that only a build needs, when that build is.
+    What is optional is never needed."""
     by_name = {s.name: s for s in listed}
     needed = {s.name: s.kind != "manual" and s.state in ("missing", "partial") for s in listed}
-    # nothing is built unasked, and extras are not fetched with the rest
+    # nothing is built unasked
     needed.update({b.name: False for b in catalogue.built if b.ready is None})
-    needed.update({d.name: False for d in catalogue.datasets if d.optional})
     for dataset in catalogue.datasets:
         in_use = by_name[dataset.name].in_use
-        if in_use is None or dataset.optional or by_name[dataset.name].state == "installed":
+        if in_use is None or by_name[dataset.name].state == "installed":
             continue
         if dataset.name == "spectra" and Path(in_use).parts[-2:] == Path(dataset.folder).parts:
             # the folder of data files in use, which may lack one that was taken out
@@ -538,7 +540,8 @@ def _wanted(listed: list[DataStatus], catalogue: Catalogue) -> list[DataStatus]:
         needed[name] = by_name[name].state != "installed" and any(
             needed[b.name] and b.ready is None for b in users
         )
-    return [replace(s, needed=needed[s.name]) for s in listed]
+    # the one place that leaves optional data out, of the count and of the total size alike
+    return [replace(s, needed=needed[s.name] and not s.optional) for s in listed]
 
 
 def list_data(

@@ -246,3 +246,21 @@ def test_items_say_what_they_provide_and_failures_say_why() -> None:
         "spectra": "spectra", "solar": "sun", "gas-table": "gas",
         "openspeclib": "spectra", "ozone": None,
     }  # fmt: skip
+
+
+def test_every_item_says_whether_it_is_optional(
+    start_server: Callable[..., object], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14n2: ``optional`` on every item, from the shipped catalogue; "needed" and the
+    total never count one."""
+    monkeypatch.setattr(data, "data_dir", lambda: tmp_path / "empty")
+    server = start_server()
+    with server.client(base_url=server.url + "/api/v1") as client:  # type: ignore[attr-defined]
+        found = client.get("/data").json()
+    optional = {item["name"]: item["optional"] for item in found["items"]}
+    assert optional == {
+        "spectra": False, "solar": False, "openspeclib": True, "ozone": True, "gas-table": False,
+    }  # fmt: skip
+    assert not any(item["needed"] and item["optional"] for item in found["items"])
+    needed = sum(item["bytes"] - item["present_bytes"] for item in found["items"] if item["needed"])
+    assert found["total_bytes"] == needed

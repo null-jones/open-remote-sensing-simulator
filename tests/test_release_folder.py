@@ -352,7 +352,7 @@ def test_data_list_names_the_users_data_folder(
     moved: Path, empty: dict[str, str], tmp_path: Path
 ) -> None:
     before = _snapshot(moved)
-    listed = _run([str(moved / "orss"), "data", "list"], empty, tmp_path).stdout
+    listed = _run([str(moved / "orss"), "data", "list", "--long"], empty, tmp_path).stdout
     home = Path(empty["HOME"])
     data = (
         home / "Library" / "Application Support" / "ORSS"
