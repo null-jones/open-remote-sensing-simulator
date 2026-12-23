@@ -31,6 +31,7 @@ fn octaves(rows: Vec<OctaveRow>) -> Vec<Octave> {
     rows.into_iter().map(octave).collect()
 }
 
+mod scene;
 mod tracing;
 
 pub(crate) fn core_error(error: orss_kernel::Error) -> PyErr {
@@ -181,5 +182,6 @@ fn orss_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(warp, m)?)?;
     m.add_function(wrap_pyfunction!(_panic, m)?)?;
     tracing::register(m)?;
+    scene::register(m)?;
     Ok(())
 }

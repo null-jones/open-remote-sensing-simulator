@@ -9,9 +9,11 @@
 
 pub mod camera;
 mod error;
+pub mod geometry;
 pub mod net;
 pub mod noise;
 pub mod sky;
 pub mod stream;
+pub mod vec;
 
 pub use error::Error;

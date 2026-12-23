@@ -8,15 +8,19 @@ tested against it (tests/render/test_rust_loop.py).
 from __future__ import annotations
 
 from collections.abc import Sequence
+from types import ModuleType
+from typing import Any
 
 import numpy as np
 
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_AZIMUTH_BINS, SKY_ZENITH_EDGES_DEG, TabulatedSky
 from orss.render.camera import Camera
+from orss.render.geometry import Geometry
+from orss.render.intersect import Hits
 from orss.render.sampling import SkyImportance
 
-__all__ = ["camera_row", "importance_row", "sky_rows", "supported_sky"]
+__all__ = ["camera_row", "compile_scene", "hit_tables", "importance_row", "sky_rows", "supported_sky"]
 
 
 def supported_sky(bases: Sequence[SkyBasis]) -> bool:
@@ -67,4 +71,62 @@ def camera_row(camera: Camera, origin_m: np.ndarray, top_m: float) -> tuple[obje
         float(camera.altitude_m),
         camera.projection == "orthographic",
         max(float(top_m), 0.0) + 1.0,
+    )
+
+
+def _as(values: np.ndarray, dtype: type) -> np.ndarray:
+    return np.ascontiguousarray(values, dtype).ravel()
+
+
+def geometry_tables(geometry: Geometry) -> dict[str, np.ndarray]:
+    """The arrays of ``geometry`` in the types the core reads."""
+    return {
+        "v0": _as(geometry.v0, np.float64),
+        "e1": _as(geometry.e1, np.float64),
+        "e2": _as(geometry.e2, np.float64),
+        "normals": _as(geometry.normals, np.float64),
+        "smooth": _as(geometry.smooth, np.uint8),
+        "uvs": _as(geometry.uvs, np.float64),
+        "slot": _as(geometry.slot, np.uint32),
+        "face_offset": _as(geometry.face_offset, np.uint32),
+        "mesh_of": _as(geometry.mesh_of, np.uint32),
+        "linear": _as(geometry.linear, np.float64),
+        "translation": _as(geometry.translation, np.float64),
+        "normal_matrix": _as(geometry.normal_matrix, np.float64),
+        "slot_offset": _as(geometry.slot_offset, np.uint32),
+        "instance_id": _as(geometry.instance_id, np.int64),
+        "class_index": _as(geometry.class_index, np.uint32),
+        "material": _as(geometry.material_table, np.uint32),
+    }
+
+
+def hit_tables(found: Hits) -> dict[str, np.ndarray]:
+    """What the intersector found, in the types the core reads."""
+    return {
+        "index": _as(found.index, np.int64),
+        "t": _as(found.t, np.float32),
+        "instance": _as(found.instance, np.int64),
+        "face": _as(found.face, np.int64),
+        "u": _as(found.u, np.float32),
+        "v": _as(found.v, np.float32),
+    }
+
+
+def compile_scene(
+    core: ModuleType,
+    geometry: Geometry,
+    *,
+    ground_material: int,
+    ground_class: int,
+    n_materials: int,
+    n_classes: int,
+) -> Any:
+    """The scene's tables in the core (``orss_core.Scene``), copied once."""
+    return core.Scene(
+        geometry_tables(geometry),
+        ground_material=ground_material,
+        ground_class=ground_class,
+        ground_origin_m=geometry.origin_m[:2].tolist(),
+        n_materials=n_materials,
+        n_classes=n_classes,
     )

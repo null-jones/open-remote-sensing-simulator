@@ -18,6 +18,16 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_ZENITH_EDGES_DEG, TabulatedSky
 from orss.render import rust_loop, sampling, streams, tracer
 from orss.render.camera import Camera
+from orss.render.geometry import (
+    Geometry,
+    Instance,
+    box_mesh,
+    plane_mesh,
+    sphere_mesh,
+    transform_matrix,
+)
+from orss.render.intersect import make_intersector
+from orss.render.materials import Lambertian, MaterialTable, constant_curve
 
 
 @pytest.fixture(scope="module")
@@ -164,3 +174,69 @@ def test_other_sky_bases_are_not_supported() -> None:
 
     assert rust_loop.supported_sky(bases())
     assert not rust_loop.supported_sky([IsotropicSky(), Other()])
+
+
+# -- step 5: hit data of instanced meshes and the flat ground ------------------------------------
+
+
+def hit_geometry() -> Geometry:
+    """Turned, scaled, mirrored and repeated meshes, smooth and flat."""
+    meshes = [box_mesh(), sphere_mesh(2), plane_mesh()]
+    placed = [
+        (0, transform_matrix((1.0, 1.0, 0.5), (0, 0, 30)), (0,)),
+        (0, transform_matrix((-1.0, -1.0, 0.5), (10, 20, 70), (1.0, -2.0, 0.5)), (1,)),
+        (1, transform_matrix((-1.0, 1.0, 0.6), scale=(0.6, 0.3, 0.9)), (1,)),
+        (1, transform_matrix((1.2, -1.0, 0.4), (30, 0, 0), (0.4, 0.4, 0.4)), (0,)),
+        (2, transform_matrix((0.0, 0.0, 0.0), scale=(1.5, 1.5, 1.0)), (1,)),
+    ]
+    instances = [
+        Instance(mesh, matrix, slots, k + 1, k % 2)
+        for k, (mesh, matrix, slots) in enumerate(placed)
+    ]
+    return Geometry(meshes, instances, np.array([0.3, -0.2, 0.0]))
+
+
+def test_hit_data_and_spawned_rays_match(core: types.ModuleType) -> None:
+    """WP-1.16d1 equality, hit data of instanced meshes and the flat ground: normals and
+    materials the same bytes, points within 1e-12 m, spawned origins the same float32."""
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    geometry = hit_geometry()
+    intersector = make_intersector(geometry)
+    rng = np.random.default_rng(4)
+    n = 50_000
+    origin = (rng.uniform(-3, 3, (n, 3)) + (0, 0, 3)).astype(np.float32)
+    towards = rng.uniform(-2, 2, (n, 3)) - origin
+    direction = (towards / np.linalg.norm(towards, axis=1, keepdims=True)).astype(np.float32)
+    direction[:100, 2] = np.abs(direction[:100, 2])  # some that miss the ground
+    scene = tracer.TraceScene(
+        geometry, intersector, MaterialTable([Lambertian(constant_curve(0.5))] * 2), 1, 0,
+        np.zeros(2, np.int64), np.zeros(2, np.int64), 1, 2, 5.0,
+    )  # fmt: skip
+    tracing = tracer._Tracer(scene, np.array([0.0, 0.0, 1.0]), [], tracer.TraceSettings())
+    index, surface = tracing.hits(origin, direction)
+    compiled = rust_loop.compile_scene(
+        core, geometry, ground_material=1, ground_class=0, n_materials=2, n_classes=2
+    )
+    seen = np.zeros(n, np.int64)
+    point = np.zeros((n, 3))
+    normals = np.zeros((n, 6), np.float32)
+    uv = np.zeros((n, 2), np.float32)
+    ids = np.zeros((n, 2), np.int64)
+    found = rust_loop.hit_tables(intersector.intersect(origin, direction))
+    count = compiled.surfaces(
+        origin.ravel(), direction.ravel(), found, seen, point.ravel(), normals.ravel(),
+        uv.ravel(), ids.ravel(),
+    )  # fmt: skip
+    assert count == len(index) and (surface.instance >= 0).sum() > n // 10
+    assert np.array_equal(seen[:count], index)
+    assert np.abs(point[:count] - surface.point).max() <= 1e-12
+    # equal as numbers: a zero may carry the other sign (einsum starts its sums at +0)
+    assert np.array_equal(normals[:count, :3], surface.geometric)
+    assert np.array_equal(normals[:count, 3:], surface.shading)
+    assert np.abs(uv[:count] - surface.uv).max() <= 1e-6
+    assert np.array_equal(ids[:count], np.stack([surface.material, surface.instance], axis=1))
+
+    towards = rng.normal(size=(count, 3)).astype(np.float32)
+    spawned = np.zeros((count, 3), np.float32)
+    core.spawn(surface.point, surface.geometric.ravel(), towards.ravel(), spawned.ravel())
+    assert spawned.tobytes() == tracing.spawn(surface.point, surface.geometric, towards).tobytes()
