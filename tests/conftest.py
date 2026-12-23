@@ -27,6 +27,9 @@ os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
 os.environ.setdefault("ORSS_MATERIAL_PACK", "")
 os.environ.setdefault("ORSS_OPENSPECLIB_DIR", "")
 os.environ.setdefault("ORSS_GAS_TABLE", "")
+# Published models are on for users; the scenes of most tests are of simple shapes. Also here
+# for fixtures wider than one test, which run before the per-test one below.
+os.environ["ORSS_PUBLISHED_MODELS"] = "off"
 
 
 @pytest.fixture(scope="session")
