@@ -284,7 +284,7 @@ seconds per render of 128 pixels: car park 11, 16, 23, 54; lawn 8, 13, 20, 42 (m
 to 90).
 
 **With the camera's blur the noise is lower.** The figures above are without it. In a trial of 12
-chips at the defaults (64 and 32 samples, blur on), judged at 0.85, **two of eight car park chips
+chips at 64 and 32 samples (the defaults then), blur on, judged at 0.85, **two of eight car park chips
 are above** (shadowed ground 0.87 and 0.91 times the sensor's noise), so that set is not for
 release; the other six car parks had 0.48 to 0.84, vehicles 0.33 to 0.57, sunlit ground of both
 kinds at most 0.30. Lawn shade (1.1 to 2.5) and in one chip the lawn's objects (4.6, trees hidden
@@ -302,16 +302,16 @@ regions that hold a set back. The tables above are older, by a typical pixel, an
 | car park, 64 | vehicles | **0.97** | 2.03 | 370 |
 | lawn, 32 | sunlit ground | 0.40 | 0.79 | 28 |
 
-**At the defaults that car park chip is above the rule**, by its vehicles: with blur it needs about
-85 samples. One chip of each recipe is very little to set a default by.
+At 64 samples that car park chip is above the rule by its vehicles: with blur it needs about 85, so
+**the default is 96**. One chip of each recipe is very little to set a default by.
 
 **What to set** for the 100 chips of the default dataset (CPU time scaled from 128 to 256
 pixels, not measured at 256 or again since the shadow split):
 
 | `samples_per_pixel` | CPU time | |
 |---|---|---|
-| `{car_park: 64, lawn: 32}` | about 2.6 h | the default; car park chips can be above the rule by their vehicles |
-| `{car_park: 96, lawn: 32}` | about 3.7 h | a small margin for the measured chip, with blur |
+| `{car_park: 64, lawn: 32}` | about 2.6 h | quicker; car park chips can be above the rule by their vehicles |
+| `{car_park: 96, lawn: 32}` | about 3.7 h | the default; a small margin for the measured chip, with blur |
 | `{car_park: 370, lawn: 32}` | about 13 h | car park vehicles at the limit even without blur (extrapolated) |
 
 The 12 trial chips took 17 CPU minutes, which would be about 2.3 h for 100.
