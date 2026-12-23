@@ -24,6 +24,7 @@ export const total = (items: readonly Item[]) => items.reduce((sum, i) => sum + 
 
 export const megabytes = (bytes: number) => {
   const mb = bytes / 1e6;
+  if (bytes > 0 && mb < 0.05) return '< 0.1 MB';
   return `${mb < 9.95 ? mb.toFixed(1) : Math.round(mb)} MB`;
 };
 

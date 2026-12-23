@@ -57,7 +57,7 @@ downloads from this computer only; its car park needs Mitsuba and the OpenSpecLi
 
 A scene that lacks published 3D models (switched off by default) says **Get models**, on Set up
 and in the run check; with data missing too it is one notice, one button and one bar. Mesh files
-that no fetch can bring are only named. `e2e/models.spec.ts` uses a made-up release of boxes
+that no fetch can bring are only named; the 3D view marks "Models missing" and pins their places. `e2e/models.spec.ts` uses a made-up release of boxes
 (`e2e/models_files.py`).
 
 ## 3D view

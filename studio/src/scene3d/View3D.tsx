@@ -382,7 +382,7 @@ function Scene3D({
         )}
         {lacking && (
           <span className="view3d-mark warning">
-            Simple shapes
+            Models missing
             <span className="ui">
               <DataInfo kinds={[]} lacking={lacking} />
             </span>

@@ -48,15 +48,17 @@ base('3D models alone: one notice, one button, one bar, then it simulates', asyn
       timeout: 30_000,
     });
     await expect(
-      modelsNote(page).getByRole('button', { name: /^Get models · [\d.]+ MB$/ }),
+      modelsNote(page).getByRole('button', { name: /^Get models · (< )?[\d.]+ MB$/ }),
     ).toBeVisible();
-    await expect(view(page).getByText('Simple shapes')).toBeVisible({ timeout: 60_000 });
+    await expect(view(page).getByText('Models missing')).toBeVisible({ timeout: 60_000 });
     await expect(simulate(page)).toBeDisabled();
     await expect(page.getByText('The documents have errors.')).toHaveCount(0);
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(gets(page).filter({ visible: true })).toHaveCount(1);
     }
+    // Drawn, with pins where the models stand, before it is looked at.
+    await expect(page.getByText(/^Preparing /)).toHaveCount(0, { timeout: 120_000 });
     await looks(page, 'm1-setup');
     await modelsNote(page).getByRole('button', { name: 'About 3D models' }).click();
     await expect(modelsNote(page)).toContainText('CC-BY-4.0 · A. Maker');
@@ -83,7 +85,7 @@ base('3D models alone: one notice, one button, one bar, then it simulates', asyn
     await status.getByRole('button', { name: 'Try again' }).click();
     const bar = page.getByRole('progressbar', { name: 'Getting models' });
     await expect(bar).toBeVisible();
-    await expect(region(page)).toContainText(/ of [\d.]+ MB/);
+    await expect(region(page)).toContainText(/ of (< )?[\d.]+ MB/);
     await expect(modelsNote(page)).toContainText('Getting models…');
     await looks(page, 'm2-running');
     const other = await page.context().newPage();
@@ -105,12 +107,14 @@ base('3D models alone: one notice, one button, one bar, then it simulates', asyn
     });
     // The page updates by itself: the notice and the mark go, and it can be simulated.
     await expect(modelsNote(page)).toHaveCount(0, { timeout: 30_000 });
-    await expect(view(page).getByText('Simple shapes')).toHaveCount(0, { timeout: 90_000 });
+    await expect(view(page).getByText('Models missing')).toHaveCount(0, { timeout: 90_000 });
     await expect(simulate(page)).toBeEnabled({ timeout: 90_000 });
     await expect(page.getByRole('application')).toHaveAttribute('data-detail', 'full', {
       timeout: 120_000,
     });
     await shot(page, 'm3-fetched');
+    // A download is no run: the rail knows nothing of the ones that failed.
+    await expect(page.getByRole('navigation').getByText('failed')).toHaveCount(0);
     await simulate(page).click();
     await expect(page.locator('.simulate-bar').getByRole('link', { name: 'Look' })).toBeVisible({
       timeout: 300_000,
@@ -130,7 +134,7 @@ base('data and 3D models: one click gets both, one can fail alone', async ({ pag
     await expect(both(page)).toContainText('This scene needs data.', { timeout: 30_000 });
     await expect(modelsNote(page)).toHaveCount(0);
     await expect(view(page).getByText('Colours missing')).toBeVisible({ timeout: 60_000 });
-    await expect(view(page).getByText('Simple shapes')).toBeVisible();
+    await expect(view(page).getByText('Models missing')).toBeVisible();
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
       await expect(gets(page).filter({ visible: true })).toHaveCount(1);
@@ -155,6 +159,7 @@ base('data and 3D models: one click gets both, one can fail alone', async ({ pag
     await expect(modelsNote(page)).toContainText('Some 3D models are not here.', {
       timeout: 30_000,
     });
+    await expect(page.getByRole('navigation').getByText('failed')).toHaveCount(0);
     await looks(page, 'm4-one-failed');
     const before = server.requests.length;
     server.control = {};
