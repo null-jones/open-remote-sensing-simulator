@@ -9,7 +9,7 @@ import os, sys, time
 from pathlib import Path
 from orss.services import file_lock
 
-file_lock._PAUSE_S = 0.0005  # contend hard
+file_lock._PAUSE_S = 0  # contend hard
 folder = Path(sys.argv[1])
 inside = folder / "inside"
 while not (folder / "go").exists():
