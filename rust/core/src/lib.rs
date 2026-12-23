@@ -7,6 +7,7 @@
 //! passed in. Both sides then have the same constants, and Rust, like NumPy's loops, does not
 //! fuse a multiplication and an addition.
 
+pub mod camera;
 mod error;
 pub mod net;
 pub mod noise;

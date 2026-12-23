@@ -1,6 +1,7 @@
 //! The tracing loop of plain scenes (WP-1.16d1) as Python sees it: the pieces that the tests
 //! compare against the Python tracer, and the loop itself.
 
+use orss_kernel::camera::Camera;
 use orss_kernel::net::{self, Net, Sobol};
 use orss_kernel::stream;
 use pyo3::buffer::PyBuffer;
@@ -106,8 +107,74 @@ fn net_points(
     out.copy_from_slice(py, &values)
 }
 
+/// The camera as Python passes it: right, up, forward and position (relative), rows, columns,
+/// gsd, altitude, orthographic, ceiling.
+pub(crate) type CameraRow = (
+    [f64; 3],
+    [f64; 3],
+    [f64; 3],
+    [f64; 3],
+    f64,
+    f64,
+    f64,
+    f64,
+    bool,
+    f64,
+);
+
+pub(crate) fn camera_of(row: CameraRow) -> PyResult<Camera> {
+    let (right, up, forward, position_m, rows, cols, gsd_m, altitude_m, orthographic, ceiling_m) =
+        row;
+    let camera = Camera {
+        right,
+        up,
+        forward,
+        position_m,
+        rows,
+        cols,
+        gsd_m,
+        altitude_m,
+        orthographic,
+        ceiling_m,
+    };
+    if !camera.is_finite() {
+        return Err(input_error("camera", "must be finite"));
+    }
+    Ok(camera)
+}
+
+/// Camera rays through the image points `uv` (n, 2), written into `origin` and `direction`
+/// (n * 3,).
+#[pyfunction]
+fn camera_rays(
+    py: Python<'_>,
+    camera: CameraRow,
+    uv: PyBuffer<f64>,
+    origin: PyBuffer<f32>,
+    direction: PyBuffer<f32>,
+) -> PyResult<()> {
+    let camera = camera_of(camera)?;
+    let uv = copy_in(py, &uv)?;
+    let n = uv.len() / 2;
+    if origin.item_count() != 3 * n || direction.item_count() != 3 * n {
+        return Err(input_error("origin", "has the wrong length"));
+    }
+    let (mut o, mut d) = (zeros::<f32>(3 * n)?, zeros::<f32>(3 * n)?);
+    detached(py, || {
+        for i in 0..n {
+            let (a, b) = camera.ray(uv[2 * i], uv[2 * i + 1]);
+            o[3 * i..3 * i + 3].copy_from_slice(&a);
+            d[3 * i..3 * i + 3].copy_from_slice(&b);
+        }
+        Ok(())
+    })?;
+    origin.copy_from_slice(py, &o)?;
+    direction.copy_from_slice(py, &d)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stream_numbers, m)?)?;
     m.add_function(wrap_pyfunction!(net_points, m)?)?;
+    m.add_function(wrap_pyfunction!(camera_rays, m)?)?;
     Ok(())
 }

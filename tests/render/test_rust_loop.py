@@ -14,7 +14,8 @@ import types
 import numpy as np
 import pytest
 
-from orss.render import sampling, streams
+from orss.render import rust_loop, sampling, streams, tracer
+from orss.render.camera import Camera
 
 
 @pytest.fixture(scope="module")
@@ -78,3 +79,38 @@ def test_nets_are_the_same_bytes(
         which = np.full(len(at), replicate)
         wanted = sampling.nested_points(net, at, sample, which, 4)
         assert points.tobytes() == wanted.tobytes()
+
+
+# -- step 3: camera rays ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "camera",
+    [
+        Camera(64, 48, 0.25),
+        Camera(32, 32, 1.0, 5000.0, 30.0, 123.0, 45.0, (10.0, -4.0, 0.0)),
+        Camera(16, 16, 0.5, 800.0, 10.0, 90.0, projection="orthographic"),
+    ],
+)
+def test_camera_rays_are_the_same_bytes(core: types.ModuleType, camera: Camera) -> None:
+    """WP-1.16d1 equality, camera rays: the same float32, since only + - * / and roots."""
+    rng = np.random.default_rng(3)
+    uv = rng.uniform(-2.0, 70.0, (2000, 2))
+    origin_m = np.array([3.0, -2.0, 0.5])
+    top_m = 12.0
+    n = len(uv)
+    stream = np.zeros(n, np.uint64)
+    jitter = np.zeros((n, 2), np.float32)
+    # the tracer's own rays for one pixel at column 0, row 0 with these jitters
+    pixel = np.zeros(n, np.int64)
+    jitter[:] = uv
+    wanted = tracer._camera_paths(
+        types.SimpleNamespace(top_m=top_m, geometry=types.SimpleNamespace(origin_m=origin_m)),
+        camera, jitter, (0, 0, camera.cols), pixel, stream,
+    )  # fmt: skip
+    origin = np.zeros((n, 3), np.float32)
+    direction = np.zeros((n, 3), np.float32)
+    row = rust_loop.camera_row(camera, origin_m, top_m)
+    core.camera_rays(row, jitter.astype(np.float64), origin.ravel(), direction.ravel())
+    assert origin.tobytes() == wanted.origin.tobytes()
+    assert direction.tobytes() == wanted.direction.tobytes()
