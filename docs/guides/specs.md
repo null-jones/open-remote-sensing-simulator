@@ -626,7 +626,8 @@ are still required; they label the band and must be within a tenth of its width 
 half-maximum midpoint and width. Its support runs from the first to the last point at 2⁻ᴸ of the
 peak or more, widened so that each side leaves out at most 2⁻⁽ᴸ⁺²⁾ of the integral, so that a low
 floor of leakage is inside the grid. Band averages use the projected rule on such bands
-([spectral](../science/physics/spectral.md)).
+([spectral](../science/physics/spectral.md)). A run whose `spectral_grid` holds less than 0.999 of such a band's
+response is refused (`band_outside_grid`, by `orss check` too).
 
 **Native pixel size.** A listed band may give `native_gsd_m`, the ground size of its own pixel
 where it is coarser than the camera's (Sentinel-2's 20 and 60 m bands on a 10 m image): the band is
@@ -697,7 +698,8 @@ and B12 differ between its own tables. Preset cameras cover a 256-pixel chip, no
 swath. The Sentinel-2, Landsat 8 and WorldView Legion presets have no aperture, so a run cannot
 ask them for `dn`.
 
-**Blur and pixel sizes in the presets.** Sentinel-2A, B and C: system MTF at Nyquist per band and
+**Blur and pixel sizes in the presets.** For Wyvern, Legion and SEEING see
+[sensor presets](sensors.md). Sentinel-2A, B and C: system MTF at Nyquist per band and
 direction as measured in flight in 2025 (ESA, L1C Data Quality Report, October 2026, issue 128.0,
 Table 9; accuracy of a measurement 6 % of the value); B10 is not measured, its 0.38 is a
 representative stand-in. Landsat 8: derived, not published: 0.41 across and 0.40 along track (pan
