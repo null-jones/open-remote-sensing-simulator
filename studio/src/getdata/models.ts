@@ -25,7 +25,7 @@ export interface Needed {
 }
 
 export function useNeeded(slug: string, scene: string | undefined): Needed {
-  const { adopt } = useData();
+  const { adopt, key } = useData();
   const found = useQuery({
     queryKey: ['models-needed', slug, scene],
     enabled: !!scene,
@@ -42,9 +42,12 @@ export function useNeeded(slug: string, scene: string | undefined): Needed {
   useEffect(() => {
     if (job) adopt(job);
   }, [job, adopt]);
+  // A list read while a fetch was at work is old once it has ended: the next one is on its way,
+  // and the sizes left over from the middle of the fetch are not to be offered.
+  const old = !!job && !key?.split(',').includes(job.job_id);
   return {
     lacking:
-      scene && found?.models.length
+      scene && !old && found?.models.length
         ? { models: found.models, fetch: { project: slug, scene, bytes: found.total_bytes } }
         : undefined,
     unknown: (scene && found?.unknown_paths) || [],
