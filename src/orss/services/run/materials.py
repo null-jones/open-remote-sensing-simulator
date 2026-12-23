@@ -231,10 +231,9 @@ class RunSpectra:
                         Issue(
                             "scene",
                             "/materials",
-                            IssueCode.MISSING_DEPENDENCY,
-                            "this run takes spectra from a material pack; fetch the spectra with "
-                            "`orss data get openspeclib`, or give a pack with --pack (or set "
-                            "ORSS_MATERIAL_PACK or ORSS_OPENSPECLIB_DIR)",
+                            IssueCode.MISSING_SPECTRA,
+                            "this run takes its surfaces' reflectance from measured material "
+                            "spectra, and they are not here",
                         )
                     ]
                 )
@@ -295,6 +294,14 @@ class RunSpectra:
             "there, another class, or a material pack with a spectrum measured there"
         )
 
+    def _absent(self) -> str:
+        """What the pack's missing data files take away, for a refusal; empty if complete."""
+        if self.pack is None or not self.pack.absent_files:
+            return ""
+        from orss.materials.parts import absent_note
+
+        return f". {absent_note(self.pack)}"
+
     def check(self, source: SpectrumSpec, document: str, path: str) -> None:
         """Refuse a class or library source the run cannot draw from."""
         if self.strict and isinstance(source, ClassSpectrum | LibrarySpectrum):
@@ -317,7 +324,7 @@ class RunSpectra:
                             IssueCode.UNKNOWN_REFERENCE,
                             f"no spectrum of class {source.class_id!r} in the material pack "
                             f"covers this run{why}. It has "
-                            f"{', '.join(available) or 'no class that does'}",
+                            f"{', '.join(available) or 'no class that does'}{self._absent()}",
                             source.class_id,
                         )
                     ]
@@ -335,7 +342,8 @@ class RunSpectra:
                             IssueCode.UNKNOWN_REFERENCE,
                             f"spectrum {first!r} is not in the material pack, or is not "
                             "measured over the wavelengths this run needs"
-                            + self._why_not(lambda spectrum_id, _: spectrum_id == first),
+                            + self._why_not(lambda spectrum_id, _: spectrum_id == first)
+                            + self._absent(),
                             first,
                         )
                     ]
@@ -483,11 +491,9 @@ class RunSpectra:
                         Issue(
                             "scene",
                             "/materials",
-                            IssueCode.MISSING_DEPENDENCY,
-                            "the scene has leaf surfaces and there is no leaf transmittance "
-                            "pack, without which they would be opaque: fetch the spectra with "
-                            "`orss data get openspeclib`, or give one with --leaf-pack (or set "
-                            "ORSS_LEAF_PACK or ORSS_OPENSPECLIB_DIR)",
+                            IssueCode.MISSING_SPECTRA,
+                            "the scene has leaf surfaces and the measured leaf transmittance "
+                            "spectra are not here, without which the leaves would be opaque",
                         )
                     ]
                 )

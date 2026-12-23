@@ -1093,21 +1093,19 @@ def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
 
 
 def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
-    """How to get real colours, when measured materials had to be shown in placeholder greys."""
+    """Why measured materials had to be shown in placeholder greys."""
     if not stand_ins:
         return None
     names = sorted(stand_ins)
     listed = ", ".join(escape_text(n, 80) for n in names[:6]) + (", ..." if len(names) > 6 else "")
     why = (
-        "no material pack is configured"
+        "the material spectra they come from are not here"
         if problem is None
         else f"the configured material pack cannot be read ({escape_text(problem, 300)})"
     )
     return (
         f"Measured materials ({listed}) are shown in placeholder greys, not their real "
-        f"colours: {why}. To see them, run `orss data get openspeclib` (or set "
-        "ORSS_MATERIAL_PACK or ORSS_OPENSPECLIB_DIR where `orss serve` runs) and start "
-        "`orss serve` again (docs/guides/data.md)."
+        f"colours: {why}."
     )
 
 

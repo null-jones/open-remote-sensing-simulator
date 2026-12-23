@@ -29,6 +29,7 @@ from orss.mcp import content, results
 from orss.mcp.tools import DEFAULT_AUTHOR, TOOLS, Context, ToolSpec
 from orss.services.dataset_jobs import register_dataset_operation
 from orss.services.drafts import DraftStore
+from orss.services.find_data import refresh_data
 from orss.services.jobs import JobRunner
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
@@ -121,6 +122,7 @@ async def call_tool(
         except Exception:
             _LOG.exception("internal error in tool %s", name)
             return results.internal_error()
+    await anyio.to_thread.run_sync(refresh_data)  # data fetched since the server started
     return await anyio.to_thread.run_sync(_guarded, name, partial(spec.handler, context, parsed))
 
 

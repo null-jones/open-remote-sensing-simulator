@@ -26,7 +26,7 @@ import os
 import sys
 from pathlib import Path
 
-__all__ = ["cache_dir", "data_dir", "log_dir", "workspace_dir"]
+__all__ = ["cache_dir", "data_dir", "included_dir", "log_dir", "workspace_dir"]
 
 
 def _system() -> str:
@@ -86,3 +86,9 @@ def workspace_dir() -> Path | None:
         return Path.home() / "ORSS"
     except RuntimeError:  # no home directory
         return None
+
+
+def included_dir() -> Path:
+    """Data that came with the application: ``data/`` in the installed package (a release
+    folder holds the package). Laid out as :func:`data_dir` is; the build script fills it."""
+    return Path(__file__).resolve().parent / "data"

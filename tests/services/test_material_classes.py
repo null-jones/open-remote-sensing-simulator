@@ -250,5 +250,5 @@ def test_check_says_a_pack_cannot_be_read(tmp_path: Path) -> None:
     run = write(tmp_path, scene(of_class(CUSTOM)))
     result = CliRunner().invoke(app, ["check", str(run), "--pack", str(tmp_path / "no.parquet")])
     assert result.exit_code == 2
-    assert result.stderr.startswith("error: ")
+    assert "\nerror: " in result.stderr
     assert "no.parquet" in result.stderr

@@ -23,10 +23,11 @@ from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
+    data_absence,
     doctor_report,
     in_checkout,
+    use_data,
     use_found_data,
-    use_spectra,
 )
 
 if TYPE_CHECKING:
@@ -101,19 +102,51 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def _take_spectra(run_path: Path | None = None, *, say: bool = True) -> None:
-    """Use the spectra ``orss serve`` would (:func:`use_spectra`), and say which if the run at
-    ``run_path`` takes any."""
-    lines = use_spectra()
-    if not (lines and say):
+def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: bool = True) -> None:
+    """Use the data ``orss serve`` would (:func:`use_data`) and say which sun and gas table, and
+    which spectra if the run at ``run_path`` takes any."""
+    lines = use_data()
+    if not say:
         return
-    if run_path is not None:
+    gas_refused = any(line.startswith("Data: no gas table") for line in lines) and (
+        data_absence("gas") == "rejected"
+    )
+    spectra = say_spectra
+    if spectra and run_path is not None:
         from orss.services.run.plan import run_needs_spectra
 
-        if not run_needs_spectra(run_path):
-            return
+        spectra = run_needs_spectra(run_path)
     for line in lines:
-        typer.echo(line, err=True)
+        if (
+            spectra
+            or line.startswith(("Data: measured sun", "Data: no measured sun"))
+            or (line.startswith(("Data: gas table", "Data: no gas table")))
+        ):
+            typer.echo(line, err=True)
+    if gas_refused:
+        typer.echo(_data_hint("gas", "rejected"), err=True)
+
+
+def _data_hint(kind: str, state: str) -> str:
+    """How this command line gets a measured sun or a gas table that a run is without."""
+    if state == "off":
+        variable = "ORSS_SOLAR_SPECTRUM" if kind == "sun" else "ORSS_GAS_TABLE"
+        return f"it is switched off by {variable}; unset that to use it"
+    name = "solar" if kind == "sun" else "gas-table"
+    again = " again" if state == "rejected" else ""
+    return f"`orss data get {name}` gets it{again}"
+
+
+def _spectra_hint(exc: Exception) -> None:
+    """How this command line gets what the service says is missing."""
+    from orss.specs.codes import IssueCode
+
+    if any(i.code is IssueCode.MISSING_SPECTRA for i in getattr(exc, "issues", ())):
+        typer.echo(
+            "`orss data get` fetches the spectra; or give packs with --pack and "
+            "--leaf-pack (ORSS_MATERIAL_PACK, ORSS_LEAF_PACK, ORSS_OPENSPECLIB_DIR)",
+            err=True,
+        )
 
 
 def build_app(
@@ -204,11 +237,12 @@ def build_app(
         from orss.errors import OrssError, SpecError
         from orss.services.geometry import check_run_file, render_check
 
-        _take_spectra(run, say=pack is None)
+        _take_data(run, say_spectra=pack is None)
         try:
             result = check_run_file(run, pack)
         except SpecError as exc:
             typer.echo(f"error: {exc}", err=True)
+            _spectra_hint(exc)
             raise typer.Exit(code=1) from None
         except (OrssError, OSError) as exc:
             typer.echo(f"error: {exc}", err=True)
@@ -251,7 +285,7 @@ def build_app(
             Path | None,
             typer.Option(
                 "--pack",
-                help="Material pack; default $ORSS_MATERIAL_PACK, or the starter pack built from "
+                help="Material pack or data folder; default $ORSS_MATERIAL_PACK, else built from "
                 "$ORSS_OPENSPECLIB_DIR.",
             ),
         ] = None,
@@ -296,7 +330,7 @@ def build_app(
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
-        _take_spectra(run_file_path, say=pack is None)
+        _take_data(run_file_path, say_spectra=pack is None, say=not quiet)
         try:
             with stop_on_sigterm():
                 report = run_file(
@@ -312,6 +346,7 @@ def build_app(
         except SpecError as exc:
             line.clear()
             typer.echo(f"error: {exc}", err=True)
+            _spectra_hint(exc)
             raise typer.Exit(code=1) from None
         except RunResourceError as exc:
             line.clear()
@@ -645,7 +680,8 @@ def build_app(
         except OrssError as exc:
             typer.echo(f"error: {exc}", err=True)
             raise typer.Exit(code=2) from None
-        _take_spectra(say=False)
+        for line in use_data(mark=True):  # stdout may carry the protocol
+            typer.echo(line, err=True)
         server.log_to_stderr()
         if http:
             server.run_http(opened, host=host, port=port, allowed_hosts=hosts)
@@ -693,6 +729,7 @@ def _dataset_errors(work: Callable[[], bool]) -> None:
             fine = work()
     except OrssError as exc:
         typer.echo(f"error: {exc}", err=True)
+        _spectra_hint(exc)
         raise typer.Exit(code=1) from None
     except (OSError, MemoryError) as exc:
         typer.echo(f"error: {exc or type(exc).__name__}", err=True)
@@ -744,9 +781,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         """Say what a build would make, without rendering."""
 
         def work() -> bool:
-            from orss.services.datasets import input_warnings, load_dataset, plan_dataset
+            from orss.services.datasets import input_gaps, load_dataset, plan_dataset
             from orss.services.recipes import asset_library
 
+            _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
             found = plan_dataset(spec, asset_library(assets))
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
@@ -756,8 +794,8 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
-            for warning in input_warnings():
-                typer.echo(f"warning: {warning}", err=True)
+            for kind, state, warning in input_gaps():
+                typer.echo(f"warning: {warning}; {_data_hint(kind, state)}", err=True)
             return True
 
         _dataset_errors(work)
@@ -813,7 +851,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 if not quiet:
                     typer.echo(message, err=True)
 
-            _take_spectra(say=pack is None)
+            _take_data(say_spectra=pack is None)
             spec = load_dataset(document.read_bytes())
             report = build_dataset(
                 spec,
@@ -837,6 +875,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 typer.echo(f"not for release: {report.held_back} (check.json)", err=True)
             if report.warnings:
                 typer.echo("not for release: the inputs of every chip are limited", err=True)
+                from orss.services.datasets import input_gaps
+
+                for kind, state, _ in input_gaps():
+                    typer.echo(_data_hint(kind, state), err=True)
             if report.stopped:
                 typer.echo(f"the build stopped: {report.stopped}", err=True)
             if not report.complete:
@@ -893,7 +935,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             from orss.services.recipes import asset_library
             from orss.services.run import open_materials
 
-            _take_spectra(say=pack is None)
+            _take_data(say_spectra=pack is None)
             written = dataset_chip(
                 load_dataset(document.read_bytes()),
                 index,

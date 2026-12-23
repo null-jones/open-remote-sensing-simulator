@@ -1,0 +1,16 @@
+ORSS leaf transmittances, data-v1
+
+The transmittance of 39 leaves, the same leaves as the CABO reflectances in spectra.parquet.
+These are not the original files. Every spectrum was resampled to 400 to 2500 nm in 5 nm
+steps; single gaps were filled or marked as missing, as each record in the file says.
+
+EcoSIS, CABO 2018-2019 Leaf-Level Spectra v2
+Licence: LicenseRef-EcoSIS-CC-BY (Creative Commons Attribution, version not stated),
+https://creativecommons.org/licenses/
+S. Kothari, R. Beauchamp-Rioux, F. Blanchard, A. L. Crofts, A. Girard, X. Guilbeault-Mayers,
+P. W. Hacker, J. Pardo, A. K. Schweiger, S. Demers-Thibeault, A. Bruneau, N. C. Coops,
+M. Kalacska, M. Vellend and E. Laliberte, 2022, CABO 2018-2019 Leaf-Level Spectra v2,
+EcoSIS, https://doi.org/10.21232/58kApoRy. The data were changed as described above.
+
+Collected in OpenSpecLib 0.3.0, https://github.com/null-jones/openspeclib. The authors have
+not reviewed or endorsed ORSS or this file.

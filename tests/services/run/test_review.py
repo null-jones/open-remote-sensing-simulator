@@ -566,7 +566,7 @@ def test_leaves_without_a_transmittance_pack_are_refused(
 ) -> None:
     pack, _ = _leaf_packs(tmp_path, 0.4)
     run = write_run(_leaf_scene(0.0), sensor_document(pixels=16))
-    with pytest.raises(SpecValidationError, match="--leaf-pack"):
+    with pytest.raises(SpecValidationError, match="leaf transmittance"):
         run_file(run, tmp_path / "out", materials=pack)
     assert not (tmp_path / "out").exists()
 

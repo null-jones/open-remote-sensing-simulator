@@ -31,11 +31,11 @@ from orss.instrument.params import DetectorParameters
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
+from orss.materials.parts import LEAVES_FILE, SPECTRA_FILES, load_pack_folder
 from orss.render.assembly import DIFFUSE_LIMIT_SR
 from orss.render.intersect import plan_storage
 from orss.render.scene import RenderScene
 from orss.render.view_geometry import slant_range_m
-from orss.scene.catalog import MaterialCatalog
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.models import TerrainGround
@@ -43,7 +43,7 @@ from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
-from orss.services.material_classes import class_catalog
+from orss.services.material_classes import class_catalog, pack_catalog
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
@@ -286,24 +286,28 @@ def materials_problem() -> str | None:
     )
 
     pack = os.environ.get(MATERIAL_PACK_VARIABLE)
+    if pack and Path(pack).is_dir():
+        if any((Path(pack) / name).is_file() for name in SPECTRA_FILES):
+            return None
+        return f"the folder {MATERIAL_PACK_VARIABLE} names holds none of {', '.join(SPECTRA_FILES)}"
     if pack:
         try:
             with Path(pack).open("rb") as handle:
                 magic = handle.read(4)
         except OSError as exc:
-            return f"the file {MATERIAL_PACK_VARIABLE} names cannot be read ({exc.strerror})"
-        return None if magic == b"PAR1" else f"{MATERIAL_PACK_VARIABLE} does not name a pack file"
+            return f"the configured material pack cannot be read ({exc.strerror})"
+        return None if magic == b"PAR1" else "the configured material pack is not a pack file"
     folder = os.environ.get(OPENSPECLIB_DIR_VARIABLE)
     if not folder:
-        return "no material spectra are set up (`orss data get openspeclib` fetches them)"
+        return "no material spectra are set up; surfaces take their measured reflectance from them"
     if not Path(folder).is_dir():
-        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names does not exist"
+        return "the configured spectral library folder does not exist"
     try:
         starter_sources()
     except StarterPackDataError:
         names = sorted(f"{n}.parquet" for n in load_starter_definition().collections)
         lacking = [n for n in names if not (Path(folder) / n).is_file()]
-        return f"the folder {OPENSPECLIB_DIR_VARIABLE} names lacks {', '.join(lacking)}"
+        return f"the configured spectral library folder lacks {', '.join(lacking)}"
     return None
 
 
@@ -316,8 +320,9 @@ def open_materials(
 ) -> MaterialPack | None:
     """The pack a run takes spectra from.
 
-    ``source`` is a pack, the path of a saved pack, or ``None``: then ``ORSS_MATERIAL_PACK``
-    names a saved pack, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
+    ``source`` is a pack, the path of a saved pack or of a folder of data files (see
+    :func:`~orss.materials.load_pack_folder`), or ``None``: then ``ORSS_MATERIAL_PACK``
+    names one of those, or ``ORSS_OPENSPECLIB_DIR`` a folder to build the starter pack from
     (under a minute; the built pack is
     cached, see :mod:`orss.services.pack_cache`), or there is none. ``progress``,
     ``check_cancelled`` and ``wait`` are those of
@@ -330,7 +335,7 @@ def open_materials(
         return source
     path = source or os.environ.get(MATERIAL_PACK_VARIABLE)
     if path:
-        return MaterialPack.load(path)
+        return load_pack_folder(path) if Path(path).is_dir() else MaterialPack.load(path)
     from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
     from orss.services.pack_cache import cached_starter_pack
 
@@ -341,7 +346,9 @@ def open_materials(
 
 def open_leaves(source: MaterialPack | str | os.PathLike[str] | None) -> MaterialPack | None:
     """The pack of leaf transmittances: ``source`` (a pack or the path of a saved one), else
-    the pack ``ORSS_LEAF_PACK`` names, else built from ``ORSS_OPENSPECLIB_DIR``, else none.
+    the pack ``ORSS_LEAF_PACK`` names, else that of the data folder ``ORSS_MATERIAL_PACK``
+    names, else built from ``ORSS_OPENSPECLIB_DIR``, else none. A data folder without its
+    ``leaves.parquet`` has none.
 
     Raises:
         MaterialError: the file or folder cannot be read.
@@ -349,7 +356,14 @@ def open_leaves(source: MaterialPack | str | os.PathLike[str] | None) -> Materia
     if isinstance(source, MaterialPack):
         return source
     path = source or os.environ.get(LEAF_PACK_VARIABLE)
+    if not path:
+        folder = os.environ.get(MATERIAL_PACK_VARIABLE, "")
+        path = folder if folder and Path(folder).is_dir() else None
     if path:
+        if Path(path).is_dir():
+            path = Path(path) / LEAVES_FILE
+            if not path.is_file():
+                return None
         return MaterialPack.load(path)
     from orss.materials.starter import OPENSPECLIB_DIR_VARIABLE
     from orss.services.pack_cache import cached_starter_transmittance_pack
@@ -381,7 +395,7 @@ def load_run(
     catalog = (
         class_catalog()  # no pack: an unknown class is still the first thing to say
         if pack is None
-        else MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+        else pack_catalog(pack)
     )
     return load_run_bundle(path, catalog=catalog), pack
 
@@ -721,12 +735,7 @@ def plan_run(
         detector = detector_parameters_from_spec(sensor)
 
     if solar_1au is None:
-        sun = open_solar()
-        solar_1au = sun.spectrum
-        if sun.note:
-            warnings.append(
-                Issue("run", "", IssueCode.NOT_HONOURED, sun.note, severity=Severity.WARNING)
-            )
+        solar_1au = open_solar().spectrum
     ground = _ground(bundle, base, scene_dir, camera, blur.margin(camera.rows, camera.columns))
     seen = bundle
     if ground is not None:

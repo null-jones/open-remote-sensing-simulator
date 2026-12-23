@@ -146,7 +146,8 @@ def test_without_a_pack_measured_materials_are_grey_and_one_banner_says_how(
     assert all(o.no_colour and "placeholder" in o.no_colour for o in info.objects)
     assert info.material_notice is not None
     assert "soil.dry.loam" in info.material_notice
-    assert "ORSS_MATERIAL_PACK" in info.material_notice
+    assert "material spectra" in info.material_notice
+    assert "orss" not in info.material_notice.lower()
     assert not any("magenta" in n for n in info.notes)
 
 
