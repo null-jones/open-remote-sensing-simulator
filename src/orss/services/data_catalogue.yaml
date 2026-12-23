@@ -1,0 +1,65 @@
+# The data sets ORSS can use (`orss data`). Addresses, sizes and SHA-256 sums are part of ORSS and
+# never read from the network. Sizes and sums are of the OpenSpecLib v0.3.0 release files.
+schema_version: "1.0.0"
+# the only hosts a download may be asked from or redirected to (GitHub and its release storage)
+hosts: [github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
+datasets:
+  - name: openspeclib
+    title: OpenSpecLib 0.3.0 material spectra
+    purpose: measured reflectances; the car park and other library materials need them
+    folder: openspeclib/v0.3.0
+    page: https://github.com/null-jones/openspeclib/releases/tag/v0.3.0
+    licence: mixed, by file (public domain, CC BY, MPL-2.0, ECOSTRESS terms, EcoSIS per dataset)
+    files:
+      - file: ecosis.parquet
+        url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/ecosis.parquet
+        bytes: 86404119
+        sha256: 79bccf153ca41ba4515df2d8cd29b3c60434fcf4cc37264db6079abba01be298
+        licence: "varies by dataset; some are non-commercial or state none (per-spectrum `license` column)"
+        citation: "Ecological Spectral Information System (EcoSIS), https://ecosis.org. Cite each contributing dataset; the file's footer `datasets` lists them."
+      - file: ecostress.parquet
+        url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/ecostress.parquet
+        bytes: 19773240
+        sha256: 190f729596e3e4441531ac56140b600ff0ead5e77c134a1fbb4d17927b5f5c13
+        licence: "ECOSTRESS library's own terms (no standard licence), https://speclib.jpl.nasa.gov"
+        citation: "Meerdink, S.K. et al., 2019. The ECOSTRESS spectral library version 1.0. Remote Sensing of Environment 230, 111196. https://doi.org/10.1016/j.rse.2019.05.015"
+      - file: madlib.parquet
+        url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/madlib.parquet
+        bytes: 26617921
+        sha256: 918670923c4752f0f9492918a50ec2edc3b87d1ce62666c4b94f0740ff328a1d
+        licence: "CC-BY-4.0"
+        citation: "Ohall, A., Bisson, K. and Rivero-Calle, S., 2025. MArine Debris hyperspectral reference Library collection (MADLib), version 1, 4TU.ResearchData. https://doi.org/10.4121/059551d3-2383-4e20-af2d-011c9a59d3ac.v1"
+      - file: slum.parquet
+        url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/slum.parquet
+        bytes: 298290
+        sha256: f87018496b6a535117d5da963d1f0fe2f2e624a4e1f99286b04e3ec138e582b5
+        licence: "MPL-2.0 (this file stays under MPL-2.0 if passed on)"
+        citation: "Kotthaus, S. et al., 2013. Spectral Library of Impervious Urban Materials (SLUM) 1.0, Zenodo, https://doi.org/10.5281/zenodo.4263842; and Kotthaus, S. et al., 2014, ISPRS J. Photogramm. Remote Sens. 94, 194-212, https://doi.org/10.1016/j.isprsjprs.2014.05.005"
+      - file: usgs_splib07.parquet
+        url: https://github.com/null-jones/openspeclib/releases/download/v0.3.0/usgs_splib07.parquet
+        bytes: 14800563
+        sha256: d58f78ca502ef422bd338909c382e53b7dd16bbfb61bc56ccaba49377e638e68
+        licence: "US Government work, public domain"
+        citation: "Kokaly, R.F. et al., 2017. USGS Spectral Library Version 7: U.S. Geological Survey Data Series 1035. https://doi.org/10.3133/ds1035"
+manual:
+  - name: solar
+    title: TSIS-1 HSRS measured solar spectrum (2.4 MB)
+    purpose: a measured sun; without it runs use a black body sun and say so
+    page: https://doi.org/10.25980/ta3f-7h90
+    terms: fetch from LASP under their terms (no licence statement was found)
+    put: solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
+  - name: gas-table
+    title: gas absorption table, built from HITRAN lines
+    purpose: gas absorption bands; without it runs have none and say so
+    page: https://hitran.org
+    terms: >-
+      needs your own HITRAN account, their redistribution terms are unknown; build it with
+      `mise run build-gas-table` (docs/science/physics/gas-table-build.md)
+    put: hitran/gas_table.npz
+  - name: ozone
+    title: Serdyuchenko-Gorshelev ozone cross-sections (12.5 MB)
+    purpose: ozone in a gas table you build yourself
+    page: https://doi.org/10.5281/zenodo.5793207
+    terms: >-
+      CC BY 4.0; put SerdyuchenkoGorshelev5digits_latest.dat in data/ozone/ of a checkout before
+      building the gas table
