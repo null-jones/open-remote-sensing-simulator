@@ -7,7 +7,7 @@ import { useSimulate } from '../checks/useSimulate';
 import { RendererNotice } from '../components/RendererNotice';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure } from '../components/ui';
-import { useLacking } from '../getdata/models';
+import { useNeeded } from '../getdata/models';
 import { SceneNotice } from '../getdata/SceneNotice';
 import { useMissingRenderer } from '../lib/info';
 import { Button, icons, Info, Segmented } from '../ui';
@@ -50,7 +50,8 @@ export function Simulate(props: {
     before,
   );
   const problem = report?.materials_problem;
-  const lacking = useLacking(slug, props.scene);
+  const needed = useNeeded(slug, props.scene);
+  const lacking = needed.lacking;
   const state = simulateState(report, quality, props.broken, props.blocked);
   const off = state.off || offline || !!renderer || start.pending;
   const each = { quick: times?.preview, full: times?.full };
@@ -58,7 +59,7 @@ export function Simulate(props: {
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
   return (
     <div className="setup-next">
-      <SceneNotice problem={problem} lacking={lacking} />
+      <SceneNotice problem={problem} needed={needed} />
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
       {state.why && (

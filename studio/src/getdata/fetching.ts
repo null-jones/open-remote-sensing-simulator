@@ -16,6 +16,8 @@ type Job = Schema<'JobStatus'>;
 interface Part {
   job_id: string;
   bytes: number;
+  /** Everything it asked for has arrived; the other part has not ended well yet. */
+  got?: boolean;
 }
 export interface Plan {
   data?: Part & { names: string[] };
@@ -168,7 +170,10 @@ export function useFetching(): Fetching {
   }, []);
 
   // The server lists the fetch of data; that of models is asked for by its id.
-  const [modelsId, setModelsId] = useState(() => stored().models?.job_id);
+  const [modelsId, setModelsId] = useState(() => {
+    const part = stored().models;
+    return part?.got ? undefined : part?.job_id;
+  });
 
   // Another tab started or ended a fetch.
   useEffect(() => {
@@ -209,21 +214,21 @@ export function useFetching(): Fetching {
 
   const settled = (kind: Kind, complete: boolean, words: string | null) => {
     void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'models-job' });
-    const now = current.current;
-    // What failed is kept for trying again; the rest is finished with once all have ended.
-    const atWork = kind === 'data' ? runningModels : runningData;
-    if (words === null && !complete) {
-      const next = { ...now };
-      delete next[kind];
-      write(next);
-    } else if (complete && !atWork) {
-      setDone(now.data ? 'data' : 'models');
-      write({});
-    }
+    // What failed stays in the plan for trying again.
+    if (words !== null) return;
+    const next = { ...current.current };
+    const part = next[kind];
+    if (complete && part) next[kind] = { ...part, got: true } as never;
+    else delete next[kind];
+    const left = [next.data, next.models].filter((p) => p && !p.got);
+    if (left.length) return write(next);
+    if (complete) setDone(next.data ? 'data' : 'models');
+    write({});
   };
-  const data = useWatch(plan.data?.job_id, runningData, !!listing, (c, w) => settled('data', c, w));
+  const at = (part: Part | undefined) => (part?.got ? undefined : part?.job_id);
+  const data = useWatch(at(plan.data), runningData, !!listing, (c, w) => settled('data', c, w));
   const models = useWatch(
-    plan.models?.job_id,
+    at(plan.models),
     runningModels,
     !!modelJob.data || modelJob.isError,
     (c, w) => settled('models', c, w),
@@ -336,6 +341,11 @@ export function useFetching(): Fetching {
     // Only what failed, and it goes on where it stopped.
     retry: () => {
       if (starting) return;
+      // The bar is of what is asked for again.
+      const left = { ...plan };
+      if (left.data?.got) delete left.data;
+      if (left.models?.got) delete left.models;
+      write(left);
       if (dataFailure !== null) {
         const again = items.filter((i) => i.needed && (plan.data?.names.includes(i.name) ?? true));
         const chosen = again.length ? again : items.filter((i) => i.needed);

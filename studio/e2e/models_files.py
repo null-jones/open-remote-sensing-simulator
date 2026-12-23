@@ -41,15 +41,22 @@ def box(size_m: tuple[float, float, float], slots: list[str], extras: object) ->
             "max": corners.max(axis=0).tolist(),
         }
     ]
+    # Texture coordinates, for the slot with a map: the corners' own places.
+    across = np.array([[(i >> 0) & 1, (i >> 1) & 1] for i in range(8)], dtype="<f4")
+    views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(across.tobytes())})
+    binary += across.tobytes()
+    accessors.append({"bufferView": 1, "componentType": 5126, "count": 8, "type": "VEC2"})
     primitives = []
     for slot, part in enumerate(parts):
         indices = np.array(part, dtype="<u4").tobytes()
         views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(indices)})
         binary += indices
         accessors.append(
-            {"bufferView": slot + 1, "componentType": 5125, "count": len(part), "type": "SCALAR"}
+            {"bufferView": slot + 2, "componentType": 5125, "count": len(part), "type": "SCALAR"}
         )
-        primitives.append({"attributes": {"POSITION": 0}, "indices": slot + 1, "material": slot})
+        primitives.append(
+            {"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": slot + 2, "material": slot}
+        )
     document = {
         "asset": {"version": "2.0"},
         "extras": extras,

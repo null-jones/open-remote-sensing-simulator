@@ -2,7 +2,7 @@
 import { ApiFailure } from '../api/client';
 import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
-import { useLacking, useRunScene } from '../getdata/models';
+import { useNeeded, useRunScene } from '../getdata/models';
 import { SceneNotice } from '../getdata/SceneNotice';
 import { PlanView } from './PlanView';
 import { onlyModels, useRunReport, type Report } from './report';
@@ -20,7 +20,8 @@ export function RunChecks(props: {
   const report = useRunReport(slug, name, props.stamp);
   const refused = report.error instanceof ApiFailure ? report.error.info.issues : [];
   const problem = report.data?.materials_problem;
-  const lacking = useLacking(slug, useRunScene(slug, name));
+  const needed = useNeeded(slug, useRunScene(slug, name));
+  const lacking = needed.lacking;
 
   return (
     <aside className="checks" aria-label="Run check">
@@ -31,7 +32,7 @@ export function RunChecks(props: {
           Check again
         </button>
       </div>
-      <SceneNotice problem={problem} lacking={lacking} />
+      <SceneNotice problem={problem} needed={needed} />
       {report.data?.simple_shapes && <SimpleShapesNotice />}
       {!problem && !lacking && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">

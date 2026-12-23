@@ -6,7 +6,7 @@ import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { DataInfo, GetData } from '../getdata/GetData';
-import { useLacking, useRunScene } from '../getdata/models';
+import { useNeeded, useRunScene } from '../getdata/models';
 import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
@@ -305,7 +305,7 @@ function Scene3D({
 
   const data = info.data;
   const ofRun = useRunScene(slug, source.kind === 'run' ? source.name : undefined);
-  const lacking = useLacking(slug, source.kind === 'run' ? ofRun : source.name);
+  const { lacking } = useNeeded(slug, source.kind === 'run' ? ofRun : source.name);
   const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
   const loading = !noWebGL && !error && (!data || drawn?.split(' ')[0] !== data.revision);

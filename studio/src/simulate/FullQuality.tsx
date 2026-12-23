@@ -4,7 +4,7 @@ import { useId } from 'react';
 import { useSimulate } from '../checks/useSimulate';
 import { Failure } from '../components/ui';
 import { GetData } from '../getdata/GetData';
-import { useLacking } from '../getdata/models';
+import { useNeeded } from '../getdata/models';
 import { useMissingRenderer } from '../lib/info';
 import { useTimes } from '../setup/quality';
 import { Button, Info } from '../ui';
@@ -19,7 +19,7 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
   const times = useTimes(props.slug, props.run, props.stamp).data?.full;
   const note = useId();
   const { report } = full;
-  const lacking = useLacking(
+  const { lacking } = useNeeded(
     props.slug,
     full.report?.inputs.find((i) => i.kind === 'scene')?.name ?? undefined,
   );

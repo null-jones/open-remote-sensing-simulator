@@ -17,8 +17,14 @@ export interface Lacking {
   fetch: SceneFetch;
 }
 
-/** Nothing until the scene is known to lack a model. */
-export function useLacking(slug: string, scene: string | undefined): Lacking | undefined {
+export interface Needed {
+  /** Models that can be fetched, if any are lacking. */
+  lacking?: Lacking;
+  /** Files of the scene that are not there and that no fetch brings. */
+  unknown: readonly string[];
+}
+
+export function useNeeded(slug: string, scene: string | undefined): Needed {
   const { adopt } = useData();
   const found = useQuery({
     queryKey: ['models-needed', slug, scene],
@@ -36,10 +42,12 @@ export function useLacking(slug: string, scene: string | undefined): Lacking | u
   useEffect(() => {
     if (job) adopt(job);
   }, [job, adopt]);
-  if (!scene || !found?.models.length) return undefined;
   return {
-    models: found.models,
-    fetch: { project: slug, scene, bytes: found.total_bytes },
+    lacking:
+      scene && found?.models.length
+        ? { models: found.models, fetch: { project: slug, scene, bytes: found.total_bytes } }
+        : undefined,
+    unknown: (scene && found?.unknown_paths) || [],
   };
 }
 

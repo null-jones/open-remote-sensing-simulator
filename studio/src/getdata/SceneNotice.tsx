@@ -7,14 +7,43 @@ import { Button, Info } from '../ui';
 import { wanted, type Provides } from './data';
 import { useData } from './DataContext';
 import { DataInfo, GetData } from './GetData';
-import type { Lacking } from './models';
+import type { Needed } from './models';
 import { SunAndGas } from './SunAndGas';
 
-export function SceneNotice(props: { problem?: string | null; lacking?: Lacking }) {
-  const { problem, lacking } = props;
+/** Said in one line, with the files behind the mark: no button can bring them. */
+function Unknown({ paths }: { paths: readonly string[] }) {
+  return (
+    <>
+      <span>Some 3D models cannot be fetched.</span>
+      <span className="ui">
+        <Info title="Missing files">
+          {paths.map((path) => (
+            <p key={path}>{path}</p>
+          ))}
+        </Info>
+      </span>
+    </>
+  );
+}
+
+export function SceneNotice(props: { problem?: string | null; needed: Needed }) {
+  const {
+    problem,
+    needed: { lacking, unknown },
+  } = props;
   const items = useData().items;
   const example = useExample();
-  if (!lacking) return problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />;
+  if (!lacking)
+    return (
+      <>
+        {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
+        {unknown.length > 0 && (
+          <div className="notice row" role="note" aria-label="Missing files">
+            <Unknown paths={unknown} />
+          </div>
+        )}
+      </>
+    );
   const kinds: Provides[] = problem ? ['spectra', 'sun', 'gas'] : ['sun', 'gas'];
   const both = !!problem || wanted(items, kinds).length > 0;
   const asked = both ? kinds : [];
@@ -35,6 +64,7 @@ export function SceneNotice(props: { problem?: string | null; lacking?: Lacking 
           </Info>
         )}
       </span>
+      {unknown.length > 0 && <Unknown paths={unknown} />}
       {example.error && <Failure title="The example was not created." error={example.error} />}
     </div>
   );
