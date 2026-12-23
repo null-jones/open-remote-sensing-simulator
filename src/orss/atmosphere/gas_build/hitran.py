@@ -79,6 +79,13 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
     return value
 
 
+def _short(length: str | None, size: int) -> str:
+    """Why ``size`` bytes are not what the server said it would send, or ``""``."""
+    if length is None or str(length).strip() == str(size):
+        return ""
+    return f"the transfer was cut off: {size} bytes arrived, not the {str(length)[:20]} announced"
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None
@@ -121,21 +128,29 @@ class HitranClient:
         part = None if target is None else target.with_name(target.name + ".part")
         try:
             with self._open(HOST + path) as response:
+                headers = getattr(response, "headers", None)
+                length = None if headers is None else headers.get("Content-Length")
+                kind = "" if headers is None else str(headers.get("Content-Type", ""))
                 if part is None:
                     body = response.read(MAX_DOWNLOAD_BYTES + 1)
                     if len(body) > MAX_DOWNLOAD_BYTES:
                         return b"", "the answer is larger than any HITRAN sends"
-                    return body, ""
-                size = 0
+                    return body, _short(length, len(body))
+                size, problem = 0, ""
                 with part.open("wb") as out:
                     while chunk := response.read(_CHUNK):
+                        if size == 0 and ("html" in kind.lower() or chunk.lstrip()[:1] == b"<"):
+                            problem = "a web page was sent instead of the file"
                         size += len(chunk)
                         if size > MAX_DOWNLOAD_BYTES:
+                            problem = "the file is larger than any HITRAN sends"
+                        if problem:
                             break
                         out.write(chunk)
-                if size > MAX_DOWNLOAD_BYTES:
+                problem = problem or _short(length, size)
+                if problem:
                     part.unlink()
-                    return b"", "the file is larger than any HITRAN sends"
+                    return b"", problem
             part.replace(target)  # type: ignore[arg-type]
             return b"", ""
         except urllib.error.HTTPError as exc:
