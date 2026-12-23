@@ -1,0 +1,376 @@
+"""WP-1.13p-2: ``open_ground``, the matched sets of spectra and the bounds of the design note.
+
+Ground is computed from a document's layer weights on flat ground and the reflectance of the
+spectra it names, which this file holds (checked against the pack by the external test), so the
+bounds run without the pack. Distances are in metres. Red is the mean reflectance over 640 to
+680 nm, NIR over 830 to 880 nm. The design's bounds: docs/development/design/open-ground.md.
+"""
+
+import gzip
+import itertools
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from tests.scene.recipes.helpers import seeds, spec_of
+
+from orss.materials.starter import load_starter_definition
+from orss.scene.layered import compile_scene
+from orss.scene.recipes import car_park, lawn
+from orss.scene.recipes._common import Materials, RecipeParams
+from orss.scene.recipes.ground import (
+    GRAIN_LEAF,
+    SET_RULES,
+    SETS,
+    Kind,
+    Season,
+    open_ground,
+    shares_of,
+)
+from orss.scene.scatter import expand_scatter
+from orss.services.recipes import recipe_document
+
+FloatArray = np.ndarray[Any, np.dtype[np.float64]]
+
+ROOT = 1132
+"""The recorded seed the independent seeds of the statistics come from."""
+FIXTURES = Path(__file__).with_name("fixtures")
+KINDS: tuple[Kind, ...] = ("lawn", "meadow", "verge")
+SEASONS: tuple[Season, ...] = ("spring", "summer", "drought", "autumn")
+
+# (green, red, NIR) of the spectra of the sets and of the leaf, from the starter pack
+BANDS: dict[str, tuple[float, float, float]] = {
+    "ecosis:5b9931c0a78fc802388fd418": (0.071, 0.034, 0.399),
+    "ecosis:5b9931c0a78fc802388fd41a": (0.080, 0.037, 0.454),
+    "ecosis:5b9931c0a78fc802388fd41b": (0.083, 0.044, 0.414),
+    "ecosis:5b9931c9a78fc802388fd4f2": (0.091, 0.097, 0.354),
+    "ecosis:5b9931c9a78fc802388fd4f4": (0.102, 0.096, 0.347),
+    "ecosis:5b9931cda78fc802388fd556": (0.076, 0.090, 0.299),
+    "ecosis:5b9931cda78fc802388fd558": (0.071, 0.070, 0.299),
+    "ecosis:5b9931cda78fc802388fd559": (0.075, 0.076, 0.308),
+    "ecosis:5b9931cda78fc802388fd55a": (0.075, 0.075, 0.300),
+    "ecosis:5b9931cea78fc802388fd577": (0.092, 0.065, 0.327),
+    "ecosis:5b9931cea78fc802388fd578": (0.097, 0.078, 0.382),
+    "ecosis:5b9931d5a78fc802388fd614": (0.100, 0.088, 0.373),
+    "ecosis:5b9931d6a78fc802388fd617": (0.092, 0.069, 0.388),
+    "ecosis:5b9931dba78fc802388fd699": (0.086, 0.057, 0.377),
+    "ecosis:5b9931dba78fc802388fd69b": (0.098, 0.065, 0.374),
+    "ecosis:5b9931dba78fc802388fd69d": (0.089, 0.057, 0.446),
+    "ecosis:5b9931dba78fc802388fd69e": (0.074, 0.051, 0.329),
+    "ecosis:651b4b729dbf0368356163e1": (0.144, 0.069, 0.467),
+    "ecostress:nonphotosyntheticvegetation.leaves.none.none.vswir.ll-2-89z.ucsb.asd": (0.190, 0.282, 0.411),
+    "ecostress:soil.alfisol.haplustalf.none.all.87p3468.jhu.becknic": (0.145, 0.212, 0.316),
+    "ecostress:soil.inceptisol.xerumbrept.none.all.87p325.jhu.becknic": (0.100, 0.152, 0.225),
+    "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic": (0.165, 0.225, 0.329),
+    "ecostress:soil.mollisol.haplustall.none.all.85p4569.jhu.becknic": (0.124, 0.184, 0.300),
+    "usgs_splib07:splib07a_Grass_AETR70_CA01-AETR-2_NPV_ASDFRa_AREF": (0.122, 0.161, 0.214),
+    "usgs_splib07:splib07a_Grass_AETR95_CA01-AETR-1_NPV_ASDFRa_AREF": (0.096, 0.143, 0.206),
+    "usgs_splib07:splib07a_Grass_CA01-TACA-1_meadow_NPV_ASDFRa_AREF": (0.162, 0.260, 0.378),
+    "usgs_splib07:splib07a_Grass_Golden_Dry_GDS480_ASDFRa_AREF": (0.166, 0.231, 0.313),
+}
+ALL_SETS = [(key, i, s) for key, sets in SETS.items() for i, s in enumerate(sets)]
+
+
+def test_wp113p2_every_kind_and_season_has_three_sets_of_the_starter_pack() -> None:
+    starter = {i for c in load_starter_definition().classes.values() for i in c.ids}
+    assert set(SETS) == set(itertools.product(KINDS, SEASONS))
+    for sets in SETS.values():
+        assert len(set(sets)) >= 3
+    named = {i for _, _, s in ALL_SETS for i in vars(s).values()} | {GRAIN_LEAF}
+    assert named <= starter
+    assert named == set(BANDS)
+
+
+@pytest.mark.parametrize(("key", "number"), [(k, i) for k, i, _ in ALL_SETS])
+def test_wp113p2_c1_the_spectra_of_a_set_really_differ(key: tuple[str, str], number: int) -> None:
+    chosen = SETS[key][number]
+    red = {role: BANDS[i][1] for role, i in vars(chosen).items()}
+    nir = {role: BANDS[i][2] for role, i in vars(chosen).items()}
+    ndvi = {role: (nir[role] - red[role]) / (nir[role] + red[role]) for role in red}
+    assert ndvi["lush"] - ndvi["thin"] >= SET_RULES["lush_thin_ndvi"]
+    assert red["thin"] >= SET_RULES["thin_red"] * red["lush"]
+    for dry in ("dry", "thatch"):
+        assert ndvi["thin"] - ndvi[dry] >= SET_RULES["thin_dry_ndvi"]
+        assert red[dry] >= SET_RULES["dry_red"] * red["thin"]
+        assert nir[dry] <= nir["lush"] + SET_RULES["nir_slack"]
+    # two dry spectra of different redness, so that dry places are not of one hue
+    pair = sorted((red["dry"], red["thatch"]))
+    assert pair[1] >= SET_RULES["dry_pair_red"] * pair[0]
+
+
+@pytest.mark.external
+def test_wp113p2_the_bands_of_this_file_are_those_of_the_pack() -> None:
+    from orss.services.pack_cache import cached_starter_pack
+
+    pack = cached_starter_pack()
+    wavelength = pack.grid.wavelength_nm
+    for spectrum_id, wanted in BANDS.items():
+        values = pack.values[[r.spectrum_id for r in pack.records].index(spectrum_id)]
+        found = [
+            np.nanmean(values[(wavelength >= low) & (wavelength <= high)])
+            for low, high in ((540, 570), (640, 680), (830, 880))
+        ]
+        assert found == pytest.approx(wanted, abs=0.0006), spectrum_id
+
+
+# --------------------------------------------------------------------------- ground
+
+
+class Ground:
+    """(green, red, NIR) reflectance of the first surface of a document, natural spectra."""
+
+    def __init__(self, document: dict[str, Any]) -> None:
+        compiled = compile_scene(expand_scatter(spec_of(document)))
+        self.surface = compiled.surface(0)
+        rows, self.names = [], []
+        for index in self.surface.indices:
+            material = compiled.materials[index]
+            table = document["materials"][material.material_id]["reflectance"]
+            if table["type"] == "library":
+                value = BANDS[table["spectrum_ids"][0]]
+            else:
+                value = tuple(
+                    np.interp([555.0, 660.0, 855.0], table["wavelength_nm"], table["values"])
+                )
+            rows.append(np.asarray(value) * material.factor)
+            self.names.append(material.material_id)
+        self.values = np.asarray(rows).T
+
+    def weights(self, points: FloatArray) -> FloatArray:
+        return np.asarray(self.surface.weights(points))
+
+    def reflectance(self, points: FloatArray) -> FloatArray:
+        return np.asarray(self.values @ self.weights(points))
+
+    def image(self, size_m: float, pixels: int, ss: int, centre: tuple[float, float] = (0, 0)
+              ) -> FloatArray:  # fmt: skip
+        """``(3, pixels, pixels)``: square pixels averaged over ``ss`` by ``ss`` points."""
+        n = pixels * ss
+        offsets = (np.arange(n) + 0.5) * size_m / n - size_m / 2
+        x, y = np.meshgrid(centre[0] + offsets, centre[1] - offsets)
+        values = self.reflectance(np.column_stack([x.ravel(), y.ravel()]))
+        return np.asarray(values.reshape(3, pixels, ss, pixels, ss).mean((2, 4)))
+
+
+def _document(kind: Kind, seed: int, condition: float, season: Season = "summer"
+              ) -> dict[str, Any]:  # fmt: skip
+    """The pattern the recipes write: the ramp and the leaves, nothing else."""
+    use = Materials(RecipeParams(seed=seed))
+    ground = open_ground(use, kind, condition, season=season, seed=seed)
+    return {
+        "kind": "scene",
+        "schema_version": 0,
+        "seed": seed,
+        "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 150.0},
+        "ground": {"material": "g", "semantic_class": "vegetation"},
+        "materials": {
+            **use.table,
+            "g": {"type": "layered", "base": ground.ramp, "layers": [ground.grain("leaves")]},
+        },
+        "objects": {},
+    }
+
+
+def _statistics(kind: Kind) -> dict[str, float]:
+    """The median over five seeds of each quantity of the design, at condition 0.5."""
+    found: dict[str, list[float]] = {}
+    for seed in seeds(ROOT, 5):
+        ground = Ground(_document(kind, seed, 0.5))
+        # 4 m pixels over 256 m
+        _, red, nir = ground.image(256.0, 64, 4).reshape(3, -1)
+        ndvi = (nir - red) / (nir + red)
+        fine = ground.image(256.0, 512, 1)[1]  # 0.5 m apart
+
+        def semivariance(lag: int, red_fine: FloatArray = fine) -> float:
+            down = np.mean((red_fine[lag:] - red_fine[:-lag]) ** 2)
+            across = np.mean((red_fine[:, lag:] - red_fine[:, :-lag]) ** 2)
+            return float(down + across) / 4.0
+
+        contrast = []
+        for cx in (-30.0, 0.0, 30.0):
+            window = ground.image(4.0, 50, 2, (cx, cx / 2))[2]  # 8 cm pixels
+            contrast.append(window.std() / window.mean())
+        values = {
+            "red": red.std() / red.mean(),
+            "nir": nir.std() / nir.mean(),
+            "ndvi": ndvi.std(),
+            "correlation": np.corrcoef(red, nir)[0, 1],
+            "semivariance": semivariance(80) / semivariance(10),  # 40 m over 5 m
+            "contrast": np.median(contrast),
+        }
+        for name, value in values.items():
+            found.setdefault(name, []).append(float(value))
+    return {name: float(np.median(values)) for name, values in found.items()}
+
+
+@pytest.fixture(scope="module")
+def lawn_statistics() -> dict[str, float]:
+    return _statistics("lawn")
+
+
+def test_wp113p2_red_spreads_at_least_twice_as_much_as_nir(lawn_statistics: dict) -> None:
+    assert lawn_statistics["red"] >= 2.0 * lawn_statistics["nir"]
+    assert 0.03 <= lawn_statistics["nir"] <= 0.10
+
+
+def test_wp113p2_ndvi_spreads_as_pasture_does(lawn_statistics: dict) -> None:
+    assert 0.04 <= lawn_statistics["ndvi"] <= 0.16
+
+
+def test_wp113p2_red_and_nir_go_opposite_ways(lawn_statistics: dict) -> None:
+    assert -0.9 <= lawn_statistics["correlation"] <= -0.3
+
+
+def test_wp113p2_red_still_varies_more_at_40_m_than_at_5_m(lawn_statistics: dict) -> None:
+    assert lawn_statistics["semivariance"] >= 1.5
+
+
+def test_wp113p2_nir_contrast_at_8_cm(lawn_statistics: dict) -> None:
+    assert lawn_statistics["contrast"] <= 0.12
+    kept = []
+    for seed in seeds(ROOT, 5):
+        window = Ground(_document("lawn", seed, 0.1)).image(4.0, 50, 2)[2]
+        kept.append(window.std() / window.mean())
+    assert np.median(kept) <= 0.08
+
+
+@pytest.mark.parametrize("kind", ["meadow", "verge"])
+def test_wp113p2_meadow_and_verge_vary_the_same_way(kind: Kind) -> None:
+    found = _statistics(kind)
+    assert found["red"] >= 2.0 * found["nir"]
+    assert 0.04 <= found["ndvi"] <= 0.16
+    assert found["correlation"] <= -0.3
+    assert found["semivariance"] >= 1.5
+
+
+def test_wp113p2_c4_structure_at_5_m_grain_at_20_cm_and_no_repetition_at_200_m() -> None:
+    ground = Ground(_document("lawn", 7, 0.5))
+    # 5 m pixels: red of neighbouring places differs by at least a tenth of its mean
+    coarse = ground.image(200.0, 40, 4)[1]
+    assert coarse.std() / coarse.mean() > 0.1
+    # within one square metre, 20 cm pixels differ
+    fine = ground.image(4.0, 20, 2)[0].reshape(4, 5, 4, 5)
+    assert np.median(fine.std((1, 3)) / fine.mean((1, 3))) > 0.01
+    # no repetition or grid: beyond 60 m no shift of the picture finds it again
+    picture = ground.image(400.0, 200, 2)[1]
+    picture = picture - picture.mean()
+    power = np.abs(np.fft.fft2(picture, (400, 400))) ** 2
+    overlap = np.abs(np.fft.fft2(np.ones_like(picture), (400, 400))) ** 2
+    autocorrelation = np.fft.ifft2(power).real / np.fft.ifft2(overlap).real / picture.var()
+    lag = np.fft.fftfreq(400, 1 / 400.0) * 2.0  # metres
+    distance = np.hypot(*np.meshgrid(lag, lag))
+    assert np.abs(autocorrelation[(distance > 60.0) & (distance < 200.0)]).max() < 0.4
+
+
+def test_wp113p2_c5_the_seed_picks_the_ground() -> None:
+    assert lawn(seed=4) == lawn(seed=4)
+    rng = np.random.default_rng(11)
+    points = rng.uniform(-100.0, 100.0, (4000, 2))
+    found = [Ground(_document("lawn", s, 0.5)).reflectance(points)[1] for s in seeds(ROOT, 10)]
+    for a, b in itertools.combinations(found, 2):
+        assert abs(np.corrcoef(a, b)[0, 1]) < 0.3
+        assert np.mean(np.abs(a - b)) > 0.01
+
+
+@pytest.mark.parametrize("condition", [0.5, 1.0])
+def test_wp113p2_c3_bare_soil_shows_in_the_driest_places_of_worn_ground(
+    condition: float,
+) -> None:
+    ground = Ground(_document("lawn", 5, condition))
+    points = np.random.default_rng(3).uniform(-100.0, 100.0, (60_000, 2))
+    weights = ground.weights(points)
+    of = {role: weights[[n == role for n in ground.names]].sum(0)
+          for role in ("soil", "grass_dry", "thatch", "grass_lush")}  # fmt: skip
+    assert 0.015 <= of["soil"].mean() <= 0.2
+    assert (of["soil"] > 0.5).mean() > 0.002  # places that read as bare
+    bare = of["soil"] > of["soil"].mean()
+    assert of["grass_dry"][bare].mean() > 2.0 * of["grass_dry"][~bare].mean()
+    assert of["grass_lush"][bare].mean() < 0.5 * of["grass_lush"][~bare].mean()
+
+
+def test_wp113p2_c3_a_new_lawn_has_no_bare_soil_or_dry_grass() -> None:
+    assert shares_of(0.0)["soil"] == shares_of(0.0)["grass_dry"] == 0.0
+    base = lawn(condition=0.0)["materials"]["lawn"]["base"]
+    assert [stop["material"] for stop in base["stops"]] == ["grass_lush", "grass_thin"]
+
+
+def test_wp113p2_the_soil_stop_is_labelled_soil() -> None:
+    stops = lawn(condition=0.5)["materials"]["lawn"]["base"]["stops"]
+    assert {s["material"]: s.get("semantic_class") for s in stops}["soil"] == "soil"
+
+
+@pytest.mark.parametrize("condition", [0.0, 0.5, 1.0])
+@pytest.mark.parametrize("wetness", [0.0, 0.5, 1.0])
+def test_wp113p2_shares_add_to_one_and_follow_the_settings(
+    condition: float, wetness: float
+) -> None:
+    for season in SEASONS:
+        shares = shares_of(condition, wetness, season)
+        assert sum(shares.values()) == pytest.approx(1.0, rel=1e-12, abs=0)
+        assert min(shares.values()) >= 0.0
+    dry = lambda s: s["grass_dry"] + s["thatch"] + s["soil"]  # noqa: E731
+    if condition:
+        assert dry(shares_of(condition, 0.0)) > dry(shares_of(condition, 1.0))
+        assert dry(shares_of(condition, season="drought")) > dry(shares_of(condition))
+
+
+@pytest.mark.parametrize("season", SEASONS)
+def test_wp113p2_c2_no_stop_is_brighter_than_the_brightest_measured_material(
+    season: Season,
+) -> None:
+    # 0.705, a brick, is the largest reflectance of any spectrum the recipes draw
+    # (test_brightness.py); the dry spectra of the sets stay under 0.683, the litter
+    for seed in seeds(ROOT, 6):
+        ground = Ground(_document("meadow", seed, 1.0, season))
+        assert ground.values.max() < 0.683
+
+
+def test_wp113p2_c1_a_pack_without_a_set_spectrum_says_which(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.services.test_material_classes import custom_pack
+
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", str(custom_pack(tmp_path)))
+    built = recipe_document("lawn", {"seed": 1})
+    base = built.document["materials"]["lawn"]["base"]  # type: ignore[index]
+    missing = {
+        built.document["materials"][s["material"]]["reflectance"]["spectrum_ids"][0]  # type: ignore[index]
+        for s in base["stops"]
+    }
+    assert missing <= {i.value for i in built.issues if i.severity == "error"}
+
+
+def test_wp113p2_both_recipes_write_the_ramp() -> None:
+    assert lawn()["materials"]["lawn"]["base"]["type"] == "ramp"
+    verge = {x["name"]: x for x in car_park()["materials"]["pavement"]["layers"]}["verge"]
+    assert verge["type"] == "ramp"
+    assert verge["masks"][0]["type"] == "inside_polygon"
+
+
+@pytest.mark.slow
+def test_wp113p2_the_lawn_takes_a_third_of_the_time_it_did() -> None:
+    """Against the surface of ``lawn(seed=1)`` as it was written before (the fixture, written by the lawn recipe before WP-1.13p-2), in the
+    same run and interleaved, so that the load of the computer falls on both."""
+    before = gzip.decompress((FIXTURES / "lawn_before_open_ground.yaml.gz").read_bytes())
+    old = compile_scene(expand_scatter(_checked(before.decode()))).surface(0)
+    new = compile_scene(expand_scatter(spec_of(lawn(seed=1)))).surface(0)
+    points = np.random.default_rng(0).uniform((-20.0, -15.0), (20.0, 15.0), (400_000, 2))
+    old.weights(points[:1000])
+    new.weights(points[:1000])
+    taken: dict[int, list[float]] = {0: [], 1: []}
+    for _ in range(3):
+        for number, surface in enumerate((old, new)):
+            start = time.process_time()
+            surface.weights(points)
+            taken[number].append(time.process_time() - start)
+    assert min(taken[1]) <= min(taken[0]) / 3.0
+
+
+def _checked(text: str) -> Any:
+    from orss.services.specs.documents import check_text
+
+    result = check_text(text, kind="scene")
+    assert not result.errors
+    return result.spec
