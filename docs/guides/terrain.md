@@ -29,7 +29,7 @@ ground:
     unit: m
     credit: a made-up hill
 materials:
-  grass: {reflectance: {type: class, class: vegetation.grass}}
+  grass: {reflectance: {type: class, class: surface.lawn}}
   roof: {reflectance: 0.35}
 objects:
   hut:
@@ -81,7 +81,7 @@ Objects: 1 (1 in view, 0 partly, 0 out of view)
 No geometry problems.
 ```
 
-6. Render a small picture first. `grass` is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+6. Render a small picture first. The lawn is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
 
 ```bash
 orss run run.yaml --preview -o out

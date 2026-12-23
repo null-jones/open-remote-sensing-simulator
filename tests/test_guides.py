@@ -19,6 +19,7 @@ import pytest
 from typer.testing import CliRunner
 
 from orss.cli.main import app
+from orss.materials.taxonomy import load_taxonomy
 from tests.geo.tiff_writer import GeoTiff
 
 REPO = Path(__file__).resolve().parents[1]
@@ -40,6 +41,12 @@ def hill(folder: Path) -> str:
     ).bytes()
     (folder / "dem.tif").write_bytes(data)
     return hashlib.sha256(data).hexdigest()
+
+
+def assert_classes_exist(document: str) -> None:
+    """``check`` without a material pack does not know a misspelt class, but ``run`` does."""
+    for name in re.findall(r"class: ([a-z_]+\.[a-z0-9_]+)", document):
+        assert name in load_taxonomy().classes, name
 
 
 def run_command(source: str) -> str:
@@ -83,6 +90,7 @@ def test_the_guide_prints_what_it_says(
     text = (REPO / "docs" / "guides" / page).read_text(encoding="utf-8")
     for marker, language, source in BLOCK.findall(text):
         if marker.startswith("file: "):
+            assert_classes_exist(source)
             (tmp_path / marker.removeprefix("file: ")).write_text(
                 source.replace("<the hash from step 2>", sha), encoding="utf-8"
             )
