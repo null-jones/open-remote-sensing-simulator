@@ -32,6 +32,8 @@ ROLL_M = 1.0
 ROLL_LENGTH_M = (8.0, 15.0)
 RIB_M = (0.4, 0.6)
 SHEET_M = (6.0, 12.0)
+#: the ends of a run of sheets lie this far, as a share of a sheet, from the common line
+STAGGER = 0.25
 EDGE_M = 0.3
 """The pattern stops this far from an area's edge, where parapet faces and flashings are."""
 MIN_AREA_M2 = 10.0
@@ -296,17 +298,24 @@ def _membrane(
 
     seam, seam_factor = darker("roof_seam", 0.72)
     pond, pond_factor = darker("roof_pond", 0.62)
-    dust = use.tone("roof_silt", "membrane", "concrete", 0.3)
     fresh, fresh_factor = darker("roof_repair_new", 0.65)
-    old = use.tone("roof_repair_old", "membrane", "concrete", 0.22)
+    # over a measured roof, which may be very dark, a hand-drawn light tone reads as a cloud:
+    # silt is measured soil, thin, and an old repair is the roof itself, a little darker
+    silt_strength = (0.35, 0.7)
+    if use.from_pack("membrane"):
+        dust, silt_strength = use("dirt"), (0.05, 0.15)
+        old, old_factor = use("membrane"), 0.85
+    else:
+        dust = use.tone("roof_silt", "membrane", "concrete", 0.3)
+        old, old_factor = use.tone("roof_repair_old", "membrane", "concrete", 0.22), None
     edge, edge_factor = darker("roof_repair_edge", 0.45)
     return [
         *_markings("seams", seam, seams, masks, 0.75, seam_factor),
         *_markings("roll_ends", seam, laps, masks, 0.75, seam_factor),
-        *_spots("silt", dust, silt, masks, (2.0, 5.0), (0.35, 0.7)),
+        *_spots("silt", dust, silt, masks, (2.0, 5.0), silt_strength),
         *_spots("ponding", pond, low, masks, (1.8, 4.5), (0.55, 0.9), pond_factor),
         *_markings("repairs_new", fresh, fills[0], masks, 0.85, fresh_factor),
-        *_markings("repairs_old", old, fills[1], masks, 0.85),
+        *_markings("repairs_old", old, fills[1], masks, 0.85, old_factor),
         *_markings("repair_edges", edge, outlines, masks, factor=edge_factor),
     ]
 
@@ -332,7 +341,16 @@ def _metal(use: Materials, areas: Sequence[RoofArea], rng: np.random.Generator) 
         top, foot = min(along), max(along)
         joints = list(np.arange(top + float(rng.uniform(0.5, 1.0)) * sheet, foot - 1.0, sheet))
         v = min(across) + float(rng.uniform(0.0, pitch))
+        # sheets are laid a few ribs at a time, and each such run ends at its own places
+        runs: list[tuple[float, float, float]] = []  # first rib, last rib, offset of its ends
+        left, offset = 0, 0.0
         while v < max(across):
+            if left == 0:
+                left = int(rng.integers(3, 9))
+                offset = float(rng.uniform(-STAGGER, STAGGER)) * sheet
+                runs.append((v, v, offset))
+            left -= 1
+            runs[-1] = (runs[-1][0], v + pitch, offset)
             for a, b in _spans(turned, v):
                 ribs.append(_segment(frame.back(a, v), frame.back(b, v), 0.06))
                 if rng.random() < 0.12:
@@ -340,7 +358,7 @@ def _metal(use: Materials, areas: Sequence[RoofArea], rng: np.random.Generator) 
                     rust.append((x, y))
             middle = v + pitch / 2
             for a, b in _spans(turned, middle):
-                ends = [a, *(j for j in joints if a < j < b), b]
+                ends = [a, *(j + offset for j in joints if a < j + offset < b), b]
                 for start, stop in itertools.pairwise(ends):
                     drawn = rng.random()
                     if drawn < 0.56:
@@ -361,21 +379,23 @@ def _metal(use: Materials, areas: Sequence[RoofArea], rng: np.random.Generator) 
                                 )
                             )
             v += pitch
-        for joint in joints:
-            # across the slope: the same spans, in the frame turned by a quarter
-            other = _Frame((-down[1], down[0]))
-            turned_across = [[other.to(p) for p in loop] for loop in area.loops]
-            for a, b in _spans(turned_across, -float(joint)):
-                ribs.append(
-                    _segment(other.back(a, -float(joint)), other.back(b, -float(joint)), 0.06)
-                )
+        # across the slope: the same spans, in the frame turned by a quarter
+        other = _Frame((-down[1], down[0]))
+        turned_across = [[other.to(p) for p in loop] for loop in area.loops]
+        for first, last, shift in runs:
+            for joint in joints:
+                u = float(joint) + shift
+                for a, b in _spans(turned_across, -u):
+                    a, b = max(a, first), min(b, last)
+                    if b - a > 0.1:
+                        ribs.append(_segment(other.back(a, -u), other.back(b, -u), 0.06))
     # the two sheet tones make up for the ribs, streaks and rust: the roof keeps its mean
-    lighter = use.tone("sheet_light", "galvanised", factor=1.16)
-    darker = use.tone("sheet_dark", "galvanised", factor=0.98)
+    lighter = use.tone("sheet_light", "galvanised", factor=1.06)
+    darker = use.tone("sheet_dark", "galvanised", factor=0.97)
     return [
         *_markings("sheets_light", lighter, light, masks),
         *_markings("sheets_dark", darker, dark, masks),
-        *_markings("ribs", use.tone("roof_rib", "galvanised", factor=0.68), ribs, masks),
+        *_markings("ribs", use.tone("roof_rib", "galvanised", factor=0.9), ribs, masks),
         *_markings(
             "streaks", use.tone("roof_streak", "galvanised", "grime", 0.7), streaks, masks, 0.45
         ),

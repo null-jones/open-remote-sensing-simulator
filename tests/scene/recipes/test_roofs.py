@@ -183,3 +183,26 @@ def test_a_dark_seam_is_the_measured_roof_itself_made_darker() -> None:
     surface = roof_surface("membrane", drawn, [area], seed=1)
     assert all("factor" not in x for x in surface["layers"])
     assert "illustrative_roof_seam" in drawn.table
+
+
+def test_sheet_ends_are_staggered_and_the_tones_are_close() -> None:
+    area = RoofArea(((0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)), down=(0.0, 1.0))
+    use = Materials(parse(CarParkParams, {}))
+    surface = roof_surface("metal", use, [area], seed=2)
+    strokes = [s for x in surface["layers"] if x["name"].startswith("ribs") for s in x["strokes"]]
+    joints = [s for s in strokes if abs(s["start_m"][1] - s["end_m"][1]) < 1e-6]
+    # ends at many places, not on a few lines over the whole roof
+    assert len({round(s["start_m"][1], 1) for s in joints}) > 8
+    assert max(abs(s["end_m"][0] - s["start_m"][0]) for s in joints) < 10.0
+    values = lambda name: np.mean(use.table[f"illustrative_{name}"]["reflectance"]["values"])  # noqa: E731
+    assert values("sheet_light") / values("sheet_dark") < 1.12
+
+
+def test_a_measured_membrane_has_no_light_hand_drawn_patch() -> None:
+    area = RoofArea(((0.0, 0.0), (30.0, 0.0), (30.0, 12.0), (0.0, 12.0)))
+    use = Materials(parse(CarParkParams, {"spectra": "measured"}))
+    surface = roof_surface("membrane", use, [area], seed=1)
+    assert not any("silt" in name or "repair_old" in name for name in use.table)
+    silt = [x for x in surface["layers"] if x["name"] == "silt"]
+    assert silt
+    assert all(x["strength"][1] <= 0.15 for x in silt)
