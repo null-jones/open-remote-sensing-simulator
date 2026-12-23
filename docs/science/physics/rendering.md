@@ -44,7 +44,7 @@ are seldom drawn (0.015 % at 0.95).
 | BiLambertian (leaf) | `ρ/π` reflected, `τ/π` transmitted | `ρ + τ ≤ 1`; planes and meshes whose spectrum has a paired transmittance |
 | Mixture | `((1−w) ρ_a + w ρ_b)/π` | `w` constant or a map; abundance truth is split by `w` |
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
-| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; Python only, no scene document yet |
+| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; scene documents: `glass` and `metal` ([specs.md](../../guides/specs.md#glass-and-bare-metal)) |
 
 Alpha-masked mesh cards are holes where the map is below the cut-off. The ground is the endless
 plane `z = 0`, unless the render has terrain.
@@ -297,7 +297,7 @@ in the mirror direction (16 seeds):
 | 5° | 64 | 2.8 % | 2.8 % | 8.8 % |
 | 5° | 256 | 1.0 % | 1.2 % | 3.1 % |
 
-No scene document can make these materials yet.
+Scene documents make these materials as `{type: glass}` and `{type: metal}`.
 
 #### Sun glint
 
