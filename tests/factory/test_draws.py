@@ -9,6 +9,7 @@ from datetime import datetime
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
@@ -131,9 +132,20 @@ def test_wp27_p2_a_negative_scene_number_is_refused() -> None:
 
 
 def test_wp27_p2_a_sun_never_high_enough_says_what_to_change() -> None:
-    spec = dataset(sun={"hour_utc": {"min": 0, "max": 0.5}, "latitude_deg": {"min": 40, "max": 41}})
-    with pytest.raises(OrssError, match=r"sun\.hour_utc"):
-        draw_scene(spec, 0)
+    with pytest.raises(ValidationError, match="widen hour_utc"):
+        dataset(sun={"hour_utc": {"min": 0, "max": 0.5}, "latitude_deg": {"min": 40, "max": 41}})
+
+
+@pytest.mark.parametrize(
+    "sun",
+    [
+        {"latitude_deg": {"min": 60, "max": 66}, "max_zenith_deg": 37},
+        {"latitude_deg": {"min": 50, "max": 66}, "max_zenith_deg": 27},
+    ],
+)
+def test_wp27_p4_a_sun_hardly_ever_high_enough_is_refused_at_once(sun: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match="under 1%"):
+        dataset(sun=sun)
 
 
 def test_wp27_p2_no_site_is_in_two_splits(draws: list[SceneDraw]) -> None:

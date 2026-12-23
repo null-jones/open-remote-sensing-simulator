@@ -1,29 +1,45 @@
 # Jobs: running long operations without blocking
 
-Building a material pack, rendering and running a whole simulation take seconds to hours.
-Interfaces (CLI, HTTP API, MCP server, Web Studio) therefore never run them in the request:
-they **submit a job** and **poll it**. The job runner (`orss.services.jobs`) is the service
-behind that. It is local (worker processes on this machine) and keeps all state on disk.
+A job runs something slow (a render, a material pack) in another process, so that your program can ask how far it is.
 
+## Do this first
+
+This runs a test operation that counts to three:
+
+<!-- run -->
 ```python
 from orss.services.jobs import JobRunner, OperationRegistry
 
-runner = JobRunner("project/.orss-jobs", registry=OperationRegistry.with_builtins())
-job = runner.submit(
-    "test.sleep_count", {"steps": 20}, project_root="project", label="demo"
-)  # returns at once; output goes to project/outputs/<job_id>
-runner.status(job.job_id)  # state, progress.fraction, progress.stage, log_tail, change_counter
-runner.wait(job.job_id, 5.0)  # up to 5 s; .timed_out says whether it ended
+runner = JobRunner("jobs", registry=OperationRegistry.with_builtins())
+job = runner.submit("test.sleep_count", {"steps": 3}, output_dir="counted", label="first job")
+
+runner.wait(job.job_id, 30.0)
+status = runner.status(job.job_id)
+print(status.state, status.progress.fraction, status.progress.stage)
+print(runner.result(job.job_id).result)
+```
+
+It prints:
+
+<!-- output -->
+```text
+succeeded 1.0 step 3 of 3
+{'steps_completed': 3, 'files_written': []}
+```
+
+`submit` returns at once; `status` gives the state and progress at any time; `result` gives the typed result when the job has ended. A runner offers only the operations it is given. [`orss serve`](running.md) and [`orss mcp`](mcp.md) run one for you.
+
+## Details
+
+`orss.services.jobs` runs worker processes on this machine and keeps all state on disk. The other calls:
+
+```python
 runner.cancel(job.job_id)
-runner.result(job.job_id)  # the typed result, once the job is final
-runner.list_jobs(project_root="project", states=["failed"], limit=20)  # newest first, paged
-runner.inspect(job.job_id)  # the internal view (paths, pids): for the server's own code
+runner.list_jobs(states=["failed"], limit=20)  # newest first, paged
+runner.inspect(job.job_id)  # paths and process ids: for the server's own code
 runner.delete(job.job_id)  # a final job; its output files are kept
 runner.prune(older_than_s=7 * 86400)  # final jobs that ended a week ago
 ```
-
-The default registry is **empty**: a runner offers only the operations it is given (the test
-operations come from `OperationRegistry.with_builtins()`).
 
 ## Two views of a job
 
@@ -454,34 +470,7 @@ start keeps it, and a last line without a line feed is kept.
 
 ## Scaling
 
-`n` jobs in the directory, `q` queued, `r` running, `k` the page size:
-
-| Call | Reads | Names scanned |
-|---|---|---|
-| `submit` | O(`r`) job files (the running jobs, to notice dead ones), a few writes | O(`q`) for the new job's queue position |
-| `status` | O(`r`) + 1 job | O(`q`) if the job is queued (its position) |
-| `list_jobs(limit=k)` | O(`k`) jobs | O(`n`) file names, sorted |
-| `cancel`, `delete` | O(`r`) / O(1) | none |
-| `prune` | O(final jobs in the chosen states) state files | O(final jobs) |
-
-Measured on the development machine (macOS, local SSD) with `r` = 2 and the rest queued; times are
-the median of 15 calls:
-
-| | 1,000 queued | 10,000 queued |
-|---|---|---|
-| `submit` | 2.4 ms | 9.6 ms |
-| `status` of a running job | 0.6 ms | 0.6 ms |
-| `status` of the last queued job | 1.2 ms | 8.8 ms |
-| `list_jobs(limit=50)` | 5.9 ms | 23.8 ms |
-
-Before the index, 1,000 queued jobs made `submit` 169 ms and `status` 0.36 s. With 1,000 and 10,000
-*final* jobs: `status` 0.3 ms, `submit` 2.9 / 2.5 ms, `list_jobs(limit=50)` 9.4 / 29.4 ms,
-`list_jobs(states=["failed"], limit=50)` 16 / 133 ms (a filter that matches few jobs walks the
-final index), `rebuild_index` 0.3 / 2.5 s. A test counts the job files `submit` and `status` read
-and requires the count not to depend on the length of the queue.
-
-`read_log(job_id, offset)` returns the whole log in pieces (whole lines, at most 64 KiB, with
-`next_offset` and `complete`); `status` has only the tail.
+`submit`, `status`, `cancel` and `delete` read a number of job files that depends on the running jobs, not on the length of the queue; `list_jobs` reads one page. `read_log(job_id, offset)` returns the whole log in pieces (whole lines, at most 64 KiB, with `next_offset` and `complete`); `status` has only the tail.
 
 ## How an interface should poll
 
@@ -536,19 +525,6 @@ Use the service, not the files. For all of these the typed models are JSON.
   deeper than 32, more than 100 000 values, integers over 256 bits, `wait` timeouts above 60 s,
   `poll_interval_s` below 0.05, `max_concurrent` outside 1 to 64, a flag that is not exactly a
   boolean) is refused where it is parsed.
-
-## Worker start-up
-
-A worker (`python -P -m orss.services.jobs._child`) imports the runner's own modules and pydantic.
-A job in a project also needs `resolve_in_project`: `orss.services.projects` loads its names on
-first use, so the worker imports only the path checks and the manifest reader
-(`orss.services.projects._paths`, `_store`, `models`: pydantic and YAML), not the document store,
-the scene, sensor and atmosphere spec models, `orss.io`, numpy or zarr. A test
-(`test_item3_...`) starts a fresh interpreter and asserts the module list. Measured with
-`python -X importtime` on a warm cache (median of five): importing the worker modules plus
-`resolve_in_project` took 0.13 s before and 0.12 s after (the project part 40 ms before, 22 ms
-after; 23 modules fewer). Numpy and zarr had already left the path when the project store moved to
-`orss._fsutil`.
 
 ## Limits
 

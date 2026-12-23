@@ -1,151 +1,13 @@
-# Reading OpenStreetMap extracts
+# A scene from OpenStreetMap
 
-`orss.osm` reads an extract that is already saved on disk. It downloads nothing and projects
-nothing; turning elements into buildings and roads is a later step.
+You bring an OpenStreetMap extract of a place; you get a scene of its ground, roads and buildings, and a spectral image of it.
 
-```python
-from orss.osm import read_osm
+## Do this first
 
-extract = read_osm("area.osm")  # or .osm.pbf, or an Overpass JSON file
-print(len(extract.ways), extract.timestamp, extract.attribution, extract.licence)
-print(extract.report())  # what is missing; empty for a complete extract
-```
+1. Save an extract of a small area as `area.osm` (for example with **Export** on openstreetmap.org). ORSS downloads nothing.
+2. Build the scene. The box is south, west, north, east, in degrees; change it to your area:
 
-## What is read
-
-| Format | Accepted |
-|---|---|
-| OSM XML (`.osm`) | `<osm>` from the OSM API, editors such as JOSM, and Overpass `[out:xml]` |
-| Overpass JSON | `[out:json]` with `out body`, `out geom` or `out center` |
-| PBF (`.osm.pbf`) | raw and zlib blocks, plain and dense nodes, `LocationsOnWays` |
-
-`LocationsOnWays` is used: its locations become node positions, as with `out geom`. A PBF file
-that requires any feature other than `OsmSchema-V0.6` and `DenseNodes` is refused by name,
-history files (`HistoricalInformation`) included, as are blocks compressed with lzma, bzip2, lz4
-or zstd. A way location written as undefined (2147483647, as libosmium does for a node it does
-not have) is a missing node. Packed columns given in several pieces are joined. A PBF file cut
-exactly between two blocks cannot be told from a whole one. The reader is built from the
-published format and is **not yet checked on a real file**.
-
-The formats are described on the OSM wiki pages
-[PBF Format](https://wiki.openstreetmap.org/wiki/PBF_Format),
-[OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML),
-[Overpass QL](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL) and
-[Elements](https://wiki.openstreetmap.org/wiki/Elements), and in the Overpass
-[output formats](https://dev.overpass-api.de/output_formats.html).
-
-The result (`OsmExtract`) holds nodes, ways and relations by id, with tags, members, the bounds
-the file declares, the time the data was current, the generator and the file's copyright note.
-Ids may be negative. Version, changeset and user of an element are not kept; a version is used
-only to refuse two copies of one element that state different ones. A declared box whose `min_lon_deg` is above its `max_lon_deg` crosses the antimeridian; `bounds()`, computed
-from the positions held, does not wrap. Extracts can be pickled. Their mappings are safe against
-ids chosen to collide; a `dict` or `set` that you build from an untrusted file's ids is not.
-
-Tag values and other text come from the file and can hold control and bidirectional
-characters. Escape them before showing them, and never use them raw in file names or paths.
-
-- **Missing data is normal.** Ways with absent nodes and relations with absent members are kept
-  as written and counted (`report()`); nothing is filled in.
-- Elements marked deleted (`visible="false"`, or `action="delete"`), nodes without a position,
-  and ways or relations with no references, tags, centre or points are left out and counted.
-- With `out ids geom` and `out tags geom` a way has points but no node ids
-  (`OsmWay.geometry`). `OsmExtract.member_positions` finds a member's points wherever they are.
-- With `out geom`, node positions given inside ways and node members become nodes (without tags,
-  unless the node is also listed). Points of a way member whose way is not listed stay on the
-  member (`OsmMember.geometry`); a member with no point at all has none. Two different
-  positions for one node are refused.
-- An element may be printed more than once, as in the common Overpass query
-  `out body; >; out skel qt;`. Copies are merged and counted: what one leaves out (position,
-  references, members, tags, centre, geometry) is taken from the other. Copies that state
-  different values, or of which only one is deleted, are refused, naming the id and what differs.
-- An Overpass reply with a `remark` or `error` (for example a timeout) is refused, because data
-  may be missing.
-
-## Features of a scene
-
-`features_from_extract(extract, LocalFrame(lat, lon))` gives buildings (and `building:part`),
-roads and paths, areas (parking, paved, grass, wood, leisure, other land use), water areas and
-water lines, trees and tree rows, barriers (hedge, wall, fence) and standing things mapped as
-nodes (towers, masts, power poles and pylons, street lamps, traffic signals, signs, bins,
-benches, bicycle stands, hydrants, gates, bollards), in metres east and north of the frame's origin. Each keeps
-its element's kind, id and tags, and `layer`, `level`, `tunnel`, `bridge`, `covered` and
-`underground`. Only what a tag states is set; anything else is `None`.
-
-- **Ground.** Also swimming pools (water), sand, beach, wetland and `landcover`; a canal with
-  `area=yes` is water. An element can be several things, listed ground first: `landuse=residential`
-  with `natural=wood` is both. `building` and `building:part` on one element are one building.
-- **Not there.** `highway` or `building` values such as `proposed`, `construction`, `razed` or
-  `disused` build nothing. Closed `highway=services`, `rest_area` and `platform` are paved areas.
-- **Positions** more than 50 km from the origin are left out and named; the extract is refused
-  only if nothing is nearer. Extracts that cross the antimeridian work.
-- **Selection.** `select_m=(min_x, min_y, max_x, max_y)` keeps the features that touch the
-  rectangle, leaves their shapes alone, and reports only what reaches it. Cutting areas to the
-  scene is the scene builder's job.
-- **Outlines** are closed ways and `type=multipolygon` relations (a multipolygon is an area, so
-  its `highway` is paved). Member ways are joined by shared node ids (by position where the file
-  gives no ids); nodes at one position are one. Rings that touch at a node are split there; a
-  side that two member ways share is counted even-odd, so that two adjoining holes are one.
-  Which ring is a hole follows from nesting, and roles that contradict it are reported. Member
-  relations are not read.
-- **Tags of a multipolygon.** What only an outer way says (height, levels, layer, name...)
-  belongs to the outer ring the way is on, if it says the same thing as the relation or nothing;
-  the relation's own tags come first. If the outer rings differ in what they are or in such tags,
-  each makes a feature of its own (`Source.index` numbers them); else they make one. Where the
-  relation's tags are on the ways (the old style), each ring says what it is. An outer way is not
-  drawn again as the same thing with the same value; anything else on it makes its own features.
-- **Repaired or contradictory**, in `Features.notes`: joined nodes, shared sides, rings under
-  0.01 m² dropped, outer ways that differ, `min_height` not below `height`.
-- **Left out and named** in `Features.skipped`: outlines that are not closed, cross themselves,
-  run along an edge twice within one way, touch without a shared node, enclose nothing, or have
-  missing members or nodes. A road or water line with missing nodes keeps its unbroken
-  stretches. For complete multipolygons, query with `out geom;` or recurse down the relation
-  (`(._;>;); out body;`). `Features.unused` counts the other elements with a tag for something
-  physical, by tag, so that `report()` says what is not in the scene.
-- A closed `highway` is a line (a roundabout), and an area only with `area=yes` or
-  `place=square`.
-- **Lengths** are read from `3.5`, `3.5 m`, `3,5`, `1.5 km`, `10 ft`, `12'6"`, `yd`, `mi` and
-  `nmi`. Zero, values beyond reason (buildings above 1 000 m, more than 200 levels, roads wider
-  than 200 m) and other text are counted once per element, with examples, and left `None`.
-  `building:levels` is not turned into a height.
-- **Heights.** `height` is to the top, roof included; `min_height` is counted from the ground,
-  not from the building's foot or floor.
-- `parking=multi-storey` and `rooftop` are marked on parking areas.
-- `type=building` relations are not read; the outline way carries the building.
-
-## Checked against real files
-
-OSM XML has been read from one real Overpass extract (`tests/osm/test_external.py`, run with
-`ORSS_OSM_EXTRACT` set). PBF has **not been read from a file that other software wrote**; the
-same extract written by the tests' own encoder reads back equal to the XML. Overpass JSON is
-**not yet checked on a real reply**: it is tested only on hand-written fixtures that follow the
-public documentation.
-
-## Limits
-
-A file is untrusted. Any document type declaration is refused, so no entity can be declared.
-Text files must be UTF-8 and uncompressed. The limits are constants in `orss.osm.limits`, each
-with its reason: file size 256 MiB, 2 million elements, 8 million references, 4 million tags,
-1 000 tags per element, 1 024 characters per text, 10 000 nodes per way, 50 000 members per
-relation, 33 million characters of distinct text, bounds on the size and nesting of one XML tag
-or JSON element, and for PBF 64 KiB per block header, 32 MiB per block, 512 MiB inflated in all
-and a budget of decoding work (`MAX_PBF_FIELDS`), which bounds the time a small crafted file
-can take to about a minute.
-
-A PBF file is compact: about 35 MB of real data already reaches the limit of 2 million elements.
-Features have their own limits: 2 million positions, 1 million edges of areas and a budget of
-crossing tests, so that the worst case takes about a minute or two and about 1 GB.
-
-For a larger area, cut it down first, to a smaller box or to the kinds of thing you need, with
-a tool that reads PBF (for example `osmium extract` or `osmium tags-filter`).
-
-Reading OSM XML holds the elements only. Reading Overpass JSON also holds the file itself once.
-
-## Building a scene
-
-`orss.services.osm_scene.scene_from_extract(extract, bbox, seed, options)` returns an editable
-scene document and a report; command line and Studio come later. The same input and seed give
-the same scene. Ground, roads and buildings are built; vegetation and car parks come next.
-
+<!-- run -->
 ```python
 import json
 import pathlib
@@ -153,37 +15,101 @@ import pathlib
 from orss.osm import read_osm
 from orss.services.osm_scene import scene_from_extract
 
-extract = read_osm("extract.xml")  # a saved extract of the place
-built = scene_from_extract(extract, (52.1158, 5.1303, 52.1199, 5.1370), seed=7)
+extract = read_osm("area.osm")  # or .osm.pbf, or an Overpass JSON file
+built = scene_from_extract(extract, (44.9993, -30.0012, 45.0007, -29.9988), seed=7)
 pathlib.Path("scene.json").write_text(json.dumps(built.document))
+print(len(built.document["objects"]), "objects from", len(extract.ways), "ways")
+print(*built.report, sep="\n")
 ```
 
-To simulate it, write a [run document](specs.md#run) that names `scene.json`, a sensor and an
-atmosphere, and check that with `orss check`. (The box is south, west, north, east in degrees, and `built.report`
-lists what was assumed and what was left out.)
+For a made-up hamlet of eight ways in place of a real extract, it prints:
 
-- The origin is the centre of the bbox. Every feature that touches it is kept, buildings whole.
-  Tunnels and underground parts are not drawn, and are reported.
-- The ground is flat and painted in layers: aprons of paving by parking areas and large or
-  commercial buildings, land use, parks and gardens, green and paved areas, pitches and
-  playgrounds, water, pavements, paths and roads with their wear. Trees, hedges, walls, fences
-  and standing things are not built yet, and are counted.
-- Buildings are flat-roofed solids. Where the map gives no height, level count or material,
-  one is assumed (`services/osm_scene/assumptions.py` holds every value with its basis; widths
-  and heights can be changed in `BuilderOptions`) and the report counts it.
-- `provenance` in the scene names the source, licence and extract time, and for each object and
-  ground layer its element ids and assumed properties. It changes neither the image nor the
-  input hash, and is credited in the products. Heights the map does not give are counted in the
-  run's key warnings.
-- A scene beyond the limits gives up detail and says so (roads' wear; element ids; outlines
-  and building outlines simplified, shared corners kept), else it is refused: use a smaller
-  bbox. About 3 500 plain houses fit one scene. Any other failed check is an error naming the
-  element.
+<!-- output -->
+```text
+3 objects from 8 ways
+the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
+1 of 1 buildings: level height assumed
+3 of 3 buildings: roof material assumed
+3 of 3 buildings: wall material assumed
+1 of 1 leisure areas: surface assumed
+1 of 1 parking areas: surface assumed
+2 of 2 roads and paths: surface assumed
+1 of 2 roads and paths: width assumed
+unmapped ground within 15 m of 2 parking area(s) and commercial building(s) is assumed paved
+```
 
-## Attribution and licence
+The report says what the map did not state and ORSS assumed. Read it.
 
-OpenStreetMap data is © OpenStreetMap contributors and available under the
-[Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Every
-`OsmExtract` carries `attribution`, `licence` and `licence_url` so that they can travel with
-what is made from it. What the licence asks of a particular product is for its user to decide
-(see [ADR-0003](../development/adr/0003-georeferencing-and-terrain.md), section 7).
+3. Copy [`examples/sensors/aerial_rgbn.yaml`](../../examples/sensors/aerial_rgbn.yaml) to `sensor.yaml`, and save this as `run.yaml`:
+
+<!-- file: run.yaml -->
+```yaml
+kind: run
+schema_version: 0
+scene: {path: scene.json}
+sensor: {path: sensor.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+seed: 1
+```
+
+4. Check, without rendering:
+
+<!-- run -->
+```bash
+orss check run.yaml
+```
+
+<!-- output -->
+```text
+Summary (east, north, up in metres; azimuths clockwise from north)
+  camera: (0, 0, 500), view zenith 0 deg, from azimuth 0 deg, range 500 m
+  image centre on the ground: (0, 0)
+  image: 640 x 480 pixels; top points to azimuth 0.0, right to 90.0
+  pixel on the ground (left-right x top-bottom): centre 0.3409 x 0.3409 m, from 0.3409 x 0.3409 m to 0.3409 x 0.3409 m
+  footprint: top-left (-109.091, 81.818), top-right (109.091, 81.818), bottom-right (109.091, -81.818), bottom-left (-109.091, -81.818)
+  bands: 4, centres 475 to 840 nm, FWHM 30 to 40 nm
+  spectral grid: 430 to 900 nm, step 1 nm (471 points)
+  transfer grid: 430 to 900 nm, step 5 nm (95 points)
+  sun: zenith 40, azimuth 160; shadows fall towards azimuth 340, 0.839 m per metre of height
+  outputs: radiance
+  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
+Objects: 3 (3 in view, 0 partly, 0 out of view)
+  extent: east -60.097 to 62.108, north 12.002 to 33.996, up 0 to 7 m
+No geometry problems.
+Document warnings (1):
+  [unverified_reference] scene/materials/concrete_paver/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+```
+
+The warning goes away when the spectra are there.
+
+5. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+
+```bash
+orss run run.yaml --preview -o out
+```
+
+Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
+
+For the made-up hamlet it looks like this:
+
+![A simulated view from above: two small houses, a large flat building with a car park, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+
+## Credit OpenStreetMap
+
+The data is © OpenStreetMap contributors, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Say so wherever you show or share what is made from it. The scene records the source, licence and extract time, and the run's products carry the credit. What the licence asks of your own product is for you to decide ([ADR-0003](../development/adr/0003-georeferencing-and-terrain.md), section 7).
+
+## What is built, and what is not
+
+- The ground is flat and painted: land use, parks, paved and green areas, water, pavements, paths and roads with wear.
+- Buildings are flat-roofed solids. Where the map gives no height, level count or material, one is assumed and reported; `BuilderOptions` changes widths and heights.
+- Trees, hedges, walls, fences, standing things and car parks are read but not built yet. Tunnels are left out.
+- Python only for now: no command or Studio button builds the scene.
+- About 3 500 plain houses fit one scene. A larger box gives up detail and says so, or is refused.
+
+## Reading extracts
+
+`read_osm` accepts OSM XML, Overpass JSON (`out body`, `out geom` or `out center`) and PBF. Missing nodes and relation members are kept and counted by `extract.report()`; nothing is filled in. For complete areas in Overpass, query with `out geom;` or `(._;>;); out body;`.
+
+The files are treated as untrusted: there are size and count limits (file size 256 MiB, 2 million elements; see `orss.osm.limits`). Escape tag text before you show it, and never use it in file names. Cut a large area down first, for example with `osmium extract`.
+
+OSM XML has been read from one real extract. PBF has not been read from a file that other software wrote, and Overpass JSON not from a real reply.

@@ -81,7 +81,7 @@ Read: [instrument](physics/instrument.md), [optics of glass and metal](physics/o
 
 The ground is a flat plane, or follows an elevation file (GeoTIFF) as a triangle mesh. The atmosphere is computed for the mean ground, not for each height.
 
-Read: [geodesy and elevation files](physics/geodesy.md), [terrain in a scene](../guides/specs.md#terrain), [the decision](../development/adr/0003-georeferencing-and-terrain.md).
+Read: [geodesy and elevation files](physics/geodesy.md), [a scene on real terrain](../guides/terrain.md), [the decision](../development/adr/0003-georeferencing-and-terrain.md).
 
 ## Validation, and what is not validated
 
