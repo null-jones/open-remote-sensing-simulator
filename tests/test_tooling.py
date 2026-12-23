@@ -99,7 +99,8 @@ def test_check_task_runs_lint_format_check_typecheck_and_test(mise: dict[str, An
     tasks = mise["tasks"]
     steps = _run_lines(tasks["check"])
     assert all(isinstance(step, dict) and set(step) == {"task"} for step in steps), steps
-    assert [step["task"] for step in steps] == ["lint", "fmt-check", "typecheck", "test"]
+    names = [step["task"] for step in steps]
+    assert names == ["lint", "fmt-check", "typecheck", "test", "rust-check"]
     lint = _single_command(tasks["lint"])
     assert lint[:2] == ["ruff", "check"]
     assert "--fix" not in lint
@@ -163,8 +164,12 @@ def test_doctor_task(mise: dict[str, Any]) -> None:
 def test_setup_installs_tools_and_locked_environment(mise: dict[str, Any]) -> None:
     """WP-0.1 AC1/AC2: `setup` installs mise tools and syncs exactly what uv.lock records."""
     lines = _run_lines(mise["tasks"]["setup"])
-    assert "mise install" in lines
-    assert "uv sync --locked" in lines
+    # --inexact (WP-2.0i): extras somebody added stay
+    assert lines == [
+        "mise install",
+        "uv sync --locked --inexact",
+        "python scripts/rust.py build",
+    ]
 
 
 def test_tasks_use_the_lockfile(mise: dict[str, Any]) -> None:
@@ -458,6 +463,7 @@ def _jobs_on(workflow: dict[Any, Any], runner_prefix: str) -> list[dict[str, Any
 
 
 MACOS_CONDITION = "github.event_name == 'workflow_dispatch'"
+WHEEL_CONDITION = f"{MACOS_CONDITION} || needs.rust-changes.outputs.changed == 'true'"
 
 
 def test_ci_runs_on_push_to_main_and_every_pull_request(workflow: dict[Any, Any]) -> None:
@@ -510,7 +516,12 @@ def test_ci_ubuntu_job_runs_check_on_every_event(workflow: dict[Any, Any]) -> No
     assert "if" not in job
     assert "needs" not in job, "a skipped or failed dependency would skip a required check"
     commands = _commands(job)
-    assert commands == ["mise run setup", CHECK_SCRIPT]
+    assert commands == [
+        "mise run rust-install",
+        "mise run setup",
+        CHECK_SCRIPT,
+        "mise run rust-wheel",
+    ]
     assert _step(job, "Check")["env"] == CHANGE_ENV
 
 
@@ -546,14 +557,14 @@ def test_ci_render_job_installs_llvm_and_renders(
 
 def test_ci_macos_job_is_manual_only(workflow: dict[Any, Any]) -> None:
     """WP-0.1 AC7: the macOS job runs only on workflow_dispatch, with the same steps as Ubuntu."""
-    macos = _jobs_on(workflow, "macos")
-    assert len(macos) == 1
-    assert macos[0]["if"].replace(" ", "") == MACOS_CONDITION.replace(" ", "")
-    assert macos[0]["steps"] == _check_job(workflow, "ubuntu")["steps"]
+    macos = _check_job(workflow, "macos")
+    assert macos["if"].replace(" ", "") == MACOS_CONDITION.replace(" ", "")
+    assert macos["steps"] == _check_job(workflow, "ubuntu")["steps"]
 
 
 def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]) -> None:
-    """WP-0.1 AC7: no continue-on-error, and no `if:` except the macOS dispatch condition."""
+    """WP-0.1 AC7: no continue-on-error, and no `if:` except those of the two macOS jobs
+    (the check: manual dispatch; the wheel, WP-1.16b: dispatch or a change to the Rust core)."""
     for name, workflow in all_workflows.items():
         entries = _walk(workflow)
         assert not [path for path, key, _ in entries if key == "continue-on-error"]
@@ -561,12 +572,10 @@ def test_ci_cannot_be_silently_disabled(all_workflows: dict[str, dict[Any, Any]]
         if name != "ci.yml":
             assert conditions == []
             continue
-        assert len(conditions) == 1, conditions
-        path, value = conditions[0]
-        (macos,) = _jobs_on(workflow, "macos")
-        macos_id = next(key for key, job in workflow["jobs"].items() if job is macos)
-        assert path == f"/jobs/{macos_id}"
-        assert value.replace(" ", "") == MACOS_CONDITION.replace(" ", "")
+        assert {path: value.replace(" ", "") for path, value in conditions} == {
+            "/jobs/check-macos": MACOS_CONDITION.replace(" ", ""),
+            "/jobs/wheel-macos": WHEEL_CONDITION.replace(" ", ""),
+        }
 
 
 def _jobs(all_workflows: dict[str, dict[Any, Any]]) -> list[dict[str, Any]]:
@@ -638,7 +647,7 @@ def test_full_workflow_runs_only_when_started(all_workflows: dict[str, dict[Any,
     assert set(triggers) == {"workflow_dispatch"}
     assert not any("schedule" in _triggers(workflow) for workflow in all_workflows.values())
     (job,) = full["jobs"].values()
-    assert _commands(job) == ["mise run setup", "mise run test-all"]
+    assert _commands(job) == ["mise run rust-install", "mise run setup", "mise run test-all"]
 
 
 # --------------------------------------------------------------------- WP-0.5 changed files

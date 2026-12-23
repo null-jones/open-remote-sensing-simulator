@@ -7,17 +7,22 @@ Occlusion is not considered, and a mesh is judged by its oriented bounding box.
 import math
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
+from orss.errors import InvalidInstrumentParameterError, RenderError
+from orss.geo import TerrainSurface
+from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.footprints import contains
+from orss.scene.placement import Placement, seat_scene
 from orss.scene.scatter import Bounds, expand_scatter
-from orss.scene.spec.models import SceneSpec
+from orss.scene.spec.models import SceneSpec, TerrainGround
+from orss.scene.terrain import post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
     CYLINDER,
@@ -26,6 +31,7 @@ from orss.services.geometry.instances import (
     SPHERE,
     Instances,
     instances_of,
+    seated,
 )
 from orss.services.geometry.models import (
     GeometryProblem,
@@ -69,6 +75,8 @@ SCENE_MUCH_LARGER = 5.0
 """Objects span more than this many times the footprint's longer side."""
 SCENE_MUCH_SMALLER = 50.0
 """Objects span less than one part in this of the footprint's shorter side."""
+STEEP_DEG = 30.0
+"""Terrain steeper than this stretches what is painted on it by more than 15%."""
 SHADOW_COVER = 0.9
 """A shadow that crosses this share of the image (and reaches past it) goes right across."""
 _EXAMPLES = 3
@@ -463,8 +471,14 @@ def _view_of(corners: FloatArray, camera: Camera) -> _View:
 
 
 def _visibility(
-    items: Instances, camera: Camera, view: _View, entry_of: Sequence[str | None], found: _Found
+    items: Instances,
+    camera: Camera,
+    view: _View,
+    entry_of: Sequence[str | None],
+    found: _Found,
+    mapped: bool = False,
 ) -> None:
+    """``mapped``: the scene is built from a map, and is meant to reach outside the image."""
     footprint = camera.footprint()
     where = ""
     if footprint is not None:
@@ -502,14 +516,18 @@ def _visibility(
             lost &= ~of_entry
     chosen = np.flatnonzero(lost)
     if len(chosen):
+        # A scene much larger than the image is meant to reach outside it: say how many,
+        # and mark none.
+        larger = mapped or _spans_far(items, camera)
         found.add(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
-            [names[k] for k in chosen],
+            [] if larger else [names[k] for k in chosen],
             [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
-            lines=_each([names[k] for k in chosen], "is outside the image"),
+            count=len(chosen),
+            lines=() if larger else _each([names[k] for k in chosen], "is outside the image"),
         )
     biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
@@ -530,6 +548,15 @@ def _visibility(
             "them only as part of mixed pixels",
             lines=_each([names[k] for k in small], "is smaller than a pixel"),
         )
+
+
+def _spans_far(items: Instances, camera: Camera) -> bool:
+    footprint = camera.footprint()
+    if footprint is None:
+        return False
+    image = np.ptp(np.array(footprint), axis=0)
+    objects = items.high[:, :2].max(axis=0) - items.low[:, :2].min(axis=0)
+    return bool(objects.max() > SCENE_MUCH_LARGER * image.max())
 
 
 def _scale(items: Instances, camera: Camera, found: _Found) -> None:
@@ -612,6 +639,7 @@ def check_geometry(
     acquisition: EffectiveAcquisition | None = None,
     mesh_bounds: Mapping[str, Bounds] | None = None,
     scatter_ids: Collection[str] = (),
+    terrain: TerrainSurface | None = None,
 ) -> GeometryReport:
     """Layout warnings for a scene, and with a ``sensor`` for what its camera sees.
 
@@ -646,10 +674,23 @@ def check_geometry(
     if np.any(items.kind == MESH):
         notes.append("meshes are judged by their oriented bounding box, so approximately")
 
+    on_terrain = isinstance(scene.ground, TerrainGround)
+    seats: dict[str, Placement] = {}
+    if terrain is not None:
+        seats = seat_scene(scene, terrain, meshes)
+        _terrain_checks(scene, items, terrain, seats, found)
+    elif on_terrain:
+        notes.append(
+            "the elevation file was not read: heights are above the ground, and what stands "
+            "on the terrain and what the camera sees of it are not checked"
+        )
     camera = None
     if sensor is not None:
         acquisition = acquisition or effective_acquisition(None, scene, sensor)
-        camera = Camera.of(sensor, acquisition)
+        if terrain is not None or not on_terrain:
+            camera = replace(Camera.of(sensor, acquisition), terrain=terrain)
+    if camera is not None and terrain is not None:
+        camera = _camera_over(camera, terrain, found, notes)
     sun = None
     if acquisition is not None:
         sun = sun_angles(acquisition)
@@ -663,17 +704,31 @@ def check_geometry(
             count=0,
             lines=[("sun below the horizon", ())],
         )
-    if camera is not None and camera.footprint() is None:
-        found.add(
-            "horizon_in_view",
-            f"part of the image looks above the horizon (view zenith "
-            f"{_n(camera.view_zenith_deg)} degrees), so the footprint is unbounded",
-            [],
-            [],
-            "Reduce view_zenith_deg or narrow the field of view",
-            count=0,
-            lines=[("horizon in the image", ())],
-        )
+    # a blurred run renders pixels around the frame, and they have to see ground as well
+    traced = None if camera is None or sensor is None else _traced(camera, sensor)
+    if camera is not None and traced is not None and traced.footprint() is None:
+        past = _past_terrain(traced, terrain) if terrain is not None else None
+        if past is not None:
+            found.add(
+                "frame_past_terrain",
+                past_terrain_message(*past),
+                [],
+                [],
+                PAST_TERRAIN_REMEDY,
+                count=0,
+                lines=[(f"frame past the {past[1]} edge", ())],
+            )
+        else:
+            found.add(
+                "horizon_in_view",
+                "part of the image looks above the horizon (view zenith "
+                f"{_n(camera.view_zenith_deg)} degrees), so the footprint is unbounded",
+                [],
+                [],
+                "Reduce view_zenith_deg or narrow the field of view",
+                count=0,
+                lines=[("horizon in the image", ())],
+            )
 
     total = len(items)
     things = len(set(items.things))
@@ -703,6 +758,8 @@ def check_geometry(
         _floating(sub, i, j, found, reach >= -CONTACT_TOLERANCE_M)
         _overlapping(sub, i, j, reach, shared, found)
         if camera is not None:
+            if terrain is not None:
+                items = seated(items, seats)
             _camera_checks(items, camera, found)
             corners = items.corners()
             view = _view_of(corners, camera)
@@ -731,10 +788,11 @@ def check_geometry(
                 if scatter_ids
                 else [None] * total
             )
-            _visibility(items, camera, view, entry_of, found)
+            mapped = scene.provenance is not None
+            _visibility(items, camera, view, entry_of, found, mapped)
             if not view.outside.all():
                 _scale(items, camera, found)
-            if sun is not None:
+            if sun is not None and terrain is None:
                 _shadows(items, corners, camera, sun, found)
     return GeometryReport(
         counts=counts,
@@ -744,6 +802,147 @@ def check_geometry(
         flagged=tuple(found.flagged),
         flagged_codes={name: tuple(codes) for name, codes in found.flagged.items()},
     )
+
+
+def past_terrain_message(beyond_m: float, side: str) -> str:
+    """What to say of a frame that sees ``beyond_m`` metres past the ``side`` of the ground, in
+    the terms of the documents."""
+    return (
+        f"the frame reaches up to {beyond_m:.0f} m past the {side} side of the ground the "
+        "elevation file holds"
+    )
+
+
+PAST_TERRAIN_REMEDY = (
+    "Use a smaller view_zenith_deg or a narrower field of view, lower altitude_m, move "
+    "acquisition.scene_centre_offset_m inwards, or use an elevation file that reaches farther"
+)
+
+
+def _traced(camera: Camera, sensor: SensorSpec) -> Camera:
+    """``camera`` with the margin of pixels a run of ``sensor`` renders around the frame."""
+    try:
+        blur = blur_from_sensor(
+            sensor,
+            image_gsd_m=camera.nadir_gsd_m,
+            full_gsd_m=camera.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+        )
+    except InvalidInstrumentParameterError:
+        return camera  # planning the run refuses it, with the field
+    margin = blur.margin(camera.rows, camera.columns)
+    return replace(camera, rows=camera.rows + 2 * margin, columns=camera.columns + 2 * margin)
+
+
+def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] | None:
+    """How far the frame sees past the terrain and on which side; ``None`` if it does not, or
+    looks at the horizon."""
+    # imported here: most checks need no tracer
+    from orss.render.camera import Camera as RenderCamera
+    from orss.render.renderer import frame_overhang
+    from orss.render.terrain import TerrainMesh
+
+    x, y = camera.target_m
+    render = RenderCamera(
+        camera.rows,
+        camera.columns,
+        camera.nadir_gsd_m,
+        camera.altitude_m,
+        camera.view_zenith_deg,
+        camera.view_azimuth_deg,
+        heading_deg=camera.image_top_azimuth_deg,
+        target_m=(x, y, float(terrain.height(x, y))),
+        projection="perspective",
+    )
+    try:
+        return frame_overhang(render, TerrainMesh(terrain, np.asarray(render.target_m)))
+    except RenderError:  # the horizon
+        return None
+
+
+def _terrain_checks(
+    scene: SceneSpec,
+    items: Instances,
+    terrain: TerrainSurface,
+    seats: Mapping[str, Placement],
+    found: _Found,
+) -> None:
+    """Objects that the slope buries, and ground too steep for what is painted on it."""
+    buried: list[str] = []
+    examples: list[str] = []
+    for name, seat in seats.items():
+        if seat.seat == "lowest" and seat.ground_high_m > seat.pivot[2] + seat.top_m:
+            buried.append(scene.objects[name].group or name)
+            if len(examples) < _EXAMPLES:
+                rise = seat.ground_high_m - float(seat.pivot[2])
+                examples.append(f"{name} (top at {_n(seat.top_m)} m, ground rises {_n(rise)} m)")
+    if buried:
+        found.add(
+            "buried_by_slope",
+            "the ground under an object rises above its top",
+            list(dict.fromkeys(buried)),
+            examples,
+            "Make it taller, move it to gentler ground or split it into shorter parts",
+        )
+    if not len(items):
+        return
+    low, high = items.low.min(axis=0), items.high.max(axis=0)
+    x, y = np.meshgrid(*(np.linspace(low[i], high[i], 100) for i in (0, 1)))
+    covered = np.isfinite(terrain.height(x, y, outside_nan=True))
+    share = float(np.mean(terrain.slope_aspect(x[covered], y[covered])[0] > STEEP_DEG))
+    if share > 0:
+        found.add(
+            "steep_terrain",
+            f"{_n(100 * share)}% of the ground around the objects is steeper than "
+            f"{STEEP_DEG:g} degrees, where what is painted on it stretches by more than 15%",
+            [],
+            [],
+            "Surfaces and markings are given in plan and look stretched there",
+            count=0,
+        )
+
+
+def _camera_over(
+    camera: Camera, terrain: TerrainSurface, found: _Found, notes: list[str]
+) -> Camera | None:
+    """The camera, or ``None`` with the problem that keeps it from seeing the terrain."""
+    if np.isnan(terrain.height(*camera.target_m, outside_nan=True)):
+        found.add(
+            "camera_target_off_terrain",
+            f"the camera looks at {_at(camera.target_m)}, which the elevation file does not cover",
+            [],
+            [],
+            "Move the scene centre or use an elevation file that covers it",
+            count=0,
+        )
+        return None
+    position = camera.position_m
+    height = float(position[2])
+    beneath = float(terrain.height(position[0], position[1], outside_nan=True))
+    if height <= beneath:
+        found.add(
+            "camera_below_terrain",
+            f"the camera, at z {_n(height)} m, is not above the ground beneath it, {_n(beneath)} m",
+            [],
+            [],
+            "Raise the sensor's altitude, which is above the ground at the point looked at",
+            count=0,
+        )
+        return None
+    cell = post_spacing_m(terrain)
+    if terrain.subdivision > 1:
+        notes.append(
+            f"elevation posts are {_n(cell)} m apart and pixels {_n(camera.nadir_gsd_m)} m: "
+            f"the ground between posts is smoothed, and banks or ditches narrower than "
+            f"{_n(2 * cell)} m are not in it"
+        )
+    elif cell > 4 * camera.nadir_gsd_m:
+        notes.append(
+            f"elevation cells are {_n(cell)} m and pixels {_n(camera.nadir_gsd_m)} m: slopes "
+            "and shadows are uniform over each facet, and banks or ditches narrower than "
+            f"{_n(2 * cell)} m are not in the ground"
+        )
+    return camera
 
 
 def _head(items: Instances, count: int) -> Instances:

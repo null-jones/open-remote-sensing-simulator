@@ -44,6 +44,28 @@ full width at half maximum in nm (optional) and band names (optional, printable 
 without `{ } , ;`). Centres need not be increasing. The table length must equal the layer's
 band count. 2-D layers have no band table.
 
+**View geometry layers.** A run writes these only when `outputs` asks for them:
+`view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg` (`deg`),
+`slant_range_m`, `gsd_across_m` and `gsd_along_m` (`m`). They are geometry, not measurements: one
+value at each pixel centre of the frame, **written unblurred** and without noise, also when the
+sensor has blur (the radiance beside them is blurred). On terrain they are measured to the
+ground and the objects at their height on it (not to the plane z = 0). The provenance block
+records `view_geometry` for every run: the
+zenith angle at the ground, the camera's off-nadir angle and the distance at the image centre,
+and that the atmosphere used one view for the whole frame.
+
+North in the two azimuth layers is the scene's grid north (+y). It differs from true north, and
+from the geodetic north of agency angle bands, by about `x tan(latitude) / R` radians for a point
+`x` metres east of the scene's origin: in a 100 km swath up to 0.6 degrees at latitude 50 and 3
+or more at 80. The view azimuth less the sun azimuth is not affected. The angles and the range
+are those where the pixel centre's ray meets the mean height of what the pixel sees; a pixel that
+sees surfaces at different heights gets a point between them, which varies with the sampling, so
+at the edges of objects a blurred and a sharp run can differ. The pixel size on a wall is that of
+a level surface at that height. A satellite image is one exposure from one position, so its view
+zenith also varies along track (about 5 degrees in 100 km), which a scanning sensor's does not.
+The layers take each point's own vertical; the light is calculated with the scene's flat one
+(0.45 degrees apart 50 km out).
+
 ```python
 import numpy as np
 from orss.io import (
@@ -98,7 +120,7 @@ or the file system: it holds a timestamp or a path only if the caller puts one i
 | `schema_version` | version of this block's layout (currently 2) |
 | `software_name` | writing software, default `orss` |
 | `software_version` | its version, default the installed ORSS version |
-| `renderer_name` | renderer or backend that produced the data (`mitsuba`, `analytic`) |
+| `renderer_name` | renderer or backend that produced the data (runs write `orss-path-histories`) |
 | `renderer_version` | the renderer's version string |
 | `input_documents_hash` | content hash of the input documents (scene, sensor, atmosphere, run), as supplied by the caller, in the form `sha256:` followed by 64 lowercase hexadecimal digits (nothing else is accepted) |
 | `seed` | the run's seed, an integer from 0 to 2**128 - 1; **written in the JSON as a decimal string** (`"seed":"1234"`), read back to an int |
@@ -152,7 +174,9 @@ assert provenance.spectra[0].license == "CC0-1.0"
   define its content), stored and returned unchanged; `null` if none was given.
 * Each array's `orss_layer` attribute holds `kind`, `unit`, `nodata` (`"NaN"` for float
   layers, an integer, or null), `description`, `source_dtype` and `bands`
-  (`{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}` or null).
+  (`{"centre_nm": [...], "fwhm_nm": [...] | null, "names": [...] | null}` or null, plus
+  `"native_gsd_m": [...]` when a band's own pixel is coarser than the grid: the layer then holds
+  whole blocks of one value).
 * Dimension names are `row`, `col`, `band`.
 * **Dtype.** Float layers are stored as float32 unless `keep_dtype=True`; integer and bool
   layers always keep their dtype. A finite value beyond the float32 range is an error,
@@ -247,8 +271,8 @@ writes a bundle directory `directory/name` containing:
 
 The header has `samples` (columns), `lines` (rows), `bands`, `header offset = 0`,
 `file type = ENVI Standard`, `data type`, `interleave`, `byte order`,
-`wavelength units = Nanometers`, `wavelength`, `fwhm` and `band names` (when the layer has
-them), `data ignore value` (integer layers with a nodata value), a `description` naming the
+`wavelength units = Nanometers`, `wavelength`, `fwhm`, `band names` (when the layer has
+them), `orss band native gsd m` (when stated), `data ignore value` (integer layers with a nodata value), a `description` naming the
 provenance file, and `orss ...` keys: format version, layer name, kind, unit, description,
 nodata, the provenance file name with its SHA-256 (`orss provenance sha256`) and the SHA-256
 of the data file (`orss data sha256`). The reader checks both.
@@ -519,8 +543,8 @@ chunk *decoded* (a stored chunk file may be zstd's documented worst case for tha
 4-byte checksum: `n + n/256 + (128 KiB - n)/2048` for `n < 128 KiB`, plus 4, so an incompressible
 chunk at the limit still reads), 200 000 entries (and so chunks) per Zarr store. **Writers
 apply the default limits too**: `write_zarr` and `write_envi` refuse (`InvalidProductError`,
-naming the limit, before reading or writing anything) a product the default `ReadLimits` would
-refuse: a million columns, 5 000 bands, a layer above 32 GiB, chunks above 256 MiB, a store of
+naming the limit, before reading or writing anything; a run is refused with the same limits
+when it is planned) a product the default `ReadLimits` would refuse: a million columns, 5 000 bands, a layer above 32 GiB, chunks above 256 MiB, a store of
 more than 200 000 entries, more than 256 layers. Pass `limits=ReadLimits(...)` to
 tighten or loosen them. `ReadLimits.untrusted()` is a tighter preset for input from people or
 services you do not control: 16 384 rows and columns, 512 bands, 2 GiB per layer, 32 layers,

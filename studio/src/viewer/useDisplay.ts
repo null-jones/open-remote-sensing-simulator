@@ -30,7 +30,7 @@ interface Quicklook {
 }
 
 /** The stretch of the run's quicklook.png, where the product records it. */
-function quicklookOf(product: Product): Quicklook | undefined {
+export function quicklookOf(product: Product): Quicklook | undefined {
   const extra = product.provenance['extra'] as { quicklook_stretch?: Partial<Quicklook> } | null;
   const q = extra?.quicklook_stretch;
   return q?.bands && q.radiance_white_w_m2_sr_nm && q.gamma ? (q as Quicklook) : undefined;

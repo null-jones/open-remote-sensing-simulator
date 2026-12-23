@@ -24,17 +24,47 @@ Already have the checkout? `git pull`, then the last three commands. If the brow
 Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add
 `--port 8010`.
 
+## The stages
+
+The rail on the left (at the bottom on a phone) holds **Set up**, **Simulate**, **Look** and,
+at its foot, **Documents**. Set up shows the 3D view, Simulate the runs, Look the images and
+Documents the editor. The rail shows what the server says about the work: the line between two
+stages fills when the earlier one is done, a running simulation shows its percentage (with
+several, the oldest one that runs), **failed** says the last run failed, and **changed** under
+Set up says the documents say something else than when the newest picture was made (a comment
+alone does not count). Where the Studio cannot tell, for instance when that picture is older than
+the newest hundred jobs, it says neither **changed** nor done. On a phone these words are a
+shape at the icon's corner, a diamond for **changed** and **failed** and a ring for a run under
+way. The addresses are `/p/<project>/view3d`, `/runs`, `/images` and `/documents`; older links
+keep working.
+
+The project's name, top left, opens its menu: earlier runs, a new project and the examples, and
+the other projects, newest first. Without a project the Studio shows the list of projects. The
+half-filled circle, top right, goes round three themes: from the system's (the start) to the one
+the system does not show, then the other, then the system's again; its tooltip says which is on.
+
+**Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
+reached.
+
 ## First run
 
-1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller).
-2. **Simulate**, at the top of the run document: a preview of the saved run.
+1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It
+   opens in Set up.
+2. **Simulate**, top right: a preview of the saved run.
 3. **Open image** when it ends, then click a pixel for its spectrum.
 
 The car park takes spectra from a material pack: start the server with `ORSS_MATERIAL_PACK` (a
 saved pack) or `ORSS_OPENSPECLIB_DIR` (an OpenSpecLib release). Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
 
-On **Runs**, choose the run and the quality, **Preview** or **Full**.
+The car park is written by the [car park recipe](recipes.md) as the example is made. With
+`ORSS_ASSET_LIBRARY` set where the server runs (the `assets` folder of the asset library) its
+cars and plants are real models, whose meshes are copied into the project (about 83 MB each
+time the example is made). Without it, or where it has no vehicles or cannot be read, there are
+fewer, simple box cars and no trees, and Set up, the run check and the scene
+document say so.
+
+On **Simulate**, choose the run and the quality, **Preview** or **Full**.
 
 ## The image
 
@@ -46,7 +76,7 @@ the start. Images are listed newest first; the run's notes are under **Limits of
 
 ## Before rendering
 
-Open a run document. Beside its text is what the saved revision will see: any layout problems
+Open a run document (in **Documents**). Beside its text is what the saved revision will see: any layout problems
 (each object named links to its line in the scene), a plan seen from above (`+`, `-` and `0`
 zoom it when it has the focus), the image and pixel size, and the same as plain text. The check
 runs again when any document of the project changes. Unsaved edits are not checked.

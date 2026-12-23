@@ -12,6 +12,8 @@ Code                   Error                                      Warning
 band_outside_grid      core support not covered by the grid       full support not covered
 grid_too_coarse        step > narrowest FWHM / 2                  step > narrowest FWHM / 3
 spectrum_outside_grid  tabulated material misses the bands' core  misses part of the grid
+thermal_not_simulated  a band's full support, or the grid, ends
+                       beyond 2600 nm (ADR-0007)
 missing_dependency     'dn' requested, sensor has no aperture
 elevation_mismatch     acquisition place and atmosphere surface   scene origin and atmosphere
                        differ by > 200 m                          surface differ by > 200 m
@@ -71,15 +73,20 @@ from orss.services.specs.acquisition import (
 )
 from orss.services.specs.documents import (
     AnySpec,
-    CheckResult,
     DocumentKind,
     check_data,
+    check_text,
     format_for_path,
     parse_text,
     read_bounded,
     with_source,
 )
 from orss.services.specs.files import FileProblem, read_relative_file
+from orss.services.specs.optical_range import (
+    MAX_SIMULATED_WAVELENGTH_NM,
+    beyond_simulated_range,
+    thermal_issues,
+)
 from orss.services.specs.presets import load_preset
 from orss.services.specs.run import MAX_GRID_POINTS, RegularGrid, RunSpec
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES
@@ -153,7 +160,8 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
 
     Derived: from the lowest to the highest full band support (2^-9), on multiples
     of the step min(1 nm, narrowest FWHM / 3), clamped to 100 to 100 000 nm (a grid whose
-    last multiple would pass 100 000 nm is counted back from 100 000 nm instead). The step is
+    last multiple would pass 100 000 nm is counted back from 100 000 nm instead, and one for
+    bands that end by 2600 nm likewise never passes 2600 nm). The step is
     at least the run's minimum step (the sensor's minimum FWHM makes that hold up to
     rounding). Raises :class:`GridError` if the derived grid would have more than
     :data:`~orss.services.specs.run.MAX_GRID_POINTS` points.
@@ -166,15 +174,17 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
     narrowest = min(table, key=lambda b: b.fwhm_nm)
     step = max(MIN_GRID_STEP_NM, min(DERIVED_MAX_STEP_NM, narrowest.fwhm_nm / DERIVED_GRID_SAMPLES))
     start = max(100.0, math.floor(low / step) * step)
-    end = min(high, 100_000.0)
+    # rounding up to the step must not take a sensor out of the range that is simulated
+    limit = 100_000.0 if beyond_simulated_range(high) else MAX_SIMULATED_WAVELENGTH_NM
+    end = min(high, limit)
     steps = max(1, math.ceil((end - start) / step - 1e-9))
-    if start + steps * step > 100_000.0 + 1e-9:
-        # The last multiple of the step would pass 100 000 nm: end the grid there instead and
+    if start + steps * step > limit + 1e-9:
+        # The last multiple of the step would pass the limit: end the grid there instead and
         # count back from it (or, if that passes 100 nm, shrink the step a little).
-        if 100_000.0 - steps * step >= 100.0:
-            start = 100_000.0 - steps * step
+        if limit - steps * step >= 100.0:
+            start = limit - steps * step
         else:
-            step = (100_000.0 - start) / steps
+            step = (limit - start) / steps
     if steps + 1 > MAX_GRID_POINTS:
         raise GridError(
             f"the sensor's bands span {_g(low)} to {_g(high)} nm and its narrowest band "
@@ -186,7 +196,7 @@ def effective_grid(run: RunSpec, sensor: SensorSpec) -> RegularGrid:
     try:
         return RegularGrid(
             start_nm=round(start, 9),
-            stop_nm=min(100_000.0, round(start + steps * step, 9)),
+            stop_nm=min(limit, round(start + steps * step, 9)),
             step_nm=step,
         )
     except ValidationError as exc:  # pragma: no cover - the checks above leave a valid grid
@@ -213,6 +223,8 @@ def _band_issues(
     worst: dict[tuple[str | int, ...], tuple[Severity, ResolvedBand]] = {}
     for band in table:
         core, full = band.support_nm(CORE_SUPPORT_LOG2), band.support_nm(FULL_SUPPORT_LOG2)
+        if beyond_simulated_range(full[1]):
+            continue  # refused by thermal_issues; a wider grid would not help
         if not _covers(grid, core):
             severity = Severity.ERROR
         elif not _covers(grid, full):
@@ -417,14 +429,18 @@ def validate_run_documents(
     ``sensor_is_preset`` defaults to whether the run names a sensor preset.
     """
     preset = run.sensor.preset is not None if sensor_is_preset is None else sensor_is_preset
+    thermal = thermal_issues(run, sensor)
     try:
         grid = effective_grid(run, sensor)
     except GridError as exc:
-        return [Issue("run", "/spectral_grid", IssueCode.TOO_MANY, str(exc))]
+        # the grid's advice (a larger step) is of no use for bands that are refused anyway
+        return thermal or [Issue("run", "/spectral_grid", IssueCode.TOO_MANY, str(exc))]
     return sort_issues(
         [
+            *thermal,
             *_band_issues(run, sensor, grid, preset=preset),
-            *_material_issues(scene, sensor, grid),
+            # no spectrum need reach a band that is refused
+            *([] if thermal else _material_issues(scene, sensor, grid)),
             *_output_issues(run, sensor),
             *_acquisition_issues(run, scene, atmosphere),
             *_aerosol_profile_issues(
@@ -567,25 +583,20 @@ def _load_path(
     try:
         text_format = format_for_path(Path(relative))
         raw = read_relative_file(base_dir, relative, MAX_DOCUMENT_BYTES + 1)
-        parsed = parse_text(raw, text_format, kind)
     except FileProblem as problem:
         return (
             None,
             [Issue("run", pointer, problem.code, problem.message, relative, source=run_source)],
             source,
         )
-    except SpecLoadError as exc:
-        if exc.issues and exc.issues[0].code is IssueCode.UNSUPPORTED_FILE_TYPE:
-            issue = exc.issues[0]
-            return (
-                None,
-                [Issue("run", pointer, issue.code, issue.message, relative, source=run_source)],
-                source,
-            )
-        return None, with_source(exc.issues, source), source
-    result: CheckResult = check_data(
-        parsed.data, kind, lines=parsed.lines, source=source, catalog=catalog, _from_text=True
-    )
+    except SpecLoadError as exc:  # not a file type that is read
+        issue = exc.issues[0]
+        return (
+            None,
+            [Issue("run", pointer, issue.code, issue.message, relative, source=run_source)],
+            source,
+        )
+    result = check_text(raw, text_format=text_format, kind=kind, source=source, catalog=catalog)
     return (result.spec if result.ok else None), list(result.issues), source
 
 

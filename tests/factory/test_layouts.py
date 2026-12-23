@@ -10,6 +10,7 @@ import pytest
 from orss.factory.layouts import bay_overlap
 from orss.factory.spec import bay_sites, interleaved
 from orss.scene.recipes import CarParkParams
+from orss.scene.recipes.parking.build import make_site
 
 CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 
@@ -90,3 +91,38 @@ def test_wp27_overlap_the_default_splits_do_not_separate_layouts(standard: str) 
                 if best >= floor:
                     break
             assert best >= floor, (split, bays)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("standard", ["uk", "us"])
+def test_wp113k_drawn_layouts_keep_the_splits_apart(standard: str) -> None:
+    """The assertion the dataset is meant to meet once it draws ``layout="any"`` (here with the
+    bay count as the seed): no val or test car park has more than half its bays on the bays of
+    one training car park. It then replaces the test above."""
+    pattern = interleaved((14, 2, 2, 2))
+    of: dict[str, list[int]] = {}
+    for i, group in enumerate(bay_sites(16, 48)):
+        of.setdefault(pattern[i % len(pattern)], []).extend(group)
+
+    def drawn(bays: int) -> list[np.ndarray]:
+        return [np.array(b.polygon) for b in make_site("any", bays, standard, bays).bays]
+
+    training = [drawn(n) for n in of["train"]]
+    for split in ("val", "test", "test_assets"):
+        for bays in of[split]:
+            ours = drawn(bays)
+            for other in training:
+                assert bay_overlap(ours, other) <= 0.5, (split, bays)
+
+
+def _drawn(bays: int, standard: str) -> list[np.ndarray]:
+    return [np.array(b.polygon) for b in make_site("any", bays, standard, bays).bays]
+
+
+def test_wp113k_a_few_drawn_layouts_keep_apart() -> None:
+    """The default run's small form of the test below: three lots against six others."""
+    training = [_drawn(n, "uk") for n in (20, 28, 36, 44, 56, 72)]
+    for bays in (24, 40, 64):
+        ours = _drawn(bays, "uk")
+        for other in training:
+            assert bay_overlap(ours, other) <= 0.5, bays

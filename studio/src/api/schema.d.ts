@@ -423,6 +423,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/examples/car-park": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Car Park Example */
+        post: operations["createCarParkExample"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/file-edits": {
         parameters: {
             query?: never;
@@ -661,6 +678,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/runs/{name}/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate Of Run
+         * @description The estimate of a job on the saved run ``name``: what submitting it would be told.
+         */
+        post: operations["estimateRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/runs/{name}/plan.png": {
         parameters: {
             query?: never;
@@ -804,6 +841,22 @@ export interface components {
             view_zenith_deg: number;
         };
         /**
+         * CarParkExample
+         * @description What the car park example wrote into a project.
+         */
+        CarParkExample: {
+            /**
+             * Run
+             * @description The name of its run document.
+             */
+            run: string;
+            /**
+             * Vehicle Models
+             * @description Real vehicle models from the server's asset library, not simple shapes.
+             */
+            vehicle_models: boolean;
+        };
+        /**
          * Change
          * @description One difference between two revisions, addressed by JSON Pointer.
          */
@@ -842,6 +895,8 @@ export interface components {
             confidence: "low" | "medium" | "high";
             /** Disk Bytes */
             disk_bytes?: number | null;
+            /** Time Max S */
+            time_max_s?: number | null;
             /** Time S */
             time_s?: number | null;
         };
@@ -1881,6 +1936,12 @@ export interface components {
              * @description of the picture, at most 1024 pixels a side
              */
             width: number;
+            /**
+             * Without Blur
+             * @description true: the sensor has a blur that the live picture does not show; the finished picture does, and is less sharp
+             * @default false
+             */
+            without_blur: boolean;
         };
         /** LocatedProblem */
         LocatedProblem: {
@@ -1903,6 +1964,8 @@ export interface components {
         MaterialLibraryState: {
             /** Building */
             building: boolean;
+            /** Share */
+            share?: number | null;
         };
         /** NoiseEstimate */
         NoiseEstimate: {
@@ -2351,6 +2414,24 @@ export interface components {
              */
             slug?: string | null;
         };
+        /**
+         * Qualities
+         * @description A run at each quality it can be asked for.
+         */
+        Qualities: {
+            full: components["schemas"]["QualityCheck"];
+            preview: components["schemas"]["QualityCheck"];
+        };
+        /**
+         * QualityCheck
+         * @description Whether a run can be simulated at one quality.
+         */
+        QualityCheck: {
+            /** Can Run */
+            can_run: boolean;
+            /** Reason */
+            reason?: string | null;
+        };
         /** RegionSpectrum */
         RegionSpectrum: {
             /** Col */
@@ -2472,10 +2553,16 @@ export interface components {
              * @default []
              */
             problems: components["schemas"]["LocatedProblem"][];
+            qualities: components["schemas"]["Qualities"];
             /** Revision */
             revision: number;
             /** Run */
             run: string;
+            /**
+             * Simple Shapes
+             * @default false
+             */
+            simple_shapes: boolean;
             summary: components["schemas"]["RunSummary"];
             /** Text */
             text: string;
@@ -4171,6 +4258,46 @@ export interface operations {
             };
         };
     };
+    createCarParkExample: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CarParkExample"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listFileEdits: {
         parameters: {
             query?: never;
@@ -4804,6 +4931,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    estimateRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EstimateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CostEstimate"] | null;
                 };
             };
             /** @description The request was refused. */

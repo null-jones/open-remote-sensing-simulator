@@ -16,6 +16,8 @@ jobs:
     name: exhaustive tests (ubuntu)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      ORSS_REQUIRE_RUST: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +27,8 @@ jobs:
           version: 2026.12.4
           install: true
           cache: true
+      - name: Rust toolchain
+        run: mise run rust-install
       - name: Setup
         run: mise run setup
       - name: Test

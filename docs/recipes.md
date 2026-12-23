@@ -21,7 +21,16 @@ amounts with no published source are marked "chosen".
 pack and draws the rest by hand; materials whose id starts with `illustrative_` are not
 measurements. `measured` uses measured asphalt and concrete too; `illustrative` uses none.
 
-Glass is physical, not drawn: building windows are 4 mm clear panes, windscreens 5 mm clear, car side windows 4 mm green ([glass and bare metal](specs.md#glass-and-bare-metal)). The thicknesses and the green tint are assumptions. Bare metal slots keep their drawn spectra.
+**Glossy.** By default everything is matte. With `glossy: true` the recipes use physical glass and bare metal ([glass and bare metal](specs.md#glass-and-bare-metal)); a role you name in `classes` keeps your choice. Renders are slower.
+
+| Role | Becomes | Roughness (GGX alpha) | Where the roughness comes from |
+|---|---|---|---|
+| Building windows | clear glass, 4 mm | 0.01 | Float glass is flat to about 1 mrad (Sandia report CSP-1598 on solar-mirror glass, seen only in a search summary). 0.01 is the smallest rough value, rougher than that: a choice |
+| Windscreens | clear glass, 5 mm | 0.01 | As above |
+| Car side windows | green glass, 4 mm | 0.01 | As above |
+| Galvanised roofs, roof units, lamp posts | zinc | 0.35 | **A choice, with no source.** No published value was found for galvanised steel. It keeps the metal from mirroring |
+
+The thicknesses and the green tint are assumptions. The zinc is new and clean, so it is brighter than a weathered post; the tables have no weathered zinc or rusted steel. Painted metal stays paint. Other bare metal slots and the drains keep their drawn spectra.
 
 The hand-drawn spectra of green vegetation (`grass_lush`, `grass_thin`, `needles`, `weeds`,
 `leaves`) now have the red absorption and the red edge; before, red came out brighter than green
@@ -70,7 +79,8 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   cars, and island trees are scaled to fit; an island with a lamp has shrubs only where they
   clear it.
 * The manifests' surface detail maps are not used: the scene format has no place for them.
-  Buildings are not placed, because the brick buildings carry their windows in such maps.
+  The brick buildings carry their windows in such maps, so of the buildings only the houses of
+  `layout=roadside` are placed.
 
 ## Pictures without the renderer
 
@@ -118,6 +128,78 @@ without a library: documents differ from those of the first version of the recip
 
 The photographs show car parks mostly as broad, soft changes of tone (paler aisles, darker
 where cars stand) with faint thin lines and hardly any sharp cracks; the recipes follow that.
+
+## Car park layouts
+
+`--set layout=NAME` (default `rows`) draws the car park from the seed. `rows` is the straight
+layout this page's photograph figures were fitted to, and its documents are unchanged.
+
+| `layout` | What it looks like | Bays | Weight in `any` |
+|---|---|---|---|
+| `blocks` | Rows back to back on several aisles, sometimes a second direction | 4 to 400 | 0.35 |
+| `angled` | 45 or 60 degree bays on one-way aisles | 8 to 400 | 0.15 |
+| `l_shape` | An L-shaped lot beside a building, its door in a wall facing the bays | 30 to 400 | 0.12 |
+| `ring` | A loop aisle with bays round the edge and rows in the middle, a building outside it | 30 to 400 | 0.15 |
+| `strip` | A long narrow lot, one aisle | 4 to 100 | 0.13 |
+| `roadside` | Parallel bays along a street with houses and drives | 4 to 60 | 0.10 |
+
+All but `roadside` lie beside a street (5.5 to 7 m wide) that crosses the scene, with entrance
+roads, kerbs and a footway; half are mirrored, and **the whole site is turned by an angle drawn
+from the seed**, so that the street lies on any side. `--set heading_deg=0` states the turn
+(anticlockwise from the type's own frame); it is not for `rows`. A building stands across the
+lot from the way in, beside the lot, or beside the way in on the street's side, with a paved
+yard round it and a footpath to the lot through an opening in the planting. The number of bays
+is exactly the one asked for: surplus places become planted islands, mostly at row ends.
+Islands closer together than a bay are one island. Bays near the door fill first, 90 degree
+bays are entered nose in or out, angled bays nose in along the one-way aisle, and about one car
+in 25 stands over its line, never onto an island. `standard` may also be `nl` (bays 2.5 x
+5.13 m); `rows` is only the number of rows of `layout=rows`.
+
+**Turning places** (our rule, not a code's): a two-way aisle that runs more than about 30 m
+past its last junction has a hatched bay and a half kept free on both sides of its end.
+Cut corners never come within an aisle's width of a cross aisle or road.
+
+Aisle drains are dark grates at drawn places; street lamps stand on the street's footway only,
+their arms towards the street, at a spacing drawn per scene; give-way lines are only where a
+road meets the street. Line cracks are spaced wider on very large scenes so that the surface
+stays within its shape limit, and models are swapped for their coarser level if a scene would
+pass 20 million triangles. A scene that does not validate is not written.
+
+A layout is plain data (`orss.scene.recipes.parking.site.Site`); `fill()` places bays along
+aisle runs inside any outline and `propose_aisles()` suggests aisles for one, so that mapped
+car parks can use the same code. Each type draws its bay sizes a little above the minimum.
+
+| Size | Value | Source |
+|---|---|---|
+| UK bay, parallel, accessible | 2.4 x 4.8 m, 2.0 x 6.0 m, 2.8 m and 1.2 m shared | Surrey County Council, Healthy Streets for Surrey, 10.4 |
+| UK one-way aisle, 45 and 60 degrees | 3.6 and 4.2 m | Nottinghamshire parking guidance, **read only as a search summary** |
+| NL bay, parallel, accessible, aisle | 2.5 x 5.13 m, 2 x 6 m, 3.5 m, 6.0 m (angled 4.0 m) | ASVV 2021 as quoted in [CVDR740425/2](https://lokaleregelgeving.overheid.nl/CVDR740425/2) |
+| US one-way aisle, 45, 60, 90 degrees | 3.96, 5.49, 7.32 m | town codes such as Forest Lake MN, **read only as search summaries** |
+| Accessible share | as for `rows` | see `car_park.accessible_bays` |
+| Weights, deviations, occupancy pattern, planting, houses | | chosen |
+
+Around the lot: grass with trees (crowns of 3 to 10 m, 2.5 to 4.5 m in islands), at most 16
+library trees in all because the renderer's default tracer copies every mesh and holds 20
+million triangles; further places take a shrub. Footways stain, crack and grow weeds with
+`condition`, and have joints and some darker slabs. Buildings have flat roofs of gravel, light membrane, bitumen or
+metal sheet with a parapet and roof units. Roofs are even; stains lie at the drains, along
+the drain sides and round the units, and patches lie on seams. Beside `roadside` streets stand houses with a terrace, a patio
+and a drive that reaches the wall: some are models of the asset library (those whose shape
+passes at `pixel_m`; at 0.1 m only the farmhouse and the mobile home, the library's other
+dwellings are judged unfit below 0.22 m), the rest are built of boxes with a pitched roof and a
+chimney, of drawn size, roof and wall material. Gable ends are open in the simple ones: seen
+from well off nadir that shows. Bitumen and metal
+roofs, shingles, tiles and brick are bound to measured classes; gravel, membrane, render and
+timber are drawn by hand (the pack has none).
+
+Not drawn: family, motorcycle and loading bays, trolley shelters, zebra crossings.
+
+**How far layouts differ.** With the bay size drawn per seed, none of the 9 held-out lots of
+the default splits has more than 32 % of its bays on those of one training lot (UK, US and NL;
+`tests/factory/test_layouts.py`). Much of that margin is centimetres: with every lot's bay size
+and aisle width fixed at the standard's, 3 of 9 (UK) and 4 of 9 (US, NL) exceed half, the worst
+0.76, because straight rows share their structure. The default datasets do not draw these
+layouts yet.
 
 ## Limits
 

@@ -101,6 +101,7 @@ from orss.services.jobs.models import (
     utc_now,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry, ResolvedOperation
+from orss.services.settling import wait_for_data
 
 if TYPE_CHECKING:
     from orss.services.projects import DeleteResult, Workspace
@@ -479,7 +480,12 @@ class JobRunner:
 
     @_guarded
     def estimate(
-        self, operation: str, parameters: Mapping[str, object] | BaseModel | None = None
+        self,
+        operation: str,
+        parameters: Mapping[str, object] | BaseModel | None = None,
+        *,
+        project_root: str | os.PathLike[str] | None = None,
+        run_name: str | None = None,
     ) -> CostEstimate | None:
         """Estimated time and disk of a job, or ``None`` if the operation has no estimator.
 
@@ -487,14 +493,20 @@ class JobRunner:
         operation author's code: if it raises, that is a bug in the operation and the exception
         propagates (an adapter answers it as an internal error, never as a client error).
 
+        With ``project_root`` and ``run_name``, an operation that simulates a run is told which
+        one, as at submit; without them it can give only an order of magnitude.
+
         Raises:
             UnknownOperationError, InvalidJobParametersError: as for :meth:`submit`.
-            InvalidJobRequestError: ``operation`` is not text.
+            InvalidJobRequestError: ``operation`` is not text, or the run cannot be pinned.
         """
         _check_text(operation, "operation")
         op = self._registry.get(operation)
         instance, _ = self._validate_parameters(op, parameters)
-        return _estimate_of(op, instance)
+        if project_root is None or run_name is None or not op.spec.needs_run:
+            return _estimate_of(op, instance)
+        found = self._check_project(project_root, None, (), run_name)
+        return _estimate_of(op, instance, found.root, found.inputs)
 
     @staticmethod
     def _validate_parameters(
@@ -707,6 +719,9 @@ class JobRunner:
                 field_errors=[("run_name", "required")],
             )
         free_dir = self._check_free_dir(output_dir, check_empty=False)
+        # the estimate and the worker read the environment, which a starting server may still
+        # be filling
+        wait_for_data()
         estimate = _estimate_of(op, instance, *((root, job_inputs) if op.spec.needs_run else ()))
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:

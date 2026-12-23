@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { createProject, expect, saveExample, shot, test } from './server';
+import { createProject, expect, nextTheme, saveExample, shot, test } from './server';
 
 type Vec = [number, number, number];
 
@@ -131,7 +131,7 @@ test('from above, east is right, north is up and nothing is mirrored', async ({
   await project(request, 'top');
   await page.goto('/p/top/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const middle = await at(page, [0, 0, 0]);
   const east = await at(page, [12, 0, 2]);
   const north = await at(page, [0, 12, 2]);
@@ -161,10 +161,15 @@ test('a level surface in the sun shows the colour of its reflectance, and casts 
   await project(request, 'colour');
   await page.goto('/p/colour/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
-  // sRGB of linear 0.5 is 188 (IEC 61966-2-1); 3 units for the renderer's rounding.
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  // One stop down, where 0.4 is white at 0, a reflectance of 0.5 is linear 0.625: sRGB 207
+  // (IEC 61966-2-1); 3 units for the renderer's rounding.
+  await page.getByRole('slider', { name: 'Exposure' }).fill('-1');
+  await expect
+    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 207))
+    .toBeLessThan(4);
   for (const channel of await colourAt(page, [8, 8, 0]))
-    expect(Math.abs(channel - 188)).toBeLessThan(4);
+    expect(Math.abs(channel - 207)).toBeLessThan(4);
   // The sun is in the south: the shadow of a box lies to its north, not to its south.
   const north = await colourAt(page, [12, 2.6, 0]);
   const south = await colourAt(page, [12, -2.6, 0]);
@@ -227,7 +232,7 @@ test('clicking an object tells all about it and leads to it in the document and 
   await project(request, 'pick');
   await page.goto('/p/pick/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const north = await at(page, [0, 12, 2]);
   await page.mouse.click(...north.page);
   const selected = page.getByRole('region', { name: 'Selected' });
@@ -297,7 +302,7 @@ test('a check line selects and frames what it names', async ({ page, request }) 
   expect(Math.hypot(north.x - south.x, north.y - south.y)).toBeGreaterThan(20);
   expect(after).not.toEqual(before);
   await shot(page, '3d-check-framed-dark');
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   await page.getByRole('button', { name: 'east_box overlaps west_box', exact: true }).click();
   const top = await at(page, [11.5, 0, 1]);
   expect(Math.hypot(top.x - box.width / 2, top.y - box.height / 2)).toBeLessThan(box.width * 0.1);
@@ -307,7 +312,7 @@ test('by class and by material colour each object by name', async ({ page, reque
   await project(request, 'modes');
   await page.goto('/p/modes/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const natural = await colourAt(page, [12, 0, 2]);
   await page.getByRole('button', { name: 'By class' }).click();
   const legend = page.getByRole('region', { name: 'Legend' });
@@ -325,7 +330,7 @@ test('the picture follows a saved document', async ({ page, request }) => {
   await project(request, 'follow');
   await page.goto('/p/follow/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   expect(dominant(await colourAt(page, [12, 12, 2]))).toBe('');
   const before = await canvas(page).getAttribute('data-revision');
   await put(
@@ -379,14 +384,14 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   await put(request, 'light', 'run', 'park', run('car_park_worn'));
   await page.goto('/p/light/view3d/run/park');
   await drawn(page);
-  await page.getByLabel('Theme').selectOption('light');
+  await nextTheme(page);
   await expect(await about(page)).toContainText('cm per texel');
   await page.keyboard.press('Escape');
   await shot(page, '3d-park-light');
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   await page.waitForTimeout(200);
   await shot(page, '3d-park-top-light');
-  await page.getByLabel('Theme').selectOption('dark');
+  await nextTheme(page);
   await shot(page, '3d-park-top-dark');
   await page.getByRole('button', { name: 'From sensor' }).click();
   await page.waitForTimeout(200);
@@ -400,7 +405,9 @@ test('layered ground, parked cars, light theme and a narrow window', async ({ pa
   expect(overflow).toBeLessThanOrEqual(0);
   await expect(canvas(page)).toBeVisible();
   await shot(page, '3d-narrow-dark');
-  await page.getByLabel('Theme').selectOption('light');
+  // From dark: by way of the system’s theme, which is dark here, to light.
+  await nextTheme(page);
+  await nextTheme(page);
   // Equal things are folded together; the group opens to its members.
   const group = page.getByRole('button', { name: /^vehicle, \d+$/ });
   await expect(group).toHaveAttribute('aria-expanded', 'false');
@@ -591,14 +598,14 @@ ${more}`;
   );
   await page.goto('/p/mesh/view3d/scene/far');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   const size = (await canvas(page).boundingBox())!;
   const pin = await at(page, [-60, -12, 0]);
   expect(pin.x).toBeGreaterThan(0);
   expect(pin.x).toBeLessThan(size.width);
   await page.goto('/p/mesh/view3d/scene/models');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   expect(dominant(await colourAt(page, [-1.5, -12, 3]))).toBe('green');
   expect(dominant(await colourAt(page, [1.5, -12, 3]))).toBe('blue');
   const listed = page.getByRole('button', { name: /^shed/ });
@@ -618,7 +625,7 @@ ${more}`;
   await expect(selected).toContainText('Put a readable file');
   await expect(selected).toContainText('Heightunknown');
   await shot(page, '3d-pin-dark');
-  await page.getByLabel('Theme').selectOption('light');
+  await nextTheme(page);
   await shot(page, '3d-pin-light');
 });
 
@@ -629,22 +636,19 @@ test('exposure brightens and resets, keeping the relation between materials', as
   await project(request, 'expose');
   await page.goto('/p/expose/view3d/scene/compass');
   await drawn(page);
-  await page.getByRole('button', { name: 'Top' }).click();
-  // Linear 0.5 is sRGB 188; twice that is white (255).
-  expect((await colourAt(page, [8, 8, 0]))[0]).toBeLessThan(192);
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
+  // A surface of reflectance 0.5: at exposure 0, where 0.4 is white, it is past white.
+  const level = async () => (await colourAt(page, [8, 8, 0]))[0];
+  expect(await level()).toBeGreaterThan(252);
   const slider = page.getByRole('slider', { name: 'Exposure' });
-  await slider.fill('1');
-  await expect.poll(async () => (await colourAt(page, [8, 8, 0]))[0]).toBeGreaterThan(252);
-  // One stop down: linear 0.25 is sRGB 137.
+  // Two stops down it is linear 0.5 * 2.5 / 4 = 0.3125, which is sRGB 152; one down, 207.
+  await slider.fill('-2');
+  await expect.poll(async () => Math.abs((await level()) - 152)).toBeLessThan(4);
   await slider.fill('-1');
-  await expect
-    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 137))
-    .toBeLessThan(4);
+  await expect.poll(async () => Math.abs((await level()) - 207)).toBeLessThan(4);
   await page.getByRole('button', { name: 'Reset exposure' }).click();
-  await expect
-    .poll(async () => Math.abs((await colourAt(page, [8, 8, 0]))[0] - 188))
-    .toBeLessThan(4);
-  await expect(await about(page)).toContainText('reflectance 1 in full sun is white');
+  await expect.poll(level).toBeGreaterThan(252);
+  await expect(await about(page)).toContainText('reflectance 0.4 in full sun is white');
 });
 
 test('the N of the compass is upright at the tip of its arrow, however the view is turned', async ({
@@ -669,7 +673,7 @@ test('the N of the compass is upright at the tip of its arrow, however the view 
         upright: element.querySelector('text')!.getAttribute('transform') === null,
       };
     });
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   await expect.poll(async () => Math.abs((await bearings()).n)).toBeLessThan(3);
   await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await canvas(page).focus();
@@ -932,7 +936,7 @@ test('buildings from outlines are solid, with courts, wall and roof colours, and
   await page.goto('/p/town/view3d/scene/town');
   await drawn(page);
   await shot(page, '3d-town-dark');
-  await page.getByRole('button', { name: 'Top' }).click();
+  await page.getByRole('button', { name: 'Top', exact: true }).click();
   // The roofs: the L's layered one (blue south arm, red north arm) and the yard's green.
   expect(dominant(await colourAt(page, [-6, -6, 6]))).toBe('blue');
   expect(dominant(await colourAt(page, [-16, 4, 6]))).toBe('red');
@@ -951,4 +955,127 @@ test('buildings from outlines are solid, with courts, wall and roof colours, and
   await expect(selected).toContainText('roof: tiles');
   await expect(selected).toContainText('cm per texel');
   await shot(page, '3d-town-top-picked-dark');
+});
+
+// WP-2.3g: lawns and pavements lie on the ground, or a centimetre or two above it.
+const flat = (name: string, size: Vec, north: number, up: number, material: string, id: number) =>
+  `  ${name}:
+    geometry: {type: plane, size_m: [${size[0]}, ${size[1]}]}
+    transform: {translation_m: [${size[2]}, ${north}, ${up}]}
+    material: ${material}
+    semantic_class: ${name}
+    instance_id: ${id}
+`;
+
+const LAWNS = `kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}
+ground: {material: grey}
+objects:
+${flat('lawn_north', [300, 34, 0], 56, 0.02, 'green', 1)}${flat('lawn_south', [300, 34, 0], -57, 0.02, 'green', 2)}${flat('walk', [300, 3, 0], 37.5, 0.03, 'blue', 3)}${flat('level', [80, 20, 0], 0, 0, 'red', 4)}materials:
+  grey: {reflectance: 0.5}
+  red: {${colour('red')}}
+  blue: {${colour('blue')}}
+  green: {${colour('green')}}
+`;
+
+/** How many of a grid of points on a flat rectangle do not show its colour, of how many. */
+async function wrong(
+  page: Page,
+  [east, north]: [number, number],
+  [width, depth]: [number, number],
+  up: number,
+  expected: string,
+) {
+  await page.waitForTimeout(150); // a frame after the last change
+  const found = await canvas(page).evaluate(
+    (element, [e, n, w, d, u]) => {
+      const source = element as HTMLCanvasElement & {
+        orssStage: { project(p: Vec): [number, number] };
+      };
+      const copy = document.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      const context = copy.getContext('2d')!;
+      context.drawImage(source, 0, 0);
+      const scale = source.width / source.clientWidth;
+      const seen: Vec[] = [];
+      // Away from the edges, where a pixel is partly something else.
+      for (let i = 0; i <= 40; i += 1)
+        for (let j = 0; j <= 10; j += 1) {
+          const [x, y] = source.orssStage.project([
+            e! + w! * 0.9 * (i / 40 - 0.5),
+            n! + d! * 0.6 * (j / 10 - 0.5),
+            u!,
+          ]);
+          if (x < 0 || y < 0 || x >= source.clientWidth || y >= source.clientHeight) continue;
+          seen.push([...context.getImageData(x * scale, y * scale, 1, 1).data].slice(0, 3) as Vec);
+        }
+      return seen;
+    },
+    [east, north, width, depth, up],
+  );
+  return { of: found.length, wrong: found.filter((p) => dominant(p) !== expected).length };
+}
+
+test('what lies on or just above the ground is drawn over it at every distance', async ({
+  page,
+  request,
+}) => {
+  await project(request, 'lawns');
+  await put(request, 'lawns', 'scene', 'lawns', LAWNS);
+  await page.goto('/p/lawns/view3d/scene/lawns');
+  await drawn(page);
+  const zoom = (factor: number) =>
+    canvas(page).evaluate(
+      (e, f) => (e as unknown as { orssStage: { zoom(f: number): void } }).orssStage.zoom(f),
+      factor,
+    );
+  const look = async (name: string) => {
+    for (const [what, centre, size, up, colourName] of [
+      ['the south lawn', [0, -57], [120, 34], 0.02, 'green'],
+      ['the north lawn', [0, 56], [120, 34], 0.02, 'green'],
+      ['the pavement', [0, 37.5], [120, 3], 0.03, 'blue'],
+      ['the patch exactly on the ground', [0, 0], [80, 20], 0, 'red'],
+    ] as const) {
+      // From low down the pavement is a line about a pixel wide.
+      if (name === 'low' && colourName === 'blue') continue;
+      const got = await wrong(page, [...centre], [...size], up, colourName);
+      expect(got.of, `${what}, ${name}: points in the picture`).toBeGreaterThan(50);
+      expect(got.wrong, `${what}, ${name}: of ${got.of} points`).toBe(0);
+    }
+    await shot(page, `3d-lawns-${name}`);
+  };
+  await look('first');
+  await zoom(0.6);
+  await look('near');
+  await zoom(4);
+  await look('far');
+  // And from low down.
+  await canvas(page).evaluate((e) =>
+    (e as unknown as { orssStage: { orbit(a: number, p: number): void } }).orssStage.orbit(0, 0.4),
+  );
+  await look('low');
+  await page.getByRole('button', { name: 'Top' }).click();
+  await look('top');
+});
+
+test.describe('on a phone', () => {
+  test.use({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, hasTouch: true });
+  test('what lies on the ground is drawn over it', async ({ page, request }) => {
+    await project(request, 'lawns-phone');
+    await put(request, 'lawns-phone', 'scene', 'lawns', LAWNS);
+    await page.goto('/p/lawns-phone/view3d/scene/lawns');
+    await drawn(page);
+    for (const factor of [1, 0.6, 4]) {
+      await canvas(page).evaluate(
+        (e, f) => (e as unknown as { orssStage: { zoom(f: number): void } }).orssStage.zoom(f),
+        factor,
+      );
+      const got = await wrong(page, [0, -57], [60, 34], 0.02, 'green');
+      expect(got.of, `points in the picture, zoom ${factor}`).toBeGreaterThan(20);
+      expect(got.wrong, `zoom ${factor}: of ${got.of} points`).toBe(0);
+    }
+    await shot(page, '3d-lawns-phone');
+  });
 });

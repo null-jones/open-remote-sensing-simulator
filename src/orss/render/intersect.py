@@ -6,7 +6,9 @@ it) and whether anything is in the way. The ground plane is not part of it; the 
 it exactly.
 
 * ``"embree"``: CPU, `embreex` wheels (BSD-2-Clause, bundling Intel Embree, Apache-2.0).
-  Instances are flattened into one mesh, so memory grows with instances times triangles.
+  Small scenes are flattened into one mesh. Large ones with repeated meshes are *instanced*
+  (:class:`InstancedEmbreeIntersector`): each repeated mesh is stored once. :func:`plan_storage`
+  chooses, from the scene alone.
 * ``"mitsuba"``: Mitsuba 3 (BSD-3-Clause), ``metal_ad_mono`` on Apple silicon,
   ``llvm_ad_mono`` elsewhere (needs LLVM). True instancing.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -24,23 +27,101 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.errors import RenderError
+from orss.render import embree_c
 from orss.render.geometry import Geometry
 
 __all__ = [
     "BACKENDS",
     "Hits",
+    "InstancedEmbreeIntersector",
     "Intersector",
     "MaskedIntersector",
+    "StoragePlan",
     "available_backends",
     "make_intersector",
+    "plan_storage",
     "triangle_intersector",
 ]
 
 Float32 = NDArray[np.float32]
 
 BACKENDS = ("embree", "mitsuba")
-MAX_FLATTENED_TRIANGLES = 20_000_000
-"""Most triangles (instances expanded) the Embree backend builds (about 1 GB)."""
+MAX_STORED_TRIANGLES = 20_000_000
+"""Most triangles actually stored: every triangle of the written-out part, each repeated mesh
+once, and one more for each placement of a repeated mesh."""
+
+FLAT_TRIANGLES = 5_000_000
+"""Scenes of at most this many triangles (copies written out) are flattened whole: about 1 GB,
+and the fastest to trace. Above it, repeated meshes are stored once."""
+
+MIN_SAVED_TRIANGLES = 100_000
+"""A mesh is instanced when storing it once saves at least this many triangles (about 20 MB);
+rays trace copies of small meshes faster when they are written out."""
+
+#: fewest placements of a mesh for it to be instanced
+MIN_COPIES = 2
+#: a placement with a column shorter than this has no usable inverse, so it is written out
+_SINGULAR = 1e-6
+#: a placement is written out if its axes, each scaled to length 1, span less volume than this:
+#: it is sheared, and the ray carried into its mesh's frame loses digits (against float64, a
+#: sphere at 0.01 had missed and wrong hits and at 0.1 none). Rotation and scaling give 1.
+_MIN_AXIS_VOLUME = 0.1
+
+
+@dataclass(frozen=True, eq=False)
+class StoragePlan:
+    """How the Embree backend stores a scene's instances."""
+
+    instanced: NDArray[np.bool_]  # (n instances,): placed by a transform, mesh stored once
+    placed_triangles: int  # with every copy written out
+    flat_triangles: int  # of the copies written out
+    shared_triangles: int  # of the meshes stored once
+
+    @property
+    def placements(self) -> int:
+        """Copies that are placed by a transform."""
+        return int(np.count_nonzero(self.instanced))
+
+    @property
+    def stored(self) -> int:
+        """What counts against :data:`MAX_STORED_TRIANGLES`."""
+        return self.flat_triangles + self.shared_triangles + self.placements
+
+
+def plan_storage(
+    face_counts: Sequence[int],
+    mesh_of: Sequence[int] | NDArray[np.int64],
+    linear: NDArray[np.float64],
+) -> StoragePlan:
+    """Which instances share their mesh. It depends on the scene only.
+
+    ``face_counts`` are the triangles of each mesh, ``mesh_of`` the mesh of each instance and
+    ``linear`` the ``(n, 3, 3)`` part of each placement. A scene of at most
+    :data:`FLAT_TRIANGLES` with its copies written out is flattened whole. In a larger one a
+    mesh is instanced if it has two or more usable placements and sharing it saves
+    :data:`MIN_SAVED_TRIANGLES`; a placement that squashes a mesh flat (no inverse) or shears
+    it strongly is written out.
+    """
+    of = np.asarray(mesh_of, np.int64)
+    counts = np.asarray(face_counts, np.int64)
+    placed = int(counts[of].sum()) if of.size else 0
+    instanced = np.zeros(of.size, bool)
+    if placed > FLAT_TRIANGLES:
+        a = np.asarray(linear, np.float64).reshape(-1, 3, 3)
+        length = np.linalg.norm(a, axis=1)
+        volume = np.abs(np.linalg.det(a))
+        square_enough = volume >= _MIN_AXIS_VOLUME * length.prod(axis=1)
+        usable = (length.min(axis=1) > _SINGULAR) & square_enough
+        copies = np.bincount(of[usable], minlength=counts.size)
+        shared = (copies >= MIN_COPIES) & ((copies - 1) * counts >= MIN_SAVED_TRIANGLES)
+        instanced = usable & shared[of]
+    flat = int(counts[of[~instanced]].sum()) if of.size else 0
+    once = int(counts[np.unique(of[instanced])].sum()) if of.size else 0
+    return StoragePlan(instanced, placed, flat, once)
+
+
+def _plan(geometry: Geometry) -> StoragePlan:
+    return plan_storage([len(m.faces) for m in geometry.meshes], geometry.mesh_of, geometry.linear)
 
 
 @dataclass(frozen=True, eq=False)
@@ -114,16 +195,19 @@ class EmbreeIntersector:
 
     name = "embree"
     thread_safe = True
+    #: what the user should be told about how the scene is stored
+    note: str | None = None
 
     def __init__(self, geometry: Geometry) -> None:
         try:
             from embreex import mesh_construction, rtcore_scene
         except ImportError as exc:  # pragma: no cover - depends on the installation
             raise RenderError("the embree backend needs embreex: install orss[render]") from exc
-        if geometry.n_triangles > MAX_FLATTENED_TRIANGLES:
+        if geometry.n_triangles > MAX_STORED_TRIANGLES:
             raise RenderError(
-                f"the scene has {geometry.n_triangles} triangles with instances expanded; the "
-                f"embree backend builds at most {MAX_FLATTENED_TRIANGLES}"
+                f"the scene has {geometry.n_triangles} triangles with instances expanded; a "
+                f"flattened embree scene holds at most {MAX_STORED_TRIANGLES}: use fewer "
+                "objects or meshes with fewer triangles"
             )
         instances = list(range(len(geometry.instances)))
         vertices, faces = _world_triangles(geometry, instances)
@@ -180,6 +264,75 @@ class _EmbreeMesh(EmbreeIntersector):
 
     def _whose(self, primitive: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return np.zeros(len(primitive), np.int64), primitive.astype(np.int64)
+
+
+class InstancedEmbreeIntersector:
+    """Embree's two levels: each repeated mesh once, placed by transforms.
+
+    The top scene holds one Embree instance for each placement in ``plan.instanced``, with the
+    ORSS instance number as its id, and one triangle mesh of everything else (id ``n``, the
+    number of instances), flattened as in :class:`EmbreeIntersector`. A repeated mesh is a
+    scene of its own, in its own frame. Both levels are in robust mode. Embree traverses the
+    top tree front to back and, in each instance it meets, carries the ray into the mesh's
+    frame without normalising the direction, so distances stay those of the scene and the
+    nearest hit over all instances, overlapping or not, is found. Embree's own normal of such
+    a hit is in the mesh's frame; it is not used (:meth:`Geometry.surface` computes normals
+    in the scene's frame).
+    """
+
+    name = "embree-instanced"
+    thread_safe = True
+
+    def __init__(self, geometry: Geometry, plan: StoragePlan | None = None) -> None:
+        plan = plan or _plan(geometry)
+        if plan.stored > MAX_STORED_TRIANGLES:
+            raise RenderError(
+                f"the scene would store {plan.stored} triangles and placements; the embree "
+                f"backend holds at most {MAX_STORED_TRIANGLES}: use fewer different meshes, "
+                "meshes with fewer triangles, or fewer copies"
+            )
+        self._scene = embree_c.Scene()
+        children: dict[int, tuple[embree_c.Scene, np.ndarray]] = {}
+        for m in np.unique(geometry.mesh_of[plan.instanced]):
+            mesh = geometry.meshes[m]
+            low, high = mesh.vertices.min(axis=0), mesh.vertices.max(axis=0)
+            centre, half = (low + high) / 2, (high - low).max() / 2
+            # float32 keeps fewer digits far from the mesh's own origin: move it there
+            if np.abs(centre).max() <= 4 * half:
+                centre = np.zeros(3)
+            child = embree_c.Scene()
+            child.add_triangles(0, (mesh.vertices - centre).astype(np.float32), mesh.faces)
+            child.commit()
+            children[int(m)] = child, centre
+        for k in np.flatnonzero(plan.instanced):
+            child, centre = children[int(geometry.mesh_of[k])]
+            linear = geometry.linear[k]
+            moved = geometry.translation[k] + linear @ centre
+            self._scene.add_instance(int(k), child, np.column_stack([linear, moved]))
+        rest = [int(k) for k in np.flatnonzero(~plan.instanced)]
+        if rest:
+            vertices, faces = _world_triangles(geometry, rest)
+            self._scene.add_triangles(len(geometry.instances), vertices, faces)
+            self._owner, self._face = _face_lookup(geometry, rest)
+        self._scene.commit()
+
+    def intersect(self, origin: Float32, direction: Float32) -> Hits:
+        if not len(origin):
+            return _no_hits()
+        t, u, v, primitive, geometry, instance = self._scene.intersect(origin, direction)
+        index = np.flatnonzero(geometry != embree_c.INVALID)
+        owner = instance[index].astype(np.int64)
+        face = primitive[index].astype(np.int64)
+        flat = instance[index] == embree_c.INVALID
+        if flat.any():
+            row = face[flat]
+            owner[flat], face[flat] = self._owner[row], self._face[row]
+        return Hits(index, t[index], owner, face, u[index], v[index])
+
+    def occluded(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
+        if not len(origin):
+            return np.zeros(0, bool)
+        return self._scene.occluded(origin, direction)
 
 
 def mitsuba_variant() -> str:
@@ -329,6 +482,7 @@ class MaskedIntersector:
     def __init__(self, inner: Intersector, geometry: Geometry) -> None:
         self.inner, self.geometry = inner, geometry
         self.name, self.thread_safe = inner.name, inner.thread_safe
+        self.note: str | None = getattr(inner, "note", None)
 
     def intersect(self, origin: Float32, direction: Float32) -> Hits:
         found: list[tuple[np.ndarray, ...]] = []
@@ -369,8 +523,11 @@ class MaskedIntersector:
         return Hits(*(column[order] for column in columns))
 
     def occluded(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
+        """Whether anything solid is met. Rays that meet no triangle at all are answered by
+        the backend's cheaper occlusion query; only the others are walked through the masks."""
+        blocked = np.flatnonzero(self.inner.occluded(origin, direction))
         out = np.zeros(len(origin), bool)
-        out[self.intersect(origin, direction).index] = True
+        out[blocked[self.intersect(origin[blocked], direction[blocked]).index]] = True
         return out
 
 
@@ -411,11 +568,34 @@ def triangle_intersector(
     return (_EmbreeMesh if _choose(backend) == "embree" else _MitsubaMesh)(vertices, faces)
 
 
+def _embree(geometry: Geometry) -> Intersector:
+    """Flattened or instanced, as :func:`plan_storage` says; flattened, with a note, where
+    Embree's instancing cannot be used."""
+    plan = _plan(geometry)
+    if not plan.placements:
+        return EmbreeIntersector(geometry)
+    reason = embree_c.problem()
+    if reason is None:
+        return InstancedEmbreeIntersector(geometry, plan)
+    if geometry.n_triangles > MAX_STORED_TRIANGLES:
+        raise RenderError(
+            f"the scene has {geometry.n_triangles} triangles with instances expanded, more than "
+            f"the {MAX_STORED_TRIANGLES} that can be written out, and repeated meshes cannot "
+            f"be stored once here ({reason}); use fewer objects or meshes with fewer triangles"
+        )
+    found = EmbreeIntersector(geometry)
+    found.note = (
+        f"repeated meshes could not be stored once ({reason}): every copy was written out, "
+        "which needs more memory"
+    )
+    return found
+
+
 def make_intersector(geometry: Geometry, backend: str = "auto") -> Intersector:
     """An intersector for ``geometry``; ``"auto"`` prefers Embree."""
     backend = _choose(backend)
     if not geometry.instances:
         return _Empty()
     found: Intersector
-    found = EmbreeIntersector(geometry) if backend == "embree" else MitsubaIntersector(geometry)
+    found = _embree(geometry) if backend == "embree" else MitsubaIntersector(geometry)
     return MaskedIntersector(found, geometry) if geometry.masks else found

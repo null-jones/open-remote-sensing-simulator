@@ -26,12 +26,17 @@ DIMENSIONLESS = {
     "scale",  # ratio
     "order",  # super-Gaussian exponent
     "bit_depth",
+    "max_triangles",  # count
+    "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "columns",
     "rows",
     "instance_id",
     "samples_per_pixel",
+    "across_track",  # modulation transfer, 0-1 (WP-1.7d)
+    "along_track",  # modulation transfer, 0-1 (WP-1.7d)
+    "mtf_tolerance",  # difference of two modulation transfers (WP-1.7d)
     "seed",
     "schema_version",
     "count",  # copies of a scatter
@@ -78,6 +83,7 @@ UNIT_SUFFIXES = (
     "_electrons_per_s",
     "_electrons_per_dn",
     "_dn",  # digital numbers (WP-1.6a: bias_dn)
+    "_px",  # detector pixels: the natural unit of a blur on the detector (WP-1.7d)
 )
 
 
@@ -194,7 +200,8 @@ def test_type_tags(model: type[BaseModel]) -> None:
         return
     field = model.model_fields["type"]
     assert get_origin(field.annotation) is typing.Literal
-    if model in UNION_MEMBERS:
+    # flat ground is the default member of its union, so that ``ground`` may leave ``type`` out
+    if model in UNION_MEMBERS and model.__name__ != "FlatGround":
         assert field.is_required(), f"{model.__name__}.type must be required in its union"
     else:
         assert not field.is_required(), f"{model.__name__}.type should default (single variant)"

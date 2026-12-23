@@ -28,14 +28,15 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.core import SpectralGrid
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
-from orss.render import glint
+from orss.render import embree_c, glint
 from orss.render.camera import Camera, direction_vector
 from orss.render.histories import Histories
-from orss.render.intersect import make_intersector
-from orss.render.materials import CAUSTIC_ALPHA, SPECULAR
+from orss.render.intersect import make_intersector, plan_storage
+from orss.render.materials import SPECULAR
 from orss.render.scene import RenderScene, SceneLabels
+from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
-from orss.render.terrain import TerrainGround
+from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
 
@@ -141,10 +142,20 @@ _VALUE_BYTES = 20
 #: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
 #: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
 _SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
-#: one flattened triangle in the intersector and the scene arrays, bytes. A terrain triangle,
-#: held once however many workers, costs less: 145 while its intersector is built (of which
-#: Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million)
-_TRIANGLE_BYTES = 200
+#: each written-out copy of a triangle in the scene arrays and the intersector, bytes; and each
+#: triangle of a written-out mesh once more, for the mesh as read. Together 550 for a mesh placed
+#: once: 526 measured as the peak of building ``Geometry`` and Embree for 1 002 528 triangles
+#: (macOS arm64, 2026-12-22)
+_TRIANGLE_BYTES, _MESH_TRIANGLE_BYTES = 200, 350
+#: a terrain triangle, held once however many workers: 145 while its intersector is built (of
+#: which Embree's copies and tree 86 to 140) and 13 for the surface (measured, 0.5 to 4 million).
+#: The terrain is one mesh of its own and is never instanced
+_TERRAIN_TRIANGLE_BYTES = 200
+#: one triangle of a mesh stored once (instanced route): the mesh as read, the scene arrays of it
+#: and Embree's copy and tree; and one placement (its arrays here and Embree's instance)
+#: Measured on 1.5 million triangles of library trees: 330 as read, 280 in the scene arrays,
+#: 80 in Embree.
+_SHARED_TRIANGLE_BYTES, _PLACEMENT_BYTES = 700, 2_000
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -158,19 +169,30 @@ def _check_camera(camera: Camera, terrain: TerrainSurface) -> None:
             f"the camera's target ({x:g}, {y:g}, {z:g}) must be on the terrain, which {where}; "
             "use camera.on_terrain(terrain)"
         )
-    top = float(terrain.vertices_m[..., 2].max())
-    if not camera.position_m[2] > top:
+    # where the rays start: the camera, or for parallel rays the corners of its plane
+    starts = camera.position_m[None]
+    if camera.projection == "orthographic":
+        u = np.array([0.0, camera.cols, camera.cols, 0.0])
+        v = np.array([0.0, 0.0, camera.rows, camera.rows])
+        starts = camera.rays(u, v)[0]
+    beneath = terrain.height(starts[:, 0], starts[:, 1], outside_nan=True)
+    under = starts[:, 2] <= beneath  # False beyond the mesh, where there is no ground
+    if under.any():
+        worst = int(np.flatnonzero(under)[0])
         raise RenderError(
-            f"the camera, at z {camera.position_m[2]:.1f} m, is not above the highest terrain "
-            f"({top:.1f} m); raise altitude_m"
+            f"the camera, at z {starts[worst, 2]:.1f} m, is not above the ground beneath it "
+            f"({beneath[worst]:.1f} m); raise altitude_m or move the view"
         )
 
 
-def _check_frame(camera: Camera, ground: TerrainGround) -> None:
-    """Refuse a frame whose rim sees past the edge of the terrain, saying how far past.
+def frame_overhang(camera: Camera, ground: TerrainMesh) -> tuple[float, str] | None:
+    """How far past the edge of the terrain the rim of the frame sees, metres, and past which
+    side (``'north'``...); ``None`` if it does not. A quick look: what slips between its rays is
+    found while tracing and reported in :attr:`Renderer.issues`.
 
-    A quick look: what slips between its rays is found while tracing and reported in
-    :attr:`Renderer.issues`."""
+    Raises:
+        RenderError: part of the frame looks at or above the horizon.
+    """
     u = np.linspace(0.0, camera.cols, _FRAME_POINTS)
     v = np.linspace(0.0, camera.rows, _FRAME_POINTS)
     ends = np.full(_FRAME_POINTS, 0.0)
@@ -186,17 +208,26 @@ def _check_frame(camera: Camera, ground: TerrainGround) -> None:
     # a ray that passes under the edge and then meets the ground from below has also seen past it
     missed = ~np.isfinite(distance) | ground.from_below(direction, face)
     if not missed.any():
-        return
+        return None
     o, d = origin[missed], direction[missed]
     if (d[:, 2] >= 0).any():
         raise RenderError("part of the frame looks at or above the horizon; tilt the camera less")
-    # how far out those rays still are between the highest ground and the lowest
-    beyond = max(
-        float(ground.overhang_m(o + ((level - o[:, 2]) / d[:, 2])[:, None] * d).max())
-        for level in (ground.top_m, ground.low_m)
+    # where those rays still are between the highest ground and the lowest
+    found = np.concatenate(
+        [o + ((level - o[:, 2]) / d[:, 2])[:, None] * d for level in (ground.top_m, ground.low_m)]
     )
+    beyond = float(ground.overhang_m(found).max())
+    return max(float(math.ceil(beyond)), 1.0), ground.side_of(found)
+
+
+def _check_frame(camera: Camera, ground: TerrainMesh) -> None:
+    """Refuse a frame that sees past the edge of the terrain, saying how far past."""
+    past = frame_overhang(camera, ground)
+    if past is None:
+        return
+    beyond, side = past
     raise RenderError(
-        f"the frame reaches up to {max(math.ceil(beyond), 1)} m beyond the terrain; use "
+        f"the frame reaches up to {beyond:.0f} m beyond the terrain, on its {side} side; use "
         "terrain at least that much wider (build_terrain's extent_m), a smaller image "
         "or a steeper view"
     )
@@ -220,6 +251,7 @@ def tile_bytes(
     n_sky_bases: int,
     n_wavelengths: int,
     spectra_per_hit: int = 0,
+    specular: bool = False,
 ) -> int:
     """Peak memory of one tile being traced and turned into its block, bytes.
 
@@ -229,7 +261,8 @@ def tile_bytes(
     (:func:`~orss.render.split.spectra_per_hit`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
-    sampler = 6 * settings.samples_per_pixel  # the random permutations of the three nets
+    # the random permutations of the three nets; glass or metal adds a fourth
+    sampler = (8 if specular else 6) * settings.samples_per_pixel
     values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
     split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
     return pixels * (_TRACE_BYTES_PER_PIXEL + sampler + split + values)
@@ -263,15 +296,36 @@ def estimate_render(
     does not cover what the caller keeps of the finished blocks.
     """
     each = tile_bytes(
-        settings, camera.rows, camera.cols, n_sky_bases, n_wavelengths, _split_spectra(scene)
+        settings,
+        camera.rows,
+        camera.cols,
+        n_sky_bases,
+        n_wavelengths,
+        _split_spectra(scene),
+        scene.materials.has_specular,
     )
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
-    triangles = sum(len(scene.meshes[i.mesh].faces) for i in scene.instances)
-    if terrain is not None:
-        triangles += terrain.triangle_count
-    peak = _PROCESS_BYTES + triangles * _TRIANGLE_BYTES + in_flight * each
+    plan = plan_storage(
+        [len(m.faces) for m in scene.meshes],
+        [i.mesh for i in scene.instances],
+        np.array([i.matrix[:, :3] for i in scene.instances]).reshape(-1, 3, 3),
+    )
+    flat, shared, placements = plan.flat_triangles, plan.shared_triangles, plan.placements
+    if placements and embree_c.problem() is not None:  # every copy will be written out
+        flat, shared, placements = plan.placed_triangles, 0, 0
+    written = {i.mesh for i in scene.instances}
+    if placements:  # an instanced mesh is in ``shared``, which includes it as read
+        written = {
+            i.mesh for i, one in zip(scene.instances, plan.instanced, strict=True) if not one
+        }
+    read = sum(len(scene.meshes[m].faces) for m in written)
+    terrain = terrain or scene.terrain
+    ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
+    peak = _PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + in_flight * each
+    peak += read * _MESH_TRIANGLE_BYTES
+    peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
@@ -452,9 +506,12 @@ class Renderer:
         required_nm: the range over which every spectrum must be known. A transfer that
             needs a missing value inside it is an error; missing values outside it give NaN
             and an entry in :attr:`issues`. Default: every wavelength asked for.
-        terrain: the ground, instead of the plane z = 0. The camera's target must be on it
-            (:meth:`~orss.render.camera.Camera.on_terrain`), the camera above all of it and
-            the whole frame over it.
+        terrain: the ground, instead of the plane z = 0; a scene compiled with terrain brings
+            its own. The camera's target must be on it
+            (:meth:`~orss.render.camera.Camera.on_terrain`), the camera above the ground
+            beneath it and the whole frame over it.
+        shadows_covered: the caller has checked that no ground beyond the terrain can shade
+            what is seen at this sun, so rays to the sun leaving its sides are not reported.
     """
 
     def __init__(
@@ -469,17 +526,20 @@ class Renderer:
         required_nm: tuple[float, float] | None = None,
         terrain: TerrainSurface | None = None,
         sun_angular_radius_deg: float | None = None,
+        shadows_covered: bool = False,
     ) -> None:
         if not 0 <= sun_zenith_deg < 90:
             raise RenderError(f"sun_zenith_deg must be in [0, 90), got {sun_zenith_deg}")
+        if scene.terrain is not None:
+            if terrain is not None and terrain is not scene.terrain:
+                raise RenderError("the scene's objects are seated on other terrain than given")
+            terrain = scene.terrain
         self.scene, self.camera = scene, camera
         #: called while a tile is traced; raising stops the tile and changes no result
         self.check: Callable[[], None] | None = None
         self.required_nm = required_nm
-        self._notes: list[str] = list(scene.issues)
-        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
-        self._edge: dict[tuple[int, int], np.ndarray] = {}
-        self._missed: dict[tuple[int, int], int] = {}
+        self.shadows_covered = shadows_covered
+        self.start_counts(scene.issues)
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
@@ -502,11 +562,14 @@ class Renderer:
         origin = np.array([camera.target_m[0], camera.target_m[1], height])
         geometry = scene.geometry(origin)
         self.intersector = make_intersector(geometry, self.settings.backend)
+        note = getattr(self.intersector, "note", None)
+        if note:
+            self._notes.append(note)
         top = float(geometry.bounds()[1][2])
         ground = None
         if terrain is not None:
             _check_camera(camera, terrain)
-            ground = TerrainGround(terrain, origin, self.settings.backend)
+            ground = TerrainMesh(terrain, origin, self.settings.backend)
             _check_frame(camera, ground)
             top = max(top, ground.top_m) if scene.instances else ground.top_m
         self._trace_scene = TraceScene(
@@ -523,6 +586,16 @@ class Renderer:
             terrain=ground,
             layered=scene.layered,
         )
+
+    def start_counts(self, notes: Sequence[str] = ()) -> None:
+        """Begin what traced tiles add up to afresh. Everything a tile writes on the renderer is
+        made here, so that a copy that calls this shares none of it."""
+        self._notes: list[str] = list(notes)
+        #: per tile: the share of paths cut, and its pixels
+        self._truncated: dict[tuple[int, int], tuple[float, int]] = {}
+        #: per tile: rays that left the terrain at its sides, and pixels that see past it
+        self._edge: dict[tuple[int, int], np.ndarray] = {}
+        self._missed: dict[tuple[int, int], int] = {}
 
     @property
     def issues(self) -> list[str]:
@@ -542,7 +615,14 @@ class Renderer:
                 "terrain that reaches farther"
             )
         sun, sky = self.edge_shares()
-        if max(sun, sky) > EDGE_SHARE_REPORTED:
+        if self.shadows_covered:  # no ground beyond the mesh can stand in the sun's way
+            if sky > EDGE_SHARE_REPORTED:
+                notes.append(
+                    f"{sky:.1%} of rays to the sky left the terrain at its sides below its "
+                    "highest point: ground beyond it, which is not there, might hide sky or "
+                    "reflect; render a larger area"
+                )
+        elif max(sun, sky) > EDGE_SHARE_REPORTED:
             notes.append(
                 f"{sun:.1%} of rays to the sun and {sky:.1%} of rays to the sky left the "
                 "terrain at its sides below its highest point: ground beyond it, which is not "
@@ -677,6 +757,7 @@ class Renderer:
             len(self.sky_bases),
             n_wavelengths,
             _split_spectra(self.scene),
+            self.scene.materials.has_specular,
         )
         return max(1, min(workers, memory_budget(self.settings) // each))
 

@@ -11,22 +11,54 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 
+from orss.errors import InvalidInstrumentParameterError, SpecValidationError
+from orss.geo.terrain import MAX_TRIANGLES
+from orss.instrument import SensorBlur, blur_from_sensor
+from orss.scene.placement import SEATING_BYTES
+from orss.scene.spec.models import Mesh, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
 from orss.services.specs.crosscheck import RunBundle
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
+    "VIEW_LAYERS",
     "PreviewSettings",
     "RunEstimate",
     "estimate_run",
     "memory_budget_bytes",
+    "mesh_memory_bytes",
+    "run_blur",
     "run_camera",
+    "traced_camera",
 ]
+
+_NORTH = (
+    "clockwise from the scene's grid north (+y), which differs from true north by about "
+    "x tan(latitude) / R"
+)
+
+#: The per-pixel geometry layers a run can write: unit and description.
+VIEW_LAYERS = {
+    "view_zenith_deg": (
+        "deg",
+        "Zenith angle of the camera where the pixel centre's ray meets the mean height of what "
+        "the pixel sees; mixed pixels lie between surfaces and vary with sampling",
+    ),
+    "view_azimuth_deg": ("deg", f"Azimuth towards the camera there, {_NORTH}"),
+    "sun_zenith_deg": ("deg", "Zenith angle of the sun there; the image is lit by one sun"),
+    "sun_azimuth_deg": ("deg", f"Azimuth towards the sun there, {_NORTH}"),
+    "slant_range_m": ("m", "Distance from the camera to that point, spherical Earth"),
+    "gsd_across_m": ("m", "Ground length of the pixel between its left and right edges"),
+    "gsd_along_m": ("m", "Ground length of the pixel between its top and bottom edges"),
+}
 
 #: Environment variable that limits the memory a run may plan to use, in GB (10^9 bytes).
 MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
@@ -40,6 +72,8 @@ _BUILD_S = 2.5
 # Atmosphere with a gas table: about 6 s up to 600 nm of spectrum, 22 s for 400 to 2500 nm.
 _GAS_ATMOSPHERE_S = 6.0
 _GAS_ATMOSPHERE_PER_NM_S = 22.0 / 2100.0
+# pixel x band x kernel tap of the sensor's blur (measured: 39 s for 1024^2, 211 bands, 11 x 11)
+_BLUR_TAPS_PER_S = 6e8
 _SAMPLES_PER_S = 5.0e5
 _ASSEMBLY_POINTS_PER_S = 1.2e7
 #: Layered surfaces: surface hits per camera sample, and how much faster than one core the
@@ -55,6 +89,8 @@ _SLOW_FACTOR = 3.0
 _PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
+#: a terrain triangle while traced, bytes (orss.render.renderer)
+_TERRAIN_BYTES = 200
 _TILE_BYTES = 250_000_000
 
 
@@ -82,6 +118,12 @@ class RunEstimate:
     output_bytes: int
     surfaces_s: float = 0.0
     """Seconds of the modelled time (before the range factors) that layered surfaces take."""
+    heaviest: tuple[str, int, int] | None = None
+    """``(name, copies, triangles)`` of the scene's largest set of like objects, once the
+    scene is read: what to lower if the run does not fit."""
+    terrain_bytes: int = 0
+    """Part of ``memory_bytes`` the terrain takes: its limit before the file is read, its
+    mesh after."""
 
     @property
     def disk_bytes(self) -> int:
@@ -129,6 +171,39 @@ def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | Non
     )
 
 
+def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
+    """The sensor's blur on the image of ``camera`` (the run's, or its preview's).
+
+    Raises:
+        SpecValidationError: a blur too wide for a kernel, or a native pixel size that is not a
+            multiple of the camera's at this altitude.
+    """
+    full = Camera.of(bundle.sensor, bundle.acquisition)
+    try:
+        return blur_from_sensor(
+            bundle.sensor,
+            image_gsd_m=camera.nadir_gsd_m,
+            full_gsd_m=full.nadir_gsd_m,
+            altitude_m=camera.altitude_m,
+        )
+    except InvalidInstrumentParameterError as exc:
+        raise SpecValidationError(
+            [
+                Issue(
+                    "sensor",
+                    getattr(exc, "pointer", "/optics/blur"),
+                    IssueCode.INVALID_VALUE,
+                    str(exc),
+                )
+            ]
+        ) from exc
+
+
+def traced_camera(camera: Camera, margin_px: int) -> Camera:
+    """``camera`` with ``margin_px`` more pixels on every side: the same pixels in the middle."""
+    return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
+
+
 def memory_budget_bytes() -> int:
     """``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine's memory."""
     given = os.environ.get(MEMORY_BUDGET_VARIABLE)
@@ -158,6 +233,30 @@ def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     return hits * per_million / 1e6 / _SURFACE_THREADS
 
 
+#: Memory for each byte of a mesh file (a model is read and held once, whatever its copies):
+#: a grove of 420 library trees (86 MB of files) peaked at 2.8 GB with two threads.
+_BYTES_PER_MESH_BYTE = 20
+#: Below this the mesh files are within the figure for the process.
+_MESH_BYTES_NOTED = 100_000_000
+
+
+def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
+    """Memory the scene's mesh files will take, judged from their sizes before any is read;
+    0 when they are small or cannot be found."""
+    paths = {
+        o.geometry.path
+        for o in bundle.expanded_scene.objects.values()
+        if isinstance(o.geometry, Mesh)
+    }
+    total = 0
+    for path in paths:
+        try:
+            total += (scene_dir / path).stat().st_size * _BYTES_PER_MESH_BYTE
+        except OSError:
+            continue
+    return total if total >= _MESH_BYTES_NOTED else 0
+
+
 def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
     """``estimate`` with the atmosphere's share raised for a gas table over ``span_nm``."""
     extra = max(_GAS_ATMOSPHERE_S, _GAS_ATMOSPHERE_PER_NM_S * span_nm) - _ATMOSPHERE_S
@@ -166,13 +265,22 @@ def with_gas_atmosphere(estimate: RunEstimate, span_nm: float) -> RunEstimate:
 
 
 def estimate_run(
-    bundle: RunBundle, *, preview: bool = False, settings: PreviewSettings | None = None
+    bundle: RunBundle,
+    *,
+    preview: bool = False,
+    settings: PreviewSettings | None = None,
+    scene_dir: Path | None = None,
 ) -> RunEstimate:
-    """The needs of a loaded run."""
+    """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
+    memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
+    a run gives it, so that such a scene is refused before the meshes are loaded."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
-    pixels = camera.rows * camera.columns
+    frame_pixels = camera.rows * camera.columns
+    blur = run_blur(bundle, camera)
+    traced = traced_camera(camera, blur.margin(camera.rows, camera.columns))
+    pixels = traced.rows * traced.columns
     samples, step = run.samples_per_pixel, run.transfer_step_nm
     if preview:
         samples = min(samples, settings.samples_per_pixel)
@@ -183,7 +291,7 @@ def estimate_run(
     clear = bundle.atmosphere.model.type == "none"
     bases = 1 if clear else SKY_BASES
     materials = len(used_materials(bundle.expanded_scene))
-    outputs = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+    outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
 
     # Bytes per pixel of each array, as the pipeline writes them.
     layers = {
@@ -197,27 +305,52 @@ def estimate_run(
         "abundance": 4 * materials,
         "shadow_fraction": 4,
         "height": 4,
+        **dict.fromkeys(VIEW_LAYERS, 4),
     }
+    if isinstance(bundle.expanded_scene.ground, TerrainGround) and "height" in outputs:
+        layers["ground_elevation"] = 4
+        outputs = {*outputs, "ground_elevation"}
     scratch = (1 + bases) * nodes * 4 + 4 * bands  # transfer, and radiance always
     if "surface_reflectance" in outputs:
         scratch += nodes * 4
     scratch += sum(size for name, size in layers.items() if name in outputs - {"radiance"})
+    if outputs & set(VIEW_LAYERS) and "height" not in outputs:
+        scratch += layers["height"]  # measured to, though not written
+    hills = isinstance(bundle.expanded_scene.ground, TerrainGround)
+    if outputs & set(VIEW_LAYERS) and hills and "ground_elevation" not in outputs:
+        scratch += 4  # the ground's elevation, likewise
     output = sum(size for name, size in layers.items() if name in outputs) + 3  # and the picture
     noisy = len(noise_wavelengths(grid, samples)) if run.noise_estimate else 0
     if noisy:
         # four estimates of every channel, the shadow map and the layer itself
         scratch += noisy * 4 * (4 * (1 + bases) + 1) + 4
         output += noisy * 4
+    if not blur.is_identity:
+        # the sharp band images (and light, sharp and blurred) and the blurred noise estimates
+        scratch += (12 if "dn" in outputs else 4) * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
     surfaces = _surface_seconds(bundle, pixels * hits)
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
+    if not blur.is_identity:
+        # one image per band (twice with DN) and per noise estimate, one term per kernel tap
+        images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
+        seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
+    ground, terrain_bytes = bundle.expanded_scene.ground, 0
+    if isinstance(ground, TerrainGround):
+        # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
+        terrain_bytes = (ground.elevation.max_triangles or MAX_TRIANGLES) * _TERRAIN_BYTES
+        if bundle.expanded_scene.objects:
+            terrain_bytes += SEATING_BYTES  # finding the ground under them
+        memory += terrain_bytes
+    if scene_dir is not None:
+        memory += mesh_memory_bytes(bundle, scene_dir)
     return RunEstimate(
         camera.rows,
         camera.columns,
@@ -226,6 +359,7 @@ def estimate_run(
         _SLOW_FACTOR * seconds + 10.0,
         memory,
         pixels * scratch,
-        pixels * output + _METADATA_BYTES,
+        frame_pixels * output + _METADATA_BYTES,
         surfaces,
+        terrain_bytes=terrain_bytes,
     )

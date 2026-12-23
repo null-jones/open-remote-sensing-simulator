@@ -1,6 +1,7 @@
 /** What a saved run will see: summary, geometry checks and the plan, before anything renders. */
 import { ApiFailure } from '../api/client';
 import { MaterialsNotice } from '../components/MaterialsNotice';
+import { SimpleShapesNotice } from '../components/SimpleShapesNotice';
 import { Failure, Link, Loading, projectHref } from '../components/ui';
 import { PlanView } from './PlanView';
 import { useRunReport, type Report } from './report';
@@ -29,6 +30,8 @@ export function RunChecks(props: {
         </button>
       </div>
       {problem && <MaterialsNotice problem={problem} />}
+      {report.data?.simple_shapes && <SimpleShapesNotice />}
+      {!problem && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">
         {report.isFetching ? 'Checking…' : ''}
         {props.dirty && ' Unsaved edits are not checked: save to check them.'}
@@ -54,6 +57,19 @@ export function RunChecks(props: {
       {report.data && !report.error && <Found slug={slug} report={report.data} />}
     </aside>
   );
+}
+
+/** Which quality would not start, and why. */
+function CannotRun({ qualities }: { qualities: Report['qualities'] }) {
+  const refused = (['preview', 'full'] as const).filter((q) => !qualities[q].can_run);
+  return refused.map((q) => (
+    <p key={q}>
+      <span className="caution" aria-hidden="true">
+        !
+      </span>{' '}
+      {q === 'preview' ? 'A preview' : 'A full run'} cannot start: {qualities[q].reason}
+    </p>
+  ));
 }
 
 function Found({ slug, report }: { slug: string; report: Report }) {

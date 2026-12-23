@@ -1,6 +1,7 @@
 """WP-2.2b: run checks, plan and hand-edited files over HTTP."""
 
 import os
+import re
 from pathlib import Path
 
 import httpx
@@ -97,6 +98,35 @@ def test_a_run_that_does_not_hold_together_says_why(client: httpx.Client, run: N
         f"{DOCUMENTS}/scene/flat_site", json={"content": broken, "base_revision": 1}
     )
     assert response.status_code == 422  # a scene that cannot be checked is never saved
+
+
+def test_a_thermal_band_is_refused_by_the_check_and_the_start(
+    client: httpx.Client, run: None
+) -> None:
+    """WP-6.0b: over HTTP, before a run and when one is submitted."""
+    sensor = example("sensors/satellite_30m.yaml")
+    assert "center_nm: 865" in sensor
+    put(client, "sensor", "imager", sensor)
+    stored = client.get(f"{DOCUMENTS}/run/s2").json()["text"]
+    changed = re.sub(r"(?m)^sensor:.*$", "sensor: {path: sensors/imager.yaml}", stored)
+    put(client, "run", "s2", changed, base=1)
+    assert client.get(f"{RUN}/check").status_code == 200
+
+    put(client, "sensor", "imager", sensor.replace("center_nm: 865", "center_nm: 10900"), base=1)
+    checked = client.get(f"{RUN}/check")
+    assert checked.status_code == 422
+    (issue,) = checked.json()["issues"]
+    assert (issue["document"], issue["path"]) == ("sensor", "/bands/items/3")
+    assert issue["code"] == "thermal_not_simulated"
+    # every job on a saved run pins its documents, and so checks them, in the same way
+    started = client.post(
+        "/projects/survey/jobs",
+        json={"operation": "test.echo_inputs", "parameters": {}, "run_name": "s2"},
+    )
+    assert started.status_code == 422
+    for said in ("'b4'", "2600 nm", "thermal emission", "remove the band"):
+        assert said in issue["message"]
+        assert said in started.json()["message"]
 
 
 def _edits(client: httpx.Client) -> list[dict[str, object]]:
@@ -270,3 +300,41 @@ def test_a_discarded_comment_only_edit_is_in_the_history(
     assert path.read_text() == saved
     second = client.get(f"{DOCUMENTS}/scene/flat_site", params={"revision": 2}).json()
     assert second["text"] == "# a note\n" + saved
+
+
+def test_a_run_too_large_only_at_full_quality_keeps_its_preview(
+    client: httpx.Client, run: None
+) -> None:
+    """WP-1.17a."""
+    sensor = (
+        "kind: sensor\nschema_version: 0\n"
+        "bands: {type: regular, start_nm: 450, stop_nm: 850, step_nm: 10, fwhm_nm: 12}\n"
+        "camera: {type: gsd, gsd_m: 0.3, swath_m: 4915.2}\n"
+        "platform: {altitude_m: 600000}\n"
+    )
+    put(client, "sensor", "big", sensor)
+    stored = client.get(f"{DOCUMENTS}/run/s2").json()["text"]
+    changed = stored.replace("{preset: sentinel2a_msi}", "{path: sensors/big.yaml}")
+    assert changed != stored
+    put(client, "run", "s2", changed, base=1)
+
+    checked = client.get(f"{RUN}/check")
+    assert checked.status_code == 200, checked.text
+    qualities = checked.json()["qualities"]
+    assert qualities["preview"] == {"can_run": True, "reason": None}
+    assert qualities["full"]["can_run"] is False
+    for part in ("layer 'radiance'", "layer 'surface_reflectance'", "for one layer"):
+        assert part in qualities["full"]["reason"]
+    assert qualities["full"]["reason"].endswith("A preview of this run is possible.")
+    assert client.get(f"{RUN}/plan.png").status_code == 200
+
+
+def test_the_check_says_why_neither_quality_can_start(
+    client: httpx.Client, run: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.17a."""
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "0.001")
+    qualities = client.get(f"{RUN}/check").json()["qualities"]
+    for quality in ("preview", "full"):
+        assert qualities[quality]["can_run"] is False
+        assert "of memory" in qualities[quality]["reason"]

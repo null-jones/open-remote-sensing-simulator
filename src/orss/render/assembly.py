@@ -535,12 +535,17 @@ class ClippedTransfer:
         pixels: valid pixels above the limit at any wavelength.
         removed_k_dir: mean over the image of what was above the limit, sr^-1, ``(n,)``.
         removed_share: the same as a share of the unclipped mean, fraction, ``(n,)``.
+        glinting: the pixels counted in ``pixels``, ``(rows, cols)``.
+        beyond: of those, the pixels at or above :data:`MAX_TRANSFER_VALUE`, which count only
+            up to it in ``removed_k_dir`` and ``removed_share`` (both are then lower bounds).
     """
 
     wavelength_nm: FloatArray
     pixels: int
     removed_k_dir: FloatArray
     removed_share: FloatArray
+    glinting: NDArray[np.bool_]
+    beyond: int = 0
 
 
 class EnvironmentAccumulator:
@@ -564,7 +569,7 @@ class EnvironmentAccumulator:
         rows, cols = image_shape
         self._limit = diffuse_limit
         self._removed = _ExactSum()
-        self._glinting = 0
+        self._beyond = 0
         if rows < 1 or cols < 1 or rows * cols > MAX_IMAGE_PIXELS:
             raise AssemblyMismatchError(
                 f"image_shape must be positive with at most {MAX_IMAGE_PIXELS} pixels, "
@@ -572,6 +577,7 @@ class EnvironmentAccumulator:
             )
         self._shape = (int(rows), int(cols))
         self._covered = np.zeros(self._shape, dtype=np.bool_)
+        self._glinting = None if diffuse_limit is None else np.zeros(self._shape, dtype=np.bool_)
         self._sum = _ExactSum()
         self._count: NDArray[np.int64] | np.int64 = np.int64(0)
         self._grid: FloatArray | None = None
@@ -583,7 +589,8 @@ class EnvironmentAccumulator:
         Raises:
             AssemblyMismatchError: outside the image, overlapping an earlier block, or on
                 another transfer grid or number of sky bases.
-            InvalidTransferError: a value of :data:`MAX_TRANSFER_VALUE` or more.
+            InvalidTransferError: a value of :data:`MAX_TRANSFER_VALUE` or more, except
+                ``K_dir`` with a ``diffuse_limit``: a glint of any size is clipped.
         """
         rows, cols = block.shape
         r0, c0 = block.row_offset, block.col_offset
@@ -615,17 +622,22 @@ class EnvironmentAccumulator:
             stacked = stacked.reshape(-1, channels, n)
             valid = ~np.isnan(stacked).any(axis=1)
             values = np.where(valid[:, np.newaxis, :], stacked, 0.0)
+            if self._limit is not None:
+                # a glint may be brighter than the sum can take: it is clipped, not refused
+                direct = values[:, 0, :]
+                over = direct > self._limit
+                assert self._glinting is not None  # noqa: S101 - made with the limit
+                mask = self._glinting[r0 : r0 + rows, c0 : c0 + cols]
+                mask[part] = over.any(axis=1).reshape(-1, cols)
+                self._beyond += int((direct >= MAX_TRANSFER_VALUE).any(axis=1).sum())
+                summable = np.minimum(direct, np.nextafter(MAX_TRANSFER_VALUE, 0.0))
+                self._removed.add(np.where(over, summable - self._limit, 0.0))
+                values[:, 0, :] = np.minimum(direct, self._limit)
             if (values >= MAX_TRANSFER_VALUE).any():
                 raise InvalidTransferError(
                     f"a transfer value of {float(values.max())!r} is beyond the "
                     f"{MAX_TRANSFER_VALUE:g} that the image mean can sum, even for sun glint"
                 )
-            if self._limit is not None:
-                direct = values[:, 0, :]
-                over = direct > self._limit
-                self._glinting += int(over.any(axis=1).sum())
-                self._removed.add(np.where(over, direct - self._limit, 0.0))
-                values[:, 0, :] = np.minimum(direct, self._limit)
             total.add(values.reshape(len(values), -1))
             count = count + valid.sum(axis=0)
         self._sum.merge(total)
@@ -664,7 +676,15 @@ class EnvironmentAccumulator:
         removed = np.where(np.isfinite(removed), removed, 0.0)
         whole = removed + np.nan_to_num(mean)
         share = removed / np.where(whole > 0, whole, 1.0)
-        return ClippedTransfer(self._grid, self._glinting, removed, share)
+        assert self._glinting is not None  # noqa: S101 - made with the limit
+        return ClippedTransfer(
+            self._grid,
+            int(self._glinting.sum()),
+            removed,
+            share,
+            self._glinting,
+            self._beyond,
+        )
 
     def finalize(
         self,

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from orss.atmosphere.sun import solar_position
+from orss.render.assembly import MAX_TRANSFER_VALUE
 from orss.render.optical_constants import NAMED_CONSTANTS
 from orss.render.setup import sun_angles_deg
 from orss.scene.layered import used_spectra
@@ -31,6 +32,7 @@ from orss.specs.issues import Issue
 
 __all__ = [
     "ILLUSTRATIVE",
+    "assumed_heights_note",
     "brief_notes",
     "key_notes",
     "material_sources",
@@ -272,9 +274,11 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
     brief = f"{pixels} of {total} pixels glint."
     full = [f"{pixels} of {total} pixels glint: brighter than a white matt surface facing the sun."]
     if pixels and record["saturated_pixels"] is not None:
-        text = f"The detector saturated in {record['saturated_pixels']} pixels."
+        text = f"Of these, {record['saturated_pixels']} saturated the detector."
         full.append(text)
         brief += f" {text}"
+    if pixels:
+        full.append("In a pixel that glints the noise estimate can be up to three times too low.")
     if record["caustic_alpha"] is not None:
         full.append(
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
@@ -287,4 +291,26 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
             "The light from the surroundings leaves out what glints above that: up to "
             f"{adjacency['largest_removed_share']:.1%} of the image's mean reflected sunlight."
         )
+        if adjacency["beyond_sum_pixels"]:
+            full.append(
+                f"That share is a lower bound: {adjacency['beyond_sum_pixels']} pixels are "
+                f"brighter than the mean can sum ({MAX_TRANSFER_VALUE:g} per steradian)."
+            )
     return " ".join(full), brief
+
+
+def assumed_heights_note(scene: SceneSpec) -> str | None:
+    """How many of the buildings of a scene built from a map have a height the map does not
+    give, or ``None`` if none or the scene has no provenance."""
+    if scene.provenance is None:
+        return None
+    entries = scene.provenance.objects
+    buildings = [k for k, o in scene.objects.items() if o.semantic_class == "building"]
+    assumed = sum(
+        bool({"height", "level height"} & set(entries[k].assumed))
+        for k in buildings
+        if k in entries
+    )
+    if not assumed:
+        return None
+    return f"{assumed} of {len(buildings)} building heights are assumed."

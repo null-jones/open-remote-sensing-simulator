@@ -7,20 +7,21 @@ import dataclasses
 import json
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
 from orss.io import read_zarr
-from orss.render.assembly import EnvironmentAccumulator
+from orss.render.assembly import ClippedTransfer, EnvironmentAccumulator
 from orss.render.materials import MaterialTable, Specular, constant_curve
 from orss.render.optical_constants import SODA_LIME_GLASS
 from orss.render.scene import compile_scene
 from orss.services.run import live, run_file
 from orss.services.run import renderer as run_renderer
 from orss.services.run.notes import glint_notes
-from orss.services.run.pipeline import execute_run
+from orss.services.run.pipeline import _glint_record, execute_run
 from orss.services.run.plan import load_run, plan_run
 
 from .conftest import RunWriter, plate_scene, sensor_document
@@ -65,8 +66,7 @@ def test_the_summary_and_notes_of_a_run_with_glass(
     assert glint["pixels"] == glint["of_pixels"] == 256
     assert glint["limb_darkening"] == "none"
     assert glint["caustic_alpha"] == 0.1
-    # the run's Earth-Sun distance, not 1 AU
-    assert glint["sun_angular_radius_deg"] == pytest.approx(0.2665, rel=0.02)
+    assert glint["sun_angular_radius_deg"] == pytest.approx(0.2665, abs=1e-4)
     adjacency = glint["adjacency"]
     assert adjacency["limit_sr"] == pytest.approx(1 / math.pi, rel=1e-5)
     assert adjacency["largest_removed_share"] > 0.9
@@ -74,6 +74,107 @@ def test_the_summary_and_notes_of_a_run_with_glass(
     assert any("256 of 256 pixels glint" in note for note in report.brief)
     product = read_zarr(tmp_path / "out" / summary["product"])
     assert product.provenance.extra["glint"]["pixels"] == 256
+
+
+def test_the_disc_has_the_size_it_has_on_the_runs_date(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Early July, near aphelion: 1.0167 AU, so 0.2665 / 1.0167 = 0.2621 degrees."""
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    path = write_run(
+        _mirrored_scene(),
+        sensor_document(pixels=8),
+        acquisition={
+            "time_utc": "2024-07-05T12:00:00Z",
+            "place": {"latitude_deg": 0, "longitude_deg": 0},
+        },
+        samples_per_pixel=4,
+    )
+    run_file(path, tmp_path / "out")
+    glint = json.loads((tmp_path / "out" / "summary.json").read_text())["glint"]
+    assert glint["sun_angular_radius_deg"] == pytest.approx(0.2621, abs=1e-4)
+
+
+def test_with_given_surroundings_no_share_of_the_image_mean_is_reported(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    path = write_run(
+        _mirrored_scene(),
+        sensor_document(pixels=8),
+        surroundings={"reflectance": 0.2, "name": "soil"},
+        samples_per_pixel=4,
+    )
+    run_file(path, tmp_path / "out")
+    glint = json.loads((tmp_path / "out" / "summary.json").read_text())["glint"]
+    assert glint["pixels"] == 64
+    assert glint["adjacency"] is None
+
+
+def test_the_record_counts_pixels_that_glint_and_saturate_at_the_worst_wavelength() -> None:
+    """Four pixels: 0 and 1 glint; 1 saturates in one band only, 2 saturates without
+    glinting. So one pixel both glints and saturates."""
+    saturated = np.zeros((2, 2, 3), bool)
+    saturated[0, 1, 2] = True
+    saturated[1, 0] = True
+    clipped = ClippedTransfer(
+        wavelength_nm=np.array([500.0, 600.0, 700.0]),
+        pixels=2,
+        removed_k_dir=np.array([1.0, 3.0, 2.0]),
+        removed_share=np.array([0.1, 0.5, 0.2]),
+        glinting=np.array([[True, True], [False, False]]),
+    )
+    plan = SimpleNamespace(surroundings=None, camera=SimpleNamespace(rows=2, columns=2))
+    made = SimpleNamespace(
+        clipped=clipped,
+        spectral={"saturated": saturated},
+        renderer=SimpleNamespace(provenance=lambda: {}),
+    )
+    record = _glint_record(plan, made)  # type: ignore[arg-type]
+    assert record is not None
+    assert record["saturated_pixels"] == 1
+    assert record["adjacency"]["wavelength_nm"] == 600.0
+    assert record["adjacency"]["removed_k_dir_sr"] == 3.0
+
+
+def test_glinting_pixels_do_not_set_the_quicklooks_stretch(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pane covers a small square in the middle of a dim plate: it glints in a few per
+    cent of the pixels, more than the 1 % the percentile ignores."""
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    scene = _mirrored_scene()
+    scene["ground"] = {"material": "dim"}
+    scene["materials"]["dim"] = {"reflectance": 0.1}
+    scene["objects"] = {
+        "pane": {
+            "geometry": {"type": "plane", "size_m": [1.5, 1.5]},
+            "transform": {"translation_m": [0, 0, 0.01]},
+            "material": "grey",
+            "semantic_class": "thing",
+            "instance_id": 1,
+        }
+    }
+    run_file(write_run(scene, sensor_document(pixels=16)), tmp_path / "out")
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert 0 < summary["glint"]["pixels"] < 100
+    stretch = summary["quicklook_stretch"]
+    assert stretch["white"] == pytest.approx(0.4)  # the lowest white: the glints set nothing
+    assert "without the glinting pixels" in stretch["description"]
+
+
+def test_a_blurred_runs_glint_record_is_of_the_frame(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blurred run traces a margin around the frame; glint is counted in the frame alone."""
+    monkeypatch.setattr(run_renderer, "compile_scene", _glazed)
+    sensor = sensor_document(pixels=16)
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 1.0}
+    path = write_run(_mirrored_scene(), sensor, samples_per_pixel=4, outputs=["radiance", "dn"])
+    run_file(path, tmp_path / "out")
+    glint = json.loads((tmp_path / "out" / "summary.json").read_text())["glint"]
+    assert glint["pixels"] == glint["of_pixels"] == 256
+    assert 0 <= glint["saturated_pixels"] <= 256
 
 
 def test_a_run_without_glass_says_nothing_about_glint(write_run: RunWriter, tmp_path: Path) -> None:
@@ -121,13 +222,15 @@ def test_the_note_counts_saturated_pixels() -> None:
     record = {
         "pixels": 3,
         "of_pixels": 100,
-        "saturated_pixels": 7,
+        "saturated_pixels": 2,
         "caustic_alpha": None,
         "adjacency": None,
     }
     full, brief = glint_notes(record)
     assert "3 of 100 pixels glint" in full
-    assert "saturated in 7 pixels" in full
-    assert "saturated in 7 pixels" in brief
-    assert "noise estimate" not in full
+    assert "Of these, 2 saturated the detector" in full
+    assert "Of these, 2 saturated the detector" in brief
+    assert "three times too low" in full
     assert "surroundings" not in full
+    record["adjacency"] = {"largest_removed_share": 0.5, "beyond_sum_pixels": 2}
+    assert "lower bound: 2 pixels" in glint_notes(record)[0]

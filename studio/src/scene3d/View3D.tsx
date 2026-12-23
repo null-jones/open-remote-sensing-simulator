@@ -2,9 +2,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 
+import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
+import { defaultSource } from '../lib/sources';
 import { About } from './About';
 import {
   formatLength,
@@ -33,7 +35,6 @@ function useSources(slug: string) {
           params: { path: { slug }, query: { limit: 1000 } },
         }),
       ),
-    refetchInterval: 4_000,
   });
 }
 
@@ -43,14 +44,11 @@ export function View3D(props: { slug: string; kind?: string; name?: string }) {
   const found = (documents.data?.documents ?? []).filter(
     (d) => d.kind === 'scene' || d.kind === 'run',
   );
+  const first = defaultSource(found);
   const source: Source | undefined =
     (kind === 'scene' || kind === 'run') && name
       ? { kind, name }
-      : (found.find((d) => d.kind === 'run') ?? found[0]) &&
-        ({
-          kind: (found.find((d) => d.kind === 'run') ?? found[0])!.kind,
-          name: (found.find((d) => d.kind === 'run') ?? found[0])!.name,
-        } as Source);
+      : first && ({ kind: first.kind, name: first.name } as Source);
 
   if (documents.isPending)
     return (
@@ -100,7 +98,7 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
     queryKey: ['view3d', slug, source.kind, source.name],
     queryFn: () => ask('first'),
     // Saving the document (here or elsewhere) changes the revision, and the picture follows.
-    refetchInterval: (q) => (q.state.error ? 5_000 : 2_500),
+    meta: POLL,
     retry: false,
   });
   const [shownCoarse, setShownCoarse] = useState<string>();
@@ -291,7 +289,9 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   const old = shownLabel && shownLabel !== `${kindLabel} ${label}` ? shownLabel : undefined;
   const step = !data
     ? library.data?.building
-      ? 'Building the material library (only the first time)'
+      ? `Building the material library (only the first time)${
+          library.data.share == null ? '' : `: ${Math.round(library.data.share * 100)}%`
+        }`
       : `Preparing ${kindLabel} ${label}`
     : !model.data || model.data.revision !== data.revision
       ? `Loading the model (${(data.glb_bytes / 1e6).toFixed(1)} MB)`
@@ -300,9 +300,6 @@ function Scene3D({ slug, source, choices }: { slug: string; source: Source; choi
   return (
     <div className="view3d">
       <div className="toolbar">
-        <h1>
-          <span className="muted">3D /</span>
-        </h1>
         <label className="view3d-source">
           <span className="sr">Scene or run shown</span>
           <select
@@ -667,9 +664,11 @@ function AboutScene({ info }: { info: Info }) {
           : 'There is no sun here, so nothing casts a shadow.'}
       </p>
       <p>
-        Colours are those of each reflectance in daylight. At exposure 0 a level surface of
-        reflectance 1 in full sun is white, and one of 0.1 (asphalt) dark grey. One stop up doubles
-        the light and clips what is brightest.
+        Colours are those of each reflectance in daylight. Exposure 0 is about as bright as the
+        simulated picture: a level surface of reflectance 0.4 in full sun is white. One stop up
+        doubles the light and clips what is brightest. The two differ where the picture is mostly
+        much brighter than that, whose own exposure is then lower, and under haze, which the preview
+        does not draw.
       </p>
       <p>
         The ground is drawn {formatLength(ground.extent_m[2] - ground.extent_m[0])} by{' '}

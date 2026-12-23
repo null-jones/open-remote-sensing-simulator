@@ -78,6 +78,11 @@ class RecipeParams(BaseModel):
         "measured. 'measured': material classes and ids of the material pack where one "
         "exists; the rest stays illustrative.",
     )
+    glossy: bool = Field(
+        default=False,
+        description="Glass windows and bare galvanised metal (roofs, lamp posts) that reflect "
+        "sun and sky, from tables of optical constants. Slower; off, they are matte.",
+    )
     classes: dict[str, str] | None = Field(
         default=None,
         description="With spectra='measured': bind a role to another material class "
@@ -142,9 +147,18 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "leaves": (0.03, 0.045, 0.100, 0.055, 0.46, 0.30, 0.16, 0.08),
     "roof": (0.10, 0.13, 0.16, 0.19, 0.24, 0.28, 0.25, 0.22),
     "metal": (0.20, 0.24, 0.26, 0.28, 0.30, 0.33, 0.32, 0.30),
+    # roofs and walls, drawn by hand like the rest; measured classes where the pack has them
+    "roof_shingle": (0.05, 0.06, 0.07, 0.08, 0.11, 0.14, 0.12, 0.10),
+    "roof_tile": (0.05, 0.07, 0.11, 0.20, 0.30, 0.38, 0.30, 0.24),
+    "roof_slab": (0.13, 0.16, 0.20, 0.23, 0.27, 0.33, 0.30, 0.27),
+    "roof_bitumen": (0.035, 0.040, 0.045, 0.050, 0.065, 0.080, 0.075, 0.065),
+    "roof_membrane": (0.30, 0.48, 0.55, 0.57, 0.58, 0.45, 0.30, 0.24),
+    "roof_gravel": (0.12, 0.16, 0.21, 0.24, 0.28, 0.33, 0.28, 0.25),
+    "roof_metal": (0.22, 0.28, 0.31, 0.32, 0.34, 0.38, 0.34, 0.30),
+    "wall_brick": (0.05, 0.07, 0.11, 0.24, 0.34, 0.42, 0.34, 0.28),
+    "wall_render": (0.30, 0.45, 0.55, 0.60, 0.62, 0.55, 0.40, 0.32),
+    "wall_timber": (0.20, 0.35, 0.42, 0.46, 0.50, 0.45, 0.28, 0.22),
     "glass": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
-    "windscreen": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
-    "side_window": (0.07, 0.085, 0.080, 0.070, 0.060, 0.045, 0.040, 0.035),
     "car_dirt": (0.08, 0.11, 0.15, 0.20, 0.27, 0.36, 0.31, 0.27),
     "car_white": (0.35, 0.58, 0.63, 0.64, 0.63, 0.40, 0.20, 0.15),
     "car_black": (0.030, 0.032, 0.032, 0.033, 0.040, 0.050, 0.050, 0.050),
@@ -199,21 +213,49 @@ MEASURED: dict[str, str] = {
     "grass_dry": "surface.dry_grassland",
     "thatch": "vegetation.dry_litter",
     "leaves": "vegetation.leaf_broadleaf",
+    "roof_shingle": "roof.asphalt_shingle",
+    "roof_tile": "roof.clay_tile",
+    "roof_slab": "roof.concrete_tile",
+    "roof_bitumen": "roof.bitumen_membrane",
+    "roof_metal": "metal.painted",
+    "wall_brick": "wall.brick",
 }
 """Roles that have measured spectra; all others stay illustrative."""
 
-NATURAL = ("soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves")
+NATURAL = (
+    "soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves",
+    "roof_shingle", "roof_tile", "roof_slab", "roof_bitumen", "roof_metal", "wall_brick",
+)  # fmt: skip
 """The roles drawn from measured classes by default: the illustrative greens look blue."""
 
 
-GLAZING: dict[str, Document] = {
+# Roughness is GGX alpha. Glass 0.01 is the sharpest the renderer takes beside a mirror: float
+# glass is flat to about 1 mrad, far sharper still. No published alpha was found for weathered or
+# hot-dip galvanised steel; 0.35 is a choice that keeps it from mirroring (docs/recipes.md).
+_METAL_ROUGHNESS = 0.35
+
+
+def _glass(tint: str, thickness_mm: float) -> Document:
+    return {"type": "glass", "glass": tint, "thickness_mm": thickness_mm, "roughness": 0.01}
+
+
+_ZINC: Document = {"type": "metal", "metal": "zinc", "roughness": _METAL_ROUGHNESS}
+
+GLOSSY: dict[str, Document] = {
     # thicknesses are assumptions: 4 mm for windows, 5 mm (laminated) for windscreens; the
     # tint of car side windows (green) is the common one, not a measurement of a model
-    "glass": {"type": "glass", "glass": "clear", "thickness_mm": 4.0},
-    "windscreen": {"type": "glass", "glass": "clear", "thickness_mm": 5.0},
-    "side_window": {"type": "glass", "glass": "green", "thickness_mm": 4.0},
+    "glass": _glass("clear", 4.0),
+    "windscreen": _glass("clear", 5.0),
+    "side_window": _glass("green", 4.0),
+    # galvanised steel is zinc to the light; new zinc, so brighter than weathered posts
+    "galvanised": _ZINC,
+    "roof_metal": _ZINC,
+    "lamp_post": _ZINC,
 }
-"""The roles that are glass, unless a run of the recipe names a class for them."""
+"""The roles that are glass or bare metal with ``glossy``, unless ``classes`` names a class."""
+
+_MATTE = {"windscreen": "glass", "side_window": "glass", "lamp_post": "metal"}
+"""Roles told apart only for ``glossy``: the matte role each is without it."""
 
 
 class Materials:
@@ -226,13 +268,15 @@ class Materials:
         self._classes = params.classes or {}
         if params.classes and params.spectra == "illustrative":
             raise InvalidRecipeParameterError("classes", "needs spectra='natural' or 'measured'")
-        unknown = sorted(set(self._classes) - set(_ILLUSTRATIVE))
+        roles = {*_ILLUSTRATIVE, *_MATTE}
+        unknown = sorted(set(self._classes) - roles)
         if unknown:
             raise InvalidRecipeParameterError(
                 "classes",
                 f"has no role {unknown[0][:40]!r}; the roles are "
-                f"{', '.join(sorted(_ILLUSTRATIVE))}",
+                f"{', '.join(sorted(roles))}",
             )
+        self._glossy = params.glossy
         self._measured = params.spectra == "measured"
         self._roles = {
             "measured": MEASURED,
@@ -266,13 +310,19 @@ class Materials:
             self.illustrative.append(key)
         return key
 
+    def bare(self, role: str) -> bool:
+        """Whether the role is glass or bare metal, which have no brightness to vary."""
+        return self._glossy and role in GLOSSY and role not in self._classes
+
     def __call__(self, role: str) -> str:
         """The id of the material of a role, adding it to the table."""
+        if not self._glossy and role not in self._classes:
+            role = _MATTE.get(role, role)
         if role in self._ids:
             return self._ids[role]
         source = self._classes.get(role, self._roles.get(role))
-        if source is None and role in GLAZING:
-            self.table[role] = dict(GLAZING[role])
+        if self.bare(role):
+            self.table[role] = dict(GLOSSY[role])
             self._ids[role] = role
             return role
         if source is None:

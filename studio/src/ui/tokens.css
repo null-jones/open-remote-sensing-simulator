@@ -15,6 +15,7 @@
   --ui-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --ui-text-s: 13px; /* the smallest there is */
   --ui-text: 14px;
+  --ui-text-main: 17px; /* on the one main button */
   --ui-text-l: 18px;
   --ui-text-xl: 36px; /* the one figure a screen is about */
 
@@ -25,6 +26,8 @@
   --ui-5: 24px;
   --ui-radius: 6px;
   --ui-control: 32px; /* height of a control; 40px on a phone */
+  --ui-top: 46px; /* height of the bar above a stage */
+  --ui-rail: 76px; /* width of the stage rail */
 
   --ui-quick: 120ms; /* a control answering */
   --ui-move: 200ms; /* something changing place */
@@ -61,7 +64,7 @@
   --ui-bg: #e9e9e9;
   --ui-panel: #f6f6f6;
   --ui-raised: #ffffff;
-  --ui-chosen: #ffffff;
+  --ui-chosen: #e2e2e2;
   --ui-line: #d2d2d2;
   --ui-edge: #7d7d7d;
   --ui-ink: #1a1a1a;

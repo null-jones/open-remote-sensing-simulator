@@ -18,6 +18,7 @@ from orss.services.run.pipeline import (
     execute_run,
 )
 from orss.services.run.plan import load_run, plan_run
+from orss.services.run.product import require_product
 from orss.services.run.renderer import RenderBackend
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle
 
@@ -96,7 +97,10 @@ def run_file(
         check_output(Path(output_dir).resolve(), overwrite)
     if progress:
         progress(0.0, "reading the documents")
-    estimate = estimate_run(load_run_bundle(Path(run_path)), preview=preview)
+    documents = load_run_bundle(Path(run_path))
+    require_product(documents, preview=preview)
+    scene_dir = Path(run_path).parent / documents.run.scene.path.rpartition("/")[0]
+    estimate = estimate_run(documents, preview=preview, scene_dir=scene_dir)
     check_resources(estimate, Path(output_dir).resolve())
     if on_estimate:
         on_estimate(estimate)

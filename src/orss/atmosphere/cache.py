@@ -104,6 +104,7 @@ from orss.atmosphere.model import (
     Backend,
     SunViewGeometry,
 )
+from orss.atmosphere.views import INTERPOLATED_NOTE, ViewNode
 from orss.core import SpectralGrid
 from orss.errors import (
     AtmosphereError,
@@ -241,6 +242,21 @@ def _entry_arrays(
     arrays[_GRID_MEMBER] = np.ascontiguousarray(tables.grid.wavelength_nm, dtype=_F8)
     arrays[_METADATA_MEMBER] = np.frombuffer(text.encode("utf-8"), dtype=np.uint8)
     return arrays
+
+
+def _check_storable(tables: AtmosphereTables, view_node: tuple[int, int, int] | None) -> None:
+    """Only tables that are what their key says are stored."""
+    if INTERPOLATED_NOTE in tables.approximation:
+        raise CacheKeyError(
+            "tables interpolated between views are not stored: under this key they would stand "
+            "in for a solution"
+        )
+    if view_node is None:
+        return
+    _, zenith_index, azimuth_index = view_node
+    node = ViewNode(zenith_index, azimuth_index)
+    if node.geometry(tables.geometry) != tables.geometry:
+        raise CacheKeyError(f"the tables' view is not that of {node}: {tables.geometry}")
 
 
 class TableCache:
@@ -437,10 +453,13 @@ class TableCache:
 
         Raises:
             CacheEntryPathError: the entry path is a symlink.
-            CacheKeyError: the backend name or version cannot be encoded as UTF-8.
+            CacheKeyError: the backend name or version cannot be encoded as UTF-8; the tables
+                are interpolated between views; or ``view_node`` is not the node of the tables'
+                view.
             CacheStoreError: the file system refused the write (disk full, permission
                 denied, ...); the original ``OSError`` is ``__cause__``.
         """
+        _check_storable(tables, view_node)
         backend_class = backend_class_name(backend)
         key = cache_key(
             tables.backend_name,

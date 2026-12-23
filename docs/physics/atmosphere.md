@@ -947,7 +947,7 @@ tests.
 The solves at a wavelength (or gas point) do not depend on the direction of view: PythonicDISORT
 returns a function of `mu`, optical depth and `phi`. `compute_views` evaluates it at the lattice
 of `orss.atmosphere.views` (view zenith 0, 5, ..., 75 degrees; relative azimuth
-`view - sun` 0, 30, ..., 180 degrees, the rest following by symmetry about the principal plane)
+`view - sun` 0, 7.5, 15, 30, ..., 150, 165, 172.5, 180 degrees, the rest following by symmetry about the principal plane)
 and returns ordinary tables for the nodes asked for. Irradiances, the sky and the spherical
 albedo are shared; path radiance, the upward transmittances and, with gases, the two-way,
 adjacency and coupling products differ from node to node.
@@ -957,3 +957,76 @@ evaluation differs from a single one only in rounding), so a node has its own ca
 stands in for a single view. The whole lattice is evaluated whichever nodes are asked for, so a
 node's bytes do not depend on the request. Nodes above 70 degrees lie outside the range of the
 plane-parallel solution and serve interpolation only. `compute` itself is unchanged.
+
+### Between the nodes
+
+`view_stencil` and `interpolate_tables` use a cubic Hermite in view zenith and relative azimuth,
+four nodes each way, with slopes from the parabola through a node and its neighbours (on equal
+spacing Catmull-Rom; Keys 1981, IEEE Trans. ASSP 29, 1153), so values pass through the nodes and
+the first derivative has no jump. Through nadir the stencil continues at the azimuth 180 degrees
+away, and at relative azimuth 0 and 180 it is mirrored. At zenith 0 one
+node is used, so nothing depends on the azimuth there. The blended variables are:
+
+* `T_up`: `-mu ln T_up`, the vertical depth, which does not change with view without gas lines;
+* path radiance, `t_d`, adjacency and diffuse coupling: the logarithm;
+* two-way products and direct coupling: the logarithm of their ratio to `T_up`.
+
+Where a stencil holds a zero the values are blended and kept at zero or more.
+`T_up` and `T_up + t_d` stay at most 1; two-way products stay at most their un-attenuated values.
+The weights include negative ones, so these bounds are imposed and not automatic.
+
+The atmosphere is plane-parallel and the aerosol phase function Henyey-Greenstein, so there is
+no sharp hot spot: the backscatter direction is smooth. With both zeniths at most 70 degrees the
+upwelling scattering angle is at least 40 degrees, so the forward peak of the aerosol itself
+never enters the path radiance. Surface glint is computed per pixel and is not interpolated.
+
+**Error against `compute`**, path radiance, relative. The largest errors are on the side away from
+the sun at large view zenith, with little aerosol, at long wavelengths and a low sun. With the
+shipped aerosol types (g up to 0.76; AOD 0.1 and 0.5; sun 65 and 70 degrees; sensor at 3 km and
+in space; 450, 865 and 2300 nm; eight views chosen for the worst places):
+
+| view zenith, relative azimuth | 69, 170 | 68, 172.5 | 69, 157 | 69, 8 | 57.5, 172.5 |
+|---|---|---|---|---|---|
+| percent | 0.07 | 0.05 | 0.17 | 0.06 | 0.01 |
+
+At (69, 170) a lattice without the azimuths at 172.5 and 7.5 is 0.40 percent off (maritime, sun
+70, 2300 nm), which is why they are there. On views drawn at random, with a lattice of 15 degrees
+throughout (840 comparisons, sun 30 to 70), path radiance was within 0.14 percent, `t_d` 0.05 and
+`T_up + t_d` 0.03; those samples missed the worst place. `T_up` and the two-way products are
+exact to rounding without gas lines.
+
+With the HITRAN table in O2, water and CO2 bands (two cases, 16 views, a small sample), maximum /
+95th percentile: `T_up` 0.04 / 0.004, path radiance 0.13 / 0.12, `t_d` 0.08 / 0.04, two-way direct
+0.06 / 0.006, adjacency 0.14 / 0.04, direct coupling 0.39 / 0.03. The total two-way sky term is
+within 0.07 percent (independent review). Single sky shapes can be off far more (0.69 percent
+seen) while carrying under 0.001 percent of the light.
+
+**Sharp aerosol.** Above `|g|` 0.85 the streams do not resolve the forward peak: interpolation
+is off by up to 20 percent at 0.95 and `compute` itself by about 8 percent. `compute_views`
+refuses such a state and `compute` says so in its `approximation`. No aerosol type offered
+exceeds 0.76.
+
+### Pixel geometry and control points
+
+`orss.render.view_geometry` meets each pixel's ray with a sphere (mean radius 6 371 008.8 m) at
+the height of what the pixel sees, and gives the angles from the vertical there, the range and
+the pixel's size on the ground. The one sun of the image is seen from each point's own vertical.
+The camera's distance is `sqrt((R cos z)^2 + h^2 + 2Rh) - R cos z` where the flat `h / cos z`
+differs by more than 0.1 %: a satellite 30 degrees off nadir at 600 km is 1.7 % nearer than on
+a flat Earth. Aircraft keep their bytes except at steep views (10 km beyond about 49 degrees,
+3 km beyond about 65). Refraction and the scene's own curvature are not
+modelled (the ground is the target's tangent plane).
+
+Tables are to be formed at control points of the image at most 1 degree apart in view direction
+as seen from the ground, each point from its own vertical (from 35 786 km that angle changes
+nine times faster than the angle at the camera), and blended bilinearly between them.
+Measured against interpolation at the cell's middle and edge middles
+(two atmospheres, sun 30 and 70 degrees, 65 cell centres each, turned at random; 450, 670 and
+1650 nm; no gas), maximum / 95th percentile in percent:
+
+| Spacing | path radiance | `T_up` | `t_d` |
+|---|---|---|---|
+| 1 degree | 0.11 / 0.04 | 0.12 / 0.02 | 0.02 / 0.01 |
+| 2 degrees | 0.43 / 0.16 | 0.46 / 0.07 | 0.08 / 0.04 |
+
+The maxima are at view zenith 60 to 70; below 45 degrees 2 degrees of spacing gives 0.18.

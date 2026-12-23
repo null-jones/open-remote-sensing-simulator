@@ -146,6 +146,24 @@ def test_c1_the_product_is_the_same_bytes_with_the_preview_on_and_off(
     assert orders[0] == orders[1]
 
 
+def test_a_blurred_run_has_the_same_products_with_the_preview_and_says_it_is_without_blur(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """With blur the renderer traces a margin: the pictures get the frame's part of each tile."""
+    sensor = sensor_document()
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 0.8}
+    path = write_run(varied_scene(), sensor, samples_per_pixel=16)
+    sink = Sink()
+    _execute(path, tmp_path / "off", None)
+    _execute(path, tmp_path / "on", sink)
+    assert not sink.lines
+    last = sink.pictures[-1][1]
+    assert last.without_blur
+    assert set(last.tiles) == {"finished"}
+    assert last.samples_done == last.samples_total
+    assert files_of(tmp_path / "on") == files_of(tmp_path / "off")
+
+
 def layered_scene() -> dict[str, Any]:
     """Worn surfaces: two materials and a painted line on the ground, a blend on a panel."""
     scene = varied_scene()
@@ -681,6 +699,12 @@ def test_c1_the_variant_shares_nothing_the_run_reports(
     traced = dict(renderer.renderer._truncated)
     record = json.dumps(renderer.provenance(), sort_keys=True, default=str)
     other = renderer.variant(plan.camera, 1, 5, plan.transfer_nm)
+    # whatever a renderer collects into, now or later, the preview has its own
+    collected = {
+        k: v for k, v in vars(renderer.renderer).items() if isinstance(v, dict | list | set)
+    }
+    assert collected
+    assert [k for k, v in collected.items() if vars(other.renderer)[k] is v] == []
     for window in other.windows():
         other.render(window)
     other.renderer._notes.append("only the preview's")

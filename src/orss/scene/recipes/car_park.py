@@ -20,10 +20,8 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal
 
 import numpy as np
-from pydantic import Field
 
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes import _grass
@@ -31,7 +29,6 @@ from orss.scene.recipes._common import (
     Document,
     Materials,
     Point,
-    RecipeParams,
     curve,
     description,
     mm,
@@ -40,108 +37,52 @@ from orss.scene.recipes._common import (
     stream,
     xy,
 )
+from orss.scene.recipes._parking import (
+    BROKEN,
+    KERB_HEIGHT_M,
+    LINE_M,
+    CarParkParams,
+    accessible_bays,
+)
+from orss.scene.recipes._parking import CAR_TYPES as _CARS
+from orss.scene.recipes._parking import CLEARANCE_M as _CLEARANCE_M
+from orss.scene.recipes._parking import CRACK_AREA as _CRACK_AREA
+from orss.scene.recipes._parking import FLEET_MIX as _MIX
+from orss.scene.recipes._parking import FLEET_PAINTS as _PAINTS
+from orss.scene.recipes._parking import VEHICLE_WORDS as _MODELS
+from orss.scene.recipes._parking import Standard as _Standard
+from orss.scene.recipes._parking import asphalt_surface as _asphalt
+from orss.scene.recipes._parking import crack_fill as _crack
+from orss.scene.recipes._parking import engine_at_back as _engine_at_back
+from orss.scene.recipes._parking import model_shares as _model_shares
+from orss.scene.recipes._parking import oil_drips as _oil_layers
+from orss.scene.recipes._parking import paint_arrow as _arrow
+from orss.scene.recipes._parking import paint_segment as _segment
+from orss.scene.recipes._parking import paler_asphalt as _paler
+from orss.scene.recipes._parking import parametric_tree as _tree
+from orss.scene.recipes._parking import parked_car as _car
+from orss.scene.recipes._parking import patch_asphalt as _patch
+from orss.scene.recipes._parking import vehicle_models as _models
+from orss.scene.recipes._parking import wear_ageing as _ageing
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
+from orss.scene.recipes.parking.document import build_layout
 
-LINE_M = 0.1
 MARGIN_M = 0.3
 WALKWAY_M = 2.0
 FOOTWAY_M = 2.4
 THROAT_M = 6.0
 KERB_M = 0.15
-KERB_HEIGHT_M = 0.12
-BROKEN = 0.25
-_CRACK_AREA = 0.71
-"""Area of a crack field over width times its nominal length: its cracks taper to their ends,
-and their widths vary. Measured on the field (0.66 to 0.72 for spacings of 0.8 to 6 m)."""
 """Share of a crack's length that is missing (the field's default)."""
-MAX_BAYS = 400
 _SURROUND_M = 8.0
 _BUILDING_DEPTH_M = 6.0
-
-
-@dataclass(frozen=True)
-class _Standard:
-    bay_width_m: float
-    bay_depth_m: float
-    aisle_m: float
-    hatch_m: float
-    keeps_left: bool
 
 
 STANDARDS = {
     "uk": _Standard(2.4, 4.8, 6.0, 1.2, True),
     "us": _Standard(2.74, 5.49, 7.3, 1.52, False),
+    "nl": _Standard(2.5, 5.13, 6.0, 1.0, False),
 }
-
-
-class CarParkParams(RecipeParams):
-    """Parameters of :func:`car_park`. ``None`` overrides follow ``condition``."""
-
-    bays: int = Field(default=60, ge=4, le=MAX_BAYS, description="Number of parking bays.")
-    rows: int | None = Field(
-        default=None,
-        ge=1,
-        le=12,
-        description="Rows of bays. Default: whatever makes the lot about 1.4 times as wide "
-        "as deep.",
-    )
-    standard: Literal["uk", "us"] = Field(default="uk", description="Bay and aisle sizes.")
-    occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
-    glazing: bool = Field(default=True, description="Draw windscreens and rear windows.")
-    paint_left: float | None = Field(
-        default=None, ge=0.17, le=1, description="Share of the line paint still there."
-    )
-    ageing: float | None = Field(
-        default=None, ge=0, le=1, description="Share of the asphalt that has weathered pale."
-    )
-    crack_m_per_m2: float | None = Field(
-        default=None, ge=0, le=2, description="Length of linear crack per square metre."
-    )
-    sealed_share: float | None = Field(
-        default=None, ge=0, le=1, description="Share of the crack length that is sealed."
-    )
-    patch_share: float | None = Field(
-        default=None, ge=0, le=0.6, description="Share of the area that is repair patches."
-    )
-    oil_bay_share: float | None = Field(
-        default=None, ge=0, le=1, description="Share of bays with an oil stain."
-    )
-    tyre_tracks: float | None = Field(
-        default=None, ge=0, le=1, description="Strength of the wheel tracks in the aisles."
-    )
-    kerb_dirt: float | None = Field(
-        default=None, ge=0, le=1, description="Cover of dirt along the kerbs."
-    )
-    dirt: float | None = Field(
-        default=None, ge=0, le=1, description="Cover of dirt away from kerbs and drains."
-    )
-    weeds: float | None = Field(
-        default=None, ge=0, le=1, description="Cover of weeds and moss along the kerbs."
-    )
-    litter_per_100m2: float | None = Field(
-        default=None, ge=0, le=20, description="Pieces of litter per 100 square metres."
-    )
-    car_dirt: float | None = Field(
-        default=None, ge=0, le=1, description="Most dirt on a car (each has its own amount)."
-    )
-
-
-def accessible_bays(bays: int) -> int:
-    """ADA 2010 table 208.2 up to 500 spaces."""
-    for limit, count in (
-        (25, 1),
-        (50, 2),
-        (75, 3),
-        (100, 4),
-        (150, 5),
-        (200, 6),
-        (300, 7),
-        (400, 8),
-    ):
-        if bays <= limit:
-            return count
-    return 9
 
 
 @dataclass(frozen=True)
@@ -325,10 +266,6 @@ def layout(params: CarParkParams) -> Layout:
 # --------------------------------------------------------------------------- strokes
 
 
-def _segment(a: Point, b: Point, width: float = LINE_M) -> Document:
-    return {"type": "segment", "start_m": xy(*a), "end_m": xy(*b), "width_m": mm(width)}
-
-
 def _hatching(zone: tuple[float, float, float, float]) -> list[Document]:
     """Diagonal lines at 45 degrees inside a transfer zone, 0.6 m apart."""
     x0, x1, y_open, y_back = zone
@@ -372,13 +309,6 @@ def _wheelchair(bay: Bay) -> list[Document]:
         },
         {"type": "segment", "start_m": at(-0.04, 0.2), "end_m": at(0.28, 0.2), "width_m": 0.1},
     ]
-
-
-def _arrow(x: float, y: float, heading: float) -> Document:
-    """An arrow 2.4 m long centred on ``(x, y)``."""
-    turn = math.radians(heading)
-    tail = (x - 1.2 * math.cos(turn), y - 1.2 * math.sin(turn))
-    return {"type": "arrow", "tail_m": xy(*tail), "rotation_deg": heading, "length_m": 2.4}
 
 
 def _aisle_marks(plan: Layout) -> list[Document]:
@@ -469,36 +399,6 @@ def _footprint(x0: float, y0: float, x1: float, y1: float) -> Document:
     return {"center_m": xy((x0 + x1) / 2, (y0 + y1) / 2), "size_m": xy(x1 - x0, y1 - y0)}
 
 
-def _ageing(params: CarParkParams) -> float:
-    """How far the asphalt has weathered from dark (0) towards pale (1)."""
-    return pick(params.ageing, params.condition, 0.3, 0.7)
-
-
-def _asphalt(use: Materials, ageing: float) -> str:
-    if use.measured:
-        return use("asphalt_aged" if ageing >= 0.5 else "asphalt_dark")
-    return use.tone("asphalt", "asphalt_dark", "asphalt_aged", ageing)
-
-
-def _paler(use: Materials, ageing: float) -> str:
-    """Polished by wheels."""
-    if use.measured:
-        return use("asphalt_aged")
-    return use.tone("asphalt_polished", "asphalt_dark", "asphalt_aged", ageing, 1.15)
-
-
-def _patch(use: Materials, ageing: float) -> str:
-    """Newer than what is round it."""
-    if use.measured:
-        return use("asphalt_dark")
-    return use.tone("asphalt_patch", "asphalt_dark", "asphalt_aged", ageing, 0.90)
-
-
-def _crack(use: Materials, ageing: float) -> str:
-    """The shaded inside of a crack."""
-    return use.tone("crack_shade", "asphalt_dark", "asphalt_aged", ageing, 0.55)
-
-
 def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
     c = params.condition
     std = plan.standard
@@ -579,22 +479,6 @@ def _layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Documen
                         "distance_m": 1.2, "fade_m": 0.4}]}
         )  # fmt: skip
     return layers
-
-
-def _oil_layers(
-    params: CarParkParams, plan: Layout, use: Materials, stains: list[list[float]]
-) -> list[Document]:
-    if not stains:
-        return []
-    size = curve(params.condition, 0.35, 0.6, new=0.15)
-    return [
-        {"type": "spots", "name": "oil_drips", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(size), mm(2 * size)], "strength": [0.12, 0.35], "softness": 1.0,
-         "droplets": 16, "scatter_m": 0.25},
-        {"type": "spots", "name": "oil_stains", "material": use("oil"), "centers_m": stains,
-         "diameter_m": [mm(0.5 * size), mm(size)], "strength": [0.5, 0.95], "softness": 0.6,
-         "droplets": 6, "scatter_m": 0.15},
-    ]  # fmt: skip
 
 
 def _concrete_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[Document]:
@@ -768,76 +652,8 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
     return layers
 
 
-@dataclass(frozen=True)
-class _CarType:
-    name: str
-    size: tuple[float, float, float]
-    share: float
-
-
-_CARS = (
-    _CarType("hatchback", (4.15, 1.78, 1.5), 0.35),
-    _CarType("saloon", (4.6, 1.82, 1.45), 0.25),
-    _CarType("suv", (4.5, 1.9, 1.7), 0.3),
-    _CarType("van", (4.7, 1.9, 1.95), 0.1),
-)
-_PAINTS = {
-    "uk": (("car_grey", 0.26), ("car_white", 0.25), ("car_black", 0.22), ("car_blue", 0.10),
-           ("car_silver", 0.09), ("car_red", 0.05), ("car_brown", 0.01), ("car_green", 0.01),
-           ("car_yellow", 0.01)),
-    "us": (("car_white", 0.31), ("car_grey", 0.21), ("car_black", 0.19), ("car_blue", 0.10),
-           ("car_red", 0.07), ("car_silver", 0.08), ("car_brown", 0.015), ("car_green", 0.01),
-           ("car_yellow", 0.015)),
-}  # fmt: skip
-"""Shares of paint colours for Europe (``uk``) and North America (``us``), from the Axalta
-Global Automotive Color Popularity Report 2025 as reported by two trade sites. Europe: grey
-26 %, white 25 %, black 22 % (pcimag.com/articles/114283). North America: white 31 %, grey 21 %,
-black 19 %, blue 10 %, silver 8 %, red 7 % (autobodynews.com/news/
-what-axaltas-2025-color-data-reveals-about-refinish-complexity). The other shares are chosen to
-make up the rest. These are shares of new cars, not of parked ones."""
-
-_MODELS = {
-    "hatchback": ("hatchback_city", "hatchback_compact", "hatchback_supermini"),
-    "saloon": ("saloon_compact", "saloon_midsize"),
-    "estate": ("estate_midsize", "estate_large_1980s"),
-    "suv": ("suv_compact", "suv_large", "offroad_short"),
-    "mpv": ("mpv_large",),
-    "van": ("van_full_size", "van_panel_large"),
-    "pickup": ("pickup_extended_cab", "pickup_dual_rear_wheel"),
-    "coupe": ("coupe_fastback", "sports_car_mid_engine"),
-    "truck": ("truck_service_pickup", "truck_box_cabover", "truck_box_cabover_deflector"),
-}
-_MIX = {
-    "uk": {"hatchback": 0.44, "saloon": 0.12, "estate": 0.11, "suv": 0.22, "mpv": 0.04,
-           "van": 0.05, "coupe": 0.012, "pickup": 0.005, "truck": 0.003},
-    "us": {"saloon": 0.21, "suv": 0.42, "pickup": 0.18, "hatchback": 0.07, "estate": 0.02,
-           "mpv": 0.04, "van": 0.03, "coupe": 0.027, "truck": 0.003},
-}  # fmt: skip
-"""Shares of kinds of vehicle in a European and a North American car park, chosen."""
 VEHICLE_KINDS: Mapping[str, tuple[str, ...]] = MappingProxyType(_MODELS)
 """The library's vehicle models the recipe parks, by kind."""
-_OVERHANG_M = 0.7
-"""How far a long vehicle may stick out of its bay into the aisle (chosen)."""
-_CLEARANCE_M = 0.02
-"""Least width of the bay a footprint leaves free, so that neighbours never touch."""
-
-
-def _models(library: AssetLibrary | None, std: _Standard, pixel_m: float) -> dict[str, list[Asset]]:
-    """The library's vehicles of each kind that fit a bay."""
-    if library is None:
-        return {}
-    out = {}
-    for kind, ids in _MODELS.items():
-        fitting = [
-            a
-            for a in (library.get(i, pixel_m) for i in ids)
-            if a is not None
-            and a.length_m <= std.bay_depth_m + _OVERHANG_M
-            and a.width_m <= std.bay_width_m - _CLEARANCE_M
-        ]
-        if fitting:
-            out[kind] = fitting
-    return out
 
 
 def _popularity(plan: Layout, seed: int, effect: str) -> list[int]:
@@ -854,11 +670,6 @@ def _popularity(plan: Layout, seed: int, effect: str) -> list[int]:
     return [n for _, n in sorted(weighted)]
 
 
-def _engine_at_back(seed: int, bays: int) -> np.ndarray:
-    """Whether each bay is usually parked in nose first (so the engine is at its back)."""
-    return stream(seed, "nose").random(bays) < 0.7
-
-
 def _stains(params: CarParkParams, plan: Layout) -> list[list[float]]:
     share = params.oil_bay_share
     if share is None:
@@ -872,26 +683,6 @@ def _stains(params: CarParkParams, plan: Layout) -> list[list[float]]:
         end, other = (bay.y_back, bay.y_open) if at_back[n] else (bay.y_open, bay.y_back)
         out.append(xy((bay.x0 + bay.x1) / 2, end + math.copysign(1.0, other - end)))
     return out
-
-
-_MODEL_CAP = 0.2
-"""No one model is expected to make up more of the cars than this, when at least five qualify
-(chosen)."""
-
-
-def _model_shares(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> list[float]:
-    """The probability of each model, in the order of ``models``: its kind's share split among
-    the models of that kind, then capped, the excess going to the others."""
-    raw = np.array([mix[kind] / len(found) for kind, found in models.items() for _ in found])
-    shares = raw / raw.sum()
-    cap = max(_MODEL_CAP, 1.0 / len(shares))
-    capped = np.zeros(len(shares), dtype=bool)
-    while bool((shares > cap + 1e-12).any()):
-        capped |= shares > cap
-        rest = raw[~capped]
-        shares = np.full(len(raw), cap)
-        shares[~capped] = rest * (1.0 - cap * capped.sum()) / rest.sum()
-    return [float(s) for s in shares]
 
 
 def _mix_note(models: Mapping[str, list[Asset]], mix: Mapping[str, float]) -> list[str]:
@@ -963,62 +754,19 @@ def _cars(
         if 2 * reach_y > abs(bay.y_back - bay.y_open):  # it sticks out into the aisle
             y = bay.y_back - math.copysign(reach_y, bay.y_back - bay.y_open)
         name = f"car_{number:03d}"
-        role = paints[paint[index]][0]
-        amount = round(float(most * soil[index]), 3)
-        if asset is not None:
-            entry = mesh_object(
-                asset, params.pixel_m, use, (x, y, 0.0), heading, "vehicle", paint=role
-            )
-            if amount > 0:
-                entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
-            objects.append((name, entry))
-            continue
-        material = use(role)
-        if params.glazing:
-            surface = f"surface_{name}"
-            ahead = (math.cos(turn), math.sin(turn))
-            aside = (-ahead[1], ahead[0])
-
-            def pane(
-                along: float,
-                depth: float,
-                x: float = x,
-                y: float = y,
-                ahead: Point = ahead,
-                aside: Point = aside,
-                width: float = width,
-                length: float = length,
-            ) -> Document:
-                cx, cy = x + ahead[0] * along * length, y + ahead[1] * along * length
-                half = width / 2 - 0.15
-                return _segment(
-                    (cx - aside[0] * half, cy - aside[1] * half),
-                    (cx + aside[0] * half, cy + aside[1] * half),
-                    depth,
-                )
-
-            glass = [pane(0.16, 0.17 * length)]
-            glass.append(pane(-0.3 if car.name != "saloon" else -0.22, 0.1 * length))
-            surfaces[surface] = {
-                "type": "layered",
-                "base": {"material": material},
-                "layers": [
-                    {"type": "markings", "name": "glazing", "material": use("windscreen"),
-                     "strokes": glass}
-                ],
-            }  # fmt: skip
-            material = surface
-        entry = {
-            "geometry": {"type": "box", "size_m": [length, width, height]},
-            "transform": {
-                "translation_m": [mm(x), mm(y), mm(height / 2)],
-                "rotation_deg": [0.0, 0.0, heading],
-            },
-            "material": material,
-            "semantic_class": "vehicle",
-        }
-        if amount > 0:
-            entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
+        entry, glazed = _car(
+            params.pixel_m,
+            params.glazing,
+            use,
+            name,
+            (x, y, heading),
+            car.name,
+            (length, width, height),
+            asset,
+            paints[paint[index]][0],
+            round(float(most * soil[index]), 3),
+        )
+        surfaces |= glazed
         objects.append((name, entry))
     return objects, surfaces
 
@@ -1102,7 +850,7 @@ def _islands(
             lamp = {
                 "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
                 "transform": {"translation_m": [*centre, KERB_HEIGHT_M + 3.0]},
-                "material": use("metal"),
+                "material": use("lamp_post"),
                 "semantic_class": "pole",
             }
             taken = (centre[0], 0.12, 0.12)
@@ -1134,7 +882,7 @@ def _islands(
             objects.append((f"tree_{n}", mesh_object(
                 tree, params.pixel_m, use, (at_x, centre[1], KERB_HEIGHT_M),
                 float(planting.uniform(0, 360)), "tree", scale=grown)))  # fmt: skip
-        else:
+        elif params.ball_trees:
             radius = mm(min((x1 - x0) / 2 - 0.02, (y1 - y0) / 2 - 0.02, 1.3))
             objects.append((f"tree_{n}", _tree(centre, radius, 3.0, use)))
     rng = stream(params.seed, "trees")
@@ -1157,7 +905,7 @@ def _islands(
                 objects.append((f"tree_{number}", mesh_object(
                     verge, params.pixel_m, use, (centre[0], centre[1], 0.0), turn, "tree",
                     scale=grown)))  # fmt: skip
-            else:
+            elif params.ball_trees:
                 objects.append((f"tree_{number}", _tree(centre, radius, radius + 1.8, use)))
         x += float(rng.uniform(6.0, 10.0))
     building = _box(
@@ -1208,22 +956,19 @@ def _islands(
     return objects, {"island_surface": surface, "roof_surface": roof}
 
 
-def _tree(centre: list[float], radius: float, height: float, use: Materials) -> Document:
-    return {
-        "geometry": {"type": "sphere", "radius_m": radius},
-        "transform": {"translation_m": [*centre, mm(height)]},
-        "material": use("leaves"),
-        "semantic_class": "tree",
-    }
-
-
 def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
+    if params.layout != "rows":
+        if params.rows is not None:
+            raise InvalidRecipeParameterError("rows", "is only for the 'rows' layout")
+        return build_layout(params, library)
+    if params.heading_deg is not None:
+        raise InvalidRecipeParameterError("heading_deg", "is not for the 'rows' layout")
     plan = layout(params)
     use = Materials(params)
     base_role = _asphalt(use, _ageing(params))
     layers = _layers(params, plan, use)
-    layers += _oil_layers(params, plan, use, _stains(params, plan))
+    layers += _oil_layers(params, use, _stains(params, plan))
     layers += _concrete_layers(params, plan, use)
     layers += _marking_layers(params, plan, use)
     layers += _dirt_layers(params, plan, use)
@@ -1270,7 +1015,7 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
             f"seed {params.seed}.",
             f"Paved area about {plan.width_m:.1f} m by {plan.depth_m:.1f} m. "
             "Written by the car_park recipe; edit freely.",
-            shapes_note(library),
+            shapes_note(library, plants=params.ball_trees),
             *stretch_note(objects, library, params.pixel_m),
             *_mix_note(_models(library, plan.standard, params.pixel_m), _MIX[params.standard]),
         ],

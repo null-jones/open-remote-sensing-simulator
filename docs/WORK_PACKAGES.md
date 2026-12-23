@@ -20,6 +20,50 @@ WP-2.x interfaces               (need 1.8)       → M2
 
 ---
 
+### Rust rendering core (WP-1.16)
+
+Owner's decision, 2026-12-22: the rendering core may move to Rust, because very complex scenes are to be built once the project is complete. Python keeps the documents, services, atmosphere and instrument. Today's Python tracer stays in the tree as the independent reference until the Rust core has passed the same validation, and the physics (ADR-0001, 0002, 0004, 0005) does not change.
+
+| Package | Acceptance | Needs | Review |
+|---|---|---|---|
+| WP-1.16a Study and ADR-0006 | Where the time and memory of real scenes go, measured; target scenes with numbers (triangles, instances, layers, pixels, time, memory); choices for ray hits, Python binding, packaging, GPU path and licences, each with a reason; determinism across threads and platforms defined; order of the steps with a stop rule | none | A |
+| WP-1.16b Skeleton | Crates `core` (no `unsafe`) and `python` (PyO3) and the package `orss-core`, built by `mise run setup`; tests, rustfmt and clippy in `mise run check`; Rust pinned by mise in one toolchain folder for all worktrees; wheels for macOS arm64 and Linux x86-64 in CI. Content: `uniform_noise` and warps, within 1e-12 of Python and used by it. Without the package `orss` works and says so once. **Stop** if it needs more than PyO3 and maturin, or makes the check on Linux over 5 minutes longer | a; crates approved | B |
+| WP-1.16c1 Layered surfaces: noise covers, paths, masks, markings, mixtures (**paused** on `wp/1.16c1-layers`: too little gain over Python with Rust noise, see ADR-0006, decision 6) | `CompiledSurface.weights` uses Rust where it knows every layer of a surface, Python otherwise; within 1e-12 on the gallery's scenes at 10⁵ points; same bytes on 1, 4 and 8 threads; the lawn's layered time in a run at least 3 times less | b | B |
+| WP-1.16c2 Layered surfaces: spots, cracks, patches, clusters, tile shapes | As c1 for every remaining layer kind; tiles kept within a byte limit; hostile parameters give errors. **Stop** if the worn car park's layered time falls by less than 3 times | c1 | B |
+| WP-1.16d1 Loop: plain scenes | In this order, each with its own equality test: random streams, nets, camera rays, sun and sky sampling; hit data; Lambertian and leaf throughput and light records; path histories; noise groups and truth sums. Rays answered by Python's intersector in batches. Equality as in ADR-0006 ("The loop: WP-1.16d"): same bytes for random numbers, symbols and path keys; histories equal for at least 99.9 % of paths, weights within 1e-5 relative; \|z\| < 5 on 16 paired seeds; cancelling and live picture as before. For thermal later ([ADR-0007](adr/0007-thermal.md)) the interface keeps signed record weights, any number of channels and more than one record store per trace. The hit point and the lit flag stay available at every vertex. **Stop** if the car park demo's loop is less than 2.5 times faster | 1.16b on main; 1.10h, 1.13h, 1.14d, 1.15c, 1.18 merged | A |
+| WP-1.16d2 Loop: layered scenes | Split of the camera hit, surface shares; layer fractions and picks are handed back to Python until layers are in Rust. Proof as d1 on the lawn and the worn car park | d1 | A |
+| WP-1.16d3 Loop: gloss, glass and metal, glint, detail maps, cut-outs, terrain | Proof as d1 for every material; the list of unsupported features is empty. The interface still keeps signed record weights, any number of channels and more than one record store per trace. The hit point and the lit flag stay available at every vertex ([ADR-0007](adr/0007-thermal.md)) | d2 | A |
+| WP-1.16e Native ray hits | **Only if** ray hits take over a quarter of the CPU time after d **and** a prototype is at least 1.5 times faster than Embree on the grove's rays (ADR-0006, decision 1). Same hits as Embree within stated tolerances on hostile and real meshes, several levels of instances, no slower than Embree through Python | d2 | B |
+| WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
+
+Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (accepted); measurements: [spikes/rust-core/RESULT.md](../spikes/rust-core/RESULT.md).
+
+### Large images and repeated models (WP-1.17, WP-1.18)
+
+| Package | Acceptance | State |
+|---|---|---|
+| WP-1.17a Refuse early | A run whose product exceeds a reader's limit is refused at planning, by the same rule the writer uses | merged 2026-12-22 |
+| WP-1.17 Assembly by tiles | Steps 2 to 8 of [the design](design/streaming-assembly.md): large runs are traced, assembled and written tile by tile, with a frozen first pass for the surroundings; error of the radiance below 1e-3; all other runs unchanged to the byte. The first pass returns a named set of means, not a fixed array of ten channels ([ADR-0007](adr/0007-thermal.md)) | after glint and terrain |
+| WP-1.18 Instancing | Repeated models are stored once through Embree's own instances; flat route byte-identical up to 5 million triangles; 300 detailed trees under 4 GB | in progress |
+
+### Large scenes: documents and services (WP-2.11)
+
+Rules and tables beside a short document, for scenes of up to 250,000 objects ([design](design/large-scenes.md), accepted 2026-12-22, with what not to build).
+In the order of the table; k can run beside c. Tracing such scenes is WP-1.16 and WP-1.18, assembling them in tiles WP-1.17.
+
+| Package | Acceptance | Needs | Review |
+|---|---|---|---|
+| WP-2.11b Read once, hashes held | Content and input hashes of every example and of recipe outputs are fixed in a test. One rule leaves out later-added unset fields, replacing the hand-written cases. Each distinct scene text is validated once per process: patching one object validates at most 2 times (now 4), checking a run once (now 3). No consumer changes a cached scene | none | B |
+| WP-2.11c Trees by ground layer and among buildings | Obstacles are found through an index: every example expands to the same bytes, and 2,000 trees among 2,900 houses need at most a tenth of today's comparisons (counted, not timed). `on` and `not_on` name ground layers: no copy on an excluded layer, density on the layer as asked (\|z\| < 5), soft-edged layers refused | b, 2.10b | B |
+| WP-2.11k Dataset chips from one site | A dataset recipe `site` takes a saved scene and draws camera place, sun and scatter seeds. Chips whose ground overlaps never fall in different splits. 20 chips from one site build, resume and pass `orss dataset check`. The site is read and validated once per process | b, 2.7 | A |
+| WP-2.11d Tables of places | `layout: {type: table, path, sha256}` in `scatter`, `region` then not needed, choices get a `name`. A safe reader: no links, 32 MB, exact columns, finite numbers, unique ids, errors naming row and column, fuzzed. Files are never overwritten; an older revision still loads its table. The same objects as table and as list give the same labels and picture. Command-line import. At most 20,000 objects in all until f | b | A |
+| WP-2.11e Tables of outlines | `geometry: outline` for buildings, and a table for `inside_areas`, read by a small linear WKT grammar. Each table is checked once per hash. A made-up town of 8,000 buildings builds, checks and previews. A map scene gives the same scene with and without tables. The map builder writes tables with OSM ids and an `assumed` column. Built for a pixel size, it simplifies outlines by up to a tenth of a pixel and leaves out paths narrower than about a third; the pixel size is recorded at build time only, and the run names it | d, 2.10b | A |
+| WP-2.11g Changes and freeze | Remove, move, turn, recolour or change the height of one copy; no other copy changes. After the rule is edited, a change more than 0.5 m from its copy is not applied and is named. `freeze` keeps names, ids and picture. A rebuilt map keeps changes by OSM id and lists the lost ones | d, e | B |
+| WP-2.11f Copies as arrays | Split by consumer: expansion and checks; run plan, notes and credits; views; renderer hand-over. Same result as the object path for every example. 200,000 copies check with a stated memory bound; plant pairs skipped before comparison. Names stay valid ids above 99,999 copies. Limit 250,000 | c, d; hand-over with 1.18 or 1.16c | A |
+| WP-2.11i Ask about objects | Summary by entry (count, class, in view, problems, heights). `query_objects` by entry, class, box or problem, at most 50 an answer with a cursor, over HTTP and MCP. The size of an answer does not grow with the scene | f (checks part) | B |
+| WP-2.11h Labels at size | Boxes, areas and masks from one pass over the mask, equal to today's on the mini dataset. Chips number the instances seen, with `instances.csv`. COCO ids never collide. Products store id ranges, not all names. GeoJSON of outlines on request, checked against the projection | d | A |
+| WP-2.11j Plan and 3D view by box | Plan picture of any box, density by class when far away. 3D view: instanced boxes for all, real shapes in a box round the point looked at. 200,000 objects within the 96 MB limit, no list of objects sent. Browser journey with a screenshot | f, i | B |
+
 ## Current sequence (from 2026-12-21)
 
 A critical review of the whole project ([docs/reviews/2026-12-21-critical-review.md](reviews/2026-12-21-critical-review.md)) found the architecture sound but the order wrong: the riskiest part, rendering, waited behind parts it does not depend on. This table replaces the order below it. Tiers are defined in [ORCHESTRATION.md](ORCHESTRATION.md).
@@ -64,6 +108,7 @@ A critical review of the whole project ([docs/reviews/2026-12-21-critical-review
 | WP-2.1d Plan view polish | Problem labels never overlap each other or hide small objects; the ground is in the legend; heights shown for tall and stacked objects; parts can be grouped into one object so intended overlaps do not warn; clearer overlap message | 2.1c | C |
 | WP-2.2b HTTP: checks and hand edits | Run summary, geometry checks and plan over HTTP; take in or discard a hand-edited file; the Studio uses all three | 2.2, 2.3a | B |
 | WP-2.3b Interactive 3D view | The Studio shows a scene in 3D in natural colour, for checking (owner's request of 2026-12-21): the same geometry the simulator renders, colours from the spectra, worn ground as a texture, the scene's real sun, a "view from the sensor", click an object to identify it. Marked as a preview, beside the last simulated picture | 2.3a; mesh files need 1.5b | B |
+| WP-2.3g The example looks like the simulated picture | The car park example is written by the recipe (real models with a library, simple shapes without), the run says what it lacks before the start, the 3D view draws ground and lawns without patches and is about as bright as the run's picture | 2.3c, 2.3e | B |
 | WP-2.7 Mini dataset | 100 labelled chips from one command, throughput measured, then a small train-on-synthetic pilot. Seven parts: camera heading; dataset document and reproducible draws; chip export (TIFF, PNG, COCO); build service with resume; checks, contact sheet and card; job and MCP adapters; the 100 chips built and looked at | 2.0; 1.7d for the final images | A |
 | WP-2.8 First real comparison, 10 assets | A uniform Sentinel-2 site compared with the real product; ten assets seen through the renderer | 1.9, 2.0 | A |
 
@@ -335,6 +380,11 @@ Every package in this phase is verified by using the running app or, for the MCP
 | 4 | Scenes and truth: OpenUSD contract and schema, mesh import, geodata scene builder, target library, BRDF models, vegetation, truth layers; L3 (RAMI/ROMC) | M4 |
 | 5 | Dataset factory: randomisation, batch runs, ML dataset writers, STAC; L5 real-data comparison; L6 train-on-synthetic pilot | M5 (optical v1.0) |
 | 6 | Fast GPU renderer, gated on measured need and GPU access | M6 |
-| 7 | Thermal infrared | M7 |
+| 7 | Thermal infrared, 3 to 14 µm: WP-6.1 to WP-6.17, listed in [ADR-0007, section 9](adr/0007-thermal.md#9-packages) | M7 |
 | 8 | LiDAR, then SAR scoping | M8 |
 | 9 | Water and bathymetry (owner's request of 2026-12-21, much later): waves, turbidity, algae and cyanobacteria, depth, benthic cover, light path through the water; see Phase 8 in [the plan](DEVELOPMENT_PLAN.md) | M9 |
+
+## Backlog
+
+- The server says whether a renderer is installed (the Studio now learns it from a refused run).
+- On Simulate, Start run is off while the server is down (for the Simulate developer).

@@ -129,7 +129,7 @@
       border-color: transparent;
       background: var(--ui-accent);
       color: var(--ui-on-accent);
-      font-size: 17px;
+      font-size: var(--ui-text-main);
       font-weight: 600;
       &:hover {
         filter: brightness(1.08);
@@ -561,7 +561,7 @@
   & .ui-rail {
     display: flex;
     flex-direction: column;
-    width: 76px;
+    width: var(--ui-rail);
     padding: 14px 6px 8px;
     border-right: 1px solid var(--ui-line);
     background: var(--ui-panel);
@@ -595,8 +595,9 @@
         calc(var(--reached) * 100%) var(--ui-line);
       transition: background-size var(--ui-move) var(--ui-ease);
     }
-    & li button {
+    & li :is(button, a) {
       display: grid;
+      text-decoration: none;
       justify-items: center;
       gap: var(--ui-1);
       width: 100%;
@@ -632,6 +633,9 @@
       margin-top: -2px;
       color: var(--ui-caution);
       line-height: 1;
+      &[data-calm] {
+        color: var(--ui-muted);
+      }
     }
   }
 
@@ -782,7 +786,7 @@
         grid-auto-columns: 1fr;
         gap: var(--ui-2);
       }
-      & li button {
+      & li :is(button, a) {
         grid-auto-flow: column;
         align-items: center;
         justify-content: center;
@@ -800,7 +804,7 @@
 @media (forced-colors: active) {
   :is(.ui, #ui) {
     & .ui-segmented input:checked + span,
-    & .ui-rail li button[aria-current],
+    & .ui-rail [aria-current],
     & .ui-button[aria-pressed='true'] {
       outline: 2px solid Highlight;
       outline-offset: -2px;

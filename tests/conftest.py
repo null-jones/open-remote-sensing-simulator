@@ -1,6 +1,7 @@
 """Shared fixtures. Paths are derived from this file, never from the working directory."""
 
 import os
+import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,6 +15,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 os.environ["ORSS_TABLE_CACHE"] = "off"
 # A measured solar spectrum in data/solar must not change what the tests compute.
 os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
+# `orss serve` looks for data beside the checkout unless a variable says where it is: here, set
+# to nothing, it says there is none. A developer's own values still reach the external tests.
+os.environ.setdefault("ORSS_MATERIAL_PACK", "")
+os.environ.setdefault("ORSS_OPENSPECLIB_DIR", "")
+os.environ.setdefault("ORSS_GAS_TABLE", "")
 
 
 @pytest.fixture(scope="session")
@@ -44,7 +50,7 @@ def clean_subprocess_env() -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def _no_asset_library(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's asset library must not change what the recipes write in tests."""
-    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    monkeypatch.setenv("ORSS_ASSET_LIBRARY", "")
 
 
 @pytest.fixture(autouse=True)
@@ -64,3 +70,24 @@ def _restore_default_registry() -> Iterator[None]:
 def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests neither read nor fill the user's cache of material packs."""
     monkeypatch.setenv("ORSS_PACK_CACHE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _enough_free_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A check warns when a run needs more disk than is free, so a developer's full disk would
+    change how many warnings a test sees. Tests of that warning set the free space themselves."""
+    real = shutil.disk_usage
+
+    def usage(path: str | os.PathLike[str]) -> object:
+        return real(path)._replace(free=10**12)
+
+    monkeypatch.setattr("shutil.disk_usage", usage)
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_scenes() -> None:
+    """Validated scenes are remembered by their text; a test that changes a limit, or counts
+    validations, must not see an earlier test's."""
+    module = sys.modules.get("orss.services.specs.scene_cache")
+    if module:
+        module.SCENES.clear()
