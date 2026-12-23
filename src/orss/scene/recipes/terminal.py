@@ -616,12 +616,12 @@ def _ground(params: ContainerTerminalParams, yard: Yard, use: Materials) -> Docu
                    "material": use.tone("joint", "concrete", "asphalt_dark", 0.6)})  # fmt: skip
     yard_box = _rectangle(-half, APRON_NORTH_M, half, FENCE_NORTH_M)
     if c > 0:
-        for n, (strength, fade_m) in enumerate(((0.45, 14.0), (0.25, 9.0))):
+        for n, (strength, fade_m) in enumerate(((0.75, 14.0), (0.5, 9.0))):
             layers.append(
                 {"type": "paths", "name": f"quay_tyre_marks_{n}", "material": use("asphalt_dark"),
                  "polylines_m": [[xy(x, y) for x, y in path]
                                  for path in _quay_marks(params)[n::2]],
-                 "width_m": 0.45, "gauge_m": 2.1, "softness_m": 0.2, "patchiness": 0.45,
+                 "width_m": 0.6, "gauge_m": 2.1, "softness_m": 0.15, "patchiness": 0.35,
                  "vary": 0.6, "fade_m": fade_m, "wander_m": 0.25,
                  "strength": round(curve(c, strength * 0.6, strength), 4)}
             )  # fmt: skip
