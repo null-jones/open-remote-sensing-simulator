@@ -60,8 +60,8 @@ and `renderer`: whether a simulation can start. Ask it before offering to run on
   "command": "pip install 'embreex>=4.4.0.post1'"}}
 ```
 
-`renderer_missing` is what an ORSS installed without the `render` extra answers: a checkout has Embree
-among its development packages. A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
+`renderer_missing` is what an ORSS without Embree and Mitsuba answers. Embree comes with ORSS
+where it has wheels; on Windows and Linux on ARM it does not. A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
 server after repairing it (`orss doctor` shows why the import fails). A job submitted all the same
 fails with its own message.
 
