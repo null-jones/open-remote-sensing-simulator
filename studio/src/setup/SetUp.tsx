@@ -13,7 +13,7 @@ import { Toasts } from '../ui';
 import { Air, airName, type AirRef } from './Air';
 import { Bands } from './Bands';
 import { Cards } from './Cards';
-import { forget, undoLast, useSave, useStored } from './documents';
+import { forget, undoLast, useStoredNow, useSave, useStored } from './documents';
 import { Fold } from './Fold';
 import { Light, lightInShort, SunHeight } from './Light';
 import { fileStem } from './names';
@@ -119,6 +119,7 @@ function Controls(props: {
   const scene = useStored(slug, 'scene', sceneName);
   const report = useRunReport(slug, run, stamp);
   const save = useSave(slug);
+  const latest = useStoredNow(slug);
   const times = useTimes(slug, run, stamp);
   const [quality, setQuality] = useQuality(slug, props.project, report.data);
   // A pixel size of the documents before the last change would be shown under the sensor after it.
@@ -126,10 +127,9 @@ function Controls(props: {
   const shownGsdM = quality === 'quick' ? estimate?.preview_gsd_m : estimate?.full_gsd_m;
   const drafts = useDraftList(props.project);
 
-  const sun =
-    data && scene.data
-      ? sunOf(data, scene.data.data as unknown as Parameters<typeof sunOf>[1])
-      : undefined;
+  const sunNow = (ofRun?: object, ofScene?: object) =>
+    ofRun && ofScene ? sunOf(ofRun, ofScene as Parameters<typeof sunOf>[1]) : undefined;
+  const sun = sunNow(data, scene.data?.data);
   // Unsaved text in the editor would be left behind by a change here.
   const unsaved = [`run/${run}`, sun?.in === 'scene' ? `scene/${sceneName}` : '']
     .filter((d) => drafts.includes(d))
@@ -173,9 +173,11 @@ function Controls(props: {
               sun={sun}
               zenithDeg={report.data?.summary.sun?.solar_zenith_deg}
               disabled={disabled}
-              onChange={(change) =>
-                save(change.in, change.in === 'run' ? run : sceneName!, change.patch)
-              }
+              onChange={(make) => {
+                const now = sunNow(latest('run', run), latest('scene', sceneName!));
+                const change = now && make(now);
+                if (change) save(change.in, change.in === 'run' ? run : sceneName!, change.patch);
+              }}
             />
           </Fold>
         )}
@@ -192,6 +194,7 @@ function Controls(props: {
           <Bands slug={slug} run={run} stamp={stamp} />
         </Fold>
         <Simulate
+          stamp={stamp}
           slug={slug}
           run={run}
           report={report.data}

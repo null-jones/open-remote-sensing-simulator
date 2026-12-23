@@ -143,7 +143,7 @@ def test_c6_c5_ending_without_success_leaves_no_picture(
 ) -> None:
     job_id = submit(client, then=then)
     live(client, job_id)
-    assert files(server, job_id) == ["preview.json", "preview.png"]
+    assert files(server, job_id) == ["preview.asked", "preview.json", "preview.png"]
     output = Path(server.app.state.context.runner.inspect(job_id).output_dir)
     assert not list(output.glob("*preview*")), "never in the output"
     # what a writer killed half way would leave
@@ -160,6 +160,7 @@ def test_c6_c5_ending_without_success_leaves_no_picture(
         "job_state": state,
         "picture": "none",
         "live": None,
+        "product_id": None,
         "message": None,
     }
     gone = client.get(f"{JOBS}/{job_id}/preview.png")
@@ -313,7 +314,10 @@ def test_c5_cache_headers_and_conditional_requests(
 
     go(server, job_id)
     ended(client, job_id, "succeeded")
-    assert preview(client, job_id)["picture"] == "final"
+    finished = preview(client, job_id)
+    assert finished["picture"] == "final"
+    # the product is named at once, without waiting for the list of products
+    assert finished["product_id"] == f"{job_id}~product.zarr"
     head = client.head(url)
     assert head.status_code == 200
     assert head.headers["x-orss-preview-version"] == "final"
