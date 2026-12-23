@@ -272,7 +272,7 @@ hundred faces given glass or metal would have dark rims.
 
 `F` and `T` are read between 24 angle nodes, each a spectrum in the path histories, with weights
 that do not depend on wavelength. So `f` is reciprocal and one trace still serves every
-wavelength. The error against exact Fresnel is below 0.004 for the indices named in optics.md.
+wavelength. The error against exact Fresnel is at most 0.0040 for every table of the package ([optics.md](optics.md)).
 
 `g` is tabulated as for gloss, by a quadrature with points clustered at the ends (equally spaced
 points are off by up to 0.0035).
