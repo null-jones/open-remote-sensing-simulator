@@ -76,8 +76,13 @@ def _no_remembered_scenes() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _whole_read_back(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An edit of one entry reads the whole new text back, whatever its size."""
+def _whole_read_back(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """An edit of one entry reads the whole new text back, whatever its size, and no test may
+    pass after one that did not read back: the usual way would hide the damage."""
     module = sys.modules.get("orss.services.projects.fastedit")
+    reported: list[bool] = []
     if module:
         monkeypatch.setattr(module, "GUARD_BYTES", 2**62)
+        monkeypatch.setattr(module, "_reported", reported)
+    yield
+    assert not reported, "an edit of one entry did not read back"

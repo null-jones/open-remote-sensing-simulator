@@ -207,7 +207,10 @@ document with the edited entry in it.
 **Never a different meaning.** A text that was not validated exactly as it will be stored
 (normalised or patched) is parsed and validated again first; unless its canonical form is that of
 the validated document, the canonical form is stored instead and the result carries a
-`comments_not_kept` warning. The comments are still in the earlier revisions.
+`comments_not_kept` warning. The comments are still in the earlier revisions. An edit of one
+entry (above) is the exception for a new text of 200 kB or more: it is not parsed again as a whole,
+because that costs seconds for a large scene, and the person editing waits for it. It rests on the
+checks named above; the text is read and validated in full when a process next meets it.
 
 **Which comment belongs to an entry** (it moves with the entry, and is removed with it): the
 comment lines directly above it with no blank line between and indented no further than it; the

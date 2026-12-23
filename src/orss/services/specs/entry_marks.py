@@ -7,12 +7,15 @@ comments indented further than the key that follow it (the lines
 :mod:`orss.services.specs.layout` would call the entry's own).
 """
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 import yaml
 
 __all__ = ["SECTIONS", "Marks", "entry_marks", "lines_stay_inside", "plain_enough"]
+_EXPLICIT_KEY = re.compile(r"[{\[,](?:\s|#[^\n]*\n)*\?")
+"""A "?" where a key in braces may start. A string can look like one; that only costs speed."""
 
 SECTIONS = ("materials", "objects", "scatter")
 
@@ -30,9 +33,10 @@ def plain_enough(text: str) -> bool:
     means in place: no tab, CR, byte-order mark, tag, merge key, explicit key or document
     marker. (Anchors and aliases are refused by the reader.) It errs on the side of "no"."""
     return not (
-        any(part in text for part in ("\t", "\r", "!!", "<<", "\n---", "\n..."))
+        any(part in text for part in ("\t", "\r", "!!", "!<", "<<", "\n---", "\n..."))
         or text.startswith(("\ufeff", "---", "..."))
-        or any(line.lstrip(" ").startswith("?") for line in text.split("\n"))
+        # an explicit key, also as the first of a list item ("- ? key")
+        or any(line.lstrip(" -").startswith("?") for line in text.split("\n"))
     )
 
 
@@ -69,12 +73,16 @@ def entry_marks(text: str, root: yaml.Node) -> Marks | None:
     """The marks of the composed ``text``, or ``None`` if no entry of it may be edited alone."""
     if not (isinstance(root, yaml.MappingNode) and not root.flow_style and plain_enough(text)):
         return None
-    # A "key: value" pair without braces inside brackets: the layout editor refuses such a
-    # document as a whole, and so must an edit of one of its entries.
+    # A "key: value" pair without braces inside brackets, or an explicit key inside braces:
+    # the layout editor refuses such a document as a whole, and so must an edit of one of its
+    # entries.
     if any(
         isinstance(node, yaml.MappingNode)
         and node.flow_style
-        and text[node.start_mark.index] != "{"
+        and (
+            text[node.start_mark.index] != "{"
+            or _EXPLICIT_KEY.search(text, node.start_mark.index, node.end_mark.index)
+        )
         for node in _nodes(root)
     ):
         return None

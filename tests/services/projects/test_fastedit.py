@@ -16,7 +16,7 @@ from orss.services.projects import (
     patch_document,
     save_document,
 )
-from orss.services.projects.content import canonical_form
+from orss.services.projects.content import as_it_stands, canonical_form
 from orss.services.projects.patching import apply_json_patch
 from orss.services.projects.textpatch import patch_text
 from orss.services.specs.documents import KnownScene, check_data, check_text, known_scene
@@ -24,6 +24,23 @@ from orss.services.specs.entry_marks import Marks
 from orss.services.specs.scene_cache import SCENES
 
 CHUNKS, TEXTS, PATCHES = 20, 25, 5
+
+
+def _both_guards(text: str, operations: list[dict[str, Any]], current: Any) -> Any:
+    """The quick way with the whole read-back and without it (as for long texts). Without it,
+    nothing hides what the quick way alone gets wrong."""
+    with pytest.MonkeyPatch.context() as patch_:
+        patch_.setattr(fastedit, "GUARD_BYTES", 0)
+        alone = fastedit.edit_one_entry(text, operations, current)
+    reported: list[bool] = []
+    with pytest.MonkeyPatch.context() as patch_:
+        patch_.setattr(fastedit, "GUARD_BYTES", 2**62)
+        patch_.setattr(fastedit, "_reported", reported)
+        guarded = fastedit.edit_one_entry(text, operations, current)
+    assert not reported, ("did not read back", text, operations)
+    assert (alone is None) == (guarded is None), (text, operations)
+    assert alone is None or alone[0] == guarded[0], (text, operations)
+    return alone
 
 
 def _checked(text: str, operations: list[dict[str, Any]]) -> tuple[str, bool]:
@@ -39,7 +56,7 @@ def _checked(text: str, operations: list[dict[str, Any]]) -> tuple[str, bool]:
     if whole.spec is None or not whole.ok:
         return text, False
     usual = patch_text(text, operations, current)
-    quick = fastedit.edit_one_entry(text, operations, current)
+    quick = _both_guards(text, operations, current)
     if quick is None:
         read = None if usual is None else check_text(usual, kind="scene")
         usable = read is not None and read.ok
@@ -199,6 +216,7 @@ def test_without_the_cache_there_is_no_quick_way(monkeypatch: pytest.MonkeyPatch
 def test_a_read_back_that_differs_is_reported_once_and_not_raised(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    monkeypatch.setattr(fastedit, "GUARD_BYTES", 2**62)
     monkeypatch.setattr(fastedit, "_reported", [])
     real = fastedit.parse_yaml
 
@@ -323,6 +341,107 @@ def test_a_new_text_that_cannot_be_read_back_is_refused(monkeypatch: pytest.Monk
             raise SpecLoadError([])
         return real(source, document=document)
 
+    monkeypatch.setattr(fastedit, "GUARD_BYTES", 2**62)
     monkeypatch.setattr(fastedit, "_reported", [True])
     monkeypatch.setattr(fastedit, "parse_yaml", broken)
     assert fastedit.edit_one_entry(PLAIN, TO_M1, current) is None
+
+
+SCATTERED = (
+    PLAIN
+    + """\
+scatter:
+  trees:
+    count: 2
+    region: {type: rectangle, center_m: [0, 40], size_m: [20, 20]}
+    choices:
+    - geometry: {type: sphere, radius_m: 1}
+      material: m0
+      semantic_class: tree
+"""
+)
+
+
+CHOICE = """\
+    - geometry: {type: sphere, radius_m: 1}
+      material: m0
+      semantic_class: tree
+"""
+SHAPE, MATERIAL = "{type: sphere, radius_m: 1}", "material: m0\n      semantic_class"
+
+
+def _explicit_choice(gap: str) -> str:
+    """The scatter choice with its first key written "- ? geometry"."""
+    pad = " " * (len(gap) + 5)
+    rest = f"{pad}material: m0\n{pad}semantic_class: tree\n"
+    return f"    -{gap}? geometry\n{pad}: {SHAPE}\n{rest}"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (CHOICE, _explicit_choice(" ")),
+        (CHOICE, _explicit_choice("   ")),
+        (SHAPE, "{? type: sphere, radius_m: 1}"),
+        (SHAPE, "{type: sphere,\n        # which\n        ? radius_m: 1}"),
+        (MATERIAL, "materials: [material: m0]\n      semantic_class"),
+        (MATERIAL, "!<tag:yaml.org,2002:str> material: m0\n      semantic_class"),
+    ],
+    ids=[
+        "dash-key",
+        "dash-spaces-key",
+        "key-in-braces",
+        "after-comment",
+        "pair-in-brackets",
+        "tag",
+    ],
+)
+def test_what_the_layout_editor_cannot_take_anywhere_is_left_alone(old: str, new: str) -> None:
+    assert _quick(SCATTERED, TO_M1) is not None
+    text = SCATTERED.replace(old, new, 1)
+    assert text != SCATTERED
+    checked = check_text(text, kind="scene")
+    assert checked.ok, (text, checked.issues)
+    assert _quick(text, TO_M1) is None
+
+
+def test_data_that_is_not_what_the_lines_say_is_not_edited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The entry's lines are read before the edit and must say what the whole text said."""
+    current = _current(PLAIN)
+    real = fastedit.known_scene
+
+    def other(text: str) -> KnownScene | None:
+        known = real(text)
+        assert known is not None
+        objects = dict(known.data["objects"])  # type: ignore[call-overload]
+        objects["car"] = {**objects["car"], "instance_id": 7}
+        return replace(known, data={**known.data, "objects": objects})
+
+    monkeypatch.setattr(fastedit, "known_scene", other)
+    assert fastedit.edit_one_entry(PLAIN, TO_M1, current) is None
+
+
+def test_a_reading_that_is_not_the_patched_data_is_not_stored_as_it_stands() -> None:
+    current = _current(PLAIN)
+    meant = check_text(PLAIN, kind="scene").spec
+    assert meant is not None
+    quick = fastedit.edit_one_entry(PLAIN, TO_M1, current)
+    assert quick is not None
+    new_text, known = quick
+    assert as_it_stands("scene", "main", meant, known.spec, new_text) is None
+    assert as_it_stands("scene", "main", known.spec, known.spec, new_text) is not None
+
+
+@pytest.mark.parametrize(
+    "new",
+    ["aXcdefg", "abXdeYg", "abXfg", "abXYefgh", "abcdefg"],
+    ids=["before", "after", "lost", "longer", "not-replaced"],
+)
+def test_only_the_range_may_change(new: str) -> None:
+    assert fastedit._only_the_range_changed("abcdefg", "abXYefg", 2, 4, "XY")
+    assert not fastedit._only_the_range_changed("abcdefg", new, 2, 4, "XY")
+
+
+def test_the_quick_way_can_be_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ORSS_FAST_EDITS", "off")
+    assert _quick(PLAIN, TO_M1) is None

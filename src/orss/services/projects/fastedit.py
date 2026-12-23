@@ -14,17 +14,19 @@ must read back (before the edit) as the entry read from the whole text; the whol
 the new entry in it is validated, and must have the canonical form of the patched data. For
 texts under :data:`GUARD_BYTES` the whole new text is read back too.
 
-**Longer texts** are not read back: their guard is what is checked for every text. The bytes
-outside the entry's lines are copied, not written; the span starts a line and what follows it is
-indented no further than the entry; the entry's first line stays; the lines by themselves read as
-the entry did before the edit; and the document with the edited entry is validated whole and
-compared with the patched data.
+**Longer texts** are not read back: their guard is what is checked for every text. The text
+before and after the entry's lines is compared with the old one, character for character; the span
+starts a line and what follows it is indented no further than the entry; the entry's first line
+stays; the lines by themselves read as the entry did before the edit; and the document with the
+edited entry is validated whole and compared with the patched data.
 
-Anything else, and any doubt, is left to the usual path: ``None`` is returned.
+Anything else, and any doubt, is left to the usual path: ``None`` is returned. The environment
+variable ``ORSS_FAST_EDITS=off`` leaves every edit to it.
 """
 
 import json
 import logging
+import os
 from typing import Any
 
 from orss.errors import SpecLoadError
@@ -37,6 +39,7 @@ from orss.specs.issues import json_pointer
 
 __all__ = ["GUARD_BYTES", "edit_one_entry"]
 
+FAST_EDITS_VARIABLE = "ORSS_FAST_EDITS"
 GUARD_BYTES = 200_000
 """A new text shorter than this is read back whole, where that costs little."""
 
@@ -94,6 +97,20 @@ def _on_line_borders(text: str, start: int, end: int, column: int) -> bool:
             return stop - end - len(line) <= column
         end = stop
     return True
+
+
+def _only_the_range_changed(old: str, new: str, start: int, end: int, fragment: str) -> bool:
+    """Whether ``new`` is ``old`` with ``old[start:end]`` replaced by ``fragment`` and not a
+    character else. Cheap, so it is asked of texts of every length."""
+    after = start + len(fragment)
+    return new[:start] == old[:start] and new[start:after] == fragment and new[after:] == old[end:]
+
+
+def _report() -> None:
+    """Log, once, that a quick edit came out wrong. It is a bug, and the usual way hides it."""
+    if not _reported:
+        _reported.append(True)
+        _log.error("an edit of one entry did not read back; the whole text is edited")
 
 
 def _read_entry(section: str, name: str, text: str) -> tuple[Any, dict[str, int]] | None:
@@ -158,6 +175,8 @@ def edit_one_entry(text: str, patch: object, current: Any) -> tuple[str, KnownSc
     What it returns is valid; whether it says what was meant (the canonical form of the
     patched data) is for the caller to compare.
     """
+    if os.environ.get(FAST_EDITS_VARIABLE, "").strip().lower() in ("off", "0", "none"):
+        return None
     key = _entry_of(patch)
     known = None if key is None else known_scene(text)
     if key is None or known is None or key not in known.marks.spans:
@@ -190,6 +209,9 @@ def edit_one_entry(text: str, patch: object, current: Any) -> tuple[str, KnownSc
     new_text = text[:start] + new_fragment + text[end:]
     if after_edit is None or len(new_text.encode("utf-8")) > MAX_DOCUMENT_BYTES:
         return None
+    if not _only_the_range_changed(text, new_text, start, end, new_fragment):
+        _report()
+        return None
     data = dict(known.data)
     data[section] = {**data[section], name: after_edit[0]}  # type: ignore[dict-item]
     if len(new_text) < GUARD_BYTES:
@@ -198,9 +220,7 @@ def edit_one_entry(text: str, patch: object, current: Any) -> tuple[str, KnownSc
         except SpecLoadError:
             read_back = None
         if not _same(read_back, data):
-            if not _reported:
-                _reported.append(True)
-                _log.error("an edit of one entry did not read back; the whole text is edited")
+            _report()
             return None
     lines = _new_lines(
         known,
