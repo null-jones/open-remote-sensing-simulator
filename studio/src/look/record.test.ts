@@ -35,3 +35,20 @@ describe('settingsOf', () => {
     expect(whenText(undefined)).toBeUndefined();
   });
 });
+
+describe('a record that is not as it should be', () => {
+  it('is left out, not fatal', () => {
+    expect(creditsOf(product({ assets: 'a car', scene_data: 7 }))).toEqual([]);
+    expect(creditsOf(product({ assets: [null, 3, { title: 5 }] }))).toEqual([
+      { title: 'Model', author: '', licence: '' },
+    ]);
+    expect(
+      settingsOf(
+        product({
+          settings: { scene: { a: 1 }, sensor: 'S' },
+          acquisition: { solar_zenith_deg: 'x' },
+        }),
+      ),
+    ).toEqual(['S']);
+  });
+});

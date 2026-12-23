@@ -1,40 +1,63 @@
 /** What limits a picture, as caveats: a short title each, the run's own words inside. */
-import type { Caveat, Severity } from '../ui';
+import type { Caveat } from '../ui';
 
-const TITLES: [RegExp, string, Severity][] = [
-  [/^Preview:/, 'Preview quality', 'caution'],
-  [/^The sun comes from/, 'Sun from the run', 'note'],
-  [/^Layout:/, 'Scene layout', 'caution'],
-  [/^Leaf transmittance/, 'Leaf transmittance', 'note'],
-  [/^Renderer:/, 'Renderer warnings', 'caution'],
-  [/^Typed-in leaves/, 'Opaque leaves', 'caution'],
-  [/^Typed-in spectra|^Illustrative spectra/, 'Typed-in spectra', 'caution'],
-  [/^Noise|noise/, 'Noise', 'note'],
-  [/[Ff]ill(ed)? /, 'Filled spectra', 'note'],
-  [/^No gas absorption/, 'No gas absorption', 'caution'],
-  [/^The solar spectrum is a synthetic/, 'Synthetic sun', 'caution'],
-  [/^Surroundings|surroundings/, 'Surroundings', 'note'],
-  [/^One view angle/, 'One view angle', 'note'],
-  [/^surface_reflectance/, 'Albedo, not image', 'note'],
-  [/blur/i, 'Blur', 'note'],
-];
-
-/** A title and severity for one of the run's notes; an unknown one is named by its first words. */
-export function titleOf(note: string): { title: string; severity: Severity } {
-  const known = TITLES.find(([pattern]) => pattern.test(note));
-  if (known) return { title: known[1], severity: known[2] };
-  const words = note.split(/[\s:]+/).slice(0, 3);
-  return { title: words.join(' ').replace(/[.,;]$/, ''), severity: 'note' };
+/** `key_caveats` of a run's result, which the API's description leaves open. */
+export interface KeyCaveat {
+  code: string;
+  severity: 'note' | 'caution';
+  text: string;
 }
 
-export function caveatsOf(notes: readonly string[], partial: boolean): Caveat[] {
-  const found = notes.map((note) => ({ ...titleOf(note), detail: <p>{note}</p> }));
-  if (partial)
-    found.unshift({
-      title: 'Incomplete',
-      severity: 'bad',
-      detail: <p>The job that wrote this did not succeed: it may be incomplete.</p>,
-    });
+/** By the service's code. The severity is the service's too. */
+const TITLES: Record<string, string> = {
+  preview: 'Preview quality',
+  typed_spectra: 'Typed-in spectra',
+  no_gas_absorption: 'No gas absorption',
+  gas_table_gaps: 'Missing gases',
+  synthetic_sun: 'Synthetic sun',
+  surroundings: 'Surroundings',
+  sun_from_run: 'Sun from the run',
+  assumed_heights: 'Assumed heights',
+  opaque_leaves: 'Opaque leaves',
+  one_view_angle: 'One view angle',
+  noise: 'Noise',
+  filled_spectra: 'Filled spectra',
+  blur: 'Blur',
+  layer_surface_reflectance: 'Albedo, not image',
+  terrain_shadows: 'Missing shadows',
+  terrain_heights: 'Terrain heights',
+};
+
+/**
+ * The caveats of a run's result. Runs from before the codes have only sentences (`warnings`),
+ * which are shown together as run notes.
+ */
+export function caveatsOf(
+  coded: readonly KeyCaveat[] | undefined,
+  warnings: readonly string[],
+  partial: boolean,
+): Caveat[] {
+  const given = coded?.length
+    ? coded.map((c) => ({
+        title: TITLES[c.code] ?? c.code.replaceAll('_', ' '),
+        severity: c.severity,
+        detail: <p>{c.text}</p>,
+      }))
+    : warnings.map((text) => ({
+        title: 'Run notes',
+        severity: 'note' as const,
+        detail: <p>{text}</p>,
+      }));
+  const found: Caveat[] = partial
+    ? [
+        {
+          title: 'Incomplete',
+          severity: 'bad',
+          detail: <p>The job that wrote this did not succeed: it may be incomplete.</p>,
+        },
+        ...given,
+      ]
+    : given;
   // A title stands for one caveat: further notes of the same kind join it.
   const byTitle = new Map<string, Caveat>();
   for (const item of found) {

@@ -126,9 +126,9 @@ export const test = base.extend<object, { server: Server }>({
 /** The theme button goes round: system, light, dark. */
 /** The Look page picks three pixels by itself; waits for them, then takes them away. */
 export async function clearStartPins(page: Page) {
-  await expect(page.locator('.look-pins li')).toHaveCount(3);
+  await expect(page.locator('.look-pins tr')).toHaveCount(3);
   await page.getByRole('button', { name: 'Clear' }).click();
-  await expect(page.locator('.look-pins li')).toHaveCount(0);
+  await expect(page.locator('.look-pins tr')).toHaveCount(0);
 }
 /** Layers, bands, contrast and the other pictures are behind "Display". */
 export const openDisplay = (page: Page) => page.getByRole('button', { name: 'Display' }).click();
@@ -160,4 +160,32 @@ export async function saveExample(
 export async function endOfLine(page: Page, text: string) {
   await page.locator('.cm-line', { hasText: text }).first().click();
   await page.keyboard.press('End');
+}
+
+/** How far each value cell's middle is from its column header's, at most; and any overlap. */
+export async function alignment(page: Page) {
+  return page.locator('.look-table').evaluate((table) => {
+    const box = (e: Element) => e.getBoundingClientRect();
+    const middle = (e: Element) => box(e).left + box(e).width / 2;
+    const heads = [...table.querySelectorAll('thead th')];
+    let worst = 0;
+    let overflow = 0;
+    // Value cells partly under the held columns or past the frame: a number cut short.
+    let cut = 0;
+    const frame = table.parentElement!.getBoundingClientRect();
+    const from = heads.length ? box(heads[0]!).right : frame.left;
+    const to = heads.length ? box(heads.at(-1)!).left : frame.right;
+    for (const row of table.querySelectorAll('tbody tr')) {
+      const cells = [...row.children];
+      for (let i = 1; i < cells.length - 1; i += 1) {
+        worst = Math.max(worst, Math.abs(middle(cells[i]!) - middle(heads[i]!)));
+        // Text wider than its cell would run into its neighbour.
+        overflow = Math.max(overflow, cells[i]!.scrollWidth - cells[i]!.clientWidth);
+        const cell = box(cells[i]!);
+        if (cell.left < to - 1 && cell.right > to + 1) cut += 1;
+        if (cell.left < from - 1 && cell.right > from + 1) cut += 1;
+      }
+    }
+    return { columns: heads.length - 2, worst, overflow, cut };
+  });
 }

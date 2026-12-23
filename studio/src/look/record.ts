@@ -40,7 +40,9 @@ export function whenText(acquisition: Extra['acquisition']): string | undefined 
     return `${day} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())} UTC`;
   }
   const zenith = acquisition?.solar_zenith_deg;
-  return typeof zenith === 'number' ? `Sun ${Math.round(90 - zenith)}° high` : undefined;
+  return typeof zenith === 'number' && Number.isFinite(zenith)
+    ? `Sun ${Math.round(90 - zenith)}° high`
+    : undefined;
 }
 
 /** Scene, sensor, time, air; what a product does not say is left out. Products written before the
@@ -56,7 +58,7 @@ export function settingsOf(
     settings?.sensor ?? named('sensor'),
     whenText(acquisition),
     settings?.air ?? named('atmosphere'),
-  ].filter((text): text is string => !!text);
+  ].filter((text): text is string => typeof text === 'string' && !!text);
 }
 
 export interface Credit {
@@ -67,26 +69,42 @@ export interface Credit {
   source?: string;
 }
 
+/** Records come from files: whatever is not as it should be is left out, not fatal. */
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
+
 /** The map data a scene was made from, then each model from the asset library. */
 export function creditsOf(product: Schema<'ProductDetails'>): Credit[] {
-  const { assets = [], scene_data: data } = extraOf(product);
+  const extra = extraOf(product) as Record<string, unknown>;
+  const data = record(extra['scene_data']);
+  const assets = Array.isArray(extra['assets']) ? extra['assets'] : [];
   return [
     ...(data
       ? [
           {
-            title: data.source ?? 'Map data',
-            author: data.attribution ?? '',
-            licence: data.licence ?? '',
-            licenceUrl: data.licence_url,
+            title: text(data['source']) ?? 'Map data',
+            author: text(data['attribution']) ?? '',
+            licence: text(data['licence']) ?? '',
+            licenceUrl: text(data['licence_url']),
           },
         ]
       : []),
-    ...assets.map((a) => ({
-      title: a.title ?? 'Model',
-      author: a.author ?? '',
-      licence: a.licence ?? '',
-      licenceUrl: a.licence_url,
-      source: a.source_url,
-    })),
+    ...assets.flatMap((item) => {
+      const a = record(item);
+      return a
+        ? [
+            {
+              title: text(a['title']) ?? 'Model',
+              author: text(a['author']) ?? '',
+              licence: text(a['licence']) ?? '',
+              licenceUrl: text(a['licence_url']),
+              source: text(a['source_url']),
+            },
+          ]
+        : [];
+    }),
   ];
 }

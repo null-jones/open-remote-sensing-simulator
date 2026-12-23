@@ -46,6 +46,18 @@ the system does not show, then the other, then the system's again; its tooltip s
 **Simulate** on Set up is off, with the reason, when the server offers no renderer or cannot be
 reached.
 
+## Look
+
+Look opens on a finished picture with three pixels already picked on clearly different materials
+(while they are being found it says so; a pick of your own is never replaced). Under the picture
+are their spectra, as curves and, for up to sixteen bands, as a table with one column per band;
+where the columns do not fit they scroll inside the table. Reflectance is shown in percent, every
+number to three significant digits.
+
+**≈** and hollow points mean that more than 5 % of that pixel or area wears a spectrum typed into
+the scene rather than measured. Products made before this was recorded show no mark. Clicking a
+band in the chart shows that band as the picture.
+
 ## First run
 
 1. **Car park example** (a car park seen from a drone) or **Flat site example** (smaller). It

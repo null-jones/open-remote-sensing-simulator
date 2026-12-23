@@ -11,7 +11,7 @@ test('the page opens with three pixels already picked, each with a number and a 
   page,
 }) => {
   await page.goto('/p/look/images');
-  const pins = page.locator('.look-pins li');
+  const pins = page.locator('.look-pins tr');
   await expect(pins).toHaveCount(3);
   await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
   const shapes = await page
@@ -39,7 +39,7 @@ test('the page opens with three pixels already picked, each with a number and a 
 
 test('at most forty words are on the screen', async ({ page }) => {
   await page.goto('/p/look/images');
-  await expect(page.locator('.look-pins li')).toHaveCount(3);
+  await expect(page.locator('.look-pins tr')).toHaveCount(3);
   const words = await page.evaluate(() => {
     const out: string[] = [];
     const walk = document.createTreeWalker(document.querySelector('.look')!, NodeFilter.SHOW_TEXT);
@@ -56,7 +56,7 @@ test('at most forty words are on the screen', async ({ page }) => {
 
 test('pins, colours, labels and the display are used by keyboard alone', async ({ page }) => {
   await page.goto('/p/look/images');
-  const pins = page.locator('.look-pins li');
+  const pins = page.locator('.look-pins tr');
   await expect(pins).toHaveCount(3);
   const second = page.locator('.look-pin-row').nth(1);
   await second.focus();
@@ -103,7 +103,7 @@ for (const [width, height] of [
   test(`at ${width} px everything is there and nothing scrolls sideways`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto('/p/look/images');
-    await expect(page.locator('.look-pins li')).toHaveCount(3);
+    await expect(page.locator('.look-pins tr')).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
@@ -121,7 +121,7 @@ for (const [width, height] of [
 
 test('the authors of a picture’s models and map data are behind one mark', async ({ page }) => {
   await page.goto('/p/look/images');
-  await expect(page.locator('.look-pins li')).toHaveCount(3);
+  await expect(page.locator('.look-pins tr')).toHaveCount(3);
   // The sample product was made from nothing that asks for credit.
   await expect(page.getByRole('button', { name: 'About Credits' })).toHaveCount(0);
   // The same product, as one made with a library model and map data would say it.

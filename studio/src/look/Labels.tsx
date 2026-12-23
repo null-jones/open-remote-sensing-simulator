@@ -3,6 +3,7 @@ import { Failure } from '../components/ui';
 import { Segmented, Select, Slider } from '../ui';
 import type { DisplayState } from '../viewer/useDisplay';
 import type { ImagesState } from '../viewer/useImages';
+import { classText } from '../viewer/values';
 
 export interface Overlay {
   name: string;
@@ -70,9 +71,8 @@ export function Labels(props: {
             {legend.data?.classes.map((c) => (
               <li key={c.value}>
                 <span className="look-swatch" style={{ background: c.color }} />
-                <span className="look-ellipsis" title={c.name ?? undefined}>
-                  {c.value}
-                  {c.name && ` ${c.name}`}
+                <span className="look-ellipsis" title={classText(c.value, legend.data)}>
+                  {classText(c.value, legend.data)}
                 </span>
                 <span className="look-muted">{c.pixel_count.toLocaleString()} px</span>
               </li>

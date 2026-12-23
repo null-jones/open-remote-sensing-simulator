@@ -13,12 +13,12 @@ import { useDisplay, type Product } from '../viewer/useDisplay';
 import { useImages } from '../viewer/useImages';
 import { COLORS, useMaskAt, useSelections, useValueAt } from '../viewer/useSelections';
 import { classText, valueText } from '../viewer/values';
-import { caveatsOf } from './caveats';
+import { caveatsOf, type KeyCaveat } from './caveats';
 import { Display } from './Display';
 import { Labels, type Overlay } from './Labels';
 import './look.css';
 import { PinPanel } from './PinPanel';
-import { useStartPins, usePinFacts } from './pins';
+import { useStartPins, usePinFacts, useTyped } from './pins';
 import { materialName, tellApart } from './names';
 import { creditsOf, extraOf, settingsOf } from './record';
 import { Credits } from './Credits';
@@ -81,15 +81,17 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
         api.GET('/api/v1/jobs/{job_id}/result', { params: { path: { job_id: made!.job_id } } }),
       ),
   });
-  const notes = (result.data?.result?.['key_warnings'] ?? []) as string[];
+  const run = result.data?.result as
+    { key_caveats?: KeyCaveat[]; key_warnings?: string[] } | undefined;
+  const caveats = caveatsOf(run?.key_caveats, run?.key_warnings ?? [], product.partial);
 
   const picks = useStartPins(slug, id, picked);
   const facts = usePinFacts(
     slug,
     id,
     product.layers,
-    picks?.label_layer,
-    picks?.names ?? {},
+    picks.data?.label_layer,
+    picks.data?.names ?? {},
     extraOf(product).labels?.abundance,
     picked.selections,
   );
@@ -109,10 +111,10 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
 
   const classes = useMaskAt(slug, id, images.mask, images.maskBand, picked.selections);
   const chips = picked.selections.map((s, i) =>
-    images.mask && !s.area
-      ? `${images.mask.name}: ${classText(classes[i], images.legend.data)}`
-      : '',
+    images.mask && !s.area ? classText(classes[i], images.legend.data) : '',
   );
+
+  const typed = useTyped(slug, id, picked.selections);
 
   const [view, setView] = useState<View | null>(null);
   const [tool, setTool] = useState<Tool>('inspect');
@@ -142,21 +144,9 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
       </div>
     );
 
-  const typed = new Set(extraOf(product).settings?.typed_materials ?? []);
-  const typedClasses = extraOf(product).settings?.typed_classes ?? {};
-  // Without a material or abundance layer a pixel is known only by its class.
-  const byClass = picks?.label_layer === 'class_mask';
-  // The materials of each pin that were typed in: its curve is then an estimate.
-  const unmeasured = picked.selections.map((_, i) => {
-    const pin = facts[i];
-    const of = pin?.shares.length ? pin.shares.map((m) => m.material) : [pin?.material];
-    if (curveLayer.name !== 'surface_reflectance') return [];
-    if (byClass) return typedClasses[pin?.material ?? ''] ?? [];
-    return of.filter((m): m is string => !!m && typed.has(m));
-  });
-  const approx = new Set(
-    picked.selections.flatMap((s, i) => (unmeasured[i]!.length ? [s.slot] : [])),
-  );
+  // Where enough of a pin's spectrum was typed in, its values are estimates, in every layer of
+  // spectra: the service says how much that is.
+  const approx = new Set(picked.selections.flatMap((s, i) => (typed[i]?.length ? [s.slot] : [])));
   const named = tellApart(
     picked.selections.map((s, i) => {
       const material = facts[i]?.material;
@@ -182,9 +172,11 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
   const settings = settingsOf(product, made?.inputs);
   const pictures = props.products.map((p) => {
     const job = jobOf(jobs, p.path);
+    // A name someone gave the run, else the scene's title.
+    const title = job?.label || p.scene;
     const name = job
-      ? `${jobTitle(job)} · ${when(job.submitted_utc)}`
-      : p.path.replace('outputs/', '');
+      ? `${title ?? jobTitle(job)} · ${when(job.submitted_utc)}`
+      : (title ?? p.path.replace('outputs/', ''));
     return {
       value: p.product_id,
       label: `${name}${p.partial ? ' (partial)' : ''}${p.problem ? ' (unreadable)' : ''}`,
@@ -337,8 +329,10 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
         picked={picked}
         current={current?.slot}
         onCurrent={setChosen}
+        finding={picks.finding}
         approx={approx}
-        chips={chips}
+        // What says no more than the name is not said twice.
+        chips={chips.map((c, i) => (c === named[i] || c === '…' ? '' : c))}
         names={named}
       />
 
@@ -348,8 +342,7 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
             selection={current}
             name={named[at]!}
             facts={facts[at] ?? { shares: [] }}
-            unmeasured={unmeasured[at] ?? []}
-            byClass={byClass}
+            unmeasured={typed[at] ?? []}
             picture={images.picture}
           />
         )}
@@ -359,10 +352,10 @@ function Loaded(props: { slug: string; products: Summary[]; id: string; product:
           overlay={overlay}
           onOverlay={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
         />
-        {(notes.length > 0 || product.partial) && (
+        {caveats.length > 0 && (
           <section className="look-section look-caveats">
             <h2>Caveats</h2>
-            <Caveats items={caveatsOf(notes, product.partial)} />
+            <Caveats items={caveats} />
           </section>
         )}
         <section className="look-section">

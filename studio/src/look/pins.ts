@@ -21,14 +21,37 @@ export function useStartPins(slug: string, id: string, picked: ReturnType<typeof
   const done = useRef(false);
   const { select, selections } = picked;
   useEffect(() => {
+    // Someone who has picked, even if they have cleared since, keeps what they did.
+    if (selections.length) done.current = true;
     if (done.current || !picks.data) return;
     done.current = true;
-    // Someone who has already picked keeps their own.
-    if (selections.length) return;
     for (const p of picks.data.picks)
       select({ row: p.row, col: p.col, rows: 1, cols: 1 }, false, true);
   }, [picks.data, select, selections.length]);
-  return picks.data;
+  return { data: picks.data, finding: picks.isLoading };
+}
+
+/** Of a pixel or area, above this much typed-in spectrum its values are marked as estimates. */
+const TYPED_LIMIT = 0.05;
+
+/** The typed-in materials of each selection where they make up enough of it, else none. */
+export function useTyped(slug: string, id: string, selections: Selection[]): (readonly string[])[] {
+  const results = useQueries({
+    queries: selections.map((s) => ({
+      queryKey: ['typed', slug, id, s.row, s.col, s.rows, s.cols],
+      staleTime: Infinity,
+      queryFn: () =>
+        unwrap(
+          api.GET('/api/v1/projects/{slug}/products/{product_id}/typed', {
+            params: {
+              path: { slug, product_id: id },
+              query: { row: s.row, col: s.col, rows: s.rows, cols: s.cols },
+            },
+          }),
+        ),
+    })),
+  });
+  return results.map((r) => ((r.data?.share ?? 0) > TYPED_LIMIT ? r.data!.materials : []));
 }
 
 export interface Share {

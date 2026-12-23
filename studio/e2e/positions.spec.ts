@@ -68,7 +68,7 @@ test('a click reads the pixel under it, right up to its edges', async ({ page })
     [0.92, 0.08],
   ] as const) {
     await page.mouse.click(...(await at(20 + fy, 30 + fx)));
-    await expect(page.locator('.look-pins li')).toContainText('row 20, col 30');
+    await expect(page.locator('.look-pins tr')).toContainText('row 20, col 30');
     await expect(page.getByTestId('cursor')).toContainText('row 20, col 30');
   }
   const lines = await csv(page);
@@ -97,7 +97,7 @@ test('no data is never a number, on screen or in the file', async ({ page }) => 
   await page.mouse.click(...(await at(30.5, 30.5)));
   await page.keyboard.up('Shift');
   await page.locator('.chart svg > rect').hover({ position: { x: 200, y: 20 } });
-  await expect(page.locator('.tooltip')).toContainText('row 7, col 15 —');
+  await expect(page.locator('.tooltip')).toContainText('Pixel 1 —');
   await page.getByRole('button', { name: 'About this picture' }).click();
   await expect(page.locator('.nodata-key')).toContainText('no data');
   await page.keyboard.press('Escape');
@@ -113,10 +113,10 @@ test('single planes and classes are read under the cursor and on click', async (
   await (await layerSelect(page)).selectOption('height');
   await page.getByLabel('Label layer').selectOption('cover');
   await page.mouse.move(...(await at(22.5, 43.5)));
-  await expect(page.getByTestId('cursor')).toHaveText('row 22, col 43 · 22.43 m · 2 water');
+  await expect(page.getByTestId('cursor')).toHaveText('row 22, col 43 · 22.43 m · Water');
   await page.mouse.click(...(await at(22.5, 43.5)));
   await expect(page.getByLabel('Values')).toContainText('22.43 m');
-  await expect(page.locator('.look-pins li')).toContainText('cover: 2 water');
+  await expect(page.locator('.look-pins tr')).toContainText('Water');
   await page.mouse.move(...(await at(7.5, 15.5)));
   await expect(page.getByTestId('cursor')).toContainText('no data');
   await page.mouse.click(...(await at(7.5, 15.5)));
@@ -126,11 +126,11 @@ test('single planes and classes are read under the cursor and on click', async (
 
 test('a product of masks alone is shown, with its classes', async ({ page }) => {
   const { at } = await open(page, '/p/pos/images/masks~cube.zarr');
-  await expect(page.getByLabel('Legend')).toContainText('1 grass');
+  await expect(page.getByLabel('Legend')).toContainText('Grass');
   await page.mouse.move(...(await at(3.5, 25.5)));
-  await expect(page.getByTestId('cursor')).toContainText('1 grass');
+  await expect(page.getByTestId('cursor')).toContainText('Grass');
   await page.mouse.click(...(await at(3.5, 5.5)));
-  await expect(page.locator('.look-pins li')).toContainText('cover: 0 soil');
+  await expect(page.locator('.look-pins tr')).toContainText('Soil');
 });
 
 test('a ninth selection is refused out loud', async ({ page }) => {
@@ -138,7 +138,7 @@ test('a ninth selection is refused out loud', async ({ page }) => {
   await page.keyboard.down('Shift');
   for (let i = 0; i < 9; i += 1) await page.mouse.click(...(await at(30.5, 2.5 + i * 3)));
   await page.keyboard.up('Shift');
-  await expect(page.locator('.look-pins li')).toHaveCount(8);
+  await expect(page.locator('.look-pins tr')).toHaveCount(8);
   await expect(page.getByText('Eight is the most at once')).toBeVisible();
 });
 

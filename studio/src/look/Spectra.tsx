@@ -1,8 +1,10 @@
 /** Under the picture: the picked pixels' spectra, as curves and as numbers. */
+import { useCallback, useState } from 'react';
+
 import { describe } from '../components/ui';
 import { Button, IconButton, Info, Segmented, icons } from '../ui';
 import { toCsv } from '../viewer/csv';
-import { format, unitLabel } from '../viewer/math';
+import { format, nearestBand, unitLabel } from '../viewer/math';
 import { SpectrumChart } from '../viewer/SpectrumChart';
 import type { DisplayState, LayerInfo } from '../viewer/useDisplay';
 import { selectionName, type useSelections } from '../viewer/useSelections';
@@ -15,6 +17,25 @@ const TITLES: Record<string, string> = {
   radiance: 'Radiance',
 };
 
+/** Up to this many bands each has a column of numbers; beyond it the curves say it all. */
+const NUMBERED = 16;
+/** Widths of the table's columns, pixels: what is left over goes to the values. */
+const NAME_PX = 112;
+const VALUE_PX = 54;
+const REMOVE_PX = 30;
+
+/** The width of the table's frame, as it is now. */
+function useWidth() {
+  const [width, setWidth] = useState(0);
+  const ref = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry!.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
 export function Spectra(props: {
   slug: string;
   id: string;
@@ -26,9 +47,11 @@ export function Spectra(props: {
   picked: ReturnType<typeof useSelections>;
   current: number | undefined;
   onCurrent: (slot: number) => void;
-  /** Slots whose material's spectrum was typed in, not measured. */
+  /** Still looking for the pixels to start with. */
+  finding: boolean;
+  /** Slots where enough of the spectrum was typed in, not measured. */
   approx: ReadonlySet<number>;
-  /** The class of each pixel under the labels shown, or nothing. */
+  /** What each pixel is under the labels shown, in words, or nothing. */
   chips: readonly string[];
   /** What each pin shows, in words. */
   names: readonly string[];
@@ -42,12 +65,35 @@ export function Spectra(props: {
   const percent = layer.kind === 'reflectance' || layer.name === 'surface_reflectance';
   const scale = percent && layer.unit === '1' ? 100 : 1;
   const unit = scale === 100 ? '%' : unitLabel(layer.unit, layer.kind);
+  const named = new Map(selections.map((s, i) => [s.slot, props.names[i]]));
   const shown = curves.map((c) => ({
     ...c,
+    label: named.get(c.slot),
+    approx: approx.has(c.slot),
     values: c.values.map((v) => (v === null ? null : v * scale)),
     std: c.std?.map((v) => (v === null ? null : v * scale)),
   }));
-  const bandsShown = layer.name === state.layer?.name ? state.shown : [];
+  // The bands of the picture and of the curves are matched by wavelength: they may be of two
+  // layers, the picture radiance and the curves reflectance.
+  const across = (band: number, from: number[] | null | undefined, to: number[]) =>
+    from?.length && to.length ? nearestBand(to, from[band]!) : band;
+  const same = layer.name === state.layer?.name;
+  const bandsShown = same
+    ? state.shown
+    : state.shown.map((b) => across(b, state.layer?.wavelength_nm, wavelengths));
+  const showBand = (band: number) => {
+    const picture = state.layer;
+    if (!picture?.bands) return;
+    const grey = same ? band : across(band, wavelengths, picture.wavelength_nm ?? []);
+    state.set({ mode: 'grey', grey });
+  };
+  const numbered = spectral && count <= NUMBERED;
+  // Where the columns do not all fit, those in view are whole: a number cut short reads as
+  // another number.
+  const [frame, width] = useWidth();
+  const free = width - NAME_PX - REMOVE_PX;
+  const fits = Math.max(1, Math.floor(free / VALUE_PX));
+  const scrolls = numbered && free > 0 && count > fits;
   const title = TITLES[layer.name] ?? layer.name;
   const download = () => {
     const text = toCsv(
@@ -117,12 +163,14 @@ export function Spectra(props: {
       )}
       <div className="look-curves">
         {selections.length === 0 ? (
-          <p className="look-muted">
-            {spectral
-              ? 'Click a pixel to plot its spectrum.'
-              : state.masksOnly
-                ? 'Click a pixel to read its class.'
-                : 'Click a pixel to read its value.'}
+          <p className="look-muted" role={props.finding ? 'status' : undefined}>
+            {props.finding
+              ? 'Finding pixels…'
+              : spectral
+                ? 'Click a pixel to plot its spectrum.'
+                : state.masksOnly
+                  ? 'Click a pixel to read its class.'
+                  : 'Click a pixel to read its value.'}
           </p>
         ) : empty ? (
           <p className="look-muted">There is no data here in any band.</p>
@@ -133,9 +181,7 @@ export function Spectra(props: {
             unit={unit}
             curves={shown}
             shown={bandsShown}
-            onBand={(b) => {
-              if (layer.name === state.layer?.name) state.set({ mode: 'grey', grey: b });
-            }}
+            onBand={showBand}
           />
         ) : !spectral && !state.masksOnly ? (
           <ul className="look-value-list" aria-label="Values">
@@ -153,59 +199,96 @@ export function Spectra(props: {
           </ul>
         ) : null}
       </div>
-      {spectral && count <= 8 && selections.length > 0 && (
-        <div className="look-bands" aria-hidden="true">
-          <span className="look-muted look-unit">{unit}</span>
-          <span className="look-name" />
-          <span className="look-values">
-            {x.map((w) => (
-              <span key={w}>{format(w, 4)}</span>
-            ))}
-          </span>
+      {selections.length > 0 && (
+        <div className="look-table-scroll" ref={frame}>
+          <table
+            className="look-table"
+            aria-label="Picked pixels"
+            style={scrolls ? { width: NAME_PX + count * (free / fits) + REMOVE_PX } : undefined}
+          >
+            {numbered && <caption>{unit}</caption>}
+            <colgroup>
+              <col style={numbered ? { width: NAME_PX } : undefined} />
+              {numbered && x.map((w) => <col key={w} />)}
+              <col style={{ width: REMOVE_PX }} />
+            </colgroup>
+            {numbered && (
+              <thead>
+                <tr>
+                  <th scope="col" className="look-col-name">
+                    <span className="ui-sr">Pixel</span>
+                  </th>
+                  {x.map((w) => (
+                    <th scope="col" key={w}>
+                      {format(w, 4)}
+                    </th>
+                  ))}
+                  <th scope="col" className="look-col-end">
+                    <span className="ui-sr">Remove</span>
+                  </th>
+                </tr>
+              </thead>
+            )}
+            <tbody className="look-pins">
+              {selections.map((s, i) => {
+                const curve = curves.find((c) => c.slot === s.slot);
+                const name = selectionName(s);
+                const about = props.chips[i];
+                return (
+                  <tr
+                    key={s.slot}
+                    data-current={s.slot === current || undefined}
+                    onClick={() => props.onCurrent(s.slot)}
+                  >
+                    <th scope="row" className="look-col-name">
+                      <span className="ui-sr">{name}</span>
+                      <button
+                        type="button"
+                        className="look-pin-row"
+                        aria-pressed={s.slot === current}
+                        aria-label={name}
+                      >
+                        <PinMark slot={s.slot} area={s.area} />
+                        <span className="look-name" title={props.names[i]}>
+                          {/* Without columns of numbers, the mark stands by the name. */}
+                          {!numbered && approx.has(s.slot) && (
+                            <span className="look-caution">≈ </span>
+                          )}
+                          {props.names[i]}
+                        </span>
+                      </button>
+                      {about && (
+                        <span className="look-chip" title={about}>
+                          {about}
+                        </span>
+                      )}
+                    </th>
+                    {numbered &&
+                      x.map((w, band) => {
+                        const v = curve?.values[band];
+                        return (
+                          <td key={w}>
+                            {v !== undefined && v !== null && approx.has(s.slot) && (
+                              <span className="look-caution">≈</span>
+                            )}
+                            {v === undefined ? '' : v === null ? '–' : format(v * scale, 3)}
+                          </td>
+                        );
+                      })}
+                    <td className="look-col-end">
+                      <IconButton
+                        label={`Remove ${name}`}
+                        icon={<icons.CloseIcon />}
+                        onClick={() => picked.remove(s.slot)}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
-      <ul className="look-pins" aria-label="Picked pixels">
-        {selections.map((s, i) => {
-          const curve = curves.find((c) => c.slot === s.slot);
-          const name = selectionName(s);
-          return (
-            <li key={s.slot} data-current={s.slot === current || undefined}>
-              <span className="ui-sr">{name}</span>
-              <button
-                type="button"
-                className="look-pin-row"
-                aria-pressed={s.slot === current}
-                aria-label={name}
-                onClick={() => props.onCurrent(s.slot)}
-              >
-                <PinMark slot={s.slot} area={s.area} />
-                <span className="look-name" title={props.names[i]}>
-                  {/* With too many bands for numbers, the mark stands by the name. */}
-                  {count > 8 && approx.has(s.slot) && <span className="look-caution">≈ </span>}
-                  {props.names[i]}
-                </span>
-                <span className="look-values">
-                  {curve &&
-                    (spectral && count <= 8
-                      ? curve.values.map((v, i) => (
-                          <span key={i}>
-                            {approx.has(s.slot) && <span className="look-caution">≈</span>}
-                            {v === null ? '–' : format(v * scale, 2)}
-                          </span>
-                        ))
-                      : null)}
-                </span>
-              </button>
-              {props.chips[i] && <span className="look-chip">{props.chips[i]}</span>}
-              <IconButton
-                label={`Remove ${name}`}
-                icon={<icons.CloseIcon />}
-                onClick={() => picked.remove(s.slot)}
-              />
-            </li>
-          );
-        })}
-      </ul>
     </section>
   );
 }

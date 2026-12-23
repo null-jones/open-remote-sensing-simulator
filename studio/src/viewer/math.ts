@@ -134,3 +134,29 @@ export const drawnSize = (bitmap: Size, downsample: number, scale: number): Size
   width: bitmap.width * downsample * scale,
   height: bitmap.height * downsample * scale,
 });
+
+/** Bands further apart than this are not joined. */
+const GAP_NM = 150;
+
+/**
+ * The stretches of a curve that may be drawn as one line: indices into values given in
+ * wavelength order. A missing value ends one, and so does a wide gap between bands (where `x` is in
+ * nanometres): a line across it would claim values that nothing measured.
+ */
+export function lineRuns(
+  x: readonly number[],
+  values: readonly (number | null)[],
+  inNm: boolean,
+): number[][] {
+  const out: number[][] = [];
+  let run: number[] = [];
+  values.forEach((v, i) => {
+    if (run.length && (v === null || (inNm && x[i]! - x[i - 1]! > GAP_NM))) {
+      out.push(run);
+      run = [];
+    }
+    if (v !== null) run.push(i);
+  });
+  if (run.length) out.push(run);
+  return out;
+}

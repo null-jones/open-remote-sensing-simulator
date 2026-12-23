@@ -11,13 +11,11 @@ export function PinPanel(props: {
   selection: Selection;
   name: string;
   facts: PinFacts;
-  /** Materials of the pixel whose spectrum was typed in. */
+  /** The typed-in materials of the pixel or area, where they make up enough of it. */
   unmeasured: readonly string[];
-  /** Only the class of the pixel is known: the materials are those of its class. */
-  byClass: boolean;
   picture: Picture | undefined;
 }) {
-  const { selection: s, facts, unmeasured, byClass } = props;
+  const { selection: s, facts, unmeasured } = props;
   return (
     <section className="look-section" aria-label="Picked pixel">
       <div className="look-pixel">
@@ -50,11 +48,7 @@ export function PinPanel(props: {
         <p className="look-typed">
           <span className="look-caution">≈ Not measured</span>
           <Info title="Not measured">
-            <p>
-              {byClass
-                ? `This class wears spectra typed into the scene, not measured: ${unmeasured.map(materialName).join(', ')}.`
-                : `${unmeasured.map(materialName).join(' and ')}: the spectrum was typed into the scene, not measured.`}
-            </p>
+            <p>Typed into the scene, not measured: {unmeasured.map(materialName).join(', ')}.</p>
           </Info>
         </p>
       )}
