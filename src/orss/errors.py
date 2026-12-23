@@ -162,6 +162,7 @@ __all__ = [
     "SpectralError",
     "SpectrumShapeError",
     "StoreChangedError",
+    "StudioError",
     "SurfaceError",
     "TableConsistencyError",
     "TableShapeError",
@@ -1318,6 +1319,12 @@ class PatchTestFailedError(PatchError):
 
 
 # ---------------------------------------------------------------------- jobs
+
+
+class StudioError(OrssError):
+    """``orss studio`` can neither open a running ORSS nor start one; the message says why."""
+
+    code = "studio_unavailable"
 
 
 class JobError(OrssError):

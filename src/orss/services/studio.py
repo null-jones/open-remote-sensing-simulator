@@ -30,7 +30,7 @@ from typing import Literal
 
 from orss._folders import data_dir
 from orss._fsutil import try_lock
-from orss.errors import OrssError
+from orss.errors import OrssError, StudioError
 from orss.services.jobs import JobRunner
 
 __all__ = [
@@ -70,12 +70,6 @@ _UNFINISHED: tuple[Literal["queued", "starting", "running"], ...] = (
     "starting",
     "running",
 )
-
-
-class StudioError(OrssError):
-    """``orss studio`` can neither open a running ORSS nor start one."""
-
-    code = "studio_unavailable"
 
 
 @dataclass(frozen=True)
