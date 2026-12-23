@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -182,9 +183,16 @@ class _Facts:
     split: str
     recipe: str
     vehicles: int
+    objects: Mapping[str, int]  # annotations by the name of their category
     class_pixels: Mapping[str, int]
     pixels: int
     noise_over_rule: bool
+
+
+def _named(document: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    """Each annotation of a chip's ``annotations.json`` with the name of its category."""
+    names = {c["id"]: str(c["name"]) for c in document["categories"]}
+    return [(names[a["category_id"]], a) for a in document["annotations"]]
 
 
 @lru_cache(maxsize=4096)
@@ -204,6 +212,7 @@ def _facts_at(folder: str, _stamp: int) -> _Facts:
         str(chip["split"]),
         str(chip["recipe"]),
         int(chip["vehicles"]),
+        dict(Counter(name for name, _ in _named(read_json(path / "annotations.json")))),
         pixels,
         int(numbers.sum()),
         chip_noise(chip).state == "above",
@@ -364,7 +373,7 @@ def _summary(view: BuildView, key: str) -> ChipSummary | None:
             split=facts.split,
             recipe=facts.recipe,
             state=state,
-            objects={"vehicle": facts.vehicles} if facts.vehicles else {},
+            objects=dict(facts.objects),
             seconds=seconds if isinstance(seconds, float | int) else None,
             noise_over_rule=facts.noise_over_rule,
         )
@@ -388,7 +397,7 @@ def _has_class(view: BuildView, key: str, wanted: str) -> bool:
     facts = _facts(view.made[key]) if key in view.made else None
     if facts is None:
         return False
-    return facts.vehicles > 0 if wanted == "vehicle" else facts.class_pixels.get(wanted, 0) > 0
+    return facts.objects.get(wanted, 0) > 0 or facts.class_pixels.get(wanted, 0) > 0
 
 
 def chip_page(
@@ -450,22 +459,22 @@ def chip_page(
 
 def class_counts(view: BuildView, ids: Iterable[str]) -> tuple[ClassCount, ...]:
     """Objects, images and area of each class of the images ``ids`` that are made."""
-    from orss.factory.labels import CLASSES
+    from orss.factory.labels import CLASSES, INSTANCE_CLASSES
 
     facts = [f for k in ids if (f := _facts(view.made[k]))]
     total = sum(f.pixels for f in facts) or 1
     out = []
     for name in CLASSES:
-        have = [f for f in facts if f.class_pixels.get(name) or (name == "vehicle" and f.vehicles)]
+        have = [f for f in facts if f.class_pixels.get(name) or f.objects.get(name)]
         if not have:
             continue
         images: dict[str, int] = {}
-        objects: dict[str, int] | None = {} if name == "vehicle" else None
+        objects: dict[str, int] | None = {} if name in INSTANCE_CLASSES else None
         for f in facts:
             if f in have:
                 images[f.split] = images.get(f.split, 0) + 1
             if objects is not None:
-                objects[f.split] = objects.get(f.split, 0) + f.vehicles
+                objects[f.split] = objects.get(f.split, 0) + f.objects.get(name, 0)
         few: Literal["test", "train"] | None = None
         if objects is not None:
             few = (
@@ -491,15 +500,17 @@ def class_counts(view: BuildView, ids: Iterable[str]) -> tuple[ClassCount, ...]:
     return tuple(out)
 
 
-def split_counts(view: BuildView, ids: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
-    """For each split of the images ``ids``: how many, and how many without a vehicle."""
+def split_counts(view: BuildView, ids: Iterable[str]) -> tuple[tuple[str, int, int, int], ...]:
+    """For each split of the images ``ids``: how many, how many without a vehicle, and how
+    many vehicles (trucks among them)."""
     found: dict[str, list[int]] = {}
     for key in ids:
         if facts := _facts(view.made[key]):
-            entry = found.setdefault(facts.split, [0, 0])
+            entry = found.setdefault(facts.split, [0, 0, 0])
             entry[0] += 1
             entry[1] += facts.vehicles == 0
-    return tuple((split, n, empty) for split, (n, empty) in sorted(found.items()))
+            entry[2] += facts.vehicles
+    return tuple((split, n, empty, seen) for split, (n, empty, seen) in sorted(found.items()))
 
 
 def time_left_s(view: BuildView) -> float | None:
@@ -586,14 +597,14 @@ def chip_detail(view: BuildView, job_id: str, chip: str) -> ChipDetail:
         if summary is None:
             raise ValueError("unreadable")
         record = read_json(folder / "chip.json")
-        annotations = read_json(folder / "annotations.json")["annotations"]
+        annotations = _named(read_json(folder / "annotations.json"))
         ratios = chip_noise(record).ratios
         return ChipDetail(
             **summary.model_dump(),
             draw=_draw_values(record),
             objects_list=tuple(
-                ImageObject(**{"class": "vehicle"}, bbox_px=a["bbox"], inside=a["inside_fraction"])
-                for a in annotations
+                ImageObject(**{"class": name}, bbox_px=a["bbox"], inside=a["inside_fraction"])
+                for name, a in annotations
             ),
             noise=round(max(r for r, _ in ratios.values()), 4) if ratios else None,
             files=tuple(
@@ -606,10 +617,13 @@ def chip_detail(view: BuildView, job_id: str, chip: str) -> ChipDetail:
         raise ProductNotFoundError(f"image {chip!r} of job {job_id!r} cannot be read") from exc
 
 
-# one colour per class id and per surface id, chosen to be told apart
+# one colour per class id and per surface id (ids without a label stay black), chosen to be told
+# apart; a new class or surface needs one more here
 _COLOURS = (
     (150, 132, 108), (84, 160, 60), (240, 200, 40), (178, 80, 70), (26, 100, 50),
     (140, 190, 90), (170, 170, 176), (200, 120, 200), (70, 120, 210), (240, 130, 40),
+    (20, 40, 140), (80, 80, 88), (110, 60, 20), (0, 200, 200), (120, 40, 170),
+    (255, 150, 180), (255, 250, 170), (120, 130, 0), (250, 250, 250),
 )  # fmt: skip
 
 

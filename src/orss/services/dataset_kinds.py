@@ -148,6 +148,7 @@ _GROUND_CLASSES = (
 )
 _CAR_PARK_CLASSES = (
     ("vehicle", "Vehicle"),
+    ("truck", "Truck"),
     ("building", "Building"),
     *_GROUND_CLASSES,
     ("kerb", "Kerb"),
@@ -335,7 +336,9 @@ def _first(kind: str) -> FirstSet:
 @lru_cache(maxsize=1)
 def dataset_kinds() -> tuple[DatasetKind, ...]:
     """The kinds, the default first."""
-    classes = tuple(KindClass(id=i, title=t, boxes=i == "vehicle") for i, t in _CAR_PARK_CLASSES)
+    classes = tuple(
+        KindClass(id=i, title=t, boxes=i in ("vehicle", "truck")) for i, t in _CAR_PARK_CLASSES
+    )
     ground = tuple(KindClass(id=i, title=t, boxes=False) for i, t in _GROUND_CLASSES)
     sensors = (_sensor(),)
     return (

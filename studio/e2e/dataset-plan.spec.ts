@@ -40,9 +40,9 @@ async function change(request: APIRequestContext, slug: string, patch: object) {
   expect(changed.ok(), await changed.text()).toBe(true);
 }
 
-async function vehicles(request: APIRequestContext, slug: string) {
+async function vehicles(request: APIRequestContext, slug: string, id = 'vehicle') {
   const found = await get(request, `/projects/${slug}/datasets/cars/objects`);
-  return found.classes.find((item: { id: string }) => item.id === 'vehicle');
+  return found.classes.find((item: { id: string }) => item.id === id);
 }
 
 test('WP-2.4g3.3 twenty images are marked few, and the number proposed is not', async ({
@@ -109,8 +109,10 @@ test('WP-2.4g3.1 and .2: the time measured here holds the rest, the forecast the
   const request = await playwright.request.newContext({ baseURL: server.url });
   try {
     await make(request, 'timed', { count: 12, sensor: { chip_px: 64 } });
-    const forecast = await vehicles(request, 'timed');
-    const said = Object.values(forecast.objects as Record<string, number>).reduce((a, b) => a + b);
+    // every vehicle of a car park is a `vehicle` or a `truck`
+    const said = [await vehicles(request, 'timed'), await vehicles(request, 'timed', 'truck')]
+      .flatMap((forecast) => Object.values(forecast.objects as Record<string, number>))
+      .reduce((a, b) => a + b);
     const accepted = await request.post(`${api}/projects/timed/jobs`, {
       data: { operation: 'dataset.build', parameters: { dataset: 'cars' } },
     });

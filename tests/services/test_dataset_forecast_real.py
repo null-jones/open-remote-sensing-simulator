@@ -42,9 +42,9 @@ def test_wp24g3_2_the_forecast_is_the_labelled_vehicles_half_inside(
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", REAL_SPECTRA)
     library = AssetLibrary.open([REAL_LIBRARY])
     _, classes = class_forecast(spec, library)
-    vehicle = next(c for c in classes if c.id == "vehicle")
-    assert vehicle.objects is not None
-    said = sum(vehicle.objects.values())
+    boxed = [c.objects for c in classes if c.id in ("vehicle", "truck") and c.objects is not None]
+    assert len(boxed) == 2
+    said = sum(n for objects in boxed for n in objects.values())
     report = build_dataset(
         spec,
         tmp_path / "set",

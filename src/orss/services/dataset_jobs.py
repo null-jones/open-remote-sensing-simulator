@@ -866,15 +866,15 @@ def _unfinished(view: BuildView, start: int) -> DatasetReport:
     for key, said in sorted(view.failed.items()):
         causes.setdefault(said[:200], []).append(key)
     counts = class_counts(view, made)
-    vehicles = next((c for c in counts if c.id == "vehicle"), None)
     chips: Counter[str] = Counter()
     empty: Counter[str] = Counter()
-    for split, count, without in split_counts(view, made):
-        chips[split], empty[split] = count, without
+    vehicles: Counter[str] = Counter()
+    for split, count, without, seen in split_counts(view, made):
+        chips[split], empty[split], vehicles[split] = count, without, seen
     splits = {
         split: SplitSummary(
             chips=n,
-            vehicles=(vehicles.objects or {}).get(split, 0) if vehicles else 0,
+            vehicles=vehicles[split],
             chips_without_vehicles=empty[split],
         )
         for split, n in sorted(chips.items())
