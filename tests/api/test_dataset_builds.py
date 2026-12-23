@@ -373,6 +373,38 @@ def test_wp24g2_a_finished_set_from_before_the_journal_still_opens(
     assert (summary(api)["state"], summary(api)["made"]) == ("ready", 4)
 
 
+def test_wp24g2_1_an_image_that_failed_is_listed_as_failed(
+    api: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_FAKE_FAIL", "2")
+    save(api, "cars", document(4))
+    job = submit(api)
+    wait(api, job)
+    (failed,) = listed(api, job, state="failed")
+    assert failed["id"] == "00001"
+    assert "stand-in renderer fails" in failed["error"]
+    # one of four is more than a tenth, so the build stops there
+    assert [c["id"] for c in listed(api, job)] == ["00000", "00001"]
+    assert api.get(f"/jobs/{job}/dataset").json()["finishable"] == 1
+
+
+def test_wp24g2_a_broken_set_is_named_and_a_set_without_a_journal_is_removed(
+    api: httpx.Client, tmp_path: Path
+) -> None:
+    save(api, "cars", document(4))
+    job = submit(api)
+    assert wait(api, job)["state"] == "succeeded"
+    (tmp_path / "workspace" / "p" / "outputs" / job / "chips.jsonl").unlink()
+    broken = tmp_path / "workspace" / "p" / "documents" / "datasets" / "broken.yaml"
+    broken.write_text("count: [", "utf-8")
+    found = api.get("/projects/p/datasets")
+    assert found.status_code == 200, found.text
+    assert [s["name"] for s in found.json()["datasets"]] == ["cars"]
+    assert api.delete("/projects/p/datasets/cars").json()["freed_bytes"] > 0
+    cache = tmp_path / "workspace" / "p" / "cache" / "datasets"
+    assert [p for p in cache.iterdir() if p.is_dir()] == []
+
+
 def test_wp24g2_5_a_second_build_waits_and_a_simulation_does_not(
     tmp_path: Path, release: Callable[..., Path]
 ) -> None:
