@@ -245,7 +245,7 @@ chips without vehicles, and the green part of the grass.
 ## Noise and samples
 
 **The rule.** The aim is renderer noise at most the sensor's. A set is not for release if, in any
-chip, the median recorded noise of a pixel is above **0.85** of the sensor's (judged bands) in
+chip, the root mean square of the recorded noise is above **0.85** of the sensor's (judged bands) in
 sunlit ground, or in a car park's shadowed ground or vehicles. A lawn's shade, and trees and
 shrubs in either recipe (4 to 6 times in two chips made after this rule), are named on the card
 but do not hold a set back. A region of under 100 pixels is not judged, sunlit
@@ -253,18 +253,15 @@ ground always is. The rule does not fail a build. Chips whose noise is not known
 It is judged in the bands for which the run has noise layers (560 and 840 nm for the default
 camera); the renderer's noise is correlated between bands.
 
-**Why 0.85 and not 1.** A chip's run draws each of the four groups of its noise estimate as its own
-set of samples (`noise_independent: true` in the run document). The image is their mean, so no
-sample is spent twice, and their scatter is the noise. The median of the per-pixel figures is
-divided by 0.888, what a median of standard errors from four sets reads of the true one for normal
-errors. A path tracer's errors are heavy tailed, so it still reads low: with the default blur,
-against 10 and 10 renders at 64 pixels, the recorded figure was 0.81 to 1.03 of the true noise
-(560 and 840 nm: car park sunlit 0.98, 0.98; car park shade 0.88, 0.86, single chips 0.79 to
-0.96; vehicles 0.90, 0.92; lawn sunlit 1.03, 0.81). The mean recorded variance was 1.00 and 1.02
-of the true one at 840 nm, so the estimate itself is sound; `chip.json` also gives the root mean
-square of each region (`render_rms`), which is not judged. The image is a little noisier than
-with samples stratified all together (car park shadow at 840 nm and 64 samples: 1.93 times the
-sensor's noise instead of 1.70).
+**Why the root mean square and 0.85.** A chip's run draws each of the four groups of its noise
+estimate as its own set of samples (`noise_independent: true` in the run document). The image is
+their mean, so no sample is spent twice, and their scatter is the noise. `chip.json` gives the
+median of the per-pixel figures divided by 0.888 (`render`) and their root mean square
+(`render_rms`). A path tracer's errors are heavy tailed, so both read a little low, the median by
+much more where few light paths carry the noise (sunlit vehicles at 840 nm: 0.70 of the true
+noise, the root mean square 0.91 to 0.97). The regions that hold a set back are judged by the root
+mean square, the others (named on the card) by the median. The image is a little noisier than with
+samples stratified all together.
 
 A median pixel within the rule hides a tail: with vehicles at 0.40 of the sensor's noise, 16 % of
 their pixels are above it, and with shade at 1.05, 45 %.

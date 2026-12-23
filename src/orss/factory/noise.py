@@ -3,13 +3,18 @@
 **Measuring.** A chip's run draws each of the four groups of the renderer's noise estimate as
 its own set of samples (run document ``noise_independent``), so the product is their mean and
 the scatter between them is its noise. No sample is spent twice. A chip records, per region and
-judged band, the median noise of a pixel divided by :data:`MEDIAN_OF_TRUE`, the root mean
-square of the same layer (``render_rms``, not judged) and the sensor's own.
+judged band, the median noise of a pixel divided by :data:`MEDIAN_OF_TRUE` (``render``), the root
+mean square of the same layer (``render_rms``) and the sensor's own.
 
 **The rule.** The aim is renderer noise at most the sensor's. A set is not for release if, in
-any chip, the recorded median is above :data:`NOISE_LIMIT` of the sensor's in a region that
-:data:`HELD` names for the chip's recipe. Other regions that are above are named on the card.
+any chip, ``render_rms`` is above :data:`NOISE_LIMIT` of the sensor's in a region that
+:data:`HELD` names for the chip's recipe. Other regions are judged by the median, and those that
+are above are named on the card.
 The rule does not fail a build.
+
+**Why the root mean square.** Where few paths carry the noise most pixels' four groups see none
+of it, and the median reads far too low (sunlit vehicles at 840 nm: 0.70 of the true noise, the
+root mean square 0.91 to 0.97).
 
 **Why below 1.** :data:`MEDIAN_OF_TRUE` holds for normal errors. A path tracer's are heavy
 tailed, so the recorded median reads low: with the default blur, against 10 and 10 renders at
@@ -36,7 +41,7 @@ __all__ = [
 ]
 
 NOISE_LIMIT = 0.85
-"""The most the recorded median renderer noise may be of the sensor's."""
+"""The most the recorded renderer noise may be of the sensor's."""
 REGIONS = ("sunlit_ground", "shadowed_ground", "vehicles", "trees_and_shrubs", "other_objects")
 HELD = {
     "car_park": ("sunlit_ground", "shadowed_ground", "vehicles"),
