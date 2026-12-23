@@ -26,16 +26,27 @@ For a made-up hamlet of eight ways in place of a real extract, it prints:
 
 <!-- output -->
 ```text
-3 objects from 8 ways
+32 objects from 8 ways
 the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
 1 of 1 buildings: level height assumed
 3 of 3 buildings: roof material assumed
+1 of 1 buildings: roof pitch assumed
+3 of 3 buildings: roof shape assumed
 3 of 3 buildings: wall material assumed
+1 of 1 car parks: bay positions assumed
+1 of 1 car parks: cars assumed
 1 of 1 leisure areas: surface assumed
 1 of 1 parking areas: surface assumed
 2 of 2 roads and paths: surface assumed
 1 of 2 roads and paths: width assumed
-unmapped ground within 15 m of 2 parking area(s) and commercial building(s) is assumed paved
+way 105: 31 parking bays laid out (as many as fit, along assumed aisles); bays and cars are invented, not mapped
+parking bays are of the Dutch size, whatever the country
+the terrain is flat: heights of the ground are not read
+the wear of the roads (patches, cracks) is invented
+unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
+kerbs and water rims are assumed
+assumed roofs built as gables: 1, the rest flat
+10 tree(s): species and size assumed (a mapped height or crown is used), and for those not mapped one by one, their number and places
 ```
 
 The report says what the map did not state and ORSS assumed. Read it.
@@ -73,11 +84,15 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   sun: zenith 40, azimuth 160; shadows fall towards azimuth 340, 0.839 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
-Objects: 3 (3 in view, 0 partly, 0 out of view)
-  extent: east -60.097 to 62.108, north 12.002 to 33.996, up 0 to 7 m
+Objects: 29 (29 in view, 0 partly, 0 out of view)
+  extent: east -67.599 to 62.108, north 8.34 to 59.0006, up 0 to 7.03979 m
 No geometry problems.
-Document warnings (1):
+Document warnings (5):
+  [unverified_reference] scene/materials/aggregate/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/asphalt/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
   [unverified_reference] scene/materials/concrete_paver/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/concrete_tile_r006/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
+  [unverified_reference] scene/materials/metal_light/reflectance/spectrum_ids: library spectrum ids cannot be checked without a material pack, so they may not exist; check the run with a pack, or bind a material class {type: class, class: ...}
 ```
 
 The warning goes away when the spectra are there.

@@ -144,7 +144,8 @@ class _Models:
                 drawn = crown_m / max(asset.length_m, asset.width_m)
             return self.mesh(asset, at, turn, "tree", min(max(drawn, 0.3), 2.5)), assumed
         radius = (crown_m or drawn * (2.5 if small else 4.0)) / 2
-        top = height_m or radius * 2 + 1.5
+        # with no library there is no trunk: the ball stands on the ground
+        top = height_m or radius * 2
         return (
             {
                 "geometry": {"type": "sphere", "radius_m": geometry.mm(radius)},

@@ -741,6 +741,6 @@ def build_objects(
     if shaped:
         report.note(f"{shaped} mapped roof shape(s) built flat")
     if gabled:
-        report.note(f"{gabled} of the assumed roofs are gables, the rest flat")
+        report.note(f"assumed roofs built as gables: {gabled}, the rest flat")
     _roofs(use, roofs)
     return objects, sources

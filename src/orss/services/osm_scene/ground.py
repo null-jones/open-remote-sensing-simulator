@@ -65,8 +65,8 @@ _MIXES: dict[str, tuple[tuple[str, float], ...]] = {
     "rough": (("pasture", 0.4), ("lawn", 0.3), ("soil", 0.3)),
     "earth": (("soil", 0.55), ("loam", 0.3), ("dry_grass", 0.15)),
     "floor": (("litter", 0.6), ("leaves", 0.4)),
-    # mostly tiles and grass with some sand: all dry sand would be the brightest thing in view
-    "playground": (("concrete_paver", 0.5), ("lawn", 0.35), ("sand", 0.15)),
+    # mostly tiles and grass with a little sand: all dry sand would be the brightest in view
+    "playground": (("concrete_paver", 0.65), ("lawn", 0.3), ("sand", 0.05)),
 }
 _RANKS = {"land_use": 0, "park": 1, "sand": 2, "wetland": 3, "grass": 4, "wood": 5, "paved": 6,
           "parking": 7, "leisure": 8, "hedge": 9}  # fmt: skip
@@ -129,12 +129,15 @@ class Layers:
         if isinstance(roles, str):
             return {"type": "noise", "material": self.use(roles), "coverage": 1,
                     "scales_m": [1.0]}  # fmt: skip
-        mottle = {"cv": 0.05, "scales_m": [0.7, 0.25, 0.08]}
+        # a playground's tiles, grass and sand differ so much that large patches read as
+        # clouds: they are mixed finely instead
+        even = roles == _MIXES["playground"]
+        mottle = {"cv": 0.03 if even else 0.05, "scales_m": [0.7, 0.25, 0.08]}
         return {
             "type": "blend",
             "coverage": 1,
-            "scales_m": [9.0, 2.5, 0.7, 0.22],
-            "sharpness": 0.55,
+            "scales_m": [0.6, 0.2] if even else [9.0, 2.5, 0.7, 0.22],
+            "sharpness": 0.0 if even else 0.55,
             "blend": [
                 {"material": self.use(role), "share": share, "brightness": mottle}
                 for role, share in roles
