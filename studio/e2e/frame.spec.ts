@@ -189,12 +189,14 @@ test('a run without a figure yet is named in words', async ({ page, request }) =
   await request.post(`/api/v1/jobs/${slow.job_id}/cancel`);
 });
 
-test('a project address opens Set up when there is a run, Documents otherwise', async ({
+test('a project address opens Set up with a run or with nothing, Documents otherwise', async ({
   page,
   request,
 }) => {
   await createProject(request, 'bare-empty');
   await flatProject(request, 'bare-run');
+  await createProject(request, 'bare-scene');
+  await saveExample(request, 'bare-scene', 'scene', 'flat_site');
   await page.goto('/');
   await page.goto('/p/bare-run');
   await expect(page).toHaveURL(/\/p\/bare-run\/view3d$/);
@@ -203,12 +205,14 @@ test('a project address opens Set up when there is a run, Documents otherwise', 
   await page.goBack();
   await expect(heading(page, 'Projects')).toBeVisible();
   await page.goto('/p/bare-empty');
-  await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
+  await expect(page).toHaveURL(/\/p\/bare-empty\/view3d$/);
+  await expect(page.getByRole('button', { name: 'Car park' })).toBeVisible();
+  await page.goto('/p/bare-scene');
+  await expect(page.getByRole('heading', { name: 'Choose a document' })).toBeVisible();
   // A run written while Documents is shown does not take the page away.
-  await saveExample(request, 'bare-empty', 'scene', 'flat_site');
-  await saveExample(request, 'bare-empty', 'run', 'flat_site_sentinel2');
+  await saveExample(request, 'bare-scene', 'run', 'flat_site_sentinel2');
   await expect(page.getByRole('link', { name: 'flat_site_sentinel2' })).toBeVisible();
-  await expect(page).toHaveURL(/\/p\/bare-empty$/);
+  await expect(page).toHaveURL(/\/p\/bare-scene$/);
 });
 
 test('one main button on each stage, and one accent in both themes', async ({ page, request }) => {
@@ -267,16 +271,17 @@ test('the menu switches, makes projects and leads to earlier runs', async ({ pag
   await menu(page)
     .getByRole('link', { name: /Menu B/ })
     .click();
-  await expect(page).toHaveURL(/\/p\/menu-b$/);
+  // An empty project opens Set up, which offers the scenes.
+  await expect(page).toHaveURL(/\/p\/menu-b\/view3d$/);
   await expect(page.getByRole('button', { name: 'Project Menu B' })).toBeVisible();
-  await expect(heading(page, 'Documents')).toBeFocused();
+  await expect(heading(page, 'Set up')).toBeFocused();
 
   await openMenu(page);
   await menu(page).getByRole('button', { name: 'New project' }).click();
   await page.getByLabel('Name', { exact: true }).fill('From the menu');
   await page.getByRole('button', { name: 'Create project' }).click();
-  await expect(page).toHaveURL(/\/p\/from-the-menu$/);
-  await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
+  await expect(page).toHaveURL(/\/p\/from-the-menu\/view3d$/);
+  await expect(page.getByRole('button', { name: 'Flat site', exact: true })).toBeVisible();
 
   await openMenu(page);
   await menu(page).getByRole('button', { name: 'Flat site example' }).click();
@@ -348,7 +353,8 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await tabTo(page, /^Keys Bkeys-b$/);
   await still(page, '53-keyboard-menu');
   await page.keyboard.press('Enter');
-  await expect(heading(page, 'Documents')).toBeFocused();
+  // A project with nothing in it opens Set up, where the scene cards are.
+  await expect(heading(page, 'Set up')).toBeFocused();
 
   await page.goto(`${url}/p/keys-a/images`);
   await tabTo(page, /^Documents$/);
@@ -360,9 +366,9 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await still(page, '54-keyboard-rail');
   await page.keyboard.press('Enter');
   await expect(heading(page, 'Set up')).toBeFocused();
-  // The next step of Set up follows the heading.
-  await expect(page.getByRole('button', { name: 'Simulate' })).toBeEnabled();
-  await tabTo(page, /^Simulate$/, 3);
+  // The next step of Set up comes after the picture's tools, the light, the air and the quality.
+  await expect(page.getByRole('button', { name: 'Simulate', exact: true })).toBeEnabled();
+  await tabTo(page, /^Simulate$/, 30);
 }
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
@@ -559,11 +565,12 @@ test('choosing the open project in its own menu opens it at once', async ({
 test('a bare address decides from what is there now', async ({ page, request }) => {
   await createProject(request, 'later', 'Later');
   await createProject(request, 'other', 'Other');
+  await saveExample(request, 'later', 'scene', 'flat_site');
   await page.goto('/p/later');
-  await expect(page.getByRole('heading', { name: 'This project is empty' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Choose a document' })).toBeVisible();
   await choose(page, /^Other/);
   await expect(page.getByRole('button', { name: 'Project Other' })).toBeVisible();
-  await flatProjectDocuments(request, 'later');
+  await saveExample(request, 'later', 'run', 'flat_site_sentinel2');
   await choose(page, /^Later/);
   await expect(page).toHaveURL(/\/p\/later\/view3d$/);
   // The heading takes the focus and is not shown.
@@ -574,11 +581,6 @@ test('a bare address decides from what is there now', async ({ page, request }) 
   await heading(page, 'Set up').focus();
   expect((await heading(page, 'Set up').boundingBox())!.width).toBeLessThanOrEqual(1);
 });
-
-async function flatProjectDocuments(request: APIRequestContext, slug: string) {
-  await saveExample(request, slug, 'scene', 'flat_site');
-  await saveExample(request, slug, 'run', 'flat_site_sentinel2');
-}
 
 test('going to another project never names Documents on the way', async ({ page, request }) => {
   await createProject(request, 'from', 'From');
@@ -624,7 +626,8 @@ test('a run written elsewhere is seen on a page that asks for no documents', asy
   await page.goto('/p/elsewhere/images');
   await page.waitForLoadState('networkidle');
   await told(page, 'Set up').toBe('');
-  await flatProjectDocuments(request, 'elsewhere');
+  await saveExample(request, 'elsewhere', 'scene', 'flat_site');
+  await saveExample(request, 'elsewhere', 'run', 'flat_site_sentinel2');
   await told(page, 'Set up').toBe('done');
 });
 
@@ -808,4 +811,21 @@ test('Simulate is off, with the reason, without a renderer or a server', async (
     server.dispose();
     real.dispose();
   }
+});
+
+test('one quiet link gives the licences of what the pages are made of', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'lic', 'Licences');
+  await page.goto('/p/lic');
+  const link = rail(page).getByRole('link', { name: 'Licences of third-party software' });
+  await expect(link).toHaveText('');
+  const [notices] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  await expect(notices.locator('body')).toContainText('react-dom');
+  await expect(notices.locator('body')).toContainText('Source Sans 3');
+  await still(page, 'licences-link');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(link).toBeInViewport();
+  await still(page, 'licences-link-narrow');
 });

@@ -22,11 +22,12 @@ keeps what was found, and each call gets its own copy. So it is for what is buil
 """
 
 import contextlib
+import importlib
 import pickle
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from pydantic import ValidationError
 
@@ -64,6 +65,9 @@ from orss.specs.issues import (
 )
 from orss.specs.limits import sanitize
 
+if TYPE_CHECKING:
+    from orss.factory.spec import DatasetSpec
+
 __all__ = [
     "SPEC_MODELS",
     "AnySpec",
@@ -85,19 +89,41 @@ __all__ = [
     "with_source",
 ]
 
-type AnySpec = SceneSpec | SensorSpec | AtmosphereSpec | RunSpec
-DocumentKind = Literal["scene", "sensor", "atmosphere", "run"]
+type AnySpec = SceneSpec | SensorSpec | AtmosphereSpec | RunSpec | DatasetSpec
+DocumentKind = Literal["scene", "sensor", "atmosphere", "run", "dataset"]
 TextFormat = Literal["yaml", "json"]
 
-SPEC_MODELS: Mapping[str, type[AnySpec]] = {
-    "scene": SceneSpec,
-    "sensor": SensorSpec,
-    "atmosphere": AtmosphereSpec,
-    "run": RunSpec,
+_MODEL_PLACES = {
+    "scene": ("orss.scene.spec.models", "SceneSpec"),
+    "sensor": ("orss.instrument.spec.models", "SensorSpec"),
+    "atmosphere": ("orss.atmosphere.spec.models", "AtmosphereSpec"),
+    "run": ("orss.services.specs.run", "RunSpec"),
+    "dataset": ("orss.factory.spec", "DatasetSpec"),
 }
+
+
+class _Models(Mapping[str, type[AnySpec]]):
+    """Imports a model when it is asked for: the dataset's needs NumPy, and opening any other
+    document must not pay for that."""
+
+    def __getitem__(self, kind: str) -> type[AnySpec]:
+        module, name = _MODEL_PLACES[kind]
+        model: type[AnySpec] = getattr(importlib.import_module(module), name)
+        return model
+
+    def __contains__(self, kind: object) -> bool:
+        return kind in _MODEL_PLACES
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(_MODEL_PLACES)
+
+    def __len__(self) -> int:
+        return len(_MODEL_PLACES)
+
+
+SPEC_MODELS: Mapping[str, type[AnySpec]] = _Models()
 """The model for each document kind."""
 
-_KIND_OF_MODEL: Mapping[type[AnySpec], str] = {model: kind for kind, model in SPEC_MODELS.items()}
 _KINDS = ", ".join(repr(k) for k in get_args(DocumentKind))
 
 
@@ -271,7 +297,7 @@ def _check_read(
     model, issues = _select_model(data, kind)
     if model is None:
         return _finish(None, issues, lines, source)
-    document = _KIND_OF_MODEL[model]
+    document: str = get_args(model.model_fields["kind"].annotation)[0]
     sink = IssueSink(MAX_ISSUES)
     # Collections over their limit are reported here and never validated; keys too long to be
     # valid anywhere are abbreviated (see orss.specs.limits).

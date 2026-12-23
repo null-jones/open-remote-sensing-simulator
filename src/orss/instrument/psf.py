@@ -6,7 +6,7 @@ along track (the row axis). Nyquist is 0.5. Offsets and widths are in pixels.
 The system MTF is the product of the pixel's footprint and the *blur* (diffraction, Gaussian
 aberrations, jitter, motion smear). The renderer already averages the scene over the square
 pixel, so a kernel holds the blur alone; :meth:`BlurModel.system_mtf` includes the footprint and
-:meth:`BlurModel.blur_mtf` does not. Design and errors: ``docs/design/sensor-blur.md``.
+:meth:`BlurModel.blur_mtf` does not. Design and errors: ``docs/development/design/sensor-blur.md``.
 """
 
 from __future__ import annotations

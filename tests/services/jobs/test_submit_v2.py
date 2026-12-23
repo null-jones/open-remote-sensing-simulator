@@ -106,7 +106,7 @@ def test_integers_beyond_2_53_survive_in_python_and_are_documented(
     job = runner.submit("test.stress", {"mode": "huge_int"})
     runner.wait(job.job_id, 60)
     assert runner.result(job.job_id).result == {"text": "", "number": 0.0, "big": 2**70}
-    doc = (Path(__file__).resolve().parents[3] / "docs" / "jobs.md").read_text("utf-8")
+    doc = (Path(__file__).resolve().parents[3] / "docs" / "guides" / "jobs.md").read_text("utf-8")
     assert "2^53" in doc
 
 

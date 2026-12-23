@@ -12,7 +12,7 @@
 Every writer is atomic, refuses to overwrite unless asked and never writes outside its
 directory or through a symlink. Every reader treats its input as untrusted and checks
 :class:`ReadLimits` before allocating. GeoTIFF/COG and STAC are not provided here yet.
-Formats, conventions and guarantees: ``docs/products.md``.
+Formats, conventions and guarantees: ``docs/guides/products.md``.
 """
 
 from orss.io.envi import ENVI_DATA_TYPES, read_envi, write_envi
@@ -25,7 +25,12 @@ from orss.io.product import (
     LayerKind,
     Product,
 )
-from orss.io.provenance import PROVENANCE_SCHEMA_VERSION, Provenance, SpectrumSource
+from orss.io.provenance import (
+    PROVENANCE_SCHEMA_VERSION,
+    Provenance,
+    SpectrumSource,
+    group_sources,
+)
 from orss.io.quicklook import (
     DEFAULT_MAX_DIM,
     DEFAULT_NODATA_RGB,
@@ -57,6 +62,7 @@ __all__ = [
     "SpectrumSource",
     "ZarrLayer",
     "ZarrProduct",
+    "group_sources",
     "read_envi",
     "read_zarr",
     "render_quicklook",

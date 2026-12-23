@@ -165,6 +165,19 @@ def test_view_plan_of_a_broken_run_says_why(project: Call) -> None:
     assert project("view_plan", project="demo", run="nope").is_error
 
 
+def test_estimate_run_gives_preview_and_full_seconds(project: Call) -> None:
+    times = project("estimate_run", project="demo", run="main").data
+    assert 0 < times["preview"]["low_s"] <= times["full"]["low_s"] < times["full"]["high_s"]
+    assert project("estimate_run", project="demo", run="nope").is_error
+
+
+def test_sun_path_gives_hourly_angles_and_the_day_edges(project: Call) -> None:
+    path = project("sun_path", date="2024-06-21", latitude_deg=51.5, longitude_deg=0.0).data
+    assert len(path["points"]) == 25
+    assert path["sunrise_utc"] < "05:00" < "19:00" < path["sunset_utc"]
+    assert project("sun_path", date="2024-06-21", latitude_deg=99, longitude_deg=0).is_error
+
+
 def test_a_run_too_large_only_at_full_quality_says_so_per_quality(project: Call) -> None:
     """WP-1.17a."""
     bands = {"type": "regular", "start_nm": 450, "stop_nm": 850, "step_nm": 10, "fwhm_nm": 12}

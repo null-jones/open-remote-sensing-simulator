@@ -119,7 +119,7 @@ class JobInput(_Model):
     document versions it was run on whatever happens to the documents later.
     """
 
-    kind: Literal["scene", "sensor", "atmosphere", "run"]
+    kind: Literal["scene", "sensor", "atmosphere", "run", "dataset"]
     name: str
     revision_id: str = Field(pattern=r"[0-9a-f]{64}")
 
@@ -227,6 +227,12 @@ class OperationSpec(_Model):
     #: the job is about one run of a project: a submit without ``run_name`` (or a pinned run
     #: among ``inputs``) is refused at once
     needs_run: bool = False
+    #: the job builds a dataset of a project, named by the parameter ``dataset``; the runner
+    #: pins its current revision among the job's inputs
+    needs_dataset: bool = False
+    #: ``admit(parameters, estimate, project_root)``, called at submit: it raises to refuse a
+    #: job (one that needs the user's confirmation, say)
+    admit: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -238,7 +244,7 @@ class OperationSpec(_Model):
             )
         return value
 
-    @field_validator("function", "parameters", "result", "estimator")
+    @field_validator("function", "parameters", "result", "estimator", "admit")
     @classmethod
     def _path(cls, value: str | None) -> str | None:
         if value is not None and not _IMPORT_PATH.fullmatch(value):

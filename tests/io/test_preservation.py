@@ -1,6 +1,6 @@
 """WP-1.7h item 5: what each format preserves, and what ENVI refuses, row by row.
 
-The rows are those of the table "What each format preserves" in ``docs/products.md``; the
+The rows are those of the table "What each format preserves" in ``docs/guides/products.md``; the
 id of each test's parametrisation is the row's id there (the last test checks that every row of
 the table is tested and every test is in the table).
 """
@@ -28,7 +28,7 @@ from orss.io import (
 )
 from orss.io._json import thaw_json
 
-DOCS = Path(__file__).resolve().parents[2] / "docs" / "products.md"
+DOCS = Path(__file__).resolve().parents[2] / "docs" / "guides" / "products.md"
 ROW_IDS = [
     "values-exact",
     "float64-narrowing",
@@ -294,7 +294,7 @@ def test_data_digest(tmp_path: Path) -> None:
 
 
 def test_every_documented_row_is_tested_and_the_reverse() -> None:
-    """WP-1.7h item 5: the table in docs/products.md has exactly the rows tested here."""
+    """WP-1.7h item 5: the table in docs/guides/products.md has exactly the rows tested here."""
     text = DOCS.read_text()
     section = text.split("## 5. What each format preserves", 1)[1].split("\n## ", 1)[0]
     documented = re.findall(r"^\| `([a-z0-9-]+)` \|", section, flags=re.MULTILINE)

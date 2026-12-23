@@ -1,6 +1,6 @@
 """The project store: projects that hold validated documents with immutable revisions.
 
-A project is a directory (see ``docs/projects.md``): ``project.yaml`` plus ``documents/``,
+A project is a directory (see ``docs/guides/projects.md``): ``project.yaml`` plus ``documents/``,
 ``revisions/``, ``outputs/`` and ``cache/``. Scene, sensor, atmosphere and run documents are
 saved as canonical YAML after validation; every save appends an immutable, hash-addressed
 revision, and concurrent saves never lose one (a stale base is refused with a conflict).

@@ -7,7 +7,9 @@ import httpx
 import pytest
 from apihelpers import EXAMPLES, Server
 
+from orss.api import routes_catalog
 from orss.services.jobs import OperationRegistry
+from orss.services.renderer_state import RendererState
 from orss.services.run.job import register_run_operation
 
 SCENE = (EXAMPLES / "scenes" / "flat_site.yaml").read_text()
@@ -256,3 +258,46 @@ def test_the_estimate_route_passes_the_run_and_the_parameters(
             "/projects/first/runs/none/estimate", json={"operation": "render.run"}
         )
         assert missing.status_code == 404, missing.text
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        RendererState(True),
+        RendererState(False, "renderer_missing", "install it", "cmd"),
+        RendererState(False, "renderer_broken", "reinstall it", "cmd", reason="/a/path.so"),
+    ],
+)
+def test_info_says_whether_a_simulation_can_start(
+    client: httpx.Client, monkeypatch: pytest.MonkeyPatch, state: RendererState
+) -> None:
+    monkeypatch.setattr(routes_catalog, "renderer_state", lambda: state)
+    assert client.get("/info").json()["renderer"] == {
+        "can_simulate": state.can_simulate,
+        "code": state.code,
+        "message": state.message,
+        "command": state.command,
+    }
+
+
+def test_a_huge_tabulated_response_is_an_issue(client: httpx.Client, project: str) -> None:
+    """WP-2.13e: values near the largest float are refused with a message, not a failure."""
+    response = client.put(
+        f"/projects/{project}/documents/sensor/huge",
+        json={"content": HUGE_RESPONSE, "base_revision": None},
+    )
+    assert response.status_code < 500, response.text
+    assert "at most 1e+06" in response.text
+
+
+HUGE_RESPONSE = """\
+kind: sensor
+schema_version: 0
+bands:
+  type: list
+  items:
+    - {id: b, center_nm: 550, fwhm_nm: 50, response: {wavelength_nm: [500, 550, 600],
+       relative_response: [0.0, 1.0e+308, 0.0]}}
+camera: {type: gsd, gsd_m: 5, swath_m: 100}
+platform: {altitude_m: 500000}
+"""

@@ -1116,7 +1116,7 @@ def test_item7_output_too_large_error_hierarchy_is_as_documented() -> None:
     assert issubclass(InstrumentOutputTooLargeError, InstrumentError)
     assert issubclass(InstrumentOutputTooLargeError, OutputTooLargeError)
     assert issubclass(OutputTooLargeError, SpectralError)
-    doc = (Path(__file__).parents[2] / "docs" / "physics" / "instrument.md").read_text()
+    doc = (Path(__file__).parents[2] / "docs" / "science" / "physics" / "instrument.md").read_text()
     for word in ("SpectralError", "OutputTooLargeError"):
         assert word in doc
 
@@ -1127,5 +1127,5 @@ def test_item7_the_pipeline_memory_statement_is_the_measured_one() -> None:
     text = (Path(pipeline.__file__)).read_text()
     assert "about 3 * block bytes" not in text
     assert "1.2 to 1.6 blocks" in text
-    doc = (Path(__file__).parents[2] / "docs" / "physics" / "instrument.md").read_text()
+    doc = (Path(__file__).parents[2] / "docs" / "science" / "physics" / "instrument.md").read_text()
     assert "measured 1.2" in doc

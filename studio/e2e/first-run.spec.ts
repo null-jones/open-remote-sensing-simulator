@@ -15,11 +15,14 @@ const CAN_RENDER_FLAT =
 /** The car park also needs the OpenSpecLib release: CI has neither. */
 const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 
+/** Nothing: not the shell's, nor what a checkout has beside it (which unset would find). */
 const NO_PACK = {
-  ORSS_ASSET_LIBRARY: undefined,
-  ORSS_MATERIAL_PACK: undefined,
-  ORSS_OPENSPECLIB_DIR: undefined,
-  ORSS_LEAF_PACK: undefined,
+  ORSS_ASSET_LIBRARY: '',
+  ORSS_SOLAR_SPECTRUM: 'synthetic',
+  ORSS_GAS_TABLE: '',
+  ORSS_MATERIAL_PACK: '',
+  ORSS_OPENSPECLIB_DIR: '',
+  ORSS_LEAF_PACK: '',
 };
 
 async function served(env: Record<string, string | undefined>) {
@@ -42,10 +45,13 @@ async function asBrightAsSimulated(page: Page, server: Server, run: string, with
   await page.goto(`${server.url}/p/example/view3d/run/${run}`);
   const view = page.getByRole('application');
   await expect(view).toHaveAttribute('data-detail', 'full', { timeout: 90_000 });
-  // The last simulated picture beside the view is stretched as the quicklook is.
+  // The last simulated picture, behind Details, is stretched as the quicklook is.
+  const details = page.getByRole('button', { name: 'Details' });
+  await details.click();
   const thumbnail = page.getByRole('img', { name: /^Simulated radiance/ });
   await expect(thumbnail).toHaveAttribute('src', /[?&]hi=/);
-  await page.getByRole('button', { name: 'From sensor' }).click();
+  await details.click();
+  await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Sensor' }).click();
   const median = async (png: Buffer) =>
     page.evaluate(async (base64) => {
       const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -89,6 +95,8 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(models).not.toContainText('ORSS_ASSET_LIBRARY');
     await models.getByRole('button', { name: 'About Vehicle models' }).click();
     await expect(models).toContainText('ORSS_ASSET_LIBRARY');
+    // The note's text stands over the one above it until it is closed.
+    await page.keyboard.press('Escape');
     await expect(simulate(page)).toBeDisabled();
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
     await expect(notice(page)).toContainText('no material spectra are set up');
@@ -230,6 +238,8 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await carPark.click(); // 1
     await expect(simulate(page)).toBeEnabled();
     await shot(page, '29-after-first-click');
+    // Quick is chosen until the project has its first picture.
+    await expect(page.getByRole('radio', { name: /^Quick · / })).toBeChecked();
     const clicked = Date.now();
     await simulate(page).click(); // 2
     await expect(page.locator('.simulate-bar').getByRole('progressbar')).toBeVisible();

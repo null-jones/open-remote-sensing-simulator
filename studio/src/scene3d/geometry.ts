@@ -2,6 +2,39 @@
 import type { Schema } from '../api/client';
 
 export type Info = Schema<'SceneViewInfo'>;
+
+/** Above this many lines a side, only the pixels in the middle are drawn. */
+export const MOST_PIXEL_LINES = 200;
+const PATCH_PIXELS = 20;
+
+/** The edges between an image's pixels on the ground, as pairs of points. `corners` is the
+ * image's footprint: top left, top right, bottom right, bottom left. Lines are placed evenly
+ * between opposite edges, which is exact straight down and close at a small view angle. A large
+ * image shows the 20 by 20 pixels at its centre only. */
+export function pixelLines(
+  corners: readonly (readonly number[])[],
+  columns: number,
+  rows: number,
+): [number, number][] {
+  const [tl, tr, br, bl] = corners as [number[], number[], number[], number[]];
+  const at = (u: number, v: number): [number, number] => {
+    const mix = (i: 0 | 1) =>
+      (tl[i]! * (1 - u) + tr[i]! * u) * (1 - v) + (bl[i]! * (1 - u) + br[i]! * u) * v;
+    return [mix(0), mix(1)];
+  };
+  const whole = Math.max(columns, rows) <= MOST_PIXEL_LINES;
+  const span = (count: number) => {
+    const shown = whole ? count : Math.min(count, PATCH_PIXELS);
+    const first = Math.floor((count - shown) / 2);
+    return Array.from({ length: shown + 1 }, (_, i) => (first + i) / count);
+  };
+  const across = span(columns);
+  const down = span(rows);
+  return [
+    ...across.flatMap((u) => [at(u, down[0]!), at(u, down.at(-1)!)]),
+    ...down.flatMap((v) => [at(across[0]!, v), at(across.at(-1)!, v)]),
+  ];
+}
 export type ViewObject = Schema<'ViewObject'>;
 export type Camera = Schema<'ViewCamera'>;
 export type Vec3 = [number, number, number];
@@ -61,3 +94,8 @@ export const metres = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFi
 export function place(east: number, north: number): string {
   return `${metres(Math.abs(east))} m ${east < 0 ? 'west' : 'east'}, ${metres(Math.abs(north))} m ${north < 0 ? 'south' : 'north'}`;
 }
+
+/** Whether an object's only fault is being smaller than a pixel: what a coarse sensor makes of
+ * small things, and no error in the scene. */
+export const onlyTooSmall = (problems: readonly string[]) =>
+  problems.length > 0 && problems.every((p) => p.includes('smaller than a pixel'));
