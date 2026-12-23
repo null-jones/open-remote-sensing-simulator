@@ -337,12 +337,14 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
     'Look',
     'Documents',
     'Project Keys A',
+    'About ORSS',
     expect.stringMatching(/^Theme:/),
   ]);
   const before = await page.locator('html').getAttribute('data-theme');
   await page.keyboard.press('Enter');
   await expect(page.locator('html')).not.toHaveAttribute('data-theme', before!);
 
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   await expect(menu(page)).toBeVisible();
@@ -372,15 +374,15 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
 }
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
-  await createProject(request, 'slow');
-  await page.goto('/p/slow/images');
+  await createProject(request, 'slow-stage');
+  await page.goto('/p/slow-stage/images');
   await page.route(/\/assets\/Runs-.*\.js$/, async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
     await route.continue();
   });
   await stage(page, 'Simulate').click();
   await expect(heading(page, 'Simulate')).toBeFocused();
-  await expect(page.getByRole('heading', { name: 'Nothing has run yet' })).toBeVisible();
+  await expect(page.getByText('Nothing simulated yet.')).toBeVisible();
   await expect(heading(page, 'Simulate')).toBeFocused();
 });
 
@@ -479,7 +481,7 @@ for (const [width, height] of [
     // What says that each stage's page has arrived.
     const arrived = {
       'Set up': page.locator('canvas[data-detail="full"]'),
-      Simulate: page.getByRole('heading', { name: 'Runs' }),
+      Simulate: page.locator('.simulate-bar'),
       Look: page.locator('.stage canvas'),
       Documents: page.getByRole('heading', { name: 'Choose a document' }),
     };
@@ -778,54 +780,43 @@ test('a name of spaces is refused out loud, and a taken folder is not suggested'
   await expect(page.getByLabel('Folder name')).toHaveValue('taken-2');
 });
 
-test('Simulate is off, with the reason, without a renderer or a server', async ({
-  page,
-  playwright,
-}) => {
-  const server = new Server(await freePort());
+test('Simulate is off without a server', async ({ page, playwright }) => {
   const real = new Server(await freePort(), {}, false);
-  await server.start();
   await real.start();
   try {
-    for (const each of [server, real]) {
-      const request = await playwright.request.newContext({ baseURL: each.url });
-      await flatProject(request, 'off');
-      await request.dispose();
-    }
+    const request = await playwright.request.newContext({ baseURL: real.url });
+    await flatProject(request, 'off');
+    await request.dispose();
     const simulate = page.getByRole('button', { name: 'Simulate' });
-    const why = page.getByText('This server has no renderer.');
-    await page.goto(`${server.url}/p/off/view3d`);
-    await expect(why).toBeVisible();
-    await expect(simulate).toBeDisabled();
     await page.goto(`${real.url}/p/off/view3d`);
     await expect(simulate).toBeEnabled();
-    await expect(why).toHaveCount(0);
     await real.stop();
     await expect(
-      page.getByRole('alert').filter({ hasText: 'Server not reachable.' }),
+      page.getByRole('alert').filter({ hasText: 'ORSS isn’t answering.' }),
     ).toBeVisible();
     await expect(simulate).toBeDisabled();
   } finally {
-    await server.stop();
     await real.stop();
-    server.dispose();
     real.dispose();
   }
 });
 
-test('one quiet link gives the licences of what the pages are made of', async ({
+test('About gives the version and the licences, and cannot quit `orss serve`', async ({
   page,
   request,
 }) => {
   await createProject(request, 'lic', 'Licences');
   await page.goto('/p/lic');
-  const link = rail(page).getByRole('link', { name: 'Licences of third-party software' });
-  await expect(link).toHaveText('');
-  const [notices] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  await expect(rail(page).getByRole('link', { name: /Licences/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'About ORSS' }).click();
+  const about = page.getByRole('dialog', { name: 'ORSS Studio' });
+  await expect(about).toContainText(/Version \d+\.\d+/);
+  await expect(about.getByRole('button', { name: 'Quit ORSS' })).toHaveCount(0);
+  const [notices] = await Promise.all([
+    page.waitForEvent('popup'),
+    about.getByRole('link', { name: 'Licences' }).click(),
+  ]);
   await expect(notices.locator('body')).toContainText('react-dom');
   await expect(notices.locator('body')).toContainText('Source Sans 3');
-  await still(page, 'licences-link');
-  await page.setViewportSize({ width: 320, height: 640 });
-  await expect(link).toBeInViewport();
-  await still(page, 'licences-link-narrow');
+  await still(page, 'about-serve');
 });

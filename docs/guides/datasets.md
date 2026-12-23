@@ -245,7 +245,7 @@ chips without vehicles, and the green part of the grass.
 ## Noise and samples
 
 **The rule.** The aim is renderer noise at most the sensor's. A set is not for release if, in any
-chip, the median recorded noise of a pixel is above **0.85** of the sensor's (judged bands) in
+chip, the root mean square of the recorded noise is above **0.85** of the sensor's (judged bands) in
 sunlit ground, or in a car park's shadowed ground or vehicles. A lawn's shade, and trees and
 shrubs in either recipe (4 to 6 times in two chips made after this rule), are named on the card
 but do not hold a set back. A region of under 100 pixels is not judged, sunlit
@@ -253,18 +253,15 @@ ground always is. The rule does not fail a build. Chips whose noise is not known
 It is judged in the bands for which the run has noise layers (560 and 840 nm for the default
 camera); the renderer's noise is correlated between bands.
 
-**Why 0.85 and not 1.** A chip's run draws each of the four groups of its noise estimate as its own
-set of samples (`noise_independent: true` in the run document). The image is their mean, so no
-sample is spent twice, and their scatter is the noise. The median of the per-pixel figures is
-divided by 0.888, what a median of standard errors from four sets reads of the true one for normal
-errors. A path tracer's errors are heavy tailed, so it still reads low: with the default blur,
-against 10 and 10 renders at 64 pixels, the recorded figure was 0.81 to 1.03 of the true noise
-(560 and 840 nm: car park sunlit 0.98, 0.98; car park shade 0.88, 0.86, single chips 0.79 to
-0.96; vehicles 0.90, 0.92; lawn sunlit 1.03, 0.81). The mean recorded variance was 1.00 and 1.02
-of the true one at 840 nm, so the estimate itself is sound; `chip.json` also gives the root mean
-square of each region (`render_rms`), which is not judged. The image is a little noisier than
-with samples stratified all together (car park shadow at 840 nm and 64 samples: 1.93 times the
-sensor's noise instead of 1.70).
+**Why the root mean square and 0.85.** A chip's run draws each of the four groups of its noise
+estimate as its own set of samples (`noise_independent: true` in the run document). The image is
+their mean, so no sample is spent twice, and their scatter is the noise. `chip.json` gives the
+median of the per-pixel figures divided by 0.888 (`render`) and their root mean square
+(`render_rms`). A path tracer's errors are heavy tailed, so both read a little low, the median by
+much more where few light paths carry the noise (sunlit vehicles at 840 nm: 0.70 of the true
+noise, the root mean square 0.91 to 0.97). The regions that hold a set back are judged by the root
+mean square, the others (named on the card) by the median. The image is a little noisier than with
+samples stratified all together.
 
 A median pixel within the rule hides a tail: with vehicles at 0.40 of the sensor's noise, 16 % of
 their pixels are above it, and with shade at 1.05, 45 %.
@@ -287,21 +284,35 @@ seconds per render of 128 pixels: car park 11, 16, 23, 54; lawn 8, 13, 20, 42 (m
 to 90).
 
 **With the camera's blur the noise is lower.** The figures above are without it. In a trial of 12
-chips at the defaults (64 and 32 samples, blur on), judged at 0.85, **two of eight car park chips
+chips at 64 and 32 samples (the defaults then), blur on, judged at 0.85, **two of eight car park chips
 are above** (shadowed ground 0.87 and 0.91 times the sensor's noise), so that set is not for
 release; the other six car parks had 0.48 to 0.84, vehicles 0.33 to 0.57, sunlit ground of both
 kinds at most 0.30. Lawn shade (1.1 to 2.5) and in one chip the lawn's objects (4.6, trees hidden
 behind roofs in the region's median as it was then) were above and accepted. Twelve chips are few,
 and the table has not been measured with blur.
 
+**By the root mean square** (2026-12-23, with the shadow split; one car park chip at 64 samples and
+one lawn chip at 32, dataset seed 2027), renderer noise over the sensor's in the worst band of the
+regions that hold a set back. The tables above are older, by a typical pixel, and read lower.
+
+| scene | region | with blur | without blur | samples for 0.85 without blur |
+|---|---|---|---|---|
+| car park, 64 | sunlit ground | 0.33 | 0.64 | 36 |
+| car park, 64 | shadowed ground | 0.55 | 1.12 | 110 |
+| car park, 64 | vehicles | **0.97** | 2.03 | 370 |
+| lawn, 32 | sunlit ground | 0.40 | 0.79 | 28 |
+
+At 64 samples that car park chip is above the rule by its vehicles: with blur it needs about 85, so
+**the default is 96**. One chip of each recipe is very little to set a default by.
+
 **What to set** for the 100 chips of the default dataset (CPU time scaled from 128 to 256
-pixels, not measured at 256):
+pixels, not measured at 256 or again since the shadow split):
 
 | `samples_per_pixel` | CPU time | |
 |---|---|---|
-| `{car_park: 64, lawn: 32}` | about 2.6 h | the default, until measured again; some car park chips are above the rule (2 of 8 in the trial) |
-| `{car_park: 160, lawn: 32}` | about 6 h | a margin in shadow (about 1.1 times the sensor's noise without blur, extrapolated) |
-| `{car_park: 260, lawn: 32}` | about 9 h | car park shadow at the rule's limit even without blur (extrapolated) |
+| `{car_park: 64, lawn: 32}` | about 2.6 h | quicker; car park chips can be above the rule by their vehicles |
+| `{car_park: 96, lawn: 32}` | about 3.7 h | the default; a small margin for the measured chip, with blur |
+| `{car_park: 370, lawn: 32}` | about 13 h | car park vehicles at the limit even without blur (extrapolated) |
 
 The 12 trial chips took 17 CPU minutes, which would be about 2.3 h for 100.
 

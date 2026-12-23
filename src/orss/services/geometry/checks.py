@@ -22,7 +22,7 @@ from orss.scene.footprints import contains
 from orss.scene.placement import Placement, seat_scene
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec, TerrainGround
-from orss.scene.terrain import post_spacing_m
+from orss.scene.terrain import coarse_shoulder, post_spacing_m
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
     CYLINDER,
@@ -679,6 +679,10 @@ def check_geometry(
     if terrain is not None:
         seats = seat_scene(scene, terrain, meshes)
         _terrain_checks(scene, items, terrain, seats, found)
+        notes.extend(
+            f"ground.graded.{i} cuts up to {cut:.1f} m and fills up to {fill:.1f} m"
+            for i, (cut, fill) in enumerate(terrain.earthworks_m)
+        )
     elif on_terrain:
         notes.append(
             "the elevation file was not read: heights are above the ground, and what stands "
@@ -871,7 +875,7 @@ def _terrain_checks(
     buried: list[str] = []
     examples: list[str] = []
     for name, seat in seats.items():
-        if seat.seat == "lowest" and seat.ground_high_m > seat.pivot[2] + seat.top_m:
+        if seat.seat in ("lowest", "plinth") and seat.ground_high_m > seat.pivot[2] + seat.top_m:
             buried.append(scene.objects[name].group or name)
             if len(examples) < _EXAMPLES:
                 rise = seat.ground_high_m - float(seat.pivot[2])
@@ -929,6 +933,8 @@ def _camera_over(
             count=0,
         )
         return None
+    if (shoulder := coarse_shoulder(terrain)) is not None:
+        notes.append(shoulder)
     cell = post_spacing_m(terrain)
     if terrain.subdivision > 1:
         notes.append(

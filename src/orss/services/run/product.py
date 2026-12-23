@@ -15,8 +15,9 @@ from pathlib import Path
 from orss.errors import SpecValidationError
 from orss.io import ReadLimits, store_problems
 from orss.render.assembly import MAX_IMAGE_PIXELS
+from orss.scene.spec.models import TerrainGround
 from orss.services.run.accuracy import noise_layer_name, noise_wavelengths
-from orss.services.run.estimate import PreviewSettings, RunEstimate, run_camera
+from orss.services.run.estimate import VIEW_LAYERS, PreviewSettings, RunEstimate, run_camera
 from orss.services.run.materials import used_materials
 from orss.services.specs.crosscheck import RunBundle
 from orss.specs.codes import IssueCode, Severity
@@ -50,7 +51,7 @@ def product_layers(
     image = (camera.rows, camera.columns)
     bands = len(bundle.sensor.band_table())
     cube = (*image, bands)
-    outputs = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
+    outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
     if materials is None:
         materials = len(used_materials(bundle.expanded_scene))
     bit_depth = bundle.sensor.detector.bit_depth
@@ -65,7 +66,12 @@ def product_layers(
         "abundance": ((*image, materials), 4),
         "shadow_fraction": (image, 4),
         "height": (image, 4),
+        **dict.fromkeys(VIEW_LAYERS, (image, 4)),
     }
+    # on terrain the height layer is above the ground, so the ground's own goes with it
+    if "height" in outputs and isinstance(bundle.expanded_scene.ground, TerrainGround):
+        declared["ground_elevation"] = (image, 4)
+        outputs.add("ground_elevation")
     layers: list[LayerSize] = [(name, *size) for name, size in declared.items() if name in outputs]
     if "dn" in outputs:
         layers.append(("saturated", cube, 1))
@@ -124,7 +130,8 @@ def _refusals(
             bands = shapes[name][2] if len(shapes[name]) == 3 else 1
             what += f" ({frame} x {bands} {'material' if name == 'abundance' else 'band'}s)"
         advice = "Use fewer bands, a smaller frame or larger pixels"
-        output = "dn" if name == "saturated" else name
+        written_with = {"saturated": "dn", "ground_elevation": "height"}
+        output = None if name is None else written_with.get(name, name)
         if output is not None and output.startswith("radiance_noise_"):
             advice += ", or set noise_estimate: false"
         elif output is not None and len(set(bundle.run.outputs)) > 1:

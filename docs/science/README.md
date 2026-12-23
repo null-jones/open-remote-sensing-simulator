@@ -22,7 +22,7 @@ K_sky_j(λ) = Σ_h w_sky_j(h) Π_{s ∈ h} ρ_s(λ)        [1]
 
 The tracer is ORSS's own, in Python with Intel Embree for the ray hits. Surfaces in a scene file are Lambertian, and leaves also transmit. Gloss, glass and bare metal exist in the renderer, but a scene file cannot use them.
 
-The sampling noise of a pixel falls as one over the square root of the samples. By default a run writes an upper estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
+The sampling noise of a pixel falls as one over the square root of the samples. By default a run writes an estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
 
 Read: [rendering](physics/rendering.md), [the choice of method](../development/adr/0001-render-decomposition.md).
 

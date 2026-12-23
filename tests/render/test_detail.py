@@ -136,15 +136,18 @@ def abundance(built, tile) -> dict[str, np.ndarray]:
 
 
 HALF = np.array([[0, 0, 255, 255]] * 4)  # west: the slot's material, east: the second
+#: the camera is a perspective one: 1 m up a pixel reaches 1 mm past its ground edge, so a few
+#: samples of the pixels beside the map's ramp take about 0.001 of the other material
+EDGE_ATOL = 1e-4
 
 
 def test_a_mixed_slot_shows_each_material_where_the_map_says(tmp_path):
     built, tile = render(tmp_path, scene(tmp_path, png(HALF), {"mix": "second"}), gsd=0.5)
     found = abundance(built, tile)
     # columns are west to east; the map's edges are half a texel (0.5 m) wide ramps
-    np.testing.assert_allclose(found["slot"][:, 1:3], 1.0, atol=1e-5)  # float32 sums
-    np.testing.assert_allclose(found["second"][:, 5:7], 1.0, atol=1e-5)  # float32 sums
-    np.testing.assert_allclose(found["slot"] + found["second"], 1.0, atol=1e-5)  # float32 sums
+    np.testing.assert_allclose(found["slot"][:, 1:3], 1.0, atol=EDGE_ATOL)
+    np.testing.assert_allclose(found["second"][:, 5:7], 1.0, atol=EDGE_ATOL)
+    np.testing.assert_allclose(found["slot"] + found["second"], 1.0, atol=EDGE_ATOL)
     label = tile.surface_reflectance(WL)
     np.testing.assert_allclose(
         label[:, 1:3], np.broadcast_to(SLOT, (8, 2, 2)), rtol=1e-4
@@ -249,9 +252,9 @@ def test_dirt_over_a_mapped_slot_covers_both_materials(tmp_path):
     )
     built, tile = render(tmp_path, spec)
     found = abundance(built, tile)
-    np.testing.assert_allclose(found["grime"][:, 1:7], 0.25, atol=1e-5)  # float32 sums
-    np.testing.assert_allclose(found["slot"][:, 1:3], 0.75, atol=1e-5)  # float32 sums
-    np.testing.assert_allclose(found["second"][:, 5:7], 0.75, atol=1e-5)  # float32 sums
+    np.testing.assert_allclose(found["grime"][:, 1:7], 0.25, atol=EDGE_ATOL)
+    np.testing.assert_allclose(found["slot"][:, 1:3], 0.75, atol=EDGE_ATOL)
+    np.testing.assert_allclose(found["second"][:, 5:7], 0.75, atol=EDGE_ATOL)
     label = tile.surface_reflectance(WL)
     for columns, base in ((slice(1, 3), SLOT), (slice(5, 7), SECOND)):
         wanted = 0.75 * np.array(base) + 0.25 * np.array(DIRT)
@@ -623,9 +626,9 @@ def test_dirt_of_the_slots_own_material_covers_the_second_one_too(tmp_path, amou
     )
     built, tile = render(tmp_path, spec)
     found = abundance(built, tile)
-    np.testing.assert_allclose(found["slot"][:, 1:3], 1.0, atol=1e-5)  # float32 sums
-    np.testing.assert_allclose(found["slot"][:, 5:7], amount, atol=1e-5)  # float32 sums
-    np.testing.assert_allclose(found["second"][:, 5:7], 1 - amount, atol=1e-5)  # float32 sums
+    np.testing.assert_allclose(found["slot"][:, 1:3], 1.0, atol=EDGE_ATOL)
+    np.testing.assert_allclose(found["slot"][:, 5:7], amount, atol=EDGE_ATOL)
+    np.testing.assert_allclose(found["second"][:, 5:7], 1 - amount, atol=EDGE_ATOL)
     wanted = (1 - amount) * np.array(SECOND) + amount * np.array(SLOT)
     label = tile.surface_reflectance(WL)[:, 5:7]
     np.testing.assert_allclose(label, np.broadcast_to(wanted, label.shape), rtol=1e-4)

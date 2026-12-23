@@ -1,0 +1,279 @@
+/* The Simulate stage: the picture takes what the facts leave. Colours, sizes and times come from
+   ui/tokens.css; `#ui` lifts the rules above the older page styles (see ui/ui.css). */
+.simulate:is(.ui, #ui) {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  background: var(--ui-bg);
+
+  /* Read out, not seen: out of the flow, where it would make a phone scroll by its one pixel. */
+  & > .ui-sr {
+    top: 0;
+  }
+
+  & .simulate-stage {
+    position: relative;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+    overflow: hidden;
+    /* Dark in both themes, so the text on it is too. */
+    background: var(--ui-stage);
+    color: #ececec;
+    container-type: size;
+    & .ui-label {
+      color: #a8a8a8;
+    }
+  }
+  & .simulate-picture {
+    position: relative;
+    width: min(100cqw - 24px, (100cqh - 24px) * var(--ratio));
+    aspect-ratio: var(--ratio);
+    & canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+    }
+  }
+  & .simulate-tags {
+    position: absolute;
+    top: var(--ui-2);
+    left: var(--ui-2);
+    display: flex;
+    gap: var(--ui-1);
+    & span {
+      padding: 1px 8px;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      background: rgb(0 0 0 / 0.75);
+      color: #ececec;
+      font-size: var(--ui-text-s);
+    }
+  }
+  & .simulate-none,
+  & .simulate-over {
+    display: grid;
+    justify-items: center;
+    gap: var(--ui-4);
+    max-width: min(520px, 100% - 32px);
+    text-align: center;
+    font-size: var(--ui-text-l);
+    & .ui-button {
+      text-decoration: none;
+    }
+  }
+  & .simulate-over {
+    position: absolute;
+    bottom: var(--ui-4);
+    padding: var(--ui-3) var(--ui-4);
+    border-radius: var(--ui-radius);
+    background: rgb(0 0 0 / 0.82);
+  }
+
+  & .simulate-runs {
+    flex: none;
+    padding: var(--ui-1) var(--ui-3);
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+    & ul {
+      display: flex;
+      gap: var(--ui-2);
+      margin: 0;
+      padding: 3px;
+      overflow-x: auto;
+      list-style: none;
+    }
+    & li {
+      position: relative;
+      display: flex;
+      flex: none;
+      align-items: stretch;
+    }
+    & li > .ui-button,
+    & .simulate-more {
+      align-self: center;
+    }
+    & .simulate-more {
+      color: var(--ui-muted);
+      font-size: var(--ui-text-s);
+    }
+    & a {
+      display: grid;
+      align-content: start;
+      justify-items: start;
+      width: 112px;
+      padding: 3px;
+      border: 1px solid transparent;
+      border-radius: var(--ui-radius);
+      color: var(--ui-ink);
+      font-size: var(--ui-text-s);
+      line-height: 1.35;
+      text-decoration: none;
+      &:hover {
+        border-color: var(--ui-edge);
+      }
+      &[aria-current] {
+        border-color: var(--ui-accent);
+      }
+    }
+    & .simulate-thumb {
+      display: grid;
+      place-items: center;
+      width: 104px;
+      height: 58px;
+      overflow: hidden;
+      background: var(--ui-stage);
+      color: #a8a8a8;
+      & img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+      }
+    }
+    & .simulate-notes {
+      max-width: 104px;
+      overflow: hidden;
+      color: var(--ui-muted);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* Over the corner of the chosen picture. */
+    & [data-icon-only] {
+      position: absolute;
+      top: 0;
+      right: 0;
+      background: var(--ui-panel);
+    }
+  }
+
+  & .simulate-bar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-3) var(--ui-5);
+    min-height: 68px;
+    padding: var(--ui-2) var(--ui-4);
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+  }
+  & .simulate-facts {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2) var(--ui-5);
+    min-width: 0;
+  }
+  & .simulate-left {
+    min-width: 6.5em;
+    & strong {
+      font-size: var(--ui-text-xl);
+      font-weight: 600;
+      line-height: 1.05;
+    }
+    & span {
+      color: var(--ui-muted);
+      font-size: var(--ui-text-l);
+    }
+  }
+  & .simulate-progress {
+    flex: 1 1 140px;
+    max-width: 320px;
+  }
+  & .simulate-settings {
+    min-width: 0;
+    color: var(--ui-muted);
+    overflow-wrap: anywhere;
+  }
+  & .simulate-fact {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-1);
+    white-space: nowrap;
+  }
+  & .simulate-trouble {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-2);
+  }
+  & .simulate-action .ui-button:has(.simulate-cost) {
+    display: grid;
+    height: auto;
+    justify-items: center;
+    padding-block: 2px;
+    line-height: 1.25;
+    & .simulate-cost {
+      font-size: var(--ui-text-s);
+      font-weight: 400;
+    }
+  }
+  & .simulate-action {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-3);
+    margin-left: auto;
+    & .ui-button {
+      min-width: 96px;
+      text-decoration: none;
+      &[aria-disabled] {
+        color: var(--ui-muted);
+        cursor: default;
+      }
+    }
+  }
+}
+
+/* A phone: the facts in two rows under the picture, Stop across the whole width, at the thumb. */
+@media (max-width: 599px) {
+  .simulate:is(.ui, #ui) {
+    & .simulate-bar {
+      gap: var(--ui-2);
+    }
+    & .simulate-facts {
+      flex-basis: 100%;
+      gap: var(--ui-1) var(--ui-4);
+    }
+    & .simulate-progress {
+      flex-basis: 100%;
+      max-width: none;
+    }
+    & .simulate-action {
+      width: 100%;
+      & .ui-button {
+        flex: 1;
+      }
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .simulate:is(.ui, #ui) {
+    & .simulate-runs a[aria-current] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+    & .simulate-tags span {
+      border-color: CanvasText;
+    }
+  }
+}
+
+.simulate-about {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--ui-3);
+  margin: var(--ui-2) 0;
+  overflow-wrap: anywhere;
+  & dt {
+    color: var(--ui-muted);
+  }
+  & dd {
+    margin: 0;
+  }
+}

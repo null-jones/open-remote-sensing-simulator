@@ -9,6 +9,7 @@
 - Guides:
     - Overview: guides/README.md
     - Web Studio: studio.md
+    - Data on request: data.md
     - Sensor presets: sensors.md
     - Products: products.md
     - Datasets and image chips: datasets.md
@@ -36,6 +37,7 @@
     - "Research: surface variation": research/surface-variation.md
 - Reference:
     - HTTP API: http-api.md
+    - Error codes: error-codes.md
     - MCP server: mcp.md
     - Spec documents: specs.md
     - OpenAPI description: openapi.json

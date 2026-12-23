@@ -44,18 +44,23 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
+from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.placement import seat_scene
+from orss.scene.plinth import plinth_mesh
 from orss.scene.polygon import extrude, make_polygon
+from orss.scene.smooth import specular_material
 from orss.scene.spec.models import (
     Box,
     ClassSpectrum,
     ConstantSpectrum,
     Cylinder,
     ExtrudedPolygon,
+    GlassMaterial,
     LibrarySpectrum,
     Mesh,
+    MetalMaterial,
     Plane,
     SceneObject,
     SceneSpec,
@@ -305,11 +310,25 @@ def _has_layers(scene: SceneSpec) -> bool:
     used = {scene.ground.material}
     for obj in scene.objects.values():
         used.update((obj.slots or {}).values())
-        if obj.material is not None:
-            used.add(obj.material)
+        used.update(m for m in (obj.material, obj.plinth_material) if m is not None)
         if obj.dirt is not None:
             return True
     return any(isinstance(scene.materials[name], LayeredMaterial) for name in used)
+
+
+def _plinth_material(scene: SceneSpec, name: str) -> str:
+    """The stated plinth material, else that of the object's walls; a part joined to a plinth by
+    ``level_with`` or ``group`` without its own takes the one stated there."""
+    obj = scene.objects[name]
+    if obj.plinth_material is not None:
+        return obj.plinth_material
+    for other, item in scene.objects.items():
+        joined = other == obj.level_with or (obj.group is not None and item.group == obj.group)
+        if joined and item.plinth_material is not None:
+            return item.plinth_material
+    walls = (obj.slots or {}).get("walls") or obj.material
+    assert walls is not None  # noqa: S101 - validation: material, or slots for every face
+    return walls
 
 
 def _brightened(scene: SceneSpec, found: CompiledMaterial, curve: Curve) -> Curve:
@@ -437,7 +456,22 @@ def compile_scene(
     names: list[str | tuple[str, str]] = []
     material_index: dict[tuple[str, str, bool], int] = {}
 
+    def smooth(name: str) -> int | None:
+        """The table entry of a material of glass or metal; None for any other."""
+        entry = scene.materials.get(name)
+        if not isinstance(entry, GlassMaterial | MetalMaterial):
+            return None
+        key = (name, "smooth", False)
+        if key not in material_index:
+            material_index[key] = len(materials)
+            materials.append(specular_material(f"smooth:{name}", entry))
+            names.append(name)
+        return material_index[key]
+
     def material(name: str, instance_id: int, thin: bool = False) -> int:
+        found = smooth(name)
+        if found is not None:
+            return found
         curve = spectra.curve(name, instance_id)
         paired = getattr(resolver, "transmittance", None) if thin else None
         through = None if paired is None else paired(curve)
@@ -486,6 +520,9 @@ def compile_scene(
 
     def part(found: CompiledMaterial, instance_id: int) -> int:
         """The table entry of one material of a layered surface: its spectrum times factor."""
+        bare = smooth(found.material_id)
+        if bare is not None:
+            return bare
         curve = spectra.curve(found.material_id, instance_id, found.spectrum)
         if found.factor != 1.0:
             curve = _brightened(scene, found, curve)
@@ -514,7 +551,7 @@ def compile_scene(
         compiled = layering.surface(instance_id, slot, object_id=object_id)
         rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
         through = getattr(resolver, "transmittance", None) if thin else None
-        if through is not None and any(through(curves[row]) for row in rows):
+        if through is not None and any(through(curves[row]) for row in rows if row in curves):
             opaque.add(name)
         key = (id(compiled), rows)
         if key not in marker_index:
@@ -523,7 +560,7 @@ def compile_scene(
             # instead of picking paint or dirt path by path
             mixed = dirty and not isinstance(scene.materials[name], LayeredMaterial)
             table = materials[rows[0]]
-            if mixed and len(rows) == 2:
+            if mixed and len(rows) == 2 and all(r in curves for r in rows):
                 amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
                 table = Lambertian(mixed_curve(curves[rows[0]], curves[rows[1]], amount))
             materials.append(table)
@@ -621,6 +658,25 @@ def compile_scene(
             replace(i, matrix=seats[name].apply(i.matrix))
             for name, i in zip(scene.objects, instances, strict=True)
         ]
+        for number, (name, obj) in enumerate(scene.objects.items()):
+            if seats[name].seat == "drape":
+                meshes.append(draped_mesh(name, obj, terrain))
+                instances[number] = replace(
+                    instances[number], mesh=len(meshes) - 1, matrix=np.eye(3, 4)
+                )
+        plinths = []
+        for instance, (name, obj) in zip(instances, scene.objects.items(), strict=True):
+            if seats[name].seat != "plinth":
+                continue
+            base = plinth_mesh(name, obj, seats[name], bounds)
+            if base is None:
+                continue
+            material_id = _plinth_material(scene, name)
+            meshes.append(base)
+            row = surface(material_id, obj.instance_id, "plinth", object_id=name)
+            plinths.append(replace(instance, mesh=len(meshes) - 1, matrix=np.eye(3, 4),
+                                   materials=(row,)))  # fmt: skip
+        instances += plinths
     plan = intersect.plan_storage(
         [len(m.faces) for m in meshes],
         [i.mesh for i in instances],

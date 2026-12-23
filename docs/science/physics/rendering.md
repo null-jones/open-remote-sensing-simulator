@@ -44,7 +44,7 @@ are seldom drawn (0.015 % at 0.95).
 | BiLambertian (leaf) | `ρ/π` reflected, `τ/π` transmitted | `ρ + τ ≤ 1`; planes and meshes whose spectrum has a paired transmittance |
 | Mixture | `((1−w) ρ_a + w ρ_b)/π` | `w` constant or a map; abundance truth is split by `w` |
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
-| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; Python only, no scene document yet |
+| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; scene documents: `glass` and `metal` ([specs.md](../../guides/specs.md#glass-and-bare-metal)) |
 
 A mesh slot with a map (`detail` in a scene, `orss.render.detail`) is a Mixture or a scaled
 Lambertian looked up in the map with the mesh's texture coordinates. Direct sun and sky light take
@@ -177,10 +177,11 @@ the peak of building the geometry and Embree's scene for 1 002 528 triangles (ma
 
 ## Noise
 
-Results depend on the seed, the tile size and the samples per batch, not on the number of
-threads or the memory budget. Three scrambled Sobol nets per pixel (position in the pixel, first
-scattering direction, sky direction) each have their own random permutation of the sample index,
-so that they pair as independent nets would, and their own Owen scramble of the values. The sky
+Every random number belongs to its pixel, sample and bounce ([below](#random-numbers-and-nets-specification)),
+so results depend on the seed, not on the tiles, the batches, the threads or the memory budget
+(records may be added up in another order, which can move the last bit). Three scrambled Sobol
+nets per pixel (position in the pixel, first scattering direction, sky direction) each have their
+own random permutation of the sample index and their own Owen scramble of the values. The sky
 direction takes one number for the zenith and one for the azimuth, so both are stratified. Use a
 power of two of samples. The permutations take 6 bytes per pixel and sample.
 
@@ -205,57 +206,143 @@ pixel-position net (the two leading bits of each sample's index in it), so itsel
 pixel; otherwise it is the sample number modulo four, random parts of the net.
 `relative_standard_error(tile.noise, sun=, sky=, offset=)` turns the scatter of the groups into
 the standard error of radiance relative to radiance. Below 4 samples per pixel `tile.noise` is
-None. It is **meant as an upper estimate** (exceptions below): parts of a stratified set do not show all that stratification
-across them gains. One pixel's figure is uncertain by about 40 %; summarise over many.
+None. With a power of two of samples a group is also a quarter of the direction, sky and pick
+nets ([linked groups](#random-numbers-and-nets-specification)). It is **no upper
+bound**. Over a region quote its root mean square, which read 1.18 to 1.89 times the true noise in
+every region of the calibration, never below it. One pixel's figure, or a median, can be far too
+low where few paths carry the noise (0.28 to 0.39 of the truth for a sunlit building at 840 nm).
 
 A noise group is a set of a pixel's camera samples, one of four. Everything traced from a camera
 sample (its bounces and every record they make) belongs to its group. Which numbers the groups
 draw is a separate matter: they share the pixel's nets, unless `settings.noise_sub_nets` gives
 each group its own, which makes the groups independent (below).
 
-How much it overstates, against 40 independent renders (car park demo scene, grey spectra,
-clear sky, 128 x 128 pixels of 0.12 m, 64 samples; median estimate over median true error,
-good to about 10 %):
+Calibration: 24 independent renders, 128 x 128 pixels, 64 samples, `shadow_splits: 4`; median
+estimate over median true error, at 560 and 840 nm:
 
-| pixels | 560 nm | 840 nm |
-|---|---|---|
-| sunlit (true error 0.3 to 0.4 %) | 2.2 | 1.5 |
-| part in shadow | 1.6 | 1.5 |
-| full shadow (true error 0.9 and 3.3 %) | 1.5 | 1.4 |
+| pixels | lawn | car park | building |
+|---|---|---|---|
+| sunlit | | 1.15 and 1.13 | 1.24 and **0.34** |
+| part in shadow | | 1.33 and 1.39 | |
+| full shadow | | 1.49 and 1.31 | |
+| vegetation, sunlit | 1.23 and 1.00 | | 1.22 and 1.09 |
+| vegetation, part in shadow | 1.22 and 1.09 | | 1.70 and 1.62 |
+| vegetation, full shadow | 1.97 and 1.49 | | 1.80 and 1.23 |
+
+The table is of medians. The bold 0.34 is where noise comes from rare paths (a sunlit wall or roof
+at 840 nm, lit now and then off leaves): most pixels' four groups do not see one, and a few see a
+large one. The root mean square of the estimate is 1.21 times the truth there.
 
 On a surface with a regular pattern finer than a few sample spacings (the maps of a facade:
 courses of brick, a grid of windows) the four groups can agree more closely than independent
 renders would, and the estimate can then be **too low**; it is not calibrated on such surfaces.
 
-So it is good to about 1.5 times, except in sunlit pixels at short wavelengths, where the noise
-is smallest and comes from the sky and bounce directions, whose nets the groups do not follow.
-Other sample counts were not calibrated; those that are not powers of two keep the older
-grouping, which read about 4 times too high in pixels cut by a shadow edge.
-
-On layered (worn) ground the estimate is higher still at short wavelengths. The camera hit
-records every diffuse material there (`orss.render.split`), so little of the choosing is left,
-and what is left comes from the pick and the directions of later bounces and from the sky, which
-the groups do not follow. Median estimate over median true error, sunlit, 128 x 128 pixels, at
-560 and 840 nm (5 to 8 independent renders):
-
-| samples | lawn | worn car park |
-|---|---|---|
-| 8 | 2.3 and 1.2 | 1.9 and 1.1 |
-| 16 | 2.6 and 1.2 | 2.1 and 1.3 |
-| 32 | 3.0 and 1.2 | 2.4 and 1.5 |
-| 64 | 3.5 and 1.3 | 2.5 and 1.6 |
-
-In shadow it is 1.0 to 1.8 at 64 samples; at 8 samples the car park's shadow reads 0.90, below
-the truth, and a checkerboard aligned with the pixels reads 0.57 (with or without the averaging).
-
-The estimate is high because the groups follow the pixel-position net only. A better one has been
-tried and is not yet used: making each group an aligned block of *every* net (blocks paired at
-random in each pixel) gave a ratio of 1.59 and 1.23 on the lawn at 64 samples instead of 3.41
-and 1.65, for the same image error and almost no cost. It changes the bytes of every scene.
+Other sample counts were not calibrated; those that are not powers of two keep the older grouping,
+which read about 4 times too high in pixels cut by a shadow edge. A checkerboard aligned with the
+pixels reads low.
 
 `settings.noise_sub_nets` draws each group as its own net. The estimate is then unbiased, for a
 render that is noisier (2.0 % becomes 3.2 % in the town above at 64 samples); it is for
 calibration and the run does not use it.
+
+### Shadow split
+
+A camera hit that gets no direct sun (it faces away from it, or something is in the way; a leaf lit
+from behind counts as lit) is where the noise of an image is. With `shadow_splits` = M (default 4)
+that first vertex is followed M times, each with 1/M of the weight: M draws of the sky, of the next
+direction and, on layered ground, of the material. Sunlit samples are untouched: their sums agree to within rounding.
+The decision looks at geometry and the sun alone, never at a random number of the sample, which
+would bias it. Truth layers are counted once for each camera sample.
+
+Measured before building it (three scenes, 128 x 128 pixels, 64 samples, 6 renders), median noise
+in shadow at 560 and 840 nm: lawn 2.9 and 7.6 % without, 1.2 and 3.2 % with M = 4, 0.6 and 1.7 %
+with 16. Most of it at 840 nm is the sun after one bounce, which only the split reaches.
+
+### Random numbers and nets (specification)
+
+For another implementation: the same numbers give the same expectation and the same
+stratification. Integers are unsigned and wrap.
+
+**Numbers.** `mix` is SplitMix64's output function: `x ^= x >> 30; x *= 0xBF58476D1CE4E5B9;
+x ^= x >> 27; x *= 0x94D049BB133111EB; x ^= x >> 31`. `G = 0x9E3779B97F4A7C15`. The run's key is
+the first 64-bit word of `numpy.random.SeedSequence(seed)`. The stream of sample `s` of pixel `p`
+(row times image width plus column) is `mix(mix(key ^ mix(p + G)) + G (s + 1))`; replicate `r` of a
+split sample adds `G * 65536 r` to it. The number for dimension `d` of bounce `b` is
+`(mix(stream + G (1 + d + 64 b)) >> 40) * 2^-24`. Dimensions: 0, 1 position in the pixel (when not
+stratified); 2 layer pick; 3, 4 sky; 5 mixture; 6, 7, 8 surface sample; 9 gloss term; 10, 11, 12
+glass and metal; 13 roulette; 14, 15 the sun's disc at a glass or metal hit after the first.
+
+**Nets.** Each pixel has a net for the position in the pixel (number 0; column then row), the
+next direction from the first hit (1; the first two surface numbers), the sky (2; zenith row, then
+azimuth), on layered ground the pick (3; first coordinate) and, where the scene has glass or metal,
+the sun's disc at the first hit (4). A net holds `N` points, the sample
+count rounded up to a power of two: the first two Sobol dimensions (bit-reversed index; direction
+numbers `v1 = 2^31`, `v_{k+1} = v_k ^ (v_k >> 1)`), 32 bits, each with its own Owen scramble:
+reverse the bits, add the seed, `y ^= y * c` for `c` in 0x6C50B47C, 0xB82F1E52, 0xC7AFE638,
+0x8D22F6E6, reverse the bits; the value is `(bits >> 8) 2^-24`. With `base` the stream of sample
+`2^32 + net` of the pixel, the seeds are the low and high halves of `mix(base + G)`, and sample `i`
+takes point `order[i]`, where `order` lists `0..N-1` sorted by `(mix(base + G (i + 2)) with its low
+16 bits replaced by i)`. Replicate `r` of a split sample takes point `r N + order[i]` of the same
+scrambled sequence, so that all `M N` points are one net.
+
+**Linked groups.** The noise estimate splits a pixel's samples into 4 groups: the quarters
+(aligned index blocks, each a net itself) of the position net. When the sample count is a power of
+two of at least 4, the other nets are reordered so that the same samples are also a quarter of
+each of them: with `q = N / 4`, samples are ranked by (their position point divided by `q`, then
+`mix(base + G (i + 2))`), where `base` is the stream of sample `2^33 + net`;
+`pi` lists `0..3` sorted by `mix(base + G (N + 2 + k))` with its low bits replaced by `k`, as for
+`order`; the sample of rank `r` takes point `pi[r div q] q + r mod q`. Each sample's points stay
+uniform and independent between nets, so every estimate keeps its expectation; only the scatter of
+the groups, which now shows what joint stratification gains, changes. It is done whether or not
+the estimate is asked for.
+
+**Bounces.** The camera ray's hit is bounce 0, the next surface bounce 1. The position in the
+pixel uses the dimensions of bounce 0. A counter holds 1024 bounces to a replicate, so
+`max_depth` must be below 1024 (refused otherwise).
+
+**Independent groups** (`noise_independent`). Each pixel has four sets of nets, numbered as if
+they were pixels: `4 p + g`, `p` the pixel's number. Sample `s` is in group `g = s mod 4` and
+takes point `s // 4` of that set, whose `N` is `ceil(samples / 4)` rounded up to a power of two.
+Nothing is linked. The sample's own stream still uses `p` and `s`.
+
+**Numbers to choices.** `u_d` is the number of dimension `d` of the bounce. A frame about a unit
+normal is that of Duff et al. (JCGT 6(1), 2017).
+
+- Surface direction: `cos θ = sqrt(1 − u6)` about the shading normal, azimuth `2π u7`. From the
+  camera hit, `u6, u7` are the direction net's point.
+- A leaf scatters through, with its second spectrum, if `u8 < 0.5` (the direction mirrored in
+  the surface). A two-spectrum material takes the second if `u5 < mix`.
+- Gloss: half vector `cos θ_h = sqrt((1 − u6) / (1 + (alpha² − 1) u6))`, azimuth `2π u7`;
+  mirrored about it if `u8 < 0.5`, else the cosine direction above from the same `u6, u7`. With
+  `d` the diffuse and `v` the gloss weight of `f cos` and `s` the Schlick weight, `u9 (d + v)`
+  picks diffuse below `d`, the second spectrum (F0) below `d + v (1 − s)`, else white.
+- Glass and metal: `u8` below the interior's share takes the cosine direction; below that plus
+  the multiple-scattering share, the table of the second term (`u6` zenith, `u7` azimuth);
+  else a visible normal from `u6, u7` (Dupuy and Benyoub 2023). `u10` picks the term in
+  proportion to its weight, `u11` the upper of two angle nodes (below the fraction between them;
+  for a pane's interior the outgoing angle) and `u12` the node of the incoming angle there.
+- The sun's disc: `cos a = 1 − u14 (1 − cos R)`, azimuth `2π u15` about the sun, `R` its radius;
+  at the camera hit from the sun's net. The frame is `x = o × s`, `y = s × x` with `o` east if
+  `|s_east| < 0.9`, else north.
+- Sky direction from `(u3, u4)`, at the camera hit the sky net's point: the row is where `u3`
+  falls in the cumulative row probabilities (rows of `cos θ` from `r/32` to `(r+1)/32`), and its
+  place within the row gives `cos θ = (r + w) / 32`, at least 1e-6; the column is where `u4`
+  falls in that row's cumulative azimuth probabilities, its place `w'` giving the azimuth
+  `(c + w') 2π / 72`, clockwise from north.
+- The layer pick is `u2`, at the camera hit the pick net's first coordinate.
+- Russian roulette: from bounce 5 a path goes on if `u13 < 0.8`, its weight divided by 0.8.
+
+**Shadow split.** Whether a camera hit is dark is decided before the layer pick, with the
+material of the surface hit (not the layer picked), and for glass and metal against the point
+sun, not the disc.
+
+**Link order.** The linked groups' ranking compares the block, then the top 46 bits of the random
+number, then the sample's index.
+
+**Sky density.** Bins of 32 (cos zenith) by 72 (azimuth). The absolute value of each basis,
+averaged over 3 x 3 points of a bin, is scaled to a mean of 1 (a basis of mean 0 is left out); their sum is multiplied by the bin-centre cos zenith; the
+probability is 0.9 of that, normalised, plus 0.1 spread evenly. Next-event estimation keeps
+multiple-importance sampling with the surface sample.
 
 ### Glass and bare metal
 
@@ -286,12 +373,10 @@ hundred faces given glass or metal would have dark rims.
 
 `F` and `T` are read between 24 angle nodes, each a spectrum in the path histories, with weights
 that do not depend on wavelength. So `f` is reciprocal and one trace still serves every
-wavelength. The error against exact Fresnel is below 0.004 for the indices named in optics.md.
+wavelength. The error against exact Fresnel is at most 0.0040 for every table of the package ([optics.md](optics.md)).
 
-`g` is tabulated as for gloss but with points clustered at the ends. The 128 midpoints that gloss
-uses are off by up to 0.0026 (high, at `alpha` = 0.05) and 0.0035 (low, near 0.063). Where they are
-low, gloss with `f0 = 1` over a white substrate has an albedo of 1.0025; for paint, `f0` about
-0.04, the error is about 1e-4.
+`g` is tabulated as for gloss, by a quadrature with points clustered at the ends (equally spaced
+points are off by up to 0.0035).
 
 Albedo is at most 1 at every angle, roughness and wavelength (checked by quadrature, up to the
 brightest interior). A white metal returns 0.999.
@@ -313,7 +398,7 @@ in the mirror direction (16 seeds):
 | 5° | 64 | 2.8 % | 2.8 % | 8.8 % |
 | 5° | 256 | 1.0 % | 1.2 % | 3.1 % |
 
-No scene document can make these materials yet.
+Scene documents make these materials as `{type: glass}` and `{type: metal}`.
 
 #### Sun glint
 

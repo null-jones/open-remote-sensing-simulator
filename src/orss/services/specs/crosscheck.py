@@ -58,8 +58,10 @@ from orss.scene.mesh_slots import (
 )
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import (
+    GlassMaterial,
     Material,
     Mesh,
+    MetalMaterial,
     SceneSpec,
     SlotDetail,
     TabulatedSpectrum,
@@ -330,6 +332,9 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
     for name, material in scene.materials.items():
         if len(issues) > MAX_ISSUES:
             break
+        if isinstance(material, GlassMaterial | MetalMaterial):
+            issues += _optical_range_issues(name, material, need_low, need_high)
+            continue
         if not isinstance(material, Material):
             continue  # a layered surface names materials of this table, checked on their own
         spectrum = material.reflectance
@@ -358,6 +363,34 @@ def _material_issues(scene: SceneSpec, sensor: SensorSpec, grid: RegularGrid) ->
             )
         )
     return issues
+
+
+def _optical_range_issues(
+    name: str, material: GlassMaterial | MetalMaterial, need_low: float, need_high: float
+) -> list[Issue]:
+    """Optical constants are never extrapolated, so the sensor's bands must lie within them."""
+    # here, not at the top: it loads NumPy, which checking other documents does without
+    from orss.scene.smooth import constants_name, optical_grid
+
+    grid = optical_grid(constants_name(material))
+    low, high = float(grid[0]), float(grid[-1])
+    what = constants_name(material).replace("_", " ")
+    if isinstance(material, GlassMaterial) and isinstance(material.interior, TabulatedSpectrum):
+        inside = material.interior.wavelength_nm
+        low, high = max(low, inside[0]), min(high, inside[-1])
+    if low <= need_low and high >= need_high:
+        return []
+    return [
+        Issue(
+            "scene",
+            json_pointer(["materials", name]),
+            IssueCode.SPECTRUM_OUTSIDE_GRID,
+            f"material {name!r} ({what}) is known from {_up(low)} to {_down(high)} nm but the "
+            f"sensor's bands need {_down(need_low)} to {_up(need_high)} nm; spectra are never "
+            "extrapolated: use bands inside that range or another material",
+            name,
+        )
+    ]
 
 
 def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
@@ -713,7 +746,12 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
     except SpecLoadError as exc:
         raise SpecLoadError(with_source(exc.issues, run_source)) from None
     run_result = check_data(
-        parsed.data, "run", lines=parsed.lines, source=run_source, _from_text=True
+        parsed.data,
+        "run",
+        lines=parsed.lines,
+        source=run_source,
+        catalog=catalog,
+        _from_text=True,
     )
     if not run_result.ok or not isinstance(run_result.spec, RunSpec):
         raise SpecValidationError(run_result.issues)

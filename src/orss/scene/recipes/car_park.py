@@ -790,6 +790,11 @@ def _box(
     }
 
 
+def _draped(box: Document) -> Document:
+    """A kerb or an island, which follows the ground where the scene is put on terrain."""
+    return box | {"seat": "drape"}
+
+
 def _kerbs(plan: Layout, use: Materials) -> list[tuple[str, Document]]:
     """Kerbs just outside the paved outline; the entrance and the building's apron are open."""
     (x0, y0), (t0, _), (_, south), (t1, _) = plan.paved[:4]
@@ -808,7 +813,7 @@ def _kerbs(plan: Layout, use: Materials) -> list[tuple[str, Document]]:
     )
     material = use("concrete")
     return [
-        (f"kerb_{n}", _box(*box, KERB_HEIGHT_M, material, "kerb"))
+        (f"kerb_{n}", _draped(_box(*box, KERB_HEIGHT_M, material, "kerb")))
         for n, box in enumerate(boxes, start=1)
     ]
 
@@ -834,7 +839,10 @@ def _islands(
     lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")
     for n, (x0, y0, x1, y1) in enumerate(islands, start=1):
         objects.append(
-            (f"island_{n}", _box(x0, y0, x1, y1, KERB_HEIGHT_M, "island_surface", "island"))
+            (
+                f"island_{n}",
+                _draped(_box(x0, y0, x1, y1, KERB_HEIGHT_M, "island_surface", "island")),
+            )
         )
         centre = [mm((x0 + x1) / 2), mm((y0 + y1) / 2)]
         low_m = min(x1 - x0, y1 - y0)
@@ -939,6 +947,8 @@ def _islands(
             "roof_surface",
             "building",
         )
+        # on terrain: a floor at the middle height of its ground, on a concrete plinth
+        building |= {"seat": "plinth", "plinth_material": use("concrete")}
         objects.append(("building", building))
     for unit in range(4 if chosen is None else 0):  # plant on the roof
         x = (
@@ -950,6 +960,7 @@ def _islands(
         y = y_top + 2.0 + float(rng.uniform(0.0, 2.5))
         box = _box(x, y, x + 1.6, y + 1.2, 0.8, use("metal"), "building")
         box["transform"]["translation_m"][2] = 3.9
+        box["level_with"] = "building"
         objects.append((f"roof_unit_{unit + 1}", box))
     surface: Document = {
         "type": "layered",
@@ -1027,6 +1038,8 @@ def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -
     cars, car_surfaces = _cars(params, plan, use, library)
     islands, other_surfaces = _islands(params, plan, use, library)
     objects: dict[str, Document] = {}
+    for _, entry in cars:
+        entry["seat"] = "tilt"  # parked on whatever slope the ground has
     for number, (name, entry) in enumerate([*cars, *_kerbs(plan, use), *islands], start=1):
         entry["instance_id"] = number
         objects[name] = entry

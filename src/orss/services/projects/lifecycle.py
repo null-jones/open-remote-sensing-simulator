@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from orss._fsutil import atomic_file, check_hard_links, check_path_arg
 from orss.errors import (
+    InvalidCursorError,
     InvalidProductError,
     InvalidProjectError,
     OrssError,
@@ -209,7 +210,7 @@ def list_project_page(
     size = check_page_limit(limit)
     after = None if cursor is None else decode_cursor(cursor, f"projects:{scope}")
     if after is not None and not isinstance(after, str):
-        raise InvalidProjectError("cursor is malformed; pass back the next_cursor unchanged")
+        raise InvalidCursorError("cursor is malformed; pass back the next_cursor unchanged")
     base = Path(text).resolve()
     if not base.is_dir():
         raise InvalidProjectError("parent is not an existing directory")

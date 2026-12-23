@@ -7,22 +7,31 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
-from orss.errors import ElevationFileError, TerrainError, TerrainUnsupportedError
+from orss.errors import (
+    ElevationFileError,
+    ElevationLimitError,
+    TerrainBankError,
+    TerrainError,
+    TerrainUnsupportedError,
+)
 from orss.geo import (
     LocalFrame,
     TerrainSurface,
     build_terrain,
     geographic_box,
+    mesh_spacing_m,
     read_elevation,
     refine_terrain,
 )
 from orss.geo.terrain import MAX_SUBDIVISION, MAX_TRIANGLES
+from orss.scene.grading import SHOULDER_M, grade_terrain, graded_extent
 from orss.scene.placement import objects_extent
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
 
 __all__ = [
     "COVER_MARGIN_M",
+    "coarse_shoulder",
     "first_hit",
     "load_terrain",
     "post_spacing_m",
@@ -32,6 +41,8 @@ __all__ = [
 
 COVER_MARGIN_M = 30.0
 """Ground read beyond what has to be covered, so that nothing stands on the last post."""
+# how much farther is read when the bank of a graded area leaves what was read: at first, at most
+_FIRST_GROW_M, _MOST_GROW_M = 100.0, 6400.0
 
 
 def refuse_terrain(scene: SceneSpec, what: str) -> None:
@@ -63,13 +74,16 @@ def load_terrain(
     and 30 m more, as far as the file reaches; whoever uses a point the file does not reach
     is refused then. With ``pixel_m``, the pixel on the ground, the mesh is made smooth
     between the posts where that is finer than half their spacing, unless the document says
-    ``surface: facets`` (:func:`~orss.geo.refine_terrain`).
+    ``surface: facets`` (:func:`~orss.geo.refine_terrain`). Where the scene has graded areas
+    the smooth mesh is also split until its cells are no more than 3 m across the diagonal,
+    with or without ``pixel_m`` (:func:`~orss.scene.grading.grade_terrain`).
 
     Raises:
         TerrainError: the scene has flat ground, the path leaves the folder through a link, or
             the file does not say what it measures from and the document does not either.
         ElevationError: as :func:`~orss.geo.read_elevation` (a missing or changed file among
             them).
+        TerrainBankError: the bank of a graded area runs off the elevation file.
     """
     ground, origin = scene.ground, scene.origin
     if not isinstance(ground, TerrainGround) or origin is None:
@@ -87,63 +101,111 @@ def load_terrain(
         )
 
     boxes = [(0.0, 0.0, 0.0, 0.0)]
-    for box in (cover_m, elevation.extent_m, objects_extent(scene, mesh_bounds)):
+    wanted = (cover_m, elevation.extent_m, objects_extent(scene, mesh_bounds))
+    for box in (*wanted, graded_extent(ground.graded)):
         if box is not None:
             boxes.append(box)
     low_x, low_y = min(b[0] for b in boxes), min(b[1] for b in boxes)
     high_x, high_y = max(b[2] for b in boxes), max(b[3] for b in boxes)
     frame = LocalFrame(origin.latitude_deg, origin.longitude_deg)
-    wide = COVER_MARGIN_M
-    try:
-        grid = read_elevation(
-            path,
-            crop=geographic_box(frame, low_x - wide, low_y - wide, high_x + wide, high_y + wide),
-            require_cover=False,
-            expected_sha256=elevation.sha256,
-            elevation_unit=elevation.unit,
-            vertical_datum=elevation.vertical_datum,
-            nodata=elevation.nodata,
-        )
-    except ElevationFileError as exc:
-        if exc.field != "crop":
-            raise
-        raise ElevationFileError(
-            "origin",
-            f"({origin.latitude_deg:g}, {origin.longitude_deg:g}) and what the scene needs round "
-            f"it are not in the elevation file, which {str(exc).split('file, which ')[-1]}",
-        ) from exc
-    if grid.vertical_datum is None:
-        raise TerrainError(
-            "ground.elevation.vertical_datum",
-            "is required: the file does not say what its heights are measured from; give "
-            "it ('NAVD88' for USGS 3DEP, 'EGM2008' for "
-            "Copernicus GLO-30)",
-        )
     limit = elevation.max_triangles or MAX_TRIANGLES
-    surface = build_terrain(grid, frame, fill_holes_m=elevation.fill_holes_m, max_triangles=limit)
-    if pixel_m is None or elevation.surface == "facets":
+
+    def read(grow_m: float) -> TerrainSurface:
+        wide = COVER_MARGIN_M + grow_m
+        try:
+            grid = read_elevation(
+                path,
+                crop=geographic_box(
+                    frame, low_x - wide, low_y - wide, high_x + wide, high_y + wide
+                ),
+                require_cover=False,
+                expected_sha256=elevation.sha256,
+                elevation_unit=elevation.unit,
+                vertical_datum=elevation.vertical_datum,
+                nodata=elevation.nodata,
+            )
+        except ElevationFileError as exc:
+            if exc.field != "crop":
+                raise
+            raise ElevationFileError(
+                "origin",
+                f"({origin.latitude_deg:g}, {origin.longitude_deg:g}) and what the scene needs "
+                "round it are not in the elevation file, which "
+                f"{str(exc).split('file, which ')[-1]}",
+            ) from exc
+        if grid.vertical_datum is None:
+            raise TerrainError(
+                "ground.elevation.vertical_datum",
+                "is required: the file does not say what its heights are measured from; give "
+                "it ('NAVD88' for USGS 3DEP, 'EGM2008' for "
+                "Copernicus GLO-30)",
+            )
+        surface = build_terrain(
+            grid, frame, fill_holes_m=elevation.fill_holes_m, max_triangles=limit
+        )
+        if elevation.surface != "facets":
+            parts = 1 if pixel_m is None else smooth_subdivision(surface, pixel_m, limit)
+            if ground.graded:  # the same for a check and a run, whatever their pixels
+                diagonal = math.hypot(*mesh_spacing_m(surface))
+                parts = max(parts, _within(surface, diagonal / SHOULDER_M, limit))
+            surface = refine_terrain(surface, parts)
         return surface
-    return refine_terrain(surface, smooth_subdivision(surface, pixel_m, limit))
+
+    surface = read(0.0)
+    grow = 0.0
+    while True:
+        try:
+            return grade_terrain(surface, ground.graded, scene.seed)
+        except TerrainBankError as bank:
+            # a bank may be longer than what was read for the rest: read farther, to the
+            # file's edge at most
+            grow = max(2 * grow, _FIRST_GROW_M)
+            if grow > _MOST_GROW_M:
+                raise
+            try:
+                wider = read(grow)
+            except (ElevationLimitError, TerrainError):
+                raise bank from None
+            if wider.vertices_m.shape == surface.vertices_m.shape and np.array_equal(
+                wider.vertices_m[[0, -1], [0, -1]], surface.vertices_m[[0, -1], [0, -1]]
+            ):
+                raise
+            surface = wider
 
 
 def post_spacing_m(surface: TerrainSurface) -> float:
     """The larger spacing of the elevation posts behind a surface, metres."""
-    v = surface.vertices_m
-    rows, cols = int(v.shape[0]), int(v.shape[1])
-    across = abs(float(v[0, -1, 0] - v[0, 0, 0])) / (cols - 1)
-    down = abs(float(v[0, 0, 1] - v[-1, 0, 1])) / (rows - 1)
-    return max(across, down) * surface.subdivision
+    return max(mesh_spacing_m(surface)) * surface.subdivision
 
 
 def smooth_subdivision(surface: TerrainSurface, pixel_m: float, max_triangles: int) -> int:
     """How many times to split a post spacing so that the mesh is no coarser than two pixels,
     within ``max_triangles``; 1 where the posts are that close already or were thinned."""
     spacing = post_spacing_m(surface)
-    if surface.thinning.step != 1 or not spacing > 2 * pixel_m:
+    if not spacing > 2 * pixel_m:
         return 1
-    wanted = math.ceil(spacing / (2 * pixel_m) - 1e-9)
+    return _within(surface, spacing / (2 * pixel_m), max_triangles)
+
+
+def _within(surface: TerrainSurface, parts: float, max_triangles: int) -> int:
+    """``parts`` rounded up to a subdivision that the surface and ``max_triangles`` allow."""
+    if surface.thinning.step != 1:
+        return 1
     within = math.isqrt(max_triangles // surface.triangle_count)
-    return max(1, min(wanted, within, MAX_SUBDIVISION))
+    return max(1, min(math.ceil(parts - 1e-9), within, MAX_SUBDIVISION))
+
+
+def coarse_shoulder(surface: TerrainSurface) -> str | None:
+    """What to say where graded areas lie on a mesh too coarse for their 3 m shoulder."""
+    diagonal = math.hypot(*mesh_spacing_m(surface))
+    if not surface.earthworks_m or diagonal <= 1.001 * SHOULDER_M:
+        return None
+    return (
+        f"the mesh under ground.graded is coarse, {diagonal:.1f} m across a cell's diagonal: "
+        f"the level shoulder round each area is that wide, not {SHOULDER_M:g} m, and more "
+        "earth is moved; a smooth surface, a larger max_triangles or a smaller extent_m "
+        "makes it finer"
+    )
 
 
 def first_hit(
@@ -165,11 +227,7 @@ def first_hit(
         return None
     near = max((top - origin_m[2]) / direction[2], 0.0)
     far = (bottom - 1.0 - origin_m[2]) / direction[2]
-    rows, cols = surface.vertices_m.shape[:2]
-    cell = min(
-        abs(float(surface.vertices_m[0, -1, 0] - surface.vertices_m[0, 0, 0])) / (cols - 1),
-        abs(float(surface.vertices_m[0, 0, 1] - surface.vertices_m[-1, 0, 1])) / (rows - 1),
-    )
+    cell = min(mesh_spacing_m(surface))
     along = (far - near) * math.hypot(direction[0], direction[1])
     steps = min(math.ceil(along / (cell / 4)) + 2, 2_000_000)
     t = np.linspace(near, far, steps)

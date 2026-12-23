@@ -14,6 +14,7 @@
         state.json              lifecycle state (StateFile), replaced atomically
         progress.json           latest progress report (ProgressFile), written by the operation
         log.txt                 log lines appended by the operation
+        preview.asked           empty; its time of change is when the picture was last asked for
         preview.png, .json      live picture of a running job (operations that make one);
                                 removed when the job reaches a final state
         cancel_requested        marker: its existence is the cancellation request
@@ -99,6 +100,11 @@ class JobPaths:
     @property
     def preview_state(self) -> Path:
         return self.directory / "preview.json"
+
+    @property
+    def preview_asked(self) -> Path:
+        """Its time of last change is when the live picture was last asked for."""
+        return self.directory / "preview.asked"
 
     @property
     def cancel_marker(self) -> Path:

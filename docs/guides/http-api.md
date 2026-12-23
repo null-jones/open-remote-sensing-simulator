@@ -1,275 +1,217 @@
 # HTTP API
 
-`orss.api` is a thin adapter over the service layer for **one workspace**; the Web Studio uses it.
+Drive ORSS from your own program: make projects, save documents, run simulations and read the results over HTTP. The Web Studio uses the same routes. One server serves one **workspace**, a folder of projects.
+
+## Do this first
 
 ```bash
-mise exec -- uv run orss serve --workspace ./workspace            # http://127.0.0.1:8000
-mise exec -- uv run orss serve --workspace ./workspace \
-    --allow-origin http://localhost:5173 --test-operations        # Studio development
+mise exec -- uv run orss serve --workspace ./workspace      # http://127.0.0.1:8000
 ```
 
-Routes are under `/api/v1`. The committed [`docs/openapi.json`](../openapi.json) is the contract to
-generate a client from (the server also serves it at `/api/openapi.json`; there is no interactive
-page, since the usual ones load scripts from a public CDN). After changing a route run
-`mise exec -- uv run orss openapi --out docs/openapi.json`.
+Make a project and save a sensor in it:
+
+```bash
+API=http://127.0.0.1:8000/api/v1
+curl -s -X POST $API/projects -H 'Content-Type: application/json' \
+     -d '{"slug": "survey-1", "name": "Survey 1"}'
+curl -s -X PUT $API/projects/survey-1/documents/sensor/uav -H 'Content-Type: application/json' \
+     -d '{"content": "kind: sensor\nschema_version: 0\nbands: {type: regular, start_nm: 450, stop_nm: 900, step_nm: 50, fwhm_nm: 20}\ncamera: {type: framing, focal_length_mm: 5.5, pixel_pitch_um: 3.75, columns: 640, rows: 480}\nplatform: {altitude_m: 120}\n"}'
+```
+
+The first answers (ids shortened):
+
+```json
+{"root":"","name":"Survey 1","project_id":"380f...","created_utc":"2026-12-23T03:43:47Z","slug":"survey-1"}
+```
+
+The second answers HTTP 201:
+
+```json
+{"kind":"sensor","name":"uav","created":true,"revision":{"number":1, ...},"valid":true,"issues":[], ...}
+```
+
+A bad document answers 422 with every problem:
+
+```json
+{"code":"spec_validation","message":"Nothing was saved: the sensor is not valid (4 error(s)). ...",
+ "issues":[{"path":"/bands","severity":"error","code":"required","message":"is required (The spectral bands.)", ...}, ...]}
+```
+
+The full contract, for generating a client, is [`docs/openapi.json`](../openapi.json), also served at `/api/openapi.json`. There is no interactive page.
+
+## Common tasks
+
+Paths are under `/api/v1`; `P` is `/projects/{slug}`.
+
+| To | Call |
+|---|---|
+| Ask if a simulation can start | `GET /info` |
+| Save a document | `PUT P/documents/{kind}/{name}` |
+| Change part of it | `PATCH` the same path |
+| Check a run without rendering | `GET P/runs/{name}/check` |
+| Start a simulation | `POST P/jobs` with `{"operation": "render.run", "run_name": "main"}` |
+| Follow it | `GET /jobs/{job_id}/events`, or `GET /jobs/{job_id}` |
+| See the picture as it renders | `GET P/jobs/{job_id}/preview.png` |
+| Read the result | `GET P/products`, then the layer routes below |
+
+**Ask `GET /info` first.** `renderer.can_simulate` is `true`, `false`, or `null` while the server is still trying (ask again in a second). When `false`, `code` is `renderer_missing` or `renderer_broken`, and `message` and `command` say what to do. `materials_problem` says why spectra cannot be used, or is `null`.
+
+**Errors** are `code`, `message`, `error_type`, `issues`, `field_errors`, `valid` and `details`. Switch on `code` ([all codes](error-codes.md)):
+
+| Status | Meaning |
+|---|---|
+| 404 | Missing |
+| 405 | Method not allowed |
+| 409 | Conflict: `revision_conflict` (with `details.current_revision_id`), `document_edited`, a busy project |
+| 422 | Input refused (`issues[].path` for a bad document), or stored data damaged or newer |
+| 401, 403, 413, 415 | [Security](#security) checks |
+| 500 | Our bug; the server log says more |
+| 503 | `busy`, `too_many_streams`, or the jobs folder is unusable |
 
 ## Security
 
-* Listens on 127.0.0.1 without authentication: whoever reaches the port controls the workspace.
-* **Any other `--host` requires a token**, generated at each start and printed as a
-  `http://.../?token=...` address. Opening it swaps the token for an `HttpOnly; SameSite=Strict`
-  cookie; scripts may send `Authorization: Bearer <token>`. Every request, the Studio's files
-  included, needs one of the two. The token is removed from the request before anything sees it
-  and the access log is off. **The connection is plain HTTP**: use it on a trusted network or
-  behind an encrypted tunnel. Clients must use a name given by `--host` or `--allow-host`.
-* `Host` must be a loopback name or an allowed one (DNS rebinding).
-* A request with an `Origin` other than the server's own or an `--allow-origin` one is refused, as
-  is a cross-site or same-site browser request to `/api`. No CORS headers are ever sent, so a
-  development server must **proxy** `/api` (and be listed with `--allow-origin`).
-* Bodies must be `application/json` and at most 8 MiB.
-* HTML pages carry a content security policy: scripts, styles and requests only from this server.
+- The server listens on 127.0.0.1 **without authentication**: whoever reaches the port controls the workspace.
+- Any other `--host` needs a token, printed at start as `http://.../?token=...`. Opening it sets a cookie; scripts send `Authorization: Bearer <token>`. The connection is **plain HTTP**: use a trusted network or an encrypted tunnel. Clients must use a name given by `--host` or `--allow-host`.
+- Requests are refused when `Host` is not a loopback or allowed name, or from another `Origin` (add one with `--allow-origin`). No CORS headers are sent, so a development server must proxy `/api`.
+- Bodies are `application/json`, at most 8 MiB.
 
-## Errors
+For Studio development: `--allow-origin http://localhost:5173 --test-operations`.
 
-Every failure is a `ServiceErrorInfo` (`code`, `message`, `issues`, `field_errors`, `valid`,
-`details`); switch on `code`. 404 missing, 409 conflict (`details.current_revision_id` for
-`revision_conflict`), 422 refused input (`issues[].path` for a bad document) and damaged or newer
-stored data, 401, 403, 413 and 415 for the security checks, 500 ours, 503 `busy` or jobs storage.
-A 500 message never says more than to read the server log. Schema, preset and example lookups are
-in `orss.services.catalog`, so every interface gives the same codes.
+---
 
-`GET /sun-path?date=&latitude_deg=&longitude_deg=` gives the sun through a UTC day: zenith and
-azimuth every ten minutes, `sunrise_utc`, `sunset_utc` and `polar` (`day`, `night` or null).
+## Reference
 
-A save answers 409 `document_edited` when the document's file under `documents/` was edited by
-hand; see the routes below and [projects.md](projects.md#hand-edits).
+[Documents](#documents) · [runs and hand edits](#run-checks-and-hand-edits) · [jobs](#jobs) · [live preview](#live-preview) · [products](#products) · [3D view](#3d-view-of-a-scene) · [other routes](#other-routes) · [Studio](#studio)
 
-## Server information
+### Documents
 
-`GET /info` gives the version, `materials_problem` (why no material spectra can be used, or null)
-and `renderer`: whether a simulation can start. Ask it before offering to run one.
-
-| `renderer` field | |
+| Route | |
 |---|---|
-| `can_simulate` | true, false, or null while the server is still trying the renderer (ask again in a second) |
-| `code` | when false: `renderer_missing` or `renderer_broken` (installed, but its import fails) |
-| `message` | what is wrong and what to do; names no path on the server |
-| `command` | the command that installs or reinstalls the renderer; it differs between a source checkout (`mise run setup`) and an installed ORSS |
+| `GET`, `POST /projects` | List (`limit`, `cursor`), create (`slug`, `name`, `description`) |
+| `GET`, `DELETE P` | Describe, delete (`?force=true` when not empty) |
+| `POST P/examples/car-park` | Add the example (`?scene_only`) |
+| `GET P/documents` | List (`kind`, `limit`, `cursor`) |
+| `GET P/documents/{kind}/{name}` | Read (`?revision`) |
+| `PUT` | Save; 201 when it creates. Body: `content`, `text_format` (`yaml` or `json`), `base_revision`, `dry_run`, `author`, `message` |
+| `PATCH` | Patch. Body: `patch`, `patch_format` (`json_patch` or `merge_patch`), `base_revision`, `dry_run`, `author`, `message` |
+| `GET .../history`, `.../diff` | `limit`, `cursor`; `from`, `to`, `filled` |
+| `POST .../restore` | Body: `revision`, `base_revision` |
 
-```json
-{"orss_version": "0.1.0.dev0", "api_version": "1", "materials_problem": null,
- "renderer": {"can_simulate": false, "code": "renderer_missing",
-  "message": "No renderer is installed, so no simulation can run. Install it with: pip install 'embreex>=4.4.0.post1'",
-  "command": "pip install 'embreex>=4.4.0.post1'"}}
-```
+- `PATCH` and `restore` require `base_revision`: a revision, or an explicit `null` for "whatever is current". `PUT` without one only creates.
+- A dry run answers 200 with `valid: false` and `issues` instead of 422.
+- YAML text is stored as written, comments included ([comments and layout](projects.md#comments-and-layout)); content given as an object or JSON has none.
+- A save answers 409 `document_edited` if the file was edited by hand ([hand edits](projects.md#hand-edits)).
 
-`renderer_missing` is what an ORSS without Embree and Mitsuba answers. Embree comes with ORSS
-where it has wheels; on Windows and Linux on ARM it does not. A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
-server after repairing it (`orss doctor` shows why the import fails). A job submitted all the same
-fails with its own message.
+### Run checks and hand edits
 
-## Documents
-
-`PUT` saves (201 when it creates), `PATCH` patches; both take `base_revision` and `dry_run`.
-`PATCH` and `restore` **require** `base_revision`: a revision, or an explicit `null` for "whatever
-is current" (`PUT` without one only creates). An
-invalid document is a 422, except in a dry run, which answers 200 with `valid: false` and
-`issues`. See [projects.md](projects.md).
-
-`PUT` with YAML text stores it as written, comments and layout included; `PATCH` changes only the
-patched parts of the text; `GET` returns it exactly. `content` given as an object (or JSON text)
-holds no comments. A comments-only `PUT` is a new revision with the same `content_hash`
-([comments and layout](projects.md#comments-and-layout)).
-
-## Run checks and hand edits
-
-| Route (after `/projects/{slug}`) | Gives |
+| Route (after `P`) | Gives |
 |---|---|
-| `GET /runs/{name}/check` | summary, geometry problems (each object with its line in the scene), warnings, the same as text |
-| `GET /runs/{name}/estimate` | seconds it is expected to take (`low_s`, `typical_s`, `high_s`), at preview and full quality |
-| `GET /runs/{name}/bands` | every band of its sensor: id, centre and width in nm |
-| `GET /runs/{name}/plan.png` | the plan from above; `ETag` changes with any revision it is drawn from |
-| `GET /file-edits` | files under `documents/` that do not hold their document's current revision |
-| `GET /documents/{kind}/{name}/file` | that file's difference, whether it can be taken in, and where discarding would leave it |
-| `POST /documents/{kind}/{name}/file/take-in` | saves it as a revision; 422 if it does not validate |
-| `POST /documents/{kind}/{name}/file/discard` | needs the `digest` seen (409 if the file changed since; 409 `hand_edit_not_discardable` if the text could not be kept) |
+| `GET /runs/{name}/check` | Summary, geometry problems (each object with its line in the scene), warnings |
+| `GET`, `POST /runs/{name}/estimate` | The picture's `columns` and `rows` and its time (`low_s`, `typical_s`, `high_s`) at preview and full quality (`POST`: one operation) |
+| `GET /runs/{name}/bands` | Each band: id, centre, width |
+| `GET /runs/{name}/plan.png` | Plan from above (`ETag` follows the revisions) |
+| `GET /file-edits` | Hand-edited files |
+| `GET /documents/{kind}/{name}/file` | The difference, and whether it can be taken in |
+| `POST /documents/{kind}/{name}/file/take-in` | Saves it as a revision; 422 if invalid |
+| `POST /documents/{kind}/{name}/file/discard` | Needs the `digest` you saw (409 if the file changed, or `hand_edit_not_discardable`) |
 
-The check and the plan wait in the same queue as images (503 `busy` when it is full). Discard
-saves a valid edit as a revision and then restores the previous one, so it stays in the history;
-an edit that cannot be a revision is kept only under `revisions/objects/`, and `recovery` says
-which.
+Discarding keeps the text: a valid edit goes into history, an invalid one into `revisions/objects/` (`recovery` says where).
 
-## Job events
+### Jobs
 
-`GET /jobs/{job_id}/events` is a server-sent event stream. Each `status` event carries a
-`JobStatus` and has its `change_counter` as id; the stream ends when the job does. `EventSource`
-reconnects with `Last-Event-ID` and gets the current status if it changed, and 204 (stop) once it
-has the final one. A `problem` event (an error body) means the job could not be read any more.
-Call `close()` on a final state. Events are **snapshots**: states and progress between two of
-them are not sent, and `log_tail` holds only the last lines. `GET /jobs/{job_id}/log?offset=`
-reads the whole log: pass `next_offset` back until `complete`. At most 64 streams are open at once; browsers allow about six per
-origin over HTTP/1.1, so open one only for jobs on screen and otherwise poll the job list.
-
-## Live preview
-
-While a `render.run` job works, the server has a picture of the whole frame.
-
-| Route | Answer |
+| Route | |
 |---|---|
-| `GET /projects/{slug}/jobs/{job_id}/preview` | JSON (`PreviewStatus`): `job_state`, `picture` and, for a live picture, `live` |
-| `GET /projects/{slug}/jobs/{job_id}/preview.png` | the picture, with an `ETag` and `X-Orss-Preview-Version` (the live picture's `version`, so a page can match it to the tile map, or `final`); `If-None-Match` answers 304 |
+| `GET /operations` | What can be run |
+| `POST P/jobs` | 202. Body: `operation`, `parameters`, `run_name`, `inputs`, `area`, `idempotency_key`, `label`, `cancel_grace_s` |
+| `POST /jobs/estimate` | Cost before submitting |
+| `GET /jobs`, `GET P/jobs` | List (`state`, `limit`, `cursor`) |
+| `GET /jobs/{job_id}`, `.../result` | Status (`log_lines`), result |
+| `GET /jobs/{job_id}/log?offset=` | The whole log: pass `next_offset` back until `complete` |
+| `POST .../cancel`, `DELETE /jobs/{job_id}` | Stop it; delete a finished one |
+| `GET .../events` | Server-sent events |
 
-Both also answer `HEAD`. Asking for the state, a `HEAD` or a 304 does not read the finished
-quicklook; only sending its bytes does.
+The meanings are those of [jobs](jobs.md). `GET .../events` sends a `status` event (a `JobStatus`, its `change_counter` as id) until the job ends. `EventSource` reconnects with `Last-Event-ID`, and gets 204 (stop) after the final status. A `problem` event means the job could not be read; call `close()` on a final state. Events are snapshots: states between two of them are not sent. At most 64 streams are open, and browsers allow about six per origin, so poll for jobs that are not on screen.
 
-`picture` is `live` while the job runs (once something has been published), `final` once it has
-succeeded (the same route then serves the product's `quicklook.png`, reduced as the live picture
-is, so a page switches without a gap or a jump), and `none` otherwise: queued, not yet published, cancelled, failed, a quick `preview` run, or
-`live_preview: false`, or a run so small that it is over before a picture would help (the
-first pass would cost more than a tenth of it). If a state or picture cannot be served, `message`
-says why. `preview.png` answers 404 `preview_not_available` for `none`. A job of
-another project, or an unknown id, is 404 `unknown_job`.
+### Live preview
 
-A new picture counts as a change of the job, so it arrives as a `status` event of the job's event
-stream; fetch the preview then. A client that reconnects just asks again, and so does one after a
-server restart.
+While `render.run` works, the server has a picture of the whole frame.
 
-The live state says:
-
-- `stage`: `coarse` (no tile finished), `rendering`, `finishing` (the product is being made);
-- `tiles`, one per tile row by row, `coarse` or `finished`, with `tile_px`, `tile_columns`,
-  `tile_rows` in pixels of the simulated image (`image_width` x `image_height`; the picture is
-  `width` x `height`, at most 1024 a side);
-- `tiles_done`/`tiles_total`, `samples_done`/`samples_total` (finished tiles), `preview_samples`
-  (spent on the coarse picture);
-- `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
-  noise; `seconds_left`: rough, null until a tenth of the
-  tiles are finished and while finishing; `white`: the stretch in use;
-  `version`, `updated_utc`;
-- `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so
-  it is less sharp. With blur the renderer also traces a margin, which the pictures leave out; the
-  first tile of each row and column is narrower than `tile_px` by it.
-
-Finished tiles use the quicklook's bands and gamma. Two things are only known at the end and are
-estimated until then: the white level (the 99th percentile) and the light from the surroundings,
-taken from the coarse pass unless the run gives `surroundings`.
-
-## Products
-
-A product is a Zarr store under a project's `outputs/`; its `product_id` is that path with `~`
-for `/`. Pixel `(row, col)` has row 0 at the top and columns run to the right.
-
-| Route (after `/projects/{slug}/products/{id}`) | Gives |
+| Route (after `P/jobs/{job_id}`) | Answer |
 |---|---|
-| (none) | layers, units, wavelengths, provenance, georeference |
-| `/layers/{layer}/image.png` | see below |
-| `/layers/{layer}/image.json` | what `image.png` with the same parameters shows |
-| `/layers/{layer}/pixel?row&col` | spectrum, or the one value of a 2-D layer; missing values are null |
-| `/layers/{layer}/region?row&col&rows&cols` | mean, population standard deviation and count per band |
-| `/layers/{layer}/labels.png`, `/legend` | a label layer coloured by value; colours, counts and names |
+| `GET /preview` | `PreviewStatus`: `job_state`, `picture`, `live`, `message` |
+| `GET /preview.png` | The picture (`ETag`, `X-Orss-Preview-Version`; `If-None-Match` answers 304). Also `HEAD` |
 
-**Images.** `band` (once or three times) or `wavelength_nm`, else true colour or grey. Stretch:
-percentiles `p_low`, `p_high` (default 2 and 98, of what is shown), or fixed `lo` and `hi` in data
-units (once, or once per channel), so that windows and products compare. `gamma`; `max_dim`; a
-window `row`, `col`, `rows`, `cols` (default: the whole image; only its chunks are read). No-data
-is transparent. `image.json` gives the limits used, the window and the image size.
+`picture` is `live` while the job runs, `final` once it has succeeded (the product's quicklook, reduced to match), and `none` when queued, not yet published, cancelled, failed, `live_preview: false`, or too short to be worth it. A quick `preview` run has a smaller first pass and no refinement. A `final` status names the finished product (`product_id`). If the live picture itself fails, the status is `none` and the job runs on. For `none`, `preview.png` answers 404 `preview_not_available`. A new picture is a change of the job, so it arrives as a `status` event.
 
-**Flat images.** Without `p_low`, `p_high`, `lo` and `hi`, the range of a radiance or
-reflectance layer is at least 5 % of the middle value and twenty standard errors of its
-`radiance_noise_*nm` layer, shifted to stay between zero and the white of the run's quicklook
-where that is recorded. `widened` in `image.json` (header `X-Orss-Widened`) says when. Limits and
-percentiles that are given are used as they are.
+| `live` field | Meaning |
+|---|---|
+| `stage` | `coarse`, `rendering`, `finishing` |
+| `tiles`, `tile_px`, `tile_columns`, `tile_rows` | Each tile `coarse` or `finished`, in pixels of the simulated image (`image_width` x `image_height`; the picture is `width` x `height`, at most 1024) |
+| `tiles_done`/`tiles_total`, `samples_done`/`samples_total`, `preview_samples` | Progress |
+| `noise` | Estimate of the relative standard error near 550 nm (root mean square), if the run estimates noise |
+| `seconds_left` | Rough; `null` until a tenth is done and while finishing |
+| `white`, `version`, `updated_utc` | Stretch white level, version, time |
+| `without_blur` | The live picture does not show the sensor's blur, so the final one is less sharp |
 
-**Order.** Products are listed newest first, by when their store was written.
+The white level (99th percentile) and the light from the surroundings are estimates until the end.
 
-**Pixel centres.** With downsample factor `f` (`downsample_factor`, header `X-Orss-Downsample`),
-image pixel `(i, j)` covers source rows `row + i*f` to `row + i*f + f - 1` and is centred on
-`row + i*f + (f - 1)/2` (columns likewise). The last block of a row or column may be partial: use
-`rows` and `cols` from `image.json`, not `width * f`. Masks and labels are not averaged: the pixel
-shows the source sample at offset `min(f, remaining) // 2` into its block.
+### Products
 
-**Labels.** A value's colour depends only on the value, and different classes get different
-colours. Names come from the provenance, `extra["class_names"] = {"<layer>": {"<id>": "<name>"}}`,
-which the writer of the layer (the render package) fills; without it `name` is null.
+A product is a Zarr store under `outputs/`; its `product_id` is that path with `~` for `/`. Row 0 is the top. Products are listed newest first.
 
-**Caching.** Images and label images have an `ETag` (the store's identity and the parameters) and
-answer `If-None-Match` with 304. `Cache-Control` is `private, no-cache`, or `immutable` for the
-products of a job that succeeded.
+| Route (after `P/products/{id}`) | Gives |
+|---|---|
+| (none) | Layers, units, wavelengths, provenance, georeference |
+| `/layers/{layer}/image.png`, `.../image.json` | A picture; what it shows |
+| `/layers/{layer}/pixel?row&col` | The spectrum (or value) at a pixel |
+| `/layers/{layer}/region?row&col&rows&cols` | Mean, standard deviation and count per band |
+| `/layers/{layer}/labels.png`, `/legend` | A coloured label layer; its colours, counts and names |
 
-**Load.** Images, legends and region statistics run two at a time; up to 16 more wait, and beyond
-that the answer is 503 `busy`. A waiting request whose client goes away is dropped, so abort
-requests you no longer need.
+| Image parameter | Meaning |
+|---|---|
+| `band` (one or three), `wavelength_nm` | What to show; default true colour or grey |
+| `p_low`, `p_high` | Stretch percentiles (2 and 98) |
+| `lo`, `hi` | Fixed stretch in data units, to compare images |
+| `gamma`, `max_dim` | Brightening; largest side (default 1024) |
+| `row`, `col`, `rows`, `cols` | A window (only its chunks are read) |
 
-Measured on a 1000 x 1000 x 200 float32 cube (`pytest -m slow tests/api -s`, on a loaded
-8-core Mac): list 0.04 s, metadata 0.01 s, pixel 0.04 s, 100 x 100 region 0.08 s, whole-image
-region 1.9 s, full-resolution true colour 1.7 s.
+- No-data is transparent. The headers `X-Orss-Bands`, `X-Orss-Wavelengths-Nm`, `X-Orss-Stretch` and `X-Orss-Downsample` say what was done.
+- With no `p_low`, `p_high`, `lo` or `hi`, a nearly flat radiance or reflectance layer is not stretched to noise: the range is widened (`widened`, `X-Orss-Widened`).
+- With downsample factor `f`, image pixel `(i, j)` is centred on source row `row + i*f + (f - 1)/2`. The last block may be partial: use `rows` and `cols` from `image.json`. Labels are sampled, not averaged.
+- Label colours depend only on the value. Names come from the product's `class_names`, else `null`.
+- Images send an `ETag` (`If-None-Match` answers 304); they are `immutable` for succeeded jobs.
+- Images, legends and region statistics, and also run checks, estimates, bands, plans and 3D views, share a queue: two at a time and 16 waiting, then 503 `busy`. Abort requests you no longer need.
 
-## 3D view of a scene
+### 3D view of a scene
 
-`GET /projects/{slug}/view3d` describes and `GET /projects/{slug}/view3d/model.glb` draws the
-latest saved `?scene=<name>` or `?run=<name>` (one of the two); `texture` (64 to 2048, default
-1024) is the longest side of the ground texture. It is for checking a scene by eye, not a
-simulated image.
+`GET P/view3d` describes and `GET P/view3d/model.glb` draws the latest saved `?scene=<name>` or `?run=<name>`. It is for checking a scene by eye, not a simulated image.
 
-- The GLB is glTF 2.0, y up (`x` east, `y` up, `-z` north), in metres about
-  `asset.extras.orss.origin_m` (so that 32-bit floats keep millimetres far from the scene's
-  origin). Repeated objects use `EXT_mesh_gpu_instancing`. Node extras name `id`, `group`,
-  `instance_id`, `class` and `material` (instanced nodes: a list, `instances`).
-- The geometry is what the renderer traces: its primitives, its reader of mesh files and its
-  path rules, the scatter expansion and the camera of the geometry checks.
-- Colour is the reflectance spectrum under a 6504 K Planckian illuminant through the CIE 1931
-  observer (the multi-lobe fit of Wyman, Sloan and Shirley, *JCGT* 2(2), 2013, within about 1 %
-  of the peak of the tabulated functions), white-balanced so that reflectance 1 is white, in
-  linear sRGB (IEC 61966-2-1). A spectrum must cover 400 to 700 nm, or the
-  surface gets a magenta and black pattern and a reason.
-- `class` and `library` spectra come from the server's material pack (`ORSS_MATERIAL_PACK`, or
-  `ORSS_OPENSPECLIB_DIR` as in [running.md](running.md)), drawn with the renderer's seeding from
-  the run's seed (0 for a scene without a run), so an object has the colour of the spectrum the
-  run gives it. A class or id the pack lacks is magenta, with the reason. With no readable pack
-  they are placeholder greys and `material_notice` says how to configure one. (Layered
-  surfaces are coloured by the same rule.)
-- The starter pack of `ORSS_OPENSPECLIB_DIR` is built in a separate process when `orss serve`
-  starts, if it is not cached. A view that needs it waits, outside the image queue, and
-  `GET /material-library` answers `{"building": true, "share": 0.4}` meanwhile.
-- A test (`tests/services/scene3d/test_against_renderer.py`) casts the renderer's camera rays
-  into the GLB and compares each object's base colour with the renderer's
-  `surface_reflectance`: at most 0.008 in linear sRGB.
-- Layered surfaces are baked from the weights of their layers; `textures` says the
-  centimetres a texel covers.
-- `detail=first` answers as soon as it can: unless the full view is at hand, layered surfaces
-  are baked with a sixteenth of the texels and `coarse` is true. `detail=full` (the default)
-  never is. Both have the same `revision`; the coarse one's `ETag` ends in `-first`.
-- Baked textures and joined meshes are kept in the user's cache directory, named by what they
-  are made from and by the code, so that a later view, also of another scene with the same
-  surfaces or models, is quick. `ORSS_VIEW_CACHE` names another directory or `off`
-  (`ORSS_TABLE_CACHE=off` turns it off too); `ORSS_VIEW_CACHE_MB` bounds its size (default
-  300), the entries unused longest going first.
-  On a car park of 3.5 million triangles the first picture took about 11 s with nothing kept
-  and 4 s with a filled cache on a busy machine (one run each); about 6 s with nothing kept is expected
-  on a quiet one, not verified.
-- A mesh that cannot be read is an outlined box of its extent (`placeholder`), or, if the extent
-  is unknown, not drawn (`drawn: false`, `size_m` null); `note` says why and what to do.
-- The description and the GLB share an `ETag`, the view's `revision`; it changes when a document
-  or a mesh file or the configured material pack does. Both answer `If-None-Match` with 304.
-- Limits: 15 million triangles drawn (every copy), 6 million held (a repeated model counted
-  once), 96 MB of GLB, 2048 px of texture. Beyond the first three the smallest and farthest
-  objects are drawn as boxes (`simplified`, with a note); only what boxes cannot bring within
-  the limits is refused with 422 `view_too_large`. Views are built in the same queue as images
-  and kept in a cache in memory of at most 128 MB.
-- The limits follow measurements in Chrome on an Apple M2, 1440 x 900, on a busy machine
-  (median time of a frame; JavaScript heap):
+| Item | |
+|---|---|
+| Parameters | `texture` (64 to 2048, default 1024); `detail` (`full` default, or `first` for a quick coarse one) |
+| Format | glTF 2.0, y up (`x` east, `-z` north), metres about `asset.extras.orss.origin_m`; repeated objects use GPU instancing; node extras give `id`, `group`, `instance_id`, `class`, `material` |
+| Geometry | The renderer's own |
+| Colour | Each reflectance under 6504 K light, linear sRGB; a spectrum must cover 400 to 700 nm, else magenta with a reason |
+| Library and class spectra | From the server's material pack ([running](running.md)); without one, placeholder greys and `material_notice` |
+| Warm-up | With `ORSS_OPENSPECLIB_DIR`, the pack is built when the server starts; `GET /material-library` says `{"building": true, "share": 0.4}` |
+| Limits | 15 million triangles drawn, 6 million held, 96 MB of GLB; beyond them small and far objects become boxes (`simplified`), else 422 `view_too_large` |
+| Unreadable mesh | Drawn as a box (`placeholder`) or not drawn (`drawn: false`), with a `note` |
+| Caching | `ETag` (the view's `revision`); baked data is kept in the user cache (`ORSS_VIEW_CACHE`, or `off`; `ORSS_VIEW_CACHE_MB`, default 300) |
 
-  | Drawn | Held | GLB | Frame | Heap |
-  | --- | --- | --- | --- | --- |
-  | 2 M | 2 M | 13 MB | 9 ms | 63 MB |
-  | 4 M | 4 M | 26 MB | 11 ms | 111 MB |
-  | 8 M | 8 M | 50 MB | 17 ms | 210 MB |
-  | 10 M | 1 M | 7 MB | 19 ms | 41 MB |
-  | 20 M | 1 M | 7 MB | 34 ms | 43 MB |
-  | 40 M | 1 M | 7 MB | 65 ms | 46 MB |
+### Other routes
 
-## Studio
+| Route | Gives |
+|---|---|
+| `GET /sun-path?date=&latitude_deg=&longitude_deg=` | The sun through a UTC day, every ten minutes, with `sunrise_utc`, `sunset_utc`, `polar` |
+| `GET /schemas`, `/schemas/{kind}` | JSON Schemas |
+| `GET /presets`, `/presets/{kind}/{id}` | Presets |
+| `GET /examples`, `/examples/{kind}/{name}` | Example documents |
+| `GET P/datasets/{name}/plan` | A [dataset](datasets.md)'s plan |
+| `GET /jobs/{job_id}/dataset`, `.../chips` | A built dataset (`cursor`) |
+| `GET /jobs/{job_id}/dataset/contact-sheet.png`, `.../chips/{chip}/overlay.png` | Its pictures |
 
-The server serves `studio/dist` (or `--studio DIR`) at `/`, answering unknown paths with
-`index.html` (served `no-cache`); without a build, or in an installed package, which carries
-none, `/` says so.
+### Studio
+
+The server serves the Studio at `/`: `studio/dist` in a checkout, the pages inside an installed package, or `--studio DIR`. Without them `/` says so.
+
+After changing a route, run `mise exec -- uv run orss openapi --out docs/openapi.json`.

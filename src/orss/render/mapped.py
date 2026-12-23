@@ -20,7 +20,7 @@ from orss.render.geometry import TriangleMesh
 from orss.render.layered import SurfaceEntry
 from orss.render.materials import Curve, Lambertian, Material, Mixture
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface
-from orss.scene.spec.models import SceneObject, SceneSpec, slot_maps
+from orss.scene.spec.models import GlassMaterial, MetalMaterial, SceneObject, SceneSpec, slot_maps
 from orss.scene.spec.surfaces import LayeredMaterial
 from orss.specs.issues import json_pointer
 
@@ -186,6 +186,8 @@ class MappedSlots:
         names_used = (name, second) if second is not None else (name,)
         if any(isinstance(scene.materials[n], LayeredMaterial) for n in names_used):
             raise refuse("a map needs materials with a 'reflectance', not layered ones")
+        if any(isinstance(scene.materials[n], GlassMaterial | MetalMaterial) for n in names_used):
+            raise refuse("a map needs materials with a 'reflectance', not glass or metal")
         own = [self.spectra(n, obj.instance_id) for n in names_used]
         through = getattr(self.resolver, "transmittance", None)
         if through is not None and any(through(c) is not None for c in own):
