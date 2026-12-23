@@ -258,3 +258,38 @@ test('the strip shows the chosen run, at one height, and says where it ends', as
   expect(new Set(heights).size).toBe(1);
   await expect(runs(page)).toContainText('Newest 14 only');
 });
+
+test('the whole way: Set up, quick with its live picture, Look, back, Full quality first', async ({
+  page,
+}) => {
+  test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
+  test.setTimeout(900_000);
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    await expect(page.getByRole('radio', { name: /^Quick · / })).toBeChecked();
+    await page.getByRole('button', { name: 'Simulate', exact: true }).click();
+    // Quick runs have the live picture as well.
+    await expect(picture(page)).toHaveAttribute('aria-label', 'Picture so far', {
+      timeout: 300_000,
+    });
+    await shot(page, '98-whole-way-live');
+    await expect(picture(page)).toHaveAttribute('data-version', 'final', { timeout: 400_000 });
+    await expect(look(page)).toHaveAttribute('data-kind', 'main');
+    await expect(full(page)).toHaveAttribute('data-kind', 'plain');
+    await look(page).click();
+    // Looked at once the picture itself is on the screen.
+    await expect(page.getByTestId('stretch')).toContainText('as quicklook.png', {
+      timeout: 120_000,
+    });
+    await shot(page, '98b-whole-way-look');
+    await page.goBack();
+    await expect(full(page)).toHaveAttribute('data-kind', 'main');
+    await expect(look(page)).toHaveAttribute('data-kind', 'plain');
+    await shot(page, '98c-whole-way-back');
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
