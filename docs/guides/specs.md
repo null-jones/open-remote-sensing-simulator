@@ -254,7 +254,8 @@ Giving fields of both forms is an `unknown_field` error on the extra field.
 | `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m` | A solid with vertical walls and a flat roof over an outline, such as a building; see below. Objects only, not `scatter` choices |
 
 Sizes are > 0 and at most 1 000 000 m; coordinates are within ±1 000 000 m. A scene has at most
-5000 objects (larger scenes will use instancing in the scene contract) and 1000 materials.
+20 000 objects in all, of which 5000 listed in `objects` (the rest placed by `scatter`), and
+1000 materials.
 
 **Transform.** Scale, then rotate, then translate. `rotation_deg: [x, y, z]` rotates about the
 fixed scene axes in the order x, then y, then z (R = Rz·Ry·Rx), each angle within ±360.
@@ -603,8 +604,90 @@ not. Mesh extents need the files, so they apply when a run is loaded
 scene alone ignores them. glTF files are Y up and mapped `(x, y, z) -> (x, -z, y)`; OBJ and PLY
 are read as z up. `min_spacing_m` is required with a mesh choice in the random layout; below the
 footprint diameter it warns `overlap_possible`. A region too full is an error when the scene is
-checked. Limits: 100 entries, 5000 instances in all (objects and copies), 100 polygon vertices;
+checked. Limits: 100 entries, 20 000 instances in all (objects and copies; 5000 listed in `objects`), 100 polygon vertices;
 placement work is bounded.
+
+### Tables of places
+
+Where the places are mapped or measured (from a GIS, a survey, a script), a scatter entry can
+read them from a table: a CSV file beside the scene document, one object a row.
+
+<!-- file: places.csv -->
+```csv
+id,choice,x_m,y_m,heading_deg
+v1,van,12.3,-4.2,87.5
+v2,van,18.9,-4.0,92
+c1,car,-8,6.5,0
+```
+
+The header is exactly `id,choice,x_m,y_m,heading_deg`: an id of lower-case letters, digits and
+`_` that is unique in the table (the copy is named `<entry>-<id>`), the `name` of one of the
+entry's choices, the place in scene metres (east, north) and the heading in degrees
+counter-clockwise from east. Numbers are plain and finite; a quoted field may hold anything CSV
+allows. Put the file beside the scene, which checks it and names it after its hash:
+
+<!-- run -->
+```bash
+orss scene import-table places.csv --beside .
+```
+
+<!-- output -->
+```text
+wrote tables/places.80622cfe04487d65.csv: 3 places; choices: car, van
+layout: {type: table, path: tables/places.80622cfe04487d65.csv, sha256: 80622cfe04487d65fd3f884899315460ebeb8cc3de35aa2c3303f9eb24f593a2}
+```
+
+Copy the printed `layout` into the entry:
+
+<!-- file: yard.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: soil}
+materials:
+  soil: {reflectance: {type: constant, value: 0.2}}
+  paint: {reflectance: {type: constant, value: 0.5}}
+scatter:
+  yard:
+    layout: {type: table, path: tables/places.80622cfe04487d65.csv, sha256: 80622cfe04487d65fd3f884899315460ebeb8cc3de35aa2c3303f9eb24f593a2}
+    choices:
+      - {name: van, geometry: {type: box, size_m: [5.2, 2, 2.1]}, material: paint, semantic_class: van}
+      - {name: car, geometry: {type: box, size_m: [4.5, 1.8, 1.5]}, material: paint, semantic_class: vehicle}
+```
+
+<!-- run -->
+```python
+from pathlib import Path
+
+from orss.services.specs.crosscheck import expand_scene
+from orss.services.specs.documents import load_file
+
+scene = expand_scene(load_file(Path("yard.yaml")), Path("."))
+for name, obj in scene.objects.items():
+    print(name, obj.instance_id, obj.semantic_class)
+```
+
+<!-- output -->
+```text
+yard-c1 3 vehicle
+yard-v1 1 van
+yard-v2 2 van
+```
+
+- A table layout needs no `region`; `count`, `density_per_ha`, `min_spacing_m`, `rotation_deg`,
+  `scale` and `weight` do not apply. Every choice needs a `name`. `materials` and `dirt` are drawn
+  per copy from the copy's name, so adding rows moves no other copy's draw.
+- Rows are placed as written and may overlap (`check` reports it). Copies of random and rows
+  entries keep clear of them, as of listed objects. Instance ids follow the order of the rows.
+- **A table is never edited in place.** To change it, edit a copy and import it again: it gets a
+  new name, the document a new `layout`, and every old revision of the scene still finds its
+  table. `import-table` never overwrites a file.
+- Tables are read when a run is checked or loaded, as meshes are, not when the document alone is
+  checked. They are refused if missing, reached through a symbolic link, changed (the SHA-256
+  differs) or larger than 32 MB a scene, and for any bad value, naming file, row and column.
+- A scene holds at most 20 000 objects in all (listed, placed and from tables), of which at most
+  5000 listed in `objects`.
 
 **Checks within a scene:** every `material` reference (ground and objects) is in the table
 (`unknown_reference`, with a suggestion); instance ids are unique (`duplicate_value`, naming the
