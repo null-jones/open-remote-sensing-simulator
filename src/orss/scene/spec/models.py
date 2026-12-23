@@ -471,7 +471,7 @@ class MetalMaterial(SpecModel):
     weathered or rusted metal, which are spectra."""
 
     type: Literal["metal"] = Field(description="Selects bare metal.")
-    metal: Literal["aluminium", "stainless_steel", "zinc", "chromium", "iron"] = Field(
+    metal: Literal["aluminium", "stainless_steel", "chromium", "iron"] = Field(
         description="Which metal. Iron stands in for bare steel."
     )
     roughness: Roughness = Field(default=0.2, description=_ROUGHNESS_HELP)

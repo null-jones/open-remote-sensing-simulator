@@ -2405,7 +2405,6 @@
           "enum": [
             "aluminium",
             "stainless_steel",
-            "zinc",
             "chromium",
             "iron"
           ],

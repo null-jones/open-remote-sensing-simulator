@@ -62,7 +62,7 @@ The sun has a radius of 0.266°. With `alpha ≥ 0.01` the lobe is much wider th
 materials:
   windscreen: {type: glass}
   greenhouse: {type: glass, thickness_mm: 4, roughness: 0.03, interior: 0.2}
-  roof:       {type: metal, metal: zinc, roughness: 0.25}
+  roof:       {type: metal, metal: aluminium, roughness: 0.25}
   ladder:     {type: metal, metal: aluminium}
 ```
 
@@ -71,7 +71,7 @@ materials:
 | `glass.thickness_mm` | 4 |
 | `glass.interior` (reflectance behind the pane, number or spectrum) | 0.05 |
 | `glass.roughness` | 0.01 |
-| `metal.metal` | required: `aluminium`, `stainless_steel`, `zinc`, `chromium`, `iron` |
+| `metal.metal` | required: `aluminium`, `stainless_steel`, `chromium`, `iron` |
 | `metal.roughness` | 0.2 |
 
 These work wherever a material id does, including as layers (dirt on glass): ADR-0002's choice of layer is already flat. Painted metal stays paint.
@@ -101,13 +101,14 @@ The [refractiveindex.info database](https://refractiveindex.info/about) is **CC0
 | Clear soda-lime glass | `glass/misc/soda-lime/nk/Rubin-clear.yml` | Rubin 1985; 0.31–4.6 µm; `n` = 1.5130 − 0.003169λ² + 0.003962λ⁻² (λ in µm), `k` tabulated |
 | Aluminium | `main/Al/nk/Rakic.yml` | Rakić 1995; covers the range |
 | Stainless steel | `other/alloys/stainless steel/nk/Karlsson-austenitic.yml` | Karlsson and Ribbing 1982, SS316-like, read from a figure; 0.2–2.5 µm |
-| Zinc | `main/Zn/nk/Werner.yml` | Werner 2009; stops at 2.48 µm (the last 20 nm would be NaN; `Querry.yml` is the alternative) |
 | Chromium | `main/Cr/nk/Johnson.yml`, `Rakic-BB.yml` | ranges not checked |
 | Iron (stand-in for bare steel) | `main/Fe/nk/Johnson.yml`, `Ordal.yml`, `Querry.yml` | 0.19–1.94 µm, 0.67–286 µm, 0.21–55.6 µm |
 
-These are clean, smooth metals. Weathered zinc or rusted steel are not metals optically; measured library spectra serve them better.
+These are clean, smooth metals. Weathered metal or rusted steel are not metals optically; measured library spectra serve them better.
 
-**Chosen** (the owner approved the download and the files in the repository, 2026-12-22; commit and checksums in `src/orss/render/optical_data/README.md`): the four Rubin glasses; aluminium Rakić; chromium Rakić-BB; iron Querry; **zinc Querry** instead of Werner, because it covers 2500 nm; stainless steel Karlsson-austenitic.
+**Chosen** (the owner approved the download and the files in the repository, 2026-12-22; commit and checksums in `src/orss/render/optical_data/README.md`): the four Rubin glasses; aluminium Rakić; chromium Rakić-BB; iron Querry; stainless steel Karlsson-austenitic.
+
+**No zinc.** The Querry table, chosen to reach 2500 nm, was taken out: at 560 nm it gives `n` = 13.9, `k` = 4.0, which is not metallic in the visible and contradicts Werner 2009 in the same database (0.93, 4.99). Zinc returns with a sound source. The zinc column of section 1 compares methods only.
 
 ## 6. Acceptance tests
 

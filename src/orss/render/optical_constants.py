@@ -303,11 +303,6 @@ NAMED_CONSTANTS: dict[str, NamedConstants] = {
         "metal/Fe-Querry.yml",
         "M. R. Querry, Contractor Report CRDC-CR-85034 (1985)",
     ),
-    "zinc": NamedConstants(
-        "zinc",
-        "metal/Zn-Querry.yml",
-        "M. R. Querry, Contractor Report CRDEC-CR-88009 (1987)",
-    ),
     "stainless_steel": NamedConstants(
         "austenitic stainless steel",
         "metal/stainless-steel-Karlsson-austenitic.yml",

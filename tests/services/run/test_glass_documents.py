@@ -34,7 +34,7 @@ def test_a_run_says_what_the_metal_is_and_whom_to_cite(
     write_run: RunWriter, tmp_path: Path
 ) -> None:
     path = write_run(
-        _scene("zinc"),
+        _scene("aluminium"),
         sensor_document(pixels=8),
         outputs=["radiance", "surface_reflectance"],
         samples_per_pixel=4,
@@ -42,17 +42,17 @@ def test_a_run_says_what_the_metal_is_and_whom_to_cite(
     run_file(path, tmp_path / "out")
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert summary["materials"]["roof"] == (
-        "clean zinc, roughness 0.2, from measured optical constants"
+        "clean aluminium, roughness 0.2, from measured optical constants"
     )
     credit = (tmp_path / "out" / "ATTRIBUTION.md").read_text()
     assert "## Optical constants of glass and metals" in credit
-    assert "- zinc: M. R. Querry" in credit
+    assert "- aluminium: A. D. Rakic" in credit
     product = read_zarr(tmp_path / "out" / summary["product"])
     layer = np.asarray(product["surface_reflectance"].load().data)
     bands = [450.0, 550.0, 850.0]
-    spectrum = reflectance_of(MetalMaterial(type="metal", metal="zinc"))
+    spectrum = reflectance_of(MetalMaterial(type="metal", metal="aluminium"))
     want = np.interp(bands, spectrum.wavelength_nm, spectrum.values)
-    # bands are narrow beside zinc's features
+    # bands are narrow beside aluminium's features
     assert layer[4, 4] == pytest.approx(want, abs=0.01)
 
 

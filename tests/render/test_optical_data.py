@@ -67,8 +67,6 @@ def _normal_reflectance(name: str, wavelength_nm: float) -> float:
         ("aluminium", 850, 0.870),
         ("chromium", 550, 0.651),
         ("iron", 550, 0.567),
-        ("zinc", 550, 0.767),
-        ("zinc", 1000, 0.558),
         ("stainless_steel", 550, 0.641),
     ],
 )
@@ -101,7 +99,6 @@ def test_a_4_mm_pane_transmits_as_checked_on_arrival(name: str, expected: float)
         ("glass_low_iron", 310, 4600),
         ("glass_green", 320, 4600),
         ("glass_grey", 320, 4600),
-        ("zinc", 360, 55555),
         ("stainless_steel", 200, 2500),
     ],
 )

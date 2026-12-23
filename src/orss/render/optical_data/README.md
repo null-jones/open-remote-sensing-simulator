@@ -15,7 +15,6 @@ file names differ. Including them was approved by the owner on 2026-12-22.
 | `metal/Al-Rakic.yml` | `main/Al/nk/Rakic.yml` | `e93b31fe821551836e5b000949c67c633b8a1ca1f2c5549f4db0f1c03b24844d` |
 | `metal/Cr-Rakic-BB.yml` | `main/Cr/nk/Rakic-BB.yml` | `92f53df1385bd35ad83a3d10f222c6fd2360bc5f3dc12e09087e87fb29091559` |
 | `metal/Fe-Querry.yml` | `main/Fe/nk/Querry.yml` | `b76542370867db5a77fed45342e511c2fd8c545915d3b7854578fa7b4ed7086d` |
-| `metal/Zn-Querry.yml` | `main/Zn/nk/Querry.yml` | `71c08efb91d7d2a122d2c3c5c61e66cf83387d0e563e456b1a3de3668244d1e0` |
 | `metal/stainless-steel-Karlsson-austenitic.yml` | `other/alloys/stainless steel/nk/Karlsson-austenitic.yml` | `34eac3be29bae7cf517c1138312db2379f1c0762836e249d9aae047853e163b5` |
 
 The citation of each set of constants is in its file (`REFERENCES`).
@@ -23,6 +22,6 @@ The citation of each set of constants is in its file (`REFERENCES`).
 ## Limits
 
 Clean, smooth metal only. Stainless steel was read from a figure and ends at 2500 nm. Iron is a
-stand-in for bare steel. Weathered zinc and rusted steel are not covered (use a measured
-spectrum). The zinc table starts at 360 nm, the green and grey glass at 320 nm. Outside a table
+stand-in for bare steel. Weathered metal and rusted steel are not covered (use a measured
+spectrum). Zinc is not included (ADR-0004 section 5). The green and grey glass start at 320 nm. Outside a table
 the value is NaN; nothing is extrapolated.

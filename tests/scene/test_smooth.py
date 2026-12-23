@@ -48,7 +48,7 @@ def specular_entries(compiled: Any) -> list[Specular]:
 
 def test_the_defaults() -> None:
     spec = SceneSpec.model_validate(
-        scene({"a": {"type": "glass"}, "b": {"type": "metal", "metal": "zinc"}})
+        scene({"a": {"type": "glass"}, "b": {"type": "metal", "metal": "aluminium"}})
     )
     glass, metal = spec.materials["a"], spec.materials["b"]
     assert isinstance(glass, GlassMaterial)
@@ -70,7 +70,7 @@ def test_the_defaults() -> None:
         ({"type": "glass", "thickness_mm": 0}, "thickness_mm"),
         ({"type": "metal"}, "metal"),
         ({"type": "metal", "metal": "brass"}, "metal"),
-        ({"type": "metal", "metal": "zinc", "reflectance": 0.5}, "reflectance"),
+        ({"type": "metal", "metal": "aluminium", "reflectance": 0.5}, "reflectance"),
     ],
 )
 def test_what_is_refused_names_the_field(material: dict[str, Any], says: str) -> None:
@@ -102,7 +102,7 @@ def test_glass_and_metal_have_no_brightness() -> None:
     ("material", "name"),
     [
         ({"type": "glass", "glass": "green", "thickness_mm": 5, "roughness": 0}, "glass_green"),
-        ({"type": "metal", "metal": "zinc"}, "zinc"),
+        ({"type": "metal", "metal": "aluminium"}, "aluminium"),
     ],
 )
 def test_the_compiled_material_is_the_fresnel_one(material: dict[str, Any], name: str) -> None:
@@ -125,13 +125,13 @@ def test_the_compiled_material_is_the_fresnel_one(material: dict[str, Any], name
 
 
 def test_the_stand_in_is_the_reflectance_at_normal_incidence() -> None:
-    n, k = named_constants("zinc").evaluate(np.array([550.0]))
+    n, k = named_constants("aluminium").evaluate(np.array([550.0]))
     index = complex(n[0], k[0])
     want = abs((index - 1) / (index + 1)) ** 2
-    spectrum = reflectance_of(MetalMaterial(type="metal", metal="zinc"))
+    spectrum = reflectance_of(MetalMaterial(type="metal", metal="aluminium"))
     assert spectrum.type == "tabulated"
     assert np.interp(550.0, spectrum.wavelength_nm, spectrum.values) == pytest.approx(want, 1e-9)
-    assert (spectrum.wavelength_nm[0], spectrum.wavelength_nm[-1]) == (360.0, 3000.0)
+    assert (spectrum.wavelength_nm[0], spectrum.wavelength_nm[-1]) == (250.0, 3000.0)
 
 
 def test_glass_on_a_layered_and_on_a_dirty_surface_stays_glass() -> None:
