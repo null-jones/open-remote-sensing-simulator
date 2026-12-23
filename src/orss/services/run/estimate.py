@@ -17,14 +17,17 @@ from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.instrument.streams import COLUMN_GROUP_WIDTH
+from orss.io.zarr_io import default_chunk_shape
 from orss.render.detail import MAX_SCENE_TEXELS
 from orss.scene.placement import SEATING_BYTES
-from orss.scene.spec.models import Mesh, TerrainGround
+from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
+from orss.services.run.renderer import tile_px
 from orss.services.specs.crosscheck import RunBundle
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
@@ -76,8 +79,11 @@ STREAM_ABOVE_BYTES = 8_000_000_000
 #: What a streamed run holds for each pixel to the end: the accumulator's masks, which pixels
 #: are in shadow and the picture.
 _STREAM_PIXEL_BYTES = 8
-#: Most pixels of one block that a streamed run assembles: a tile's rows and a column group.
-_STREAM_BLOCK_PIXELS = 128 * 256
+#: Most pixels a dark pixel's radiance is judged from; of a larger image, every n-th each way.
+DARK_SAMPLE_PIXELS = 65_536
+#: Layers with a spectrum, and every layer that is not one value per pixel.
+_SPECTRAL = ("radiance", "toa_reflectance", "surface_reflectance")
+_NOT_SCALAR = {*_SPECTRAL, "dn", "abundance"}
 #: The first pass of a streamed run without stated surroundings (:mod:`.first_pass`): this
 #: share of the run's camera samples, within these limits, at this many per pixel at most.
 _FIRST_PASS_SHARE = 0.02
@@ -168,6 +174,9 @@ class RunEstimate:
     mesh after."""
     streamed: bool = False
     """The image is assembled and written as its tiles come, with no scratch files."""
+    beside_bytes: int = 0
+    """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
+    streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
 
     @property
     def typical_s(self) -> float:
@@ -204,6 +213,22 @@ def _duration(seconds: float) -> str:
 def memory_beside_renderer(pixels: int) -> int:
     """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
     return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+
+
+def _unfinished_chunk_bytes(
+    arrays: list[tuple[tuple[int, ...], int]], rows: int, columns: int, block_rows: int | None
+) -> int:
+    """Bytes of the chunks a streamed run holds because they are not yet whole: a row of them
+    for each array ``(bands, bytes per value)`` whose chunk side does not divide the rows of a
+    block (``block_rows``; None: the rows are written in runs of any length, so for every one).
+    """
+    total = 0
+    for tail, itemsize in arrays:
+        side = default_chunk_shape((rows, columns, *tail), itemsize)[0]
+        if block_rows is not None and (block_rows >= rows or block_rows % side == 0):
+            continue
+        total += side * columns * math.prod(tail) * itemsize
+    return total
 
 
 def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | None = None) -> Camera:
@@ -402,19 +427,42 @@ def estimate_run(
     workers = min(os.cpu_count() or 1, 8)
     streamed = "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
     beside = memory_beside_renderer(pixels)
-    if streamed and run.surroundings is None:  # a glint pass at full size is not counted
-        small = first_pass_size(camera.rows, camera.columns, samples, False)
-        seconds += small[0] * small[1] * small[2] / _SAMPLES_PER_S
+    first_pass_bytes = 0
+    if streamed and run.surroundings is None:
+        drawn = used_materials(bundle.expanded_scene)
+        glint = any(
+            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
+            for name in drawn
+        )
+        small = first_pass_size(camera.rows, camera.columns, samples, glint)
+        traced_samples = math.prod(small)
+        seconds += traced_samples / _SAMPLES_PER_S
+        seconds += surfaces * traced_samples / (pixels * samples)
+        # the radiance each band's dark pixel is judged from, and a copy of it
+        first_pass_bytes = min(frame_pixels, DARK_SAMPLE_PIXELS) * bands * 4 * 2
     if streamed:
-        # at most one row of unfinished chunks of every layer
-        chunk_row = min(camera.rows, 256) * camera.columns * output
-        if blur.is_identity:  # the blocks in work
-            work = 2 * min(pixels, _STREAM_BLOCK_PIXELS) * scratch
+        dn_bytes = max(1, min(4, (bundle.sensor.detector.bit_depth + 7) // 8))
+        arrays: list[tuple[tuple[int, ...], int]] = [
+            ((bands,), 4) for name in _SPECTRAL if name in outputs
+        ]
+        if "dn" in outputs:
+            arrays += [((bands,), dn_bytes), ((bands,), 1)]  # and the saturation flags
+        if "abundance" in outputs:
+            arrays.append(((materials,), 4))
+        arrays += [((), size) for name, size in layers.items() if name in outputs - _NOT_SCALAR] + [
+            ((), 4)
+        ] * noisy
+        height = None
+        if blur.is_identity:  # the blocks in work: a tile's rows and a column group
+            height = min(camera.rows, tile_px(samples))
+            work = 2 * height * min(camera.columns, COLUMN_GROUP_WIDTH) * scratch
         else:  # rows of tiles and the margin, at the full width, held and gathered
             held = 2 * 128 + 2 * blur.margin(camera.rows, camera.columns)
             sharp = 4 * bands * (2 if "dn" in outputs else 1) + noisy * 4 * 4 * (1 + bases)
             work = 2 * min(traced.rows, held) * traced.columns * sharp
-        beside = 4 * STRIP_BYTES + work + chunk_row + pixels * _STREAM_PIXEL_BYTES
+        unfinished = _unfinished_chunk_bytes(arrays, camera.rows, camera.columns, height)
+        beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
+        beside += first_pass_bytes
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
@@ -440,4 +488,5 @@ def estimate_run(
         surfaces,
         terrain_bytes=terrain_bytes,
         streamed=streamed,
+        beside_bytes=beside,
     )
