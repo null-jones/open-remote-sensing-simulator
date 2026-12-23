@@ -70,6 +70,11 @@ base('first start: one button, one bar, in every tab, across a reload', async ({
     await expect(page.getByRole('alert')).toHaveCount(0);
 
     server.control = { '*': { rate: 2_500_000 } };
+    // The other tab learns first that the fetch has ended, and closes the plan both share.
+    await page.route('**/api/v1/jobs/*', async (route) => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      await route.continue();
+    });
     await getData(page).click();
     await expect(ready(page)).toBeVisible({
       timeout: 30_000,
