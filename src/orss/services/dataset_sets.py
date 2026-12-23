@@ -101,14 +101,19 @@ def _title(name: str, spec: DatasetSpec) -> str:
     return spec.metadata.name or name.replace("-", " ").replace("_", " ").capitalize()
 
 
-def dataset_jobs_of(runner: JobRunner, slug: str) -> dict[str, list[JobStatus]]:
-    """The builds of each set of the project, the newest first."""
+_PREVIEW = "dataset.preview"
+
+
+def dataset_jobs_of(
+    runner: JobRunner, slug: str, operation: str = "dataset.build"
+) -> dict[str, list[JobStatus]]:
+    """The builds (or with ``operation`` the previews) of each set, the newest first."""
     found: dict[str, list[JobStatus]] = {}
     cursor = None
     while True:
         page = runner.list_jobs(project=slug, limit=1000, cursor=cursor)
         for job in page.jobs:
-            if job.operation != "dataset.build":
+            if job.operation != operation:
                 continue
             for item in job.inputs:
                 if item.kind == "dataset":
@@ -154,7 +159,13 @@ def _state(job: JobStatus, complete: bool) -> SetState:
     return "ready" if complete else "failed"
 
 
-def _summary(runner: JobRunner, root: str, name: str, jobs: list[JobStatus]) -> DatasetSummary:
+def _summary(
+    runner: JobRunner,
+    root: str,
+    name: str,
+    jobs: list[JobStatus],
+    previews: list[JobStatus] | None = None,
+) -> DatasetSummary:
     head = get_document(root, "dataset", name).revision
     spec = _spec(root, name)
     latest = jobs[0] if jobs else None
@@ -179,6 +190,7 @@ def _summary(runner: JobRunner, root: str, name: str, jobs: list[JobStatus]) -> 
         count=view.count if view and view.count else spec.count,
         made=len(made),
         job_id=None if latest is None else latest.job_id,
+        preview_job_id=previews[0].job_id if previews else None,
         changed=changed,
         state=state,
         left_s=time_left_s(view) if view else None,
@@ -192,11 +204,12 @@ def list_datasets(runner: JobRunner, root: str, slug: str) -> DatasetList:
     """Every set of the project with its state, by name. A document that cannot be read is
     named in ``problems``."""
     jobs = dataset_jobs_of(runner, slug)
+    previews = dataset_jobs_of(runner, slug, _PREVIEW)
     found: list[DatasetSummary] = []
     problems: list[str] = []
     for name in _names(root):
         try:
-            found.append(_summary(runner, root, name, jobs.get(name, [])))
+            found.append(_summary(runner, root, name, jobs.get(name, []), previews.get(name)))
         except OrssError as exc:
             problems.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
     return DatasetList(datasets=tuple(found), problems=tuple(problems))
@@ -299,7 +312,8 @@ def delete_dataset(runner: JobRunner, root: str, slug: str, name: str) -> Delete
         if name not in _names(root):
             raise DocumentNotFoundError(f"there is no dataset {name!r} in this project")
         mine = jobs.get(name, [])
-        if any(job.state in ACTIVE_STATES for job in mine):
+        previews = dataset_jobs_of(runner, slug, _PREVIEW).get(name, [])
+        if any(job.state in ACTIVE_STATES for job in (*mine, *previews)):
             raise ProjectBusyError(f"dataset {name!r} is being built; pause it, then remove it")
         keys = {key for job in mine for key in _cache_keys(root, job)}
         for other, others in jobs.items():
@@ -307,7 +321,7 @@ def delete_dataset(runner: JobRunner, root: str, slug: str, name: str) -> Delete
                 keys -= {key for job in others for key in _cache_keys(root, job)}
         freed = 0
         delete_document(root, "dataset", name)
-        for job in mine:
+        for job in (*mine, *previews):
             runner.delete(job.job_id)
             if job.output_path is not None and job.area is not None:
                 folder = resolve_in_project(root, job.area, job.job_id)

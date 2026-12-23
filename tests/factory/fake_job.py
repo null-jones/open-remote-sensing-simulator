@@ -18,7 +18,10 @@ from orss.services import datasets
 from orss.services.dataset_jobs import (
     BuildDatasetParameters,
     BuildDatasetResult,
+    PreviewParameters,
+    PreviewResult,
     build_project_dataset,
+    preview_project_dataset,
 )
 from orss.services.datasets import Rendered
 from orss.services.jobs.context import JobContext
@@ -62,5 +65,14 @@ def build(parameters: BuildDatasetParameters, context: JobContext) -> BuildDatas
         datasets.input_warnings = lambda: ()
     try:
         return build_project_dataset(parameters, context, render=_render)
+    finally:
+        datasets.input_warnings = found
+
+
+def preview(parameters: PreviewParameters, context: JobContext) -> PreviewResult:
+    found = datasets.input_warnings
+    datasets.input_warnings = lambda: ()
+    try:
+        return preview_project_dataset(parameters, context, render=_render)
     finally:
         datasets.input_warnings = found

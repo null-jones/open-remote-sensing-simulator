@@ -375,6 +375,12 @@ objects is at most 0.5/sqrt(n)), and any class is marked for `train` below 20 tr
 chosen figure). For a class with boxes `images_needed` is the smallest multiple of 20 that passes.
 It takes some seconds and is kept for the revision.
 
+**A preview.** The job `dataset.preview` `{"dataset": "<name>", "images": 4}` (1 to 8) renders
+the first images of the set at 16 samples per pixel into its own output folder. They are the same
+scenes as those of the full set, so their boxes are the same to a pixel; they are noisier. The
+`.../dataset/chips` addresses answer for the preview job as for a build, while it runs too. A new
+preview of a set removes the files of the one before; the set's `preview_job_id` names the latest.
+
 **A build one can see into.** The list, the report and the pictures answer while the build runs,
 after it was cancelled or failed, and after the server was restarted. The build writes a line per
 image to `outputs/<job>/chips.jsonl`; a line that is not finished is not read, and only images

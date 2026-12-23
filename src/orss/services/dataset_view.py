@@ -222,7 +222,7 @@ def _facts(folder: Path) -> _Facts | None:
 
 @dataclass(frozen=True)
 class BuildView:
-    """A ``dataset.build`` job, as its files show it now."""
+    """A ``dataset.build`` or ``dataset.preview`` job, as its files show it now."""
 
     status: JobStatus
     root: Path
@@ -277,7 +277,7 @@ def open_view(runner: JobRunner, job_id: str) -> BuildView:
     from orss.services.projects import get_document
 
     status = runner.status(job_id, log_lines=0)
-    if status.operation != "dataset.build":
+    if status.operation not in ("dataset.build", "dataset.preview"):
         raise InvalidJobRequestError(f"job {job_id!r} is not a dataset build")
     details = runner.inspect(job_id, log_lines=0)
     if details.output_dir is None or details.project_root is None:
@@ -321,7 +321,10 @@ def open_view(runner: JobRunner, job_id: str) -> BuildView:
     else:
         found_key = next((j.key for j in chain if j.key), None)
         if found_key is not None:
-            cache = root / "cache" / "datasets" / found_key
+            # a preview keeps its images to itself
+            own_cache = status.operation == "dataset.preview"
+            cache = folder.parent / "cache" if own_cache else root / "cache" / "datasets"
+            cache = cache / found_key
             made = {p.name: p for p in _chip_folders(cache) if int(p.name) < count}
         failed = {
             k: str(line.get("error", ""))

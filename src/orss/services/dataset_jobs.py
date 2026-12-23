@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from orss import _os
 from orss.errors import (
@@ -101,6 +101,9 @@ _CHIP_FIXED_S = 19.0
 _CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
 _OUTPUT = "dataset"
 _TIMED_OPERATIONS = (OPERATION, PREVIEW_OPERATION)
+_PREVIEW_SAMPLES = 16
+_PREVIEW_MARK = "preview.json"
+_PREVIEW_CACHE = "cache"
 _PAGE = 50
 _IDS_PER_CAUSE = 10
 _CAUSES = 5
@@ -132,6 +135,23 @@ class BuildDatasetParameters(BaseModel):
         description="Render nothing: finish the set with the images made so far, from the "
         "first on. Needs resume_of.",
     )
+
+
+class PreviewParameters(_Model):
+    """Parameters of ``dataset.preview``."""
+
+    dataset: str = Field(min_length=1, max_length=64, description="A saved dataset document.")
+    images: StrictInt = Field(
+        default=4, ge=1, le=8, description="The first images of the set, at few samples."
+    )
+
+
+class PreviewResult(_Model):
+    """What the preview made."""
+
+    chips: int
+    failed: int
+    output: str
 
 
 class BuildDatasetResult(_Model):
@@ -568,6 +588,107 @@ def build_project_dataset(
     )
 
 
+def _preview_spec(spec: DatasetSpec, images: int) -> DatasetSpec:
+    """The set's first ``images`` images, at few samples."""
+    few = dict.fromkeys(type(spec.samples_per_pixel).model_fields, _PREVIEW_SAMPLES)
+    return spec.model_copy(
+        update={
+            "count": min(images, spec.count),
+            "samples_per_pixel": spec.samples_per_pixel.model_copy(update=few),
+        }
+    )
+
+
+def estimate_preview_dataset(
+    parameters: PreviewParameters,
+    root: str | None = None,
+    inputs: Sequence[JobInput] = (),
+) -> CostEstimate:
+    """Time and disk of a preview."""
+    basis = "images at 16 samples"
+    if root is None or not inputs:
+        return CostEstimate(time_s=120.0, confidence="low", basis=basis)
+    try:
+        item = _pinned(inputs)
+        spec = _preview_spec(_document(root, item.name, item.revision_id), parameters.images)
+        seconds, disk, _, _ = estimate_of_spec(spec)
+    except OrssError:
+        return CostEstimate(time_s=1.0, confidence="low", basis="the dataset cannot be read")
+    return CostEstimate(time_s=seconds, disk_bytes=disk, confidence="low", basis=basis)
+
+
+def _remove_earlier_previews(output: Path, dataset: str) -> None:
+    """Remove what earlier previews of ``dataset`` wrote. Only one preview runs at a time, so
+    none of them is writing."""
+    for folder in output.parent.iterdir():
+        if folder == output or _os.is_link_path(folder):
+            continue
+        try:
+            said = json.loads((folder / _PREVIEW_MARK).read_text("utf-8"))["dataset"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if said == dataset:
+            _os.remove_tree(folder, ignore_errors=True)
+
+
+def preview_project_dataset(
+    parameters: PreviewParameters,
+    context: JobContext,
+    render: Renderer | None = None,
+) -> PreviewResult:
+    """Render the first images of the pinned dataset into a folder of this job's own."""
+    from orss.services.datasets import build_dataset
+    from orss.services.recipes import asset_library
+    from orss.services.run import open_materials
+
+    output = context.output_dir
+    if output is None:
+        raise InvalidJobRequestError("dataset.preview needs a project")
+    item = _pinned(context.inputs)
+    spec = _preview_spec(
+        _document(str(output.parent.parent), item.name, item.revision_id), parameters.images
+    )
+    append_line(context.output_path(_PREVIEW_MARK), {"dataset": item.name})
+    _remove_earlier_previews(output, item.name)
+    context.progress.report(0.0, "reading the dataset and the libraries")
+
+    def progress(fraction: float, stage: str) -> None:
+        context.check_output_dir()
+        context.progress.report(fraction, stage)
+        context.progress.log(stage)
+
+    cache = context.output_path(_PREVIEW_CACHE)
+    cache.mkdir(parents=True, exist_ok=True)
+    with _os.stay_awake():
+        report = build_dataset(
+            spec,
+            context.output_path(_OUTPUT),
+            library=asset_library(None),
+            pack=open_materials(None),
+            cache=cache,
+            render=render,
+            progress=progress,
+            check_cancelled=context.cancel.raise_if_cancelled,
+            journal=_journal_of(context, item, spec),
+        )
+    return PreviewResult(chips=report.chips, failed=report.failed, output=_OUTPUT)
+
+
+DATASET_PREVIEW_SPEC = OperationSpec(
+    name=PREVIEW_OPERATION,
+    function="orss.services.dataset_jobs:preview_project_dataset",
+    parameters="orss.services.dataset_jobs:PreviewParameters",
+    result="orss.services.dataset_jobs:PreviewResult",
+    estimator="orss.services.dataset_jobs:estimate_preview_dataset",
+    description=(
+        "Show a few images of a saved dataset (parameter dataset) before building it: the "
+        "first ones, at 16 samples. A new preview replaces the one before."
+    ),
+    needs_dataset=True,
+    one_at_a_time=True,
+)
+
+
 DATASET_BUILD_SPEC = OperationSpec(
     name=OPERATION,
     function="orss.services.dataset_jobs:build_project_dataset",
@@ -598,6 +719,8 @@ def resume_dataset(runner: JobRunner, job_id: str, *, made_only: bool = False) -
         NothingMadeError: ``made_only`` and the first image is not there.
     """
     status, _ = _job(runner, job_id)
+    if status.operation != OPERATION:
+        raise InvalidJobRequestError(f"job {job_id!r} is a preview; start a build")
     item = next((i for i in status.inputs if i.kind == "dataset"), None)
     details = runner.inspect(job_id, log_lines=0)
     if item is None or status.project is None or details.project_root is None:
@@ -642,6 +765,7 @@ def register_dataset_operation(registry: OperationRegistry = DEFAULT_REGISTRY) -
     from orss.services.dataset_data import register_get_data_operation
 
     registry.register(DATASET_BUILD_SPEC, replace=True)
+    registry.register(DATASET_PREVIEW_SPEC, replace=True)
     register_get_data_operation(registry)
 
 
@@ -650,7 +774,7 @@ def register_dataset_operation(registry: OperationRegistry = DEFAULT_REGISTRY) -
 
 def _job(runner: JobRunner, job_id: str) -> tuple[JobStatus, Path]:
     status = runner.status(job_id)
-    if status.operation != OPERATION:
+    if status.operation not in (OPERATION, PREVIEW_OPERATION):
         raise InvalidJobRequestError(f"job {job_id!r} is not a dataset build")
     output = runner.inspect(job_id).output_dir
     if output is None:
