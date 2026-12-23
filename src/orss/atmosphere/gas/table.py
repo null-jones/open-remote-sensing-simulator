@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import zipfile
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -274,6 +275,7 @@ def load_gas_table(path: str | Path) -> GasTable:
         stored = header.pop("sha256")
         kind, version = header["format"], header["version"]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError,
+        zlib.error,
             zipfile.BadZipFile) as exc:  # fmt: skip
         raise InvalidGasTableError(f"cannot read a gas table from {path}: {exc}") from exc
     if kind != FORMAT_NAME or version != FORMAT_VERSION:

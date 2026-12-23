@@ -6,14 +6,23 @@ the HITRAN key is not a parameter (a job's parameters are stored).
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from orss.errors import DataBusyError, DataCancelledError, DataFailReason, JobCancelledError
+from orss.errors import (
+    DataBusyError,
+    DataCancelledError,
+    DataError,
+    DataFailReason,
+    JobCancelledError,
+)
+from orss.services.data import data_root
 from orss.services.data_setup import SetupProgress, fetch_data, plan_setup
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import JobStatus, OperationSpec
@@ -56,7 +65,7 @@ class FetchedItem(BaseModel):
 
     name: str
     title: str
-    outcome: Literal["fetched", "present", "failed", "skipped"]
+    outcome: Literal["fetched", "present", "failed"]
     detail: str
     reason: DataFailReason | None = Field(
         description="Why it failed; null unless it did. A cancelled fetch has no items."
@@ -64,12 +73,23 @@ class FetchedItem(BaseModel):
 
 
 class FetchResult(BaseModel):
-    """``complete`` is false if something failed; ``skipped`` items say why."""
+    """``complete`` is false if something failed."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     items: tuple[FetchedItem, ...]
     complete: bool
+
+
+def _without_paths(text: str) -> str:
+    """``text`` for a client, which is given no local path."""
+    found: list[str] = []
+    with contextlib.suppress(DataError):
+        folder = data_root(None)
+        found = [str(folder.resolve()), str(folder)]
+    for path, name in (*((p, "<data folder>") for p in found), (str(Path.home()), "~")):
+        text = text.replace(path, name)
+    return text
 
 
 def fetch_job(parameters: FetchParameters, context: JobContext) -> FetchResult:
@@ -90,7 +110,11 @@ def fetch_job(parameters: FetchParameters, context: JobContext) -> FetchResult:
         raise JobCancelledError("cancellation was requested for this job") from None
     items = tuple(
         FetchedItem(
-            name=i.name, title=i.title, outcome=i.outcome, detail=i.detail[:1000], reason=i.reason
+            name=i.name,
+            title=i.title,
+            outcome=i.outcome,
+            detail=_without_paths(i.detail)[:1000],
+            reason=i.reason,
         )
         for i in done.items
     )

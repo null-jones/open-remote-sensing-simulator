@@ -128,10 +128,10 @@ def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
 _DRAWN: dict[str, tuple[float, ...]] = {
     # Drawn by hand (350 ... 2500 nm, see WAVELENGTHS_NM), guided by the values at
     # 450-2200 nm in docs/science/research/surface-variation.md, section 1. Not measurements.
-    "asphalt_dark": (0.055, 0.069, 0.083, 0.096, 0.110, 0.134, 0.128, 0.11),
-    "asphalt_aged": (0.14, 0.172, 0.213, 0.238, 0.250, 0.255, 0.226, 0.20),
-    "concrete": (0.14, 0.19, 0.24, 0.27, 0.29, 0.34, 0.30, 0.27),
-    "concrete_new": (0.20, 0.26, 0.33, 0.36, 0.38, 0.40, 0.36, 0.33),
+    "asphalt_dark": (0.052, 0.063, 0.071, 0.078, 0.089, 0.110, 0.106, 0.095),
+    "asphalt_aged": (0.130, 0.152, 0.173, 0.187, 0.197, 0.206, 0.182, 0.165),
+    "concrete": (0.135, 0.165, 0.200, 0.222, 0.245, 0.300, 0.270, 0.245),
+    "concrete_new": (0.150, 0.185, 0.222, 0.244, 0.262, 0.305, 0.275, 0.250),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
     "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
     "white_paint": (0.24, 0.38, 0.43, 0.45, 0.47, 0.43, 0.34, 0.28),
@@ -139,7 +139,7 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "oil": (0.035, 0.038, 0.042, 0.048, 0.062, 0.095, 0.090, 0.080),
     "dirt": (0.07, 0.10, 0.14, 0.19, 0.27, 0.38, 0.33, 0.29),
     "grime": (0.050, 0.065, 0.082, 0.100, 0.135, 0.185, 0.170, 0.150),
-    "soil": (0.06, 0.09, 0.13, 0.18, 0.25, 0.36, 0.31, 0.27),
+    "soil": (0.07, 0.10, 0.14, 0.17, 0.25, 0.36, 0.31, 0.27),
     "litter": (0.45, 0.62, 0.66, 0.68, 0.70, 0.55, 0.45, 0.40),
     "grass_lush": (0.03, 0.040, 0.085, 0.050, 0.48, 0.30, 0.17, 0.09),
     "grass_thin": (0.04, 0.060, 0.110, 0.080, 0.42, 0.33, 0.20, 0.12),
@@ -236,6 +236,13 @@ MEASURED: dict[str, str] = {
     "wall_brick": "wall.brick",
 }
 """Roles that have measured spectra; all others stay illustrative."""
+
+_PICKED = {
+    # One dark grassland soil, the greyest brown of the measured loams (red/green 1.37). Only
+    # 'measured' names it: an id cannot be checked without a pack, and 'natural' is the
+    # default, which has to check clean.
+    "soil": "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic",
+}
 
 NATURAL = (
     "soil", "dirt", "grass_lush", "grass_thin", "grass_dry", "thatch", "leaves",
@@ -350,7 +357,7 @@ class Materials:
         self._measured = params.spectra == "measured"
         self._drawn = params.spectra == "illustrative"
         self._roles = {
-            "measured": MEASURED,
+            "measured": {**MEASURED, **_PICKED},
             "natural": {k: v for k, v in MEASURED.items() if k in NATURAL},
             "illustrative": {},
         }[params.spectra]
@@ -358,6 +365,20 @@ class Materials:
     @property
     def measured(self) -> bool:
         return self._measured
+
+    def named(self, role: str) -> bool:
+        """Whether the person named a class for the role."""
+        return role in self._classes
+
+    def listed(self, name: str, spectrum_id: str) -> str:
+        """A material ``name`` of one measured spectrum of the pack."""
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum_id]}}
+        return name
+
+    @staticmethod
+    def drawn_at(role: str, wavelength_nm: float) -> float:
+        """The reflectance of the hand-drawn spectrum of a role at a wavelength in nm."""
+        return float(np.interp(wavelength_nm, *_ILLUSTRATIVE[role]))
 
     def tone(self, name: str, role: str, other: str | None = None, share: float = 0.0,
              factor: float = 1.0) -> str:  # fmt: skip

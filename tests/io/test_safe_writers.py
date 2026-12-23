@@ -9,6 +9,7 @@ import errno
 import os
 import re
 import stat
+import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -43,7 +44,10 @@ def _zarr(product: Product, directory: Path, name: str, *, overwrite: bool = Fal
 
 
 WRITERS = pytest.mark.parametrize("write", [_envi, _zarr], ids=["envi", "zarr"])
-not_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+not_root = pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 
 
 def other_product() -> Product:
@@ -536,6 +540,7 @@ def _deep_directory(root: Path, spare: int) -> Path:
         os.chdir(here)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no PATH_MAX to ask for")
 @ALL_WRITERS
 def test_path_near_the_system_maximum_gives_orss_error(
     tmp_path: Path, write: Writer, monkeypatch: pytest.MonkeyPatch

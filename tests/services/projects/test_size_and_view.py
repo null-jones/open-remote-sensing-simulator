@@ -215,7 +215,10 @@ def test_a_directory_where_the_view_file_should_be_is_a_warning(
     assert list_documents(root).documents[0].revision_count == 1
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_a_really_read_only_documents_directory_is_a_warning(root: Path, scene_text: str) -> None:
     directory = root / "documents" / "scenes"
     directory.chmod(0o555)

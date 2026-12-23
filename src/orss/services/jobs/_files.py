@@ -5,11 +5,11 @@ import it); the helpers here only adapt it to text and to the jobs directory's f
 """
 
 import contextlib
-import fcntl
 import os
 from collections.abc import Iterator
 from pathlib import Path
 
+from orss import _os
 from orss._fsutil import atomic_write, read_untrusted
 
 __all__ = ["file_lock", "lock_is_held", "read_small_text", "tail_lines", "write_text"]
@@ -84,14 +84,14 @@ def tail_lines(path: Path, max_lines: int, max_bytes: int = 1 << 16) -> list[str
 
 @contextlib.contextmanager
 def file_lock(path: Path) -> Iterator[None]:
-    """Hold an exclusive ``flock`` on ``path`` (created if needed) for the block.
+    """Hold an exclusive lock (``flock``) on ``path`` (created if needed) for the block.
 
     Each call opens its own descriptor, so the lock excludes other threads and processes alike
     but must not be nested. The kernel drops it if the holder dies.
     """
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _os.lock(fd, blocking=True)
         yield
     finally:
         os.close(fd)
@@ -104,10 +104,6 @@ def lock_is_held(path: Path) -> bool:
     except FileNotFoundError:
         return False
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        return False
+        return not _os.lock(fd)
     finally:
         os.close(fd)

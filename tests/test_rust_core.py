@@ -404,6 +404,13 @@ def test_the_wheel_carries_the_notices_of_every_linked_crate(repo_root: Path) ->
     notices = (folder / "THIRD-PARTY-NOTICES.md").read_text(encoding="utf-8")
     for name in sorted(LINKED):
         assert f"| {name} {outside[name]['version']} |" in notices, name
+    # code taken into a source file, not linked as a crate
+    assert "Copyright (c) 2005-2025, NumPy Developers." in notices
+    assert "Redistributions in binary form must reproduce the above" in notices
+    assert "Neither the name of the NumPy Developers" in notices
+    assert "IN NO EVENT SHALL THE COPYRIGHT" in notices
+    trig = (repo_root / "rust" / "core" / "src" / "trig.rs").read_text(encoding="utf-8")
+    assert "NumPy Developers" in trig
     assert (folder / "LICENSE").read_bytes() == (repo_root / "LICENSE").read_bytes()
     declared = _toml(folder / "pyproject.toml")["project"]["license-files"]
     assert declared == ["LICENSE", "THIRD-PARTY-NOTICES.md"]

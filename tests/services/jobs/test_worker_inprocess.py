@@ -5,10 +5,10 @@
 the real command lines, in ``test_process_jobs.py``.
 """
 
-import fcntl
 import json
 import os
 import signal
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from orss import _os
 from orss.errors import InvalidProgressError, JobCancelledError
 from orss.services.jobs import JobRunner, OperationSpec, _child, _worker
 from orss.services.jobs._layout import OutcomeFile, StateFile
@@ -226,7 +227,7 @@ def lock_fd() -> Iterator[Callable[[Path], int]]:
 
     def open_lock(path: Path) -> int:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _os.lock(fd)
         fds.append(fd)
         return fd
 
@@ -309,7 +310,8 @@ def test_supervise_escalates_to_sigkill_when_sigterm_is_ignored(
     state = final_state(tmp_path, "j1")
     assert state.state == "cancelled"
     assert state.cancel_mode == "hard_deadline"
-    assert state.exit_code == -signal.SIGKILL  # SIGTERM was ignored, so only SIGKILL ended it
+    # SIGTERM was ignored, so only SIGKILL ended it; Windows ends the job object, with status 1
+    assert state.exit_code == (1 if sys.platform == "win32" else -signal.SIGKILL)
 
 
 def test_supervise_lets_a_cooperative_job_finish_inside_the_grace_period(

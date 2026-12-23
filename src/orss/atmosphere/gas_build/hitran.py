@@ -12,13 +12,13 @@ import json
 import os
 import re
 import stat
-import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, Any
 
+from orss import _os
 from orss.errors import GasBuildError
 
 __all__ = [
@@ -58,16 +58,19 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
             look like a key. The value itself is never part of the message.
     """
     value = (os.environ if environ is None else environ).get(_ENV, "").strip()
+    source = _ENV
     if not value:
         file = key_file_path() if path is None else path
         try:
             mode = file.stat().st_mode
-            # Windows has no such mode; the file lies in the user's own profile there
-            if sys.platform != "win32" and stat.S_IMODE(mode) & 0o077:
+            source = str(file)
+            if not stat.S_ISREG(mode):  # a pipe would be waited on for ever
+                raise GasBuildError(f"{file} is not a plain file; save the key in one")
+            if _os.others_can_read(file):
                 raise GasBuildError(
                     f"{file} can be read by other users; run: chmod 600 {file}"
                 )  # fmt: skip
-            value = file.read_text(encoding="ascii", errors="replace").strip()
+            value = file.read_text(encoding="utf-8-sig", errors="replace").strip()
         except OSError:
             raise GasBuildError(
                 "no HITRAN API key. Register at https://hitran.org, copy the key from your "
@@ -75,8 +78,15 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
                 f"(or set {_ENV})"
             ) from None
     if not _KEY_PATTERN.fullmatch(value):
-        raise GasBuildError("the HITRAN API key has characters or a length no key has")
+        raise GasBuildError(f"the HITRAN API key in {source} has characters or a length no key has")
     return value
+
+
+def _short(length: str | None, size: int) -> str:
+    """Why ``size`` bytes are not what the server said it would send, or ``""``."""
+    if length is None or str(length).strip() == str(size):
+        return ""
+    return f"the transfer was cut off: {size} bytes arrived, not the {str(length)[:20]} announced"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -121,22 +131,30 @@ class HitranClient:
         part = None if target is None else target.with_name(target.name + ".part")
         try:
             with self._open(HOST + path) as response:
+                headers = getattr(response, "headers", None)
+                length = None if headers is None else headers.get("Content-Length")
+                kind = "" if headers is None else str(headers.get("Content-Type", ""))
                 if part is None:
                     body = response.read(MAX_DOWNLOAD_BYTES + 1)
                     if len(body) > MAX_DOWNLOAD_BYTES:
                         return b"", "the answer is larger than any HITRAN sends"
-                    return body, ""
-                size = 0
+                    return body, _short(length, len(body))
+                size, problem = 0, ""
                 with part.open("wb") as out:
                     while chunk := response.read(_CHUNK):
+                        if size == 0 and ("html" in kind.lower() or chunk.lstrip()[:1] == b"<"):
+                            problem = "a web page was sent instead of the file"
                         size += len(chunk)
                         if size > MAX_DOWNLOAD_BYTES:
+                            problem = "the file is larger than any HITRAN sends"
+                        if problem:
                             break
                         out.write(chunk)
-                if size > MAX_DOWNLOAD_BYTES:
-                    part.unlink()
-                    return b"", "the file is larger than any HITRAN sends"
-            part.replace(target)  # type: ignore[arg-type]
+                problem = problem or _short(length, size)
+                if problem:
+                    _os.remove_file(part)
+                    return b"", problem
+            _os.replace(part, target)  # type: ignore[arg-type]
             return b"", ""
         except urllib.error.HTTPError as exc:
             try:

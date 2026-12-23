@@ -21,9 +21,10 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal, cast
 
+from orss import _os
 from orss.errors import (
     InvalidArgumentError,
     InvalidCursorError,
@@ -170,7 +171,8 @@ def _who(author: str, message: str) -> tuple[str, str]:
 
 
 def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
-    """A warning for every mesh the scene names that is not a file under ``documents/scenes``."""
+    """A warning for every mesh or table the scene names that is not a file under
+    ``documents/scenes``."""
     if not isinstance(scene, SceneSpec):
         return []
     base = layout.documents_dir("scene")
@@ -187,15 +189,7 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
         mesh = getattr(geometry, "path", None)
         if mesh is None or len(issues) >= MAX_ISSUES:
             continue
-        parts = PurePosixPath(mesh).parts
-        walked = base
-        found = bool(parts) and ".." not in parts and not PurePosixPath(mesh).is_absolute()
-        for part in parts if found else ():
-            walked = walked / part
-            if walked.is_symlink():
-                found = False
-                break
-        if not (found and walked.is_file()):
+        if not _is_file_below(base, mesh):
             issues.append(
                 Issue(
                     "scene",
@@ -209,7 +203,40 @@ def _mesh_issues(layout: Layout, scene: object, source: str) -> list[Issue]:
                     source=source,
                 )
             )
+    for key, entry in scene.scatter.items():
+        path = getattr(entry.layout, "path", None)  # only a table layout names a file
+        if path is None or len(issues) >= MAX_ISSUES:
+            continue
+        if not _is_file_below(base, path):
+            issues.append(
+                Issue(
+                    "scene",
+                    json_pointer(["scatter", key, "layout", "path"]),
+                    IssueCode.REFERENCE_NOT_FOUND,
+                    f"there is no file documents/scenes/{escape_text(path, 200)} in the project; "
+                    "nothing can be simulated until it is there. Import the table with "
+                    "`orss scene import-table` beside the project's scenes",
+                    path,
+                    severity=Severity.WARNING,
+                    source=source,
+                )
+            )
     return issues
+
+
+def _is_file_below(base: Path, relative: str) -> bool:
+    """Whether ``relative`` names a regular file below ``base``, through no symbolic link."""
+    parts = PurePosixPath(relative).parts
+    walked = base
+    if not parts or ".." in parts or PurePosixPath(relative).is_absolute():
+        return False
+    if PureWindowsPath(relative).drive:  # 'C:/x' joined to a folder leaves it on Windows
+        return False
+    for part in parts:
+        walked = walked / part
+        if _os.is_link_path(walked):
+            return False
+    return walked.is_file()
 
 
 def _reference(
@@ -1336,7 +1363,9 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
             view = layout.documents_dir(kind) / f"{name}.yaml"
             try:
                 actual = (
-                    view.read_text("utf-8") if view.is_file() and not view.is_symlink() else None
+                    view.read_text("utf-8")
+                    if view.is_file() and not _os.is_link_path(view)
+                    else None
                 )
             except (OSError, UnicodeDecodeError):
                 actual = None

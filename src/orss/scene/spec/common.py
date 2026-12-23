@@ -18,6 +18,8 @@ from orss.specs.codes import IssueCode
 
 MAX_EXTENT_M = 1.0e6
 """Largest size or coordinate magnitude in metres (1000 km) in a local scene frame."""
+ROW_ID_PATTERN = r"[a-z0-9_]+"
+"""A table row's id: no ``-``, so that ``<entry>-<id>`` splits back into one entry and one row."""
 MAX_POLYGON_VERTICES = 100
 # Limits of extruded polygons, kept here because this module does not import numpy.
 MAX_CORNERS = 2_000

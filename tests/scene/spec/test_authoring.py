@@ -394,7 +394,7 @@ def test_full_region_fails_clearly(count: int, words: str) -> None:
 
 def test_instance_bounds() -> None:
     """WP-2.0a item 4: the total number of instances and their ids are bounded."""
-    data = cars(count=3000)
+    data = cars(count=12_000)  # two of them are over the 20,000 of a scene
     data["scatter"]["more"] = data["scatter"]["cars"]
     assert ("/scatter", IssueCode.TOO_MANY) in errors(data)
     huge = cars(count=None, density_per_ha=1e6)
@@ -404,6 +404,13 @@ def test_instance_bounds() -> None:
     top = cars()
     top["objects"] = {"a": {**CAR, "instance_id": 2**31 - 2}}
     assert errors(top) == [("/scatter", IssueCode.OUT_OF_RANGE)]
+    # Only the copies there are need ids: three fit above 2**31 - 4, and four do not.
+    fits = cars(count=3)
+    fits["objects"] = {"a": {**CAR, "instance_id": 2**31 - 4}}
+    ids = [o.instance_id for o in expand_scatter(valid(fits)).objects.values()]
+    assert ids == [2**31 - 4, 2**31 - 3, 2**31 - 2, 2**31 - 1]
+    fits["scatter"]["cars"]["count"] = 4
+    assert errors(fits) == [("/scatter", IssueCode.OUT_OF_RANGE)]
 
 
 def test_scatter_name_and_reference_checks() -> None:

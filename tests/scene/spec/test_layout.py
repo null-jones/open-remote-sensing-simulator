@@ -198,8 +198,8 @@ def test_rows_mistakes_are_explained(
 
 
 def test_rows_respect_the_instance_and_work_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP-2.0a rows: at most 5000 instances, and bounded work."""
-    big = scene(region={"type": "rectangle", "size_m": [300, 600]})
+    """WP-2.0a rows: at most 20,000 instances (WP-2.11d), and bounded work."""
+    big = scene(region={"type": "rectangle", "size_m": [600, 1200]})
     assert rows_errors(big) == [("/scatter", IssueCode.TOO_MANY)]
     monkeypatch.setattr("orss.scene.scatter.MAX_CHECKS", 0)
     (issue,) = check_data(scene(), "scene").errors
