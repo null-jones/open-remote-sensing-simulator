@@ -135,6 +135,15 @@ function useWatch(
   };
 }
 
+/** A scene written with simple shapes instead of models that could not be got. */
+export interface Simplified {
+  project: string;
+  scene: string;
+  revision: number;
+  previous: number;
+}
+const UNDO_MS = 20_000;
+
 export interface Fetching {
   items: readonly Item[];
   /** What is being fetched now, or nothing. */
@@ -152,6 +161,14 @@ export interface Fetching {
   /** The job that fetches models, as the server names it for a scene. */
   adopt: (job: Job) => void;
   retry: () => void;
+  /** The scene whose models could not be got because the site cannot be reached. */
+  offline?: { project: string; scene: string };
+  simplify: (at: { project: string; scene: string }) => void;
+  /** What `simplify` wrote, while it can still be undone here. */
+  simplified: Simplified | null;
+  undo: () => void;
+  /** Why using simple shapes, or undoing it, did not work. */
+  shapesFailure: string | null;
   cancel: () => void;
   stopping: boolean;
 }
@@ -281,6 +298,45 @@ export function useFetching(): Fetching {
     },
   });
 
+  const [simplified, setSimplified] = useState<Simplified | null>(null);
+  const [shapesFailure, setShapesFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (!simplified && !shapesFailure) return;
+    const timer = setTimeout(() => {
+      setSimplified(null);
+      setShapesFailure(null);
+    }, UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [simplified, shapesFailure]);
+  const simplify = useMutation({
+    mutationFn: ({ project, scene }: { project: string; scene: string }) =>
+      unwrap(api.POST('/api/v1/models/simple-shapes', { body: { project, scene } })),
+    onSuccess: (done, at) => {
+      // There is nothing left to try again.
+      models.fail(null);
+      const next = { ...current.current };
+      delete next.models;
+      write(next);
+      setSimplified({ ...at, ...done });
+    },
+    onError: () => setShapesFailure('The scene was not changed.'),
+    onSettled: () => client.invalidateQueries(),
+  });
+  const undo = useMutation({
+    mutationFn: ({ project, scene, revision, previous }: Simplified) =>
+      unwrap(
+        api.POST('/api/v1/projects/{slug}/documents/{kind}/{name}/restore', {
+          params: { path: { slug: project, kind: 'scene', name: scene } },
+          body: { revision: previous, base_revision: revision, author: 'studio', message: '' },
+        }),
+      ),
+    onError: () => setShapesFailure('The scene has changed since; it was not undone.'),
+    onSettled: () => {
+      setSimplified(null);
+      return client.invalidateQueries();
+    },
+  });
+
   const adopt = useCallback(
     (job: Job) => {
       if (!ACTIVE.has(job.state)) return;
@@ -297,6 +353,8 @@ export function useFetching(): Fetching {
   const begin: Fetching['start'] = (chosen, scene) => {
     if (starting || running.length || !(chosen.length || scene)) return;
     setDone(false);
+    setSimplified(null);
+    setShapesFailure(null);
     write({});
     data.fail(null);
     models.fail(null);
@@ -357,6 +415,18 @@ export function useFetching(): Fetching {
         startModels.mutate(plan.models);
       }
     },
+    offline:
+      modelsFailure === sentence('unreachable') && plan.models
+        ? { project: plan.models.project, scene: plan.models.scene }
+        : undefined,
+    simplify: (at) => {
+      if (!simplify.isPending) simplify.mutate(at);
+    },
+    simplified,
+    undo: () => {
+      if (simplified && !undo.isPending) undo.mutate(simplified);
+    },
+    shapesFailure,
     cancel: () => running.length && cancel.mutate(running.map((j) => j.job_id)),
     stopping: cancel.isPending || running.some((j) => j.cancel_requested),
   };

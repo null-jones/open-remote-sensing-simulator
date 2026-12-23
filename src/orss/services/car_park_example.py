@@ -12,17 +12,28 @@ from datetime import datetime
 from typing import Any
 
 from orss.atmosphere.sun import solar_position
-from orss.errors import AssetLibraryError
+from orss.errors import AssetLibraryError, DocumentNotFoundError, InvalidArgumentError
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services.catalog import get_example
-from orss.services.projects import save_document
+from orss.services.projects import document_history, save_document
+from orss.services.projects.documents import RevisionRef
 from orss.services.recipes import asset_library, recipe_document, save_recipe
 from orss.services.settling import wait_for_data
 
-__all__ = ["CarParkExample", "save_car_park_example"]
+__all__ = [
+    "CarParkExample",
+    "SimpleShapes",
+    "can_use_simple_shapes",
+    "save_car_park_example",
+    "use_simple_shapes",
+]
 
 NAME = "car_park"
 """The name of the example's scene and run."""
+MESSAGE = "From the car park example"
+"""The revision message of what the example writes; a scene whose latest revision has it is
+the example as written, which can be written again."""
+SIMPLE_MESSAGE = "Simple shapes, from the car park example"
 SENSOR = "uav_multispectral"
 _SIMPLE_OCCUPANCY = 0.35
 """Share of bays with a car when the cars are simple shapes: enough to show what a car park
@@ -76,32 +87,84 @@ def save_car_park_example(
         RevisionConflictError: the project already holds one of the documents.
     """
     wait_for_data()  # for the server's look at the asset library
-    message = "From the car park example"
     sensor = get_example("sensor", SENSOR).text
     if not scene_only:
         # everything that could refuse is asked first, so that nothing is left half written
         save_document(root, "sensor", SENSOR, sensor, author=author, dry_run=True)
         save_document(root, "run", NAME, _RUN, author=author, dry_run=True)
 
-    def scene(library: AssetLibrary | None) -> bool:
-        """Save the scene; whether its cars are the library's models."""
+    models = _write_scene(root, author=author, message=MESSAGE)
+    if not scene_only:
+        save_document(root, "sensor", SENSOR, sensor, author=author, message=MESSAGE)
+        save_document(root, "run", NAME, _RUN, author=author, message=MESSAGE)
+    return CarParkExample(NAME, models)
+
+
+def _write_scene(
+    root: str | os.PathLike[str],
+    *,
+    author: str,
+    message: str,
+    published: bool | None = None,
+    base_revision: RevisionRef | None = None,
+) -> bool:
+    """Save the example's scene; whether its cars are a library's models."""
+
+    def save(library: AssetLibrary | None) -> bool:
         models = _has_vehicle_models(recipe_document("car_park", {}, library).document)
         parameters: dict[str, object] = {}
         if not models:
             parameters = {"occupancy": _SIMPLE_OCCUPANCY, "ball_trees": False}
         save_recipe(root, NAME, "car_park", parameters, author=author, library=library,
-                    message=message, sun=_sun())  # fmt: skip
+                    message=message, sun=_sun(), base_revision=base_revision)  # fmt: skip
         return models
 
     try:
-        library = asset_library()
-        models = scene(library)
+        return save(asset_library(published=published))
     except AssetLibraryError:
-        models = scene(None)
-    if not scene_only:
-        save_document(root, "sensor", SENSOR, sensor, author=author, message=message)
-        save_document(root, "run", NAME, _RUN, author=author, message=message)
-    return CarParkExample(NAME, models)
+        return save(None)
+
+
+@dataclass(frozen=True)
+class SimpleShapes:
+    """What :func:`use_simple_shapes` saved."""
+
+    revision: int
+    previous: int
+    """The revision to restore to undo it."""
+
+
+def can_use_simple_shapes(root: str | os.PathLike[str], scene: str) -> bool:
+    """Whether the scene is the car park example as written, so that it can be written again
+    without published models."""
+    if scene != NAME:
+        return False
+    try:
+        latest = document_history(root, "scene", scene, limit=1).revisions
+    except DocumentNotFoundError:
+        return False
+    return bool(latest) and latest[0].message == MESSAGE
+
+
+def use_simple_shapes(root: str | os.PathLike[str], scene: str, *, author: str) -> SimpleShapes:
+    """Write the car park example's scene again, from the same recipe and seed, without the
+    published models (a library of the user's own still counts).
+
+    Raises:
+        InvalidArgumentError: the scene is not the example as it was written.
+        RevisionConflictError: somebody saved the scene meanwhile.
+    """
+    if not can_use_simple_shapes(root, scene):
+        raise InvalidArgumentError(
+            "scene: only the car park example, as it was written, can be written again with "
+            "simple shapes"
+        )
+    previous = document_history(root, "scene", scene, limit=1).revisions[0].number
+    _write_scene(
+        root, author=author, message=SIMPLE_MESSAGE, published=False, base_revision=previous
+    )
+    latest = document_history(root, "scene", scene, limit=1).revisions[0].number
+    return SimpleShapes(latest, previous)
 
 
 def _has_vehicle_models(scene: Mapping[str, Any]) -> bool:

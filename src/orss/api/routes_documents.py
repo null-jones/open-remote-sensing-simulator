@@ -11,6 +11,8 @@ from orss.api.models import (
     DocumentPatch,
     DocumentRestore,
     DocumentWrite,
+    ModelNeeded,
+    ModelsNeeded,
     ProjectCreate,
 )
 from orss.services import (
@@ -66,16 +68,33 @@ def create_project(body: ProjectCreate, context: ContextDep) -> ProjectSummary:
 
 
 @router.post(
-    "/projects/{slug}/examples/car-park", operation_id="createCarParkExample", status_code=201
+    "/projects/{slug}/examples/car-park",
+    operation_id="createCarParkExample",
+    status_code=201,
+    response_model_exclude_none=True,
 )
 def create_car_park_example(
     slug: str, context: ContextDep, scene_only: bool = False
 ) -> CarParkExample:
     # Imported here: recipes need numpy, which opening the server does not.
     from orss.services.car_park_example import save_car_park_example
+    from orss.services.model_jobs import running_model_fetch
+    from orss.services.models import missing_in_scene
 
-    written = save_car_park_example(context.project(slug), author="studio", scene_only=scene_only)
-    return CarParkExample(run=written.run, vehicle_models=written.vehicle_models)
+    root = context.project(slug)
+    written = save_car_park_example(root, author="studio", scene_only=scene_only)
+    found = missing_in_scene(root, written.run)
+    missing = None
+    if found.models:
+        missing = ModelsNeeded(
+            models=tuple(ModelNeeded.model_validate(m, from_attributes=True) for m in found.models),
+            total_bytes=found.total_bytes,
+            job=running_model_fetch(context.runner),
+            simple_shapes=True,
+        )
+    return CarParkExample(
+        run=written.run, vehicle_models=written.vehicle_models, missing_models=missing
+    )
 
 
 @router.get("/projects/{slug}", operation_id="getProject")
