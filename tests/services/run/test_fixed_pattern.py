@@ -28,6 +28,7 @@ from orss.services.run import estimate as estimate_module
 from orss.services.run import pipeline
 from orss.services.run import renderer as run_renderer
 from orss.services.run.api import run_file, run_simulation
+from orss.services.run.estimate import estimate_run
 from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
@@ -279,3 +280,18 @@ def test_the_chips_of_a_set_share_the_pattern(write_run: RunWriter, tmp_path: Pa
         images.append(tifffile.imread(tmp_path / f"chip-{name}" / "image.tif"))
     a, b = (np.asarray(image[:, :, 1], np.float64) for image in images)
     assert np.corrcoef(a.ravel(), b.ravel())[0, 1] > 0.9  # 1600 pixels; noise gives r near 0
+
+
+def test_the_plan_counts_the_maps_of_a_frame_camera(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frame camera's maps are made for the block in work; a pushbroom's are one row."""
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+
+    def planned(kind: str, name: str, detector: dict[str, Any]) -> int:
+        path = _write(write_run, kind, detector, name=name, rows=64, columns=256)
+        return estimate_run(load_run_bundle(path)).beside_bytes
+
+    # one tile's rows (64), 256 columns, 3 bands, three maps of float32
+    assert planned("frame", "a", _PATTERN) - planned("frame", "b", {}) == 64 * 256 * 3 * 3 * 4
+    assert planned("line", "c", _PATTERN) == planned("line", "d", {})

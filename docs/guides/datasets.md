@@ -152,6 +152,8 @@ Blur also correlates the renderer's noise between neighbouring pixels (about 0.4
 4 x 4 pixels it is 1.7 times what independent pixels would give, while the sensor's noise is
 independent. "Blur lowers noise" holds per pixel, much less for a detector that pools pixels.
 
+**Fixed pattern.** If `sensor.detector` sets `prnu_relative_std`, `drnu_relative_std` or `offset_nonuniformity_electrons` above 0 (the default camera does not), every chip of the set has the same per-pixel pattern, as the images of one camera do: a model can learn it. `image.tif` and `rgb.png` hold it; `radiance.tif` and `surface_reflectance.tif` do not; the sensor noise in `chip.json` is the noise from frame to frame and does not count it. `chip.json` says this under `fixed_pattern`. `sensor.detector.pattern_seed` gives another specimen.
+
 **Thin lines** (bay lines, cracks, about 0.1 m wide) rarely have the largest share of a pixel, so
 they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share.
 

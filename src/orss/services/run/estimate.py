@@ -17,6 +17,7 @@ from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.instrument.spec.models import FramingCamera
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
 from orss.render.detail import MAX_SCENE_TEXELS
@@ -453,13 +454,26 @@ def estimate_run(
             ((), 4)
         ] * noisy
         height = None
+        # a frame camera's fixed-pattern maps are made for the block being detected, in
+        # float32; a pushbroom's is one row, which is nothing beside it
+        detector, per_pixel = bundle.sensor.detector, 0
+        if "dn" in outputs and isinstance(bundle.sensor.camera, FramingCamera):
+            per_pixel = 4 * bands * sum(
+                figure > 0
+                for figure in (
+                    detector.prnu_relative_std,
+                    detector.drnu_relative_std,
+                    detector.offset_nonuniformity_electrons,
+                )
+            )
         if blur.is_identity:  # the blocks in work: a tile's rows and a column group
             height = min(camera.rows, tile_px(samples))
-            work = 2 * height * min(camera.columns, COLUMN_GROUP_WIDTH) * scratch
+            width = min(camera.columns, COLUMN_GROUP_WIDTH)
+            work = height * width * (2 * scratch + per_pixel)
         else:  # rows of tiles and the margin, at the full width, held and gathered
             held = 2 * 128 + 2 * blur.margin(camera.rows, camera.columns)
             sharp = 4 * bands * (2 if "dn" in outputs else 1) + noisy * 4 * 4 * (1 + bases)
-            work = 2 * min(traced.rows, held) * traced.columns * sharp
+            work = min(traced.rows, held) * traced.columns * (2 * sharp + per_pixel)
         unfinished = _unfinished_chunk_bytes(arrays, camera.rows, camera.columns, height)
         beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
         beside += first_pass_bytes
