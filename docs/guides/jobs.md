@@ -229,6 +229,9 @@ def render(parameters: Parameters, context: JobContext) -> Result:
   job in the job's directory and counts it as a change of the job (`change_counter`), and
   `JobRunner.preview_files(job_id)` reads it. It is not an output: it is removed when the job
   ends in any way. `report`, `log` and `publish_preview` may be called from several threads.
+  `preview_files` touches `preview.asked`, and `progress.preview_asked_age_s()` tells the job how
+  long ago that was: a run whose picture nobody has asked for in 10 s makes pictures only every
+  20 s and does not refine its coarse pass. The product is the same either way.
 * **Cancellation.** `cancel.raise_if_cancelled()` raises `JobCancelledError` once a cancel was
   requested; let it propagate and the job ends `cancelled`. `cancel.is_cancelled()` is a cheap
   check for loops that want to clean up first. Call one of them between units of work that
@@ -337,6 +340,7 @@ directory with a `JobRunner` sees every job and can cancel it.
     progress.json             latest progress report (with a sequence number)
     log.txt                   log lines
     preview.png, preview.json live picture of a running job; removed when the job ends
+    preview.asked             empty; when the picture was last asked for
     cancel_requested          marker holding the time of the request
     output_prepared           marker: the worker created (or found empty) the output directory
     outcome.json              result or error written by the operation process (at most 4 MiB)

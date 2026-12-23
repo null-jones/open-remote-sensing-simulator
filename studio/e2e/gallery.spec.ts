@@ -186,7 +186,7 @@ test.describe('on a phone', () => {
 test('choices work with the arrow keys and skip what is not offered', async ({ page }) => {
   await open(page);
   const card = (name: string) => page.getByRole('radio', { name });
-  await card('UAV camera').focus();
+  await card('Drone camera').focus();
   await page.keyboard.press('ArrowRight');
   await expect(card('Spectrometer')).toBeChecked();
   await page.keyboard.press('Tab');

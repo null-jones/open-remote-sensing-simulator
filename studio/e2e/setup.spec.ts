@@ -206,7 +206,9 @@ test('Simulate is quick until there is a picture, then keeps the last choice', a
   };
   expect(await submitted()).toContain('at 8 samples');
   await expect(page).toHaveURL(/\/runs\/.+/);
-  await expect(page.getByRole('link', { name: 'Open image' })).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator('.simulate-bar').getByRole('link', { name: 'Look' })).toBeVisible({
+    timeout: 120_000,
+  });
   await page.goto(`${server.url}/p/su-runs`);
   await choose(page, 'Full');
   await expect(full).toBeChecked();

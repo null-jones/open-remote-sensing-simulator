@@ -38,6 +38,13 @@ stored data, 401, 403, 413 and 415 for the security checks, 500 ours, 503 `busy`
 A 500 message never says more than to read the server log. Schema, preset and example lookups are
 in `orss.services.catalog`, so every interface gives the same codes.
 
+A job that failed on a document carries its problems in `error.field_errors`: `path` is
+`<document>:<path in it>` (`scene:/materials/roof`) and `code` the issue code. Only errors are
+listed, at most 20. A job that found no room on the disk has the error code `disk_full`.
+
+`GET /projects/{slug}/runs/{name}/estimate` gives, for `preview` and `full`, the picture's
+`columns` and `rows` and the time it may take (`low_s`, `typical_s`, `high_s`).
+
 `GET /sun-path?date=&latitude_deg=&longitude_deg=` gives the sun through a UTC day: zenith and
 azimuth every ten minutes, `sunrise_utc`, `sunset_utc` and `polar` (`day`, `night` or null).
 
@@ -124,11 +131,15 @@ quicklook; only sending its bytes does.
 
 `picture` is `live` while the job runs (once something has been published), `final` once it has
 succeeded (the same route then serves the product's `quicklook.png`, reduced as the live picture
-is, so a page switches without a gap or a jump), and `none` otherwise: queued, not yet published, cancelled, failed, a quick `preview` run, or
+is, so a page switches without a gap or a jump), and `none` otherwise: queued, not yet published, cancelled, failed,
 `live_preview: false`, or a run so small that it is over before a picture would help (the
-first pass would cost more than a tenth of it). If a state or picture cannot be served, `message`
+first pass would cost more than a tenth of it; a quick `preview` run has a smaller first pass, at
+most 3 % of its light paths and no refinement, and none if that would be under 32 pixels a side). If a state or picture cannot be served, `message`
 says why. `preview.png` answers 404 `preview_not_available` for `none`. A job of
 another project, or an unknown id, is 404 `unknown_job`.
+
+A `final` status names the finished product (`product_id`). If the live picture stops for a fault
+of its own, its two files are taken back and the status is `none` while the job runs on.
 
 A new picture counts as a change of the job, so it arrives as a `status` event of the job's event
 stream; fetch the preview then. A client that reconnects just asks again, and so does one after a
@@ -143,8 +154,8 @@ The live state says:
 - `tiles_done`/`tiles_total`, `samples_done`/`samples_total` (finished tiles), `preview_samples`
   (spent on the coarse picture);
 - `noise`: the upper estimate of the relative standard error near 550 nm, if the run estimates
-  noise; `seconds_left`: rough, null until a tenth of the
-  tiles are finished and while finishing; `white`: the stretch in use;
+  noise; `seconds_left`: rough, with the finishing after the last tile, null until a tenth of the
+  tiles are finished and while finishing; `quick`: a preview run; `white`: the stretch in use;
   `version`, `updated_utc`;
 - `without_blur`: the live picture does not show the sensor's blur. The finished picture does, so
   it is less sharp. With blur the renderer also traces a margin, which the pictures leave out; the
@@ -167,6 +178,8 @@ for `/`. Pixel `(row, col)` has row 0 at the top and columns run to the right.
 | `/layers/{layer}/pixel?row&col` | spectrum, or the one value of a 2-D layer; missing values are null |
 | `/layers/{layer}/region?row&col&rows&cols` | mean, population standard deviation and count per band |
 | `/layers/{layer}/labels.png`, `/legend` | a label layer coloured by value; colours, counts and names |
+| `/typed?row&col&rows&cols` | the share of a pixel or area that wears typed-in spectra, and which; null where the product does not say |
+| `/picks` | up to three pixels on clearly different materials, to look at first; none without data |
 
 **Images.** `band` (once or three times) or `wavelength_nm`, else true colour or grey. Stretch:
 percentiles `p_low`, `p_high` (default 2 and 98, of what is shown), or fixed `lo` and `hi` in data
@@ -179,6 +192,21 @@ reflectance layer is at least 5 % of the middle value and twenty standard errors
 `radiance_noise_*nm` layer, shifted to stay between zero and the white of the run's quicklook
 where that is recorded. `widened` in `image.json` (header `X-Orss-Widened`) says when. Limits and
 percentiles that are given are used as they are.
+
+**Picks.** The same pixels every time for one product. Labels are `material_id`, else the largest
+`abundance`, `class_mask` or `instance_mask`; spectra are `surface_reflectance`, else radiance. The
+largest surface comes first, then surfaces that differ most from those taken, large ones counting
+for more. Each pixel has data, is lit, away from the others, among the purest of its surface and
+well inside it. The search reads one chunk at a time and keeps every n-th pixel (about 66,000 of
+them) in at most 60 bands; the answer is kept until the product changes, and searches take turns.
+A product with no spectra gives none.
+
+**What made it.** A run writes `provenance.extra.settings`: the names of its `scene`, `sensor` and
+`air`, `typed_materials`, the materials whose spectra were typed in rather than measured, and
+`typed_classes`, for each label class the typed-in ones it wears.
+A run's result also gives `key_caveats`: each of `key_warnings` with a `code` and a `severity`
+(`note` or `caution`), so that a viewer need not read the sentence to title it.
+Products written before this have no `settings`.
 
 **Order.** Products are listed newest first, by when their store was written.
 
