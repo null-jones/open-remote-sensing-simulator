@@ -91,9 +91,12 @@ test('a picture already made is still shown, and Full quality is off', async ({
   });
   const { job_id } = await submitted.json();
   await expect
-    .poll(async () => (await (await request.get(`${server.url}/api/v1/jobs/${job_id}`)).json()).state, {
-      timeout: 120_000,
-    })
+    .poll(
+      async () => (await (await request.get(`${server.url}/api/v1/jobs/${job_id}`)).json()).state,
+      {
+        timeout: 120_000,
+      },
+    )
     .toBe('succeeded');
   await answering(page, () => false);
   await page.goto(`${server.url}/p/flat/runs/${job_id}`);
