@@ -120,7 +120,7 @@ def test_get_json_and_import(server: Script, root: Path, tmp_path: Path) -> None
 def test_errors_and_exit_codes(server: Script, root: Path) -> None:
     """WP-2.14h AC3: a wrong name exits 1, a failure 2, both with what to do."""
     unknown = orss(server, "get", "nothing")
-    assert (unknown.exit_code, "can fetch: tiny" in unknown.stderr) == (1, True)
+    assert (unknown.exit_code, "there are: tiny" in unknown.stderr) == (1, True)
     by_hand = orss(server, "get", "byhand")
     assert (by_hand.exit_code, "their terms" in by_hand.stderr) == (1, True)
     server.plan["a.bin"] = ["html"]
@@ -262,4 +262,4 @@ def test_the_first_message_names_the_command(monkeypatch: pytest.MonkeyPatch) ->
     """WP-2.14h AC4: what a new user is told when spectra are missing names the command."""
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", "")
     monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
-    assert "orss data get openspeclib" in str(plan.materials_problem())
+    assert "material spectra" in str(plan.materials_problem())

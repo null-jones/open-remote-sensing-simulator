@@ -103,6 +103,13 @@ class DataFile(_Model):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     licence: str
     citation: str
+    fallback: list[str] = Field(default_factory=list)
+    """Other addresses of the same file, tried in order if ``url`` fails; the size and checksum
+    are the same."""
+
+    @property
+    def addresses(self) -> tuple[str, ...]:
+        return (self.url, *self.fallback)
 
     @field_validator("file")
     @classmethod
@@ -110,6 +117,10 @@ class DataFile(_Model):
         if not FILE_NAME_PATTERN.fullmatch(value):
             raise ValueError(f"{value!r} is not a plain file name")
         return value
+
+
+#: what a data set gives a simulation; the file of ozone only goes into making the gas table
+type Provides = Literal["spectra", "sun", "gas"]
 
 
 class DataSet(_Model):
@@ -122,6 +133,7 @@ class DataSet(_Model):
     page: str
     licence: str
     files: list[DataFile] = Field(min_length=1)
+    provides: Provides | None = None
 
     _folder = field_validator("folder")(_inside)
 
@@ -157,6 +169,7 @@ class BuiltData(_Model):
     download_bytes: int = Field(gt=0)
     minutes: int = Field(gt=0)
     ready: DataFile | None = None
+    provides: Provides | None = None
 
     _folder = field_validator("folder")(_inside)
 
@@ -185,6 +198,7 @@ class BuiltData(_Model):
             page=self.page,
             licence=self.ready.licence,
             files=[self.ready],
+            provides=self.provides,
         )
 
 
@@ -212,10 +226,7 @@ class Catalogue(_Model):
             if built.name == name:
                 if download := built.as_download():
                     return download
-                raise UnknownDataError(
-                    f"{name} is made on this computer, not downloaded; `orss data get {name}` "
-                    "does that"
-                )
+                raise UnknownDataError(f"{name} is made on this computer, not downloaded")
         for dataset in self.datasets:
             if dataset.name == name:
                 return dataset
@@ -226,7 +237,7 @@ class Catalogue(_Model):
                     f"{entry.terms}"
                 )
         known = ", ".join(self.names())
-        raise UnknownDataError(f"no data set {name[:60]!r}; `orss data get` can fetch: {known}")
+        raise UnknownDataError(f"no data set {name[:60]!r}; there are: {known}")
 
     def names(self) -> tuple[str, ...]:
         """What ``orss data get`` fetches, in the order it is fetched: a built entry after what
@@ -257,7 +268,7 @@ def load_catalogue() -> Catalogue:
     catalogue = Catalogue.model_validate(raw)
     listed = [f for d in catalogue.datasets for f in d.files]
     listed += [b.ready for b in catalogue.built if b.ready is not None]
-    refused = [f.url for f in listed if not catalogue.allows(f.url)]
+    refused = [u for f in listed for u in f.addresses if not catalogue.allows(u)]
     if refused:
         raise ValueError(f"data_catalogue.yaml: addresses outside its hosts: {refused}")
     return catalogue
@@ -316,6 +327,7 @@ class DataStatus:
     minutes: int | None = None
     blocked: str | None = None
     notice: str = ""
+    provides: Provides | None = None
 
 
 @dataclass(frozen=True)
@@ -406,6 +418,7 @@ def _status(dataset: DataSet, root: Path) -> DataStatus:
         dataset.page,
         str(folder),
         tuple(dataset.files),
+        provides=dataset.provides,
     )
 
 
@@ -433,6 +446,7 @@ def _built_status(built: BuiltData, root: Path) -> DataStatus:
         built.page,
         str(folder),
         minutes=built.minutes,
+        provides=built.provides,
     )
 
 
@@ -650,16 +664,13 @@ def _unreachable(host: str | None, reason: object) -> DataDownloadError:
     if isinstance(reason, ssl.SSLError):
         return DataDownloadError(
             f"no secure connection to {host} ({str(reason)!r}); a proxy or a wrong clock can cause "
-            "this. Nothing was fetched from it. Or use `orss data import`"
+            "this. Nothing was fetched from it"
         )
     if isinstance(reason, TimeoutError):
         return DataDownloadError(f"{host} did not answer in time; try again")
     if isinstance(reason, socket.gaierror):
         reason = "the name cannot be looked up"
-    return DataDownloadError(
-        f"cannot reach {host} ({str(reason)!r}); check the network connection, or fetch the "
-        "files on another computer and use `orss data import`"
-    )
+    return DataDownloadError(f"cannot reach {host} ({str(reason)!r}); check the network connection")
 
 
 def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
@@ -697,8 +708,7 @@ def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
                     raise DataDownloadError(bad) from None
                 continue
             raise DataDownloadError(
-                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); try again later, or "
-                "use `orss data import`"
+                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); try again later"
             ) from None
         except urllib.error.URLError as exc:
             raise _unreachable(host, exc.reason) from None
@@ -782,7 +792,7 @@ def _download(
                     piece = response.read1(_PIECE_BYTES)
                 except (OSError, http.client.HTTPException):
                     raise DataDownloadError(
-                        cut.format(file.file, have / 1e6, file.bytes / 1e6)
+                        cut.format(file.file, have / 1e6, file.bytes / 1e6), reason="interrupted"
                     ) from None
                 if not piece:
                     break
@@ -805,7 +815,9 @@ def _download(
             except OSError as exc:
                 raise _write_failed(exc, part) from None
     if have < file.bytes:
-        raise DataDownloadError(cut.format(file.file, have / 1e6, file.bytes / 1e6))
+        raise DataDownloadError(
+            cut.format(file.file, have / 1e6, file.bytes / 1e6), reason="interrupted"
+        )
 
 
 def _publish(dataset: DataSet, folder: Path) -> None:
@@ -943,6 +955,15 @@ def get_data(
     dataset = catalogue.get(name)
 
     def fetch(file: DataFile, staged: Path, report: Callable[[int], None]) -> None:
+        for url in file.fallback:  # all but the last may fail
+            try:
+                from_one(file, staged, report)
+                return
+            except (DataDownloadError, DataVerificationError):
+                file = file.model_copy(update={"url": url})
+        from_one(file, staged, report)
+
+    def from_one(file: DataFile, staged: Path, report: Callable[[int], None]) -> None:
         part = staged / f"{file.file}.part"
         _download(catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s)
         if _sha256(part, cancelled) != file.sha256:

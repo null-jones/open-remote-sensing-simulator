@@ -779,6 +779,7 @@ When a run is loaded with its documents:
 | `spectrum_outside_grid` | A tabulated material misses the bands' cores | It misses part of the grid |
 | `thermal_not_simulated` | A band or the grid ends beyond 2600 nm ([ADR-0007](../development/adr/0007-thermal.md)) | |
 | `missing_dependency` | `dn` without an aperture | |
+| `missing_spectra` | a run of measured materials with no spectra installed | |
 | `elevation_mismatch` | | Scene origin and atmosphere surface more than 200 m apart |
 | `aerosol_profile_sensitive` | | Sensor below 3000 m, `aod_550nm` above 0.3, no scale height given: up to 14 % difference |
 

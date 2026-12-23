@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from orss.errors import DataBusyError, DataCancelledError, JobCancelledError
+from orss.errors import DataBusyError, DataCancelledError, DataFailReason, JobCancelledError
 from orss.services.data_setup import SetupProgress, fetch_data, plan_setup
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import JobStatus, OperationSpec
@@ -58,6 +58,9 @@ class FetchedItem(BaseModel):
     title: str
     outcome: Literal["fetched", "present", "failed", "skipped"]
     detail: str
+    reason: DataFailReason | None = Field(
+        description="Why it failed; null unless it did. A cancelled fetch has no items."
+    )
 
 
 class FetchResult(BaseModel):
@@ -86,7 +89,9 @@ def fetch_job(parameters: FetchParameters, context: JobContext) -> FetchResult:
     except DataCancelledError:
         raise JobCancelledError("cancellation was requested for this job") from None
     items = tuple(
-        FetchedItem(name=i.name, title=i.title, outcome=i.outcome, detail=i.detail[:1000])
+        FetchedItem(
+            name=i.name, title=i.title, outcome=i.outcome, detail=i.detail[:1000], reason=i.reason
+        )
         for i in done.items
     )
     return FetchResult(items=items, complete=done.ok)

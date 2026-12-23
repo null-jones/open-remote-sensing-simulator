@@ -294,7 +294,7 @@ def test_no_network(server: Script, root: Path) -> None:
     unused = catalogue(server).model_copy()
     with serving() as closed:
         gone = catalogue(closed)
-    with pytest.raises(DataDownloadError, match="orss data import"):
+    with pytest.raises(DataDownloadError, match=r"cannot reach|answered with error|no secure"):
         get_data("tiny", gone, root=root)
     assert unused.get("tiny")
 

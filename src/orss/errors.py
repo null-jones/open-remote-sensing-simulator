@@ -17,7 +17,7 @@ Material packs (:mod:`orss.materials`) raise subclasses of :class:`MaterialError
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from orss.specs.issues import Issue
@@ -1759,10 +1759,25 @@ class OsmFileError(OsmError):
     code = "osm_file"
 
 
+DataFailReason = Literal[
+    "unreachable", "interrupted", "disk_full", "wrong_content", "cancelled", "other"
+]
+
+
 class DataError(OrssError):
-    """A data set could not be fetched, imported or removed (``orss data``)."""
+    """A data set could not be fetched, imported or removed (``orss data``).
+
+    :attr:`reason` says in a fixed word why, for a client to act on: ``unreachable``,
+    ``interrupted``, ``disk_full``, ``wrong_content``, ``cancelled`` or ``other``.
+    """
 
     code = "data_error"
+    reason: DataFailReason = "other"
+
+    def __init__(self, message: str, *, reason: DataFailReason | None = None) -> None:
+        super().__init__(message)
+        if reason is not None:
+            self.reason = reason
 
 
 class UnknownDataError(DataError):
@@ -1775,18 +1790,21 @@ class DataDownloadError(DataError):
     """The server could not be reached or did not send the file."""
 
     code = "data_download"
+    reason = "unreachable"
 
 
 class DataVerificationError(DataError):
     """A file does not have the size or SHA-256 the catalogue states."""
 
     code = "data_verification"
+    reason = "wrong_content"
 
 
 class DataSpaceError(DataError):
     """There is not enough free space."""
 
     code = "data_space"
+    reason = "disk_full"
 
 
 class DataBusyError(DataError):
@@ -1799,6 +1817,7 @@ class DataCancelledError(DataError):
     """The caller stopped the work; what was downloaded is kept."""
 
     code = "data_cancelled"
+    reason = "cancelled"
 
 
 class UnknownModelError(DataError):

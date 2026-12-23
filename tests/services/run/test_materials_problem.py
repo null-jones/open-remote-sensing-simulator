@@ -23,7 +23,7 @@ def nothing_set(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_nothing_is_set() -> None:
-    assert str(materials_problem()).startswith("no material spectra are set up (`orss data get")
+    assert str(materials_problem()).startswith("no material spectra are set up;")
 
 
 def test_a_saved_pack_must_be_a_readable_pack_file(
@@ -32,7 +32,7 @@ def test_a_saved_pack_must_be_a_readable_pack_file(
     monkeypatch.setenv("ORSS_MATERIAL_PACK", str(tmp_path / "gone.parquet"))
     assert "cannot be read" in str(materials_problem())
     (tmp_path / "gone.parquet").write_text("not a pack")
-    assert materials_problem() == "ORSS_MATERIAL_PACK does not name a pack file"
+    assert materials_problem() == "the configured material pack is not a pack file"
     (tmp_path / "gone.parquet").write_bytes(b"PAR1....")
     assert materials_problem() is None
 
@@ -41,7 +41,7 @@ def test_a_release_folder_must_hold_the_files_the_pack_is_built_from(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", str(tmp_path / "gone"))
-    assert materials_problem() == "the folder ORSS_OPENSPECLIB_DIR names does not exist"
+    assert materials_problem() == "the configured spectral library folder does not exist"
     monkeypatch.setenv("ORSS_OPENSPECLIB_DIR", str(tmp_path))
     said = str(materials_problem())
     names = load_starter_definition().collections
