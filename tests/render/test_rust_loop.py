@@ -7,14 +7,16 @@ where ``ORSS_REQUIRE_RUST`` is 1 (CI).
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import os
 import types
 
 import numpy as np
 import pytest
-from tests.render.render_helpers import curve
+from tests.render.render_helpers import WL, curve, plane, settings, small_camera
 
+from orss import rust_core
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_ZENITH_EDGES_DEG, TabulatedSky
 from orss.render import rust_loop, sampling, streams, tracer
@@ -27,8 +29,17 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
+from orss.render.histories import Histories
 from orss.render.intersect import make_intersector
-from orss.render.materials import BiLambertian, Lambertian, MaterialTable, constant_curve
+from orss.render.materials import (
+    BiLambertian,
+    Lambertian,
+    MaterialTable,
+    Mixture,
+    constant_curve,
+)
+from orss.render.renderer import Renderer, Tile
+from orss.render.scene import RenderScene, build_scene
 
 
 @pytest.fixture(scope="module")
@@ -215,9 +226,8 @@ def test_hit_data_and_spawned_rays_match(core: types.ModuleType) -> None:
     )  # fmt: skip
     tracing = tracer._Tracer(scene, np.array([0.0, 0.0, 1.0]), [], tracer.TraceSettings())
     index, surface = tracing.hits(origin, direction)
-    compiled = rust_loop.compile_scene(
-        core, geometry, ground_material=1, ground_class=0, n_materials=2, n_classes=2
-    )
+    two = dataclasses.replace(scene, n_classes=2)
+    compiled = rust_loop.compile_scene(core, two, [], sky_sampling=False)
     seen = np.zeros(n, np.int64)
     point = np.zeros((n, 3))
     normals = np.zeros((n, 6), np.float32)
@@ -283,3 +293,147 @@ def test_surface_sampling_matches(core: types.ModuleType, leaf: bool) -> None:
     cos_o = np.ones(n, np.float32)
     reference = tracer._bsdf_density(table, material, normals, normals, direction, cos_o)
     assert np.abs(density - reference).max() <= 1e-7
+
+
+# -- steps 7 to 9: the whole loop ---------------------------------------------------------------
+
+
+def plain_scene() -> RenderScene:
+    """Boxes, spheres with smooth normals, a leaf canopy and a mixture over the ground: every
+    kind of surface the loop supports, some shadowed, some repeated."""
+    materials = [
+        Lambertian(curve("grey", 0.2, 0.5, 0.8)),
+        Lambertian(curve("red", 0.7, 0.3, 0.1)),
+        BiLambertian(curve("r", 0.1, 0.2, 0.45), curve("t", 0.05, 0.15, 0.4)),
+        Mixture(curve("soil", 0.1, 0.2, 0.3), curve("moss", 0.05, 0.3, 0.5), 0.35),
+        Lambertian(curve("ground", 0.15, 0.2, 0.25)),
+    ]
+    ball = sphere_mesh(2)
+    placed = [
+        (*plane(1.6, 0.9, (30, 0, 0)), [2]),
+        (*plane(1.2, 1.3, (0, 20, 45), (0.3, -0.4)), [2]),
+        (box_mesh(), transform_matrix((1.0, 1.0, 0.5), (0, 0, 30)), [0]),
+        (box_mesh(), transform_matrix((-1.0, -1.0, 0.5), (0, 0, 70)), [3]),
+        (ball, transform_matrix((-1.0, 1.0, 0.6), scale=(0.6, 0.6, 0.6)), [1]),
+        (ball, transform_matrix((1.2, -1.0, 0.4), scale=(0.4, 0.4, 0.4)), [0]),
+    ]
+    instances = [
+        Instance(k, matrix, tuple(slots), k + 1, k % 3)
+        for k, (_, matrix, slots) in enumerate(placed)
+    ]
+    return build_scene(
+        [p[0] for p in placed], instances, materials, ground_material=len(materials) - 1,
+        ground_class=1, classes=("ground", "one", "two"),
+    )  # fmt: skip
+
+
+def renderer(
+    monkeypatch: pytest.MonkeyPatch, choice: str, scene: RenderScene | None = None, **kw
+) -> Renderer:
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
+    sky = kw.pop("sky", None)
+    camera = kw.pop("camera", None) or small_camera(20, 24, 0.2, view_zenith_deg=20.0)
+    values = settings(samples_per_pixel=16, seed=11, workers=1)
+    values = dataclasses.replace(values, **kw)
+    out = Renderer(
+        scene or plain_scene(), camera, 40.0, 120.0, sky if sky is not None else bases(),
+        values,
+    )  # fmt: skip
+    assert out.tracer_name == choice
+    return out
+
+
+def pairs(histories: Histories) -> dict[tuple[int, int], np.ndarray]:
+    histories.compact()
+    keys = zip(histories.pixel.tolist(), histories.pair_key.tolist(), strict=True)
+    return dict(zip(keys, histories.weight, strict=True))
+
+
+def agreement(python: Histories, rust: Histories) -> float:
+    """The share of (pixel, history) pairs of either trace whose weights agree to 1e-5
+    relative in every channel."""
+    a, b = pairs(python), pairs(rust)
+    both = a.keys() & b.keys()
+    one = np.array([a[k] for k in both])
+    two = np.array([b[k] for k in both])
+    close = np.abs(one - two) <= 1e-5 * np.maximum(np.abs(one), np.abs(two))
+    return np.count_nonzero(close.all(axis=1)) / len(a.keys() | b.keys())
+
+
+def symbols_by_key(histories: Histories) -> dict[int, tuple[int, ...]]:
+    rows = zip(
+        histories.key.tolist(), histories.symbols, histories.length.tolist(), strict=True
+    )
+    return {key: tuple(sorted(symbols[:length].tolist())) for key, symbols, length in rows}
+
+
+#: ways the trace is set up: each changes which numbers, rays and records there are
+VARIANTS = {
+    "defaults": {},
+    "isotropic sky": {"sky": [IsotropicSky()]},
+    "no sky sampling": {"sky_sampling": False},
+    "no split": {"shadow_splits": 1},
+    "sixteen ways": {"shadow_splits": 16, "samples_per_pixel": 8},
+    "not a power of two": {"samples_per_pixel": 13, "samples_per_batch": 5},
+    "one sample": {"samples_per_pixel": 1},
+    "no stratification": {"stratify_pixels": False},
+    "sub-nets": {"noise_sub_nets": True, "noise_wavelength_nm": (550.0, 850.0)},
+    "noise": {"noise_wavelength_nm": (550.0, 850.0), "samples_per_pixel": 32},
+    "roulette at once": {"roulette_from": 0},
+    "one bounce": {"max_depth": 1},
+    "two tiles": {"tile_size": 13},
+    "orthographic": {"camera": Camera(16, 16, 0.3, view_zenith_deg=35.0,
+                                      projection="orthographic")},
+}  # fmt: skip
+
+
+def trace(monkeypatch: pytest.MonkeyPatch, choice: str, **kw) -> tuple[Renderer, list[Tile]]:
+    made = renderer(monkeypatch, choice, **kw)
+    return made, list(made.tiles())
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_histories_match(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    """WP-1.16d1 equality, light records and path histories: the same keys and symbols, at
+    least 99.9 % of (pixel, history) pairs with weights within 1e-5 relative."""
+    kw = {"surface_reflectance": True, **VARIANTS[variant]}
+    _, python = trace(monkeypatch, "python", **kw)
+    _, rust = trace(monkeypatch, "rust", **kw)
+    for a, b in zip(python, rust, strict=True):
+        assert agreement(a.histories, b.histories) >= 0.999
+        one, two = symbols_by_key(a.histories), symbols_by_key(b.histories)
+        shared = one.keys() & two.keys()
+        assert len(shared) >= 0.999 * len(one.keys() | two.keys())
+        assert all(one[k] == two[k] for k in shared)
+        assert b.histories.n_channels == a.histories.n_channels
+        assert b.truncated_fraction == pytest.approx(a.truncated_fraction, abs=1e-3)
+        assert b.vertices_per_path == pytest.approx(a.vertices_per_path, rel=1e-3, abs=0)
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_truth_and_noise_groups_match(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    """WP-1.16d1 equality, noise groups and truth sums: as the paths."""
+    kw = {"surface_reflectance": True, **VARIANTS[variant]}
+    _, python = trace(monkeypatch, "python", **kw)
+    _, rust = trace(monkeypatch, "rust", **kw)
+    for a, b in zip(python, rust, strict=True):
+        assert np.array_equal(a.missed, b.missed)
+        for name in ("material_id", "class_id", "instance_id"):
+            assert np.mean(getattr(a.truth, name) == getattr(b.truth, name)) >= 0.999, name
+        for name in ("material_abundance", "class_abundance", "shadow_fraction"):
+            assert np.abs(getattr(a.truth, name) - getattr(b.truth, name)).max() <= 1e-6, name
+        np.testing.assert_allclose(b.truth.height_m, a.truth.height_m, atol=1e-5, rtol=1e-6)
+        wavelengths = WL
+        np.testing.assert_allclose(
+            b.surface_reflectance(wavelengths), a.surface_reflectance(wavelengths), atol=1e-6
+        )
+        assert (a.noise is None) == (b.noise is None)
+        if a.noise is not None:
+            for one, two in ((a.noise.k_dir, b.noise.k_dir), (a.noise.k_sky, b.noise.k_sky)):
+                near = np.abs(one - two) <= 1e-5 * np.abs(one) + 1e-9
+                assert np.mean(near | (np.isnan(one) & np.isnan(two))) >= 0.999
