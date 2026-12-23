@@ -143,7 +143,8 @@ def test_every_code_is_documented() -> None:
     text = (REPO / "docs" / "guides" / "error-codes.md").read_text("utf-8")
     missing = sorted(c for c in codes if f"| `{c}` |" not in text)
     assert not missing, f"docs/guides/error-codes.md does not list the codes {missing}"
-    rows = [line for line in text.splitlines() if line.startswith("| `")]
+    listed = text[text.index("\n## ") :]  # after the table of fields
+    rows = [line for line in listed.splitlines() if line.startswith("| `")]
     assert len(rows) == len(codes)
     # no reStructuredText left in the page
     leftovers = [line for line in rows if ":class:" in line or ":" + "mod:" in line or "``" in line]
