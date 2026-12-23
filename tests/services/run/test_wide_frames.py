@@ -81,26 +81,20 @@ def test_a_narrow_frame_never_asks_for_view_tables(
     assert provenance.extra["view_geometry"]["atmosphere_path"] == "one view for the whole frame"
 
 
-def test_each_pixel_of_a_wide_run_has_its_own_view(write_run: RunWriter, tmp_path: Path) -> None:
-    """A drone 35 degrees off nadir over uniform ground with surroundings like it, against a
-    solution of the atmosphere at each pixel's own angles. 1 percent: the renderer's sky light
-    at 512 samples is within 0.3 percent (standard error), the views differ by several."""
-    pixels = 8
-    sensor = sensor_document(
-        pixels=pixels, gsd_m=12.0, altitude_m=120.0, view_zenith_deg=35.0, view_azimuth_deg=270.0
-    )
-    around = {"name": "same", "reflectance": REFLECTANCE}
-    radiance, provenance, _, run = _run(
-        write_run, tmp_path / "out", sensor, samples_per_pixel=512, surroundings=around
-    )
-    assert provenance.extra["view_geometry"]["atmosphere_path"].startswith("each pixel")
-
+def _against_each_pixels_own_view(
+    radiance: NDArray[np.float64],
+    run: Path,
+    pixels: list[tuple[int, int]],
+    rtol: float,
+) -> None:
+    """Uniform ground with surroundings like it, against a solution of the atmosphere at each
+    pixel's own angles."""
     bundle, _ = load_run(run)
     plan = plan_module.plan_run(bundle, run.parent)
     camera = renderer_module.render_camera(plan.camera)
     setup = plan.atmosphere
     nm = plan.grid.wavelength_nm
-    for row, col in [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)]:
+    for row, col in pixels:
         seen = pixel_geometry(camera, slice(row, row + 1), 0.0, 45.0, 90.0)
         geometry = dataclasses.replace(
             setup.geometry,
@@ -122,7 +116,42 @@ def test_each_pixel_of_a_wide_run_has_its_own_view(write_run: RunWriter, tmp_pat
         environment = environment_from(tables, background, image_shape=(1, 1))
         spectrum = assemble_block(block, tables, environment).radiance_w_m2_sr_nm[0, 0]
         means = band_radiance(spectrum, plan.grid, plan.band_set).mean_radiance_w_m2_sr_nm
-        np.testing.assert_allclose(radiance[row, col], means, rtol=1e-2, atol=0)
+        np.testing.assert_allclose(radiance[row, col], means, rtol=rtol, atol=0)
+
+
+def _drone(pixels: int, gsd_m: float) -> dict[str, Any]:
+    """35 degrees off nadir from 120 m."""
+    return sensor_document(
+        pixels=pixels, gsd_m=gsd_m, altitude_m=120.0, view_zenith_deg=35.0, view_azimuth_deg=270.0
+    )
+
+
+def test_each_pixel_of_a_wide_run_has_its_own_view(write_run: RunWriter, tmp_path: Path) -> None:
+    """1 percent: the renderer's sky light at 512 samples is within 0.3 percent (standard
+    error), the views differ by several."""
+    around = {"name": "same", "reflectance": REFLECTANCE}
+    radiance, provenance, _, run = _run(
+        write_run, tmp_path / "out", _drone(8, 12.0), samples_per_pixel=512, surroundings=around
+    )
+    assert provenance.extra["view_geometry"]["atmosphere_path"].startswith("each pixel")
+    _against_each_pixels_own_view(radiance, run, [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)], 1e-2)
+
+
+def test_a_wide_blurred_run_takes_the_views_over_its_margin(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """The margin traced for the blur moves the pixels of the frame: control points laid over
+    the frame alone would give each the view of a pixel a margin away, several degrees off.
+    5 percent off here. 1 percent: the blur of so smooth an image changes it by 0.25 percent."""
+    sensor = _drone(8, 250.0)
+    sensor["platform"]["altitude_m"] = 3000.0  # above enough air for the view to matter
+    sensor["optics"]["blur"] = {"type": "parts", "gaussian_px": 0.8}
+    around = {"name": "same", "reflectance": REFLECTANCE}
+    radiance, provenance, _, run = _run(
+        write_run, tmp_path / "out", sensor, samples_per_pixel=512, surroundings=around
+    )
+    assert provenance.extra["blur"]
+    _against_each_pixels_own_view(radiance, run, [(0, 0), (0, 7), (7, 0), (7, 7), (4, 4)], 1e-2)
 
 
 def test_a_frame_seen_beyond_70_degrees_is_refused(write_run: RunWriter, tmp_path: Path) -> None:
