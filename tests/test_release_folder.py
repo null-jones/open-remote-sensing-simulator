@@ -1,4 +1,4 @@
-"""WP-2.14c: the built release folder works on its own.
+"""WP-2.14c: the built release folder works on its own, also ``orss studio`` and a job.
 
 Builds the folder for this system, unpacks the archive at another path (with a space and a
 non-ASCII letter), removes the build, and uses what is left with an empty environment: no uv
@@ -8,6 +8,7 @@ built Studio (mise run studio-build), and uv's cache or a network. Some minutes.
 
 import json
 import os
+import re
 import shutil
 import socket
 import stat
@@ -226,4 +227,124 @@ def test_the_folder_serves_the_studio(moved: Path, empty: dict[str, str], tmp_pa
     finally:
         server.terminate()
         server.wait(timeout=30)
+    assert _snapshot(moved) == before
+
+
+class _Studio:
+    """``orss studio --no-browser`` of the folder, and the address it prints."""
+
+    def __init__(self, command: list[str], env: dict[str, str], cwd: Path, log: Path) -> None:
+        self.log = log
+        with log.open("w") as sink:
+            self.process = subprocess.Popen(command, env=env, cwd=cwd, stdout=sink, stderr=sink)
+
+    def address(self) -> str:
+        end = time.monotonic() + 180
+        while True:
+            found = re.search(r"http://127\.0\.0\.1:\d+/\?token=\S+", self.log.read_text())
+            if found:
+                return found.group()
+            assert self.process.poll() is None, self.log.read_text()
+            assert time.monotonic() < end, self.log.read_text()
+            time.sleep(0.2)
+
+
+def _call(url: str, cookie: str, body: object = None, method: str = "") -> object:
+    request = urllib.request.Request(  # noqa: S310 - our own server
+        url,
+        data=None if body is None else json.dumps(body).encode(),
+        method=method or ("GET" if body is None else "POST"),
+        headers={"Cookie": cookie, "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as answer:  # noqa: S310
+        return json.loads(answer.read())
+
+
+def _cookie(address: str) -> str:
+    """What a browser gets for the one-time address."""
+    with urllib.request.urlopen(address, timeout=60) as answer:  # noqa: S310
+        return str(answer.headers["Set-Cookie"]).partition(";")[0]
+
+
+@pytest.mark.slow
+@pytest.mark.external
+def test_orss_studio_from_the_read_only_folder_runs_a_job_and_quits(
+    moved: Path, empty: dict[str, str], tmp_path: Path
+) -> None:
+    before = _snapshot(moved)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    started = time.monotonic()
+    studio = _Studio(
+        [str(moved / "orss"), "studio", "--no-browser", "--port", str(port)],
+        empty,
+        tmp_path,
+        tmp_path / "studio.log",
+    )
+    try:
+        address = studio.address()
+        sys.stdout.write(f"studio answered after {time.monotonic() - started:.1f} s\n")
+        cookie = _cookie(address)
+        base = address.partition("/?")[0] + "/api/v1"
+        assert Path(empty["HOME"], "ORSS").is_dir()  # the workspace of an installed ORSS
+
+        # a second start, by the other launcher, finds the one that runs
+        again = _run([str(moved / "orss-studio"), "--no-browser"], empty, tmp_path, 120)
+        assert f"127.0.0.1:{port}/?token=" in again.stderr
+
+        _call(f"{base}/projects", cookie, {"slug": "flat", "name": "Flat"})
+        for kind, name in (("scene", "flat_site"), ("run", "flat_site_sentinel2")):
+            example = _call(f"{base}/examples/{kind}/{name}", cookie)
+            assert isinstance(example, dict)
+            url = f"{base}/projects/flat/documents/{kind}/{name}"
+            _call(url, cookie, {"content": example["text"]}, "PUT")
+        job = _call(
+            f"{base}/projects/flat/jobs",
+            cookie,
+            {
+                "operation": "render.run",
+                "parameters": {"preview": True},
+                "run_name": "flat_site_sentinel2",
+            },
+        )
+        assert isinstance(job, dict)
+        end = time.monotonic() + 600
+        while job["state"] not in ("succeeded", "failed", "cancelled"):
+            assert time.monotonic() < end, job
+            time.sleep(1)
+            found = _call(f"{base}/jobs/{job['job_id']}", cookie)
+            assert isinstance(found, dict)
+            job = found
+        assert job["state"] == "succeeded", job
+        sys.stdout.write(f"job done after {time.monotonic() - started:.1f} s\n")
+
+        said = _call(f"{base}/studio/quit", cookie, {})
+        assert said == {"quit": True, "running_jobs": 0}
+        assert studio.process.wait(timeout=60) == 0, studio.log.read_text()
+    finally:
+        if studio.process.poll() is None:
+            studio.process.terminate()
+            studio.process.wait(timeout=30)
+    assert _snapshot(moved) == before
+
+
+@pytest.mark.slow
+@pytest.mark.external
+def test_data_list_names_the_users_data_folder(
+    moved: Path, empty: dict[str, str], tmp_path: Path
+) -> None:
+    before = _snapshot(moved)
+    listed = _run([str(moved / "orss"), "data", "list"], empty, tmp_path).stdout
+    home = Path(empty["HOME"])
+    data = (
+        home / "Library" / "Application Support" / "ORSS"
+        if sys.platform == "darwin"
+        else home / ".local" / "share" / "orss"
+    )
+    folders = re.findall(r"data folder: (.+)", listed)
+    assert folders, listed
+    assert all(Path(folder).is_relative_to(data) for folder in folders), listed
+    assert "checkout" not in listed
+    assert str(_ROOT) not in listed
     assert _snapshot(moved) == before
