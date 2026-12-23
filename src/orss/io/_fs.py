@@ -23,6 +23,9 @@ Writers:
   not exist. A writer that fails removes everything it created, including the backup, unless
   that would lose the only copy of the old data, in which case it restores it (or, if it
   cannot, leaves the backup and names it in the error);
+* a writer killed between the two renames leaves the old directory only as the backup, whose
+  16 hex digits begin with the writer's process id; the next overwrite of that name, once no
+  such process runs, puts it back and logs a warning;
 * every operating-system failure is raised as :class:`~orss.errors.ProductWriteError`.
 
 Readers open files without following a final symlink, check that they are regular files,
@@ -34,6 +37,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import io
+import logging
 import os
 import re
 import secrets
@@ -87,6 +91,7 @@ _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_BINARY = getattr(os, "O_BINARY", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)  # opening a FIFO must not wait for a writer
 _COMMIT_ATTEMPTS = 16
+_LOG = logging.getLogger(__name__)
 _EXISTS_ERRNOS = (errno.EEXIST, errno.ENOTEMPTY, errno.EISDIR, errno.ENOTDIR)
 
 
@@ -270,8 +275,10 @@ def _refuse_all(_path: Path) -> str | None:
     return "this writer was not told which directories it may replace"
 
 
-def _temp_name(name: str, suffix: str) -> str:
-    return f".{name}.{secrets.token_hex(8)}.{suffix}"
+def _temp_name(name: str, suffix: str, *, writer: int | None = None) -> str:
+    """A hidden sibling's name; ``writer`` (a process id) is kept in its first 8 hex digits."""
+    token = secrets.token_hex(8) if writer is None else f"{writer:08x}{secrets.token_hex(4)}"
+    return f".{name}.{token}.{suffix}"
 
 
 def _wrap(exc: BaseException, target: Path) -> BaseException:
@@ -299,6 +306,33 @@ def _fsync_tree(root: Path) -> None:
         for filename in filenames:
             _fsync_path(Path(dirpath) / filename, directory=False)
         _fsync_path(Path(dirpath), directory=True)
+
+
+def _put_back(target: Path, replaceable: Replaceable) -> None:
+    """Put back the old directory that a writer killed between its two renames left aside."""
+    if os.path.lexists(target):
+        return
+    left_by = re.compile(rf"\.{re.escape(target.name)}\.([0-9a-f]{{8}})[0-9a-f]{{8}}\.old")
+    found = [
+        path
+        for path in target.parent.iterdir()
+        if (match := left_by.fullmatch(path.name))
+        and not _os.process_alive(int(match[1], 16))  # a live writer is between its renames
+        and not _os.is_link_path(path)
+        and path.is_dir()
+    ]
+    for old in sorted(found, key=lambda path: path.stat().st_mtime_ns, reverse=True):
+        try:
+            _check_replaceable(old, replaceable, target)
+        except OrssError:
+            continue
+        _os.rename(old, target)
+        _LOG.warning(
+            "put back %s, which an interrupted write had left as %s",
+            _os.shown(target),
+            _os.shown(old),
+        )
+        return
 
 
 @contextlib.contextmanager
@@ -334,6 +368,8 @@ def atomic_directory(
     parent = _resolve_parent(directory)
     target = parent / name
     with _os_errors(f"cannot inspect {_os.shown(target)}"):
+        if overwrite:
+            _put_back(target, accept)
         if _check_existing(target, want_dir=True, overwrite=overwrite):
             _refuse_working_directory(target)
             _check_replaceable(target, accept, target)
@@ -420,7 +456,7 @@ def _commit_directory(
                 raise
             return
         _refuse_working_directory(target)
-        backup = target.parent / _temp_name(target.name, "old")
+        backup = target.parent / _temp_name(target.name, "old", writer=os.getpid())
         try:
             _os.rename(target, backup)
         except FileNotFoundError:

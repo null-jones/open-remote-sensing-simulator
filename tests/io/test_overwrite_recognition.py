@@ -349,3 +349,23 @@ def test_envi_bundle_with_a_hidden_file_is_not_replaced(tmp_path: Path) -> None:
     (bundle / ".DS_Store").write_bytes(b"\x00")
     read_envi(bundle)
     _refused_envi(tmp_path, bundle, match="more than the three files")
+
+
+@pytest.mark.parametrize("alive", [False, True])
+def test_the_next_overwrite_puts_back_what_a_killed_writer_left_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, alive: bool
+) -> None:
+    """WP-2.14e: killed between the two renames, the old product is only under a hidden name.
+    A writer that is still running is between them itself and is left alone."""
+    _old_product(tmp_path)
+    (tmp_path / "t").rename(tmp_path / ".t.0000109200000000.old")
+    monkeypatch.setattr(fs._os, "process_alive", lambda _: alive)
+
+    def write() -> None:
+        with fs.atomic_directory(tmp_path, "t", overwrite=True, replaceable=accepts_marked):
+            raise KeyboardInterrupt  # before the new product is put in place
+
+    with pytest.raises(KeyboardInterrupt):
+        write()
+    assert (tmp_path / "t").is_dir() is not alive
+    assert ("put back" in caplog.text) is not alive
