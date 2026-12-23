@@ -58,11 +58,12 @@ def test_it_is_on_by_default_in_the_users_cache(
 ) -> None:
     monkeypatch.delenv("ORSS_TABLE_CACHE", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # where Windows keeps caches
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     root = table_cache_root()
     assert root is not None
     assert root.is_relative_to(tmp_path)
-    assert root.parts[-2] == "orss"
+    assert "orss" in [p.lower() for p in root.parts]
     first = compute()
     assert len(entries(root)) == 1
     assert compute() == first
@@ -122,6 +123,7 @@ def test_a_changed_request_is_another_entry(
 
 def test_the_cache_folder_may_be_named_with_a_tilde(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HOME", "/somewhere")
+    monkeypatch.setenv("USERPROFILE", "/somewhere")  # the home directory on Windows
     monkeypatch.setenv("ORSS_TABLE_CACHE", "~/x")
     assert table_cache_root() == Path("/somewhere/x")
 

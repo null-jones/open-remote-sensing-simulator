@@ -21,9 +21,10 @@ import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal, cast
 
+from orss import _os
 from orss.errors import (
     InvalidArgumentError,
     InvalidCursorError,
@@ -229,9 +230,11 @@ def _is_file_below(base: Path, relative: str) -> bool:
     walked = base
     if not parts or ".." in parts or PurePosixPath(relative).is_absolute():
         return False
+    if PureWindowsPath(relative).drive:  # 'C:/x' joined to a folder leaves it on Windows
+        return False
     for part in parts:
         walked = walked / part
-        if walked.is_symlink():
+        if _os.is_link_path(walked):
             return False
     return walked.is_file()
 
@@ -1360,7 +1363,9 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
             view = layout.documents_dir(kind) / f"{name}.yaml"
             try:
                 actual = (
-                    view.read_text("utf-8") if view.is_file() and not view.is_symlink() else None
+                    view.read_text("utf-8")
+                    if view.is_file() and not _os.is_link_path(view)
+                    else None
                 )
             except (OSError, UnicodeDecodeError):
                 actual = None

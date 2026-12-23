@@ -17,6 +17,7 @@ from typing import Literal
 
 from pydantic import JsonValue, ValidationError
 
+from orss import _os
 from orss.errors import JobCancelledError, JobError, SpecError, UnsafeJobOutputError
 from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import MAX_OUTCOME_BYTES, JobRecord, OutcomeFile
@@ -92,7 +93,7 @@ def prepare_output_dir(record: JobRecord, jobs_root: Path) -> tuple[Path | None,
         if str(expected) != record.output_dir:
             raise UnsafeJobOutputError(
                 f"output directory {record.output_dir!r} does not match the project layout "
-                f"{str(expected)!r}"
+                f"{_os.shown(expected)}"
             )
         if record.project_id is not None and current_project_id(record.project_root) != (
             record.project_id
@@ -113,7 +114,7 @@ def prepare_output_dir(record: JobRecord, jobs_root: Path) -> tuple[Path | None,
                 "of its own"
             )
     except BaseException:
-        os.close(fd)
+        _os.close(fd)
         raise
     return path, fd
 
@@ -172,7 +173,7 @@ def run_job(jobs_dir: str, job_id: str, lock_fd: int | None = None) -> int:
     finally:
         if fd is not None:
             with contextlib.suppress(OSError):
-                os.close(fd)
+                _os.close(fd)
     outcome = OutcomeFile(kind=kind, result=result, error=error, finished_utc=utc_now())
     text = outcome.model_dump_json()
     if len(text.encode("utf-8")) > MAX_OUTCOME_BYTES:

@@ -3,13 +3,10 @@
 Commands only parse arguments, call a service function and format its result.
 """
 
-import contextlib
 import json
 import os
 import secrets
 import shlex
-import signal
-import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -20,7 +17,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from orss import __version__
+from orss import __version__, _os
 from orss._folders import workspace_dir
 from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
@@ -564,9 +561,7 @@ def build_app(
             run_studio(
                 workspace,
                 say=lambda line: typer.echo(line, err=True),
-                ask=(lambda question: typer.confirm(question, err=True))
-                if sys.stdin.isatty()
-                else None,
+                ask=_ask if _os.person_to_ask() else None,
                 port=port,
                 browse=browser,
                 print_address=print_address,
@@ -589,7 +584,7 @@ def build_app(
         if out is None:
             typer.echo(render_openapi(), nl=False)
         else:
-            out.write_text(render_openapi(), encoding="utf-8")
+            out.write_text(render_openapi(), encoding="utf-8", newline="\n")
 
     @app.command()
     def mcp(
@@ -717,29 +712,13 @@ def _supervise(command: list[str], again: list[str]) -> int:
     """Run the build in its own process, so that a crash of the renderer (or the system
     killing it for memory) still ends in a line that says what happened and how to go on.
 
-    The child has a process group of its own and is sent this process's SIGHUP, SIGINT and
-    SIGTERM, once each, whether they were sent here alone or typed at the terminal.
+    On macOS and Linux the child has a process group of its own and is sent this process's
+    SIGHUP, SIGINT and SIGTERM; see :func:`orss._os.run_apart`.
     """
-    child = subprocess.Popen(  # noqa: S603
-        command, env={**os.environ, _BUILDING: "1"}, process_group=0
-    )
-
-    def forward(number: int, _: object) -> None:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(child.pid, number)
-
-    before = {}
-    try:
-        for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-            if signal.getsignal(number) is not signal.SIG_IGN:  # nohup asks to be let be
-                before[number] = signal.signal(number, forward)
-        code = child.wait()
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
-    if code >= 0:
+    code = _os.run_apart(command, {**os.environ, _BUILDING: "1"})
+    name = _os.ended_by(code)
+    if name is None:
         return code
-    name = signal.Signals(-code).name
     typer.echo(
         f"error: the build process was ended by {name} (a crash in the renderer, too little "
         "memory, or a kill); the finished chips are kept. Resume with:\n  orss "
@@ -1121,7 +1100,7 @@ def _new_scene(
         if library is not None:
             install_assets(built.document, library, out.parent)
         try:
-            with out.open("x", encoding="utf-8") as stream:
+            with out.open("x", encoding="utf-8", newline="\n") as stream:
                 stream.write(built.text)
         except FileExistsError:  # made since it was looked for
             typer.echo(taken, err=True)
@@ -1138,6 +1117,33 @@ def _new_scene(
 app = build_app()
 
 
+def _ask(question: str) -> bool:
+    """Ask a yes-or-no question. The end of the input is a "no"; Ctrl+C still stops."""
+    try:
+        return typer.confirm(question, err=True)
+    except typer.Abort as exc:  # raised for both: the cause tells them apart
+        if isinstance(exc.__context__, KeyboardInterrupt):
+            raise exc.__context__ from None
+        typer.echo("", err=True)
+        return False
+
+
+def _open_standard_streams() -> None:
+    """Give a process started without standard input or output (``pythonw``, a service,
+    ``>&-``) the null device: writing to none would fail, and a file opened next would be
+    given the free descriptor and receive what is meant for the terminal."""
+    for descriptor in (0, 1, 2):
+        try:
+            os.fstat(descriptor)
+        except OSError:
+            os.open(os.devnull, os.O_RDWR)  # takes the lowest free descriptor: this one
+    for name, mode in (("stdin", "r"), ("stdout", "w"), ("stderr", "w")):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, mode, encoding="utf-8"))  # noqa: PTH123, SIM115
+
+
 def main() -> None:
     """Console-script entry point."""
+    _open_standard_streams()
+    _os.utf8_output()
     app()

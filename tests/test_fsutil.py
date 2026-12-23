@@ -1,10 +1,10 @@
 """WP-1.8c item 10: ``orss._fsutil`` is dependency-free and its atomic writes behave."""
 
 import errno
-import fcntl
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -153,7 +153,7 @@ def test_read_untrusted_bounds_and_refusals(tmp_path: Path) -> None:
 def test_check_path_arg_refuses_unusable_paths(value: object) -> None:
     with pytest.raises(InvalidProductError):
         _fsutil.check_path_arg(value, "root")
-    assert _fsutil.check_path_arg(Path("a") / "x", "root") == "a/x"
+    assert _fsutil.check_path_arg(Path("a") / "x", "root") == str(Path("a") / "x")
 
 
 # ---------------------------------------------------------------------- WP-1.8f item 10
@@ -252,8 +252,36 @@ def _open_descriptors() -> int:
     return sum(1 for _ in Path("/dev/fd").iterdir())
 
 
-@pytest.mark.skipif(os.name != "posix", reason="needs flock")
+_HOLD = """
+import sys, time
+from pathlib import Path
+from orss import _fsutil
+assert _fsutil.try_lock(Path(sys.argv[1])) is not None
+print("held", flush=True)
+time.sleep(120)
+"""
+
+
 class TestTryLock:
+    def test_another_process_is_refused_and_a_killed_holder_frees_it(self, tmp_path: Path) -> None:
+        """WP-2.14e: a real lock on every platform (``flock``, ``LockFileEx``)."""
+        path = tmp_path / "lock"
+        holder = subprocess.Popen(
+            [sys.executable, "-c", _HOLD, str(path)], stdout=subprocess.PIPE, text=True
+        )
+        try:
+            assert holder.stdout is not None
+            assert holder.stdout.readline() == "held\n"
+            assert _fsutil.try_lock(path) is None
+        finally:
+            holder.kill()
+            holder.communicate()
+        deadline = time.monotonic() + 30  # Windows frees a dead process's locks soon after
+        while (held := _fsutil.try_lock(path)) is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert held is not None
+        os.close(held)
+
     def test_a_held_lock_is_none_until_it_is_let_go(self, tmp_path: Path) -> None:
         held = _fsutil.try_lock(tmp_path / "lock")
         assert held is not None
@@ -264,10 +292,13 @@ class TestTryLock:
         assert again is not None
         os.close(again)
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="flock is POSIX only")
     @pytest.mark.parametrize("code", [errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.EINVAL])
     def test_a_failing_flock_is_raised_and_leaves_no_descriptor(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
     ) -> None:
+        import fcntl
+
         def fails(*_: object) -> None:
             raise OSError(code, os.strerror(code))
 
@@ -278,9 +309,12 @@ class TestTryLock:
         assert raised.value.errno == code
         assert _open_descriptors() == before
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="flock is POSIX only")
     def test_an_interrupted_flock_is_tried_again(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        import fcntl
+
         calls: list[int] = []
 
         def interrupted_once(*_: object) -> None:

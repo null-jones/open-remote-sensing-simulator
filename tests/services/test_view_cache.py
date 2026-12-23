@@ -156,8 +156,10 @@ def test_by_default_it_is_in_the_users_cache_folder(
     monkeypatch.delenv("ORSS_VIEW_CACHE", raising=False)
     monkeypatch.delenv("ORSS_TABLE_CACHE")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # where Windows keeps caches
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     root = view_cache.view_cache_root()
     assert root is not None
     assert root.is_relative_to(tmp_path)
-    assert root.parts[-2:] == ("orss", "view")
+    assert root.parts[-1] == "view"
+    assert "orss" in [p.lower() for p in root.parts]

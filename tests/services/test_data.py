@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -429,7 +430,17 @@ def test_remove_refuses_a_linked_folder(server: Script, root: Path, tmp_path: Pa
     assert sorted(p.name for p in moved.iterdir()) == sorted(CONTENT)
 
 
-@pytest.mark.parametrize("make", ["link", "fifo", "folder"])
+@pytest.mark.parametrize(
+    "make",
+    [
+        "link",
+        pytest.param(
+            "fifo",
+            marks=pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Windows has no FIFOs"),
+        ),
+        "folder",
+    ],
+)
 @pytest.mark.parametrize("name", ["a.bin.part", "a.bin"])
 def test_only_plain_files_are_written_or_published(
     server: Script, root: Path, tmp_path: Path, make: str, name: str
@@ -524,7 +535,7 @@ def test_import_blames_the_source(
         return real(self, mode, *args, **kwargs)  # type: ignore[call-overload]
 
     monkeypatch.setattr(Path, "open", opened)
-    with pytest.raises(DataError, match=f"cannot read {tmp_path / 'a.bin'}"):
+    with pytest.raises(DataError, match=re.escape(f"cannot read {tmp_path / 'a.bin'}")):
         import_data("tiny", tmp_path, catalogue(server), root=root)
 
 

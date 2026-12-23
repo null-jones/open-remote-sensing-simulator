@@ -1,11 +1,12 @@
 """Advisory locks between processes that share a folder."""
 
-import fcntl
 import os
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+
+from orss import _os
 
 __all__ = ["held"]
 
@@ -21,12 +22,10 @@ def held(path: Path, taken: Callable[[str], None], *, remove: bool = False) -> I
     dies. With ``remove`` the file is deleted on release.
     """
     while True:
-        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            owner = os.pread(descriptor, 32, 0).decode(errors="replace").strip()
-            os.close(descriptor)
+        descriptor = _os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        if not _os.lock(descriptor):
+            owner = _os.pread(descriptor, 32, 0).decode(errors="replace").strip()
+            _os.close(descriptor)
             taken(owner or "unknown")
             time.sleep(_PAUSE_S)
             continue
@@ -34,14 +33,15 @@ def held(path: Path, taken: Callable[[str], None], *, remove: bool = False) -> I
             current = path.stat().st_ino
         except FileNotFoundError:
             current = None
-        if current == os.fstat(descriptor).st_ino:
+        if current == _os.fstat(descriptor).st_ino:
             break
-        os.close(descriptor)  # its holder removed it as we locked it
+        _os.close(descriptor)  # its holder removed it as we locked it
     try:
         os.ftruncate(descriptor, 0)
-        os.pwrite(descriptor, str(os.getpid()).encode(), 0)
+        _os.pwrite(descriptor, str(os.getpid()).encode(), 0)
         yield
     finally:
         if remove:
-            path.unlink(missing_ok=True)
-        os.close(descriptor)
+            _os.remove_locked(descriptor, path)
+        else:
+            _os.close(descriptor)

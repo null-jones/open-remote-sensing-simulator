@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from orss import _os
 from orss._fsutil import atomic_write, read_untrusted
 from orss.errors import SpecValidationError, TargetExistsError, UnsafePathError
 from orss.scene.spec.models import MAX_SCENE_OBJECTS, SceneSpec, TableLayout
@@ -174,7 +175,7 @@ def import_table(source: Path, folder: Path) -> ImportedTable:
     digest = hashlib.sha256(data).hexdigest()
     name = f"{_stem(source)}.{digest[:_HASH_CHARS]}.csv"
     target = folder / TABLES_FOLDER
-    if target.is_symlink():
+    if _os.is_link_path(target):
         raise UnsafePathError(f"{TABLES_FOLDER!r} beside the scene is a symbolic link")
     try:
         target.mkdir(exist_ok=True)

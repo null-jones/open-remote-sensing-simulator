@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 import os
 import re
-import stat
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, Any
 
+from orss import _os
 from orss.errors import GasBuildError
 
 __all__ = ["HOST", "HitranClient", "NoLinesError", "key_file_path", "read_api_key"]
@@ -51,8 +51,7 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
     if not value:
         file = key_file_path() if path is None else path
         try:
-            mode = file.stat().st_mode
-            if stat.S_IMODE(mode) & 0o077:
+            if _os.others_can_read(file):
                 raise GasBuildError(
                     f"{file} can be read by other users; run: chmod 600 {file}"
                 )  # fmt: skip
@@ -115,7 +114,7 @@ class HitranClient:
                 with part.open("wb") as out:
                     while chunk := response.read(_CHUNK):
                         out.write(chunk)
-            part.replace(target)  # type: ignore[arg-type]
+            _os.replace(part, target)  # type: ignore[arg-type]
             return b"", ""
         except urllib.error.HTTPError as exc:
             try:
