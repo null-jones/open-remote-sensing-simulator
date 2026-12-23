@@ -1,5 +1,6 @@
-//! The loop of `orss.render.tracer.trace_block` for plain scenes: opaque Lambertian surfaces,
-//! leaves and mixtures on the flat ground and instanced meshes. The same numbers are drawn for
+//! The loop of `orss.render.tracer.trace_block` for opaque Lambertian surfaces, leaves,
+//! mixtures, texture maps and layered surfaces (whose fractions and picks the caller works out)
+//! on the flat ground and instanced meshes. The same numbers are drawn for
 //! the same (pixel, sample, bounce, purpose), in the same order of operations.
 //!
 //! It does not trace rays itself. A [`Tile`] is a machine that stops at each batch of rays:
@@ -319,6 +320,16 @@ pub struct Traced {
 
 /// What a caller holds for each ray asked about: the ray, the hit and their copies, bytes.
 const CALLER_BYTES_PER_RAY: usize = 150;
+
+/// How far the area fractions of a hit may be from adding up to 1: far above the rounding of
+/// the sum of any number of materials, far below a share that could be seen.
+const FRACTION_SUM_TOLERANCE: f64 = 1e-6;
+
+/// The picks the caller answers at a time (`orss.render.rust_loop.PICKS_AT_A_TIME`), and what it
+/// holds meanwhile per pick and material of the widest surface: the fractions copied out for the
+/// pick, their running sum and the comparison with it, bytes.
+const PICKS_AT_A_TIME: usize = 1 << 16;
+const CALLER_BYTES_PER_PICK_AND_MATERIAL: usize = 24;
 
 /// One block of pixels being traced.
 pub struct Tile {
@@ -757,21 +768,37 @@ impl Tile {
             + self.pixel_net.bytes()
             + self.direction_net.bytes()
             + self.sky_net.bytes()
+            + self.pick_net.as_ref().map_or(0, Net::bytes)
             + paths(&self.paths)
             + paths(&self.vertex_symbols)
             + vec_bytes(&self.at_vertex)
             + vec_bytes(&self.rays)
             + vec_bytes(&self.ray_of)
             + self.rays.len() * CALLER_BYTES_PER_RAY
-            + vec_bytes(&self.fractions)
+            + self.fraction_bytes()
             + vec_bytes(&self.splits.spans)
             + vec_bytes(&self.splits.parts)
             + 2 * (vec_bytes(&self.request.points_m)
-                + vec_bytes(&self.request.face)
-                + vec_bytes(&self.request.instance)
                 + vec_bytes(&self.request.material)
                 + vec_bytes(&self.request.source)
                 + vec_bytes(&self.request.pick))
+    }
+
+    /// The area fractions and what goes with them: the core's copy and the caller's array it was
+    /// copied from, and while a request waits for its answer what the caller makes of it (the
+    /// weights of each surface and the one array they go into, the rows picked and the core's
+    /// copy of those, and the fractions of one piece of the picks).
+    fn fraction_bytes(&self) -> usize {
+        let held = 2 * vec_bytes(&self.fractions);
+        if self.stage != Stage::Layers {
+            return held;
+        }
+        let width = self.scene.layers.width();
+        let picks = self.request.pick.len();
+        let answered = self.request.points_m.len() * width * size_of::<f64>();
+        let picked = picks * size_of::<i64>();
+        let piece = picks.min(PICKS_AT_A_TIME) * width * CALLER_BYTES_PER_PICK_AND_MATERIAL;
+        held + 2 * (answered + picked) + piece
     }
 
     /// What [`Tile::finish`] and the copy of its result add: the merged table twice (the
@@ -847,8 +874,6 @@ impl Tile {
     fn ask_layers(&mut self) {
         let request = &mut self.request;
         request.points_m.clear();
-        request.face.clear();
-        request.instance.clear();
         request.material.clear();
         request.source.clear();
         request.pick.clear();
@@ -861,8 +886,6 @@ impl Tile {
             // the ways of a split hit lie where the hit does, which comes before them
             let hit = if vertex.source as usize == i {
                 request.points_m.push(vertex.surface.point_m);
-                request.face.push(vertex.surface.face);
-                request.instance.push(vertex.surface.instance);
                 request.material.push(i64::from(vertex.surface.material));
                 request.points_m.len() as u32 - 1
             } else {
@@ -909,6 +932,14 @@ impl Tile {
         }
         if !answer.fractions.iter().all(|f| f.is_finite() && *f >= 0.0) {
             return Err(Error::Number("fractions"));
+        }
+        if width > 0
+            && !answer
+                .fractions
+                .chunks_exact(width)
+                .all(|hit| (hit.iter().sum::<f64>() - 1.0).abs() <= FRACTION_SUM_TOLERANCE)
+        {
+            return Err(Error::Sum("fractions"));
         }
         let mut picked = answer.picked.iter();
         for vertex in &mut self.at_vertex {

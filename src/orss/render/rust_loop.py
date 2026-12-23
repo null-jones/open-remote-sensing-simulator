@@ -1,4 +1,4 @@
-"""The adapter of the tracing loop in Rust (ADR-0006, WP-1.16d1): what Python works out and
+"""The adapter of the tracing loop in Rust (ADR-0006, WP-1.16d): what Python works out and
 copies in, the ray batches it answers with the intersector, and what it takes back.
 
 The Python tracer (:mod:`orss.render.tracer`) is the reference; every piece of the Rust loop is
@@ -38,6 +38,7 @@ __all__ = [
     "compile_scene",
     "hit_tables",
     "importance_row",
+    "scene_copy_bytes",
     "sky_rows",
     "supported_sky",
     "trace_block",
@@ -46,6 +47,9 @@ __all__ = [
 
 #: the most a tile of the core may hold, unless the renderer allows more
 DEFAULT_BUDGET_BYTES = 4 * 2**30
+#: how many picks :func:`answer_layers` answers at a time: each needs a copy of its hit's
+#: fractions, and a split camera hit is picked once for every way it is followed
+PICKS_AT_A_TIME = 1 << 16
 #: what :meth:`orss_core.Tile.wanted` answers
 _DONE, _HITS, _LAYERS = 0, 1, 3
 
@@ -173,7 +177,7 @@ def hit_tables(found: Hits) -> dict[str, np.ndarray]:
 
 
 def material_rows(table: MaterialTable) -> list[tuple[object, ...]]:
-    """The rows of a table of Lambertian surfaces and leaves (:func:`unsupported_features`)."""
+    """The rows of a table of Lambertian surfaces, leaves and mixtures (:func:`unsupported_features`)."""
     return [
         (kind == LEAF, first, second, mix, scale, tint, weight)
         for kind, first, second, mix, scale, tint, weight in zip(
@@ -206,6 +210,21 @@ def texture_rows(textures: Sequence[Texture]) -> tuple[list[np.ndarray], list[tu
     return images, rows
 
 
+def scene_copy_bytes(geometry: Geometry, textures: Sequence[Texture]) -> int:
+    """Bytes of the core's own copy of the geometry and the texture images of a scene
+    (:func:`compile_scene`), held for the whole run beside Python's; the other tables are
+    small. For the memory estimate of a render."""
+    faces, instances = len(geometry.v0), len(geometry.mesh_of)
+    # per face: three points (72), three normals (72), smooth (1), uvs (48) and slot (4);
+    # per mesh: its first face; per instance: two 3 x 3 matrices (144), translation (24), id
+    # (8), mesh, slot offset and class (4 each); per instance and slot: the material
+    total = 197 * faces + 4 * len(geometry.face_offset) + 188 * instances
+    total += 4 * len(geometry.material_table)
+    images = {id(t.values): t.values.size * (4 if t.table is None else 1) for t in textures}
+    # and each texture's values of the 256 levels
+    return total + sum(images.values()) + sum(1024 for t in textures if t.table is not None)
+
+
 def layer_rows(layered: LayeredSurfaces | None) -> tuple[object, ...] | None:
     """The layered surfaces for the core."""
     if layered is None:
@@ -220,14 +239,11 @@ def layer_rows(layered: LayeredSurfaces | None) -> tuple[object, ...] | None:
 class LayerHits:
     """What the loop asks about hits on layered surfaces.
 
-    ``points_m`` ``(n, 3)`` is relative to the scene's origin; ``face`` and ``instance`` are
-    -1 on the ground; ``material`` is the marker's material table row. ``source`` and ``pick``
+    ``points_m`` ``(n, 3)`` is relative to the scene's origin; ``material`` is the marker's material table row. ``source`` and ``pick``
     ``(m,)``: each pick's hit and its random number in [0, 1); empty where nothing is picked.
     """
 
     points_m: NDArray[np.float64]
-    face: NDArray[np.int64]
-    instance: NDArray[np.int64]
     material: NDArray[np.int64]
     source: NDArray[np.int64]
     pick: NDArray[np.float64]
@@ -245,17 +261,21 @@ def answer_layers(
     for at, rows, weights, _, _ in parts:
         fractions[at, : len(rows)] = weights.T
     picked = hits.material[hits.source]
-    if len(picked):
+    # where each hit stands in the part of its surface
+    place = np.full(count, -1, np.int64)
+    for at, *_ in parts:
+        place[at] = np.arange(len(at))
+    for start in range(0, len(picked), PICKS_AT_A_TIME):
+        piece = slice(start, start + PICKS_AT_A_TIME)
+        source = hits.source[piece]
         # the fractions of each hit once for every pick made there
         of_picks: list[Part] = []
         for at, rows, weights, classes, under_map in parts:
-            place = np.full(count, -1, np.int64)
-            place[at] = np.arange(len(at))
-            found = place[hits.source]
-            have = np.flatnonzero(found >= 0)
+            entry = layered.entry_of[hits.material[at[0]]]
+            have = np.flatnonzero(layered.entry_of[hits.material[source]] == entry)
             if len(have):
-                of_picks.append((have, rows, weights[:, found[have]], classes, under_map))
-        layered.pick(of_picks, picked, hits.pick)
+                of_picks.append((have, rows, weights[:, place[source[have]]], classes, under_map))
+        layered.pick(of_picks, picked[piece], hits.pick[piece])
     return fractions, picked
 
 
@@ -264,8 +284,6 @@ def _layers(tile: Any, scene: TraceScene, count: int) -> None:
     picks = tile.picks()
     hits = LayerHits(
         np.empty((count, 3)),
-        np.empty(count, np.int64),
-        np.empty(count, np.int64),
         np.empty(count, np.int64),
         np.empty(picks, np.int64),
         np.empty(picks),
@@ -306,8 +324,9 @@ def compile_scene(
 
 
 class OverBudgetError(RenderError):
-    """The tile would hold more than its byte budget in the core. The Python tracer, which has
-    no such budget, can still trace it (the renderer lets it)."""
+    """The tile would hold more than its byte budget in the core, or there is no memory for the
+    layered surfaces' answer. The Python tracer, which has no such budget, can still trace it
+    (the renderer lets it)."""
 
 
 def trace_block(
@@ -369,7 +388,13 @@ def trace_block(
                 if wanted == _DONE:
                     break
                 if wanted == _LAYERS:
-                    _layers(tile, scene, count)
+                    try:
+                        _layers(tile, scene, count)
+                    except MemoryError as error:
+                        raise OverBudgetError(
+                            f"no memory for the layered surfaces of a tile of {rows} by {cols} "
+                            "pixels in the Rust loop: use smaller tiles or fewer samples per pixel"
+                        ) from error
                     continue
                 origin = np.empty((count, 3), np.float32)
                 direction = np.empty((count, 3), np.float32)

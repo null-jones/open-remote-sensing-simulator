@@ -162,8 +162,6 @@ impl Tile {
     fn layer_request(&mut self, py: Python<'_>, out: &Bound<'_, PyDict>) -> PyResult<()> {
         let request = self.running()?.request();
         write(py, out, "points_m", request.points_m.as_flattened())?;
-        write(py, out, "face", &request.face)?;
-        write(py, out, "instance", &request.instance)?;
         write(py, out, "material", &request.material)?;
         write(py, out, "source", &request.source)?;
         write(py, out, "pick", &request.pick)

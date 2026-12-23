@@ -81,11 +81,8 @@ impl Layers {
 /// What the loop asks about the hits on layered surfaces.
 #[derive(Default)]
 pub struct Request {
-    /// Per hit: the point relative to the scene's origin, the triangle and the instance (both
-    /// -1 on the ground) and the marker's material table row.
+    /// Per hit: the point relative to the scene's origin and the marker's material table row.
     pub points_m: Vec<D3>,
-    pub face: Vec<i64>,
-    pub instance: Vec<i64>,
     pub material: Vec<i64>,
     /// Per pick to make: the hit it is made at and the random number in [0, 1). Empty where no
     /// surface picks. A split camera hit is picked at once for each way it is followed.
@@ -95,7 +92,8 @@ pub struct Request {
 
 /// The caller's answer.
 pub struct Answer {
-    /// (hits, [`Layers::width`]) area fractions, 0 beyond a surface's materials.
+    /// (hits, [`Layers::width`]) area fractions, 0 beyond a surface's materials; those of a
+    /// hit add up to 1.
     pub fractions: Vec<f64>,
     /// Per pick: the material table row picked (the marker itself where nothing is picked).
     pub picked: Vec<i64>,

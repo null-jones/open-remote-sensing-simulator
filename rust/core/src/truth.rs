@@ -1,5 +1,5 @@
-//! The truth of the camera hits (`orss.render.tracer._TruthSums`), for scenes without layers,
-//! maps or terrain: sums over each pixel's camera samples.
+//! The truth of the camera hits (`orss.render.tracer._TruthSums`), for scenes without terrain:
+//! sums over each pixel's camera samples.
 
 use crate::bsdf::Material;
 use crate::geometry::{Geometry, Ground, Surface};

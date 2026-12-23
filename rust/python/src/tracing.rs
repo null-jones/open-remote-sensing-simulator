@@ -1,5 +1,5 @@
-//! The tracing loop of plain scenes (WP-1.16d1) as Python sees it: the pieces that the tests
-//! compare against the Python tracer, and the loop itself.
+//! The pieces of the tracing loop (WP-1.16d) that the tests compare against the Python tracer
+//! one by one, and the reading of the rows Python passes to the core.
 
 use std::sync::Arc;
 
@@ -269,9 +269,7 @@ fn sky_sample(
     values.copy_from_slice(py, &v)
 }
 
-/// A material as Python passes it: whether a leaf, the two spectra (-1: none) and the weight of
-/// the second.
-/// Leaf, first and second spectrum (-1: none), mix, and the textures of the scale, tint and mix
+/// A material as Python passes it: leaf, first and second spectrum (-1: none), mix, and the textures of the scale, tint and mix
 /// maps (-1: none).
 pub(crate) type MaterialRow = (bool, i64, i64, f32, i64, i64, i64);
 
