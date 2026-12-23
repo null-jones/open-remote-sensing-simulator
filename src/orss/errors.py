@@ -1166,8 +1166,8 @@ class ProjectBusyError(ProjectError):
 
 
 class ProjectNotEmptyError(ProjectError):
-    """A project was not deleted because it holds documents or products and the caller did not
-    ask for a forced delete. Nothing was removed."""
+    """A project was not deleted because it holds documents, products or files made by hand, and
+    the caller did not ask for a forced delete. Nothing was removed."""
 
     code = "project_not_empty"
 

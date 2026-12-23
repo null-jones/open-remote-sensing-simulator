@@ -6,17 +6,24 @@ import { useOnce } from '../lib/once';
 import { navigate } from '../lib/router';
 import { useRunReport, type Report } from './report';
 
-/** Whether the saved run can be simulated as a preview, whatever its full quality can. */
-export const canPreview = (report: Report | undefined) =>
-  !!report && !report.materials_problem && report.qualities.preview.can_run;
+export type Quality = 'preview' | 'full';
 
-/** The one button that starts a preview simulation of the saved run. */
+/** Whether the saved run can be simulated at `quality`, whatever the other one can. */
+export const canRun = (report: Report | undefined, quality: Quality) =>
+  !!report && !report.materials_problem && report.qualities[quality].can_run;
+
+export const canPreview = (report: Report | undefined) => canRun(report, 'preview');
+
+/** The one place that starts a simulation of the saved run, quick unless told otherwise, always
+ * with the live picture. `before` runs first; false from it starts nothing. */
 export function useSimulate(
   slug: string,
   name: string,
   stamp: string,
   dirty: boolean,
   enabled: boolean,
+  quality: Quality = 'preview',
+  before?: () => Promise<boolean>,
 ) {
   const report = useRunReport(slug, name, stamp, enabled);
   const once = useOnce();
@@ -27,7 +34,7 @@ export function useSimulate(
           params: { path: { slug } },
           body: {
             operation: 'render.run',
-            parameters: { preview: true },
+            parameters: { preview: quality === 'preview', live_preview: true },
             run_name: name,
             inputs: [],
           },
@@ -36,10 +43,20 @@ export function useSimulate(
     onSuccess: (job) => navigate(projectHref(slug, 'runs', job.job_id)),
     onSettled: once.done,
   });
-  const ready = canPreview(report.data) && !report.error && !dirty;
+  const ready = canRun(report.data, quality) && !report.error && !dirty;
   return {
+    report: report.data,
+    /** The run could not be checked at all. */
+    unchecked: !!report.error && !report.data,
     disabled: !ready || start.isPending,
+    pending: start.isPending,
     error: start.error,
-    start: () => once.start(() => start.mutate()),
+    start: () =>
+      once.start(
+        () =>
+          void (before ? before() : Promise.resolve(true)).then((go) =>
+            go ? start.mutate() : once.done(),
+          ),
+      ),
   };
 }

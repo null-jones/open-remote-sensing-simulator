@@ -406,7 +406,9 @@ def test_the_notes_say_what_the_table_lacks() -> None:
         preview=False,
         gas_absent=setup.gas_table_absent,
     )
-    assert notes == ("The gas table lacks: NO2; H2O continuum.",)
+    assert [(n.code, n.text) for n in notes] == [
+        ("gas_table_gaps", "The gas table lacks: NO2; H2O continuum.")
+    ]
 
 
 def test_beyond_the_table_only_the_gas_is_held() -> None:
@@ -481,3 +483,24 @@ def test_scattering_is_that_of_the_cell_centre() -> None:
     assert two.path_radiance_w_m2_sr_nm == pytest.approx(
         one.path_radiance_w_m2_sr_nm, rel=1e-12, abs=0
     )
+
+
+def test_every_caveat_has_its_own_code_and_severity() -> None:
+    notes = key_notes(
+        {"paint": "illustrative: constant 0.5 typed into the document, not measured"},
+        sun_override="the scene's sun is not used",
+        no_gas_absorption=True,
+        synthetic_sun=True,
+        image_surroundings=True,
+        preview=True,
+        gas_absent=("NO2",),
+    )
+    assert {n.code: n.severity for n in notes} == {
+        "preview": "caution",
+        "typed_spectra": "caution",
+        "no_gas_absorption": "caution",
+        "gas_table_gaps": "note",
+        "synthetic_sun": "caution",
+        "surroundings": "note",
+        "sun_from_run": "note",
+    }

@@ -65,6 +65,7 @@ from orss.services.run.terrain import RunGround, load_run_ground
 from orss.services.solar import open_solar
 from orss.services.specs.acquisition import ELEVATION_TOLERANCE_M
 from orss.services.specs.crosscheck import RunBundle, load_run_bundle, read_mesh_extents
+from orss.services.specs.files import FileProblem
 from orss.services.specs.optical_range import thermal_issues
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.hashing import INPUT_HASH, hashed_form
@@ -496,9 +497,18 @@ def _compile(
     except RenderError as exc:
         message = str(exc)
         where = _object_path(bundle.scene, exc.pointer, message)
-        raise SpecValidationError(
-            [Issue("scene", where, IssueCode.UNSUPPORTED_BY_BACKEND, message)]
-        ) from exc
+        raise SpecValidationError([Issue("scene", where, _refusal_code(exc), message)]) from exc
+
+
+def _refusal_code(exc: BaseException) -> IssueCode:
+    """Why the backend refused: the code of a file it could not read (a mesh that is not there
+    is ``reference_not_found``), else that it does not support what was asked."""
+    cause: BaseException | None = exc
+    while cause is not None:
+        if isinstance(cause, FileProblem):
+            return cause.code
+        cause = cause.__cause__
+    return IssueCode.UNSUPPORTED_BY_BACKEND
 
 
 #: A band with more than this share of its response beyond the gas table is named.

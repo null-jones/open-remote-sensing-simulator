@@ -95,10 +95,15 @@ class _Model(BaseModel):
 
 
 class FieldIssue(_Model):
-    """One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong."""
+    """One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.
+
+    For a document that could not be used, ``path`` is ``<document>:<path in it>`` (for example
+    ``scene:/materials/roof``) and ``code`` the issue code (for example ``unknown_reference``).
+    """
 
     path: str
     message: str
+    code: str | None = None
 
     @field_validator("path", "message")
     @classmethod

@@ -698,7 +698,27 @@ def used_spectra(
     """What an expanded scene draws: the ids of the plain materials in use (those of layered
     surfaces and dirt included, sorted), and ``(label, spectrum, path)`` for each class named
     inside a layered surface or as dirt."""
-    used = {scene.ground.material}
+    plain, inline = _walk(scene, {scene.ground.material}, scene.objects)
+    return tuple(sorted(plain)), tuple((label, *found) for label, found in sorted(inline.items()))
+
+
+def class_spectra(scene: SceneSpec) -> dict[str, frozenset[str]]:
+    """For each label class of an expanded scene, the ids and ``class:`` labels (as in
+    :func:`used_spectra`) that its ground and objects draw."""
+    classes = {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
+    found = {}
+    for label in sorted(classes):
+        ground = {scene.ground.material} if label == scene.ground.semantic_class else set()
+        objects = {k: o for k, o in scene.objects.items() if o.semantic_class == label}
+        plain, inline = _walk(scene, ground, objects)
+        found[label] = frozenset(plain) | frozenset(inline)
+    return found
+
+
+def _walk(
+    scene: SceneSpec, used: set[str], objects: Mapping[str, SceneObject]
+) -> tuple[set[str], dict[str, tuple[SpectrumSource, tuple[str | int, ...]]]]:
+    """The plain materials and inline class spectra drawn by ``used`` and ``objects``."""
     inline: dict[str, tuple[SpectrumSource, tuple[str | int, ...]]] = {}
 
     def add(part: object, path: tuple[str | int, ...]) -> None:
@@ -709,7 +729,7 @@ def used_spectra(
         elif class_id is not None:
             inline.setdefault(f"class:{class_id}", (_class_source(class_id), (*path, "class")))
 
-    for key, obj in scene.objects.items():
+    for key, obj in objects.items():
         used.update((obj.slots or {}).values())
         if obj.material is not None:
             used.add(obj.material)
@@ -723,8 +743,7 @@ def used_spectra(
             continue
         for path, part in _parts(surface):
             add(part, ("materials", name, *path))
-    plain = tuple(sorted(n for n in used if not isinstance(scene.materials[n], LayeredMaterial)))
-    return plain, tuple((label, *found) for label, found in sorted(inline.items()))
+    return {n for n in used if not isinstance(scene.materials[n], LayeredMaterial)}, inline
 
 
 def _class_source(class_id: str) -> ClassSpectrum:

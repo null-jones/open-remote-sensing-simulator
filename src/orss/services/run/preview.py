@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from orss.errors import PreviewNotAvailableError, UnknownJobError
 from orss.services.jobs import JobRunner, JobState, JobStatus
 from orss.services.projects import open_project
+from orss.services.run.output import PRODUCT_NAME
 from orss.services.run.picture import job_picture, picture_identity
 
 __all__ = [
@@ -77,6 +78,7 @@ class LiveState(_Model):
     )
     white: float = Field(description="apparent reflectance shown as white; may change")
     updated_utc: datetime
+    quick: bool = Field(default=False, description="the run is a quick (preview) one")
     without_blur: bool = Field(
         default=False,
         description="true: the sensor has a blur that the live picture does not show; the "
@@ -90,11 +92,12 @@ class PreviewStatus(_Model):
     job_id: str
     job_state: JobState
     picture: Literal["none", "live", "final"] = Field(
-        description="none: no picture (not started, ended without success, a quick preview "
-        "run, or the live preview is off); live: a picture of the running job; final: the "
+        description="none: no picture (not started, ended without success, a run too small "
+        "to show one, or the live preview is off); live: a picture of the running job; final: the "
         "finished product's quicklook"
     )
     live: LiveState | None = None
+    product_id: str | None = Field(default=None, description="final: the finished product")
     message: str | None = Field(
         default=None, description="why there is no picture, where that would not be expected"
     )
@@ -154,7 +157,13 @@ def job_preview(
         identity = picture_identity(project_root, job.output_path)
         if identity is not None:
             render = partial(job_picture, project_root, job.output_path)
-            status = PreviewStatus(job_id=job_id, job_state=job.state, picture="final")
+            product = f"{job.output_path.removeprefix('outputs/')}/{PRODUCT_NAME}"
+            status = PreviewStatus(
+                job_id=job_id,
+                job_state=job.state,
+                picture="final",
+                product_id=product.replace("/", "~"),
+            )
             return JobPreview(status, PictureSource(f"{job_id}:{identity}", render, heavy=True))
     return _nothing(job)
 
