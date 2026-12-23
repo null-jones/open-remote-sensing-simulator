@@ -343,7 +343,7 @@ TEMP_NAME = re.compile(r"\.p\.[0-9a-f]{16}\.(tmp|old)")
 
 
 def test_hidden_work_names_follow_the_documented_pattern(tmp_path: Path) -> None:
-    """m2: the temporary and backup names that docs/products.md describes."""
+    """m2: the temporary and backup names that docs/guides/products.md describes."""
     seen = []
     write_envi(make_product(), "radiance", tmp_path, "p")
     real_rename = Path.rename

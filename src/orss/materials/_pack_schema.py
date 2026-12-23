@@ -14,7 +14,7 @@ from orss.errors import MaterialPackFormatError, PackVersionError
 PACK_FOOTER_KEY: Final = b"orss_material_pack"
 
 #: ``MAJOR.MINOR.PATCH`` of the file format this ORSS writes. A reader accepts its own MAJOR
-#: with a MINOR not greater than its own (any PATCH); see ``docs/physics/materials.md``
+#: with a MINOR not greater than its own (any PATCH); see ``docs/science/physics/materials.md``
 #: section 6 for the rule and for what each version added.
 PACK_FORMAT_VERSION: Final = "2.2.0"
 READ_MAJOR: Final = 2

@@ -10,7 +10,7 @@ import pytest
 import orss
 from orss.errors import OrssError
 
-# Subpackages named in docs/DEVELOPMENT_PLAN.md section 10 and WP-0.1 AC4.
+# Subpackages named in docs/development/DEVELOPMENT_PLAN.md section 10 and WP-0.1 AC4.
 PLANNED_SUBPACKAGES = (
     "core",
     "geo",

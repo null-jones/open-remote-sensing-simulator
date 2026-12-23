@@ -1475,6 +1475,7 @@ export interface components {
             materials_problem?: string | null;
             /** Orss Version */
             orss_version: string;
+            renderer: components["schemas"]["RendererInfo"];
         };
         /**
          * IssueInfo
@@ -2539,6 +2540,32 @@ export interface components {
             unit: string;
             /** Wavelength Nm */
             wavelength_nm: number[] | null;
+        };
+        /**
+         * RendererInfo
+         * @description Whether a simulation can start on this server.
+         */
+        RendererInfo: {
+            /**
+             * Can Simulate
+             * @description Null while the server is still trying the renderer: ask again.
+             */
+            can_simulate: boolean | null;
+            /**
+             * Code
+             * @description 'renderer_missing' or 'renderer_broken', when it cannot.
+             */
+            code?: string | null;
+            /**
+             * Command
+             * @description The command that puts it right.
+             */
+            command?: string | null;
+            /**
+             * Message
+             * @description What is wrong and what to do.
+             */
+            message?: string | null;
         };
         /**
          * RevisionInfo

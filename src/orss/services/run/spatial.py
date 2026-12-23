@@ -2,7 +2,8 @@
 
 A blurred run renders ``margin`` pixels beyond every side of the frame. Truth and the
 environment mean use the frame alone; radiance, digital numbers and the noise estimate are
-made from the whole traced image and come out frame-sized. See ``docs/design/sensor-blur.md``.
+made from the whole traced image and come out frame-sized. See
+``docs/development/design/sensor-blur.md``.
 """
 
 from __future__ import annotations

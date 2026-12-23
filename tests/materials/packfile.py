@@ -1,7 +1,7 @@
 """Helpers for the pack-file tests (WP-1.3g): read a pack file into parts, edit them, write them
 back (optionally with a recomputed content hash, as a hostile writer would), and an
 independent, pure-Python re-implementation of the content hash from the format description in
-``docs/physics/materials.md`` section 6.4 (it shares no code with ``orss.materials.pack``).
+``docs/science/physics/materials.md`` section 6.4 (it shares no code with ``orss.materials.pack``).
 """
 
 from __future__ import annotations

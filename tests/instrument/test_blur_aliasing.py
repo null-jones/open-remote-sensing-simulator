@@ -13,7 +13,7 @@ from orss.instrument import BlurModel
 
 def test_the_error_of_a_sharp_sensor_is_aliasing_and_stays_below_the_documented_size() -> None:
     """MTF 0.8 at Nyquist, rectangles down to 0.7 pixel: single pixels are off by 5 to 10 % of
-    the contrast (docs/physics/instrument.md says up to 8 %), rms 1 %; rendering 2x finer
+    the contrast (docs/science/physics/instrument.md says up to 8 %), rms 1 %; rendering 2x finer
     lowers the rms."""
     found = errors(scenes()["random shapes"], 0.8)
     rms, largest = found["kernel"]

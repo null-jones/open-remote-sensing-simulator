@@ -160,7 +160,7 @@ def test_build_syncs_the_core_extra_with_the_toolchain(script: ModuleType, tmp_p
     _program(bin_dir / "uv", f'echo "uv $* home=$CARGO_HOME" >> "{log}"')
     script.build(_environ(tmp_path, tmp_path / "shared"))
     assert log.read_text(encoding="utf-8").splitlines() == [
-        f"uv sync --locked --extra core home={tmp_path / 'shared' / 'cargo'}"
+        f"uv sync --locked --inexact --extra core home={tmp_path / 'shared' / 'cargo'}"
     ]
 
 
@@ -296,7 +296,7 @@ def test_no_task_but_setup_can_remove_the_core(repo_root: Path) -> None:
     syncing = {name for name, task in tasks.items() if "uv sync" in str(task.get("run"))}
     assert syncing == {"setup"}
     steps = tasks["setup"]["run"]
-    assert steps.index("uv sync --locked") < steps.index("python scripts/rust.py build")
+    assert steps.index("uv sync --locked --inexact") < steps.index("python scripts/rust.py build")
 
 
 def test_the_wheel_is_installed_into_the_project_environment(

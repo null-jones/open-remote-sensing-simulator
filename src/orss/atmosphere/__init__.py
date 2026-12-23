@@ -41,7 +41,7 @@
   version tag of the key and the file format).
 
 Every exception raised on purpose derives from :class:`orss.errors.AtmosphereError`. The
-physics, equations and references are in ``docs/physics/atmosphere.md``.
+physics, equations and references are in ``docs/science/physics/atmosphere.md``.
 
 The submodule holding the sun functions is named ``sun`` (not ``solar_position``) so that
 ``import orss.atmosphere.sun`` never collides with the exported function

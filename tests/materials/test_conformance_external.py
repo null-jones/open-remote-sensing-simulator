@@ -26,7 +26,8 @@ pytestmark = pytest.mark.external
 _DIR_ENV: Final = "ORSS_OPENSPECLIB_CONFORMANCE_DIR"
 
 #: Fixtures this reader deliberately accepts although the suite calls them non-conformant.
-#: ORSS is a safe consumer, not a validator (docs/physics/materials.md, section "What the reader
+#: ORSS is a safe consumer, not a validator (docs/science/physics/materials.md, section "What the
+#: reader
 #: does not check"): it does not decode columns it does not use, because decoding them costs
 #: memory and time for no benefit to the pack. Each entry maps to the reason. Everything
 #: else in the suite, 116 of 120 fixtures, is accepted or refused as the suite says.

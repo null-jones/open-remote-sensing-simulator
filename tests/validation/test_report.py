@@ -224,13 +224,13 @@ def test_a_partial_run_says_so_at_the_top(tmp_path, options):
 
 
 def test_the_report_says_up_front_what_a_pass_does_not_show(tmp_path):
-    """E: never more than was tested: no measurements, synthetic sun, no gases."""
+    """E: never more than was tested: no measurements, synthetic sun, gases need a table."""
     _run(tmp_path, "--case", PLATE, renderer=truthful)
     for name in ("report.md", "report.html"):
         text = (tmp_path / name).read_text(encoding="utf-8")
         start = text.index("What a pass does not show")
         section = text[start : text.index("This run")]
-        for words in ("measurements", "synthetic", "no gas absorption"):
+        for words in ("measurements", "synthetic", "gas table"):
             assert words in section, (name, words)
 
 
@@ -275,8 +275,8 @@ def test_no_path_user_name_or_address_of_this_machine_is_written(tmp_path):
 
 def test_scrubbing_keeps_the_sense_of_a_message():
     """F: units and names survive; only paths, names and addresses go."""
-    text = "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/specs.md at 0x7f00deadbeef"
-    assert scrub(text) == "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/specs.md at 0x..."
+    text = "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/guides/specs.md at 0x7f00deadbeef"
+    assert scrub(text) == "K_dir in W/m2/sr/nm: 3 of 4 values; see docs/guides/specs.md at 0x..."
     assert scrub(f"{REPO}/validation/l1/cases.py") == "<repository>/validation/l1/cases.py"
 
 

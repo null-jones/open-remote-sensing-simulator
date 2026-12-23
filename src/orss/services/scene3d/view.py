@@ -90,7 +90,7 @@ MAX_TRIANGLES = 15_000_000
 """Most triangles drawn, every copy counted: what the time of a frame follows."""
 MAX_STORED_TRIANGLES = 6_000_000
 """Most triangles held, a model drawn many times counted once: what memory and loading follow.
-Both were measured on an Apple M2 (see docs/http-api.md)."""
+Both were measured on an Apple M2 (see docs/guides/http-api.md)."""
 MAX_GLB_BYTES = 96 * 1024 * 1024
 MAX_TEXTURE_PX = 2048
 """Longest side of the ground texture."""
@@ -1083,7 +1083,7 @@ def _material_notice(stand_ins: set[str], problem: str | None) -> str | None:
         f"Measured materials ({listed}) are shown in placeholder greys, not their real "
         f"colours: {why}. To see them, set ORSS_MATERIAL_PACK to a saved pack, or "
         "ORSS_OPENSPECLIB_DIR to an OpenSpecLib release, where `orss serve` runs, and start "
-        "it again (docs/running.md)."
+        "it again (docs/guides/running.md)."
     )
 
 

@@ -23,6 +23,7 @@ const TITLES: Record<string, string> = {
   noise: 'Noise',
   filled_spectra: 'Filled spectra',
   blur: 'Blur',
+  glint: 'Glint',
   layer_surface_reflectance: 'Albedo, not image',
   terrain_shadows: 'Missing shadows',
   terrain_heights: 'Terrain heights',

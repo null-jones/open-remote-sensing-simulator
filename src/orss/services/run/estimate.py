@@ -316,6 +316,9 @@ def estimate_run(
     scratch += sum(size for name, size in layers.items() if name in outputs - {"radiance"})
     if outputs & set(VIEW_LAYERS) and "height" not in outputs:
         scratch += layers["height"]  # measured to, though not written
+    hills = isinstance(bundle.expanded_scene.ground, TerrainGround)
+    if outputs & set(VIEW_LAYERS) and hills and "ground_elevation" not in outputs:
+        scratch += 4  # the ground's elevation, likewise
     output = sum(size for name, size in layers.items() if name in outputs) + 3  # and the picture
     noisy = len(noise_wavelengths(grid, samples)) if run.noise_estimate else 0
     if noisy:
