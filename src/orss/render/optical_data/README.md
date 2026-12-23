@@ -6,8 +6,10 @@ Unchanged copies of files of the [refractiveindex.info database](https://github.
 file names differ. Including them was approved by the owner on 2026-12-22.
 
 `water/Segelstein.yml` (liquid water, D. J. Segelstein, 1981; CC0 1.0, its header says so) is an
-unchanged copy of the database's `database/data/main/H2O/nk/Segelstein.yml`, fetched 2026-12-23
-(commit not recorded) and approved by the owner the same day. ORSS takes its `n` everywhere and
+unchanged copy of the database's `database/data/main/H2O/nk/Segelstein.yml` at commit
+`e6d15e364f70de1cad8a96a20f75689f2fba8b21`, fetched 2026-12-23 and approved by the owner the same
+day (the commit was checked afterwards: its blob there, `14d42f35228eddd2923bdb410d21275baf45f67f`,
+is that of this copy). ORSS takes its `n` everywhere and
 its `k` from 700 nm up only: below, its absorption is many times that of pure water.
 
 | File here | At the source (`database/data/`) | SHA-256 |
