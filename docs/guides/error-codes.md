@@ -23,6 +23,12 @@ message: codes do not change once released.
 
 | Code | Class | When |
 |---|---|---|
+| `data_busy` | `DataBusyError` | Another process is working on the same data set. |
+| `data_cancelled` | `DataCancelledError` | The caller stopped the work; what was downloaded is kept. |
+| `data_download` | `DataDownloadError` | The server could not be reached or did not send the file. |
+| `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). |
+| `data_space` | `DataSpaceError` | There is not enough free space. |
+| `data_verification` | `DataVerificationError` | A file does not have the size or SHA-256 the catalogue states. |
 | `mesh_format` | `MeshFormatError` | A mesh file cannot be read for its material names or its extent. |
 | `orss_error` | `OrssError` | Base class for all errors raised by ORSS. Every subclass has a stable machine-readable `code` (snake_case; the table is in `docs/guides/error-codes.md`) and may carry structured data in `details`; `orss.services.errors_info.error_info` turns any of them into a serialisable model. |
 | `osm_scene_empty` | `SceneEmptyError` | Nothing is mapped where a scene was asked for. Check the bbox, or allow an empty scene. |
@@ -30,6 +36,7 @@ message: codes do not change once released.
 | `polygon_invalid` | `PolygonError` | A ring that does not make a solid. `ring` is 0 for the outline and `k + 1` for hole `k`; `point` is the index of the point (or of the edge starting there), or `None`. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
+| `unknown_data` | `UnknownDataError` | There is no data set of that name that ORSS can fetch. |
 | `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |

@@ -30,7 +30,7 @@ CUSTOM = "custom.crushed_shell"
 @pytest.fixture(autouse=True)
 def no_pack(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR", "ORSS_ASSET_LIBRARY"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "")  # none, whatever lies beside this checkout
 
 
 def scene(material: str) -> str:

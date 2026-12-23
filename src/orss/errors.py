@@ -1719,26 +1719,40 @@ class OsmFileError(OsmError):
 class DataError(OrssError):
     """A data set could not be fetched, imported or removed (``orss data``)."""
 
+    code = "data_error"
+
 
 class UnknownDataError(DataError):
     """There is no data set of that name that ORSS can fetch."""
+
+    code = "unknown_data"
 
 
 class DataDownloadError(DataError):
     """The server could not be reached or did not send the file."""
 
+    code = "data_download"
+
 
 class DataVerificationError(DataError):
     """A file does not have the size or SHA-256 the catalogue states."""
+
+    code = "data_verification"
 
 
 class DataSpaceError(DataError):
     """There is not enough free space."""
 
+    code = "data_space"
+
 
 class DataBusyError(DataError):
     """Another process is working on the same data set."""
 
+    code = "data_busy"
+
 
 class DataCancelledError(DataError):
     """The caller stopped the work; what was downloaded is kept."""
+
+    code = "data_cancelled"

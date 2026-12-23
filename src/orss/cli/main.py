@@ -207,7 +207,7 @@ def build_app(
         from orss.errors import OrssError, SpecError
         from orss.services.geometry import check_run_file, render_check
 
-        _take_spectra(run)
+        _take_spectra(run, say=pack is None)
         try:
             result = check_run_file(run, pack)
         except SpecError as exc:
