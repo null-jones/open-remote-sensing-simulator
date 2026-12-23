@@ -163,8 +163,8 @@ that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` 
 more disk than is free is refused before anything is loaded or rendered.
 
 A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
-has no sensor blur and writes `radiance`, tiles are assembled in blocks and go straight into the
-product, with no scratch files. A run that states its `surroundings` gives the same values (to
+writes `radiance`, tiles are assembled as they come and go straight into the product, with no
+scratch files. A run that states its `surroundings` gives the same values (to
 1 part in a million) and digital numbers. One that does not is lit by a first, smaller pass
 over the frame (at full size for a scene with glass or metal): its radiance differs from the
 whole-image way by less than 1 part in 1000, the same way everywhere, and `summary.json`
@@ -350,6 +350,11 @@ pass would add a good part to it. `orss run` on the command line makes none. The
 without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
 They also use the atmosphere of the view at the frame's centre, so where the finished product gives
 each pixel its own view (a wide frame), the edges of the live picture differ from it.
+
+How many pictures are published, and how far the coarse one is refined beside the tiles, go by
+the clock, so two runs of the same files publish different pictures while they work. The last
+one, with every tile finished, has the same pixels; only the version number its PNG carries
+differs. The product and `quicklook.png` do not depend on the clock at all.
 
 ## From Python
 

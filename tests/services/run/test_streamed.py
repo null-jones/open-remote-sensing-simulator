@@ -4,10 +4,13 @@ and is the run that holds the whole image in scratch files."""
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import os
+import time
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -227,28 +230,37 @@ def test_only_large_runs_without_blur_and_with_radiance_are_streamed(
         assert estimate_run(load_run_bundle(mean)).streamed
 
 
-def test_the_live_picture_and_cancelling_are_as_for_the_whole_image(
+def test_the_last_live_picture_is_the_same_whole_or_streamed_and_does_not_follow_the_clock(
     write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """How often a picture is published, and how far the coarse one is refined beside the
+    tiles, go by the clock; the picture once every tile is finished does not. Its PNG holds
+    its version number, so it is compared by its pixels."""
     monkeypatch.setattr(live, "COARSE_SHARE", 100.0)
+    monkeypatch.setattr(live, "EXTRA_SHARE", 1000.0)  # as much refinement as there is time for
     path = _case(write_run, name="case", outputs=["radiance", "dn"])
 
-    def pictures(out: str) -> Sink:
+    def pictures(out: str, seconds_a_look: float) -> Sink:
+        ticks = itertools.count()
+        clock = SimpleNamespace(
+            monotonic=lambda: next(ticks) * seconds_a_look, thread_time=time.thread_time
+        )
+        monkeypatch.setattr(live, "time", clock)
         sink = Sink()
         run_simulation(load_run_bundle(path), path.parent, tmp_path / out, live=sink)
         return sink
 
-    whole = pictures("whole")
-    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
-    blocks = pictures("blocks")
-    for sink in (whole, blocks):
-        assert sink.pictures[0][1].stage == "coarse"
-        assert sink.pictures[-1][1].tiles_done == sink.pictures[-1][1].tiles_total
-    assert blocks.pictures[-1][1].tiles_total == whole.pictures[-1][1].tiles_total
-
     def last(sink: Sink) -> np.ndarray[Any, Any]:
-        return np.asarray(Image.open(io.BytesIO(sink.pictures[-1][0]))).astype(int)
+        picture, state = sink.pictures[-1]
+        assert state.tiles_done == state.tiles_total
+        return np.asarray(Image.open(io.BytesIO(picture)))
 
-    # not byte for byte: how often the picture is refined beside the tiles goes by the clock,
-    # so two runs of either kind can differ by a few levels
-    assert np.abs(last(blocks) - last(whole)).mean() < 2.0
+    stopped, racing = pictures("stopped", 0.0), pictures("racing", 1000.0)
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    blocks = pictures("blocks", 0.0)
+    # with the clock stopped nothing is due: one window at most beyond the coarse pass
+    for sink in (stopped, blocks):
+        first, final = sink.pictures[0][1], sink.pictures[-1][1]
+        assert final.preview_samples - first.preview_samples <= 64 * 64 * 16
+    np.testing.assert_array_equal(last(racing), last(stopped))
+    np.testing.assert_array_equal(last(blocks), last(stopped))

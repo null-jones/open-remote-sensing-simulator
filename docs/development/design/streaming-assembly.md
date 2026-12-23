@@ -1,6 +1,6 @@
 # Large pictures without a scratch file for the whole image (WP-1.17): plan
 
-Status: proposal, 2026-12-22, against main 3e5207f. Steps 1 to 5 are built.
+Status: proposal, 2026-12-22, against main 3e5207f. Steps 1 to 6 are built.
 
 **What changed while building steps 2 to 4** (against main 1092a831; sections below are as
 proposed):
@@ -46,6 +46,18 @@ wavelength before the band mean, at the corners and centre of a frame with per-p
 is in `summary.json` (`surroundings_first_pass`) and the provenance, and becomes a warning
 above 1e-3 of a band's mean radiance. It bounds the radiance before the noise; a digital number
 can differ by one where the two radiances round apart.
+
+**Step 6.** View layers and glint counts came with steps 4 and 5. A blurred run keeps **rows of
+tiles of band and photon radiance at the full traced width**, not tiles of a column group: each
+traced tile is assembled as it arrives, and frame rows are blurred, detected and written once
+every traced row they are made from is there. `apply_blur` is a direct sum, so radiance,
+digital numbers and noise layers are those of the whole image bit for bit. A blur's weights are
+positive and sum to one, so the first pass's bound holds after it.
+
+**The live picture** is the same code for both paths. Its refinement and the number of pictures
+follow the clock (`live.py`: `due` and the publishing intervals); with the clock injected, the
+last picture's pixels are the same at any clock and on either path. A byte comparison failed
+once because the PNG holds its version number.
 
 ## 1. Today
 
