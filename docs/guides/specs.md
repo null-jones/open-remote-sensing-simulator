@@ -94,6 +94,7 @@ You, a language model ([MCP](mcp.md)) and the [Studio](studio.md) edit the same 
 - **Frame:** metres east (x), north (y), up (z). The ground is z = 0, or follows [terrain](#terrain).
 - **Azimuths** are degrees clockwise from north (0 north, 90 east). The sun's points from the scene to the sun; the view's from the scene to the sensor.
 - **Zenith angles** are from straight up, below 90 degrees. Above 80 you get a `high_zenith` warning.
+- **Camera distance:** `altitude_m` and `view_zenith_deg` place the camera. Where a round Earth makes the distance more than 0.1 % longer than a flat one, the round one is used; the ground stays flat (or terrain).
 - **Images** are not mirrored: row 0 is the top. At nadir north is up unless [`image_top_azimuth_deg`](#acquisition) turns the image.
 - **Numbers** are numbers: `"1.5"`, `NaN`, infinity and `12.0` for an integer field are refused.
 - **Optional blocks** have defaults. `optics: null` means "use the default".
@@ -184,7 +185,7 @@ bands:
     - {id: nir, center_nm: 860, fwhm_nm: 40}
 ```
 
-**Camera** is `framing` (focal length and pixel pitch, as above) or `gsd` (`gsd_m` and `swath_m`).
+**Camera** is `framing` (focal length and pixel pitch, as above) or `gsd` (`gsd_m` and `swath_m`). A framing camera's ground pixel at nadir is `altitude_m × pixel_pitch_um / focal_length_mm / 1000` metres.
 
 **Or use a preset** from a run, `sensor: {preset: <id>}`. List them with `orss presets`.
 

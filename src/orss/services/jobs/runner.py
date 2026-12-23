@@ -23,8 +23,7 @@ Complexity (``n`` jobs in the directory, ``q`` queued, ``r`` running, ``k`` page
 ``submit`` O(r) file reads plus O(1) writes (no scan of the queue); ``status`` O(r) reads, plus
 O(q) *file names* (not reads) for a queued job's position; ``list_jobs`` O(n) file names plus
 O(k) reads; ``cancel`` O(r); ``delete`` O(1); ``prune`` O(final jobs) reads. See
-``docs/guides/jobs.md``
-for measurements.
+``docs/development/jobs-internals.md``.
 """
 
 import bisect
