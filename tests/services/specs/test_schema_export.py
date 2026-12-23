@@ -124,10 +124,10 @@ def test_export_is_atomic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     export_json_schemas(tmp_path)
     before = (tmp_path / "scene.schema.json").read_bytes()
 
-    def broken_replace(self: Path, target: Path) -> Path:
+    def broken_replace(source: str, target: str) -> None:
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(Path, "replace", broken_replace)
+    monkeypatch.setattr(os, "replace", broken_replace)
     with pytest.raises(SchemaExportError, match="No space left"):
         export_json_schemas(tmp_path)
     assert (tmp_path / "scene.schema.json").read_bytes() == before
