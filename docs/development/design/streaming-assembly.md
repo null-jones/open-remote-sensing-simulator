@@ -54,6 +54,10 @@ every traced row they are made from is there. `apply_blur` is a direct sum, so r
 digital numbers and noise layers are those of the whole image bit for bit. A blur's weights are
 positive and sum to one, so the first pass's bound holds after it.
 
+**Peak memory with several hundred nodes** (2048 x 1024, 5 bands 450 to 2200 nm, 363 nodes, 4
+samples, image-mean surroundings, macOS footprint): 2.6 GB, and 2.5 GB with a blur; `orss check`
+said at most 3.8 and 3.2 GB.
+
 **The live picture** is the same code for both paths. Its refinement and the number of pictures
 follow the clock (`live.py`: `due` and the publishing intervals); with the clock injected, the
 last picture's pixels are the same at any clock and on either path. A byte comparison failed
