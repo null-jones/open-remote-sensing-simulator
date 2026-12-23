@@ -377,7 +377,7 @@ materials:
 
 They work wherever a material id does, layers and dirt included. A bare metal is right only for polished, unweathered metal; no recipe or model uses one unless a document asks. Weathered metal (galvanised steel, rust, anodised or oxidised sheet) is a known gap: keep it a measured spectrum, as painted metal. The optical constants are tables of the package ([optics](../science/physics/optics.md)); a run cites them in `ATTRIBUTION.md`. A sensor band outside a table (green glass below 320 nm, stainless steel above 2500 nm) is refused. In `surface_reflectance` and the 3D view the material stands as its reflectance at normal incidence (glass: pane and interior).
 
-**Roughness.** Float glass is very flat: a specification for solar-mirror glass allows about ±1 mrad of slope (Sandia report CSP-1598, seen only in a search summary), against the 4.7 mrad radius of the sun. The default of 0.01, the smallest rough value, is a choice and not a measurement: with 0 a flat facade glints only at an exact angle. Use 0 for a mirror-flat pane.
+**Roughness.** Float glass is very flat: a specification for solar-mirror glass allows about ±1 mrad of slope (Sandia report CSP-1598, seen only in a search summary), against the 4.7 mrad radius of the sun. The default of 0.01, the smallest rough value, is a choice and not a measurement, probably rougher than flat window glass: a flat window larger than a pixel then glints several times too dim, over a wider range of angles. `roughness` can be set. Use 0 for a mirror-flat pane, which glints only at the exact angle.
 
 **Assumed, not measured:** 4 mm for windows, 5 mm for windscreens, green car side windows. The recipes use these only with `glossy: true` ([recipes](recipes.md)).
 

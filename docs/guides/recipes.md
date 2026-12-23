@@ -32,7 +32,7 @@ measurements. `measured` uses measured asphalt and concrete too; `illustrative` 
 | Windscreens | clear glass, 5 mm | 0.01 | As above |
 | Car side windows | green glass, 4 mm | 0.01 | As above |
 
-The thicknesses and the green tint are assumptions. Metal roofs, lamp posts, guard rails and other galvanised or painted metal keep their spectra: their oxide and carbonate layer or paint scatters light diffusely, which a bare metal does not.
+The roughness 0.01 is a choice, probably rougher than flat window glass, so a flat window larger than a pixel glints several times too dim, over a wider range of angles; in a scene document `roughness` can be set. The thicknesses and the green tint are assumptions. Metal roofs, lamp posts, guard rails and other galvanised or painted metal keep their spectra: their oxide and carbonate layer or paint scatters light diffusely, which a bare metal does not.
 
 **What glossy costs**, measured on a car park at 10 cm (360 × 360 pixels, 64 samples per pixel, Python tracer):
 
