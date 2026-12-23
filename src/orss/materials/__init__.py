@@ -82,6 +82,11 @@ Errors (all derive from :class:`MaterialError`): :class:`CollectionFormatError`,
 :class:`PackLicenceError`, :class:`PackWriteError`, :class:`UnknownMaterialClassError`,
 :class:`UnknownSpectrumError`, :class:`InvalidRunRequestError`, :class:`SamplingError`,
 :class:`MixedScaleError`.
+
+**Data files.** The default pack also comes as files by source group, :data:`SPECTRA_FILES`,
+and :data:`LEAVES_FILE` for the leaf transmittances: :func:`load_pack_folder` reads those that
+are there as one pack (:func:`merge_packs`), and :func:`absent_classes` and
+:func:`absent_note` say what a missing file takes away.
 """
 
 from orss.errors import (
@@ -130,6 +135,14 @@ from orss.materials.pack import (
     PackLimits,
     PackSpectrum,
     SpectrumRecord,
+)
+from orss.materials.parts import (
+    LEAVES_FILE,
+    SPECTRA_FILES,
+    absent_classes,
+    absent_note,
+    load_pack_folder,
+    merge_packs,
 )
 from orss.materials.plausibility import (
     PLAUSIBILITY_TESTS,
@@ -210,11 +223,13 @@ __all__ = [
     "COMMERCIAL_REDISTRIBUTABLE",
     "DEFAULT_GEOMETRIES",
     "DEFAULT_PACK_LIMITS",
+    "LEAVES_FILE",
     "OPAQUE_WATER_VAPOUR_NM",
     "PLAUSIBILITY_TESTS",
     "REFLECTANCE_FACTOR_GEOMETRIES",
     "SCALES",
     "SELECTABLE_QUANTITIES",
+    "SPECTRA_FILES",
     "TIERS",
     "TIGHT_PACK_LIMITS",
     "AttributionRule",
@@ -280,6 +295,8 @@ __all__ = [
     "UnsupportedFormatVersionError",
     "UnusableAxisError",
     "ViewSpectrum",
+    "absent_classes",
+    "absent_note",
     "assign_class",
     "band_depth",
     "build_pack",
@@ -290,9 +307,11 @@ __all__ = [
     "is_laboratory_measurement",
     "lacks_water_bands",
     "load_class_rules",
+    "load_pack_folder",
     "load_starter_definition",
     "load_taxonomy",
     "measurement_scale",
+    "merge_packs",
     "open_collection",
     "parse_build_request",
     "reflectance_tier",
