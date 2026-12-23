@@ -171,9 +171,10 @@ the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's tracing
 histories depend on the scene far more than on anything known beforehand (from 24 (pixel,
 history) pairs a pixel on a worn car park to 760 among leaves at 256 samples), so a pilot traces
 up to 256 pixels in 16 patches spread over the image, with the run's samples, depth and splits:
-about 1.6 % of one tile of 128 px (0.7 to 13 s measured on a busy machine, made once when a run is
-planned and once by the renderer). Tiles of 1024 pixels or fewer are not
-piloted. `orss.render.load` holds the model that turns the pilot into bytes. Against the measured
+about 1.6 % of one tile of 128 px (0.7 to 13 s measured on a busy machine). It is made once, when the run is
+planned, and kept with the compiled scene for the renderer; a process that has only the run makes
+it again and finds the same, since it draws from a seed of its own. Tiles of 1024 pixels or fewer
+are not piloted. `orss.render.load` holds the model that turns the pilot into bytes. Against the measured
 peak of the tile at the centre of the image the estimate was 1.2 to 2.3 times it in 14 cases, few to
 400 spectra, leaves at 16 to 256 samples, a grove and a worn car park
 (`uv run python scripts/tile_memory.py`; macOS arm64, 2026-12-23, Python tracer). It was not
@@ -181,10 +182,11 @@ fitted or checked on Linux. With the Rust loop (`ORSS_CORE=rust`), which holds l
 estimate was 1.1 to 2.3 times the peak in five of those cases.
 
 A tile estimated above 2 GiB (`TILE_LIMIT_BYTES`) is traced as tiles of a half, a quarter or an
-eighth of the side (16 px at least). The limit is a constant and the pilot is drawn from the
-run's seed, so a run's tiles, and its bytes, do not depend on the machine: one with little memory
+eighth of the side (16 px at least). The limit is a constant and the pilot is a matter of the
+scene, the view and the settings alone, so a run's tiles, and its bytes, do not depend on the machine: one with little memory
 traces fewer tiles at once, never smaller ones, and a run of which even one tile does not fit is
-refused. The size used is in the provenance (`tile_size_px`). Every random number belongs to its
+refused. The size used is in the provenance (`tile_size_px`), and a run written as its tiles come
+is planned with it: shorter tiles leave more chunks of the store unfinished. Every random number belongs to its
 pixel and sample, so the paths are the same whatever the tiles: truth, noise estimate and surface
 reflectance to the bit, the transfer to the last bit of float32 (1.2e-7 relative measured), since
 a history's spectra are multiplied in the order of the first path that met them. A run that is now
@@ -193,12 +195,13 @@ loop (`ORSS_CORE=rust`) may hold 2 GiB a tile by its own count before it leaves 
 Python tracer, so those tiles are the same on every machine too.
 
 The cost, in CPU time on small images at 64 samples (medians of seven alternating pairs on a busy
-machine): the pilot takes 1.3 to 2.4 s on a grove, a worn car park and a worn lawn, once when a
-run is planned and once by the renderer, so under 1 % of a full-size run of those scenes. Splitting
+machine): the pilot takes 1.3 to 2.4 s on a grove, a worn car park and a worn lawn, once a run. Splitting
 one tile into four changed the time by -4 % (grove) to +10 % (lawn).
 `estimate_render(..., histories=renderer.history_load())`
 gives the peak and the tiles in flight before tracing; `orss run` and `orss check` allow for the
-process, the tile budget and the run's own arrays. It counts 550 bytes for each triangle of an
+process, the tile budget and the run's own arrays, and with the Rust loop its copy of the scene
+(`rust_loop.scene_copy_bytes`). Before a run is planned the figure counts the tile budget of the
+machine, or one tile without its histories where that is more. The figure counts 550 bytes for each triangle of an
 ordinary mesh, instances expanded: 526 measured as the peak of building the geometry and Embree's
 scene for 1 002 528 triangles (macOS arm64, 2026-12-22).
 
