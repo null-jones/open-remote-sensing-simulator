@@ -133,6 +133,8 @@ A revision is named by number (`3`), by full `revision_id`, or by at least 8 hex
 
 A revision keeps your text as written, comments included (line ends become `\n`). `patch_document` rewrites only the parts that change. `restore_revision` restores the old text.
 
+What is stored never means something else than what was validated: a new text is read back first. One exception, for speed: a patch inside one entry of a scene, with a new text of 200 kB or more, is not read back as a whole, which would take seconds. It rests on the text around the entry being unchanged and on validating the whole scene with the edited entry. `ORSS_FAST_EDITS=off` switches the quick way off.
+
 Saving a Python mapping or JSON has no comments to keep: if it means the same as the current revision the old text stays, else the canonical form is stored with a `comments_not_kept` warning.
 
 A comment moves with the entry it belongs to (the lines right above it, or at the end of its line) and is removed with it. A header followed by a blank line, or starting on line 1, stays. The full rules are in the `orss.services.specs.layout` docstring.
