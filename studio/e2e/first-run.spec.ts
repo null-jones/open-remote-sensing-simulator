@@ -15,8 +15,12 @@ const CAN_RENDER_FLAT =
 /** The car park also needs the OpenSpecLib release: CI has neither. */
 const CAN_RENDER = CAN_RENDER_FLAT && existsSync(RELEASE);
 
-/** Nothing: not the shell's, nor what a checkout has beside it (which unset would find). */
+/** Nothing: not the shell's, nor what a checkout has beside it (which unset would find), nor
+ * what this computer's data folder holds. */
+const EMPTY_HOME = mkdtempSync(path.join(tmpdir(), 'orss-e2e-home-'));
+process.on('exit', () => rmSync(EMPTY_HOME, { recursive: true, force: true }));
 const NO_PACK = {
+  HOME: EMPTY_HOME,
   ORSS_ASSET_LIBRARY: '',
   ORSS_SOLAR_SPECTRUM: 'synthetic',
   ORSS_GAS_TABLE: '',
@@ -89,19 +93,16 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await page.getByRole('button', { name: 'Car park example' }).click();
     await expect(page).toHaveURL(/\/view3d\/run\/car_park/);
     await expect(notice(page)).toContainText('This scene needs material spectra.');
-    // No asset library here: said in one line, with the way to get one behind the mark.
+    // No asset library here: said in one line, and nothing to set.
     const models = page.getByRole('note', { name: 'Vehicle models' });
-    await expect(models).toContainText('Cars here are simple shapes.');
-    await expect(models).not.toContainText('ORSS_ASSET_LIBRARY');
-    await models.getByRole('button', { name: 'About Vehicle models' }).click();
-    await expect(models).toContainText('ORSS_ASSET_LIBRARY');
-    // The note's text stands over the one above it until it is closed.
-    await page.keyboard.press('Escape');
+    await expect(models).toHaveText('Cars here are simple shapes.');
     await expect(simulate(page)).toBeDisabled();
-    await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
-    await expect(notice(page)).toContainText('no material spectra are set up');
-    await expect(notice(page)).toContainText('orss data get openspeclib');
+    // The button gets them (data.spec.ts); no command and no variable is named.
+    await expect(notice(page).getByRole('button', { name: /^Get data · / })).toBeVisible();
+    await notice(page).getByRole('button', { name: 'About Data' }).click();
+    await expect(notice(page)).not.toContainText(/orss |ORSS_/);
     await shot(page, '30-no-material-spectra');
+    await page.keyboard.press('Escape');
     // Said on Set up, where the example opens, and beside the run's check too.
     await page.goto(`${server.url}/p/example/documents/run/car_park`);
     await expect(models).toContainText('Cars here are simple shapes.');
@@ -157,14 +158,16 @@ base('with an asset library the cars are its models', async ({ page }) => {
   }
 });
 
-base('a release folder without its files is named before the run', async ({ page }) => {
+base('a release folder without its files stops the run', async ({ page }) => {
   const server = await served({ ...NO_PACK, ORSS_OPENSPECLIB_DIR: ROOT });
   try {
     await page.goto(server.url);
     await page.getByRole('button', { name: 'Car park example' }).click();
+    // Spectra named by the server's own setting cannot be got over: said, without the setting.
     await notice(page).getByRole('button', { name: 'About Material spectra' }).click();
-    await expect(notice(page)).toContainText('lacks ');
-    await expect(notice(page)).toContainText('.parquet');
+    await expect(notice(page)).toContainText('cannot be used');
+    await expect(notice(page)).not.toContainText(/ORSS_|parquet/);
+    await expect(notice(page).getByRole('button', { name: /^Get data/ })).toHaveCount(0);
     await expect(simulate(page)).toBeDisabled();
   } finally {
     await server.stop();

@@ -21,7 +21,7 @@ export function DataList() {
               {!present(item) && <span className="ui-label"> · not here</span>}
             </span>
             <Info title={item.title}>
-              <Sources items={[item]} />
+              <Sources items={[item]} untitled />
               {item.notice && <p>{item.notice}</p>}
             </Info>
           </li>

@@ -30,44 +30,53 @@ export function DataLine() {
   const data = useData();
   const fraction = data.job?.progress.fraction ?? undefined;
   const left = useLeft(data.job?.job_id, fraction);
-  if (data.job) {
-    const bytes = data.plan?.bytes;
-    return (
-      <section className="ui data-line" aria-label="Data">
-        <div className="data-bar">
-          <Progress label="Getting data" stages={['Getting data']} stage={0} done={fraction} />
-        </div>
-        <span className="ui-label">
-          {[
-            bytes && `${megabytes((fraction ?? 0) * bytes)} of ${megabytes(bytes)}`,
-            !bytes && fraction !== undefined && `${Math.floor(fraction * 100)} %`,
-            left !== undefined && `about ${span(left)} left`,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-        <Button disabled={data.stopping} onClick={data.cancel}>
-          {data.stopping ? 'Stopping…' : 'Cancel'}
-        </Button>
-      </section>
-    );
-  }
-  // Empty when there is nothing to say, so that a screen reader hears what appears in it.
+  const section = useRef<HTMLElement>(null);
+  // The button that started it is gone: the focus goes to the bar, not to the page's start.
+  const [started, setStarted] = useState(false);
+  if (data.starting && !started) setStarted(true);
+  useEffect(() => {
+    if (!started || data.starting || !data.job) return;
+    setStarted(false);
+    if (document.activeElement === document.body) section.current?.focus();
+  }, [started, data.starting, data.job]);
+  const bytes = data.plan?.bytes;
+  const said = data.job ? 'Getting data' : (data.failure ?? (data.done ? 'Data ready.' : ''));
   return (
-    <div
-      className="ui data-line"
-      role="status"
-      data-empty={(!data.failure && !data.done) || undefined}
-    >
-      {data.failure && (
-        <>
-          <span>{data.failure}</span>
-          <Button disabled={data.starting} onClick={data.retry}>
-            Try again
+    <>
+      {/* Always there, so that a screen reader hears what appears in it. */}
+      <div className="ui" role="status">
+        <span className="ui-sr">{said}</span>
+      </div>
+      {data.job ? (
+        <section ref={section} tabIndex={-1} className="ui data-line" aria-label="Data">
+          <div className="data-bar">
+            <Progress label="Getting data" stages={['Getting data']} stage={0} done={fraction} />
+          </div>
+          <span className="ui-label">
+            {[
+              bytes && `${megabytes((fraction ?? 0) * bytes)} of ${megabytes(bytes)}`,
+              !bytes && fraction !== undefined && `${Math.floor(fraction * 100)} %`,
+              left !== undefined && `about ${span(left)} left`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+          <Button disabled={data.stopping} onClick={data.cancel}>
+            {data.stopping ? 'Stopping…' : 'Cancel'}
           </Button>
-        </>
+        </section>
+      ) : (
+        (data.failure || data.done) && (
+          <div className="ui data-line">
+            <span aria-hidden={data.done || undefined}>{data.failure ?? 'Data ready.'}</span>
+            {data.failure && (
+              <Button disabled={data.starting} onClick={data.retry}>
+                Try again
+              </Button>
+            )}
+          </div>
+        )
       )}
-      {data.done && <span>Data ready.</span>}
-    </div>
+    </>
   );
 }

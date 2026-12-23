@@ -12,10 +12,6 @@
     max-width: 360px;
   }
 }
-.data-line:is(.ui, #ui)[data-empty] {
-  padding: 0;
-  border: 0;
-}
 :is(.ui, #ui) .data-get {
   font-variant-numeric: tabular-nums;
 }

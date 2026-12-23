@@ -23,14 +23,19 @@ export function GetData({ kinds, kind }: { kinds?: readonly Provides[]; kind?: '
 }
 
 /** Size, licence and source of each set, and why one cannot be got. */
-export function Sources({ items }: { items: readonly Item[] }) {
+export function Sources({ items, untitled }: { items: readonly Item[]; untitled?: boolean }) {
   return (
     <>
       {items.map((item) => (
         <p key={item.name}>
-          <strong>{item.title}</strong>
-          <br />
-          {item.bytes !== null && item.bytes !== undefined && <>{megabytes(item.bytes)} · </>}
+          {!untitled && (
+            <>
+              <strong>{item.title}</strong>
+              <br />
+            </>
+          )}
+          {/* A blocked set's size is what building it would download: it says nothing here. */}
+          {!item.blocked && item.bytes != null && <>{megabytes(item.bytes)} · </>}
           {item.licence}
           {item.blocked && (
             <>
@@ -58,5 +63,18 @@ export function DataInfo({ kinds }: { kinds?: readonly Provides[] }) {
     <Info title="Data">
       <Sources items={[...chosen, ...blocked]} />
     </Info>
+  );
+}
+
+/** The start page's line: something is missing, and one button gets it. */
+export function StartData() {
+  const data = useData();
+  if (data.job || data.failure || wanted(data.items).length === 0) return null;
+  return (
+    <div className="start-data ui-row">
+      <span>Some data is not here yet.</span>
+      <GetData />
+      <DataInfo />
+    </div>
   );
 }

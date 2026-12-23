@@ -105,10 +105,12 @@ export function useFetching(): Fetching {
       }
       void client.invalidateQueries();
     };
+    let again: ReturnType<typeof setTimeout>;
     const look = async () => {
       const path = { job_id: watched! };
       const job = await unwrap(api.GET('/api/v1/jobs/{job_id}', { params: { path } }));
-      if (ACTIVE.has(job.state)) return; // the listing is behind
+      // The listing can be behind: a fetch just started is not in it yet.
+      if (ACTIVE.has(job.state)) return later();
       if (job.state === 'cancelled') return finish(null, false);
       if (job.state !== 'succeeded') return finish('The download did not work.', false);
       const result = await unwrap(api.GET('/api/v1/jobs/{job_id}/result', { params: { path } }));
@@ -120,12 +122,19 @@ export function useFetching(): Fetching {
       const failed = items.find((i) => i.outcome === 'failed');
       finish(sentence(failed?.detail ?? ''), false);
     };
-    look().catch((error: unknown) => {
-      // A job the server no longer knows says nothing; anything else is asked again later.
-      if (error instanceof ApiFailure && error.status === 404) finish(null, false);
-    });
+    const later = () => {
+      if (!gone) again = setTimeout(ask, 1_000);
+    };
+    const ask = () =>
+      void look().catch((error: unknown) => {
+        // A job the server no longer knows says nothing; anything else is asked again.
+        if (error instanceof ApiFailure && error.status === 404) finish(null, false);
+        else later();
+      });
+    ask();
     return () => {
       gone = true;
+      clearTimeout(again);
     };
   }, [ended, watched, client]);
 
@@ -167,7 +176,8 @@ export function useFetching(): Fetching {
     items,
     job: running,
     plan: plan && running && plan.job_id === running.job_id ? plan : undefined,
-    failure: running ? null : failure,
+    // Nothing left to get (it came another way): nothing to say.
+    failure: running || (listing && !items.some((i) => i.needed)) ? null : failure,
     done: done && !running,
     starting: start.isPending,
     start: begin,
