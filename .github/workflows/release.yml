@@ -1,0 +1,311 @@
+# Builds the downloads of a release, tries each on a fresh machine and, only if asked, drafts the
+# release (WP-2.14f, ADR-0008, 6). Started by hand only, never by a push or a tag:
+#   gh workflow run release.yml -f version=0.1.0                     a rehearsal (dry run)
+#   gh workflow run release.yml -f version=0.1.0 -f dry_run=false    a draft release, from main
+# Publishing the draft stays a click by the owner. No secrets, and no cache is read or written:
+# what a pull request left behind never ends up in a download. The inputs reach shell lines only
+# through environment variables. GitHub's standard runners only.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version of the code, such as 0.1.0 (it must equal src/orss/__init__.py)"
+        type: string
+        required: true
+      dry_run:
+        description: "Build and test only; create no release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+
+jobs:
+  version:
+    name: version (ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - name: Version
+        env:
+          VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ !inputs.dry_run }}
+          REF: ${{ github.ref }}
+        run: |
+          flags=
+          if [ "$PUBLISH" = true ]; then flags=--publish; fi
+          python scripts/release.py version --expect "$VERSION" --ref "$REF" $flags
+
+  check:
+    name: check (ubuntu)
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ORSS_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - name: Rust toolchain
+        run: mise run rust-install
+      - name: Setup
+        run: mise run setup
+      - name: Check
+        run: mise run check
+
+  build-macos:
+    name: build (macos arm64)
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      ORSS_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - name: Rust toolchain
+        run: mise run rust-install
+      - name: Setup
+        run: mise run setup
+      - name: Studio dependencies
+        run: mise run studio-setup
+      - name: Release folder
+        run: mise run release-folder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: download-macos-arm64
+          path: build/release/ORSS-macos-arm64.tar.gz*
+          if-no-files-found: error
+          retention-days: 5
+
+  # In manylinux_2_28, so that the Rust core runs on every Linux that the other packages run on.
+  build-linux:
+    name: build (linux x64)
+    needs: version
+    runs-on: ubuntu-24.04
+    container: quay.io/pypa/manylinux_2_28_x86_64@sha256:70ef1f19865cfe172f19bc340a8937d119f29a00822803ae3f1880a6e5ae4de7
+    timeout-minutes: 30
+    env:
+      ORSS_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image has no rustup. The installer is that of rustup 1.29.4, by its checksum.
+      - name: Rustup
+        env:
+          RUSTUP_INIT_SHA256: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+        run: |
+          url=https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/rustup-init "$url"
+          echo "$RUSTUP_INIT_SHA256  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - name: Rust toolchain
+        run: mise run rust-install
+      - name: Setup
+        run: mise run setup
+      - name: Studio dependencies
+        run: mise run studio-setup
+      - name: Release folder
+        run: mise run release-folder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: download-linux-x64
+          path: build/release/ORSS-linux-x64.tar.gz*
+          if-no-files-found: error
+          retention-days: 5
+
+  build-windows:
+    name: build (windows x64)
+    needs: version
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      ORSS_REQUIRE_RUST: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - name: Rust toolchain
+        run: mise run rust-install
+      - name: Setup
+        run: mise run setup
+      - name: Studio dependencies
+        run: mise run studio-setup
+      - name: Release folder
+        run: mise run release-folder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: download-windows-x64
+          path: build/release/ORSS-windows-x64.zip*
+          if-no-files-found: error
+          retention-days: 5
+
+  # A machine that built nothing: only the download, the smoke test and the system's Python.
+  smoke-macos:
+    name: smoke (macos arm64)
+    needs: build-macos
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: download-macos-arm64
+          path: download
+      - name: Smoke test
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/smoke_release.py download/ORSS-macos-arm64.tar.gz --expect-version "$VERSION"
+
+  # An older Ubuntu than the one that built.
+  smoke-linux:
+    name: smoke (linux x64)
+    needs: build-linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: download-linux-x64
+          path: download
+      - name: Smoke test
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/smoke_release.py download/ORSS-linux-x64.tar.gz --expect-version "$VERSION"
+
+  smoke-windows:
+    name: smoke (windows x64)
+    needs: build-windows
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: download-windows-x64
+          path: download
+      - name: Smoke test
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/smoke_release.py download/ORSS-windows-x64.zip --expect-version "$VERSION"
+
+  # The files of the release: the three downloads, their checksums, the list of what is in them
+  # and the text of the page. Also in a dry run, so that a rehearsal shows them.
+  assemble:
+    name: assemble (ubuntu)
+    needs: [smoke-macos, smoke-linux, smoke-windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: download-*
+          merge-multiple: true
+          path: release
+      - name: Sums, notes and list of packages
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python scripts/release.py assemble release --notes notes.md
+          uv export --locked --no-dev --extra solar --format cyclonedx1.5 \
+            --output-file "release/ORSS-$VERSION.cdx.json"
+          cat release/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            release
+            notes.md
+          if-no-files-found: error
+          retention-days: 5
+
+  # The one job that may write. It checks out nothing and runs nothing of the repository.
+  draft:
+    name: draft release
+    needs: [check, assemble]
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: files
+      - name: Sums again
+        working-directory: files/release
+        run: sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: files/release/SHA256SUMS
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "ORSS $VERSION (pre-alpha)" --notes-file files/notes.md \
+            files/release/*
