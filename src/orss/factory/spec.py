@@ -511,7 +511,7 @@ class Samples(SpecModel):
     )
     lawn: StrictInt = Field(default=32, ge=4, le=4096, description="Samples per pixel of lawns.")
     terminal: StrictInt = Field(
-        default=64, ge=4, le=4096, description="Samples per pixel of container terminals."
+        default=32, ge=4, le=4096, description="Samples per pixel of container terminals."
     )
 
 

@@ -262,8 +262,8 @@ no class for one. Containers, ships, cranes, trucks and vehicles are annotated o
 pixels are mixed: `abundance.npy` has the share of each surface in a pixel; `mask_class.png`
 has only the largest class, and there are no shares by class. Ship, trees and the storage tank
 need an asset library. Markings have the class of the ground they are painted on. The samples
-(`samples_per_pixel.terminal`, default 64) have not been tried against the noise rule on many
-scenes, and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
+(`samples_per_pixel.terminal`, default 32) rest on four trial chips at 0.3 to 0.4 m and 64
+samples: sunlit ground needs about 14, vehicles about 200 (not held to the rule), and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
 of terminals only.
 
 ## Noise and samples

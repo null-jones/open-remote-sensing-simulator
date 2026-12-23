@@ -28,7 +28,9 @@ one measured ratio to :data:`NOISE_LIMIT`. The held regions are by ``render_rms`
 park chip at 64 samples and one lawn chip at 32 (dataset seed 2027, scenes 1 and 0, with the
 shadow split, 2026-12-23). The lawn's shade and trees are older, from 8 renders per sample count
 judged by a typical pixel, as such regions still are. With blur the same car park chip needs about
-85 samples for its vehicles. See docs/guides/datasets.md. Measure it again when the renderer's
+85 samples for its vehicles. The terminal's figures are from four chips of
+examples/datasets/terminal.yaml (dataset seed 1) at 64 samples with the default blur,
+2026-12-23. See docs/guides/datasets.md. Measure it again when the renderer's
 noise changes.
 """
 
@@ -62,7 +64,7 @@ over its degrees."""
 SAMPLES_NEEDED = {
     "car_park": {"sunlit_ground": 36, "vehicles": 370, "shadowed_ground": 110},
     "lawn": {"sunlit_ground": 28, "shadowed_ground": 1800, "trees_and_shrubs": 3900},
-    "terminal": {"sunlit_ground": 64},
+    "terminal": {"sunlit_ground": 14, "shadowed_ground": 9, "vehicles": 200},
 }
 """Samples per pixel at which the worst band of a region comes to :data:`NOISE_LIMIT`; above 128
 an extrapolation. The car park's shadow is from renders with independent sets, as the chips'

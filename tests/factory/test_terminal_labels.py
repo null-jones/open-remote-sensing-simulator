@@ -131,7 +131,7 @@ def test_wp213k_a_drawn_terminal_gives_the_same_documents(library: AssetLibrary)
     first = scene_documents(spec, draw, library)
     assert first == scene_documents(spec, draw, library)
     assert first.scene["objects"]
-    assert first.run["samples_per_pixel"] == 64
+    assert first.run["samples_per_pixel"] == 32
 
 
 @pytest.mark.parametrize(

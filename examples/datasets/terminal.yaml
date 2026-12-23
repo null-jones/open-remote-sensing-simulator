@@ -14,5 +14,7 @@ terminal:
   share: 1
 view:
   gsd_m: {min: 0.3, max: 0.5}
+  # far enough from the middle of the yard that chips also show the quay, the ship and the gate
+  offset_share: 0.45
 sensor:
   altitude_m: 2000
