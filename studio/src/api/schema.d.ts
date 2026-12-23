@@ -1163,6 +1163,8 @@ export interface components {
             bytes: number;
             /** Citation */
             citation: string;
+            /** Fallback */
+            fallback?: string[];
             /** File */
             file: string;
             /** Licence */
@@ -1233,6 +1235,11 @@ export interface components {
             page: string;
             /** Present Bytes */
             present_bytes: number;
+            /**
+             * Provides
+             * @description What a simulation gets from it.
+             */
+            provides?: ("spectra" | "sun" | "gas") | null;
             /** Purpose */
             purpose: string;
             /**

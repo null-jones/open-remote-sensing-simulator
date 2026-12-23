@@ -204,6 +204,9 @@ class DataItem(BaseModel):
     minutes: int | None = Field(default=None, description="About how long a build takes.")
     blocked: str | None = Field(default=None, description="Why it cannot be fetched here.")
     notice: str = Field(default="", description="The notice and citation the data carries.")
+    provides: Literal["spectra", "sun", "gas"] | None = Field(
+        default=None, description="What a simulation gets from it."
+    )
 
 
 class DataListing(BaseModel):

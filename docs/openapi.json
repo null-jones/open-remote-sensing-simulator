@@ -282,6 +282,13 @@
             "title": "Citation",
             "type": "string"
           },
+          "fallback": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fallback",
+            "type": "array"
+          },
           "file": {
             "title": "File",
             "type": "string"
@@ -401,6 +408,23 @@
           "present_bytes": {
             "title": "Present Bytes",
             "type": "integer"
+          },
+          "provides": {
+            "anyOf": [
+              {
+                "enum": [
+                  "spectra",
+                  "sun",
+                  "gas"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What a simulation gets from it.",
+            "title": "Provides"
           },
           "purpose": {
             "title": "Purpose",

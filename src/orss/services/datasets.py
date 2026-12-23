@@ -236,11 +236,13 @@ def input_warnings() -> tuple[str, ...]:
     found = []
     if open_solar().spectrum.is_synthetic:
         found.append(
-            "the sun is a synthetic black body, not a measurement (set ORSS_SOLAR_SPECTRUM)"
+            "the sun is a synthetic black body, not a measurement: the measured solar "
+            "spectrum is not here"
         )
     if not os.environ.get("ORSS_GAS_TABLE"):
         found.append(
-            "no gas absorption: water vapour and oxygen bands are missing (set ORSS_GAS_TABLE)"
+            "no gas absorption: water vapour and oxygen bands are missing, for want of the "
+            "gas table"
         )
     return tuple(found)
 

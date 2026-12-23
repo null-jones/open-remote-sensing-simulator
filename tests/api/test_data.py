@@ -15,7 +15,7 @@ from tests.services.dataserver import CONTENT, Script, serving
 
 from orss.atmosphere.solar_file import load_solar_irradiance_netcdf
 from orss.services import data, data_jobs, data_setup, find_data, settling
-from orss.services.data import Catalogue
+from orss.services.data import Catalogue, list_data, load_catalogue
 from orss.services.jobs import DEFAULT_REGISTRY
 from orss.services.jobs.models import OperationSpec
 from orss.services.solar import open_solar
@@ -236,3 +236,10 @@ def test_fetching_needs_the_token(root: Path, start_server: Callable[..., object
         client.headers.pop("Authorization", None)
         assert client.get("/data").status_code == 401
         assert client.post("/data/fetch", json={}).status_code == 401
+
+
+def test_items_say_what_they_provide_and_failures_say_why() -> None:
+    """WP-2.14l: ``provides`` on each data set, a fixed word for each way of failing."""
+    catalogue = load_catalogue()
+    provides = {s.name: s.provides for s in list_data(catalogue)}
+    assert provides == {"openspeclib": "spectra", "solar": "sun", "ozone": None, "gas-table": "gas"}

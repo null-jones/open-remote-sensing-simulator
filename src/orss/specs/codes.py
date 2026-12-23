@@ -109,6 +109,8 @@ class IssueCode(StrEnum):
     """Fields that may not be given together."""
     MISSING_DEPENDENCY = "missing_dependency"
     """A field that is required because of another field's value."""
+    MISSING_SPECTRA = "missing_spectra"
+    """The run takes measured material spectra and there are none here."""
     PHYSICALLY_IMPOSSIBLE = "physically_impossible"
     """A combination of values no real instrument can have."""
     HIGH_ZENITH = "high_zenith"
