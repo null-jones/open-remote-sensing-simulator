@@ -179,6 +179,34 @@
         "title": "Change",
         "type": "object"
       },
+      "ChipPage": {
+        "properties": {
+          "chip_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Chip Ids",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "chip_ids",
+          "next_cursor"
+        ],
+        "title": "ChipPage",
+        "type": "object"
+      },
       "CostEstimate": {
         "additionalProperties": false,
         "description": "Estimated cost of a job before it runs.\n\n``time_s`` is wall-clock seconds, ``disk_bytes`` the output size; either may be ``None``\nwhen the operation cannot say. ``confidence`` is a stated grade: ``low`` (order of\nmagnitude), ``medium`` (within a factor of about two), ``high`` (within about 20 %);\n``basis`` (at most 2000 characters) says what the figure rests on.",
@@ -239,6 +267,156 @@
           "basis"
         ],
         "title": "CostEstimate",
+        "type": "object"
+      },
+      "DatasetReport": {
+        "additionalProperties": false,
+        "description": "A summary of bounded size. The first four fields are the answer.",
+        "properties": {
+          "chip_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Chip Ids",
+            "type": "array"
+          },
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "class_share": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "default": {},
+            "title": "Class Share",
+            "type": "object"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_checks": {
+            "default": 0,
+            "title": "Failed Checks",
+            "type": "integer"
+          },
+          "failures": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FailureCause"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "first_failed_checks": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "First Failed Checks",
+            "type": "array"
+          },
+          "for_release": {
+            "title": "For Release",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "near_duplicates": {
+            "default": 0,
+            "title": "Near Duplicates",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "next_step": {
+            "title": "Next Step",
+            "type": "string"
+          },
+          "noise_over_rule_chips": {
+            "default": 0,
+            "title": "Noise Over Rule Chips",
+            "type": "integer"
+          },
+          "noise_unknown_chips": {
+            "default": 0,
+            "title": "Noise Unknown Chips",
+            "type": "integer"
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
+          "splits": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SplitSummary"
+            },
+            "default": {},
+            "title": "Splits",
+            "type": "object"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "wanted": {
+            "title": "Wanted",
+            "type": "integer"
+          },
+          "warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "complete",
+          "for_release",
+          "why",
+          "next_step",
+          "job_id",
+          "state",
+          "dataset",
+          "chips",
+          "wanted",
+          "failed"
+        ],
+        "title": "DatasetReport",
         "type": "object"
       },
       "DeleteResult": {
@@ -410,7 +588,8 @@
           "scene",
           "sensor",
           "atmosphere",
-          "run"
+          "run",
+          "dataset"
         ],
         "type": "string"
       },
@@ -728,6 +907,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "nadir_gsd_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Gsd M"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -772,6 +962,33 @@
           "path"
         ],
         "title": "ExampleSummary",
+        "type": "object"
+      },
+      "FailureCause": {
+        "additionalProperties": false,
+        "properties": {
+          "cause": {
+            "title": "Cause",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cause",
+          "count",
+          "ids"
+        ],
+        "title": "FailureCause",
         "type": "object"
       },
       "FieldError": {
@@ -1515,7 +1732,8 @@
               "scene",
               "sensor",
               "atmosphere",
-              "run"
+              "run",
+              "dataset"
             ],
             "title": "Kind",
             "type": "string"
@@ -3063,6 +3281,17 @@
             "title": "Kind",
             "type": "string"
           },
+          "nadir_gsd_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nadir Gsd M"
+          },
           "text": {
             "title": "Text",
             "type": "string"
@@ -3372,6 +3601,93 @@
           "name"
         ],
         "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectDatasetPlan": {
+        "additionalProperties": false,
+        "description": "What a build would make and cost; nothing is rendered.",
+        "properties": {
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "estimated_disk_bytes": {
+            "title": "Estimated Disk Bytes",
+            "type": "integer"
+          },
+          "estimated_time_s": {
+            "title": "Estimated Time S",
+            "type": "number"
+          },
+          "free_disk_bytes": {
+            "title": "Free Disk Bytes",
+            "type": "integer"
+          },
+          "held_out_assets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Held Out Assets",
+            "type": "array"
+          },
+          "needs_confirm_long": {
+            "title": "Needs Confirm Long",
+            "type": "boolean"
+          },
+          "next_step": {
+            "title": "Next Step",
+            "type": "string"
+          },
+          "noise": {
+            "description": "By recipe, whether the samples are likely to meet the noise rule.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Noise",
+            "type": "array"
+          },
+          "recipes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Recipes",
+            "type": "object"
+          },
+          "splits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Splits",
+            "type": "object"
+          },
+          "warnings": {
+            "description": "What is wrong with the server's inputs.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dataset",
+          "chips",
+          "splits",
+          "recipes",
+          "held_out_assets",
+          "noise",
+          "warnings",
+          "estimated_time_s",
+          "estimated_disk_bytes",
+          "free_disk_bytes",
+          "needs_confirm_long",
+          "next_step"
+        ],
+        "title": "ProjectDatasetPlan",
         "type": "object"
       },
       "ProjectDescription": {
@@ -3907,6 +4223,47 @@
         "title": "RevisionInfo",
         "type": "object"
       },
+      "RunBand": {
+        "additionalProperties": false,
+        "properties": {
+          "center_nm": {
+            "title": "Center Nm",
+            "type": "number"
+          },
+          "fwhm_nm": {
+            "title": "Fwhm Nm",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "center_nm",
+          "fwhm_nm"
+        ],
+        "title": "RunBand",
+        "type": "object"
+      },
+      "RunBands": {
+        "additionalProperties": false,
+        "properties": {
+          "bands": {
+            "items": {
+              "$ref": "#/components/schemas/RunBand"
+            },
+            "title": "Bands",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bands"
+        ],
+        "title": "RunBands",
+        "type": "object"
+      },
       "RunReport": {
         "additionalProperties": false,
         "description": "A run's summary and geometry checks at the revisions in ``inputs``.",
@@ -4082,6 +4439,33 @@
           "camera_rays"
         ],
         "title": "RunSummary",
+        "type": "object"
+      },
+      "RunTimes": {
+        "additionalProperties": false,
+        "properties": {
+          "full": {
+            "$ref": "#/components/schemas/TimeRange"
+          },
+          "full_gsd_m": {
+            "title": "Full Gsd M",
+            "type": "number"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/TimeRange"
+          },
+          "preview_gsd_m": {
+            "title": "Preview Gsd M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "preview",
+          "full",
+          "preview_gsd_m",
+          "full_gsd_m"
+        ],
+        "title": "RunTimes",
         "type": "object"
       },
       "SaveResult": {
@@ -4508,6 +4892,127 @@
         "title": "Spectrum",
         "type": "object"
       },
+      "SplitSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "chips_without_vehicles": {
+            "title": "Chips Without Vehicles",
+            "type": "integer"
+          },
+          "vehicles": {
+            "title": "Vehicles",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chips",
+          "vehicles",
+          "chips_without_vehicles"
+        ],
+        "title": "SplitSummary",
+        "type": "object"
+      },
+      "SunPath": {
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "latitude_deg": {
+            "title": "Latitude Deg",
+            "type": "number"
+          },
+          "longitude_deg": {
+            "title": "Longitude Deg",
+            "type": "number"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/SunPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "polar": {
+            "anyOf": [
+              {
+                "enum": [
+                  "day",
+                  "night"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polar"
+          },
+          "sunrise_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunrise Utc"
+          },
+          "sunset_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunset Utc"
+          }
+        },
+        "required": [
+          "date",
+          "latitude_deg",
+          "longitude_deg",
+          "points",
+          "sunrise_utc",
+          "sunset_utc",
+          "polar"
+        ],
+        "title": "SunPath",
+        "type": "object"
+      },
+      "SunPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "azimuth_deg": {
+            "title": "Azimuth Deg",
+            "type": "number"
+          },
+          "time_utc": {
+            "title": "Time Utc",
+            "type": "string"
+          },
+          "zenith_deg": {
+            "title": "Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "time_utc",
+          "zenith_deg",
+          "azimuth_deg"
+        ],
+        "title": "SunPoint",
+        "type": "object"
+      },
       "SunSummary": {
         "additionalProperties": false,
         "properties": {
@@ -4549,6 +5054,31 @@
           "shadow_length_m_per_m_height"
         ],
         "title": "SunSummary",
+        "type": "object"
+      },
+      "TimeRange": {
+        "additionalProperties": false,
+        "description": "Seconds a simulation is expected to take: on a quiet fast machine, and on a busy one.",
+        "properties": {
+          "high_s": {
+            "title": "High S",
+            "type": "number"
+          },
+          "low_s": {
+            "title": "Low S",
+            "type": "number"
+          },
+          "typical_s": {
+            "title": "Typical S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "low_s",
+          "typical_s",
+          "high_s"
+        ],
+        "title": "TimeRange",
         "type": "object"
       },
       "TypedShare": {
@@ -5540,6 +6070,258 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/dataset": {
+      "get": {
+        "description": "Complete or not, for release or not and why, the next step, then the numbers.",
+        "operationId": "getDatasetReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Report",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/chips": {
+      "get": {
+        "operationId": "listDatasetChips",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChipPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Chips",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}/overlay.png": {
+      "get": {
+        "operationId": "getDatasetChipImage",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chip",
+            "required": true,
+            "schema": {
+              "title": "Chip",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Chip Image",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/contact-sheet.png": {
+      "get": {
+        "operationId": "getDatasetContactSheet",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Contact Sheet",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/events": {
       "get": {
         "operationId": "streamJobEvents",
@@ -6149,6 +6931,68 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/datasets/{name}/plan": {
+      "get": {
+        "description": "What a build of the dataset would make, its time and its disk; nothing is rendered.",
+        "operationId": "planDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDatasetPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Plan",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/documents": {
       "get": {
         "operationId": "listDocuments",
@@ -6173,7 +7017,8 @@
                     "scene",
                     "sensor",
                     "atmosphere",
-                    "run"
+                    "run",
+                    "dataset"
                   ],
                   "type": "string"
                 },
@@ -6271,7 +7116,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6361,7 +7207,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6445,7 +7292,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6541,7 +7389,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6652,7 +7501,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6728,7 +7578,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6814,7 +7665,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -6900,7 +7752,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -7002,7 +7855,8 @@
                 "scene",
                 "sensor",
                 "atmosphere",
-                "run"
+                "run",
+                "dataset"
               ],
               "title": "Kind",
               "type": "string"
@@ -7077,6 +7931,16 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scene_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Scene Only",
+              "type": "boolean"
             }
           }
         ],
@@ -8722,6 +9586,68 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/runs/{name}/bands": {
+      "get": {
+        "description": "Every band of the sensor a saved run uses.",
+        "operationId": "getRunBands",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunBands"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Bands",
+        "tags": [
+          "checks"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/runs/{name}/check": {
       "get": {
         "description": "Summary and geometry checks of a saved run, at its current revisions.",
@@ -8785,6 +9711,66 @@
       }
     },
     "/api/v1/projects/{slug}/runs/{name}/estimate": {
+      "get": {
+        "description": "How long a saved run is expected to take, at preview and at full quality.",
+        "operationId": "getRunEstimate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTimes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Times",
+        "tags": [
+          "checks"
+        ]
+      },
       "post": {
         "description": "The estimate of a job on the saved run ``name``: what submitting it would be told.",
         "operationId": "estimateRun",
@@ -9257,6 +10243,81 @@
           }
         },
         "summary": "Schema",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/sun-path": {
+      "get": {
+        "operationId": "getSunPath",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "latitude_deg",
+            "required": true,
+            "schema": {
+              "maximum": 90,
+              "minimum": -90,
+              "title": "Latitude Deg",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "longitude_deg",
+            "required": true,
+            "schema": {
+              "maximum": 360,
+              "minimum": -180,
+              "title": "Longitude Deg",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SunPath"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Path",
         "tags": [
           "catalog"
         ]

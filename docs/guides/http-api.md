@@ -38,6 +38,9 @@ stored data, 401, 403, 413 and 415 for the security checks, 500 ours, 503 `busy`
 A 500 message never says more than to read the server log. Schema, preset and example lookups are
 in `orss.services.catalog`, so every interface gives the same codes.
 
+`GET /sun-path?date=&latitude_deg=&longitude_deg=` gives the sun through a UTC day: zenith and
+azimuth every ten minutes, `sunrise_utc`, `sunset_utc` and `polar` (`day`, `night` or null).
+
 A save answers 409 `document_edited` when the document's file under `documents/` was edited by
 hand; see the routes below and [projects.md](projects.md#hand-edits).
 
@@ -60,8 +63,8 @@ and `renderer`: whether a simulation can start. Ask it before offering to run on
   "command": "pip install 'embreex>=4.4.0.post1'"}}
 ```
 
-`renderer_missing` is what an ORSS installed without the `render` extra answers: a checkout has Embree
-among its development packages. A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
+`renderer_missing` is what an ORSS without Embree and Mitsuba answers. Embree comes with ORSS
+where it has wheels; on Windows and Linux on ARM it does not. A renderer installed while the server runs is noticed; a broken one is tried once, so restart the
 server after repairing it (`orss doctor` shows why the import fails). A job submitted all the same
 fails with its own message.
 
@@ -83,6 +86,8 @@ holds no comments. A comments-only `PUT` is a new revision with the same `conten
 | Route (after `/projects/{slug}`) | Gives |
 |---|---|
 | `GET /runs/{name}/check` | summary, geometry problems (each object with its line in the scene), warnings, the same as text |
+| `GET /runs/{name}/estimate` | seconds it is expected to take (`low_s`, `typical_s`, `high_s`), at preview and full quality |
+| `GET /runs/{name}/bands` | every band of its sensor: id, centre and width in nm |
 | `GET /runs/{name}/plan.png` | the plan from above; `ETag` changes with any revision it is drawn from |
 | `GET /file-edits` | files under `documents/` that do not hold their document's current revision |
 | `GET /documents/{kind}/{name}/file` | that file's difference, whether it can be taken in, and where discarding would leave it |

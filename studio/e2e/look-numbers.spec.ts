@@ -12,6 +12,7 @@ test.beforeAll(async ({ playwright, server }) => {
   await createProject(request, 'numbers');
   for (const bands of BANDS) server.sample('numbers', `b${bands}`, 96, 128, bands);
   server.sample('numbers', 'many', 96, 128, 40);
+  server.cubes('numbers');
   await request.dispose();
 });
 
@@ -152,6 +153,31 @@ test('while the first pixels are looked for the page says so, and keeps its hand
   await page.waitForTimeout(300);
   await expect(rows(page)).toHaveCount(0);
 });
+
+for (const width of [1440, 1024, 390]) {
+  test(`at ${width} px no word of a switch leaves its frame`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, 'labelled');
+    const labels = page.getByRole('group', { name: 'Label layer' }).getByRole('radio');
+    await expect(labels).toHaveCount(4);
+    await page.getByRole('button', { name: 'Display' }).click();
+    const faults = await page.locator('.look .ui-segmented').evaluateAll((frames) =>
+      frames.flatMap((frame) => {
+        const box = frame.getBoundingClientRect();
+        return [...frame.querySelectorAll('span')]
+          .filter((part) => {
+            const r = part.getBoundingClientRect();
+            const out = r.left < box.left - 0.5 || r.right > box.right + 0.5;
+            return out || part.scrollWidth > part.clientWidth;
+          })
+          .map((part) => part.textContent);
+      }),
+    );
+    expect(faults).toEqual([]);
+    await page.getByRole('group', { name: 'Label layer' }).scrollIntoViewIfNeeded();
+    await shot(page, `65-switches-${width}`);
+  });
+}
 
 test('at 390 px nothing scrolls on into an empty area', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

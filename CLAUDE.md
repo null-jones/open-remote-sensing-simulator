@@ -47,7 +47,7 @@ Tool versions (Python, uv, ruff) are pinned by mise. For anything that has no ta
 - Markers: `slow`, `gpu`, `network`, `external` (needs data or a tool that is not in the repo, such as the OpenSpecLib release or Mitsuba) and `exhaustive` (expensive guards against rare regressions: memory bombs, long fuzzing, heavy concurrency; keep one fast test of the same kind in the default run). The default run excludes all five. Physics and numerical tests are never `exhaustive`.
 - Tests run in parallel: no shared mutable data, fixed ports or fixed paths, and test ids must be the same in every process (no memory addresses or set order).
 - CI has no release data, so `test-release` is the only guard for tests that use it.
-- Nothing runs on a schedule: CI runs on pushes and pull requests, and the full suite is started by hand.
+- Nothing runs on a schedule: CI runs on pull requests and when started by hand, never on a push to `main` (the owner's Actions minutes are limited), and the full suite is started by hand.
 - Physics is tested against an independent oracle (a closed-form result, a published number with its citation, or another code), never against the implementation's own earlier output alone.
 - State the tolerance and why. A fixed percentage alone is not a Monte Carlo test: assert a z-score bound (|z| < 5) against a standard error estimated from independent renders, alongside any absolute acceptance tolerance. Derive the seeds of independent renders with `numpy.random.SeedSequence`, not consecutive integers, and record them.
 - Compare relative quantities with `pytest.approx(..., rel=..., abs=0)`; the default absolute tolerance silently passes small expected values.

@@ -6,6 +6,7 @@ Run from the repository root: ``python studio/e2e/cube.py <project-dir>``. Write
   reflectance = band * 0.1 + row * 0.002 + col * 0.00001, height = row + col / 100 (one plane);
   all three are NaN in rows 5-9, columns 10-19. ``cover`` = col // 20 (0, 1, 2).
 * ``masks``: a mask alone.
+* ``labelled``: all three label layers, so that the switch between them has its four parts.
 * ``wide``: 8 x 8201, one band: 0, then 500, then 1000 from column 8190.
 """
 
@@ -66,6 +67,18 @@ def main() -> None:
         ),
     )
     write(project, "masks", Product((mask,), provenance(class_names=names)))
+    labels = tuple(
+        Layer(name, cover, LayerKind.MASK, "1")
+        for name in ("instance_mask", "class_mask", "material_id")
+    )
+    write(
+        project,
+        "labelled",
+        Product(
+            (Layer("radiance", radiance, LayerKind.RADIANCE, RADIANCE, bands(count)), *labels),
+            provenance(class_names=names["cover"], material_id=names["cover"]),
+        ),
+    )
 
     wide = np.zeros((8, 8201, 1), dtype=np.float32)
     wide[:, 4000:8190] = 500

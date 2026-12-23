@@ -3,23 +3,29 @@
 # The two check jobs must keep identical steps (tests/test_tooling.py checks this).
 # A documentation-only change runs `check-docs`; the jobs themselves always run, so a required
 # check always reports. `mise run changes` decides, and prints 'code' whenever unsure.
+#
+# Not on every push to main: that used up the owner's Actions minutes in two days (2026-12-22).
+# Each merge is checked on the maintainer's machine first; this workflow is started by hand for a
+# batch of merges and before a release: `gh workflow run ci.yml`.
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also check and build the wheel on macOS (its minutes count ten times)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per pull request, and one per commit elsewhere. With one group for all of main, GitHub
-  # drops a waiting run when a newer push arrives, and a documentation push could then hide code
-  # that was never checked (it happened on 2026-12-22).
+  # One group per pull request, and one per commit elsewhere, so that a run started for one commit
+  # never drops a waiting run for another.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  # Cancel superseded runs on pull requests only; every push to main runs to completion.
+  # Cancel superseded runs on pull requests only; a run started by hand always finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -68,10 +74,10 @@ jobs:
       - name: Wheel
         run: mise run rust-wheel
 
-  # macOS runner minutes are the costly ones: manual dispatch only.
+  # macOS runner minutes are the costly ones: only when asked for in a manual run.
   check-macos:
     name: check (macos)
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -113,8 +119,8 @@ jobs:
         run: mise run rust-wheel
 
   # macOS runner minutes are the costly ones, so the macOS wheel is built only when
-  # the Rust sources, the pin or this workflow changed (and on manual dispatch). The Linux wheel
-  # is built and tested by check-ubuntu on every push to main and every pull request.
+  # a pull request changes the Rust sources, the pin or this workflow, or when asked for in a manual
+  # run. The Linux wheel is built and tested by check-ubuntu in every run.
   rust-changes:
     name: rust changes (ubuntu)
     runs-on: ubuntu-24.04
@@ -140,7 +146,7 @@ jobs:
   wheel-macos:
     name: wheel (macos arm64)
     needs: rust-changes
-    if: github.event_name == 'workflow_dispatch' || needs.rust-changes.outputs.changed == 'true'
+    if: inputs.macos || (github.event_name == 'pull_request' && needs.rust-changes.outputs.changed == 'true')
     runs-on: macos-15
     timeout-minutes: 20
     env:
@@ -228,7 +234,7 @@ jobs:
         run: |
           # Check whenever unsure: no base (manual run, new branch) or a base we do not have.
           if [ -n "$BASE_SHA" ] && git diff --quiet "$BASE_SHA...HEAD" -- \
-              studio docs/openapi.json schemas mise.toml .github/workflows/ci.yml; then
+              studio docs/openapi.json schemas scripts/notices.py mise.toml .github/workflows/ci.yml; then
             echo "Neither the Studio nor the API changed: nothing to check."
           else
             mise run studio-setup

@@ -1,20 +1,90 @@
 # Spec documents
 
-ORSS simulations are described by four small, versioned documents written in YAML or JSON:
+This page lets you write the YAML files of a simulation and find out what is wrong with them.
+
+## Do this first
+
+Three small files and a check. Nothing is rendered.
+
+Save as `scene.yaml`:
+
+<!-- file: scene.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: asphalt}
+materials:
+  asphalt: {reflectance: 0.08}
+  roof: {reflectance: 0.35}
+objects:
+  hut:
+    geometry: {type: box, size_m: [12, 8, 5]}
+    transform: {translation_m: [0, 0, 2.5]}
+    material: roof
+    semantic_class: building
+    instance_id: 1
+```
+
+Save as `sensor.yaml`:
+
+<!-- file: sensor.yaml -->
+```yaml
+kind: sensor
+schema_version: 0
+bands: {type: regular, start_nm: 450, stop_nm: 900, step_nm: 50, fwhm_nm: 20}
+camera: {type: framing, focal_length_mm: 5.5, pixel_pitch_um: 3.75, columns: 640, rows: 480}
+platform: {altitude_m: 120}
+```
+
+Save as `run.yaml`:
+
+<!-- file: run.yaml -->
+```yaml
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {path: sensor.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+seed: 1
+```
+
+<!-- run -->
+```bash
+orss check run.yaml
+```
+
+<!-- output -->
+```text
+Summary (east, north, up in metres; azimuths clockwise from north)
+  camera: (0, 0, 120), view zenith 0 deg, from azimuth 0 deg, range 120 m
+  image centre on the ground: (0, 0)
+  image: 640 x 480 pixels; top points to azimuth 0.0, right to 90.0
+  pixel on the ground (left-right x top-bottom): centre 0.0818 x 0.0818 m, from 0.0818 x 0.0818 m to 0.0818 x 0.0818 m
+  footprint: top-left (-26.182, 19.636), top-right (26.182, 19.636), bottom-right (26.182, -19.636), bottom-left (-26.182, -19.636)
+  bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
+  spectral grid: 420 to 930 nm, step 1 nm (511 points)
+  transfer grid: 420 to 930 nm, step 5 nm (103 points)
+  sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
+  outputs: radiance
+  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
+Objects: 1 (1 in view, 0 partly, 0 out of view)
+  extent: east -6 to 6, north -4 to 4, up 0 to 5 m
+No geometry problems.
+```
+
+To get the image, `orss run run.yaml --preview -o out` ([running](running.md)). In a checkout, `orss` is `mise exec -- uv run orss`. The atmosphere here is a preset, so there are three files; you can write your own ([Atmosphere](#atmosphere)).
+
+## The four documents
 
 | Document | `kind` | Describes |
 |---|---|---|
 | Scene | `scene` | The ground, the objects on it, their materials, and where the sun is |
-| Sensor | `sensor` | Spectral bands, camera geometry, platform, detector and optics |
-| Atmosphere | `atmosphere` | The atmospheric state (profile, aerosol, water vapour, ozone, surface) |
+| Sensor | `sensor` | Spectral bands, camera, platform, detector and optics |
+| Atmosphere | `atmosphere` | Profile, aerosol, water vapour, ozone, surface |
 | Run | `run` | Which scene, sensor and atmosphere to simulate, on what spectral grid, with which seed and outputs |
 
-People, LLMs (through the MCP server) and the Web Studio (through forms generated from the
-JSON Schemas) all edit these documents. Every document is checked before anything uses it, and
-every problem comes back as a structured issue that says where it is and what would be valid.
-
-Valid examples of every document are in [`examples/`](../../examples/). Generated JSON Schemas are in
-[`schemas/`](../../schemas/).
+You, a language model ([MCP](mcp.md)) and the [Studio](studio.md) edit the same documents. Every one is checked before use, and every problem says where it is and what would be valid. Valid examples are in [`examples/`](../../examples/), generated JSON Schemas in [`schemas/`](../../schemas/).
 
 Contents: [conventions](#conventions) · [scene](#scene) · [sensor](#sensor) ·
 [atmosphere](#atmosphere) · [run](#run) · [ids, paths and text](#ids-paths-and-text) ·
@@ -210,7 +280,8 @@ A plain number is a constant: `reflectance: 0.05` means `{type: constant, value:
 ### Terrain
 
 `ground` is the plane z = 0 unless it has `type: terrain`, and then the ground follows an
-elevation file ([ADR-0003](../development/adr/0003-georeferencing-and-terrain.md)):
+elevation file ([ADR-0003](../development/adr/0003-georeferencing-and-terrain.md)). A worked example,
+and what to credit, is in [a scene on real terrain](terrain.md).
 
 ```yaml
 origin: {latitude_deg: 39.95, longitude_deg: -105.29}   # required; no height_m
@@ -251,30 +322,23 @@ Limits: the origin must be in the elevation file and within 85 degrees of the eq
 in the scene is farther than 50 km from it in x or y; the file is beside the scene document or
 below it and not reached through a symbolic link, so copy a tile there.
 
-A terrain scene can be validated, checked, drawn as a plan and run. The 3D view refuses it
+A terrain scene can be validated, checked, drawn as a plan and run; the 3D view refuses it
 (`terrain_unsupported`). In a run:
 
 - `platform.altitude_m` is the height above the ground at the point looked at. The camera only
-  has to be above the ground beneath it.
+  has to be above the ground beneath it. A frame that sees past the elevation file is refused
+  before anything is computed (`frame_past_terrain`).
 - The atmosphere is computed for the mean ground elevation in view; an explicit
-  `surface_elevation_m` must be within 200 m of it.
+  `surface_elevation_m` must be within 200 m of it. Where the ground is so far from that height
+  that a band is off by more than 1 %, the summary names the bands (the figures were measured for
+  one case, so they indicate the size; [rendering](../science/physics/rendering.md)).
 - The `height` layer is above the ground under each point, and comes with `ground_elevation`.
-- The atmosphere has one height. Where the ground in view is so far from it that a band is off
-  by more than 1 %, the summary names the bands.
-  The figures were measured for one case (midlatitude summer, sun 55 degrees from the zenith,
-  looking down; [rendering](../science/physics/rendering.md)) and indicate the size rather than bound it.
-- A frame that sees past the elevation file is refused before anything is computed
-  (`frame_past_terrain`).
 - Elevation is read towards the sun as far as ground there can shade the image, at most 5 km.
-  Where the file or its posts end sooner, the summary always says how far it was read and how
-  high ground beyond would have to stand to shade the image; where 5 km were read and the sun is
-  lower than that reach covers, below which elevation shadows may be missing.
-- `summary.json` has `terrain` (datum, elevations, cell size, range of height and pixel size) and
-  `georeference` (the frame, the camera and the corners in latitude and longitude). The image is
-  not orthorectified. `credit` is written to `ATTRIBUTION.md`.
-
-`check` warns when `credit` is missing, and when objects stand
-on Copernicus GLO-30, which is a surface model that already contains buildings and trees.
+  Where the file ends sooner, the summary says how far it was read and how high ground beyond
+  would have to stand to shade the image.
+- `summary.json` has `terrain` and `georeference` (the frame, the camera and the corners in
+  latitude and longitude). The image is not orthorectified.
+- `credit` is written to `ATTRIBUTION.md`.
 
 ### Materials by class
 
@@ -387,7 +451,8 @@ product:
   material's name, a class named in a surface appears as `class:<id>`, and dirt and drawn paints
   appear under their materials. At most 128 names in a scene with layered surfaces or dirt.
 - `material_id` is the most abundant material of the pixel; `class_mask` and `instance_id` are
-  those of the object or ground, except where a layer has a `semantic_class` (below).
+  those of the object or ground, except where a layer has a `semantic_class` (below). A tie of classes is
+  settled as [running.md](running.md) says ("Label masks").
 - `surface_reflectance` is the mixture by the fractions, over the same camera samples.
 
 A class or library spectrum that a brightness factor takes above 1 is an error at `orss run`
@@ -832,6 +897,10 @@ the grid step; outputs are not repeated.
 
 `noise_estimate` (default `true`) writes an estimate, usually high, of each pixel's sampling noise as truth
 layers; the image does not depend on it ([running.md](running.md#sampling-noise)).
+`noise_independent: true` (default `false`) draws each of the estimate's four groups of samples
+as its own set: the layers then measure the noise instead of overstating it (one pixel's value is
+uncertain by about 40 %, and a median reads 0.89 of the true one), and the image is a little
+noisier.
 
 ---
 
