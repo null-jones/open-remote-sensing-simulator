@@ -44,7 +44,7 @@ are seldom drawn (0.015 % at 0.95).
 | BiLambertian (leaf) | `ρ/π` reflected, `τ/π` transmitted | `ρ + τ ≤ 1`; planes and meshes whose spectrum has a paired transmittance |
 | Mixture | `((1−w) ρ_a + w ρ_b)/π` | `w` constant or a map; abundance truth is split by `w` |
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
-| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; Python only, no scene document yet |
+| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; scene documents: `glass` and `metal` ([specs.md](../../guides/specs.md#glass-and-bare-metal)) |
 
 Alpha-masked mesh cards are holes where the map is below the cut-off. The ground is the endless
 plane `z = 0`, unless the render has terrain.
@@ -272,12 +272,10 @@ hundred faces given glass or metal would have dark rims.
 
 `F` and `T` are read between 24 angle nodes, each a spectrum in the path histories, with weights
 that do not depend on wavelength. So `f` is reciprocal and one trace still serves every
-wavelength. The error against exact Fresnel is below 0.004 for the indices named in optics.md.
+wavelength. The error against exact Fresnel is at most 0.0040 for every table of the package ([optics.md](optics.md)).
 
-`g` is tabulated as for gloss but with points clustered at the ends. The 128 midpoints that gloss
-uses are off by up to 0.0026 (high, at `alpha` = 0.05) and 0.0035 (low, near 0.063). Where they are
-low, gloss with `f0 = 1` over a white substrate has an albedo of 1.0025; for paint, `f0` about
-0.04, the error is about 1e-4.
+`g` is tabulated as for gloss, by a quadrature with points clustered at the ends (equally spaced
+points are off by up to 0.0035).
 
 Albedo is at most 1 at every angle, roughness and wavelength (checked by quadrature, up to the
 brightest interior). A white metal returns 0.999.
@@ -299,7 +297,7 @@ in the mirror direction (16 seeds):
 | 5° | 64 | 2.8 % | 2.8 % | 8.8 % |
 | 5° | 256 | 1.0 % | 1.2 % | 3.1 % |
 
-No scene document can make these materials yet.
+Scene documents make these materials as `{type: glass}` and `{type: metal}`.
 
 #### Sun glint
 
