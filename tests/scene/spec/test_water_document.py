@@ -129,3 +129,94 @@ def test_the_pool_uses_classes_of_the_starter_pack_only() -> None:
     classes = {m["reflectance"]["class"] for m in materials.values()}
     starter = load_starter_definition().classes
     assert classes <= set(starter)
+
+
+# -- the review of WP-8.3 -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("depth", [4, 4.5, {"type": "constant", "depth_m": 4}])
+def test_review_m4_the_published_schema_takes_the_depth_as_the_guide_writes_it(
+    depth: Any,
+) -> None:
+    import json
+    from pathlib import Path
+
+    from jsonschema import Draft202012Validator
+
+    path = Path(__file__).parents[3] / "schemas" / "scene.schema.json"
+    schema = Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+    assert list(schema.iter_errors(document({"bottom": {"depth": depth}}))) == []
+    assert list(schema.iter_errors(document({"bottom": {"depth": 0}})))
+
+
+@pytest.mark.parametrize(
+    "outline",
+    [
+        [{"outer_m": [[0, 0], [1, 1], [2, 2]]}],
+        [{"outer_m": [[0, 0], [5, 0], [10, 0]]}],
+        [{"outer_m": SQUARE, "holes_m": [[list(p) for p in SQUARE]]}],
+        [{"outer_m": SQUARE, "holes_m": [[[-1, -1], [11, -1], [11, 11], [-1, 11]]]}],
+    ],
+)
+def test_review_l1_an_outline_without_area_is_refused(outline: list[dict[str, Any]]) -> None:
+    found = errors(document({"bottom": {"depth": 4}, "outline": {"areas": outline}}))
+    assert found == [(IssueCode.INVALID_RANGE.value, "/water/outline/areas")]
+
+
+def test_review_l1_a_thin_slanting_canal_and_a_ring_of_water_have_area() -> None:
+    canal = [{"outer_m": [[0, 0], [100, 100], [100, 100.001], [0, 0.001]]}]
+    ring = [{"outer_m": SQUARE, "holes_m": [[[1, 1], [9, 1], [9, 9], [1, 9]]]}]
+    for outline in (canal, ring):
+        assert errors(document({"bottom": {"depth": 4}, "outline": {"areas": outline}})) == []
+
+
+def test_review_l4_a_depth_under_a_millimetre_is_warned_of() -> None:
+    water = {"bottom": {"depth": 4, "zones": [zone(0.0004, 0, 5)]}}
+    checked = check_text(yaml.safe_dump(document(water)), kind="scene")
+    warnings = [(i.path, i.message) for i in checked.issues if i.severity == "warning"]
+    assert [p for p, _ in warnings] == ["/water/bottom/zones/0/depth_m"]
+    assert "metres" in warnings[0][1]
+
+
+def test_review_h1_a_zone_may_reach_past_the_outline_without_a_warning() -> None:
+    water = {
+        "outline": {"areas": [{"outer_m": SQUARE}]},
+        "bottom": {"depth": 4, "zones": [zone(1, -3, 5)]},
+    }
+    assert not check_text(yaml.safe_dump(document(water)), kind="scene").issues
+
+
+def test_review_h2_a_glass_bottom_inside_layers_is_refused() -> None:
+    layers = {"type": "layered", "base": {"material": "g"}}
+    scene = document({"bottom": {"depth": 4, "material": "l"}})
+    scene["materials"]["l"] = layers
+    assert (IssueCode.NOT_YET_SUPPORTED.value, "/water/bottom/material") in errors(scene)
+
+
+def test_review_h2_a_zone_deeper_than_the_rest_is_refused() -> None:
+    found = errors(document({"bottom": {"depth": 2, "zones": [zone(3, 0, 5)]}}))
+    assert found == [(IssueCode.INVALID_RANGE.value, "/water/bottom/zones/0/depth_m")]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["waves", "scum", "content", "turbidity", "secchi_m", "salinity", "tide_m", "datum",
+     "datum_offset_m", "optics"],
+)  # fmt: skip
+def test_review_h2_every_part_that_is_not_built_is_refused_by_name(name: str) -> None:
+    found = errors(document({"bottom": {"depth": 2}, name: 1}))
+    assert (IssueCode.NOT_YET_SUPPORTED.value, f"/water/{name}") in found
+
+
+def test_review_h2_a_bottoms_materials_are_among_the_spectra_of_the_scene() -> None:
+    from orss.scene.layered import used_spectra
+
+    scene = document({"bottom": {"depth": 4, "material": "l"}})
+    scene["materials"] |= {
+        "b": {"reflectance": 0.5},
+        "l": {"type": "layered", "base": {"material": "b"}},
+    }
+    checked = check_text(yaml.safe_dump(scene), kind="scene")
+    assert checked.spec is not None
+    materials, _ = used_spectra(checked.spec)
+    assert "b" in materials
