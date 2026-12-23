@@ -17,25 +17,31 @@ from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.instrument.streams import COLUMN_GROUP_WIDTH
+from orss.io.zarr_io import default_chunk_shape
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.render.renderer import RenderSettings, memory_budget
+from orss.render.renderer import RenderSettings, memory_budget, tile_bytes
 from orss.scene.placement import SEATING_BYTES
-from orss.scene.spec.models import Mesh, TerrainGround
+from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
+from orss.services.run.renderer import tile_px
 from orss.services.specs.crosscheck import RunBundle
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
+    "STREAM_ABOVE_BYTES",
+    "STRIP_BYTES",
     "VIEW_LAYERS",
     "PreviewSettings",
     "RunEstimate",
     "estimate_run",
+    "first_pass_size",
     "memory_budget_bytes",
     "mesh_memory_bytes",
     "run_blur",
@@ -67,6 +73,40 @@ VIEW_LAYERS = {
 MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
 #: Bytes of an assembly strip's spectra (the pipeline sizes its strips by it).
 STRIP_BYTES = 32 * 1024 * 1024
+#: A run whose scratch files would be larger than this is assembled and written as its tiles
+#: come, where it can be (:mod:`orss.services.run.streamed`). From the documents alone, so
+#: that a run takes the same path on every machine.
+STREAM_ABOVE_BYTES = 8_000_000_000
+#: What a streamed run holds for each pixel to the end: the accumulator's masks, which pixels
+#: are in shadow and the picture.
+_STREAM_PIXEL_BYTES = 8
+#: Most pixels a dark pixel's radiance is judged from; of a larger image, every n-th each way.
+DARK_SAMPLE_PIXELS = 65_536
+#: Layers with a spectrum, and every layer that is not one value per pixel.
+_SPECTRAL = ("radiance", "toa_reflectance", "surface_reflectance")
+_NOT_SCALAR = {*_SPECTRAL, "dn", "abundance"}
+#: The first pass of a streamed run without stated surroundings (:mod:`.first_pass`): this
+#: share of the run's camera samples, within these limits, at this many per pixel at most.
+_FIRST_PASS_SHARE = 0.02
+_FIRST_PASS_SAMPLES = (200_000, 4_000_000)
+_FIRST_PASS_SPP = 16
+#: Samples per pixel of the first pass of a scene with glass or metal, which is made at full
+#: size: a glint is clipped pixel by pixel, so coarser pixels would clip too little.
+_FIRST_PASS_GLINT_SPP = 4
+
+
+def first_pass_size(rows: int, columns: int, spp: int, glint: bool) -> tuple[int, int, int]:
+    """``(rows, columns, samples per pixel)`` of the first pass of a ``rows`` x ``columns``
+    run at ``spp`` samples per pixel; ``glint``: the scene has glass or metal."""
+    if glint:
+        return rows, columns, min(spp, _FIRST_PASS_GLINT_SPP)
+    fewest, most = _FIRST_PASS_SAMPLES
+    budget = min(most, max(fewest, _FIRST_PASS_SHARE * rows * columns * spp))
+    each = min(spp, _FIRST_PASS_SPP)
+    shrink = min(1.0, math.sqrt(budget / (each * rows * columns)))
+    return max(1, round(rows * shrink)), max(1, round(columns * shrink)), each
+
+
 #: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
 SKY_BASES = 9
 
@@ -132,6 +172,11 @@ class RunEstimate:
     terrain_bytes: int = 0
     """Part of ``memory_bytes`` the terrain takes: its limit before the file is read, its
     mesh after."""
+    streamed: bool = False
+    """The image is assembled and written as its tiles come, with no scratch files."""
+    beside_bytes: int = 0
+    """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
+    streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
 
     @property
     def typical_s(self) -> float:
@@ -168,6 +213,22 @@ def _duration(seconds: float) -> str:
 def memory_beside_renderer(pixels: int) -> int:
     """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
     return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+
+
+def _unfinished_chunk_bytes(
+    arrays: list[tuple[tuple[int, ...], int]], rows: int, columns: int, block_rows: int | None
+) -> int:
+    """Bytes of the chunks a streamed run holds because they are not yet whole: a row of them
+    for each array ``(bands, bytes per value)`` whose chunk side does not divide the rows of a
+    block (``block_rows``; None: the rows are written in runs of any length, so for every one).
+    """
+    total = 0
+    for tail, itemsize in arrays:
+        side = default_chunk_shape((rows, columns, *tail), itemsize)[0]
+        if block_rows is not None and (block_rows >= rows or block_rows % side == 0):
+            continue
+        total += side * columns * math.prod(tail) * itemsize
+    return total
 
 
 def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | None = None) -> Camera:
@@ -295,10 +356,13 @@ def estimate_run(
     preview: bool = False,
     settings: PreviewSettings | None = None,
     scene_dir: Path | None = None,
+    tile_side: int | None = None,
 ) -> RunEstimate:
-    """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
-    memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
-    a run gives it, so that such a scene is refused before the meshes are loaded."""
+    """The needs of a loaded run. ``tile_side`` is that of the renderer's tiles, where it has
+       split them for this scene; a streamed run holds more unfinished chunks with shorter ones.
+    With ``scene_dir``, where the scene's mesh paths start, the
+       memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
+       a run gives it, so that such a scene is refused before the meshes are loaded."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
@@ -364,11 +428,59 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    # the tiles in flight: a quarter of the machine's memory, 2 GiB at most. A single tile larger
-    # than that (up to the constant the renderer splits above) is only known from the scene, and
-    # counted when the run is planned
-    tiles = memory_budget(RenderSettings())
-    memory = _PROCESS_BYTES + tiles + memory_beside_renderer(pixels)
+    streamed = "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
+    beside = memory_beside_renderer(pixels)
+    first_pass_bytes = 0
+    if streamed and run.surroundings is None:
+        drawn = used_materials(bundle.expanded_scene)
+        glint = any(
+            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
+            for name in drawn
+        )
+        small = first_pass_size(camera.rows, camera.columns, samples, glint)
+        traced_samples = math.prod(small)
+        seconds += traced_samples / _SAMPLES_PER_S
+        seconds += surfaces * traced_samples / (pixels * samples)
+        # the radiance each band's dark pixel is judged from, and a copy of it
+        first_pass_bytes = min(frame_pixels, DARK_SAMPLE_PIXELS) * bands * 4 * 2
+    if streamed:
+        dn_bytes = max(1, min(4, (bundle.sensor.detector.bit_depth + 7) // 8))
+        arrays: list[tuple[tuple[int, ...], int]] = [
+            ((bands,), 4) for name in _SPECTRAL if name in outputs
+        ]
+        if "dn" in outputs:
+            arrays += [((bands,), dn_bytes), ((bands,), 1)]  # and the saturation flags
+        if "abundance" in outputs:
+            arrays.append(((materials,), 4))
+        arrays += [((), size) for name, size in layers.items() if name in outputs - _NOT_SCALAR] + [
+            ((), 4)
+        ] * noisy
+        height = None
+        if blur.is_identity:  # the blocks in work: a tile's rows and a column group
+            height = min(camera.rows, tile_side or tile_px(samples))
+            work = 2 * height * min(camera.columns, COLUMN_GROUP_WIDTH) * scratch
+        else:  # rows of tiles and the margin, at the full width, held and gathered
+            held = 2 * 128 + 2 * blur.margin(camera.rows, camera.columns)
+            sharp = 4 * bands * (2 if "dn" in outputs else 1) + noisy * 4 * 4 * (1 + bases)
+            work = 2 * min(traced.rows, held) * traced.columns * sharp
+        unfinished = _unfinished_chunk_bytes(arrays, camera.rows, camera.columns, height)
+        beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
+        beside += first_pass_bytes
+    # the tiles in flight, as when the run is planned: the budget of this machine, and one tile
+    # at least. The tile is taken without its path histories, which only the compiled scene
+    # tells; a run is planned with them and refused then if it does not fit
+    one = tile_bytes(
+        RenderSettings(
+            samples_per_pixel=samples,
+            tile_size=tile_px(samples),
+            noise_wavelength_nm=noise_wavelengths(grid, samples) if run.noise_estimate else (),
+        ),
+        camera.rows,
+        camera.columns,
+        bases,
+        int((grid[-1] - grid[0]) // step) + 2,  # the transfer's wavelengths
+    )
+    memory = _PROCESS_BYTES + max(memory_budget(RenderSettings()), one) + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
@@ -388,8 +500,10 @@ def estimate_run(
         _FAST_FACTOR * seconds,
         _SLOW_FACTOR * seconds + 10.0,
         memory,
-        pixels * scratch,
+        0 if streamed else pixels * scratch,
         frame_pixels * output + _METADATA_BYTES,
         surfaces,
         terrain_bytes=terrain_bytes,
+        streamed=streamed,
+        beside_bytes=beside,
     )

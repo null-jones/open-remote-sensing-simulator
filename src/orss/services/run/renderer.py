@@ -179,7 +179,7 @@ class RenderBackend(Protocol):
         ...
 
 
-def _tile_px(samples_per_pixel: int) -> int:
+def tile_px(samples_per_pixel: int) -> int:
     """Side of a tile; it depends on the run alone, never on the machine."""
     return max(16, min(TILE_PX, math.isqrt(_TILE_SAMPLES // samples_per_pixel)))
 
@@ -262,7 +262,7 @@ def _settings(
         noise_wavelength_nm=noise_wavelength_nm,
         samples_per_pixel=samples_per_pixel,
         seed=seed,
-        tile_size=_tile_px(samples_per_pixel),
+        tile_size=tile_px(samples_per_pixel),
     )
 
 
