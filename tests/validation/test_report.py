@@ -224,13 +224,13 @@ def test_a_partial_run_says_so_at_the_top(tmp_path, options):
 
 
 def test_the_report_says_up_front_what_a_pass_does_not_show(tmp_path):
-    """E: never more than was tested: no measurements, synthetic sun, no gases."""
+    """E: never more than was tested: no measurements, synthetic sun, gases need a table."""
     _run(tmp_path, "--case", PLATE, renderer=truthful)
     for name in ("report.md", "report.html"):
         text = (tmp_path / name).read_text(encoding="utf-8")
         start = text.index("What a pass does not show")
         section = text[start : text.index("This run")]
-        for words in ("measurements", "synthetic", "no gas absorption"):
+        for words in ("measurements", "synthetic", "gas table"):
             assert words in section, (name, words)
 
 

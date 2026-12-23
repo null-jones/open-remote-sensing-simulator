@@ -1,6 +1,6 @@
 # ADR-0002: Surface variation, wear and markings
 
-**Status:** accepted 2026-12-21 (orchestrator), on the owner's request after the first `orss run` image: "The scene does not capture the complexity of real life. No parking lot lines, changes in quality/dirt/age of asphalt and concrete. No changes in grass health/texture/damage."
+**Status:** accepted 2026-12-21 (orchestrator), on the owner's request: the scene of the first `orss run` image was far simpler than real life, with no parking lines, no variation in the quality, dirt and age of asphalt and concrete, and none in the health, texture or damage of the grass.
 
 ## Problem
 

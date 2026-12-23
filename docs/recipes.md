@@ -30,6 +30,9 @@ needle spectrum can follow when OpenSpecLib releases one.
 
 ## Real vehicles and plants
 
+The asset library's repository (Open Remote Sensing Assets) is not public yet. Without it the
+recipes work and place simple shapes: boxes for cars and spheres for trees.
+
 With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
 files fetched) the recipes place real models instead of boxes and balls:
 

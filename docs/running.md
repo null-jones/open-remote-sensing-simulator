@@ -21,7 +21,7 @@ and the tests read only what the environment names.
 | Kind | Looked for | Choose yourself |
 |---|---|---|
 | Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
-| Models | `../open-remote-sensing-assets/assets` beside the checkout | `ORSS_ASSET_LIBRARY` |
+| Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
 | Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (`synthetic`: none) |
 | Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
 

@@ -40,4 +40,31 @@ The 3D view is 15 photographs of the real one, about an hour apart on 1 May, and
 
 ## Licences
 
-Font: a renamed Latin subset of Source Sans 3 (© 2023 Adobe), SIL Open Font License 1.1, text in `studio/src/ui/fonts/OFL.txt`. 3D models in the pictures: Comrade1280 and Daniel Zhabotinsky (CC BY 4.0, Sketchfab); Rob Tuytel, Rico Cilliers, James Ray Cock and Jenelle van Heerden (CC0, Poly Haven).
+Font: a renamed Latin subset of Source Sans 3 (© 2023 Adobe), SIL Open Font License 1.1, text in `studio/src/ui/fonts/OFL.txt`.
+
+The car park in [bench.html](bench.html) and in the pictures under `screens/` uses 3D models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Which of the library's models appear was not recorded and cannot be told from the pictures, so every vehicle model that the car park recipe can park, and its street lamp, are credited here. All of them were changed: cut from their pack where they came in one, turned and scaled to real dimensions, simplified into levels of detail, and their colour textures replaced by measured spectra of paint, glass, rubber, plastic and metal. Further changes are listed per model.
+
+| Model (name in the library) | Title and source | Author | Also changed |
+|---|---|---|---|
+| City car, five-door | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Compact five-door hatchback | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Five-door supermini hatchback | [Ace '11 - Low Poly model](https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd) | Daniel Zhabotinsky | number plates and badges removed, tyre lettering painted out |
+| Compact four-door saloon car | [Kiri '10 - Low poly model](https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6) | Daniel Zhabotinsky | number plates and badges removed, tyre lettering painted out |
+| Four-door saloon car | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Five-door estate car | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Large estate car, 1980s style | [Fairheaven SW '84 - Low poly model](https://sketchfab.com/3d-models/fairheaven-sw-84-low-poly-model-aa0becb6e854422596cac6b21bf79787) | Daniel Zhabotinsky | number plates and badges removed, tyre lettering painted out |
+| Compact five-door sport utility vehicle | [Urban '10 - Low poly model](https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d) | Daniel Zhabotinsky | number plates and badges removed, tyre lettering painted out |
+| Large five-door sport utility vehicle | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Short-wheelbase two-door off-road vehicle | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | lettering painted out |
+| Large multi-purpose vehicle | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Full-size panel van, 1990s style | [Shvan '92 - Low poly model](https://sketchfab.com/3d-models/shvan-92-low-poly-model-09d718c9cf72401b8534d265a06a803f) | Daniel Zhabotinsky | number plates and badges removed, tyre lettering painted out |
+| Large panel van | [Generic civil service vehicles pack](https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465) | Comrade1280 | decals removed |
+| Extended-cab pickup | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Long-bed dual-rear-wheel pickup with a load | [Lightbody '90 MD Pickup - Low poly model](https://sketchfab.com/3d-models/lightbody-90-md-pickup-low-poly-model-3b3ac59245c44872b06ad85673be9643) | Daniel Zhabotinsky | number plates and badges removed, tyre lettering painted out |
+| Three-door fastback coupe, 1990s style | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Mid-engined two-seat sports car | [Generic passenger car pack](https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5) | Comrade1280 | — |
+| Street lamp column with two lanterns | [Medellin Street Lamp](https://sketchfab.com/3d-models/medellin-street-lamp-6cfedb57645b42b4a11d6c06411014b6) | Sebastian ramirez muñoz | — |
+
+The lamp posts may be that last model or simple shapes; which was not recorded either.
+
+Trees and shrubs: CC0 models by Rob Tuytel, Rico Cilliers, James Ray Cock and Jenelle van Heerden (Poly Haven).

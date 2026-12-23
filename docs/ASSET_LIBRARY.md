@@ -1,6 +1,6 @@
 # Asset library
 
-The asset library lives in its own repository: **[open-remote-sensing-assets](https://github.com/null-jones/open-remote-sensing-assets)** (private). Its plan, with the full initial release list, is [docs/PLAN.md](https://github.com/null-jones/open-remote-sensing-assets/blob/main/docs/PLAN.md) there.
+The asset library lives in its own repository: **[open-remote-sensing-assets](https://github.com/null-jones/open-remote-sensing-assets)**. That repository is not public yet, so the links on this page may not open. ORSS works without it: scenes of simple shapes (boxes, spheres, plates) need no model files, and the recipes use such shapes instead of library models. Its plan, with the full initial release list, is [docs/PLAN.md](https://github.com/null-jones/open-remote-sensing-assets/blob/main/docs/PLAN.md) there.
 
 ## Summary
 

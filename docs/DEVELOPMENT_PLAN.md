@@ -17,7 +17,7 @@ Facts about third-party projects come from a web survey run on 2026-12-20. Anyth
 
 **What we are building.** An open-source, physically based simulator that turns a 3D scene, an atmosphere and a sensor definition into labelled at-sensor imagery: hyperspectral or multispectral radiance cubes with per-pixel truth (materials, sub-pixel abundances, instances, geometry). Its main product is ML training data whose radiometry we can defend.
 
-**The central design decision.** No game engine can be the radiometric core. Every engine surveyed (Unreal, Godot, Bevy, Omniverse RTX) renders and stores materials as RGB, and the survey found no open-source spectral renderer for any of them. So the plan splits the system in two:
+**The central design decision.** No game engine can be the radiometric core. In the engines we surveyed (Unreal, Godot, Bevy, Omniverse RTX) we found only RGB materials, and no open-source spectral renderer for any of them. So the plan splits the system in two:
 
 - A **radiometric core** that is engine-agnostic: scene contract in OpenUSD, spectral materials from openspeclib, a spectral path tracer, an atmosphere model and an instrument model.
 - A **game engine as the interactive front end**: scene authoring, procedural placement, dynamics, and real-time preview. It reads and writes the scene contract and never owns the physics.
@@ -79,17 +79,17 @@ Facts about third-party projects come from a web survey run on 2026-12-20. Anyth
 
 ### 3.1 Why a new project is justified
 
-No surveyed project combines GPU spectral scene rendering, a coupled atmosphere, an instrument chain and ML labels under a permissive licence. The closest candidates each fail on one point:
+No surveyed project combines GPU spectral scene rendering, a coupled atmosphere, an instrument chain and ML labels under a permissive licence. What each says about itself, on its maker's pages as read on 2026-12-22, and why it did not fit:
 
-| Project | What it does | Why it is not the answer |
+| Project | What its makers say | Why it is not the answer |
 |---|---|---|
-| DIRSIG5 (RIT) | The reference: VIS to thermal, lidar, MODTRAN atmosphere, truth collectors | Closed. Requires paid training and a EULA; since January 2026 a tiered paid model. Selling derived data needs a higher tier. |
-| DART (CESBIO) | 3D urban and vegetation RT, VIS to thermal, lidar | Closed; free licence for research and teaching only. |
-| LESS 3.x | GPU reimplementation (OptiX, Vulkan ray query) with pushbroom, SRF, PSF, noise | Licence is non-commercial research only; commercial use needs written permission. |
-| Eradiate | Mitsuba-3-based radiative transfer, 250 nm to 3 µm, RAMI-validated | LGPL-3.0 and scientifically excellent, but aimed at RT accuracy, not image production: no instrument chain, no labels, apparently CPU-oriented. |
-| Helios (Plant Simulation Lab) | GPU plant-scale RT with auto-annotated multispectral and hyperspectral images | Plant and crop scale, not overhead scenes. LGPL-2.1+. |
-| Omniverse / Isaac Sim | USD-native synthetic data, RTX | RGB only. "Non-visual materials" are category tokens for lidar and radar, not spectra. Kit is proprietary. |
-| JRM EO/IR plug-in for Unreal | In-engine band radiometry | Commercial and closed. |
+| DIRSIG (RIT) | Visible to thermal infrared, multispectral and hyperspectral imagery and LiDAR. Under an end-user licence agreement; new users take a three-day course with a training fee; a free edition and paid membership tiers ([RIT](https://www.rit.edu/dirs/dirsig/)) | Not open source, and training comes first. |
+| DART (CESBIO) | Imaging radiometers and LiDAR, visible to thermal infrared, urban and natural landscapes; licences free for research and teaching ([CESBIO](https://www.cesbio.cnrs.fr/dart/)) | The licence terms stated are for research and teaching. |
+| LESS 3.x | GPU ray tracing (OptiX, Vulkan ray query, Embree) with pushbroom geometry, spectral response, PSF/MTF and detector noise ([lessrt.org](http://lessrt.org/), [PyPI](https://pypi.org/project/less3d/)) | Free for academic teaching and qualifying non-commercial research; commercial use needs a separate written licence. |
+| Eradiate | Radiative transfer with Mitsuba as its kernel, about 280 to 2500 nm, LGPL-3.0 ([repository](https://github.com/eradiate/eradiate)) | Aimed at radiative-transfer accuracy; we found no instrument chain or ML labels in it. An excellent reference to validate against. |
+| Helios (Plant Simulation Lab) | Plants, canopies and landscapes; GPU radiation with auto-annotated camera and LiDAR imagery; LGPL-2.1-or-later ([repository](https://github.com/PlantSimulationLab/Helios)) | Built around plants, not overhead imaging with a sensor model; LGPL. |
+| Isaac Sim (NVIDIA Omniverse) | USD-native synthetic data with RTX sensors; lidar and radar see "non-visual materials" named by tokens ([documentation](https://docs.isaacsim.omniverse.nvidia.com/latest/sensors/isaacsim_sensors_rtx_materials.html)) | We found no spectral rendering described. |
+| JRM EO/IR plug-in for Unreal | Radiometric sensor imagery from 0.2 to 25 µm inside Unreal Engine, listed on Fab ([listing](https://www.fab.com/listings/7e781305-8e5e-4131-8af3-cc9b7e7a998f)) | A product for Unreal Engine, not a stand-alone open project. |
 
 ### 3.2 Reuse decisions
 
@@ -298,19 +298,14 @@ Production rendering targets NVIDIA GPUs on Linux. The Mac is for authoring, uni
 
 What the engine is for: flying around a scene, placing and moving objects, setting time and viewpoint, previewing band composites, and exporting the scene contract. At satellite GSDs, correct spectra, mixing, BRDF, atmosphere and sensor effects dominate realism; film-quality geometry does not. That weakens the usual case for the heaviest engine.
 
-| | Godot 4.8 | Unreal 5.9 | Bevy 0.20 | Omniverse Kit | Blender |
+| | Godot | Unreal | Bevy | Omniverse Kit | Blender |
 |---|---|---|---|---|---|
-| Licence | MIT | Source-available EULA; about USD 1,850 per seat per year for non-game companies over USD 1M revenue | MIT / Apache-2.0 | Proprietary; redistribution restricted | GPL |
-| Editor | Yes | Yes, best in class | None yet | Yes | Yes (not a game engine) |
-| Geospatial | Third-party 3D Tiles plugin | Official Cesium plugin; double-precision world built in | `big_space` crate, lags releases | USD-native | Add-ons |
-| USD | No native import; needs our bridge | Importer plugin | None found | Native | Native; can host a Hydra render delegate |
-| Hardware RT | Experimental, Vulkan only | Mature on NVIDIA; no path tracer on Mac | Experimental via wgpu | RTX only | Cycles (RGB) |
-| Footprint for contributors and CI | Small | Very large | Small | Large, RTX 4080-class GPU | Medium |
-| Main risk | We write more plumbing | Cost, EULA, UE6 transition, heavy builds | No editor, API churn | Lock-in, no Mac | Not real time, no dynamics |
+| Licence, from the maker (read 2026-12-22) | [MIT](https://godotengine.org/license/) | Epic's own licence agreement (its pages could not be read) | [MIT or Apache-2.0](https://github.com/bevyengine/bevy) | [NVIDIA licence agreements](https://docs.omniverse.nvidia.com/dev-guide/latest/common/NVIDIA_Omniverse_License_Agreement.html) | [GPL](https://github.com/blender/blender) |
+| Our main concern, a judgement | We write more plumbing | Licence cost and terms, heavy builds | Young editing tools, changing API | Licence terms, hardware demands | Not a real-time engine |
 
 **Recommendation: Godot**, integrated as an editor plugin (GDExtension) that reads and writes the scene contract and shows Tier 0 previews. It keeps the whole project open and light, and the plumbing cost is bounded.
 
-**The honest counter-argument for Unreal:** better world-building tools, the official Cesium integration, USD import, and an NVIDIA path tracer that makes Tier 0 previews more faithful. If hand-built, high-detail airborne or UAV scenes become central, Unreal is the better front end.
+**The honest counter-argument for Unreal:** in our judgement its world-building tools are the better ones. If hand-built, high-detail airborne or UAV scenes become central, Unreal is the better front end.
 
 Because the engine only touches the scene contract, switching later costs a plugin rewrite, not a redesign. Phase 0 includes a one-week spike that builds the same small scene in both and scores them against the criteria above.
 
