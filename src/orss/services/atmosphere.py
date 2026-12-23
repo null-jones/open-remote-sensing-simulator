@@ -435,7 +435,7 @@ def _no_gas_warnings(model: StandardProfileAtmosphere, grid: SpectralGrid) -> li
             "/model/profile",
             IssueCode.NOT_HONOURED,
             f"no gas absorption (the profile's gases and temperatures are ignored): {cost}. "
-            f"Name a gas table in {GAS_TABLE_VARIABLE} to include it",
+            f"the gas table includes it",
             model.profile,
         )
     ]

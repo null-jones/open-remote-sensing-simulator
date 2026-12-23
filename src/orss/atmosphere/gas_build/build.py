@@ -97,6 +97,8 @@ def build_table(
     gases: tuple[str, ...] = GASES_BUILT,
     make_engine: Callable[[Path], Engine] = SasktranEngine,
     report: Callable[[str], None] = print,
+    progress: Callable[[int, int, float], None] = lambda done, chunks, minutes_left: None,
+    check: Callable[[], None] = lambda: None,
 ) -> Path:
     """Build ``directory/gas_table.npz`` from the files in ``directory``.
 
@@ -105,6 +107,8 @@ def build_table(
 
     Args:
         jobs: worker processes, 1 to 3; 1 runs in this process.
+        progress: called with (chunks done, chunks to do, minutes left) as chunks finish.
+        check: called between chunks; it may raise to stop (finished chunks are kept).
 
     Raises:
         GasBuildError: a bad ``jobs``, or a failed chunk.
@@ -141,16 +145,18 @@ def build_table(
 
     began = time.monotonic()
 
-    def progress(done: int) -> None:
+    def finished(done: int) -> None:
         elapsed = time.monotonic() - began
         left = elapsed / done * (len(todo) - done)
         report(f"chunk {done}/{len(todo)}, {elapsed / 60:.1f} min, about {left / 60:.1f} left")
+        progress(done, len(todo), left / 60)
 
     if jobs == 1:
         _start(make_engine, directory)
         for done, (cells, target) in enumerate(todo, 1):
+            check()
             _run_chunk(grid, cells, target, gases)
-            progress(done)
+            finished(done)
     elif todo:
         # One thread per process: the processes are the parallelism.
         for name in ("RAYON_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
@@ -165,7 +171,8 @@ def build_table(
             try:
                 for done, future in enumerate(as_completed(futures), 1):
                     future.result()
-                    progress(done)
+                    finished(done)
+                    check()
             except BaseException:
                 for future in futures:
                     future.cancel()

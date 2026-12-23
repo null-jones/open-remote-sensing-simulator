@@ -2,15 +2,27 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StrictInt, StrictStr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+)
 
-from orss.services.jobs import JobInput
+from orss.services.data import DataFile
+from orss.services.jobs import JobInput, JobStatus
 
 __all__ = [
+    "DataItem",
+    "DataListing",
     "DocumentPatch",
     "DocumentRestore",
     "DocumentWrite",
     "EstimateRequest",
+    "FetchData",
     "HandEditDiscard",
     "HandEditTakeIn",
     "Info",
@@ -172,3 +184,38 @@ class CarParkExample(BaseModel):
 
 class SchemaList(BaseModel):
     kinds: tuple[str, ...]
+
+
+class DataItem(BaseModel):
+    """One data set and what of it is here. No local path is given."""
+
+    name: str
+    kind: Literal["fetch", "build", "manual"]
+    title: str
+    purpose: str
+    state: Literal["installed", "included", "elsewhere", "partial", "missing"]
+    needed: bool = Field(description="Whether fetching everything missing would get it.")
+    bytes: int | None = Field(description="Size; for a build, about what it downloads.")
+    present_bytes: int
+    licence: str = Field(description="Licence or terms, to show before fetching.")
+    page: str = Field(description="The publisher's page.")
+    files: tuple[DataFile, ...] = ()
+    in_use_from: str = Field(default="", description="Why that data is used: a variable, ...")
+    minutes: int | None = Field(default=None, description="About how long a build takes.")
+    blocked: str | None = Field(default=None, description="Why it cannot be fetched here.")
+    notice: str = Field(default="", description="The notice and citation the data carries.")
+    provides: Literal["spectra", "sun", "gas"] | None = Field(
+        default=None, description="What a simulation gets from it."
+    )
+
+
+class DataListing(BaseModel):
+    items: tuple[DataItem, ...]
+    total_bytes: int = Field(description="About what fetching everything missing downloads.")
+    job: JobStatus | None = Field(description="The fetch that is queued or running.")
+
+
+class FetchData(_Body):
+    names: list[str] = Field(
+        default_factory=list, max_length=16, description="Empty: everything that is missing."
+    )

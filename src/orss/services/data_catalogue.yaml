@@ -1,12 +1,119 @@
 # The data sets ORSS can use (`orss data`). Addresses, sizes and SHA-256 sums are part of ORSS and
-# never read from the network. Sizes and sums are of the OpenSpecLib v0.3.0 release files.
+# never read from the network. The data-v1 entries
+# (spectra, sun, gas table) are what ORSS needs and what comes with the application; the rest are
+# extras.
 schema_version: "1.0.0"
-# the only hosts a download may be asked from or redirected to (GitHub and its release storage)
-hosts: [github.com, release-assets.githubusercontent.com, objects.githubusercontent.com]
+# the only hosts a download may be asked from or redirected to (GitHub and its release storage,
+# LASP and Zenodo)
+hosts:
+  - github.com
+  - release-assets.githubusercontent.com
+  - objects.githubusercontent.com
+  - lasp.colorado.edu
+  - zenodo.org
 datasets:
+  - name: spectra
+    provides: spectra
+    title: material spectra (starter pack)
+    purpose: measured reflectances and leaf transmittances; the car park and other library materials need them
+    folder: data-v1/packs
+    page: https://github.com/null-jones/open-remote-sensing-simulator/releases/tag/data-v1
+    licence: "mixed, by file (public domain, CC BY, ODC-By, CC0, MPL-2.0, ECOSTRESS terms); see each notice"
+    files:
+      - file: spectra.parquet
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/spectra.parquet
+        bytes: 206665
+        sha256: cc1dc0300de2101d971ff82ef109508648e24284057b0d772275eeb8e6c038f2
+        licence: "mixed, by spectrum (public domain, CC BY 4.0, ODC-By 1.0, CC0)"
+        citation: "The sources and their citations are in spectra.NOTICE.txt"
+      - file: spectra.NOTICE.txt
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/spectra.NOTICE.txt
+        bytes: 2394
+        sha256: 1ec218eaefcc298ed5d1db88ee1e9b28a21da7520f58f6dbac8b64bd27640d78
+        licence: "mixed, by spectrum (public domain, CC BY 4.0, ODC-By 1.0, CC0)"
+        citation: "The sources and their citations are in spectra.NOTICE.txt"
+      - file: spectra_slum.parquet
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/spectra_slum.parquet
+        bytes: 111517
+        sha256: f0c8b96ca142fb7d6d46782a6bee4f784f6bde98d46ec58c9421d2c64839fd0c
+        licence: "MPL-2.0"
+        citation: "Kotthaus, S. et al., 2013 and 2014 (SLUM); see spectra_slum.NOTICE.txt"
+      - file: spectra_slum.NOTICE.txt
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/spectra_slum.NOTICE.txt
+        bytes: 1143
+        sha256: c6caba5d200df9d563eba6fc4c4572a1936c1a36ca8557dfcc4586f55446aa15
+        licence: "MPL-2.0"
+        citation: "Kotthaus, S. et al., 2013 and 2014 (SLUM); see spectra_slum.NOTICE.txt"
+      - file: spectra_ecostress.parquet
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/spectra_ecostress.parquet
+        bytes: 124066
+        sha256: 3ed539d1586e19542de3a9f4221314a3b41724790be03b07e530cffd3084a622
+        licence: "ECOSTRESS library's own terms (no standard licence)"
+        citation: "Meerdink et al. 2019 and Baldridge et al. 2009; from the ECOSTRESS Spectral Library, by courtesy of the Jet Propulsion Laboratory"
+      - file: spectra_ecostress.NOTICE.txt
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/spectra_ecostress.NOTICE.txt
+        bytes: 962
+        sha256: c426cf109ffe98d2305ea535cea68d3a47de6817309f7d3fe60966e53a005df6
+        licence: "ECOSTRESS library's own terms (no standard licence)"
+        citation: "Meerdink et al. 2019 and Baldridge et al. 2009; from the ECOSTRESS Spectral Library, by courtesy of the Jet Propulsion Laboratory"
+      - file: leaves.parquet
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/leaves.parquet
+        bytes: 111796
+        sha256: 80ebd2f29e0abaad5c5b2fa55d446b8f764904474894d8d145342f52fe4da932
+        licence: "mixed, by dataset (see the notice)"
+        citation: "The datasets and their citations are in leaves.NOTICE.txt"
+      - file: leaves.NOTICE.txt
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/leaves.NOTICE.txt
+        bytes: 960
+        sha256: f3449fc995709355f9309459e8fe64c5104e148e426fa2f8dee5a2f0504eb96f
+        licence: "mixed, by dataset (see the notice)"
+        citation: "The datasets and their citations are in leaves.NOTICE.txt"
+  - name: solar
+    provides: sun
+    title: TSIS-1 HSRS measured solar spectrum
+    purpose: a measured sun; without it runs use a black body sun and say so
+    folder: data-v1/solar
+    page: https://doi.org/10.25980/ta3f-7h90
+    licence: "CC BY 4.0"
+    files:
+      - file: hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
+        fallback: [https://lasp.colorado.edu/lisird/resources/lasp/hsrs/v2/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc]
+        bytes: 2442585
+        sha256: 7255573e45e41dda651a760188d5f4275dfb5139c76bc514a72ab3ae400e9bf4
+        licence: "CC BY 4.0"
+        citation: "Coddington, O. M. et al., 2023, Earth and Space Science 10, e2022EA002637, https://doi.org/10.1029/2022EA002637"
+      - file: solar.NOTICE.txt
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/solar.NOTICE.txt
+        bytes: 692
+        sha256: 8144a4ea02f9d54ae9091ec767bb1812f9153b1c82ed0f972a29ca8e6e6c87e9
+        licence: "CC BY 4.0"
+        citation: "Coddington, O. M. et al., 2023, Earth and Space Science 10, e2022EA002637, https://doi.org/10.1029/2022EA002637"
+  - name: gas-table
+    provides: gas
+    title: gas absorption table, calculated from HITRAN lines
+    purpose: gas absorption bands; without it runs have none and say so
+    folder: data-v1/hitran
+    page: https://github.com/null-jones/open-remote-sensing-simulator/releases/tag/data-v1
+    licence: "derived from HITRAN line lists and collision files; the table's notice states its terms"
+    files:
+      - file: gas_table.npz
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/gas_table.npz
+        bytes: 18839951
+        sha256: ea812b1955ccf94a7c3429755d99095630633f9abd8e51719f3ae8c4d5b91d5d
+        licence: "see the notice: HITRAN states no terms for calculated products; the ozone part is CC BY 4.0"
+        citation: "HITRAN2024 (Gordon et al. 2026), https://doi.org/10.1016/j.jqsrt.2026.109807; the full list is in gas_table.NOTICE.txt"
+      - file: gas_table.NOTICE.txt
+        url: https://github.com/null-jones/open-remote-sensing-simulator/releases/download/data-v1/gas_table.NOTICE.txt
+        bytes: 2884
+        sha256: 1098181fd16f139d32579ff5258d634a4c1a9695383b7af3de536f6c6b5adf8b
+        licence: "see the notice: HITRAN states no terms for calculated products; the ozone part is CC BY 4.0"
+        citation: "HITRAN2024 (Gordon et al. 2026), https://doi.org/10.1016/j.jqsrt.2026.109807; the full list is in gas_table.NOTICE.txt"
   - name: openspeclib
+    provides: spectra
+    optional: true
     title: OpenSpecLib 0.3.0 material spectra
-    purpose: measured reflectances; the car park and other library materials need them
+    purpose: every spectrum of the library, to build packs of your own (runs do not need it)
     folder: openspeclib/v0.3.0
     page: https://github.com/null-jones/openspeclib/releases/tag/v0.3.0
     licence: mixed, by file (public domain, CC BY, MPL-2.0, ECOSTRESS terms, EcoSIS per dataset)
@@ -41,28 +148,34 @@ datasets:
         sha256: d58f78ca502ef422bd338909c382e53b7dd16bbfb61bc56ccaba49377e638e68
         licence: "US Government work, public domain"
         citation: "Kokaly, R.F. et al., 2017. USGS Spectral Library Version 7: U.S. Geological Survey Data Series 1035. https://doi.org/10.3133/ds1035"
-manual:
-  - name: solar
-    title: TSIS-1 HSRS measured solar spectrum (2.4 MB)
-    purpose: a measured sun; without it runs use a black body sun and say so
-    page: https://doi.org/10.25980/ta3f-7h90
-    terms: >-
-      CC BY 4.0, stated by the publisher (LASP LISIRD, data set tsis1_hsrs_p1nm, version 2);
-      cite Coddington et al. 2023, doi:10.1029/2022EA002637
-    put: solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc
-  - name: gas-table
-    title: gas absorption table, built from HITRAN lines
-    purpose: gas absorption bands; without it runs have none and say so
-    page: https://hitran.org
-    terms: >-
-      needs your own HITRAN account, their redistribution terms are unknown; build it in a
-      copy of the ORSS source code with `mise run build-gas-table`
-      (docs/science/physics/gas-table-build.md)
-    put: hitran/gas_table.npz
   - name: ozone
-    title: Serdyuchenko-Gorshelev ozone cross-sections (12.5 MB)
+    title: Serdyuchenko-Gorshelev ozone cross-sections
     purpose: ozone in a gas table you build yourself
+    folder: ozone
     page: https://doi.org/10.5281/zenodo.5793207
-    terms: >-
-      CC BY 4.0; only for building the gas table in a copy of the ORSS source code: put
-      SerdyuchenkoGorshelev5digits_latest.dat in its data/ozone/ first
+    licence: "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)"
+    files:
+      - file: SerdyuchenkoGorshelev5digits_latest.dat
+        url: https://zenodo.org/records/5793207/files/SerdyuchenkoGorshelev5digits_latest.dat
+        bytes: 12536239
+        sha256: b5001c303b8cd74e92b906e443f30b7141432d9f5ff2071e248351f77db51fdb
+        licence: "CC BY 4.0"
+        citation: "Serdyuchenko, A., Gorshelev, V., Weber, M. and Burrows, J. P., Zenodo, https://doi.org/10.5281/zenodo.5793207; Gorshelev et al. 2014, https://doi.org/10.5194/amt-7-609-2014"
+built:
+  - name: own-gas-table
+    provides: gas
+    title: a gas absorption table of your own, built from HITRAN lines
+    purpose: only if you want to rebuild the table; needs your own HITRAN account
+    folder: hitran
+    file: gas_table.npz
+    page: https://hitran.org
+    licence: >-
+      derived from HITRAN line lists and collision files; the table's own notice states its
+      terms
+    needs: [ozone]
+    # measured from the line lists and collision files of 2026-12-21; HITRAN states no size
+    download_bytes: 141000000
+    minutes: 30
+    # A file may list `fallback` addresses (the publisher's, say), tried if `url` fails.
+    # Building it is for `orss data get own-gas-table` on the command line only.
+    ready: null

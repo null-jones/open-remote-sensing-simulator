@@ -58,5 +58,5 @@ def test_a_missing_leaf_pack_says_it_is_missing_data() -> None:
     with pytest.raises(SpecValidationError) as caught:
         spectra._leaves()
     assert [(f.path, f.code) for f in _failure(caught.value).field_errors] == [
-        ("scene:/materials", "missing_dependency")
+        ("scene:/materials", "missing_spectra")
     ]

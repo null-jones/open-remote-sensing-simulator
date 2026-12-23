@@ -186,12 +186,12 @@ def test_a_job_that_cannot_run_fails_with_the_reason(
     assert _finish(runner, job.job_id) == "failed"
     error = runner.result(job.job_id).error
     assert error is not None
-    assert "material pack" in error.message
+    assert "material spectra" in error.message
     # what is wrong where, for an interface to take a person to the document
     assert [(f.path, f.code) for f in error.field_errors] == [
-        ("scene:/materials", "missing_dependency")
+        ("scene:/materials", "missing_spectra")
     ]
-    assert "material pack" in error.field_errors[0].message
+    assert "material spectra" in error.field_errors[0].message
 
 
 def test_a_missing_mesh_file_is_reported_on_the_scene(workspace: Workspace) -> None:

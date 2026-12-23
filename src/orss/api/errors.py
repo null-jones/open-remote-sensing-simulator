@@ -106,6 +106,8 @@ _STORED_DATA = (
 )
 STATUS_BY_CODE: dict[str, int] = {
     **dict.fromkeys(_NOT_FOUND, 404),
+    "unknown_data": 404,
+    "data_busy": 409,
     **dict.fromkeys(_CONFLICT, 409),
     **dict.fromkeys((*_INVALID, *_STORED_DATA), 422),
     "job_storage_error": 503,
@@ -136,11 +138,9 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "unsupported_file_system",
         "studio_unavailable",
         "data_error",
-        "unknown_data",
         "data_download",
         "data_verification",
         "data_space",
-        "data_busy",
         "data_cancelled",
         "job_error",
         "invalid_operation_registration",

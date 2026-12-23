@@ -231,10 +231,9 @@ class RunSpectra:
                         Issue(
                             "scene",
                             "/materials",
-                            IssueCode.MISSING_DEPENDENCY,
-                            "this run takes spectra from a material pack; fetch the spectra with "
-                            "`orss data get openspeclib`, or give a pack with --pack (or set "
-                            "ORSS_MATERIAL_PACK or ORSS_OPENSPECLIB_DIR)",
+                            IssueCode.MISSING_SPECTRA,
+                            "this run takes its surfaces' reflectance from measured material "
+                            "spectra, and they are not here",
                         )
                     ]
                 )
@@ -492,11 +491,9 @@ class RunSpectra:
                         Issue(
                             "scene",
                             "/materials",
-                            IssueCode.MISSING_DEPENDENCY,
-                            "the scene has leaf surfaces and there is no leaf transmittance "
-                            "pack, without which they would be opaque: fetch the spectra with "
-                            "`orss data get openspeclib`, or give one with --leaf-pack (or set "
-                            "ORSS_LEAF_PACK or ORSS_OPENSPECLIB_DIR)",
+                            IssueCode.MISSING_SPECTRA,
+                            "the scene has leaf surfaces and the measured leaf transmittance "
+                            "spectra are not here, without which the leaves would be opaque",
                         )
                     ]
                 )

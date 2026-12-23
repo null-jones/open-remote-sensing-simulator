@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/v1/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listing */
+        get: operations["listData"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/data/fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fetch */
+        post: operations["fetchData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/examples": {
         parameters: {
             query?: never;
@@ -1121,6 +1155,114 @@ export interface components {
             time_s?: number | null;
         };
         /**
+         * DataFile
+         * @description One file of a data set.
+         */
+        DataFile: {
+            /** Bytes */
+            bytes: number;
+            /** Citation */
+            citation: string;
+            /** Fallback */
+            fallback?: string[];
+            /** File */
+            file: string;
+            /** Licence */
+            licence: string;
+            /** Sha256 */
+            sha256: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * DataItem
+         * @description One data set and what of it is here. No local path is given.
+         */
+        DataItem: {
+            /**
+             * Blocked
+             * @description Why it cannot be fetched here.
+             */
+            blocked?: string | null;
+            /**
+             * Bytes
+             * @description Size; for a build, about what it downloads.
+             */
+            bytes: number | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["DataFile"][];
+            /**
+             * In Use From
+             * @description Why that data is used: a variable, ...
+             * @default
+             */
+            in_use_from: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fetch" | "build" | "manual";
+            /**
+             * Licence
+             * @description Licence or terms, to show before fetching.
+             */
+            licence: string;
+            /**
+             * Minutes
+             * @description About how long a build takes.
+             */
+            minutes?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Needed
+             * @description Whether fetching everything missing would get it.
+             */
+            needed: boolean;
+            /**
+             * Notice
+             * @description The notice and citation the data carries.
+             * @default
+             */
+            notice: string;
+            /**
+             * Page
+             * @description The publisher's page.
+             */
+            page: string;
+            /** Present Bytes */
+            present_bytes: number;
+            /**
+             * Provides
+             * @description What a simulation gets from it.
+             */
+            provides?: ("spectra" | "sun" | "gas") | null;
+            /** Purpose */
+            purpose: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "installed" | "included" | "elsewhere" | "partial" | "missing";
+            /** Title */
+            title: string;
+        };
+        /** DataListing */
+        DataListing: {
+            /** Items */
+            items: components["schemas"]["DataItem"][];
+            /** @description The fetch that is queued or running. */
+            job: components["schemas"]["JobStatus"] | null;
+            /**
+             * Total Bytes
+             * @description About what fetching everything missing downloads.
+             */
+            total_bytes: number;
+        };
+        /**
          * DatasetReport
          * @description A summary of bounded size. The first four fields are the answer.
          */
@@ -1490,6 +1632,14 @@ export interface components {
             count: number;
             /** Ids */
             ids: string[];
+        };
+        /** FetchData */
+        FetchData: {
+            /**
+             * Names
+             * @description Empty: everything that is missing.
+             */
+            names?: string[];
         };
         /**
          * FieldError
@@ -3588,6 +3738,86 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataListing"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    fetchData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FetchData"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listExamples: {
         parameters: {
             query?: never;

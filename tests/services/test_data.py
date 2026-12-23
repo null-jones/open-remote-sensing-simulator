@@ -62,7 +62,8 @@ def get(server: Script, root: Path, **options: object) -> data.DataStatus:
 
 def test_shipped_catalogue() -> None:
     """WP-2.14h AC1: the shipped catalogue has the starter pack's release with sizes, sums,
-    licences and citations over https, and lists the rest to fetch by hand."""
+    licences and citations over https. WP-2.14l AC2: the sun and the ozone file too; the
+    gas table is built, with no address until a ready-made file is listed."""
     shipped = load_catalogue()
     release = shipped.get("openspeclib")
     assert shipped.schemes == {"https"}
@@ -75,8 +76,16 @@ def test_shipped_catalogue() -> None:
         assert shipped.allows(file.url)
         assert file.licence
         assert file.citation
-    assert {m.name for m in shipped.manual} == {"solar", "gas-table", "ozone"}
-    with pytest.raises(UnknownDataError, match=r"hitran\.org"):
+    assert shipped.names() == ("openspeclib", "solar", "ozone", "gas-table")
+    assert shipped.manual == []
+    assert shipped.built[0].ready is None
+    # the files of 2026-12, by size and sum
+    sun, ozone = shipped.get("solar").files[0], shipped.get("ozone").files[0]
+    assert (sun.bytes, sun.sha256[:8]) == (2_442_585, "7255573e")
+    assert (ozone.bytes, ozone.sha256[:8]) == (12_536_239, "b5001c30")
+    assert shipped.hosts >= {"lasp.colorado.edu", "zenodo.org"}
+    assert all(shipped.allows(f.url) for f in (sun, ozone))
+    with pytest.raises(UnknownDataError, match="made on this computer"):
         shipped.get("gas-table")
     with pytest.raises(UnknownDataError, match="openspeclib"):
         shipped.get("nonsense")
@@ -285,7 +294,7 @@ def test_no_network(server: Script, root: Path) -> None:
     unused = catalogue(server).model_copy()
     with serving() as closed:
         gone = catalogue(closed)
-    with pytest.raises(DataDownloadError, match="orss data import"):
+    with pytest.raises(DataDownloadError, match=r"cannot reach|answered with error|no secure"):
         get_data("tiny", gone, root=root)
     assert unused.get("tiny")
 

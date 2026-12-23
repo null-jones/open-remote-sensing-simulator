@@ -1,7 +1,8 @@
 # Building the gas absorption table (WP-1.9b)
 
 `mise run build-gas-table` makes `data/hitran/gas_table.npz` (format `orss.gas-table` version 1)
-from HITRAN. It needs a free HITRAN account: put the API key from your profile page in
+from HITRAN. In an installed ORSS, without a checkout, `orss data get gas-table` does the same
+(it also fetches the ozone file, and puts the table in the data folder). Either needs a free HITRAN account: put the API key from your profile page in
 `~/.config/orss/hitran_api_key` and `chmod 600` it (or set `HITRAN_API_KEY`). The key is read
 only when a request is made, sent only to `https://hitran.org`, and never written.
 
