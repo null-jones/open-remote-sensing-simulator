@@ -132,7 +132,13 @@ from orss.services.run.renderer import Renderer, RenderRequest, Window, render_c
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 from orss.services.run.terrain import credit_notice
 from orss.services.run.views import FrameViews, frame_views
-from orss.services.run.water import black_bands_note, water_credit, water_record
+from orss.services.run.water import (
+    WATER_BRIEF,
+    black_bands_note,
+    other_renderer_notes,
+    water_credit,
+    water_record,
+)
 
 __all__ = [
     "PRODUCT_NAME",
@@ -722,7 +728,7 @@ def _write(
             plan.atmosphere.geometry.solar_azimuth_deg,
         ),
         layout=plan.geometry_problems,
-        renderer=made.renderer.provenance().get("issues", []),
+        renderer=other_renderer_notes(made.renderer.provenance().get("issues", [])),
         opaque=opaque_vegetation(plan.bundle.expanded_scene),
         noise=_noise_brief(plan, made, sampling_noise),
         materials=materials,
@@ -735,7 +741,7 @@ def _write(
         surface_reflectance="surface_reflectance" in {x.name for x in layers},
     )
     if plan.bundle.scene.water is not None:
-        brief = (*brief, OPTICS_NOTE)
+        brief = (*brief, WATER_BRIEF)
     if swallowed:
         brief = (*brief, swallowed)
     if plan.blur_warnings:

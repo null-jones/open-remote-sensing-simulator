@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+
 from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
@@ -23,6 +25,7 @@ from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import Mesh, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
+from orss.scene.surface.areas import InsideAreas
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
@@ -95,6 +98,10 @@ _SURFACE_WORK_BYTES = 100_000_000
 #: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
 _FAST_FACTOR = 0.7
 _SLOW_FACTOR = 3.0
+#: Extra time of a camera ray that meets water, as a share of a dry one. Measured with the
+#: Python tracer on the pool: its trace took 2.5 and 2.6 times a dry one's where the picture was
+#: all water, and 1.6 and 2.2 times where 28 % was (nadir and 30 degrees; a busy machine).
+_WATER_COST = 1.5
 _PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
@@ -290,6 +297,23 @@ def with_gas_atmosphere(estimate: RunEstimate, span_nm: float, views: int = 0) -
     )
 
 
+def _water_share(bundle: RunBundle, camera: Camera) -> float:
+    """The share of the picture that shows water, from a 32 x 32 grid over the ground the
+    camera sees (straight rays to the ground plane); all of it where there is no outline or
+    the horizon is in view."""
+    water = bundle.scene.water
+    corners = camera.footprint()
+    if water is None or water.outline is None or corners is None:
+        return 0.0 if water is None else 1.0
+    top_left, top_right, bottom_right, bottom_left = (np.array(c[:2]) for c in corners)
+    at = (np.arange(32) + 0.5) / 32
+    across, down = (g.reshape(-1, 1) for g in np.meshgrid(at, at))
+    top = top_left + across * (top_right - top_left)
+    bottom = bottom_left + across * (bottom_right - bottom_left)
+    outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+    return float(outline.evaluate(top + down * (bottom - top)).mean())
+
+
 def estimate_run(
     bundle: RunBundle,
     *,
@@ -358,6 +382,8 @@ def estimate_run(
         scratch += (12 if "dn" in outputs else 4) * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
+    if bundle.scene.water is not None:
+        render *= 1.0 + _WATER_COST * _water_share(bundle, traced)
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
     surfaces = _surface_seconds(bundle, pixels * hits)
