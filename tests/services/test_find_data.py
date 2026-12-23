@@ -25,6 +25,7 @@ from orss.services import car_park_example, settling
 from orss.services import find_data as finding
 from orss.services.find_data import components, find_data, library_loads, use_found_data
 from orss.services.jobs.runner import JobRunner
+from orss.services.solar import open_solar
 
 posix = pytest.mark.skipif(os.name != "posix", reason="owners and modes are POSIX")
 SRC = Path(orss.__file__).parent
@@ -315,6 +316,7 @@ def test_nothing_else_looks(
         "services/data.py",
         "services/data_setup.py",
         "services/jobs/_child.py",
+        "mcp/server.py",
     }
 
     def never(*_: object, **__: object) -> None:
@@ -463,7 +465,7 @@ def test_a_wrong_or_old_gas_table_is_named_and_not_used(
     lines = _served(package, environ)
     assert "ORSS_GAS_TABLE" not in environ
     assert said in lines[-1]
-    assert "mise run build-gas-table" in lines[-1]
+    assert "get it again" in lines[-1]
 
 
 def test_a_sun_file_that_does_not_read_is_not_used(package: Path) -> None:
@@ -591,3 +593,108 @@ def test_a_job_queued_before_the_start_waits_without_holding_anyone(
     assert runner.wait(queued.job_id, timeout_s=60).status.state == "succeeded"
     runner.cancel(first.job_id)
     runner.wait(first.job_id, timeout_s=60)
+
+
+# WP-2.14l: what came with the application, looking again, and the commands
+
+
+@pytest.fixture
+def included(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    found = tmp_path / "app-data"
+    monkeypatch.setattr(finding, "included_dir", lambda: found)
+    return found
+
+
+def _gas_at(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_gas_table(replace(transparent_table(1e-27), water_line_wings="cut_25cm"), path)
+    return path
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_included_data_is_last_in_order(
+    package: Path, included: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: bool
+) -> None:
+    """WP-2.14l AC5: variable, checkout, data folder, then what came with ORSS."""
+    if installed:
+        monkeypatch.setattr(finding, "_checkout", lambda _: None)
+    data = tmp_path / "user"
+    monkeypatch.setattr(finding, "data_dir", lambda: data)
+
+    def gas() -> Path | None:
+        found = find_data({}, package)
+        assert found is not None
+        return found.gas.path
+
+    assert gas() is None
+    own = _gas_at(included / "hitran" / "gas_table.npz")
+    assert gas() == own
+    fetched = _gas_at(data / "hitran" / "gas_table.npz")
+    assert gas() == fetched
+    if not installed:
+        built = _gas_at(package.parents[2] / "data" / "hitran" / "gas_table.npz")
+        assert gas() == built.resolve()
+    said = find_data({"ORSS_GAS_TABLE": ""}, package)
+    assert said is not None
+    assert said.gas.path is None
+
+
+def test_included_packs_and_the_note(
+    package: Path, included: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l AC5: a made-up pack that came with ORSS is used where there is nothing else."""
+    (included / "packs").mkdir(parents=True)
+    (included / "packs" / "reflectance.parquet").write_bytes(b"PAR1")
+    found = find_data({}, package, load=False)
+    assert found is not None
+    assert found.pack is not None
+    assert found.pack.path == included / "packs" / "reflectance.parquet"
+    assert found.pack.note == "included with the application"
+
+
+def test_data_installed_later_is_looked_for_again(
+    package: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.14l addition: what ORSS put into the environment follows what is installed; the
+    user's own variables stay."""
+    data = tmp_path / "user"
+    monkeypatch.setattr(finding, "data_dir", lambda: data)
+    environ = {"ORSS_SOLAR_SPECTRUM": "synthetic"}
+    _served(package, environ)
+    assert not finding.refresh_data(environ, package)
+    table = _gas_at(data / "hitran" / "gas_table.npz")
+    (data / finding.CHANGE_MARK).write_text("1")
+    assert finding.refresh_data(environ, package)
+    assert environ["ORSS_GAS_TABLE"] == str(table)
+    assert environ["ORSS_SOLAR_SPECTRUM"] == "synthetic"
+    table.unlink()
+    (data / finding.CHANGE_MARK).write_text("2")
+    assert finding.refresh_data(environ, package)
+    assert "ORSS_GAS_TABLE" not in environ
+    assert not finding.refresh_data({}, package)  # nothing ORSS put there: left alone
+
+
+def test_commands_take_the_sun_and_the_gas_table_as_serve_does(package: Path) -> None:
+    """WP-2.14l AC5: run, check and mcp find both and name them."""
+    root = package.parents[2]
+    sun, table = _sun_file(root), _table(root)
+    environ: dict[str, str] = {}
+    lines = finding.use_data(environ, package)
+    assert environ == {"ORSS_SOLAR_SPECTRUM": str(sun), "ORSS_GAS_TABLE": str(table)}
+    assert [line.split("[")[1] for line in lines] == ["ORSS_SOLAR_SPECTRUM]", "ORSS_GAS_TABLE]"]
+    off = {"ORSS_SOLAR_SPECTRUM": "", "ORSS_GAS_TABLE": ""}
+    lines = finding.use_data(off, package)
+    assert lines == (
+        "Data: no measured sun [ORSS_SOLAR_SPECTRUM]",
+        "Data: no gas table [ORSS_GAS_TABLE]",
+    )
+
+
+def test_an_empty_sun_variable_means_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-2.14l AC5."""
+    monkeypatch.chdir(tmp_path)
+    _sun_file(tmp_path)
+    monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", "")
+    assert open_solar().spectrum.is_synthetic
+    monkeypatch.delenv("ORSS_SOLAR_SPECTRUM")
+    assert not open_solar().spectrum.is_synthetic

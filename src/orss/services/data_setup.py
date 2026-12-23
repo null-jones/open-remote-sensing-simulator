@@ -11,6 +11,7 @@ interruption. The key is read by the build from ``HITRAN_API_KEY`` or the mode-6
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import os
 import shutil
@@ -26,6 +27,7 @@ from orss.errors import (
     DataBusyError,
     DataCancelledError,
     DataError,
+    DataFailReason,
     DataSpaceError,
     GasBuildError,
     OrssError,
@@ -53,6 +55,7 @@ __all__ = [
     "data_listing",
     "data_overview",
     "fetch_data",
+    "hitran_key_is_set",
     "plan_setup",
 ]
 
@@ -87,6 +90,16 @@ class SetupItem:
     title: str
     outcome: Literal["fetched", "present", "failed", "skipped"]
     detail: str = ""
+    reason: DataFailReason | None = None
+    """For a failure: ``DataError.reason``."""
+
+
+def _reason(exc: BaseException) -> DataFailReason:
+    if isinstance(exc, DataError):
+        return exc.reason
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return "disk_full"
+    return "other"
 
 
 @dataclass(frozen=True)
@@ -101,6 +114,15 @@ class SetupResult:
 
 #: builds the table in ``directory``; ``report(fraction, text)``, ``check()`` raises to stop
 type GasBuilder = Callable[[Path, Callable[[float, str], None], Callable[[], None]], None]
+
+
+def hitran_key_is_set() -> bool:
+    """Whether a usable key is in the environment or the key file. Its value is not returned."""
+    try:
+        read_api_key()
+    except GasBuildError:
+        return False
+    return True
 
 
 def _builder_installed() -> bool:
@@ -223,7 +245,7 @@ def _build(
     for name in built.needs:
         needed = catalogue.get(name)
         if not all((root / needed.folder / f.file).is_file() for f in needed.files):
-            raise DataError(f"the {name} file is missing; get it first (`orss data get {name}`)")
+            raise DataError(f"the {name} file is missing; fetch it first")
     if builder is _gas_builder:
         if not _builder_installed():
             raise GasBuildError(_NO_BUILDER)
@@ -316,7 +338,7 @@ def _fetch(
 
         report(0.0, "starting")
         outcome: Literal["fetched", "present", "failed", "skipped"]
-        detail = ""
+        detail, reason = "", None
         try:
             built = builds.get(name)
             if built is not None and built.ready is None:
@@ -332,8 +354,8 @@ def _fetch(
         except DataCancelledError:
             raise
         except (OrssError, OSError) as exc:
-            outcome, detail = "failed", str(exc)
-        items.append(SetupItem(name, status.title, outcome, detail))
+            outcome, detail, reason = "failed", str(exc), _reason(exc)
+        items.append(SetupItem(name, status.title, outcome, detail, reason))
         before += weight
     if progress is not None and plan:
         progress(SetupProgress(plan[-1].name, 1.0, "done"))

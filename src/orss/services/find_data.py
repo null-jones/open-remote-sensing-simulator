@@ -262,7 +262,7 @@ def gas_table_problem(path: Path) -> str | None:
     from orss.atmosphere.gas_tables import stated_range_nm
     from orss.errors import GasError
 
-    again = "build it again (mise run build-gas-table)"
+    again = "get it again"
     try:
         table = load_gas_table(path)
     except (GasError, OSError) as exc:

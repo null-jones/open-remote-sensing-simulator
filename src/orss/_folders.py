@@ -89,6 +89,6 @@ def workspace_dir() -> Path | None:
 
 
 def included_dir() -> Path:
-    """Data that came with the application: ``included/`` in the installed package (a release
+    """Data that came with the application: ``data/`` in the installed package (a release
     folder holds the package). Laid out as :func:`data_dir` is; the build script fills it."""
-    return Path(__file__).resolve().parent / "included"
+    return Path(__file__).resolve().parent / "data"

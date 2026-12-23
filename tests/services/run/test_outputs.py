@@ -104,7 +104,7 @@ def test_examples_without_spectra_are_refused(
     monkeypatch.delenv("ORSS_MATERIAL_PACK", raising=False)
     monkeypatch.delenv("ORSS_OPENSPECLIB_DIR", raising=False)
     out = tmp_path / "out"
-    with pytest.raises(SpecValidationError, match="give a pack with --pack"):
+    with pytest.raises(SpecValidationError, match="missing_spectra"):
         run_file(EXAMPLES / f"{name}.run.yaml", out, preview=True)
     assert not out.exists()
 

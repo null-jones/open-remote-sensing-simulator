@@ -18,6 +18,7 @@ from pydantic import BaseModel, ValidationError
 from orss.errors import OrssError
 from orss.services.errors_info import error_info
 from orss.services.projects.models import IssueInfo
+from orss.specs.codes import IssueCode
 
 __all__ = [
     "MAX_IMAGE_BYTES",
@@ -120,6 +121,11 @@ def issues(found: Sequence[IssueInfo]) -> dict[str, Any]:
         for i in ordered[:MAX_ISSUES_SHOWN]
     ]
     out: dict[str, Any] = {"issues": shown}
+    if any(i.code == IssueCode.MISSING_SPECTRA for i in found):
+        out["hint"] = (
+            "The material spectra are not installed. Ask the user to run "
+            "`orss data get openspeclib` where ORSS runs."
+        )
     if len(found) > MAX_ISSUES_SHOWN:
         out["issues_total"] = len(found)
     return out

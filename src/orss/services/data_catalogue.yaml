@@ -11,6 +11,7 @@ hosts:
   - zenodo.org
 datasets:
   - name: openspeclib
+    provides: spectra
     title: OpenSpecLib 0.3.0 material spectra
     purpose: measured reflectances; the car park and other library materials need them
     folder: openspeclib/v0.3.0
@@ -48,6 +49,7 @@ datasets:
         licence: "US Government work, public domain"
         citation: "Kokaly, R.F. et al., 2017. USGS Spectral Library Version 7: U.S. Geological Survey Data Series 1035. https://doi.org/10.3133/ds1035"
   - name: solar
+    provides: sun
     title: TSIS-1 HSRS measured solar spectrum
     purpose: a measured sun; without it runs use a black body sun and say so
     folder: solar
@@ -75,6 +77,7 @@ datasets:
         citation: "Serdyuchenko, A., Gorshelev, V., Weber, M. and Burrows, J. P., Zenodo, https://doi.org/10.5281/zenodo.5793207; Gorshelev et al. 2014, https://doi.org/10.5194/amt-7-609-2014"
 built:
   - name: gas-table
+    provides: gas
     title: gas absorption table, built from HITRAN lines
     purpose: gas absorption bands; without it runs have none and say so
     folder: hitran
@@ -87,6 +90,7 @@ built:
     # measured from the line lists and collision files of 2026-12-21; HITRAN states no size
     download_bytes: 141000000
     minutes: 30
+    # A file may list `fallback` addresses (the publisher's, say), tried if `url` fails.
     # The table normally comes with the application. A ready-made file with a checksum (a
     # DataFile, as under `files`; `file` must be gas_table.npz) is what is fetched where it did
     # not. Building it is for `orss data get gas-table` on the command line only.
