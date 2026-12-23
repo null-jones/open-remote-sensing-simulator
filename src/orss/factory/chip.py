@@ -37,6 +37,7 @@ from orss.factory.labels import (
     surface_map,
     vehicle_labels,
 )
+from orss.factory.noise import MEDIAN_OF_TRUE, REGIONS
 from orss.instrument import (
     analytic_snr,
     band_set_from_spec,
@@ -49,7 +50,7 @@ from orss.io import read_zarr
 from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
 
-__all__ = ["RGB_WHITE", "draw_overlay", "export_chip"]
+__all__ = ["RGB_WHITE", "draw_overlay", "export_chip", "value_digest"]
 
 # the package's ``car_park`` is the function; the module has the vehicle models
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
@@ -57,6 +58,7 @@ _MAX_INSTANCE = np.iinfo(np.uint16).max
 _ANNOTATION_IDS = _MAX_INSTANCE + 1  # per image
 _VEHICLE = 1  # the one COCO category
 _ATTRIBUTION = "ATTRIBUTION.md"
+_CITED_SOURCES = ("Sun spectrum", "Gas absorption table")
 
 RGB_WHITE = 0.45
 """The apparent reflectance shown as white in ``rgb.png``; the same for every chip."""
@@ -147,26 +149,49 @@ def _median(values: NDArray[Any], chosen: NDArray[np.bool_]) -> float | None:
     return round(float(np.median(picked)), 5) if picked.size else None
 
 
+def _rms(values: NDArray[Any], chosen: NDArray[np.bool_]) -> float | None:
+    """Root mean square: of standard errors, the root of their mean variance."""
+    picked = values[chosen]
+    picked = picked[np.isfinite(picked)].astype(np.float64)
+    return round(float(np.sqrt(np.mean(picked**2))), 5) if picked.size else None
+
+
 def _noise(
     layers: Mapping[str, NDArray[Any]],
     signal_e: NDArray[np.float64],
     params: Any,
     centres: list[float],
+    vehicle_ids: list[int],
+    classes: NDArray[np.uint8],
 ) -> dict[str, Any]:
-    """Median noise of a sunlit and of a shadowed pixel, as a fraction of its signal: the
-    sensor's own (from the noise budget) and the renderer's (the run's upper estimate)."""
+    """Median noise of a pixel of each region (:mod:`orss.factory.noise`), as a fraction of
+    its signal: the sensor's own (from the noise budget) and the renderer's (the run's
+    measurement, corrected for the median)."""
     sensor = 1.0 / np.asarray(analytic_snr(signal_e, params).snr)
     shadow = layers["shadow_fraction"]
-    where = {"sunlit": shadow <= _SUNLIT, "shadowed": shadow >= _SHADOWED}
+    instance = layers["instance_mask"]
+    ground, vehicle = instance == 0, np.isin(instance, vehicle_ids)
+    # a region of their own: far noisier than roofs and kerbs, which would hide them
+    plants = np.isin(classes, [CLASSES.index("tree"), CLASSES.index("shrub")]) & ~ground
+    where = {
+        "sunlit_ground": ground & (shadow <= _SUNLIT),
+        "shadowed_ground": ground & (shadow >= _SHADOWED),
+        "vehicles": vehicle,
+        "trees_and_shrubs": plants & ~vehicle,
+        "other_objects": (instance > 0) & ~vehicle & ~plants,
+    }
     out: dict[str, Any] = {}
-    for name, chosen in where.items():
+    for name in REGIONS:
+        chosen = where[name]
         record: dict[str, Any] = {"pixels": int(chosen.sum()), "bands": {}}
         for i, centre in enumerate(centres):
             layer = layers.get(f"radiance_noise_{centre:.0f}nm")
+            render = None if layer is None else _median(layer, chosen)
             record["bands"][f"{centre:g}"] = {
                 "electrons": _median(signal_e[:, :, i], chosen),
                 "sensor": _median(sensor[:, :, i], chosen),
-                "render": None if layer is None else _median(layer, chosen),
+                "render": None if render is None else round(render / MEDIAN_OF_TRUE, 5),
+                "render_rms": None if layer is None else _rms(layer, chosen),
             }
         out[name] = record
     return out
@@ -249,7 +274,7 @@ def draw_overlay(
     return picture
 
 
-def _digest(data: NDArray[Any]) -> str:
+def value_digest(data: NDArray[Any]) -> str:
     """SHA-256 of an array's type, shape and values: the same on every machine that decodes
     the same pixels, whatever the compressor wrote."""
     out = hashlib.sha256(f"{data.dtype.str}{data.shape}".encode())
@@ -278,6 +303,7 @@ def export_chip(
     *,
     image_id: int = 0,
     input_hash: str | None = None,
+    sources: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write the chip of the run in ``run_dir`` into the new folder ``out``.
 
@@ -296,6 +322,8 @@ def export_chip(
             is refused. Without it the documents are compared by object names, bands, image
             size and ground pixel only, so a run that differs in view or sun passes, and
             ``chip.json`` says ``view_and_sun_verified: false``.
+
+        sources: what cites the sun and the gas table, added to ``ATTRIBUTION.md``.
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
@@ -364,9 +392,13 @@ def export_chip(
     }
     shadow = layers["shadow_fraction"].astype(np.float32)
     masks = {"mask_class": classes, "mask_surface": surfaces, "mask_instance": instance}
-    hashes = {name: _digest(data) for name, (data, _, _) in spectral.items()}
-    hashes |= {name: _digest(data) for name, data in masks.items()}
-    hashes |= {"shadow": _digest(shadow), "abundance": _digest(grouped), "rgb": _digest(rgb)}
+    hashes = {name: value_digest(data) for name, (data, _, _) in spectral.items()}
+    hashes |= {name: value_digest(data) for name, data in masks.items()}
+    hashes |= {
+        "shadow": value_digest(shadow),
+        "abundance": value_digest(grouped),
+        "rgb": value_digest(rgb),
+    }
     extras = ("versions", "material_pack_sha256", "samples_per_pixel", "assets")
     chip = {
         **(facts or {}),
@@ -386,16 +418,39 @@ def export_chip(
             "reflectance_per_radiance": factor.tolist(),
         },
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
-        "noise": _noise(layers, signal, params, centres),
+        "noise": _noise(
+            layers, signal, params, centres, [v["instance_id"] for v in vehicles], classes
+        ),
+        # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
+        "blur": _blur(sensor),
         "vehicles": len(vehicles),
+        # pixels of a vehicle in mask_instance where mask_class says something else
+        "vehicle_pixels_of_another_class": int(
+            (
+                np.isin(instance, [v["instance_id"] for v in vehicles])
+                & (classes != CLASSES.index("vehicle"))
+            ).sum()
+        ),
+        "material_share": {
+            name: round(float(np.mean(layers["abundance"][:, :, i])), 6)
+            for i, name in enumerate(labels["abundance"])
+        },
         "view_and_sun_verified": input_hash is not None,
         "run": {
             "input_documents_hash": made["input_documents_hash"],
             "renderer": f"{made['renderer_name']} {made['renderer_version']}",
             "seed": str(made["seed"]),
             **{key: extra.get(key) for key in extras},
+            # spectra completed by estimate, as the run records them
+            "gap_fills": extra.get("gap_fills") or [],
+            "core": extra.get("core"),
         },
         "sha256_of_values": hashes,
+    }
+    attributions = {
+        "assets": extra.get("assets", []),
+        "spectra": made.get("spectra", []),
+        "collections": extra.get("attributions", []),
     }
     coco = {
         "images": [
@@ -416,8 +471,11 @@ def export_chip(
         for name, data in masks.items():
             Image.fromarray(data).save(staging / f"{name}.png")
         _json(staging / "annotations.json", coco)
+        _json(staging / "attributions.json", attributions)
         _json(staging / "chip.json", chip)
         shutil.copyfile(run_dir / _ATTRIBUTION, staging / _ATTRIBUTION)
+        with (staging / _ATTRIBUTION).open("a", encoding="utf-8") as attribution:
+            attribution.write(_sources_section(sources or {}))
         staging.chmod(0o755)
         try:
             staging.rename(out)
@@ -428,6 +486,17 @@ def export_chip(
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     return chip
+
+
+def _blur(sensor: SensorSpec) -> dict[str, Any] | None:
+    blur = None if sensor.optics is None else sensor.optics.blur
+    return None if blur is None else blur.model_dump(mode="json", exclude_defaults=True)
+
+
+def _sources_section(sources: Mapping[str, str]) -> str:
+    """The sun and gas citations, for a chip's ``ATTRIBUTION.md``."""
+    lines = [f"* {name}: {sources[name]}." for name in _CITED_SOURCES if name in sources]
+    return "\n## Sun and gas\n\n" + "\n".join(lines) + "\n" if lines else ""
 
 
 def _annotation(

@@ -115,6 +115,8 @@ class TraceResult:
     missed: NDArray[np.bool_]  # a camera sample met neither an object nor the ground
     material_abundance: FloatArray  # (pixels, material names)
     class_abundance: FloatArray  # (pixels, classes)
+    #: class of the object in ``instance_id`` (the ground's for 0), -1 for none
+    instance_class: np.ndarray
     instance_id: NDArray[np.int64]  # most frequent first-hit instance id, -1 for none
     shadow_fraction: FloatArray
     height_m: FloatArray
@@ -1317,12 +1319,14 @@ class _TruthSums:
 
     def result(self, histories: Histories, truncated: float, vertices: float) -> TraceResult:
         instance = np.full(self.n_pix, -1, np.int64)
+        instance_class = np.full(self.n_pix, -1, np.int64)
         if self.seen:
             combined, count = np.unique(np.concatenate(self.seen), return_counts=True)
             pixel, slot = np.divmod(combined, len(self.ids))
             order = np.lexsort((-count, pixel))
             first = order[np.unique(pixel[order], return_index=True)[1]]
             instance[pixel[first]] = self.ids[slot[first]]
+            instance_class[pixel[first]] = self.classes_of[slot[first]]
         seen = np.maximum(self.count, 1)
         heights = self.count if self.scene.terrain is None else self.over_ground
         with_height = np.maximum(heights, 1)
@@ -1332,6 +1336,7 @@ class _TruthSums:
             self.material.reshape(self.n_pix, -1) / self.spp,
             # (moving fractions between classes can leave -1e-17 where none is left)
             np.maximum(self.classes, 0).reshape(self.n_pix, -1) / self.spp,
+            instance_class,
             instance,
             self.shadow / seen,
             np.where(heights > 0, self.height / with_height, np.nan),

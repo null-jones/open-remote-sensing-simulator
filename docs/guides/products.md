@@ -1,9 +1,41 @@
 # Products: layers, files and quick-looks
 
-This page describes what ORSS writes (`orss.io`), how to read it with other tools, and what
-is and is not guaranteed. Every Python example on the page is run by the test suite
-(`tests/io/test_quicklook.py::test_doc_examples_run`), in order, in one session, so the
-examples below share variables.
+A run writes a product: named image layers (radiance, labels and so on) with a record of how they were made.
+
+## Do this first
+
+A run writes `product.zarr` in its output folder. This makes a tiny one of the same kind and reads it:
+
+<!-- run -->
+```python
+import numpy as np
+from orss.io import BandTable, Layer, LayerKind, Product, Provenance, read_zarr, write_zarr
+
+bands = BandTable((560.0, 840.0), (30.0, 40.0), ("green", "nir"))
+radiance = np.full((2, 3, 2), 0.05, dtype=np.float32)
+provenance = Provenance(
+    renderer_name="by-hand",
+    renderer_version="0",
+    input_documents_hash="sha256:" + "0" * 64,
+    seed=1,
+)
+layer = Layer("radiance", radiance, LayerKind.RADIANCE, "W m-2 sr-1 nm-1", bands)
+write_zarr(Product((layer,), provenance), ".", "tiny.zarr")
+
+cube = read_zarr("tiny.zarr")  # a run writes product.zarr: read it the same way
+print(cube.names, cube["radiance"].shape, cube["radiance"].unit)
+print(cube["radiance"].bands.centre_nm, cube.provenance.renderer_name)
+```
+
+It prints:
+
+<!-- output -->
+```text
+('radiance',) (2, 3, 2) W m-2 sr-1 nm-1
+(560.0, 840.0) by-hand
+```
+
+For your own run, `read_zarr("out/product.zarr")`; `cube["radiance"][row, column]` is one pixel's spectrum, as in [getting started](getting-started.md#4-the-same-from-the-command-line).
 
 ## 1. What a product is
 

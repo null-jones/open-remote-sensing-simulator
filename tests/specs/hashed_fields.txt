@@ -38,6 +38,8 @@ BandList.shape
 BandList.type
 BandMtf.across_track
 BandMtf.along_track
+BandResponse.relative_response
+BandResponse.wavelength_nm
 Base.blend
 Base.brightness
 Base.class_id

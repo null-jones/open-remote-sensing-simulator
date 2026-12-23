@@ -35,8 +35,8 @@ MISSING = (255, 0, 255)
 
 def quicklook_bands(plan: RunPlan) -> list[int]:
     """The bands shown as red, green and blue."""
-    centres = np.array([b.center_nm for b in plan.bundle.sensor.band_table()])
-    return nearest_bands(centres.tolist(), TRUE_COLOUR_NM)
+    table = plan.bundle.sensor.band_table()
+    return nearest_bands([b.center_nm for b in table], TRUE_COLOUR_NM, [b.fwhm_nm for b in table])
 
 
 def irradiance_factor(plan: RunPlan, tables: AtmosphereTables) -> NDArray[np.float64]:

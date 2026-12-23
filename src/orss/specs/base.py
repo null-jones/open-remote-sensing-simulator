@@ -42,7 +42,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -437,25 +437,29 @@ def field_title(field_name: str, _info: object = None) -> str:
 
 @functools.cache
 def _null_defaulted_fields(model: type[BaseModel]) -> frozenset[str]:
-    """Fields of ``model`` whose default is not ``None`` (a ``null`` there means "use it")."""
+    """Fields of ``model`` whose default is not ``None`` (a ``null`` there means "use it"),
+    without those the model lists in ``null_means_none``."""
     return frozenset(
         name
         for name, info in model.model_fields.items()
         if not info.is_required() and info.get_default(call_default_factory=True) is not None
-    )
+    ) - getattr(model, "null_means_none", frozenset())
 
 
 class SpecModel(BaseModel):
     """Base of every spec model: frozen, unknown fields rejected, no NaN or infinity.
 
     A field given as ``null`` whose default is not ``null`` (an optional block such
-    as ``optics``) is treated as absent, so its default applies. Models with
+    as ``optics``) is treated as absent, so its default applies, unless the model names it in
+    ``null_means_none``: there ``null`` stays and means none. Models with
     mapping fields (``materials``, ``objects``) are not hashable.
 
     Top-level documents override :meth:`raw_problems` (cross-field rules run on
     raw data, so they are reported even when other fields are invalid) and
     :meth:`spec_warnings`.
     """
+
+    null_means_none: ClassVar[frozenset[str]] = frozenset()
 
     model_config = ConfigDict(
         extra="forbid",
