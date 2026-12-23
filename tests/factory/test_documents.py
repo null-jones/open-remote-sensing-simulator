@@ -186,3 +186,22 @@ def test_wp27_p2_the_default_held_out_models_suit_the_real_library() -> None:
         }
         assert parked
         assert (parked <= set(spec.held_out_assets)) == (split == "test_assets")
+
+
+def test_wp27_chips_measure_noise_from_independent_sets_and_blur_as_stated() -> None:
+    spec = dataset()
+    assert spec.sensor.blur is not None
+    assert spec.sensor.blur.model_dump(exclude_defaults=True) == {
+        "type": "parts",
+        "diffraction": True,
+        "gaussian_px": 0.45,
+    }
+    documents = scene_documents(spec, draw_scene(spec, 0))
+    assert documents.run["noise_independent"] is True
+    assert documents.sensor["optics"]["blur"]["gaussian_px"] == 0.45
+    # null means none, not the default
+    sharp = dataset(sensor={"blur": None})
+    assert sharp.sensor.blur is None
+    assert "blur" not in scene_documents(sharp, draw_scene(sharp, 0)).sensor["optics"]
+    again = DatasetSpec.model_validate(sharp.model_dump(mode="json", exclude_defaults=True))
+    assert again.sensor.blur is None

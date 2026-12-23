@@ -545,6 +545,9 @@
   "content": "82dd9d8da13d1e3c56e4eac9b9e48a9331370dd91868edba526982463aa84762",
   "layers": {}
  },
+ "sensors/aerial_rgbn.yaml": {
+  "content": "c089ebb62da4d4666a787ae27902f36880e70a1b0587067b5aaa53cd12000f5e"
+ },
  "sensors/airborne_spectrometer.yaml": {
   "content": "e2c293c7e8feb2284bb9a5c1bf51b53a648215f7592f68973d66cebdfefc0668"
  },

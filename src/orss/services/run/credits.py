@@ -17,12 +17,18 @@ from typing import Any
 
 import yaml
 
-from orss.io import SpectrumSource
+from orss.io import SpectrumSource, group_sources
 from orss.scene.recipes.assets import load_manifest
 from orss.scene.spec.models import Mesh, SceneProvenance, SceneSpec
 from orss.services.specs.files import FileProblem, read_relative_file
 
-__all__ = ["ATTRIBUTION_NAME", "AssetCredit", "asset_credits", "attribution_text"]
+__all__ = [
+    "ATTRIBUTION_NAME",
+    "AssetCredit",
+    "asset_credits",
+    "attribution_text",
+    "used_attributions",
+]
 
 ATTRIBUTION_NAME = "ATTRIBUTION.md"
 MAX_CREDIT_BYTES = 256 * 1024
@@ -115,6 +121,13 @@ def asset_credits(scene: SceneSpec, directory: Path) -> tuple[AssetCredit, ...]:
     return tuple(found)
 
 
+def used_attributions(notices: Sequence[Any], spectra: Sequence[SpectrumSource]) -> tuple[Any, ...]:
+    """Of the ``attributions`` of material packs, which list every library a pack has, those
+    that a spectrum in ``spectra`` came from (a spectrum's id starts with its library's)."""
+    libraries = {str(spectrum.id).partition(":")[0] for spectrum in spectra}
+    return tuple(n for n in notices if libraries.intersection(n.get("collections", ())))
+
+
 def attribution_text(
     assets: Sequence[AssetCredit],
     spectra: Sequence[SpectrumSource],
@@ -158,14 +171,10 @@ def attribution_text(
                 # quoted, so that its headings stay below this one
                 lines += ["", *(f"> {line}".rstrip() for line in asset.attribution.splitlines())]
     if spectra:
-        cited: dict[tuple[str, str], int] = {}
-        for spectrum in spectra:
-            key = (spectrum.citation, spectrum.license)
-            cited[key] = cited.get(key, 0) + 1
         lines += ["", "## Material spectra", ""]
         lines += [
-            f"- {citation} Licence: {licence}. Spectra used: {count}."
-            for (citation, licence), count in sorted(cited.items())
+            f"- {citation} Licence: {licence}. Spectra: {', '.join(ids)}."
+            for citation, licence, ids in group_sources(spectra)
         ]
     if notices:
         lines += ["", "## Notices of the spectral libraries"]
