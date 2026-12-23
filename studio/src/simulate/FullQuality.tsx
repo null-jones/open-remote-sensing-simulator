@@ -24,7 +24,7 @@ export function FullQuality(props: { slug: string; run: string; stamp: string; m
   if (full.unchecked) return null;
   const quality = report?.qualities.full;
   const needsSpectra = !!report?.materials_problem;
-  const why = needsSpectra ? 'The scene needs material spectra.' : (quality?.reason ?? undefined);
+  const why = report ? (report.materials_problem ?? quality?.reason ?? undefined) : undefined;
   const refused = why && sentence(why);
   const cost =
     quality?.can_run && times

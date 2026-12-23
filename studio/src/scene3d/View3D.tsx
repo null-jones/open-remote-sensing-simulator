@@ -382,9 +382,7 @@ function Scene3D({
             <span className="view3d-mark warning">
               Colours missing
               <About label="About the missing colours">
-                <p>
-                  Measured materials are shown in placeholder greys until their spectra are here.
-                </p>
+                <p>{data.material_notice}</p>
               </About>
             </span>
             <span className="ui">

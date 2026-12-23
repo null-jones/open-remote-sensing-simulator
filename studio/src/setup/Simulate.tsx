@@ -55,7 +55,7 @@ export function Simulate(props: {
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
   return (
     <div className="setup-next">
-      {problem ? <MaterialsNotice /> : <SunAndGas />}
+      {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
       {state.why && (
@@ -87,9 +87,7 @@ export function Simulate(props: {
           {unfit.map((q) => (
             <p key={q}>
               {q === 'quick' ? 'Quick' : 'Full'} cannot run:{' '}
-              {problem
-                ? 'The scene needs material spectra.'
-                : report!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
+              {report!.qualities[q === 'quick' ? 'preview' : 'full'].reason}
             </p>
           ))}
           <p>Quick is smaller and noisier. Full is the sensor’s own pixels and samples.</p>

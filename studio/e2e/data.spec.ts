@@ -259,7 +259,7 @@ base('first start: one button, one bar, in every tab, across a reload', async ({
 for (const [what, how, said] of [
   ['offline', { '*': { mode: 'offline' } }, 'The site could not be reached.'],
   ['broken off', { '*': { mode: 'cut', after: 400_000 } }, 'The download broke off.'],
-  ['a site that refuses', { '*': { mode: 'status' } }, 'The site did not send the data.'],
+  ['a site that refuses', { '*': { mode: 'status' } }, 'The site could not be reached.'],
 ] as const)
   base(`failure: ${what}, then on from where it stopped`, async ({ page }) => {
     await withServer({}, async (server) => {

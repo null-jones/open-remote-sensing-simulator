@@ -30,7 +30,7 @@ export function RunChecks(props: {
           Check again
         </button>
       </div>
-      {problem ? <MaterialsNotice /> : <SunAndGas />}
+      {problem ? <MaterialsNotice problem={problem} /> : <SunAndGas />}
       {report.data?.simple_shapes && <SimpleShapesNotice />}
       {!problem && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">

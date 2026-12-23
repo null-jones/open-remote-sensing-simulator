@@ -6,7 +6,7 @@ import { Failure } from './ui';
 import { useExample } from './useExample';
 
 /** Said before a run that takes spectra from a material pack when none is set up. */
-export function MaterialsNotice() {
+export function MaterialsNotice({ problem }: { problem: string }) {
   const example = useExample();
   const gettable = wanted(useData().items, ['spectra']).length > 0;
   return (
@@ -21,7 +21,8 @@ export function MaterialsNotice() {
           <DataInfo kinds={['spectra']} />
         ) : (
           <Info title="Material spectra">
-            <p>The spectra set up for this server cannot be used. The flat site needs none.</p>
+            <p>Here, {problem}.</p>
+            <p>The flat site needs none.</p>
           </Info>
         )}
       </span>

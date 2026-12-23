@@ -1,6 +1,6 @@
 /** About: the data that is there. Size, licence and source are behind each mark. */
 import { Info } from '../ui';
-import { present, providesOf } from './data';
+import { present } from './data';
 import { useData } from './DataContext';
 import { Sources } from './GetData';
 import './data.css';
@@ -8,7 +8,7 @@ import './data.css';
 export function DataList() {
   const { items } = useData();
   // A set that is only there for building another (ozone) is listed once it is here.
-  const shown = items.filter((i) => present(i) || providesOf(i) !== undefined);
+  const shown = items.filter((i) => present(i) || !!i.provides);
   if (shown.length === 0) return null;
   return (
     <section aria-labelledby="about-data">

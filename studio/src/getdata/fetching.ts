@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { api, ApiFailure, unwrap, type Schema } from '../api/client';
 import { ACTIVE } from '../lib/states';
-import { dataQuery, sentence, total, type Item, type Listing } from './data';
+import { dataQuery, sentence, total, type Item, type Listing, type Reason } from './data';
 
 type Job = Schema<'JobStatus'>;
 
@@ -116,11 +116,11 @@ export function useFetching(): Fetching {
       const result = await unwrap(api.GET('/api/v1/jobs/{job_id}/result', { params: { path } }));
       const { items, complete } = result.result as {
         complete: boolean;
-        items: { outcome: string; detail: string }[];
+        items: { outcome: string; reason: Reason | null }[];
       };
       if (complete) return finish(null, true);
       const failed = items.find((i) => i.outcome === 'failed');
-      finish(sentence(failed?.detail ?? ''), false);
+      finish(sentence(failed?.reason), false);
     };
     const later = () => {
       if (!gone) again = setTimeout(ask, 1_000);

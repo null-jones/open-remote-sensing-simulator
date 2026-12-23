@@ -4,24 +4,17 @@ import { POLL } from '../lib/poll';
 
 export type Item = Schema<'DataItem'>;
 export type Listing = Schema<'DataListing'>;
-export type Provides = 'spectra' | 'sun' | 'gas';
-
-/** What each set of the catalogue is for. The one place that knows the names. */
-const PROVIDES: Record<string, Provides> = {
-  openspeclib: 'spectra',
-  solar: 'sun',
-  'gas-table': 'gas',
-};
-export const providesOf = (item: Item): Provides | undefined => PROVIDES[item.name];
+/** What a simulation gets from a set; a set that only goes into building another has none. */
+export type Provides = NonNullable<Item['provides']>;
+/** Why a set of a `data.fetch` result failed. */
+export type Reason =
+  'unreachable' | 'interrupted' | 'disk_full' | 'wrong_content' | 'cancelled' | 'other';
 
 const ALL: readonly Provides[] = ['spectra', 'sun', 'gas'];
 
 /** The sets that would be fetched for `kinds`: missing, fetchable, and what they are for. */
 export const wanted = (items: readonly Item[], kinds: readonly Provides[] = ALL) =>
-  items.filter((i) => {
-    const kind = providesOf(i);
-    return i.needed && kind !== undefined && kinds.includes(kind);
-  });
+  items.filter((i) => i.needed && !!i.provides && kinds.includes(i.provides));
 
 /** What is still to download for them, bytes. */
 export const remaining = (items: readonly Item[]) =>
@@ -37,16 +30,16 @@ export const megabytes = (bytes: number) => {
 export const present = (item: Item) =>
   item.state === 'installed' || item.state === 'included' || item.state === 'elsewhere';
 
-/** One plain sentence for a set that could not be fetched. */
-export function sentence(detail: string): string {
-  if (/disk is full|MB free/.test(detail)) return 'The disk is full.';
-  if (/cut off/.test(detail)) return 'The download broke off.';
-  if (/cannot reach|did not answer|no secure connection/.test(detail))
-    return 'The site could not be reached.';
-  if (/answered with error|web page|address|redirect|sent|status/.test(detail))
-    return 'The site did not send the data.';
-  return 'The download did not work.';
-}
+/** One plain sentence for why a set could not be fetched. */
+const SENTENCES: Record<Reason, string> = {
+  unreachable: 'The site could not be reached.',
+  interrupted: 'The download broke off.',
+  disk_full: 'The disk is full.',
+  wrong_content: 'The site did not send the right data.',
+  cancelled: 'The download was stopped.',
+  other: 'The download did not work.',
+};
+export const sentence = (reason: Reason | null | undefined) => SENTENCES[reason ?? 'other'];
 
 export const dataQuery = {
   queryKey: ['data'],

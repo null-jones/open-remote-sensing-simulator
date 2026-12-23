@@ -149,8 +149,10 @@ describe('what a failure says', () => {
     expect(failureText(issue('scene:/x', 'out_of_range'), inputs).mend).toBeUndefined();
     expect(failureText(issue('run:/x', 'reference_not_found'), inputs).mend).toBeUndefined();
     expect(failureText(issue('run:/x', 'out_of_range'), inputs).todo).toContain('Set up');
-    const lacking = failureText(issue('scene:/materials', 'missing_dependency'), inputs);
-    expect([lacking.mend, lacking.todo]).toEqual([undefined, 'Then try again from Set up.']);
+    for (const code of ['missing_spectra', 'missing_dependency']) {
+      const lacking = failureText(issue('scene:/materials', code), inputs);
+      expect([lacking.mend, lacking.todo]).toEqual([undefined, 'Then try again from Set up.']);
+    }
     // Field errors without a code are of the job's parameters, not of a document.
     const parameters = error({ message: 'bad.', field_errors: [{ path: 'steps', message: 'no' }] });
     expect(failureText(parameters, inputs).what).toBe('Bad.');
