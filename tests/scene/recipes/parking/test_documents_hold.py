@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from tests.scene.recipes.parking.checks import drawn_kerbs
 from tests.scene.recipes.parking.geometry import Point, along, box, inside, shared_area
 
 from orss.scene.recipes.parking.build import make_site
@@ -123,6 +124,8 @@ def _problems(document: dict[str, Any], site: Site, bays: int) -> list[str]:
                 if site.street is None or _off(middle, site.street) > site.street.width_m / 2 + 1:
                     problems.append("a give-way line where there is no street")
 
+    kerbs = [_footprint(o) for n, o in objects.items() if n.startswith("kerbed_")]
+    problems += drawn_kerbs(site, kerbs)
     (verge,) = _layer(document, "verge")
     paved = [f for m in verge["masks"] if m["type"] == "near_footprints" for f in m["footprints"]]
     for way in ways:

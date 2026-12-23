@@ -78,8 +78,8 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         built, roofs = library_houses(params, site, use, library)
     else:
         built, roofs = flat_buildings(params, site, use)
-    planting = site_planting(params, site, use, library)
-    layers += tree_litter(use, [entry for name, entry in planting if name == "tree"])
+    planting, crowns = site_planting(params, site, use, library)
+    layers += tree_litter(params, site, use, crowns)
     others = [*(("kerb", e) for e in kerb_solids(site, use)), *planting, *built]
     objects: dict[str, Document] = {}
     for number, (name, entry) in enumerate(cars, start=1):

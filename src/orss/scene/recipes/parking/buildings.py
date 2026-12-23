@@ -14,6 +14,7 @@ from orss.scene.recipes._common import (
     curve,
     mm,
     stream,
+    xy,
 )
 from orss.scene.recipes._parking import (
     CarParkParams,
@@ -156,7 +157,7 @@ def _gable_house(
 
 
 def _tiled(use: Materials, tile: str, courses: list[Document], wear: float) -> Document:
-    """A weathered tiled roof: soot, lichen and the shadow lines between the courses."""
+    """A weathered tiled roof: soot, pale patches and the shadow lines between the courses."""
 
     def growth(name: str, material: str, coverage: float, scales: list[float]) -> Document:
         layer = _grass.noise(name, material, coverage, scales, softness=1.0)
@@ -166,7 +167,7 @@ def _tiled(use: Materials, tile: str, courses: list[Document], wear: float) -> D
     base = {"material": tile, "brightness": {"cv": 0.08, "scales_m": [1.5, 0.3]}}
     layers = [
         growth("soot", use("grime"), curve(wear, 0.3, 0.5), [2.0, 0.6, 0.2]),
-        growth("lichen", use("concrete"), curve(wear, 0.08, 0.2), [0.6, 0.25, 0.1]),
+        growth("pale_patches", use("concrete"), curve(wear, 0.08, 0.2), [0.6, 0.25, 0.1]),
         *markings_layers("courses", use("grime"), courses, 0.6),
     ]
     return {"type": "layered", "base": base, "layers": layers}
@@ -274,11 +275,11 @@ def roof(
             drains.append((s, side * half_w, side))
     outlets = [Box(*place(s, v), 0.25, 0.25, box.angle_deg) for s, v, _ in drains]
     runs = [
-        [list(place(s, v)), list(place(s + float(rng.uniform(-0.8, 0.8)), v - side * run))]
+        [xy(*place(s, v)), xy(*place(s + float(rng.uniform(-0.8, 0.8)), v - side * run))]
         for s, v, side in drains
         for run in [min(float(rng.uniform(1.5, 4.0)), 2 * half_w)]
     ]
-    edges = [[list(place(-half_l, v)), list(place(half_l, v))] for v in (-half_w, half_w)]
+    edges = [[xy(*place(-half_l, v)), xy(*place(half_l, v))] for v in (-half_w, half_w)]
 
     def stain(name: str, coverage: float, strength: float, mask: Document) -> Document:
         layer = _grass.noise(

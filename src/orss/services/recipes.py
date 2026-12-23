@@ -11,13 +11,15 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from orss.errors import AssetLibraryError, InvalidRecipeParameterError
+from orss.errors import AssetLibraryError, InvalidRecipeParameterError, MaterialError
+from orss.scene.catalog import MaterialCatalog
 from orss.scene.recipes import CarParkParams, LawnParams, car_park, lawn
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.projects import IssueInfo, SaveResult, open_project, save_document
 from orss.services.projects.documents import RevisionRef
 from orss.services.specs.documents import check_text
 from orss.services.specs.serialization import dump_yaml
+from orss.specs.codes import IssueCode
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,10 @@ class Recipe:
 
 
 ASSET_LIBRARY_ENV = "ORSS_ASSET_LIBRARY"
+SPECTRA_NOTE = (
+    "some materials name measured spectra of the starter pack by id; without a material pack "
+    "they are not looked up here, but when the scene is run"
+)
 
 RECIPES: dict[str, Recipe] = {
     "car_park": Recipe(CarParkParams, car_park),
@@ -42,11 +48,13 @@ class RecipeText:
         text: the canonical YAML.
         issues: what validation says about it; a recipe's document has no errors.
         document: the same as data, for :func:`~orss.scene.recipes.assets.install_assets`.
+        notes: what the user should know that is not a fault.
     """
 
     text: str
     issues: tuple[IssueInfo, ...]
     document: Mapping[str, object]
+    notes: tuple[str, ...] = ()
 
 
 def recipe_parameters(recipe: str) -> dict[str, str]:
@@ -93,9 +101,48 @@ def recipe_document(
         raise InvalidRecipeParameterError("library", "is configured by the user, not passed")
     document = _recipe(recipe).build(library, **values)
     text = dump_yaml(document)
-    found = check_text(text, kind="scene").issues
+    named = _named_spectra(document)
+    catalog = _pack_catalog() if named else None
+    found = check_text(text, kind="scene", catalog=catalog).issues
     issues = tuple(IssueInfo.model_validate(i.to_dict()) for i in found)
-    return RecipeText(text, issues, document)
+    notes: tuple[str, ...] = ()
+    if catalog is None and named and named <= _starter_ids():
+        issues, notes = _without_unverified(issues), (SPECTRA_NOTE,)
+    return RecipeText(text, issues, document, notes)
+
+
+def _named_spectra(document: Mapping[str, object]) -> set[str]:
+    """The spectrum ids the materials of a document name."""
+    materials = document.get("materials")
+    found: set[str] = set()
+    for material in materials.values() if isinstance(materials, Mapping) else ():
+        reflectance = material.get("reflectance")
+        if isinstance(reflectance, Mapping) and reflectance.get("type") == "library":
+            found.update(reflectance["spectrum_ids"])
+    return found
+
+
+def _starter_ids() -> set[str]:
+    from orss.materials.starter import load_starter_definition
+
+    return {i for entry in load_starter_definition().classes.values() for i in entry.ids}
+
+
+def _pack_catalog() -> MaterialCatalog | None:
+    """What the configured material pack holds, or ``None`` when there is none to open."""
+    from orss.services.run.plan import open_materials
+
+    try:
+        pack = open_materials(None)
+    except (MaterialError, OSError):
+        return None
+    if pack is None:
+        return None
+    return MaterialCatalog.of(classes=pack.classes, spectrum_ids=pack.ids)
+
+
+def _without_unverified(issues: tuple[IssueInfo, ...]) -> tuple[IssueInfo, ...]:
+    return tuple(i for i in issues if i.code != IssueCode.UNVERIFIED_REFERENCE)
 
 
 def save_recipe(
@@ -123,8 +170,11 @@ def save_recipe(
         document = {**built.document, "sun": dict(sun)}
         built = RecipeText(dump_yaml(document), built.issues, document)
 
+    named = _named_spectra(built.document)
+    own = bool(named) and named <= _starter_ids()
+
     def save(dry: bool) -> SaveResult:
-        return save_document(
+        saved = save_document(
             root,
             "scene",
             name,
@@ -133,6 +183,16 @@ def save_recipe(
             author=author,
             message=message or f"written by the {recipe} recipe",
             dry_run=dry,
+        )
+        if not own:
+            return saved
+        noted = f"{saved.message} Note: {SPECTRA_NOTE}." if built.notes else saved.message
+        return saved.model_copy(
+            update={
+                "warnings": _without_unverified(saved.warnings),
+                "issues": _without_unverified(saved.issues),
+                "message": noted,
+            }
         )
 
     if library is None or dry_run:

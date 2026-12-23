@@ -85,8 +85,9 @@ def kerb_solids(site: Site, use: Materials) -> list[Document]:
 
 def site_planting(
     params: CarParkParams, site: Site, use: Materials, library: AssetLibrary | None
-) -> list[tuple[str, Document]]:
-    """Islands, hedges, strips with trees and street lamps."""
+) -> tuple[list[tuple[str, Document]], list[tuple[Point, float]]]:
+    """``(objects, crowns)``: islands, hedges, strips with trees and street lamps, and where
+    each tree stands with the radius of its crown."""
     rng = stream(params.seed, "planting")
     trees = matching(library, params.pixel_m, "vegetation", "tree")
     broad = len(trees)
@@ -101,6 +102,7 @@ def site_planting(
     wanted: list[tuple[Point, float, float]] = []
     lamps = matching(library, params.pixel_m, "infrastructure", "street_lamp")
     out: list[tuple[str, Document]] = []
+    crowned: list[tuple[Point, float]] = []
     counts: dict[str, int] = {}
 
     def put(kind: str, entry: Document) -> None:
@@ -125,11 +127,13 @@ def site_planting(
                 return
             put("tree", mesh_object(model, params.pixel_m, use, (at[0], at[1], foot),
                                     float(rng.uniform(0, 360)), "tree", scale=grown))  # fmt: skip
+            crowned.append((at, crown / 2 * grown))
         elif params.ball_trees:
             size = mm(min(radius, 3.0))
             if not clear(at, size):
                 return
             put("tree", parametric_tree([mm(at[0]), mm(at[1])], size, size + 1.6, use))
+            crowned.append((at, size))
 
     paved = [
         *(polygon_of(f) for f in slab_footprints(site, params.seed)),
@@ -271,4 +275,4 @@ def site_planting(
             plant_tree(at, radius, foot)
         else:
             shrub(at, 1.6, foot)
-    return out
+    return out, crowned

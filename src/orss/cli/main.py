@@ -860,7 +860,12 @@ def _new_scene(
 
     from orss.errors import InvalidRecipeParameterError, OrssError
     from orss.scene.recipes.assets import install_assets
-    from orss.services.recipes import asset_library, recipe_document, save_recipe
+    from orss.services.recipes import (
+        SPECTRA_NOTE,
+        asset_library,
+        recipe_document,
+        save_recipe,
+    )
 
     parameters = {key: value for key, value in values.items() if value is not None}
     try:
@@ -891,10 +896,14 @@ def _new_scene(
                 raise typer.Exit(code=1)
             number = "" if saved.revision is None else f" revision {saved.revision.number}"
             typer.echo(f"saved scene {name}{number}")
+            if SPECTRA_NOTE in saved.message:
+                typer.echo(f"note: {SPECTRA_NOTE}", err=True)
             return
         built = recipe_document(recipe, parameters, library)
         for issue in built.issues:
             typer.echo(f"{issue.path}: {issue.message}", err=True)
+        for note in built.notes:
+            typer.echo(f"note: {note}", err=True)
         if any(issue.severity == "error" for issue in built.issues):
             typer.echo("error: the recipe's scene is not valid; nothing was written", err=True)
             raise typer.Exit(code=1)

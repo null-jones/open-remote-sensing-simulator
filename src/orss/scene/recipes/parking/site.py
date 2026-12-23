@@ -6,9 +6,10 @@ width and direction), the bays, planted islands, buildings and the roads out. Th
 OpenStreetMap builder) make bays with the same two functions, :func:`fill` and
 :func:`propose_aisles`.
 
-Sizes (metres). ``uk``: bays 2.4 x 4.8, parallel 2.0 x 6.0, accessible 2.8 with a 1.2 shared
-strip (Surrey County Council, Healthy Streets 10.4); aisle 6.0 two-way, one-way 4.2 at 60 and
-3.6 at 45 degrees (Nottinghamshire parking guidance, seen only as a search summary).
+Sizes (metres). ``uk``: bays 2.4 x 4.8 and parallel 2.0 x 6.0 (Surrey County Council, Healthy
+Streets 10.4), accessible 2.8 with a 1.2 shared strip (chosen: Surrey asks at least 2.7 x 6.6);
+aisle 6.0 two-way, one-way 4.2 at 60 and 3.6 at 45 degrees (Nottinghamshire parking guidance,
+seen only as a search summary).
 ``nl``: bays 2.5 x 5.13, parallel 2.0 x 6.0, accessible 3.5; aisle 6.0 square, 4.0 angled (ASVV
 2021 as quoted in lokaleregelgeving.overheid.nl/CVDR740425/2). ``us``: bays 2.74 x 5.49, ADA
 access strip 1.52, one-way aisle 3.96 / 5.49 / 7.32 at 45 / 60 / 90 degrees (town codes such as

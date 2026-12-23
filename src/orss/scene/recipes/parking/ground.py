@@ -329,9 +329,8 @@ def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
     return layers
 
 
-def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
-    """Grass off the lot, the roads, the footways and the drives."""
-    c = params.condition
+def off_paving(params: CarParkParams, site: Site) -> list[Document]:
+    """The masks of the ground that is not the lot, a road, a footway or a drive."""
     paved = [
         box_along(w.a, w.b, w.width_m).footprint()
         for w in (*site.roads, *([site.street] if site.street else []))
@@ -348,6 +347,13 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     ]
     if paved:
         outside.append(near_footprints(paved, invert=True))
+    return outside
+
+
+def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """Grass off the lot, the roads, the footways and the drives."""
+    c = params.condition
+    outside = off_paving(params, site)
     turf = _grass.turf(
         use, curve(c, 0.5, 0.7, new=0.3), dry=curve(c, 0.2, 0.45), thatch=curve(c, 0.03, 0.08)
     )
@@ -361,15 +367,16 @@ def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     return layers
 
 
-def tree_litter(use: Materials, trees: list[Document]) -> list[Document]:
-    """Dead leaves and twigs in the grass below the trees, and nowhere else."""
-    under = []
-    for tree in trees:
-        x, y = tree["transform"]["translation_m"][:2]
-        under.append(Box(x, y, 3.0, 3.0, 0.0).footprint())
+def tree_litter(
+    params: CarParkParams, site: Site, use: Materials, crowns: list[tuple[Point, float]]
+) -> list[Document]:
+    """Dead leaves and twigs in the grass below the trees, given as ``(place, crown radius)``,
+    and nowhere else."""
+    under = [Box(x, y, 1.4 * r, 1.4 * r, 0.0).footprint() for (x, y), r in crowns]
     if not under:
         return []
+    near = near_footprints(under, distance_m=0.6, fade_m=0.6)
     return [
         _grass.noise("tree_litter", use("thatch"), 0.3, [0.9, 0.3, 0.1], softness=0.5,
-                     masks=[near_footprints(under, fade_m=1.0)])
+                     masks=[near, *off_paving(params, site)])
     ]  # fmt: skip
