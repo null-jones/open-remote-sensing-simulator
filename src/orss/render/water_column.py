@@ -34,6 +34,7 @@ from orss.render.fresnel import fresnel_reflectance
 from orss.render.optical_constants import named_constants
 
 __all__ = [
+    "DEEPEST_NODE_M",
     "DEPTH_NODES_M",
     "REFRACTION_INDEX",
     "SKY",
@@ -54,11 +55,14 @@ SUN, SKY = 0, 1
 REFRACTION_INDEX = 1.34
 """The one index every refracted direction follows (ADR-0009, section 2)."""
 
-#: the depth nodes, metres: the dry bottom, then 30 from 0.05 m, a factor 2^(1/3) apart
+#: the depth nodes, metres: the dry bottom, then 59 a factor 2^(1/3) apart, from 0.49 mm
+#: (0.05 m / 2^(20/3)) to 325 m (0.05 m * 2^(38/3))
 DEPTH_NODES_M: FloatArray = np.asarray(
-    np.concatenate([[0.0], 0.05 * np.exp(np.arange(30) / 3.0 * np.log(2.0))]), np.float64
+    np.concatenate([[0.0], 0.05 * np.exp(np.arange(-20, 39) / 3.0 * np.log(2.0))]), np.float64
 )
 _LOG_NODES = np.log(DEPTH_NODES_M[1:])
+#: the deepest bottom there is; a deeper one is not seen at all
+DEEPEST_NODE_M = float(DEPTH_NODES_M[-1])
 #: direction nodes of a column that does not depend on azimuth: |u| 0 to 1.4 (n at most 1.35)
 RADIAL_NODES: FloatArray = np.linspace(0.0, 1.4, 15)
 _GAUSS = 64
@@ -111,6 +115,9 @@ _ILLUSTRATIVE_ABSORPTION = (
     (450.0, 0.01),
     (500.0, 0.025),
     (550.0, 0.06),
+    # the shoulder after 575 nm: without these two nodes a straight line reads far too high
+    (575.0, 0.08),
+    (590.0, 0.14),
     (600.0, 0.22),
     (650.0, 0.34),
 )
@@ -120,7 +127,7 @@ _MEASURED_FROM_NM = 700.0
 
 @lru_cache(maxsize=1)
 def pure_water() -> WaterOptics:
-    """Pure water at 25 degC, 350 to 2500 nm.
+    """Pure water at 25 degC, 350 to 4000 nm.
 
     ``n`` is Segelstein's (1981) throughout, and from 700 nm so is ``k``, with
     ``a = 4 pi k / wavelength``. Below 700 nm his ``k`` is far too high and the absorption is
@@ -130,7 +137,7 @@ def pure_water() -> WaterOptics:
     constants = named_constants("water")
     low = np.array([w for w, _ in _ILLUSTRATIVE_ABSORPTION])
     a_low = np.array([v for _, v in _ILLUSTRATIVE_ABSORPTION])
-    high = np.arange(_MEASURED_FROM_NM, 2500.0 + 1.0, 5.0)
+    high = np.arange(_MEASURED_FROM_NM, 4000.0 + 1.0, 5.0)
     grid = np.concatenate([low, high])
     n, k = constants.evaluate(grid)
     measured = grid >= _MEASURED_FROM_NM
@@ -150,7 +157,9 @@ def refracted_cos(cos_air: ArrayLike, n: ArrayLike = REFRACTION_INDEX) -> FloatA
 def facet_factor(cos_view: ArrayLike) -> FloatArray:
     """The wavelength-independent part of the transmission upwards, ``(1 - F(c)) / (1 - F(1))``
     at ``n`` = 1.34 (ADR-0009, 1.3); ``cos_view`` is the cosine of the view's zenith angle in
-    air. Error for ``n`` from 1.324 to 1.350: 0.15 % at 60 degrees, 0.5 % at 75."""
+    air. Error for ``n`` from 1.324 to 1.350 (400 to 900 nm): 0.15 % at 60 degrees, 0.5 % at
+    75. Water's ``n`` falls further beyond 900 nm, where the errors are larger
+    (``docs/science/physics/water.md``)."""
     c = np.asarray(cos_view, np.float64)
     out: FloatArray = (1.0 - fresnel_reflectance(c, REFRACTION_INDEX)) / (
         1.0 - fresnel_reflectance(1.0, REFRACTION_INDEX)
@@ -173,12 +182,13 @@ def _cubic(nodes: FloatArray, x: FloatArray) -> tuple[IntArray, FloatArray]:
 
 def depth_weights(depth_m: ArrayLike) -> tuple[IntArray, FloatArray]:
     """``(node, weight)``, each ``(n, 4)``: a value at ``depth_m`` is the weighted sum over
-    :data:`DEPTH_NODES_M`. Cubic in the logarithm of depth; below 0.05 m linear to the dry
-    bottom; deeper than the last node (40.6 m) is taken as the last node."""
+    :data:`DEPTH_NODES_M`. Cubic in the logarithm of depth; below the first node (0.49 mm)
+    linear to the dry bottom; deeper than the last node (325 m) is taken as the last node, and
+    the caller leaves the bottom out there (:data:`DEEPEST_NODE_M`)."""
     depth = np.atleast_1d(np.asarray(depth_m, np.float64))
     if not np.all(depth >= 0):
         raise RenderError("a water depth must not be negative")
-    depth = np.minimum(depth, DEPTH_NODES_M[-1])
+    depth = np.minimum(depth, DEEPEST_NODE_M)
     deep = depth >= DEPTH_NODES_M[1]
     node = np.zeros((len(depth), 4), np.int64)
     weight = np.zeros((len(depth), 4))
@@ -242,8 +252,10 @@ class Column:
     ) -> FloatArray:
         """Upward radiance just below the surface over a bottom of reflectance ``rho``
         (scalar or ``(W,)``), ``(n, W)``: the equation of the module docstring, each part
-        interpolated at the nodes. ``normal`` is ``(m_x, m_z)`` of the bottom."""
+        interpolated at the nodes. ``normal`` is ``(m_x, m_z)`` of the bottom. A bottom deeper
+        than :data:`DEEPEST_NODE_M` is not there: only ``P`` of the last node is left."""
         depth, depth_weight = depth_weights(depth_m)
+        deeper = np.atleast_1d(np.asarray(depth_m, np.float64)) > DEEPEST_NODE_M
         direction, direction_weight = self.direction_weights(u_along, u_across)
         rho_ = np.asarray(rho, np.float64)
         out = np.zeros((len(depth), self.wavelength_nm.size))
@@ -254,7 +266,7 @@ class Column:
                 k = direction[:, j]
                 lit = normal[1] * self.b_z[channel, d, k] + normal[0] * self.b_x[channel, d, k]
                 weight = depth_weight[:, i] * direction_weight[:, j]
-                out += weight[:, None] * (self.p[channel, d, k] + lit * bounce)
+                out += weight[:, None] * (self.p[channel, d, k] + lit * bounce * ~deeper[:, None])
         return out
 
 

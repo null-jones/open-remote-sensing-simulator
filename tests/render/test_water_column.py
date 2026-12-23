@@ -160,7 +160,7 @@ def test_wp81a_interpolation_in_depth_is_within_the_adr_bound() -> None:
 
 def test_wp81a_node_weights_add_up_to_one() -> None:
     """WP-8.1a: depth and direction weights, including the clipped ends, sum to 1."""
-    depth = np.concatenate([DEPTH_NODES_M, [0.0, 0.01, 0.0499, 0.3, 39.9, 40.6, 1000.0]])
+    depth = np.concatenate([DEPTH_NODES_M, [0.0, 0.01, 0.0499, 0.3, 39.9, 325.0, 1000.0]])
     node, weight = depth_weights(depth)
     assert weight.sum(1) == pytest.approx(np.ones(len(depth)), abs=1e-12)
     assert node.min() >= 0
@@ -187,8 +187,12 @@ def test_wp81a_two_dimensional_direction_nodes_reproduce_a_polynomial() -> None:
 
 
 def test_wp81a_depth_is_interpolated_to_the_dry_bottom() -> None:
-    """WP-8.1a: below 0.05 m the column is linear between the dry bottom and the first node."""
-    node, weight = depth_weights([0.0125])
+    """WP-8.1a: below the first node, 0.05 m / 2^(20/3) = 0.49 mm, the column is linear between
+    the dry bottom and that node."""
+    first = 0.05 / 2 ** (20 / 3)
+    assert DEPTH_NODES_M[1] == pytest.approx(first, rel=1e-12, abs=0)
+    assert DEPTH_NODES_M[-1] == pytest.approx(0.05 * 2 ** (38 / 3), rel=1e-12, abs=0)
+    node, weight = depth_weights([first / 4])
     assert node[0, :2].tolist() == [0, 1]
     assert weight[0, :2] == pytest.approx([0.75, 0.25], abs=1e-12)
 
