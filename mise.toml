@@ -199,6 +199,13 @@ description = "Check licences, and that the committed list and the Studio's noti
 depends = ["studio-build"]
 run = "uv run --locked python scripts/notices.py --check"
 
+# The release folder and its archive for the system this runs on (scripts/build_release.py,
+# docs/development/releases.md). Downloads the private Python once.
+[tasks.release-folder]
+description = "Build the folder of a download, with its own Python, and its archive (build/release/)"
+depends = ["studio-build"]
+run = "uv run --locked python scripts/build_release.py"
+
 # The documentation site (website/, scripts/site.py). Its dependencies are the uv group `docs`
 # and KaTeX from website/pnpm-lock.yaml; `setup` installs neither.
 [tasks.site-setup]
