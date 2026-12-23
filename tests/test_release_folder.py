@@ -188,7 +188,8 @@ def test_every_import_and_parquet_work_without_what_was_left_out(
     env = {**empty, "PYTHONDONTWRITEBYTECODE": "1"}
     done = _run([str(python), "-I", "-B", "-c", _EVERY_IMPORT], env, tmp_path)
     assert "imports and parquet ok" in done.stdout
-    assert not list(moved.glob("python/lib/python*/site-packages/pyarrow/*flight*"))
+    for part in ("*flight*", "*s3*"):
+        assert not list(moved.glob(f"python/lib/python*/site-packages/pyarrow/{part}"))
     assert _snapshot(moved) == before
 
 
@@ -200,6 +201,7 @@ def test_the_folder_serves_the_studio(moved: Path, empty: dict[str, str], tmp_pa
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     log = tmp_path / "serve.log"
+    started = time.monotonic()
     with log.open("w") as sink:
         server = subprocess.Popen(
             [str(moved / "orss"), "serve", "--port", str(port)],
@@ -219,6 +221,7 @@ def test_the_folder_serves_the_studio(moved: Path, empty: dict[str, str], tmp_pa
                 assert server.poll() is None, log.read_text()
                 assert time.monotonic() < end, log.read_text()
                 time.sleep(0.2)
+        sys.stdout.write(f"the page answered after {time.monotonic() - started:.1f} s\n")
         assert b'<div id="root">' in page
     finally:
         server.terminate()
