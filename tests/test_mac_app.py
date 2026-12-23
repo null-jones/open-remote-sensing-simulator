@@ -168,6 +168,7 @@ def test_2_a_double_click_ends_once_the_studio_is_open_and_leaves_it_running(
         assert os.getsid(child) != os.getsid(0)  # in a session of its own
     finally:
         os.kill(child, 9)
+        launch._LEFT.pop().wait()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the application is of macOS")
