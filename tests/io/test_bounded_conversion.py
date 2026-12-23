@@ -557,6 +557,9 @@ def big_store(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return directory
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="peak memory is measured with the POSIX resource module"
+)
 @pytest.mark.slow
 @pytest.mark.parametrize("mode", ["zarr", "bsq", "bil", "bip"])
 def test_converting_a_200_mb_layer_uses_bounded_memory(big_store: Path, mode: str) -> None:

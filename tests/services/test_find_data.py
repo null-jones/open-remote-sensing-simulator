@@ -194,7 +194,6 @@ def test_a_set_variable_wins_for_spectra(package: Path, variable: str, value: st
     assert found.spectra.given
 
 
-@posix
 @pytest.mark.parametrize("value", ["", "/elsewhere"])
 def test_a_set_variable_wins_for_models(package: Path, value: str) -> None:
     """``ORSS_ASSET_LIBRARY=`` (empty) turns the search for models off."""
@@ -223,7 +222,6 @@ def test_a_worktree_looks_in_the_main_checkouts_data(tmp_path: Path) -> None:
     assert again.spectra.path == closer
 
 
-@posix
 def test_models_beside_the_checkout(package: Path) -> None:
     library = _assets(package.parents[3])
     found = find_data({}, package)
@@ -244,7 +242,6 @@ def test_models_others_can_write_are_not_used(package: Path, writable: str, bit:
     assert "other users can write" in "\n".join(found.lines())
 
 
-@posix
 def test_a_folder_that_is_not_the_asset_repository_is_not_used(package: Path) -> None:
     _assets(package.parents[3], name="something-else")
     found = find_data({}, package)
@@ -252,7 +249,6 @@ def test_a_folder_that_is_not_the_asset_repository_is_not_used(package: Path) ->
     assert found.models.path is None
 
 
-@posix
 def test_a_library_that_does_not_load_is_not_used(package: Path) -> None:
     library = _assets(package.parents[3])
     assert library_loads(library)
@@ -272,7 +268,6 @@ def test_a_library_that_does_not_load_is_not_used(package: Path) -> None:
     assert "does not load" in said[-1]
 
 
-@posix
 def test_doctor_lists_what_serve_would_find(package: Path) -> None:
     _release(package.parents[2], "v0.3.0")
     library = _assets(package.parents[3])
@@ -545,7 +540,6 @@ def test_a_look_that_takes_too_long_is_given_up_for_good(
     assert not settling.settling()
 
 
-@posix
 @pytest.mark.parametrize("loads", [True, False, None])
 def test_the_example_waits_for_the_asset_library(
     tmp_path: Path, package: Path, monkeypatch: pytest.MonkeyPatch, loads: bool | None

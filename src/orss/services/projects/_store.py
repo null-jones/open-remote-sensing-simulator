@@ -33,6 +33,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from orss import _os
 from orss._fsutil import atomic_file, atomic_write, check_path_arg, read_untrusted
 from orss.errors import (
     CorruptRevisionError,
@@ -222,6 +223,20 @@ def read_manifest(root: Path) -> ProjectManifest:
         raise InvalidProjectError(f"cannot read {MANIFEST_NAME}: {exc}") from None
 
 
+def _by_its_name(given: Path) -> Path:
+    """The project's path by the name it was given, its parents resolved.
+
+    Never by the directory's current name: Windows reads that from an open handle, and a delete
+    that renames the project away between the open and the reading would hand a save the hidden
+    name. The save would write there, find it still present and be reported as done. Built from
+    the given name, the path is gone once the project is renamed, so
+    :func:`check_still_present` sees it. A link is followed (the caller named the link).
+    """
+    if given.name in ("", "..") or _os.is_link_path(given) or given.is_junction():
+        return given.resolve()
+    return given.parent.resolve() / given.name
+
+
 def open_layout(root: object) -> Layout:
     """Open the project at ``root``: resolve it, read the manifest, check the layout.
 
@@ -235,7 +250,7 @@ def open_layout(root: object) -> Layout:
         text = check_path_arg(root, "project root")
     except InvalidProductError as exc:
         raise InvalidProjectError(str(exc)) from None
-    path = Path(text).resolve()
+    path = _by_its_name(Path(text))
     if not path.is_dir():
         raise ProjectNotFoundError("the path is not a directory, so it holds no project")
     manifest = read_manifest(path)
@@ -450,7 +465,8 @@ def scan_documents(layout: Layout, kind: str) -> tuple[list[str], list[Problem]]
     try:
         with os.scandir(base) as entries:
             found = sorted(
-                (e.name, e.is_symlink(), e.is_dir(follow_symlinks=False)) for e in entries
+                (e.name, e.is_symlink() or e.is_junction(), e.is_dir(follow_symlinks=False))
+                for e in entries
             )
     except FileNotFoundError:
         return [], []
@@ -694,17 +710,24 @@ def _store_blob(layout: Layout, data: bytes, digest: str) -> None:
 
 
 def read_view(layout: Layout, kind: str, name: str) -> bytes | None:
-    """The bytes of ``documents/<kind>/<name>.yaml``; ``None`` if there is no readable regular
-    file (a link or directory there is left for the view refresh to report). A file over the
-    document limit is returned cut at one byte more, so that it compares as different."""
+    """The bytes of ``documents/<kind>/<name>.yaml``; ``None`` if there is no regular file
+    (a link or directory there is left for the view refresh to report). A file over the
+    document limit is returned cut at one byte more, so that it compares as different.
+
+    Raises:
+        DocumentEditedError: the file is there and cannot be read.
+    """
     path = layout.documents_dir(kind) / f"{name}.yaml"
     try:
-        if path.is_symlink() or not path.is_file():
+        if _os.is_link_path(path) or not path.is_file():
             return None
-        with path.open("rb") as handle:
+        descriptor = _os.open(path, os.O_RDONLY)  # waits out a writer on Windows
+        with os.fdopen(descriptor, "rb") as handle:
             return handle.read(MAX_DOCUMENT_BYTES + 1)
-    except OSError:
+    except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise _unreadable(kind, name, exc) from exc
 
 
 def keep_view(layout: Layout, kind: str, name: str) -> str | None:
@@ -729,7 +752,10 @@ class ViewState:
 
 def view_state(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> ViewState | None:
     """``None`` when there is no view or it holds the current revision."""
-    data = read_view(layout, kind, name)
+    try:
+        data = read_view(layout, kind, name)
+    except DocumentEditedError:
+        return ViewState(edited=True)  # for all anyone knows
     if data is None:
         return None
     digest = _digest(data)
@@ -759,21 +785,28 @@ def require_readable(layout: Layout, kind: str, name: str) -> None:
     read: whether it holds a hand edit cannot be told, so it is not written over."""
     path = layout.documents_dir(kind) / f"{name}.yaml"
     try:
-        if path.is_symlink() or not path.is_file():
+        if _os.is_link_path(path) or not path.is_file():
             return
-        with path.open("rb") as handle:
-            handle.read(1)
+        descriptor = _os.open(path, os.O_RDONLY)  # waits out a writer on Windows
+        try:
+            os.read(descriptor, 1)
+        finally:
+            os.close(descriptor)
     except FileNotFoundError:
         return
     except OSError as exc:
-        raise DocumentEditedError(
-            f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml cannot be read "
-            f"({exc.strerror or type(exc).__name__}), so nothing was saved: saving would write "
-            "over a file that may hold changes no revision has. Make it readable, or move it "
-            "out of the project, then save again",
-            kind=kind,
-            name=name,
-        ) from None
+        raise _unreadable(kind, name, exc) from None
+
+
+def _unreadable(kind: str, name: str, exc: OSError) -> DocumentEditedError:
+    return DocumentEditedError(
+        f"documents/{KIND_DIRECTORIES[kind]}/{name}.yaml cannot be read "
+        f"({exc.strerror or type(exc).__name__}), so nothing was saved: saving would write "
+        "over a file that may hold changes no revision has. Make it readable, or move it "
+        "out of the project, then save again",
+        kind=kind,
+        name=name,
+    )
 
 
 def require_unedited(layout: Layout, kind: str, name: str, head: RevisionInfo | None) -> None:

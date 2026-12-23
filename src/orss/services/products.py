@@ -28,6 +28,7 @@ from numpy.typing import NDArray
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from orss import _os
 from orss.errors import (
     InvalidCursorError,
     InvalidProductError,
@@ -221,8 +222,8 @@ def _colors(values: NDArray[np.int64]) -> NDArray[np.uint8]:
 
 
 def _scrubbed(exc: OrssError, project: Path) -> OrssError:
-    text = str(exc).replace(os.path.realpath(project), "<project>")
-    exc.args = (text.replace(str(project), "<project>"),)
+    text = _os.replace_path(str(exc), os.path.realpath(project), "<project>")
+    exc.args = (_os.replace_path(text, str(project), "<project>"),)
     return exc
 
 

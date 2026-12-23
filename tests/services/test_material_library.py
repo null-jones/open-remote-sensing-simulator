@@ -3,6 +3,7 @@ for it without holding the server up."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -112,7 +113,9 @@ def test_the_module_runs_by_itself() -> None:
     """As the server starts it; without a release it says so and ends."""
     found = subprocess.run(
         [sys.executable, "-m", "orss.services.material_library"],
-        env={"PATH": "", "ORSS_PACK_CACHE": "off"},
+        env={"PATH": "", "ORSS_PACK_CACHE": "off"}
+        # without it Windows cannot load its network provider, which asyncio needs
+        | {k: v for k, v in os.environ.items() if k == "SYSTEMROOT"},
         capture_output=True,
         text=True,
         timeout=120,

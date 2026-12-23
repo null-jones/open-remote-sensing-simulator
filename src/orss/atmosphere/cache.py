@@ -97,6 +97,7 @@ from typing import IO, Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orss import _os
 from orss.atmosphere.model import (
     LINE_ARRAY_FIELDS,
     TABLE_ARRAY_FIELDS,
@@ -284,7 +285,7 @@ class TableCache:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise CacheDirectoryError(
-                f"cache directory {str(path)!r} is not a directory and cannot be created: {exc}"
+                f"cache directory {_os.shown(path)} is not a directory and cannot be created: {exc}"
             ) from exc
         self._directory = path
         # Per-key locks for get_or_compute. ``_registry_lock`` guards only the dict and the
@@ -314,17 +315,19 @@ class TableCache:
             return []
         except OSError as exc:
             raise CacheDirectoryError(
-                f"cache directory {str(self._directory)!r} cannot be listed: {exc}"
+                f"cache directory {_os.shown(self._directory)} cannot be listed: {exc}"
             ) from exc
 
     def _is_current(self, key: str) -> bool:
         """Whether the file is a readable regular file whose metadata says current format and
         this key (the rest is validated by :meth:`get`)."""
         path = self._path(key)
-        if path.is_symlink():
+        if _os.is_link_path(path):
             return False
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(
+                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            )
             with (
                 os.fdopen(fd, "rb") as handle,
                 np.load(handle, allow_pickle=False) as archive,
@@ -372,7 +375,7 @@ class TableCache:
         removed: list[str] = []
         for key in self._entry_names():
             path = self._path(key)
-            if path.is_symlink() or self._is_current(key):
+            if _os.is_link_path(path) or self._is_current(key):
                 continue
             try:
                 path.unlink()
@@ -416,7 +419,7 @@ class TableCache:
             view_node,
         )
         path = self._path(key)
-        if path.is_symlink() or not path.exists():
+        if _os.is_link_path(path) or not path.exists():
             return None
         tables, remove = self._load(
             path,
@@ -472,8 +475,10 @@ class TableCache:
             view_node,
         )
         path = self._path(key)
-        if path.is_symlink():
-            raise CacheEntryPathError(f"cache entry {str(path)!r} is a symlink; refusing to write")
+        if _os.is_link_path(path):
+            raise CacheEntryPathError(
+                f"cache entry {_os.shown(path)} is a symlink; refusing to write"
+            )
         arrays = _entry_arrays(tables, key, backend_class)
         tmp_name: str | None = None
         try:
@@ -483,11 +488,11 @@ class TableCache:
                 _write_npz(handle, arrays)
                 handle.flush()
                 os.fsync(handle.fileno())
-            Path(tmp_name).replace(path)
+            _os.replace(tmp_name, path)
         except OSError as exc:
             self._discard(tmp_name)
             raise CacheStoreError(
-                f"cannot store cache entry {str(path)!r}: {exc}; the tables themselves are "
+                f"cannot store cache entry {_os.shown(path)}: {exc}; the tables themselves are "
                 "unaffected"
             ) from exc
         except BaseException:
@@ -621,7 +626,9 @@ class TableCache:
         try:
             # Opened here (not by np.load, which can leak its handle on a malformed file),
             # and without following a symlink that appeared since the check in ``get``.
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(
+                path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            )
             with (
                 os.fdopen(fd, "rb") as handle,
                 np.load(handle, allow_pickle=False) as archive,

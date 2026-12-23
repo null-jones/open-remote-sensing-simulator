@@ -452,26 +452,32 @@ def reference_issue(project: Path, relative: str) -> tuple[str, str, IssueCode]:
     return found
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
+def _link(link: Path, target: Path, **more: Any) -> None:
+    try:
+        link.symlink_to(target, **more)
+    except OSError:
+        pytest.skip("this account may not make symbolic links")
+
+
 def test_symlinks_are_never_followed(
     project: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """WP-1.2: a final or intermediate symbolic link is refused, inside or outside the directory."""
     outside = tmp_path_factory.mktemp("outside")
     write(outside / "sensor.yaml", SENSOR, SensorSpec)
-    (project / "docs" / "escape.yaml").symlink_to(outside / "sensor.yaml")
+    _link(project / "docs" / "escape.yaml", outside / "sensor.yaml")
     assert reference_issue(project, "docs/escape.yaml") == (
         "run",
         "/sensor/path",
         IssueCode.INVALID_PATH,
     )
-    (project / "docs" / "inside.yaml").symlink_to(project / "docs" / "sensor.yaml")
+    _link(project / "docs" / "inside.yaml", project / "docs" / "sensor.yaml")
     assert reference_issue(project, "docs/inside.yaml") == (
         "run",
         "/sensor/path",
         IssueCode.INVALID_PATH,
     )
-    (project / "linked").symlink_to(outside, target_is_directory=True)
+    _link(project / "linked", outside, target_is_directory=True)
     assert reference_issue(project, "linked/sensor.yaml") == (
         "run",
         "/sensor/path",
@@ -479,10 +485,9 @@ def test_symlinks_are_never_followed(
     )
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symbolic links need privileges on Windows")
 def test_symlink_loop(project: Path) -> None:
     """WP-1.2: a symbolic-link loop is an issue, not a RuntimeError."""
-    (project / "docs" / "loop.yaml").symlink_to(project / "docs" / "loop.yaml")
+    _link(project / "docs" / "loop.yaml", project / "docs" / "loop.yaml")
     assert reference_issue(project, "docs/loop.yaml") == (
         "run",
         "/sensor/path",

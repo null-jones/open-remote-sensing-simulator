@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from orss.errors import SpecLoadError, SpecValidationError
+from orss.services.specs import files
 from orss.services.specs.crosscheck import load_run_bundle
 from orss.services.specs.documents import load_file
 from orss.services.specs.files import FileProblem, read_relative_file
@@ -295,3 +296,27 @@ def test_reference_not_found_message_is_truncated(bundle: Path) -> None:
     with pytest.raises(FileProblem) as problem:
         read_relative_file(bundle.parent, long, 10)
     assert len(problem.value.message) < 200
+
+
+def test_references_read_by_path_as_on_windows(tmp_path: Path) -> None:
+    """Where files cannot be opened relative to a directory, the same is refused."""
+    (tmp_path / "scenes").mkdir()
+    (tmp_path / "scenes" / "a.yaml").write_bytes(b"a")
+    (tmp_path / "link").symlink_to(tmp_path / "scenes", target_is_directory=True)
+
+    def read(relative: str) -> bytes:
+        return files._read_by_path(tmp_path, relative.split("/"), relative, 10)
+
+    assert read("scenes/a.yaml") == b"a"
+    for relative, code in {
+        "link/a.yaml": IssueCode.INVALID_PATH,
+        "scenes/b.yaml": IssueCode.REFERENCE_NOT_FOUND,
+        "scenes": IssueCode.INVALID_PATH,
+    }.items():
+        with pytest.raises(FileProblem) as caught:
+            read(relative)
+        assert caught.value.code is code, relative
+    if filesystem_is_case_insensitive(tmp_path):
+        with pytest.raises(FileProblem) as caught:
+            read("Scenes/a.yaml")
+        assert caught.value.code is IssueCode.PATH_CASE_MISMATCH

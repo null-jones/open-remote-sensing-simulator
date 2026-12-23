@@ -247,7 +247,7 @@ def test_a_failed_write_leaves_nothing_behind(
 
     monkeypatch.setattr("os.link", full if links else no_links)
     if links:  # without hard links the file is renamed into place, and that fails too
-        monkeypatch.setattr(Path, "replace", full)
+        monkeypatch.setattr("orss._os.replace", full)
         with pytest.raises(AssetLibraryError, match="No space"):
             install_assets(built.document, library, tmp_path / "scene")
         assert not [p for p in (tmp_path / "scene").rglob("*") if p.is_file()]

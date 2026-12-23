@@ -18,6 +18,7 @@ spectrum, a mesh object may map its named material slots to materials, and a
 """
 
 import difflib
+import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from typing import Annotated, Any, Literal, Self
@@ -40,6 +41,7 @@ from orss.scene.spec.common import (
     MAX_SCENE_CORNERS,
     MAX_SEED,
     MIN_HEIGHT_M,
+    ROW_ID_PATTERN,
     Angle,
     ClassId,
     Coordinate,
@@ -100,6 +102,7 @@ __all__ = [
     "MAX_MATERIALS",
     "MAX_OBJECTS",
     "MAX_SCATTERS",
+    "MAX_SCENE_OBJECTS",
     "MAX_SLOTS",
     "MAX_SPECTRUM_POINTS",
     "MESH_EXTENSIONS",
@@ -134,13 +137,16 @@ __all__ = [
     "Sun",
     "SunAngles",
     "SunFromTime",
+    "TableLayout",
     "TabulatedSpectrum",
     "TerrainGround",
     "Transform",
 ]
 
 MAX_OBJECTS = 5_000
-"""Most objects in one scene (larger scenes will use instancing in the scene contract)."""
+"""Most objects listed in ``objects`` of one scene document."""
+MAX_SCENE_OBJECTS = 20_000
+"""Most objects in one scene in all: those listed and the copies of its scatter entries."""
 MAX_MATERIALS = 1_000
 MAX_SPECTRUM_POINTS = 10_000
 MAX_LIBRARY_IDS = 1_000
@@ -956,6 +962,11 @@ class ScatterChoice(SpecModel):
 
     model_config = ConfigDict(json_schema_extra=_MATERIAL_OR_DRAWN)
 
+    name: Annotated[Id | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="What a table calls this choice in its 'choice' column: required in a "
+        "table layout, where no two choices of an entry have the same one.",
+    )
     geometry: Geometry = Field(description="The object's shape.")
     material: Id | None = Field(default=None, description=_MATERIAL_HELP)
     slots: dict[SlotName, Id] | None = Field(
@@ -1088,29 +1099,78 @@ class RowsLayout(SpecModel):
         return self
 
 
-Layout = Annotated[RandomLayout | RowsLayout, Field(discriminator="type")]
-"""How a scatter arranges its copies: ``random`` or ``rows``."""
+class TableLayout(SpecModel):
+    """Copies where a table (CSV file) beside the scene document lists them, one a row.
+
+    The header is ``id,choice,x_m,y_m,heading_deg``. Copies are named ``<entry>-<id>``, in the
+    order of the rows. The file is never edited in place: ``orss scene import-table`` writes it
+    under a name that holds its hash, and a new table is a new file.
+    """
+
+    type: Literal["table"] = Field(description="Selects a table of places.")
+    path: RelativePath = Field(
+        description="Relative POSIX path to a .csv file, resolved against the scene "
+        "document's directory. Not read during validation."
+    )
+    sha256: str = Field(
+        max_length=64,  # the pattern's "$" would take a newline after them
+        pattern=r"^[0-9a-f]{64}$",
+        description="SHA-256 of the file, 64 lowercase hex digits. The file is checked "
+        "against it before it is read.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def _check_extension(cls, value: str) -> str:
+        if suffix_extension(value) != ".csv":
+            raise custom_error(
+                IssueCode.UNSUPPORTED_FILE_TYPE, f"must end in .csv; got {value[:120]!r}"
+            )
+        return value
+
+
+Layout = Annotated[RandomLayout | RowsLayout | TableLayout, Field(discriminator="type")]
+"""How a scatter arranges its copies: ``random``, ``rows`` or ``table``."""
 
 
 class Scatter(SpecModel):
-    """Many copies of a few objects, placed in a region. Its id is its key."""
+    """Many copies of a few objects, placed in a region or by a table. Its id is its key."""
 
-    model_config = ConfigDict(json_schema_extra={"not": {"required": ["count", "density_per_ha"]}})
+    model_config = ConfigDict(
+        json_schema_extra={
+            "not": {"required": ["count", "density_per_ha"]},
+            "if": {
+                "properties": {
+                    "layout": {
+                        "properties": {"type": {"const": "table"}},
+                        "required": ["type"],
+                    }
+                },
+                "required": ["layout"],
+            },
+            "else": {"required": ["region"]},
+        }
+    )
 
     choices: tuple[ScatterChoice, ...] = Field(
         min_length=1,
         max_length=MAX_SCATTER_CHOICES,
         description="The objects to choose from for each copy, by weight.",
     )
-    region: Region = Field(description="Where the copies' origins may be.")
+    region: Region | None = Field(
+        default=None,
+        description="Where the copies' origins may be. Required for the random and rows "
+        "layouts; a table gives its own places.",
+    )
     layout: Layout = Field(
         default=RandomLayout(type="random"),
-        description="'random' (default) or 'rows' for ordered places.",
+        description="'random' (default), 'rows' for ordered places or 'table' for places "
+        "listed in a file.",
     )
     count: StrictInt | None = Field(
         default=None,
         ge=1,
-        le=MAX_OBJECTS,
+        le=MAX_SCENE_OBJECTS,
         description="Number of copies. Random layout: give this or density_per_ha. Rows: "
         "optional, fills places in order; omitted, every place is filled.",
     )
@@ -1146,7 +1206,20 @@ class Scatter(SpecModel):
     @model_validator(mode="after")
     def _check(self) -> Self:
         problems: list[Problem] = []
-        if isinstance(self.layout, RowsLayout):
+        if isinstance(self.layout, TableLayout):
+            problems += self._table_problems()
+        elif self.region is None:
+            problems.append(
+                Problem(
+                    ("region",),
+                    IssueCode.REQUIRED,
+                    "is required: where the copies may be, a rectangle or a polygon (only a "
+                    "table layout needs none)",
+                )
+            )
+        if isinstance(self.layout, TableLayout):
+            pass
+        elif isinstance(self.layout, RowsLayout):
             instead = {
                 "density_per_ha": "the rows fix how many fit; give 'count' or leave both out",
                 "min_spacing_m": "use layout.spacing_along_m and layout.spacing_between_m",
@@ -1192,6 +1265,60 @@ class Scatter(SpecModel):
                 )
         raise_problems(problems)
         return self
+
+    def _table_problems(self) -> list[Problem]:
+        """What a table layout does not use, and the names its ``choice`` column needs."""
+        unused = {
+            "region": (self.region, "the table gives each copy's place"),
+            "count": (self.count, "each row is one copy"),
+            "density_per_ha": (self.density_per_ha, "each row is one copy"),
+            "min_spacing_m": (self.min_spacing_m, "the rows are placed as written"),
+            "rotation_deg": (self.rotation_deg, "give heading_deg in the table"),
+            "scale": (
+                None if self.scale == (1.0, 1.0) else self.scale,
+                "a copy from a table has the size of its choice; add a choice for another size",
+            ),
+        }
+        problems = [
+            Problem(
+                (name,),
+                IssueCode.CONFLICTING_FIELDS,
+                f"does not apply to a table layout; remove it: {why}",
+            )
+            for name, (value, why) in unused.items()
+            if value is not None
+        ]
+        seen: set[str] = set()
+        for index, choice in enumerate(self.choices):
+            where = ("choices", index)
+            if choice.name is None:
+                problems.append(
+                    Problem(
+                        (*where, "name"),
+                        IssueCode.REQUIRED,
+                        "is required in a table layout: the table's 'choice' column holds it",
+                    )
+                )
+            elif choice.name in seen:
+                problems.append(
+                    Problem(
+                        (*where, "name"),
+                        IssueCode.DUPLICATE_VALUE,
+                        f"{choice.name!r} is the name of an earlier choice; names must differ",
+                        choice.name,
+                    )
+                )
+            seen.add(choice.name or "")
+            if choice.weight != 1.0:
+                problems.append(
+                    Problem(
+                        (*where, "weight"),
+                        IssueCode.CONFLICTING_FIELDS,
+                        "does not apply to a table layout; remove it: the table's 'choice' "
+                        "column picks the choice",
+                    )
+                )
+        return problems
 
 
 class FlatGround(SpecModel):
@@ -1251,6 +1378,7 @@ def _raw_scatter_problems(
     names = [k for k in objects if isinstance(k, str)] if isinstance(objects, Mapping) else []
     total = len(names)
     prefixes: set[str] = set()
+    tables: set[str] = set()
     for key, entry in _items(data.get("scatter")):
         choices = entry.get("choices")
         if isinstance(choices, list | tuple):
@@ -1258,8 +1386,11 @@ def _raw_scatter_problems(
                 if isinstance(choice, Mapping):
                     check_surface(("scatter", key, "choices", index), choice)
         count = entry.get("count")
-        if type(count) is int and 0 < count <= MAX_OBJECTS:
+        if type(count) is int and 0 < count <= MAX_SCENE_OBJECTS:
             total += count
+        layout = entry.get("layout")
+        if isinstance(layout, Mapping) and layout.get("type") == "table":
+            tables.add(key)
         if len(key) > MAX_SCATTER_ID_CHARS:
             problems.append(
                 Problem(
@@ -1272,7 +1403,17 @@ def _raw_scatter_problems(
         prefixes.add(key)
     for name in names:
         head, _, tail = name.rpartition("-")
-        if head in prefixes and tail.isdigit():
+        if head in tables and re.fullmatch(ROW_ID_PATTERN, tail):
+            problems.append(
+                Problem(
+                    ("objects", name),
+                    IssueCode.DUPLICATE_ID,
+                    f"is a name that the table of scatter entry {head[:64]!r} may give a copy "
+                    f"('{head[:64]}-<row id>'); rename this object",
+                    name,
+                )
+            )
+        elif head in prefixes and tail.isdigit():
             problems.append(
                 Problem(
                     ("objects", name),
@@ -1282,13 +1423,13 @@ def _raw_scatter_problems(
                     name,
                 )
             )
-    if total > MAX_OBJECTS:
+    if total > MAX_SCENE_OBJECTS:
         problems.append(
             Problem(
                 ("scatter",),
                 IssueCode.TOO_MANY,
                 f"objects and scatter counts together give {total} instances; a scene may have "
-                f"at most {MAX_OBJECTS}",
+                f"at most {MAX_SCENE_OBJECTS}",
                 total,
             )
         )

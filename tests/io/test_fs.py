@@ -267,7 +267,10 @@ def test_missing_and_non_directory_parent(tmp_path: Path) -> None:
         pass
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_read_only_parent_gives_specific_error(tmp_path: Path) -> None:
     """WP-1.7 AC6: a read-only parent gives ProductWriteError and leaves nothing."""
     parent = tmp_path / "ro"
@@ -526,7 +529,10 @@ def test_read_untrusted_file_that_grows_after_fstat(
 # ------------------------------------------------- WP-1.7h item 3: missing vs. inaccessible
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+@pytest.mark.skipif(
+    (not hasattr(os, "geteuid") or os.geteuid() == 0),
+    reason="root and Windows ignore directory permissions",
+)
 def test_permission_denied_is_access_error_not_not_found(tmp_path: Path) -> None:
     """WP-1.7h item 3: a path inside a directory that may not be searched is
     ProductAccessError (PermissionError as cause, path in the message), for the directory and

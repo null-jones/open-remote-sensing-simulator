@@ -12,13 +12,13 @@ import json
 import os
 import re
 import stat
-import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import IO, Any
 
+from orss import _os
 from orss.errors import GasBuildError
 
 __all__ = [
@@ -66,8 +66,7 @@ def read_api_key(environ: Mapping[str, str] | None = None, path: Path | None = N
             source = str(file)
             if not stat.S_ISREG(mode):  # a pipe would be waited on for ever
                 raise GasBuildError(f"{file} is not a plain file; save the key in one")
-            # Windows has no such mode; the file lies in the user's own profile there
-            if sys.platform != "win32" and stat.S_IMODE(mode) & 0o077:
+            if _os.others_can_read(file):
                 raise GasBuildError(
                     f"{file} can be read by other users; run: chmod 600 {file}"
                 )  # fmt: skip
@@ -153,9 +152,9 @@ class HitranClient:
                         out.write(chunk)
                 problem = problem or _short(length, size)
                 if problem:
-                    part.unlink()
+                    _os.remove_file(part)
                     return b"", problem
-            part.replace(target)  # type: ignore[arg-type]
+            _os.replace(part, target)  # type: ignore[arg-type]
             return b"", ""
         except urllib.error.HTTPError as exc:
             try:

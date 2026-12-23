@@ -72,7 +72,7 @@ def test_review_b1_the_ground_under_the_trees_lies_under_them_and_off_the_paving
             assert near["fade_m"] == near["distance_m"]  # densest at the trunk
             if layer["name"].startswith("tree_shade"):
                 under += [f["center_m"] for f in near["footprints"]]
-                reaches.append(near["distance_m"])
+                reaches += [near["distance_m"] + f["size_m"][0] / 2 for f in near["footprints"]]
         trees = [o["transform"]["translation_m"][:2] for o in _trees(document)]
         assert sorted(under) == sorted(trees)
         # every leaf is under some tree

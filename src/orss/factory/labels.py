@@ -74,22 +74,28 @@ MIN_VISIBLE_PX = 20
 """Vehicles with fewer visible pixels are marked ``iscrowd``."""
 
 _SUPERSAMPLE = 4
-# Material names without the ``illustrative_`` prefix of hand-drawn spectra. Cracks, their
-# sealant and oil lie on the pavement and count as it; grime does on the ground only.
+# Material names without the ``illustrative_`` prefix of hand-drawn spectra and the ``matte_``
+# prefix of glass drawn by a map. Cracks, their sealant and oil lie on the pavement and count as
+# it; grime does on the ground only. Recipes derive names by these beginnings, too.
 _SURFACE_OF = {
-    "asphalt": ("asphalt", "asphalt_polished", "asphalt_patch", "crack", "crack_shade",
-                "sealant", "oil"),
-    "concrete": ("concrete", "concrete_new"),
+    "asphalt": ("asphalt", "crack", "sealant", "oil"),
+    "concrete": ("concrete", "concrete_new", "footway_concrete", "slab_darker", "slab_dirtier"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
-    "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch"),
+    "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch", "turf_pale", "turf_dark"),
     "soil": ("soil", "dirt"),
     "foliage": ("leaves", "needles", "weeds"),
-    "roof": ("roof",),
-    "other": ("aluminium", "bark", "car_black", "car_blue", "car_brown", "car_dirt",
+    "roof": ("roof", "membrane"),
+    "other": ("aluminium", "bark", "brick", "car_black", "car_blue", "car_brown", "car_dirt",
               "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
               "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber",
               "side_window", "windscreen"),
 }  # fmt: skip
+_BEGINNINGS = {
+    "asphalt": ("asphalt_", "crack_"),
+    "roof": ("roof_", "house_roof_", "home_roof_", "sheet_"),
+    "foliage": ("plant_",),
+    "other": ("wall_", "house_wall_", "home_wall_"),
+}
 _SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
 _SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance
 
@@ -100,12 +106,13 @@ def surface_index(material: str) -> int:
     Raises:
         OrssError: a material the dataset has no surface group for.
     """
-    name = material.removeprefix("illustrative_")
-    if name not in _SURFACE_INDEX:
-        raise OrssError(
-            f"material {material!r} has no surface group; add it to orss.factory.labels"
-        )
-    return _SURFACE_INDEX[name]
+    name = material.removeprefix("illustrative_").removeprefix("matte_")
+    if name in _SURFACE_INDEX:
+        return _SURFACE_INDEX[name]
+    for surface, beginnings in _BEGINNINGS.items():
+        if name.startswith(beginnings):
+            return SURFACES.index(surface)
+    raise OrssError(f"material {material!r} has no surface group; add it to orss.factory.labels")
 
 
 def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]:

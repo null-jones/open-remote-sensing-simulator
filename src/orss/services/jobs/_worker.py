@@ -12,9 +12,7 @@ deadline itself (see ``JobStore.reconcile_locked``).
 """
 
 import contextlib
-import fcntl
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -23,17 +21,12 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from orss import _os
 from orss.services.jobs._layout import MAX_WORKER_LOG_BYTES
 from orss.services.jobs._store import TERM_WAIT_S, JobStore, format_internal_error
 from orss.services.jobs.models import JobErrorInfo, utc_now
 
 __all__ = ["main", "supervise"]
-
-
-def _signal_group(pid: int, sig: signal.Signals) -> None:
-    """Signal the process group created for the operation process (``setsid`` made it a leader)."""
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pid, sig)
 
 
 def _bound_log(path: os.PathLike[str] | str, limit: int) -> None:
@@ -55,36 +48,27 @@ def supervise(
     """Run job ``job_id`` to its final state; returns the supervisor's exit status.
 
     ``lock_fd`` is an open descriptor holding the job's ``worker.lock``; it is passed on to the
-    operation process so the lock lasts as long as either lives. The concurrency limit used to
+    operation process so the lock lasts as long as either lives. On Windows nothing can be
+    passed on (``lock_fd`` is -1): the supervisor takes the lock itself, and the operation
+    process cannot outlive it. The concurrency limit used to
     start the next job is read from the jobs directory, not passed in.
     """
     store = JobStore(jobs_dir)
     paths = store.paths(job_id)
     own_lock = os.open(paths.supervisor_lock, os.O_RDWR | os.O_CREAT, 0o644)
-    fcntl.flock(own_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # held until this process exits
+    _os.take_lock(own_lock)  # held until this process exits
+    held = _os.adopt_lock(lock_fd, paths.worker_lock)
     record = store.read_record(job_id)
-    child: subprocess.Popen[bytes] | None = None
+    group: _os.ProcessGroup | None = None
     try:
-        with paths.worker_log.open("ab") as log:
-            child = subprocess.Popen(  # noqa: S603 - fixed command, validated id
-                [
-                    sys.executable,
-                    "-P",
-                    "-m",
-                    "orss.services.jobs._child",
-                    str(store.root),
-                    job_id,
-                    str(
-                        lock_fd
-                    ),  # the child makes it close-on-exec: programs it starts never hold it
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=log,
-                stderr=subprocess.STDOUT,
+        with _os.open_append(paths.worker_log) as log:
+            group = _os.ProcessGroup(  # the child makes the lock close-on-exec
+                [sys.executable, "-P", "-m", "orss.services.jobs._child", str(store.root), job_id],
+                held,
+                log=log,
                 cwd=paths.directory,
-                pass_fds=(lock_fd,),
-                start_new_session=True,
             )
+        child = group.process
         store.note_worker_pid(job_id, child.pid, os.getpid())
         cancel_seen: float | None = None
         hard_cancelled = False
@@ -96,11 +80,11 @@ def supervise(
                     cancel_seen = now
                 elif now - cancel_seen >= record.cancel_grace_s:
                     hard_cancelled = True
-                    _signal_group(child.pid, signal.SIGTERM)
+                    group.terminate()
                     try:
                         child.wait(timeout=TERM_WAIT_S)
                     except subprocess.TimeoutExpired:
-                        _signal_group(child.pid, signal.SIGKILL)
+                        group.kill()
                         child.wait()
                     break
             time.sleep(poll_interval_s)
@@ -109,13 +93,17 @@ def supervise(
         )
     except BaseException as exc:
         # Whatever went wrong, the job must not stay "running", nor keep a worker nobody watches.
-        if child is not None and child.poll() is None:
-            _signal_group(child.pid, signal.SIGKILL)
-            child.wait()
+        if group is not None and group.process.poll() is None:
+            group.kill()
+            group.process.wait()
         with contextlib.suppress(Exception):
             _record_internal_error(store, job_id, exc, clock())
         raise
     finally:
+        if group is not None:
+            group.close()
+        if held != lock_fd:  # taken here, so given up here
+            os.close(held)
         with contextlib.suppress(Exception), store.lock():
             store.maintain_locked(now=clock)
     return 0

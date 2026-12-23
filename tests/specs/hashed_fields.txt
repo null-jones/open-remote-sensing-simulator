@@ -473,6 +473,9 @@ SuperGaussianShape.order
 SuperGaussianShape.type
 Surroundings.name
 Surroundings.reflectance
+TableLayout.path
+TableLayout.sha256
+TableLayout.type
 TabulatedSpectrum.type
 TabulatedSpectrum.values
 TabulatedSpectrum.wavelength_nm

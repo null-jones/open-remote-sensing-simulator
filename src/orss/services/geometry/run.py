@@ -30,6 +30,7 @@ from orss.services.specs.crosscheck import (
     load_run_bundle,
     read_mesh_extents,
 )
+from orss.services.specs.tables import read_tables
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
 
@@ -353,8 +354,9 @@ def check_project_run(
         raise SpecValidationError(issues)
     base_dir = Path(root) / "documents"
     bounds, unreadable = read_mesh_extents(scene, base_dir, "scenes")
-    if unreadable and scene.scatter:
-        raise SpecValidationError(unreadable)
+    tables, wrong = read_tables(scene, base_dir, "scenes")
+    if wrong or (unreadable and scene.scatter):
+        raise SpecValidationError([*unreadable, *wrong])
     bundle = RunBundle(
         run,
         scene,
@@ -362,7 +364,7 @@ def check_project_run(
         atmosphere,
         effective_grid(run, sensor),
         effective_acquisition(run.acquisition, scene, sensor),
-        expand_scatter(scene, bounds),
+        expand_scatter(scene, bounds, tables),
         _warnings(issues),
     )
     return check_run(bundle, base_dir, "scenes")

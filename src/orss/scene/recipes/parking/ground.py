@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from functools import partial
 
 import numpy as np
 
@@ -17,15 +18,15 @@ from orss.scene.recipes._common import (
     xy,
 )
 from orss.scene.recipes._parking import (
-    BROKEN,
-    CRACK_AREA,
     CarParkParams,
     crack_fill,
+    dirt_layers,
     paint_segment,
-    paler_asphalt,
     patch_asphalt,
     wear_ageing,
 )
+from orss.scene.recipes._surroundings import surroundings
+from orss.scene.recipes.aisle import crack_layers, paving_layers, traffic_layers
 from orss.scene.recipes.parking.boxes import (
     Box,
     box_along,
@@ -59,32 +60,21 @@ def lane_lines(ways: list[Aisle]) -> list[list[list[float]]]:
 
 
 def wear_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """The asphalt's wear, made by the functions every car park layout shares
+    (``recipes.aisle``): paving passes over each aisle and its bays, tracks and drips in the
+    lanes, narrow and fatigue cracks, and repair patches."""
     c = params.condition
     ageing = wear_ageing(params)
     lot = list(site.aisles)
     ways = [*lot, *site.roads, *([site.street] if site.street else [])]
-    lanes = lane_lines(ways)
-    layers: list[Document] = []
-    tracks = pick(params.tyre_tracks, c, 0.2, 0.3)
-    paler = paler_asphalt(use, ageing)
-    if tracks > 0:
-        layers.append(
-            {"type": "paths", "name": "tyre_tracks", "material": paler, "polylines_m": lanes,
-             "width_m": 0.6, "gauge_m": 1.6, "softness_m": 0.6, "strength": tracks,
-             "patchiness": 0.5}
-        )  # fmt: skip
-        layers.append(
-            {"type": "paths", "name": "pale_aisles", "material": paler,
-             "polylines_m": [[xy(*w.a), xy(*w.b)] for w in lot],
-             "width_m": mm(DIMS[site.standard].two_way_m * 0.6), "softness_m": 2.0,
-             "strength": min(1.0, 2 * tracks), "patchiness": 0.6}
-        )  # fmt: skip
-    drips = round(curve(c, 0.08, 0.2), 4)
-    if drips > 0:
-        layers.append(
-            {"type": "paths", "name": "drip_line", "material": use("oil"), "polylines_m": lanes,
-             "width_m": 0.3, "softness_m": 0.6, "strength": drips, "patchiness": 0.9}
-        )  # fmt: skip
+    dims = DIMS[site.standard]
+    module = max(w.width_m for w in lot) + 2 * dims.bay_depth_m  # an aisle and its bays
+    layers = paving_layers(
+        [(w.a, w.b) for w in ways], module, c, partial(stream, params.seed), use, ageing=ageing
+    )
+    layers += traffic_layers(
+        lane_lines(ways), c, use, ageing=ageing, tyre_tracks=params.tyre_tracks, dirt=params.dirt
+    )
     patches = pick(params.patch_share, c, 0.03, 0.10)
     if patches > 0:
         rng = stream(params.seed, "repair_zones")
@@ -102,30 +92,17 @@ def wear_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
              "seam": {"material": crack_fill(use, ageing), "width_m": 0.02},
              "masks": [near_footprints(zones, distance_m=2.0, fade_m=2.0)]}
         )  # fmt: skip
-    length = pick(params.crack_m_per_m2, c, 0.25, 1.0)
-    share = params.sealed_share
-    if share is None:
-        share = 0.5 if c <= 0.5 else round(0.5 - 0.6 * (c - 0.5), 4)
-    for name, material, part, width in (
-        ("cracks_sealed", use("sealant"), share, 0.03),
-        ("cracks", crack_fill(use, ageing), 1.0 - share, curve(c, 0.006, 0.019, new=0.006)),
-    ):
-        if length * part >= 0.002:
-            spacing = 2 * (1 - BROKEN) * CRACK_AREA / (length * part)
-            layers.append(
-                {"type": "cracks", "name": name, "material": material,
-                 "spacing_m": mm(min(spacing, 1000.0)), "width_m": mm(width),
-                 "broken": BROKEN, "rotation_deg": 0.0, "jagged_m": 0.02}
-            )  # fmt: skip
-    fatigue = round(max(0.0, curve(c, 0.0, 0.3)), 4)
-    if params.crack_m_per_m2 is None and fatigue > 0:
-        layers.append(
-            {"type": "cracks", "name": "fatigue", "material": crack_fill(use, ageing),
-             "pattern": "block", "spacing_m": 0.3, "width_m": 0.012, "area_fraction": fatigue,
-             "masks": [{"type": "near_polyline", "polylines_m": lane_lines(lot), "distance_m": 1.2,
-                        "fade_m": 0.4}]}
-        )  # fmt: skip
-    return layers
+    longest = max(lot, key=lambda w: math.dist(w.a, w.b))  # cracks run along and across it
+    east, north = unit(longest.a, longest.b)
+    return layers + crack_layers(
+        c,
+        use,
+        ageing=ageing,
+        fatigue_lanes=lane_lines(lot),
+        crack_m_per_m2=params.crack_m_per_m2,
+        sealed_share=params.sealed_share,
+        rotation_deg=round(math.degrees(math.atan2(north, east)), 3),
+    )
 
 
 def road_side_first(site: Site, drive: Polygon) -> Polygon:
@@ -283,8 +260,8 @@ def slab_joints(site: Site, slabs: list[Document]) -> tuple[list[Document], list
     return whole, joints
 
 
-def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
-    c = params.condition
+def site_dirt(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """The dirt of a site: along its outline but for the road mouths, and not on the slabs."""
     mouths = [
         segment_box(w.a, w.b, w.width_m + 0.4)
         for w in (*site.roads, *([site.street] if site.street else []))
@@ -294,40 +271,9 @@ def dirt_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docum
         for p, q in itertools.pairwise((*site.outline, site.outline[0]))
         for a, b in pieces(p, q, mouths, 0.25)
     ]
-    layers: list[Document] = []
-
-    def near_kerb(distance: float, fade: float) -> list[Document]:
-        return [{"type": "near_polyline", "polylines_m": kerb, "distance_m": distance,
-                 "fade_m": fade}]  # fmt: skip
-
-    edge = pick(params.kerb_dirt, c, 0.30, 0.70)
-    if edge > 0:
-        layers.append(
-            _grass.noise("kerb_dirt", use("dirt"), edge, [3.0, 0.8, 0.2, 0.05],
-                   masks=near_kerb(0.6, 0.4))
-        )  # fmt: skip
-    field = pick(params.dirt, c, 0.02, 0.08)
-    if field > 0:
-        slabs = slab_footprints(site, params.seed)
-        off = [near_footprints(slabs, invert=True)] if slabs else None
-        layers.append(
-            _grass.noise("dirt", use("grime"), field, [2.5, 0.6, 0.2, 0.07], softness=1.0,
-                   warp=(0.3, 1.0), masks=off)
-        )  # fmt: skip
-    weeds = pick(params.weeds, c, 0.08, 0.35)
-    if weeds > 0:
-        layers.append(
-            _grass.noise("weeds", use("weeds"), weeds, [1.5, 0.3, 0.08], softness=0.3,
-                   masks=near_kerb(0.3, 0.1))
-        )  # fmt: skip
-    litter = pick(params.litter_per_100m2, c, 0.2, 1.0)
-    if litter > 0:
-        layers.append(
-            {"type": "spots", "name": "litter", "material": use("litter"),
-             "density_per_m2": round(litter / 100.0, 6), "diameter_m": [0.06, 0.25],
-             "strength": [0.7, 1.0], "softness": 0.1, "irregularity": 1.4, "core": 0.0}
-        )  # fmt: skip
-    return layers
+    slabs = slab_footprints(site, params.seed)
+    off = [near_footprints(slabs, invert=True)] if slabs else None
+    return dirt_layers(params, use, kerb, off)
 
 
 def off_paving(params: CarParkParams, site: Site) -> list[Document]:
@@ -353,19 +299,8 @@ def off_paving(params: CarParkParams, site: Site) -> list[Document]:
 
 def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """Grass off the lot, the roads, the footways and the drives."""
-    c = params.condition
-    outside = off_paving(params, site)
-    turf = _grass.turf(
-        use, curve(c, 0.5, 0.7, new=0.3), dry=curve(c, 0.2, 0.45), thatch=curve(c, 0.03, 0.08)
-    )
-    layers = [{"type": "blend", "name": "verge", "masks": outside, **turf}]
-    soil = curve(c, 0.05, 0.2)
-    if soil > 0:
-        layers.append(
-            _grass.noise("verge_soil", use("soil"), soil, [1.6, 0.6, 0.2, 0.07], softness=0.7,
-                         masks=outside, warp=(0.25, 1.2))
-        )  # fmt: skip
-    return layers
+    edges = [[xy(*p) for p in (*site.outline, site.outline[0])]]
+    return surroundings(off_paving(params, site), edges, params.condition, use)
 
 
 _MOST_LEAVES = 4000
@@ -380,38 +315,39 @@ def tree_litter(
     bare soil and single dead leaves, densest at the trunk and gone before the crown's edge,
     only in the grass. On average it is no brighter at 560 nm than the turf around it
     (tests/scene/recipes/parking/test_review.py)."""
-    sizes: dict[int, list[tuple[Point, float]]] = {}
-    for place, radius in crowns:  # a mask reaches one distance: crowns of like size share one
-        sizes.setdefault(int(radius / 1.25), []).append((place, radius))
     out: list[Document] = []
     leaves: list[list[float]] = []
     rng = stream(params.seed, "tree_leaves")
     grown = [c for c in crowns if not contains_point(site.outline, c[0])]  # in the grass
     wanted = sum(round(3.0 * math.pi * (0.85 * r) ** 2) for _, r in grown)
     per_m2 = 3.0 * min(1.0, _MOST_LEAVES / max(wanted, 1))
-    for number, (_, group) in enumerate(sorted(sizes.items()), start=1):
-        reach = mm(0.85 * min(radius for _, radius in group))
+    if crowns:
+        # One mask for all trees (a layer for each size of crown costs the scene too much): all
+        # fade over the reach of the smallest crown, from a square the wider the larger the tree.
+        fade = mm(0.85 * min(radius for _, radius in crowns))
         near = near_footprints(
-            [Box(x, y, 0.02, 0.02, 0.0).footprint() for (x, y), _ in group],
-            distance_m=reach,
-            fade_m=reach,
+            [
+                Box(x, y, side, side, 0.0).footprint()
+                for (x, y), radius in crowns
+                for side in (max(mm(2 * (0.85 * radius - fade)), 0.02),)
+            ],
+            distance_m=fade,
+            fade_m=fade,
         )
         masks = [near, *off_paving(params, site)]
         out.append(
-            _grass.noise(f"tree_shade_{number}", use("grass_lush"), 0.8, [0.9, 0.35, 0.12],
+            _grass.noise("tree_shade", use("grass_lush"), 0.8, [0.9, 0.35, 0.12],
                          softness=1.0, masks=masks)
         )  # fmt: skip
         out.append(
-            _grass.noise(f"tree_soil_{number}", use("soil"), 0.05, [0.5, 0.2], softness=0.6,
-                         masks=masks)
-        )  # fmt: skip
-        for (x, y), radius in group:
-            if ((x, y), radius) not in grown:
-                continue
-            # radii drawn so that the leaves per area thin out linearly from the trunk
-            r = reach * rng.beta(2.0, 2.0, round(per_m2 * math.pi * reach**2))
-            a = rng.uniform(0.0, 2 * math.pi, len(r))
-            leaves += [xy(x + u, y + v) for u, v in zip(r * np.cos(a), r * np.sin(a), strict=True)]
+            _grass.noise("tree_soil", use("soil"), 0.05, [0.5, 0.2], softness=0.6, masks=masks)
+        )
+    for (x, y), radius in grown:
+        reach = mm(0.85 * radius)
+        # radii drawn so that the leaves per area thin out linearly from the trunk
+        r = reach * rng.beta(2.0, 2.0, round(per_m2 * math.pi * reach**2))
+        a = rng.uniform(0.0, 2 * math.pi, len(r))
+        leaves += [xy(x + u, y + v) for u, v in zip(r * np.cos(a), r * np.sin(a), strict=True)]
     if leaves:  # at named places: a density would count leaves over the whole scene
         out.append(
             {"type": "spots", "name": "tree_leaves", "material": use("thatch"),

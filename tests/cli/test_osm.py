@@ -155,7 +155,8 @@ def test_the_output_suffix_and_a_folder_that_cannot_be_written() -> None:
     Path("a_file").write_text("", encoding="utf-8")
     result = osm("area.osm", "--bbox", BBOX, "-o", "a_file/scene.yaml")
     assert result.exit_code == 2
-    assert result.stderr.startswith("error: cannot write a_file/scene.yaml: ")
+    named = Path("a_file/scene.yaml")
+    assert result.stderr == f"error: cannot write {named}: a_file is a file, not a folder\n"
 
 
 def test_a_scene_too_large_for_a_document_is_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
