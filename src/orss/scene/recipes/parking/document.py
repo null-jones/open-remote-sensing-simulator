@@ -6,7 +6,6 @@ from there are chosen.
 """
 
 from orss.scene.recipes import _grass
-from orss.scene.recipes._surroundings import verge_ground
 from orss.scene.recipes._common import (
     Document,
     Materials,
@@ -21,6 +20,7 @@ from orss.scene.recipes._parking import (
     wear_ageing,
 )
 from orss.scene.recipes._place import metadata, shapes_note, stretch_note
+from orss.scene.recipes._surroundings import verge_ground
 from orss.scene.recipes.aisle import tone_brightness
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import within_budget

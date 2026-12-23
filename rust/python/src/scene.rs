@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use orss_kernel::geometry::{self, Geometry, Ground, Hits};
+use orss_kernel::layers::{Entry, Layers};
 use orss_kernel::sky::Sky;
+use orss_kernel::texture::{Texels, Texture};
 use orss_kernel::trace;
 use orss_kernel::truth::Names;
 use orss_kernel::vec::{D3, F3};
@@ -40,6 +42,51 @@ fn finite(values: &[f64], name: &str) -> PyResult<()> {
         Ok(())
     } else {
         Err(input_error(name, "must be finite"))
+    }
+}
+
+/// The entry of each material table row, and per entry its rows, their classes and whether the
+/// marker is the mixture itself.
+pub(crate) type LayersRow = (Vec<i32>, Vec<(Vec<u32>, Vec<i64>, bool, bool)>);
+
+/// The images, each float values or 8-bit levels, and the textures made of them: (image,
+/// height, width, the 256 values of the levels or none).
+pub(crate) type TextureRows<'py> = (Vec<Bound<'py, PyAny>>, Vec<(usize, usize, usize, Vec<f32>)>);
+
+fn textures_of(py: Python<'_>, (images, textures): TextureRows<'_>) -> PyResult<Vec<Texture>> {
+    let images = images
+        .iter()
+        .map(|image| {
+            let texels = match PyBuffer::<u8>::get(image) {
+                Ok(levels) => Texels::Levels(copy_in(py, &levels)?),
+                Err(_) => Texels::Values(copy_in(py, &PyBuffer::<f32>::get(image)?)?),
+            };
+            Ok(Arc::new(texels))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    textures
+        .into_iter()
+        .map(|(image, height, width, table)| {
+            let texels = images
+                .get(image)
+                .ok_or_else(|| input_error("textures", "has an image out of range"))?;
+            Texture::new(height, width, Arc::clone(texels), table).map_err(core_error)
+        })
+        .collect()
+}
+
+fn layers_of((entry_of, entries): LayersRow) -> Layers {
+    Layers {
+        entry_of,
+        entries: entries
+            .into_iter()
+            .map(|(rows, classes, mixed, under_map)| Entry {
+                rows,
+                classes,
+                mixed,
+                under_map,
+            })
+            .collect(),
     }
 }
 
@@ -94,7 +141,7 @@ impl Scene {
     /// `tables` holds the geometry and per material row the names of its components.
     #[new]
     #[pyo3(signature = (tables, *, ground_material, ground_class, ground_origin_m, materials,
-                        n_names, n_classes, keys, sky, importance))]
+                        n_names, n_classes, keys, sky, importance, layers=None, textures=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         tables: &Bound<'_, PyDict>,
@@ -107,6 +154,8 @@ impl Scene {
         keys: Vec<u64>,
         sky: Vec<BasisRow>,
         importance: Option<ImportanceRow>,
+        layers: Option<LayersRow>,
+        textures: Option<TextureRows<'_>>,
     ) -> PyResult<Self> {
         let scene = trace::Scene {
             geometry: geometry_of(tables)?,
@@ -119,6 +168,11 @@ impl Scene {
                 .into_iter()
                 .map(material_of)
                 .collect::<PyResult<_>>()?,
+            layers: layers.map(layers_of).unwrap_or_default(),
+            textures: textures
+                .map(|t| textures_of(tables.py(), t))
+                .transpose()?
+                .unwrap_or_default(),
             names: Names {
                 first: array(tables, "material_name")?,
                 second: array(tables, "second_name")?,

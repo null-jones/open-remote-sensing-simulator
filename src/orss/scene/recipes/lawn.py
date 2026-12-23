@@ -7,9 +7,10 @@ northern half. Desire lines run from the gate to the door and from the east walk
 
 Amounts follow the "lawn" table of docs/science/research/surface-variation.md (section 4) at
 condition 0.5 and 1, and are zero at 0: dry grass 0.20 and 0.45, thatch 0.05 and 0.10, desire
-line 0.6 m and 1.0 m wide with 0.5 and 0.9 bare. The rest is the
-author's choice. The turf itself is :func:`~orss.scene.recipes.ground.open_ground`. Broad trampled ground at the door fades over several metres and the edge of
-a desire line over less than one, as in the airborne images of docs/guides/recipes.md.
+line 0.6 m and 1.0 m wide with 0.5 and 0.9 bare. The rest is the author's choice. The turf
+itself is :func:`~orss.scene.recipes.ground.open_ground`. Broad trampled ground at the door
+fades over several metres and the edge of a desire line over less than one, as in the airborne
+images of docs/guides/recipes.md.
 """
 
 import math
@@ -35,7 +36,6 @@ from orss.scene.recipes._common import (
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.recipes.ground import OpenGround, Season, open_ground
-from orss.scene.spec.surfaces import MAX_LINES
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
@@ -65,7 +65,10 @@ class LawnParams(RecipeParams):
         default=None, ge=0, le=0.9, description="Share of the turf that is dry."
     )
     thatch: float | None = Field(
-        default=None, ge=0, le=0.6, description="Share that is dead thatch and litter, a second dry."
+        default=None,
+        ge=0,
+        le=0.6,
+        description="Share that is dead thatch and litter, a second dry.",
     )
     bare_soil: float | None = Field(
         default=None,

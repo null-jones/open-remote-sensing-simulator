@@ -797,8 +797,8 @@ test('without an asset library Set up says the cars are simple shapes', async ({
   await page.getByRole('button', { name: 'Car park' }).click();
   const note = page.getByRole('note', { name: 'Vehicle models' });
   await expect(note).toContainText('Cars here are simple shapes.', { timeout: 60_000 });
-  await note.getByRole('button', { name: 'About Vehicle models' }).click();
-  await expect(note).toContainText('ORSS_ASSET_LIBRARY');
+  // Nothing to set: they come by need later.
+  await expect(note).toHaveText('Cars here are simple shapes.');
   await still(page, '82-simple-shapes');
 });
 

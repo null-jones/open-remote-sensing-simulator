@@ -370,7 +370,7 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
   await expect(heading(page, 'Set up')).toBeFocused();
   // The next step of Set up comes after the picture's tools, the light, the air and the quality.
   await expect(page.getByRole('button', { name: 'Simulate', exact: true })).toBeEnabled();
-  await tabTo(page, /^Simulate$/, 30);
+  await tabTo(page, /^Simulate$/);
 }
 
 test('focus reaches a stage whose code is still loading', async ({ page, request }) => {
@@ -819,7 +819,8 @@ test('About gives the version and the licences, and cannot quit `orss serve`', a
   await expect(notices.locator('body')).toContainText('react-dom');
   await expect(notices.locator('body')).toContainText('Source Sans 3');
   // WP-2.14n2: what comes with ORSS, and its terms, are named in the dialog and in the file.
-  await expect(about).toContainText('spectra, sun, gas table');
+  for (const title of [/material spectra/i, /solar spectrum/i, /gas absorption table/i])
+    await expect(about.getByRole('listitem').filter({ hasText: title }).first()).toBeVisible();
   await expect(notices.locator('body')).toContainText('Data that comes with ORSS');
   await expect(notices.locator('body')).toContainText('TSIS-1 Hybrid Solar Reference Spectrum');
   await still(page, 'about-serve');

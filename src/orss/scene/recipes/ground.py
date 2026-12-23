@@ -355,7 +355,9 @@ def open_ground(
         "stretch": _STRETCH[cut],
         "direction_deg": round(direction, 2),
     }
-    leaf = use("leaves") if use.drawn or use.named("leaves") else use.listed("grass_leaf", GRAIN_LEAF)
+    leaf = (
+        use("leaves") if use.drawn or use.named("leaves") else use.listed("grass_leaf", GRAIN_LEAF)
+    )
     leaves: Document = {
         "type": "noise",
         "name": "leaves",

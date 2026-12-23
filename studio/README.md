@@ -46,6 +46,15 @@ document; other failures lead to Set up.
 
 `e2e/simulate.spec.ts` follows real renders, which needs Mitsuba and the OpenSpecLib release.
 
+## Data
+
+What is missing has one button, **Get data**, with the size: on the start page and wherever
+something lacks it (spectra, the 3D view's colours, the measured sun, gas bands). One bar under
+the top bar shows the fetch in every tab; the page updates by itself. **About** lists the data.
+Size, licence and source are behind the information marks. No text names a command or a variable
+(`src/dataTexts.test.ts`). `e2e/data.spec.ts` runs against a server with an empty home folder and
+downloads from this computer only; its car park needs Mitsuba and the OpenSpecLib release.
+
 ## 3D view
 
 The 3D view (the **Set up** stage) draws a saved scene, or a run with its sensor's camera and sun, so that you
@@ -54,8 +63,8 @@ quick preview (sun and soft sky light, no atmosphere or sensor), not a simulated
 object, or choose it in the list, for its details and a link into the document; **3D view** in
 the editor selects the object the cursor is in. Exposure 0 shows a level surface of reflectance 1
 in full sun as white. It updates when a document is saved.
-Measured materials need the server's material pack ([running.md](../docs/guides/running.md));
-without one they are placeholder greys, marked "Colours missing". Explanations are behind the
+Measured materials need the material spectra; without them they are placeholder greys, marked
+"Colours missing", with the button that gets them. Explanations are behind the
 information buttons (hover, focus or tap; Escape closes). The first use of a release folder
 builds the material library, which the page says while it lasts. A scene with more triangles than
 the view draws quickly has its smallest and farthest objects as boxes, marked "N as boxes".

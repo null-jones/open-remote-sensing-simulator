@@ -298,7 +298,7 @@ def test_surface_sampling_matches(core: types.ModuleType, leaf: bool) -> None:
     symbols = np.zeros(n, np.int64)
     factors = np.zeros(n, np.float32)
     density = np.zeros(n, np.float32)
-    row = (leaf, int(table.first[0]), int(table.second[0]), float(table.mix[0]))
+    row = (leaf, int(table.first[0]), int(table.second[0]), float(table.mix[0]), -1, -1, -1)
     core.surface_sample(
         row, int(table.first[0]), normals.ravel(), u.ravel(), direction.ravel(), symbols,
         factors, density,
@@ -573,8 +573,6 @@ def test_instanced_and_cut_out_geometry_matches(
 
 
 def _layered_stand_in(feature: str) -> object:
-    if feature == "layered surfaces":
-        return object()
     if feature == "ramp covers":
         ramped = types.SimpleNamespace(surface=types.SimpleNamespace(has_ramp=True))
         return types.SimpleNamespace(entries=(ramped,))

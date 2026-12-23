@@ -60,7 +60,11 @@ BANDS: dict[str, tuple[float, float, float]] = {
     "ecosis:5b9931dba78fc802388fd69d": (0.089, 0.057, 0.446),
     "ecosis:5b9931dba78fc802388fd69e": (0.074, 0.051, 0.329),
     "ecosis:651b4b729dbf0368356163e1": (0.144, 0.069, 0.467),
-    "ecostress:nonphotosyntheticvegetation.leaves.none.none.vswir.ll-2-89z.ucsb.asd": (0.190, 0.282, 0.411),
+    "ecostress:nonphotosyntheticvegetation.leaves.none.none.vswir.ll-2-89z.ucsb.asd": (
+        0.190,
+        0.282,
+        0.411,
+    ),
     "ecostress:soil.alfisol.haplustalf.none.all.87p3468.jhu.becknic": (0.145, 0.212, 0.316),
     "ecostress:soil.inceptisol.xerumbrept.none.all.87p325.jhu.becknic": (0.100, 0.152, 0.225),
     "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic": (0.165, 0.225, 0.329),
@@ -351,8 +355,9 @@ def test_wp113p2_both_recipes_write_the_ramp() -> None:
 
 @pytest.mark.slow
 def test_wp113p2_the_lawn_takes_a_third_of_the_time_it_did() -> None:
-    """Against the surface of ``lawn(seed=1)`` as it was written before (the fixture, written by the lawn recipe before WP-1.13p-2), in the
-    same run and interleaved, so that the load of the computer falls on both."""
+    """Against the surface of ``lawn(seed=1)`` as the recipe wrote it before WP-1.13p-2 (the
+    fixture), in the same run and interleaved, so that the load of the computer falls on both.
+    """
     before = gzip.decompress((FIXTURES / "lawn_before_open_ground.yaml.gz").read_bytes())
     old = compile_scene(expand_scatter(_checked(before.decode()))).surface(0)
     new = compile_scene(expand_scatter(spec_of(lawn(seed=1)))).surface(0)

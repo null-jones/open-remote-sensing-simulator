@@ -1,9 +1,9 @@
 """Rules on layered surfaces beyond the types: hidden layers, markings off the surface,
 brightness that would exceed 1, and documents too expensive to evaluate.
 
-The cost model is rough, from timings of :mod:`orss.scene.surface` on one laptop core: seconds
-per million evaluated points for each kind of layer, and bounds on how many random shapes a
-surface may have and how many may overlap one point.
+The time limit is on seconds per million evaluated points (the fitted charges are in
+:mod:`orss.scene.spec.surface_cost`), with bounds on how many random shapes a surface may have
+and how many may overlap one point.
 """
 
 import functools
@@ -287,7 +287,10 @@ def _edge_tests(mask: InsideAreasMask) -> float:
 
 
 def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
-    """Rough time to evaluate ``surface`` at a million points, seconds on one core."""
+    """Every layer's cost added up, wherever it is: seconds per million points on one core.
+
+    Recipes, the 3D view's textures and the run estimate use it. Whether a document is refused
+    is decided by :mod:`orss.scene.spec.surface_cost` when this is above the limit."""
     base = surface.base
     if isinstance(base, RampBase):
         seconds = _ramp_seconds(base)
@@ -349,13 +352,14 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
             f"about {shapes:.3g} shapes over the surface (at most {MAX_SHAPES:.0e}): shrink "
             "'area', lower densities or widen the crack spacing",
         )
-    seconds = estimate_seconds_per_million(surface)
-    if seconds > MAX_SECONDS_PER_MILLION:
-        yield problem(
-            ("layers",),
-            f"estimated {seconds:.0f} s per million points (at most "
-            f"{MAX_SECONDS_PER_MILLION:.0f} s): use fewer layers or lower densities",
-        )
+    # The flat sum accepts at once what it always has; above it, the charge of the dearest
+    # place decides (orss.scene.spec.surface_cost).
+    if estimate_seconds_per_million(surface) > MAX_SECONDS_PER_MILLION:
+        from orss.scene.spec.surface_cost import charge, too_dear
+
+        found = charge(surface)
+        if found.seconds > MAX_SECONDS_PER_MILLION:
+            yield problem(("layers",), too_dear(found))
 
 
 # --------------------------------------------------------------------------- the rules
