@@ -536,3 +536,18 @@ def test_2_processes_are_found_by_their_path_also_inside_the_sandbox(tmp_path: P
     finally:
         child.kill()
         child.communicate()
+
+
+@macos
+def test_6_a_copy_of_the_read_only_application_can_be_broken(tmp_path: Path) -> None:
+    smoke = _load("t_smoke_c", _ROOT / "scripts" / "smoke_release.py")
+    app = tmp_path / "ORSS.app"
+    (app / "Contents" / "Resources").mkdir(parents=True)
+    (app / "Contents" / "Resources" / "launch.py").write_text("x")
+    smoke.set_writable(app, False)
+    try:
+        copy = tmp_path / "broken" / "ORSS.app"
+        smoke.copy_to_break(app, copy)
+        (copy / "Contents" / "Resources" / "launch.py").unlink()
+    finally:
+        smoke.set_writable(app, True)

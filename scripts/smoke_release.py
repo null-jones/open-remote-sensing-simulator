@@ -665,8 +665,7 @@ def check_app(app: Path, mount: Path, env: dict[str, str], work: Path, version: 
         ("workspace is a file", "", "could not start"),
     ):
         copy = work / f"broken {name.replace(' ', '-')}" / "ORSS.app"
-        copy.parent.mkdir()
-        run("copy to break", ["cp", "-Rc", str(app), str(copy)], dict(os.environ), work)
+        copy_to_break(app, copy)
         told = app_environment(env, copy.parent, "broken")
         if broken:
             (copy / broken).unlink()
@@ -681,6 +680,14 @@ def check_app(app: Path, mount: Path, env: dict[str, str], work: Path, version: 
         set_writable(copy.parent, True)
         shutil.rmtree(copy.parent)
         say(f"{name}: the user is told")
+
+
+def copy_to_break(app: Path, copy: Path) -> None:
+    """A clone of ``app`` at ``copy`` that can be changed: the checked one is read-only, and a
+    clone keeps that."""
+    copy.parent.mkdir()
+    run("copy to break", ["cp", "-Rc", str(app), str(copy)], dict(os.environ), copy.parent)
+    set_writable(copy, True)
 
 
 def start_application(app: Path, env: dict[str, str], cwd: Path) -> None:
