@@ -335,6 +335,7 @@ async function byKeyboard(page: Page, request: APIRequestContext, url: string) {
     'Set up',
     'Simulate',
     'Look',
+    'Datasets',
     'Documents',
     'Project Keys A',
     'About ORSS',
@@ -733,8 +734,9 @@ test('forced colours mark Documents and the open project', async ({ page, reques
   await page.emulateMedia({ forcedColors: 'active' });
   await page.goto('/p/contrast/documents');
   const outline = (e: Element) => getComputedStyle(e).outlineStyle;
-  await expect(rail(page).locator('.frame-documents')).toHaveAttribute('aria-current', 'page');
-  expect(await rail(page).locator('.frame-documents').evaluate(outline)).toBe('solid');
+  const documents = rail(page).locator('.frame-documents', { hasText: 'Documents' });
+  await expect(documents).toHaveAttribute('aria-current', 'page');
+  expect(await documents.evaluate(outline)).toBe('solid');
   await openMenu(page);
   expect(await menu(page).locator('a[aria-current]').evaluate(outline)).toBe('solid');
 });

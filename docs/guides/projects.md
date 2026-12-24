@@ -1,6 +1,6 @@
 # Projects, documents and revisions
 
-A project keeps the documents of one piece of work, with every earlier version of each.
+This page lists how projects keep documents. A project keeps the documents of one piece of work, with every earlier version of each. To work with a project in the browser, see [Use the Studio](studio.md).
 
 ## Do this first
 

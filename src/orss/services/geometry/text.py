@@ -93,6 +93,8 @@ def render_check(check: RunCheck) -> str:
             f"  extent: east {low[0]:g} to {high[0]:g}, north {low[1]:g} to {high[1]:g}, "
             f"up {low[2]:g} to {high[2]:g} m"
         )
+    if (terrain := check.terrain_text()) is not None:
+        lines.append(f"  {terrain}")
     lines += [f"  note: {note}" for note in g.notes]
     if not g.problems:
         lines.append("No geometry problems.")

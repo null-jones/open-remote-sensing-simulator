@@ -1686,8 +1686,13 @@ class GeoError(OrssError):
 
     code = "geo_error"
 
-    def __init__(self, field: str, problem: str) -> None:
+    def __init__(
+        self, field: str, problem: str, *, reason: str | None = None, value: object = None
+    ) -> None:
         self.field = field
+        #: which refusal this is, and the value it turns on, for a caller that words its own
+        self.reason = reason
+        self.value = value
         super().__init__(f"{field} {problem}")
 
     @property

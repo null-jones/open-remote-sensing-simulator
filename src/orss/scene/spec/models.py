@@ -1556,11 +1556,6 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
                 IssueCode.CONFLICTING_FIELDS,
                 "seat",
             )
-        if obj.get("group") is not None or (target or {}).get("group") is not None:
-            refuse(
-                "cannot be combined with 'group', which is already seated as one thing",
-                IssueCode.CONFLICTING_FIELDS,
-            )
     return problems
 
 

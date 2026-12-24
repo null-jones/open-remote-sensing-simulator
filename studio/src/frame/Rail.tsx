@@ -50,6 +50,14 @@ export function Rail({ slug, current }: { slug: string; current?: StageId }) {
         }
       >
         <Link
+          to={stageHref(slug, 'datasets')}
+          className="frame-documents"
+          current={current === 'datasets'}
+        >
+          <icons.DatasetsIcon />
+          <span>{STAGE_NAMES.datasets}</span>
+        </Link>
+        <Link
           to={stageHref(slug, 'documents')}
           className="frame-documents"
           current={current === 'documents'}

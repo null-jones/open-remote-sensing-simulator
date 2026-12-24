@@ -5,6 +5,7 @@ scenes, sensors, controls over the ranges of variation, label layers and classes
 A kind is data: a new scene is a new entry with its document patch, not a new screen.
 """
 
+import math
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, Literal
@@ -157,6 +158,9 @@ class FirstSet(_Model):
     time: TimeEstimate
     bytes: int
     classes: tuple[ClassForecast, ...] = ()
+    values: dict[str, float | NumberRange] = Field(
+        default_factory=dict, description="Where each control of the kind stands, by its id."
+    )
 
 
 class DatasetKind(_Model):
@@ -444,12 +448,24 @@ def dataset_document(kind: str, seed: int, count: int = FIRST_COUNT) -> DatasetS
     return DatasetSpec.model_validate({**base, **patch})
 
 
-def _first(kind: str) -> FirstSet:
+def _first(kind: str, controls: tuple[Control, ...]) -> FirstSet:
     from orss.services.dataset_jobs import estimate_of_spec
+    from orss.services.dataset_timing import estimate_time
 
-    seconds, disk, _, _ = estimate_of_spec(dataset_document(kind, 1))
-    time = TimeEstimate(low_s=round(seconds), high_s=round(seconds), measured_here=False)
-    return FirstSet(count=FIRST_COUNT, time=time, bytes=disk)
+    spec = dataset_document(kind, 1)
+    disk = estimate_of_spec(spec)[1]
+    guess = estimate_time(spec, range(spec.count), [])
+    time = TimeEstimate(
+        low_s=math.floor(guess.low_s), high_s=math.ceil(guess.high_s), measured_here=False
+    )
+    document = spec.model_dump(mode="json")
+    values = {}
+    for control in controls:
+        value: Any = document
+        for part in control.path[1:].split("/"):
+            value = value[part]
+        values[control.id] = value
+    return FirstSet(count=FIRST_COUNT, time=time, bytes=disk, values=values)
 
 
 @lru_cache(maxsize=1)
@@ -473,7 +489,7 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             layers=tuple(_LAYERS.values()),
             classes=classes,
             main_class=main_class("car-parks"),
-            first=_first("car-parks"),
+            first=_first("car-parks", _CAR_PARK_CONTROLS),
         ),
         DatasetKind(
             id="lawns",
@@ -483,7 +499,7 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             controls=_LAWN_CONTROLS,
             layers=tuple(_LAYERS[i] for i in ("classes", "materials", "shadow")),
             classes=ground,
-            first=_first("lawns"),
+            first=_first("lawns", _LAWN_CONTROLS),
         ),
         DatasetKind(
             id="terminals",
@@ -494,6 +510,6 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             layers=tuple(_LAYERS.values()),
             classes=terminal,
             main_class=main_class("terminals"),
-            first=_first("terminals"),
+            first=_first("terminals", _TERMINAL_CONTROLS),
         ),
     )
