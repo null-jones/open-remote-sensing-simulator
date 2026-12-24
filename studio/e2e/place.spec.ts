@@ -469,7 +469,8 @@ test('wp210c7a.6 a large map: a street by name, zoom and pan by wheel, drag and 
   await expect(side(page)).toContainText('No such street.');
   await street.fill('north');
   await street.press('Enter');
-  await expect(field(page, 'North')).toHaveValue('900');
+  // metres from the middle of the data, about 425 m up
+  await expect(field(page, 'North')).toHaveValue('475');
   await expect(side(page)).not.toContainText('No such street.');
   // the name under the pointer
   const line = page.locator('.place-names path[data-name="North Lane"]');
@@ -490,11 +491,11 @@ test('wp210c7a.6 a large map: a street by name, zoom and pan by wheel, drag and 
   await plan.press('ArrowLeft');
   await plan.press('-');
   await expect.poll(seen).not.toBe(before);
-  await expect(field(page, 'North')).toHaveValue('900');
+  await expect(field(page, 'North')).toHaveValue('475');
   await page.getByRole('button', { name: 'Whole map' }).click();
   await expect(page.getByText('Zoom in for buildings')).toBeVisible();
   await plan.press('Enter'); // the box comes to the middle of what is seen
-  await expect(field(page, 'North')).not.toHaveValue('900');
+  await expect(field(page, 'North')).not.toHaveValue('475');
 });
 
 test('wp210c7a.7 left while it is built, and told where it went', async ({ page, real }) => {
