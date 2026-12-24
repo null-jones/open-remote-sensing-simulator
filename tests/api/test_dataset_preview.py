@@ -23,7 +23,7 @@ from tests.api.test_dataset_builds import (
 )
 
 from orss.factory.draws import draw_scene
-from orss.services.dataset_jobs import DATASET_PREVIEW_SPEC, _preview_spec
+from orss.services.dataset_jobs import DATASET_PREVIEW_SPEC, preview_spec
 from orss.services.datasets import load_dataset
 from orss.services.jobs.registry import DEFAULT_REGISTRY
 
@@ -82,12 +82,12 @@ def test_wp24g4_1_the_first_picture_opens_before_the_second_is_made(
 
 def test_wp24g4_2_a_preview_draws_the_sets_own_first_scenes() -> None:
     spec = load_dataset(json.dumps(document(20)).encode())
-    few = _preview_spec(spec, 4)
+    few = preview_spec(spec, 4)
     assert (few.count, few.samples_per_pixel.car_park, few.samples_per_pixel.lawn) == (4, 16, 16)
     for number in range(4):
         full, mine = draw_scene(spec, number), draw_scene(few, number)
         assert mine == replace(full, samples_per_pixel=16)
-    assert _preview_spec(spec.model_copy(update={"count": 2}), 4).count == 2
+    assert preview_spec(spec.model_copy(update={"count": 2}), 4).count == 2
 
 
 def test_wp24g4_3_a_new_preview_removes_the_last_ones_files(
@@ -157,7 +157,7 @@ def test_wp24g4_p11_a_preview_never_takes_more_samples_than_the_set() -> None:
     spec = load_dataset(
         json.dumps(document(4, samples_per_pixel={"car_park": 4, "lawn": 64})).encode()
     )
-    few = _preview_spec(spec, 4).samples_per_pixel
+    few = preview_spec(spec, 4).samples_per_pixel
     assert (few.car_park, few.lawn) == (4, 16)
 
 

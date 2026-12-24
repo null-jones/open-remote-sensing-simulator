@@ -244,6 +244,7 @@ def render_camera(camera: Camera) -> RenderCamera:
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(camera.target_m[0], camera.target_m[1], height),
         projection="perspective",
+        level=camera.level,
     )
 
 

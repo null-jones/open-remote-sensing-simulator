@@ -20,13 +20,14 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal, cast
 
 from orss import _os
 from orss.errors import (
+    DocumentNotFoundError,
     InvalidArgumentError,
     InvalidCursorError,
     InvalidPatchError,
@@ -473,6 +474,7 @@ def save_document(
     text_format: TextFormat = "yaml",
     dry_run: bool = False,
     clock: Clock | None = None,
+    announce: Callable[[str], None] | None = None,
 ) -> SaveResult:
     """Validate a document and save it as a new revision.
 
@@ -519,6 +521,8 @@ def save_document(
         text_format: ``"yaml"`` or ``"json"``, for text content.
         dry_run: validate and report without saving (exactly ``True`` or ``False``).
         clock: returns the time (a timezone-aware ``datetime``); defaults to the system clock.
+        announce: told the id of a new revision just before it is written
+            (:mod:`orss.services.projects.journal`).
 
     Raises:
         RevisionConflictError: ``base_revision`` is not the current revision (names it).
@@ -527,7 +531,7 @@ def save_document(
     """
     return _save(
         root, kind, name, content, base_revision=base_revision, author=author, message=message,
-        text_format=text_format, dry_run=dry_run, clock=clock,
+        text_format=text_format, dry_run=dry_run, clock=clock, announce=announce,
     )  # fmt: skip
 
 
@@ -542,6 +546,7 @@ def save_run_before_scene(
     base_revision: RevisionRef | None = None,
     author: str = "anonymous",
     message: str = "",
+    announce: Callable[[str], None] | None = None,
 ) -> SaveResult:
     """:func:`save_document` of a run whose scene is to be saved next.
 
@@ -559,7 +564,7 @@ def save_run_before_scene(
     coming = (scene_name, checked.spec)
     return _save(
         root, "run", name, content, base_revision=base_revision, author=author, message=message,
-        coming=coming,
+        coming=coming, announce=announce,
     )  # fmt: skip
 
 
@@ -576,6 +581,7 @@ def _save(
     dry_run: bool = False,
     clock: Clock | None = None,
     coming: tuple[str, AnySpec] | None = None,
+    announce: Callable[[str], None] | None = None,
 ) -> SaveResult:
     """The body of :func:`save_document`; ``coming`` is a scene not saved yet."""
     check_flag(dry_run, "dry_run")
@@ -603,6 +609,7 @@ def _save(
         restored_from=None,
         clock=clock or utc_now,
         dry_run=dry_run,
+        announce=announce,
     )
     warnings = _infos([i for i in issues if not i.is_error]) + found.warnings
     if dry_run:
@@ -673,6 +680,21 @@ def get_document(
         data_issues=() if result.spec is not None else _infos(result.issues),
         stringified_integers=stringified,
     )
+
+
+@public
+def revision_number(root: str | os.PathLike[str], kind: str, name: str) -> int | None:
+    """The number of a document's current revision, ``None`` if there is no such document.
+    It reads that document alone: a page of :func:`list_documents` does not hold them all.
+
+    Raises:
+        CorruptRevisionError, InvalidDocumentNameError and the project errors of
+        :func:`save_document`.
+    """
+    try:
+        return document_history(root, kind, name, limit=1).revisions[0].number
+    except DocumentNotFoundError:
+        return None
 
 
 def _summary(layout: Layout, kind: DocumentKind, name: str) -> DocumentSummary:

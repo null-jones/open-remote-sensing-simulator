@@ -501,8 +501,21 @@ def _wet() -> RenderScene:
     return review.compiled(review.document(review.shelf()))
 
 
+def _walled() -> RenderScene:
+    """A turbid pool with walls, a step and a sloping bed: the most a bounce can write."""
+    from tests.render import test_water_bed as bed
+
+    outline = bed.rectangle(-2, -2, 2, 2)
+    zones = [(1.0, 0, bed.rectangle(-2, -2, -0.5, 2)), (10.0, 0, None)]
+    scene = bed.pool(zones, [bed.grey(0.5)], outline=outline, optics=bed.turbid())
+    assert scene.water is not None
+    slope = bed.Slope((0.0, 0.0), 15.0, 90.0)
+    water = bed.Water(scene.water.bottom, bed.turbid(), outline, slope=slope)
+    return bed.with_water(scene, water)
+
+
 @pytest.mark.parametrize("loop", LOOPS)
-@pytest.mark.parametrize("build", [_leaves, _layered, _mixed_ground, _glass, _wet])
+@pytest.mark.parametrize("build", [_leaves, _layered, _mixed_ground, _glass, _wet, _walled])
 def test_c1_no_tile_counts_more_than_its_rays_can_give(
     build: Callable[[], RenderScene], loop: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

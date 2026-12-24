@@ -560,6 +560,7 @@ def estimate_run(
         gloss=bool(surfaces),  # which only layered surfaces have
         water_spectra=0 if wet is None else len(set(bottom_materials(bundle.expanded_scene))),
         scatters=True,
+        bed_spectra=0 if wet is None else len(set(bottom_materials(bundle.expanded_scene))),
         spectra_per_hit=2 * materials if surfaces else 0,
         waiting=not core_traces,
     )

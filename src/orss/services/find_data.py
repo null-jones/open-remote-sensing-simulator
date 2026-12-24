@@ -202,6 +202,9 @@ def _how_to_get(name: str, finding: Finding) -> str:
 
 
 def _line(name: str, finding: Finding) -> str:
+    if finding.given and finding.note.startswith("set by "):
+        # the user's own setting is used; "no ..." would say that there is none
+        return f"Data: {name} as {finding.note.removeprefix('set by ')} says [{finding.variable}]"
     if finding.path is None:
         said = "; ".join(t for t in (_how_to_get(name, finding), finding.note) if t)
         return f"Data: no {name}{_bracket(said)} [{finding.variable}]"

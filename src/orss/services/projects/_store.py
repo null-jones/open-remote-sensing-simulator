@@ -912,6 +912,7 @@ def commit_revision(
     clock: Clock,
     dry_run: bool = False,
     taking_in: bool = False,
+    announce: Callable[[str], None] | None = None,
 ) -> Committed:
     """Append a revision holding ``text`` (already validated; ``canonical`` is the canonical form
     of what it says, and the caller has checked that the two agree).
@@ -919,7 +920,8 @@ def commit_revision(
     ``base`` is the revision the caller based the change on (``None`` only for a new document);
     it is compared with the current head before anything is written. Returns the unchanged head
     with ``created=False`` when ``text`` equals its text. With ``dry_run`` every check runs and
-    nothing is written.
+    nothing is written. ``announce`` is told the id of the revision before it is linked, so
+    that a writer of several documents knows which revisions are its own even if it is killed.
 
     Once the record is linked the save has succeeded; a failure to refresh ``documents/``
     afterwards is returned as ``view_warning``, not raised.
@@ -976,6 +978,8 @@ def commit_revision(
     record = json.dumps({**body, "revision_id": revision_id}, sort_keys=True, indent=1) + "\n"
     directory = layout.revisions_dir(kind, name)
     ensure_directory(directory, layout.root)
+    if announce is not None:
+        announce(revision_id)
     try:
         with atomic_file(directory, f"{number:06d}.json", overwrite=False) as handle:
             handle.write(record.encode("ascii"))
