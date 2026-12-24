@@ -30,8 +30,9 @@ viewing off nadir), [`sensors/aerial_rgbn.yaml`](sensors/aerial_rgbn.yaml) (used
 OpenStreetMap and terrain guides) and [`atmospheres/clear_continental.yaml`](atmospheres/clear_continental.yaml).
 
 `flat_site_sentinel2.run.yaml` omits `spectral_grid`, so it is derived from the sensor's bands.
-Real-sensor presets have no aperture, so only `vehicles_uav.run.yaml` (whose sensor has one) asks
-for `dn`.
+The Sentinel-2, Landsat 8 and WorldView Legion presets have no aperture, so they cannot make digital
+numbers; `vehicles_uav.run.yaml`, whose sensor has one, asks for `dn`. The Dragonette, SEEING 230
+and generic presets have an aperture too.
 
 Paths in a run are relative to the run file; paths in a scene (mesh files) are relative to the
 scene file. Paths may not contain `..`, so runs sit above the documents they reference.

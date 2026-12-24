@@ -348,6 +348,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 
 | Field | Meaning |
 |---|---|
+| `kind`, `schema_version` | `scene` and `0` |
 | `metadata` | `name` (one line, up to 200 characters), `description` (up to 4000), `references` (up to 50) |
 | `origin` | `latitude_deg`, `longitude_deg`, `height_m` (of the ground above the WGS 84 ellipsoid, default 0). Required for a `time` sun and for terrain |
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
@@ -355,10 +356,12 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
 | `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
+| `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
+| `water` | A level body of clear water over a bottom ([water](water.md)). Without it there is no water |
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
-An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `detail` (maps over the surfaces of a mesh with texture coordinates, or the name of a set in the scene's `details`), `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
 
 **Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
 

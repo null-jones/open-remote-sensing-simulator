@@ -24,8 +24,8 @@ NOT_SHOWN = (
     "Full image runs use a synthetic sunlight spectrum unless the user has fetched the measured "
     "TSIS-1 spectrum; no test below uses the measured one.",
     "Gas absorption in the atmosphere (water vapour, oxygen, ozone, carbon dioxide and others) "
-    "needs a gas table that each user builds from HITRAN lines; a run without one has none and "
-    "says so. No test below uses the atmosphere.",
+    "needs the gas table that comes with ORSS or with 'orss data get' (made from HITRAN lines); "
+    "a run without it has none and says so. No test below uses the atmosphere.",
 )
 
 BLIND_SPOTS = (
