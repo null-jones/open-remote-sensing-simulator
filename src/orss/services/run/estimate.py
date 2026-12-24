@@ -142,9 +142,9 @@ _SURFACE_WORK_BYTES = 100_000_000
 _FAST_FACTOR = 0.7
 _SLOW_FACTOR = 3.0
 #: Extra time of a camera ray that meets water, as a share of a dry one. Measured with the
-#: Python tracer on the pool: its trace took 2.5 and 2.6 times a dry one's where the picture was
-#: all water, and 1.6 and 2.2 times where 28 % was (nadir and 30 degrees; a busy machine).
-_WATER_COST = 1.5
+#: Python tracer, 128 x 128 pixels of level water, 64 samples: CPU time of the trace 1.5 s dry,
+#: 2.5 s for water that only absorbs and 6.6 s for pure water, which scatters (a busy machine).
+_WATER_COST = 3.5
 #: Water that scatters solves its column once for the run's transfer wavelengths (and once for
 #: those of the noise estimate). Per transfer wavelength: the solver's time (measured, pure
 #: water, 4 threads) and the column kept, bytes. What the solver holds while it works is apart.
