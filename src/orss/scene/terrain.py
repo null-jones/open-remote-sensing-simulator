@@ -33,6 +33,7 @@ from orss.geo import (
 from orss.geo.elevation import ElevationLimits, elevation_shape
 from orss.geo.heights import MAX_FOLLOW_CELLS
 from orss.geo.terrain import MAX_POSTS, MAX_SUBDIVISION, MAX_TRIANGLES
+from orss.scene.copies import Expansion
 from orss.scene.grading import SHOULDER_M, grade_terrain, graded_extent
 from orss.scene.placement import objects_extent
 from orss.scene.scatter import MeshBounds
@@ -87,7 +88,7 @@ def _elevation_path(name: str, directory: Path) -> Path:
 
 
 def load_terrain(
-    scene: SceneSpec,
+    scene: SceneSpec | Expansion,
     directory: Path,
     *,
     cover_m: tuple[float, float, float, float] | None = None,
