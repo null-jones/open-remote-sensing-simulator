@@ -283,6 +283,8 @@ class Home:
             "ORSS_ASSET_LIBRARY": "",
             "ORSS_SOLAR_SPECTRUM": "synthetic",
             "ORSS_GAS_TABLE": "",
+            "ORSS_TIMINGS": "off",
+            "ORSS_DOWNLOADS_LOCAL_ONLY": "1",
         }
 
     def command(self, *options: str) -> list[str]:
@@ -448,6 +450,25 @@ def test_a_workspace_that_cannot_be_made_is_reported(home: Home) -> None:
     done = home.again("--no-browser", "--workspace", str(home.path / "file" / "inside"))
     assert done.returncode == 1
     assert "ORSS Studio did not start:" in done.stderr
+
+
+def test_wp24g3_h1_studio_offers_the_dataset_operations(home: Home) -> None:
+    home.command = lambda *o: [str(ORSS), "studio", *o]  # type: ignore[method-assign]
+    process = home.start("--no-browser", "--port", "0")
+    said: str = process.said  # type: ignore[attr-defined]
+    client = home.signed_in(re.search(r"http://\S+\?token=\S+", said)[0])  # type: ignore[index]
+    api = "/api/v1/projects"
+    assert client.post(api, json={"slug": "p", "name": "P"}).status_code == 201
+    made = client.post(f"{api}/p/datasets", json={"kind": "car-parks", "name": "cars"})
+    assert made.status_code == 201, made.text
+    for operation in ("dataset.preview", "dataset.build"):
+        accepted = client.post(
+            f"{api}/p/jobs", json={"operation": operation, "parameters": {"dataset": "cars"}}
+        )
+        assert accepted.status_code == 202, accepted.text
+        client.post(f"/api/v1/jobs/{accepted.json()['job_id']}/cancel")
+    quit_studio(client, "stop")
+    process.wait(60)
 
 
 def test_a_newer_orss_offers_to_quit_an_older_one(home: Home) -> None:

@@ -36,10 +36,11 @@
   "input": "sha256:73f42596dce33e684f8117859ef48ceea448bab1039a9cc0a15d9302906c9065"
  },
  "recipe:car_park-default": {
-  "content": "6d5ca90f957cef8dfc2c0b6d6697d11632fcf5c78311b9e35a670f52d92e9d56",
-  "input": "sha256:0f371f635d4ea270f3148c52a1de0a68c4b432710b64450fffdef0ecae6f3b76",
+  "content": "706962c40127a9888112e598d78c92941ca9d8191dcccfd33141fbbdbc93428c",
+  "input": "sha256:c26c9f042881cab41dcb57f4e50cbea84b12c89510955444268629e194452705",
   "layers": {
    "island_surface": [
+    "name:leaves",
     "name:soil",
     "name:kerb_litter"
    ],
@@ -66,7 +67,7 @@
     "name:weeds",
     "name:litter",
     "name:verge",
-    "name:verge_drier",
+    "name:verge_leaves",
     "name:verge_edge",
     "name:verge_soil",
     "name:desire_path"
@@ -203,10 +204,11 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "eb26b83a817b71f82098ec79a395c539c856cd77ae93de02a3a2ae24bd608612",
-  "input": "sha256:9a2b9c50cb70de2ddcd6aeb4b27827907ef709d8a9b7414af0b6cfecce05a515",
+  "content": "4944f195f2852f727f7385c1c7db622fd8986b1862b849016389e74107aba670",
+  "input": "sha256:2abb0a235015551818bbea304276499ef7c8e426d46e17f9a4c15bad1e3a069c",
   "layers": {
    "island_surface": [
+    "name:leaves",
     "name:soil",
     "name:kerb_litter"
    ],
@@ -233,7 +235,7 @@
     "name:weeds",
     "name:litter",
     "name:verge",
-    "name:verge_drier",
+    "name:verge_leaves",
     "name:verge_edge",
     "name:verge_soil",
     "name:desire_path"
@@ -370,22 +372,16 @@
   }
  },
  "recipe:lawn-default": {
-  "content": "096dbafa2e6277f44fc6bd78e9cc23be644e9c0cbabc3cebc0576cdf8697cb70",
-  "input": "sha256:4f7afed48952e698f94f4357caebb8215c16914b355130a74673fee9b2935b7d",
+  "content": "db960990d93bafb827a6381d7a11b86265841a8df6532fa087f080979845b76a",
+  "input": "sha256:b1adb55c5fb40dd2f32bd0ecab1fbf882df1621211adc5b6301dbc76baf8e11e",
   "layers": {
    "lawn": [
+    "name:leaves",
+    "name:speckle",
     "name:mowing",
-    "name:streaks_pale",
-    "name:streaks_dark",
-    "name:swathes_pale",
-    "name:swathes_dark",
-    "name:dry_areas",
     "name:weeds",
-    "name:bare_straw",
-    "name:bare_patches",
     "name:trampled",
     "name:under_trees",
-    "name:desire_margin",
     "name:desire_lines",
     "name:edge_wear",
     "name:walks",
@@ -396,22 +392,16 @@
   }
  },
  "recipe:lawn-other": {
-  "content": "29bd468e96795dcee9f0dc711f986881916b2d63ffec2ba4fd384def6b5a3b8b",
-  "input": "sha256:40c02992daf2e1b4188410c2da7717b5a2d5658bd6f7e02105333a9a682e4539",
+  "content": "6ef95952417f471471c1d81f9263e51d91b949df0025e401a06eb70c83f9fea9",
+  "input": "sha256:cd6a5c205b7518bb52240acec97c8544b5e0fdb11cf3d7d18017d22cc9246c8b",
   "layers": {
    "lawn": [
+    "name:leaves",
+    "name:speckle",
     "name:mowing",
-    "name:streaks_pale",
-    "name:streaks_dark",
-    "name:swathes_pale",
-    "name:swathes_dark",
-    "name:dry_areas",
     "name:weeds",
-    "name:bare_straw",
-    "name:bare_patches",
     "name:trampled",
     "name:under_trees",
-    "name:desire_margin",
     "name:desire_lines",
     "name:edge_wear",
     "name:walks",

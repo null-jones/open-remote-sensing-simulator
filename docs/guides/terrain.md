@@ -82,7 +82,7 @@ Objects: 1 (1 in view, 0 partly, 0 out of view)
 No geometry problems.
 ```
 
-6. Render a small picture first. The lawn is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+6. Render a small picture first. The lawn is a measured spectrum, so get them first with `orss data get` ([data](data.md)):
 
 ```bash
 orss run run.yaml --preview -o out

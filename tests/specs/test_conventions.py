@@ -75,6 +75,11 @@ DIMENSIONLESS = {
     "softness",
     "strength",
     "wear",
+    # a ramp (WP-1.13p-1): a ratio, a factor, and places on a scale from 0 to 1
+    "mix",
+    "stretch",
+    "from_place",
+    "to_place",
     # the dataset document (WP-2.7): shares and ratios, counts, the two recipes' samples, the
     # splits' scenes per block, and a range's ends, whose unit the field holding it names
     "aod_550nm_median",

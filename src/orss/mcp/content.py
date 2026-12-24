@@ -97,8 +97,10 @@ direction of its top, clockwise from north (90: east is up, south is right).
 
 ## Layered surfaces (wear, markings, dirt)
 A material can be {type: layered, base: {material: asphalt}, layers: [...]}. Layers, bottom
-first, are noise, blend, patches, cracks, markings, paths or spots; each covers a fraction of
-what is below (see get_schema detail=json_schema for fields). Lengths are metres;
+first, are noise, blend, ramp, patches, cracks, markings, paths or spots; each covers a fraction
+of what is below (see get_schema detail=json_schema for fields). A ramp (a layer, or the base:
+{type: ramp, stops: [{material, share}, ...]}) orders materials, e.g. lush, thin, dry, soil;
+mix 0.02 gives patches with sharp edges, 1 the same mixture everywhere. Lengths are metres;
 rotation_deg is counter-clockwise from EAST. Name layers so that adding others keeps their
 pattern (changing the density or size of patches, spots or cracks places them anew); set the
 scene's seed for another variation.

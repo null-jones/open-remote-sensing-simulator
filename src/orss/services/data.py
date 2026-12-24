@@ -48,6 +48,7 @@ import orss
 from orss import _os
 from orss._folders import data_dir, included_dir
 from orss._fsutil import FILE_NAME_PATTERN, atomic_write, try_lock
+from orss._net import LocalOnly
 from orss.atmosphere.gas_build.lines import read_manifest
 from orss.errors import (
     DataBusyError,
@@ -694,7 +695,7 @@ def _unreachable(host: str | None, reason: object) -> DataDownloadError:
 
 def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
     """The response for ``url`` from byte ``start``, after allowed redirects."""
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(_NoRedirect, LocalOnly)
     headers = {"User-Agent": f"orss/{orss.__version__}", "Accept-Encoding": "identity"}
     if start:
         headers["Range"] = f"bytes={start}-"

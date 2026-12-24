@@ -231,6 +231,9 @@ class OperationSpec(_Model):
     #: the job builds a dataset of a project, named by the parameter ``dataset``; the runner
     #: pins its current revision among the job's inputs
     needs_dataset: bool = False
+    #: at most one job of this operation runs at once; others wait in the queue, and jobs of
+    #: other operations go past them
+    one_at_a_time: bool = False
     #: ``admit(parameters, estimate, project_root)``, called at submit: it raises to refuse a
     #: job (one that needs the user's confirmation, say)
     admit: str | None = None

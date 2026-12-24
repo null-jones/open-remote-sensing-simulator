@@ -62,6 +62,7 @@ class _Outlines:
     count: IntArray
     items: IntArray
     tests: FloatArray  # most edges a ray from a point in each area is tested against
+    source: IntArray  # the place of each of these areas in the list given
 
 
 def _height(y: FloatArray, y0: FloatArray, span: FloatArray) -> FloatArray:
@@ -75,7 +76,8 @@ def _outlines(areas: Sequence[Area]) -> _Outlines:
     owners: list[IntArray] = []
     rings_of: list[IntArray] = []
     boxes_of: list[tuple[float, ...]] = []
-    for outer, holes in areas:
+    sources: list[int] = []
+    for place, (outer, holes) in enumerate(areas):
         rings = [np.asarray(ring, dtype=np.float64) for ring in (outer, *holes)]
         for ring in rings:
             require(
@@ -97,6 +99,7 @@ def _outlines(areas: Sequence[Area]) -> _Outlines:
             owners.append(np.full(int(np.count_nonzero(sloped)), i, dtype=np.int64))
             rings_of.append(np.full(int(np.count_nonzero(sloped)), k, dtype=np.int64))
         boxes_of.append((*rings[0].min(axis=0), *rings[0].max(axis=0)))
+        sources.append(place)
     n = len(boxes_of)
     boxes = np.array(boxes_of, dtype=np.float64).reshape(n, 4)
     a = np.concatenate(lows) if lows else np.empty((0, 2))
@@ -144,6 +147,7 @@ def _outlines(areas: Sequence[Area]) -> _Outlines:
         count=count,
         items=which[np.argsort(slot, kind="stable")],
         tests=np.asarray(tests, dtype=np.float64),
+        source=np.array(sources, dtype=np.int64),
     )
 
 
@@ -226,19 +230,34 @@ class InsideAreas:
         """The mask at ``points_m`` (n, 2), metres east and north."""
         points = as_points(points_m)
         inside = np.zeros(len(points), dtype=bool)
-        step = int(np.clip(_PAIR_BUDGET / max(self.tests_per_point, 1.0), 1, CHUNK_POINTS))
+        step = self._step
         for start in range(0, len(points), step):
             chunk = points[start : start + step]
             found = inside[start : start + step]
-            self._in_areas(chunk, found)
+            found[self._in_areas(chunk)[0]] = True
             self._on_lines(chunk, found)
         return inside.astype(np.float64)
 
-    def _in_areas(self, points: FloatArray, found: npt.NDArray[np.bool_]) -> None:
+    def last_area(self, points_m: npt.ArrayLike) -> IntArray:
+        """For each point, the place in ``areas`` of the last area containing it, or -1."""
+        points = as_points(points_m)
+        out = np.full(len(points), -1, dtype=np.int64)
+        step = self._step
+        for start in range(0, len(points), step):
+            point, area = self._in_areas(points[start : start + step])
+            np.maximum.at(out[start : start + step], point, self._outlines.source[area])
+        return out
+
+    @property
+    def _step(self) -> int:
+        return int(np.clip(_PAIR_BUDGET / max(self.tests_per_point, 1.0), 1, CHUNK_POINTS))
+
+    def _in_areas(self, points: FloatArray) -> tuple[IntArray, IntArray]:
+        """The pairs (point, area) with the point inside the area."""
         shapes = self._outlines
         point, area = shapes.index.pairs(points)
         if len(point) == 0:
-            return
+            return point, area
         p, box = points[point], shapes.boxes[area]
         near = (
             (p[:, 0] >= box[:, 0])
@@ -263,7 +282,7 @@ class InsideAreas:
             rings = int(ring.max()) + 1
             keys, times = np.unique(pair[in_hole] * rings + ring[in_hole], return_counts=True)
             inside[keys[times % 2 == 1] // rings] = False
-        found[point[inside]] = True
+        return point[inside], area[inside]
 
     def _on_lines(self, points: FloatArray, found: npt.NDArray[np.bool_]) -> None:
         pieces = self._pieces

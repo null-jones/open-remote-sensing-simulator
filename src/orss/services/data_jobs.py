@@ -31,6 +31,8 @@ from orss.services.jobs.runner import JobRunner
 
 __all__ = [
     "DATA_OPERATION",
+    "FETCH_LOCK",
+    "GET_DATA_OPERATION",
     "FetchParameters",
     "FetchResult",
     "FetchedItem",
@@ -41,6 +43,8 @@ __all__ = [
 ]
 
 DATA_OPERATION = "data.fetch"
+#: ``dataset.get_data`` fetches data and models, so it counts as both
+GET_DATA_OPERATION = "dataset.get_data"
 _REPORT_EVERY_S = 0.5
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{1,40}$")]
@@ -130,13 +134,16 @@ _SPEC = OperationSpec(
 )
 
 
-_starting = threading.Lock()
+#: held from looking for a running fetch to submitting one, for every kind of fetch
+FETCH_LOCK = threading.Lock()
 
 
 def running_fetch(runner: JobRunner) -> JobStatus | None:
     """The fetch that is queued or running, if there is one."""
     listed = runner.list_jobs(states=["queued", "starting", "running"], limit=1000)
-    return next((j for j in listed.jobs if j.operation == DATA_OPERATION), None)
+    return next(
+        (j for j in listed.jobs if j.operation in (DATA_OPERATION, GET_DATA_OPERATION)), None
+    )
 
 
 def start_fetch(runner: JobRunner, names: Sequence[str]) -> JobStatus:
@@ -147,7 +154,7 @@ def start_fetch(runner: JobRunner, names: Sequence[str]) -> JobStatus:
         DataBusyError: a fetch is queued or running already.
     """
     plan_setup(names)  # an unknown name is refused now, not by a job
-    with _starting:
+    with FETCH_LOCK:
         if running_fetch(runner) is not None:
             raise DataBusyError("data is being fetched already; wait for it or cancel it")
         return runner.submit(DATA_OPERATION, {"names": list(names)}, label="Get data")
