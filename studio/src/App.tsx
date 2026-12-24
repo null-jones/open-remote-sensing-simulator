@@ -25,6 +25,7 @@ import './frame/frame.css';
 const Datasets = lazy(() => import('./datasets/Datasets').then((m) => ({ default: m.Datasets })));
 const Documents = lazy(() => import('./pages/Documents').then((m) => ({ default: m.Documents })));
 const Images = lazy(() => import('./pages/Images').then((m) => ({ default: m.Images })));
+const PlacePage = lazy(() => import('./place/PlacePage').then((m) => ({ default: m.PlacePage })));
 const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
 const SetUp = lazy(() => import('./setup/SetUp').then((m) => ({ default: m.SetUp })));
 
@@ -237,6 +238,9 @@ export function App() {
               )}
               {route.page === 'datasets' && !gone && projectId && (
                 <Datasets key={route.slug} slug={route.slug} name={route.name} kind={route.kind} />
+              )}
+              {route.page === 'place' && !gone && projectId && (
+                <PlacePage key={route.slug} slug={route.slug} />
               )}
               {route.page === 'runs' && !gone && (
                 <Runs key={route.slug} slug={route.slug} job={route.job} />

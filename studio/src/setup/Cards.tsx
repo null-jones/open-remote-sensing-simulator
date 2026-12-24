@@ -7,6 +7,7 @@ import { Link, projectHref } from '../components/ui';
 import { documentsQuery } from '../lib/documents';
 import { copyExample, writeCarPark } from '../lib/example';
 import { POLL } from '../lib/poll';
+import { PlaceCard } from '../place/PlaceCard';
 import { useLastPicture } from '../scene3d/Simulated';
 import { PATCH_M } from '../scene3d/patch';
 import type { TopView } from '../scene3d/View3D';
@@ -339,6 +340,7 @@ export function Cards(props: {
           <div className="setup-cards">
             {inUse?.card}
             {more && sceneCards.filter((c) => !c.current).map((c) => c.card)}
+            {more && <PlaceCard slug={slug} />}
             <button
               type="button"
               className="setup-more"

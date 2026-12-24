@@ -30,6 +30,8 @@ export type Route =
   | { page: 'view3d'; slug: string; kind?: string; name?: string }
   /** `kind`: the scene chosen for a set that is not written yet. */
   | { page: 'datasets'; slug: string; name?: string; kind?: string }
+  /** A scene made from a map file; its state is in the query. */
+  | { page: 'place'; slug: string }
   | { page: 'missing' };
 
 export function parseRoute(location: string): Route {
@@ -52,6 +54,7 @@ export function parseRoute(location: string): Route {
       name: a,
       kind: new URLSearchParams(query).get('kind') ?? undefined,
     };
+  if (section === 'place') return { page: 'place', slug };
   if (section === 'view3d') return { page: 'view3d', slug, kind: a, name: b };
   if (section === undefined || section === 'documents')
     return {

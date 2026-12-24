@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { api, unwrap, type Kind } from '../api/client';
 import { projectHref } from '../components/ui';
 import { copyExample, EXAMPLES, writeCarPark } from '../lib/example';
+import { PlaceCard } from '../place/PlaceCard';
 import { navigate } from '../lib/router';
 import { toasts } from '../ui';
 import { SCENES } from './choices';
@@ -73,6 +74,7 @@ export function Start({ slug }: { slug: string }) {
             <span>{scene.label}</span>
           </button>
         ))}
+        <PlaceCard slug={slug} />
       </div>
     </section>
   );

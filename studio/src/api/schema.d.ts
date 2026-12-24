@@ -867,6 +867,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/maps/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start */
+        post: operations["startMapUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel */
+        delete: operations["cancelMapUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish */
+        post: operations["finishMapUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}/pieces/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Piece */
+        put: operations["sendMapPiece"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/{name}/box": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Box */
+        post: operations["summariseMapBox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/{name}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plan */
+        get: operations["getMapPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/products": {
         parameters: {
             query?: never;
@@ -1350,6 +1452,83 @@ export interface components {
             narrowest_fwhm_nm: number;
             /** Widest Fwhm Nm */
             widest_fwhm_nm: number;
+        };
+        /**
+         * BoxRequest
+         * @description A box on the plan: its middle and size, metres.
+         */
+        BoxRequest: {
+            /**
+             * East M
+             * @default 0
+             */
+            east_m: number;
+            /**
+             * Height M
+             * @default 300
+             */
+            height_m: number;
+            /**
+             * North M
+             * @default 0
+             */
+            north_m: number;
+            /**
+             * Width M
+             * @default 300
+             */
+            width_m: number;
+        };
+        /**
+         * BoxSummary
+         * @description What a box of the plan holds, and the box to give ``scene.from_map``.
+         */
+        BoxSummary: {
+            box: components["schemas"]["PlaceBox"];
+            /** Buildings */
+            buildings: number;
+            /** Credit */
+            credit: string;
+            /**
+             * Empty
+             * @description Nothing that can be built is mapped in the box.
+             */
+            empty: boolean;
+            /** Heights Guessed */
+            heights_guessed: number;
+            /** Road Km */
+            road_km: number;
+            /**
+             * Smaller
+             * @description Width and height to try when there is too much in the box.
+             */
+            smaller: [
+                number,
+                number
+            ] | null;
+            time: components["schemas"]["BoxTime"];
+            /** Too Much */
+            too_much: string | null;
+            /**
+             * Trees
+             * @description Mapped trees.
+             */
+            trees: number;
+        };
+        /**
+         * BoxTime
+         * @description How long building the scene of a box may take.
+         */
+        BoxTime: {
+            /** High S */
+            high_s: number;
+            /** Low S */
+            low_s: number;
+            /**
+             * Warning
+             * @description Said when it may pass a minute, with a box that would be quick.
+             */
+            warning: string | null;
         };
         /** CameraSummary */
         CameraSummary: {
@@ -2925,6 +3104,37 @@ export interface components {
             run_name?: string | null;
         };
         JsonValue: unknown;
+        /**
+         * KeptMap
+         * @description A map file a project keeps.
+         */
+        KeptMap: {
+            /** East Deg */
+            east_deg: number | null;
+            /**
+             * Map Time
+             * @description Time of the data, ISO 8601, if the file says.
+             */
+            map_time: string | null;
+            /**
+             * Name
+             * @description File name under documents/scenes/maps.
+             */
+            name: string;
+            /** North Deg */
+            north_deg: number | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * South Deg
+             * @description The data's extent; null for a file with none.
+             */
+            south_deg: number | null;
+            /** West Deg */
+            west_deg: number | null;
+        };
         /** KindClass */
         KindClass: {
             /**
@@ -3141,6 +3351,53 @@ export interface components {
             objects: components["schemas"]["ObjectSource"][];
         };
         /**
+         * MapPlan
+         * @description What a window of a map holds, drawn from above. Positions are metres east and north of
+         *     the middle of the map's data.
+         */
+        MapPlan: {
+            /**
+             * Data M
+             * @description West, south, east, north of the data; a box's middle stays within it.
+             */
+            data_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /**
+             * Max Side M
+             * @default 600
+             */
+            max_side_m: number;
+            /**
+             * Min Side M
+             * @default 100
+             */
+            min_side_m: number;
+            /** Outlines */
+            outlines: components["schemas"]["Outline"][];
+            /** Outlines Cut */
+            outlines_cut: boolean;
+            /**
+             * Start Side M
+             * @description The box a map starts with, at the middle (0, 0).
+             * @default 300
+             */
+            start_side_m: number;
+            /**
+             * Window M
+             * @description West, south, east, north.
+             */
+            window_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        /**
          * MaterialLibraryState
          * @description What the server is doing about the material library.
          */
@@ -3340,6 +3597,20 @@ export interface components {
             };
         };
         /**
+         * Outline
+         * @description One mapped shape, for drawing over a map: ``points_m`` east and north of the box's
+         *     centre, metres. A tree or other thing that stands has one point.
+         */
+        Outline: {
+            /** Kind */
+            kind: string;
+            /** Points M */
+            points_m: [
+                number,
+                number
+            ][];
+        };
+        /**
          * PatchResult
          * @description Outcome of applying a patch (or of its dry run).
          */
@@ -3457,6 +3728,44 @@ export interface components {
             /** Nadir Gsd M */
             nadir_gsd_m: number;
             smallest: components["schemas"]["PixelSize"] | null;
+        };
+        /**
+         * PlaceBox
+         * @description The box of a place, given by its corners (``south_deg``, ``west_deg``, ``north_deg``,
+         *     ``east_deg``) or by its centre (``latitude_deg``, ``longitude_deg``) with a size
+         *     (``width_m`` east to west and ``height_m`` north to south, 300 m each if not given).
+         *
+         *     Each side is from 100 to 600 m.
+         */
+        PlaceBox: {
+            /** East Deg */
+            east_deg?: number | null;
+            /**
+             * Height M
+             * @description North to south, with a centre.
+             */
+            height_m?: number | null;
+            /**
+             * Latitude Deg
+             * @description Latitude of the centre.
+             */
+            latitude_deg?: number | null;
+            /**
+             * Longitude Deg
+             * @description Longitude of the centre.
+             */
+            longitude_deg?: number | null;
+            /** North Deg */
+            north_deg?: number | null;
+            /** South Deg */
+            south_deg?: number | null;
+            /** West Deg */
+            west_deg?: number | null;
+            /**
+             * Width M
+             * @description East to west, with a centre.
+             */
+            width_m?: number | null;
         };
         /** PresetInfo */
         PresetInfo: {
@@ -4598,6 +4907,41 @@ export interface components {
              * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
              */
             share: number | null;
+        };
+        /** UploadPiece */
+        UploadPiece: {
+            /**
+             * Data
+             * @description The piece's bytes, base64.
+             */
+            data: string;
+        };
+        /** UploadStart */
+        UploadStart: {
+            /**
+             * Size Bytes
+             * @description Size of the whole file.
+             */
+            size_bytes: number;
+        };
+        /**
+         * UploadStatus
+         * @description Where an upload is.
+         */
+        UploadStatus: {
+            /**
+             * Next Piece
+             * @description Number of the piece that is wanted now, from 0.
+             */
+            next_piece: number;
+            /** Piece Bytes */
+            piece_bytes: number;
+            /** Received Bytes */
+            received_bytes: number;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Upload Id */
+            upload_id: string;
         };
         /** UseSimpleShapes */
         UseSimpleShapes: {
@@ -7302,6 +7646,265 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    startMapUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    cancelMapUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    finishMapUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptMap"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    sendMapPiece: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                upload_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadPiece"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    summariseMapBox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoxRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoxSummary"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getMapPlan: {
+        parameters: {
+            query?: {
+                east_m?: number;
+                north_m?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapPlan"];
+                };
             };
             /** @description The request was refused. */
             "4XX": {
