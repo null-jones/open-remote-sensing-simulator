@@ -75,6 +75,10 @@ def assert_same_output(printed: str, shown: str) -> None:
 
 
 PAGES = ["specs.md", "projects.md", "jobs.md", "products.md", "osm.md", "terrain.md"]
+#: Pages of WP-2.17b. They run without the measured data, as on a fresh checkout, and print only
+#: what does not depend on it.
+PAGES += ["own-sensor.md", "command-line.md", "read-results.md"]
+WITH_EXAMPLES = ("command-line.md", "read-results.md")
 MODELS_COMMAND = "orss data get models --scene scene.json"
 
 
@@ -117,6 +121,16 @@ def run_guide(
         shutil.copy(REPO / "tests" / "fixtures" / "hamlet.osm", tmp_path / "area.osm")
     if page == "terrain.md":
         sha = hill(tmp_path)
+    if page in WITH_EXAMPLES:
+        shutil.copytree(REPO / "examples", tmp_path / "examples")
+    if page in (*WITH_EXAMPLES, "own-sensor.md"):
+        for name, value in (
+            ("ORSS_GAS_TABLE", ""),
+            ("ORSS_SOLAR_SPECTRUM", "synthetic"),
+            ("ORSS_MATERIAL_PACK", ""),
+            ("ORSS_OPENSPECLIB_DIR", ""),
+        ):
+            monkeypatch.setenv(name, value)
     namespace: dict[str, Any] = {"__name__": "guide"}
     printed: str | None = None
     compared = 0
