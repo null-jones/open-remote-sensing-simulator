@@ -24,6 +24,7 @@ from orss.errors import (
 )
 from orss.geo import ElevationLimits, LocalFrame, read_elevation
 from orss.geo import elevation as reader
+from orss.io import envi
 from orss.services import terrain_import
 from orss.services.terrain_import import request_from, write_terrain_scene
 
@@ -353,3 +354,12 @@ def test_more_posts_than_an_import_holds_are_refused_before_they_are_decoded(
     source = write_ramp(tmp_path)
     with pytest.raises(ElevationLimitError, match="size_m"):
         write_terrain_scene(source, asked(), out=tmp_path / "s.yaml")
+
+
+def test_h1_the_number_pattern_of_envi_headers_is_linear_too() -> None:
+    small, large = "1" * 5000 + "x", "1" * 20000 + "x"
+    assert fastest(lambda: envi._INT_TEXT.fullmatch(large)) < 10 * fastest(
+        lambda: envi._INT_TEXT.fullmatch(small)
+    ) + 2e-3
+    for good in ("0", "-12", "1.", "1.5", ".5", "+2.0e-3"):
+        assert envi._INT_TEXT.fullmatch(good), good
