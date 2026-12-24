@@ -26,9 +26,11 @@ from orss.scene.recipes import (
     CarParkParams,
     ContainerTerminalParams,
     LawnParams,
+    PoolParams,
     car_park,
     container_terminal,
     lawn,
+    pool,
 )
 from orss.scene.recipes.assets import AssetLibrary, install_assets, is_beside, used_assets
 from orss.services.data import data_root
@@ -48,9 +50,9 @@ class Recipe:
 
 ASSET_LIBRARY_ENV = "ORSS_ASSET_LIBRARY"
 PUBLISHED_MODELS_ENV = "ORSS_PUBLISHED_MODELS"
-PUBLISHED_BY_DEFAULT = False
-"""Whether the recipes choose from the published models unasked. Off until the release
-``models-v1`` is there and the Studio offers to fetch them (chosen, WP-2.14k)."""
+PUBLISHED_BY_DEFAULT = True
+"""Whether the recipes choose from the published models unasked (on since WP-2.14o, when the
+Studio learned to fetch them)."""
 SPECTRA_NOTE = (
     "some materials name measured spectra of the starter pack by id; without a material pack "
     "they are not looked up here, but when the scene is run"
@@ -60,6 +62,7 @@ RECIPES: dict[str, Recipe] = {
     "car_park": Recipe(CarParkParams, car_park),
     "container_terminal": Recipe(ContainerTerminalParams, container_terminal),
     "lawn": Recipe(LawnParams, lawn),
+    "pool": Recipe(PoolParams, pool),
 }
 
 

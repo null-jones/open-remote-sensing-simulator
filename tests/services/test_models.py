@@ -156,15 +156,17 @@ def test_a_local_library_keeps_its_scene(release: Path, published: AssetLibrary)
         assert asset.tag == local.assets[name].tag
 
 
-def test_the_published_models_are_off_unless_asked(
+def test_the_published_models_are_on_unless_refused(
     published: AssetLibrary, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert asset_library() is None
-    monkeypatch.setenv("ORSS_PUBLISHED_MODELS", "on")
+    """With no variable set at all, as on a user's computer."""
+    assert "ORSS_PUBLISHED_MODELS" not in os.environ
     found = asset_library()
     assert found is not None
     assert set(found.assets) == set(published.assets)
     assert asset_library(published=False) is None
+    monkeypatch.setenv("ORSS_PUBLISHED_MODELS", "off")
+    assert asset_library() is None
 
 
 def test_the_shipped_index_makes_scenes(tmp_path: Path) -> None:

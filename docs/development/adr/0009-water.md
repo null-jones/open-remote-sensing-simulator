@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, 2026-12-23, revised the same day after a scientific review. Design only: no code yet |
+| Status | Proposed, 2026-12-23, revised the same day after a scientific review. Partly built: flat clear water that only absorbs, over level zones, in the tracer (WP-8.2) and in scene documents (WP-8.3a, [what it does](../../guides/water.md)); the rest is design |
 | Affects | tracer, path histories, materials, scene documents, terrain, run service, truth layers, Studio, Rust core |
 | Read against | `c4c0a31f` |
 | Marks | **Measured**: a throwaway experiment for this record or its review. **Illustrative**: a plausible value without a source we have read. **Summary**: seen only in an abstract, a search summary or by the reviewer |

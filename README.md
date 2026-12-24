@@ -84,4 +84,4 @@ A download of ORSS brings three data sets, each under its own terms ([details](d
 - **The TSIS-1 HSRS measured solar spectrum** (LASP), CC BY 4.0.
 - **A gas absorption table** that ORSS calculated from HITRAN line lists and ozone cross-sections (CC BY 4.0). HITRAN states no terms for calculated tables; cite HITRAN if you publish results. ORSS passes on no HITRAN line list.
 
-- **3D models** are in a separate [asset library](docs/development/ASSET_LIBRARY.md), not public yet. Models built by this project are licensed CC BY 4.0. Images that use them carry the credits in `ATTRIBUTION.md`.
+- **3D models** (cars, trees, buildings) are fetched when a scene needs them: the Studio has a button, the command line `orss data get models`. Each states its author and licence (CC0 or CC BY 4.0), and images that use them carry the credits in `ATTRIBUTION.md`. How they are made: [asset library](docs/development/ASSET_LIBRARY.md).

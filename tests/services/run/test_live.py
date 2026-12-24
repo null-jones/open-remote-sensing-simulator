@@ -37,8 +37,9 @@ from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.context import JobContext, ProgressReporter
 from orss.services.run import live, live_canvas, picture
 from orss.services.run.colour import MISSING
+from orss.services.run.execute import execute_run
 from orss.services.run.job import RenderRunFileParameters, register_run_operation, render_run
-from orss.services.run.pipeline import RunReport, execute_run
+from orss.services.run.pipeline import RunReport
 from orss.services.run.plan import RunPlan, load_run, plan_run
 from orss.services.run.preview import LiveState
 from orss.services.run.renderer import Window

@@ -157,7 +157,11 @@ class DataServer extends Server {
   protected override launch() {
     const env = { ...process.env };
     for (const name of Object.keys(env))
-      if (/^ORSS_(MATERIAL_PACK|OPENSPECLIB_DIR|LEAF_PACK|ASSET_LIBRARY|SOLAR|GAS)/.test(name))
+      if (
+        /^ORSS_(MATERIAL_PACK|OPENSPECLIB_DIR|LEAF_PACK|ASSET_LIBRARY|PUBLISHED_MODELS|SOLAR|GAS)/.test(
+          name,
+        )
+      )
         delete env[name];
     return spawn(PYTHON, ['studio/e2e/data_server.py', this.written, ...this.args()], {
       cwd: ROOT,
@@ -169,11 +173,11 @@ class DataServer extends Server {
         ...(this.options.included ? { ORSS_TEST_INCLUDED: DATA_V1 } : {}),
         ...(this.options.models
           ? {
-              ORSS_PUBLISHED_MODELS: 'on',
+              // Published models are on by default: no variable says so.
               ORSS_TEST_MODELS_DIR: path.join(files(), 'models'),
               ORSS_TEST_MODELS_URL: `http://127.0.0.1:${this.files}/models/`,
             }
-          : {}),
+          : { ORSS_PUBLISHED_MODELS: 'off' }),
       },
     });
   }

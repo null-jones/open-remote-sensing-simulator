@@ -23,6 +23,14 @@ const STARTS: Record<(typeof SCENES)[number]['name'], Start> = {
       ['run', 'orchard'],
     ],
   },
+  pool: {
+    run: 'pool',
+    documents: [
+      ['sensor', 'uav_multispectral'],
+      ['scene', 'pool'],
+      ['run', 'pool'],
+    ],
+  },
   flat_site: EXAMPLES.flatSite,
 };
 

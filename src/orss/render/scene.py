@@ -44,9 +44,10 @@ from orss.render.materials import (
     constant_curve,
 )
 from orss.render.meshio import load_mesh
-from orss.render.water import Water
+from orss.render.water import Water, with_water
+from orss.render.water_document import bottom_materials, check_above_water, compile_water
 from orss.scene.drape import draped_mesh
-from orss.scene.layered import CompiledMaterial, brightness_use
+from orss.scene.layered import CompiledMaterial, CompiledSurface, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.placement import seat_scene
 from orss.scene.plinth import plinth_mesh
@@ -310,7 +311,7 @@ class _Spectra:
 
 def _has_layers(scene: SceneSpec) -> bool:
     """Whether anything the scene draws is a layered surface or has dirt."""
-    used = {scene.ground.material}
+    used = {scene.ground.material, *bottom_materials(scene)}
     for obj in scene.objects.values():
         used.update((obj.slots or {}).values())
         used.update(m for m in (obj.material, obj.plinth_material) if m is not None)
@@ -552,6 +553,13 @@ def compile_scene(
             return material(name, instance_id, thin)  # a plain one, leaves included
         # by object: the members of a group share an instance id but not their surfaces
         compiled = layering.surface(instance_id, slot, object_id=object_id)
+        return surface_marker(name, compiled, instance_id, thin, dirty)
+
+    def surface_marker(
+        name: str, compiled: CompiledSurface, instance_id: int, thin: bool, dirty: bool
+    ) -> int:
+        """The marker of a layered or dirty surface."""
+        assert layering is not None  # noqa: S101 - its surfaces
         rows = tuple(part(layering.materials[i], instance_id) for i in compiled.indices)
         through = getattr(resolver, "transmittance", None) if thin else None
         if through is not None and any(through(curves[row]) for row in rows if row in curves):
@@ -589,6 +597,19 @@ def compile_scene(
         part=part,
     )
     ground = surface(scene.ground.material, 0)
+
+    def bottom(name: str) -> int:
+        """The table entry of a part of the water's bottom; layers as on the ground."""
+        if name == scene.ground.material:
+            return ground
+        if layering is not None and name in layering.bottom:
+            entry = scene.materials[name]
+            if isinstance(entry, LayeredMaterial):
+                found = layering.surfaces[layering.bottom[name]]
+                return surface_marker(name, found, -1, False, False)
+        return material(name, -1)
+
+    floor = [bottom(name) for name in bottom_materials(scene)]
     instances: list[Instance] = []
     for object_id, obj in scene.objects.items():
         geometry = obj.geometry
@@ -694,6 +715,13 @@ def compile_scene(
             "detail, or fewer objects",
             pointer="/objects",
         )
+    if scene.water is not None:
+        check_above_water(
+            scene.water,
+            scene.objects,
+            meshes,
+            [(i.mesh, i.matrix) for i in instances[: len(scene.objects)]],
+        )
     compiled = build_scene(
         meshes,
         instances,
@@ -730,4 +758,7 @@ def compile_scene(
     files = dict(assets.digests)
     if terrain is not None and isinstance(scene.ground, TerrainGround):
         files[scene.ground.elevation.path] = terrain.source_sha256
-    return replace(compiled, issues=tuple(notes), files=files, terrain=terrain)
+    compiled = replace(compiled, issues=tuple(notes), files=files, terrain=terrain)
+    if scene.water is None:
+        return compiled
+    return with_water(compiled, compile_water(scene.water, floor))
