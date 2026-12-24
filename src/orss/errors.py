@@ -176,6 +176,7 @@ __all__ = [
     "SceneEmptyError",
     "SceneTooLargeError",
     "SchemaExportError",
+    "SiteChangedError",
     "SkyBasisRegistryError",
     "SolarPositionError",
     "SolarSpectrumFileError",
@@ -1883,3 +1884,5 @@ class ModelArchiveError(DataVerificationError):
 
 class SiteChangedError(OrssError):
     """A file of a site's scene changed while chips were being made from it."""
+
+    code = "site_changed"

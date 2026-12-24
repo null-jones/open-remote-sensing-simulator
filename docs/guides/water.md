@@ -10,7 +10,8 @@ orss run examples/pool.run.yaml
 ```
 
 The second command simulates the shipped example, "Pool over sand": a 12 m square of water over
-sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera.
+sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera. Its walls show
+in a slanted view.
 
 ## A green pool, 2 m deep
 
@@ -40,9 +41,9 @@ The west third is 1 m deep, the rest 2 m.
 
 Two limits matter most.
 
-- **A pool has no walls here.** Compared with a second simulation of a pool that has walls, the
-  sunlight in the middle of the water comes out 1 to 14 % too bright, and next to a wall up to
-  twice the true value.
+- **The water is solved without walls.** The walls are drawn, but compared with a second
+  simulation of a pool that has walls, the sunlight in the middle of the water comes out 1 to
+  14 % too bright, and on walls the light can be far off ([below](#walls-and-slopes)).
 - **Polarisation is ignored.** The reflected sky can be wrong by tens of per cent.
 
 A run says both, with the others, under its warnings.
@@ -82,8 +83,9 @@ water:
     areas:
       - outer_m: [[-6, -6], [6, -6], [6, 6], [-6, 6]]
   bottom:
-    depth: 10.0             # m, everywhere no zone says otherwise
+    depth: 10.0             # m, everywhere no zone says otherwise; or a slope, below
     material: sand          # default: the ground's material
+    wall_material: tiles    # optional: one material for every wall
     zones:                  # other depths, or bottoms, in named areas
       - depth_m: 1.0
         areas:
@@ -91,7 +93,7 @@ water:
 ```
 
 A bottom material is any material of the scene that is matt: a constant, a table, a class or a
-name of the material pack, or a layered material. A zone deeper than the rest, zones that
+name of the material pack, or a layered material. A zone deeper than a constant rest, zones that
 overlap or lie wholly outside the outline, an outline without area, a depth of 0 or less and a
 level that is not below the sensor are refused with the field's path. A depth under 1 mm is
 warned of: depths are in metres.
@@ -99,6 +101,44 @@ warned of: depths are in metres.
 `pure_water` means the optics of real, pure fresh water: it absorbs light, and its own molecules
 scatter it (Morel, 1974), mostly in the blue. Below 700 nm its absorption is still
 **illustrative**: it is not measured.
+
+## Walls and slopes
+
+A pool has upright walls at the water's outline and wherever the depth changes, and a slanted
+view shows them. The bottom may also slope:
+
+```yaml
+  bottom:
+    depth: {type: slope, depth_m: 2.0, at_m: [0, 0], slope_deg: 8, down_toward_deg: 90}
+```
+
+The light on walls is **approximate**: on a wall that faces the sun, typically within about
+10 %, but up to 40 % too dark near its foot. Do not rely on a wall turned from the sun or nearly
+edge-on to it: it is typically 25 % too dark, and up to 57 % in well-lit water.
+
+<details markdown="1">
+<summary>How walls are lit, and all about slopes</summary>
+
+A slanted line of sight stops at the first of bottom or wall, so the depth picture shows a wall
+as a band of depths from the top of the shallower part to the bottom of the deeper one. Each wall
+has the bottom material of the shallower part beside it (at the outline, of the part it borders);
+`wall_material` sets one for all.
+
+The light on a wall is worked out from water in level layers: the sky and the sun that reach it
+from above, and what the floor in front of it sends up. A run says how many of its pixels with
+water show a wall. Against a Monte Carlo with the wall in it, walls to 20 m, half of the cases
+are within 10 % under a clear sky (8 % under an overcast one) and nine in ten within 36 %
+(25 %). The worst go from 97 % too dark, on a wall turned from the sun or where next to no light
+is left, to 69 % too bright. A second wall close opposite, as in a narrow channel, adds errors
+([sizes](../science/physics/water.md)).
+
+A slope is a plane: `depth_m` deep at the place `at_m` (metres east and north), at `slope_deg`
+from level (0 to 45), deeper towards `down_toward_deg` (compass, clockwise from north). It needs
+an outline, inside which it may reach the surface but not rise above it; a document that does is
+refused with the corner and the values that would do. Above 20 degrees a check warns. Zones stay
+level and may lie over a slope.
+
+</details>
 
 ## What is in the water
 
@@ -162,7 +202,6 @@ and **`Kd(490)`** (how fast light fades with depth at 490 nm), so that you can c
 with one you know. Both are for endlessly deep water and the run's sun; the run's provenance
 (`water_body`) says the method. The Secchi formula's constants are not yet checked against the
 paper.
-
 ## What is modelled
 
 - A flat surface that reflects and refracts (Fresnel), so that the bottom looks shallower and
@@ -171,27 +210,12 @@ paper.
   lost about half; at 750 nm and longer the water is nearly black.
 - Water that scatters light back up, so that deep water has a faint blue glow of its own.
 - Objects in or above the water.
-- Beside an outline, under the bank, the bottom goes on as it is at the nearest point of the
-  outline: same depth, same material. A zone drawn past the outline changes nothing.
+- Walls and sloping bottoms (above). A zone drawn past the outline changes nothing.
 - Depths from half a millimetre to about 325 m. A deeper bottom is not seen, and a run says so.
 
 Dark strips beside the pool's edges and at steps in a picture are no fault: they are the edge's
-shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
-without a wall.
-
-<details markdown="1">
-<summary>A pool has no walls yet</summary>
-
-## A pool has no walls yet
-
-Nothing stands between the water and the ground beside it. A slanted view looks under the far
-edge of a pool, where a real pool shows its wall. Here it shows a band of bottom, about as wide
-as `depth × tan(refracted angle)` (0.33 m at 1 m deep seen 25 degrees from straight down, more
-for deeper water and flatter views), which gets **no direct sunlight** unless the sun slants in
-under the edge from the water's side. It keeps the light of the sky, as open water. So the band
-is darker than the bottom beside it, and it is not what a wall would look like. Walls come later.
-
-</details>
+or the step's shadow on the bottom (on the side the sun comes from, wider the deeper it is), and
+walls turned from the sun.
 
 ## What is not there yet
 
@@ -200,10 +224,7 @@ Asked for, each of these is refused with "not there yet" and is never silently i
 - **Waves, wind, ripples.** The surface is a mirror.
 - **Layers in depth, a turbidity in NTU or a Secchi depth as input, tides.** The water has one content from top to bottom.
 - **Surface scum, fluorescence and Raman scattering.** The 685 nm peak that real water with chlorophyll shows is missing; a run warns when a band lies there.
-- **Sloping or gridded bottoms.** A bottom is flat, stepped by zones; there are no walls down the
-  step or round the water, so neither shows a side. At a step, a slanted view that passes the
-  edge of the shallower part and reaches the next depth only beyond the next zone lands on the
-  deepest bottom: a narrow strip, darker than both sides, where a real step shows its face.
+- **Gridded depths** (from a survey or chart), datums and shores on terrain.
 - **Water on terrain**, and glass or bare metal on the bottom.
 - **Objects wholly under water** are refused: the renderer would not show them. `orss check`
   says so too (`under_water`). It judges by the object's footprint, and by the water's level.
@@ -247,8 +268,8 @@ The 3D view draws the water at its level inside the outline, over its bottom, on
 of the bottom: the colour of that bottom seen through that much water. It is worked out from the same
 water as a run, under an even sky seen from straight above (no sun, shadow or ripple): a colour to
 look at, not the simulation. Clicking it says how deep
-it is there. No walls are
-drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group (below). In Look, the
+it is there. Walls are drawn in the colour of the shallower part beside them, and a sloping
+bottom is drawn tilted. Set up has a **Water** group (below; a slope's depth at its point, not the slope). In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
 
 In **Set up**, the Water group starts with what is in the water:
@@ -273,10 +294,10 @@ Below are the depth of each part of the bottom and the bottom's material.
 ## Truth
 
 With water in the scene a run can write `water_depth` (depth in metres where the ray from the
-camera, refracted at the surface, meets the bottom) and `water_depth_below` (depth straight below
-the point where the view meets the surface). Both are NaN outside water; a pixel that is partly water or lies over a step holds the mean
-over its water. Under a slanted view
-they differ beside a step. Water pixels have the class `water` in `class_mask`; their height is
+camera, refracted at the surface, meets the bottom or a wall) and `water_depth_below` (depth
+straight below the point where the view meets the surface). Both are NaN outside water; a pixel
+that is partly water or lies over a step holds the mean over its water. Under a slanted view
+they differ beside a step, at walls and on a slope. Water pixels have the class `water` in `class_mask`; their height is
 the water's level and they have no `surface_reflectance`. `shadow_fraction` on water is the
 shadow on the **water's surface**, not on the bottom seen through it.
 

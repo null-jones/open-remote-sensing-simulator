@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiFailure, Unreachable, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, projectHref } from '../components/ui';
 import { useData } from '../getdata/DataContext';
-import { dataQuery, megabytes, nameOf, remaining, wanted } from '../getdata/data';
+import { dataQuery, megabytes, nameOf, wanted } from '../getdata/data';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
 import {
@@ -47,12 +47,14 @@ import {
   listKey,
   useChips,
   useJob,
+  useKindNeeds,
   useObjects,
   usePlan,
   useSets,
   kindsQuery,
   type Kind,
 } from './queries';
+import { Legend } from './Legend';
 import { Sets } from './Sets';
 import { Varies } from './Varies';
 import './datasets.css';
@@ -60,6 +62,22 @@ import './datasets.css';
 type Summary = Schema<'DatasetSummary'>;
 
 const COUNTS = ['20', '100', '500'] as const;
+const SIZES = ['256', '512', '640', '1024'] as const;
+const QUALITIES = [
+  { value: 'quick', label: 'Quick' },
+  { value: 'full', label: 'Full' },
+] as const;
+
+type Quality = 'quick' | 'full';
+
+/** Which quality a document's samples are; none for other numbers. */
+export function qualityOf(kind: Kind, samples: unknown): Quality | undefined {
+  const same = (q: Quality) =>
+    Object.entries(kind.quality![q]).every(
+      ([recipe, n]) => (samples as Record<string, number> | undefined)?.[recipe] === n,
+    );
+  return same('full') ? 'full' : same('quick') ? 'quick' : undefined;
+}
 
 /** Whether the focus is where Ctrl+Z means the text. */
 const typing = (element: Element | null) =>
@@ -192,7 +210,7 @@ function Page(props: {
     creating.current ??= unwrap(
       api.POST('/api/v1/projects/{slug}/datasets', {
         params: { path: { slug } },
-        body: { kind: kind.id },
+        body: { kind: kind.id, quality: 'full' },
       }),
     ).then(async (summary) => {
       await client.fetchQuery(storedQuery(slug, 'dataset', summary.name));
@@ -207,7 +225,18 @@ function Page(props: {
   const [problem, setProblem] = useState<unknown>();
   const change = (patch: Record<string, unknown>) => {
     setProblem(undefined);
-    if (typeof patch['count'] === 'number') setPicked(patch['count']);
+    const chosen = patch as {
+      count?: number;
+      sensor?: { chip_px?: number };
+      samples_per_pixel?: unknown;
+    };
+    setPicked((before) => ({
+      count: chosen.count ?? before.count,
+      px: chosen.sensor?.chip_px ?? before.px,
+      quality: chosen.samples_per_pixel
+        ? qualityOf(kind, chosen.samples_per_pixel)
+        : before.quality,
+    }));
     const work = ensure().then(async (n) => {
       await client.ensureQueryData(storedQuery(slug, 'dataset', n));
       save('dataset', n, patch);
@@ -262,6 +291,12 @@ function Page(props: {
       else setProblem(error);
     },
   });
+  const stopPreview = useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST('/api/v1/jobs/{job_id}/cancel', { params: { path: { job_id: id } } })),
+    onSettled: () => void client.invalidateQueries({ queryKey: ['dataset-job', previewId] }),
+    onError: setProblem,
+  });
   const getData = useMutation({
     mutationFn: async () => {
       const dataset = await ensure();
@@ -307,9 +342,18 @@ function Page(props: {
   );
 
   const document = stored.data?.data;
-  // A count chosen before the set is written shows at once.
-  const [picked, setPicked] = useState<number>();
-  const count = (document?.['count'] as number | undefined) ?? picked ?? kind.first.count;
+  // What is chosen shows at once: before the set is written, and while it is being written.
+  const [picked, setPicked] = useState<{ count?: number; px?: number; quality?: Quality }>({});
+  if (document && !saving && Object.keys(picked).length > 0) setPicked({});
+  const held = saving > 0 || !document ? picked : {};
+  const count = held.count ?? (document?.['count'] as number | undefined) ?? kind.first.count;
+  const quality =
+    held.quality ??
+    (document ? qualityOf(kind, document['samples_per_pixel']) : name ? undefined : 'full');
+  const px = held.px ?? (document?.['sensor'] as { chip_px?: number } | undefined)?.chip_px ?? 256;
+  const gsd =
+    (document?.['view'] as { gsd_m?: { min: number; max: number } } | undefined)?.gsd_m ??
+    kind.sensors[0]!.gsd_m;
   const value = (control: Control) =>
     (valueAt(document, control.path) ?? kind.first.values?.[control.id]) as Val;
   const disabled = !!name && !document;
@@ -317,13 +361,16 @@ function Page(props: {
   const info = name && !stale ? plan.data : undefined;
   // What is missing does not change with a choice of numbers: kept while the figures are new.
   const known = name ? plan.data : undefined;
-  const lacking = known?.needs.filter((n) => n.required) ?? [];
-  // Before the set exists only the server's own list says what is missing.
-  const unwritten = name ? [] : wanted(data.items, ['spectra']);
-  const needBytes = lacking.length
-    ? known!.needs.reduce((a, n) => a + n.bytes, 0)
-    : remaining(unwritten);
-  const needs = lacking.length > 0 || unwritten.length > 0;
+  // Before the set exists, and where its plan is refused, the server says it for the kind.
+  const kindNeeds = useKindNeeds(
+    kind.id,
+    !name || plan.isError,
+    data.items.map((i) => `${i.name}:${i.state}`).join(),
+  );
+  // What a click on the button downloads: all of it, whether a build needs it or not.
+  const wantedNow = known?.needs ?? kindNeeds.data ?? [];
+  const needs = wantedNow.some((n) => n.required);
+  const needBytes = wantedNow.reduce((a, n) => a + n.bytes, 0);
   const time = info?.time ?? (name ? undefined : kind.first.time);
   const disk = info?.estimated_disk_bytes ?? (name ? undefined : kind.first.bytes);
   const full = !!info && info.estimated_disk_bytes > info.free_disk_bytes;
@@ -379,22 +426,20 @@ function Page(props: {
     ) : (
       <div className="datasets-buttons">
         <Button kind="main" wide disabled={getData.isPending} onClick={() => getData.mutate()}>
-          {`Get ${nameOf(data.items, wanted(data.items), !!known?.needs.some((n) => n.what === 'models'))} · ${megabytes(needBytes)}`}
+          {`Get ${nameOf(
+            data.items,
+            wanted(data.items),
+            wantedNow.some((n) => n.what === 'models'),
+          )} · ${megabytes(needBytes)}`}
         </Button>
         <Info title="Data">
-          {known?.needs.map((n) => (
+          {wantedNow.map((n) => (
             <p key={n.title}>
               <strong>{n.title}</strong>
               <br />
               {megabytes(n.bytes)} · {n.licence}
             </p>
           ))}
-          {!known &&
-            unwritten.map((i) => (
-              <p key={i.name}>
-                {i.title} · {i.licence}
-              </p>
-            ))}
         </Info>
       </div>
     )
@@ -409,12 +454,16 @@ function Page(props: {
           kind={kind}
           data={getButton}
           busy={busy}
-          problem={problem != null && <Problem error={problem} />}
+          problem={(problem ?? plan.error) != null && <Problem error={problem ?? plan.error} />}
           waitsFor={waitsFor}
           pausing={pausing}
           starting={starting}
           samples={samples}
           onDocument={() => navigate(projectHref(slug, 'documents', 'dataset', set!.name))}
+          onFull={() => {
+            change({ samples_per_pixel: kind.quality!.full });
+            setChoosing(name);
+          }}
           disk={
             info
               ? `It needs ${size(info.estimated_disk_bytes)}; ${size(info.free_disk_bytes)} is free.`
@@ -462,10 +511,23 @@ function Page(props: {
                 </Info>
               </span>
               {set?.preview_changed && <strong className="datasets-changed">changed</strong>}
+              {layer === 'objects' && <Legend grouped={kind.id === 'terminals'} />}
               {previewing && (
-                <span className="datasets-count">
-                  {made.length} of {Math.min(FRAMES, count)}
-                </span>
+                <>
+                  <span className="datasets-count">
+                    {made.length} of {Math.min(FRAMES, count)}
+                    {set?.preview_left_s != null &&
+                      set.preview_left_s >= 1 &&
+                      ` · about ${duration(set.preview_left_s)} left`}
+                  </span>
+                  <Button
+                    kind="quiet"
+                    disabled={stopPreview.isPending || preview.data?.cancel_requested}
+                    onClick={() => stopPreview.mutate(previewId!)}
+                  >
+                    {preview.data?.cancel_requested ? 'Cancelling…' : 'Cancel preview'}
+                  </Button>
+                </>
               )}
             </>
           ) : (
@@ -487,6 +549,17 @@ function Page(props: {
           working={previewing}
           ghost={pictureOf(kind.id)}
         />
+        {kind.id !== 'lawns' && made.some((c) => c.recipe === 'lawn') && (
+          <p className="datasets-why">
+            Lawns, with no vehicles: {made.filter((c) => c.recipe === 'lawn').length} of{' '}
+            {made.length}
+            <Info title="Lawns in the set">
+              <p>
+                Some images of a set are lawns on purpose: they teach a model what is not a vehicle.
+              </p>
+            </Info>
+          </p>
+        )}
         {previewFailed && (
           <p role="alert" className="datasets-problem">
             The preview failed. {why(preview.data?.error?.message ?? made[0]?.error ?? '')}
@@ -558,6 +631,35 @@ function Page(props: {
               }}
             />
           </div>
+          <div className="datasets-images">
+            <Segmented
+              label="Image size in pixels"
+              value={String(px) as (typeof SIZES)[number]}
+              onChange={(n) => change({ sensor: { chip_px: Number(n) } })}
+              options={SIZES.map((n) => ({ value: n, label: n, disabled }))}
+            />
+            <span className="ui-label">
+              {px} px · {Math.round(px * gsd.min)}–{Math.round(px * gsd.max)} m wide
+            </span>
+          </div>
+          <div className="datasets-images">
+            <Segmented
+              label="Quality"
+              value={(quality ?? '') as Quality}
+              onChange={(q) => change({ samples_per_pixel: kind.quality![q] })}
+              options={QUALITIES.map((q) => ({ ...q, disabled }))}
+            />
+            <Info title="Quality">
+              <p>
+                Full has the samples per pixel at which the images meet the noise rule for a
+                release, in most cases. Quick is noisier and several times as fast to render: for
+                trying. A preview is always quick.
+              </p>
+              {name && !quality && !!document && (
+                <p>This set has other numbers, chosen in its document.</p>
+              )}
+            </Info>
+          </div>
         </section>
         <Varies
           controls={kind.controls}
@@ -607,6 +709,17 @@ function Page(props: {
             </p>
           )}
           {problem != null && <Problem error={problem} />}
+          {plan.error != null && (
+            <div className="datasets-refused">
+              <Problem error={plan.error} />
+              <Button onClick={() => navigate(projectHref(slug, 'documents', 'dataset', name!))}>
+                Open the document
+              </Button>
+              <Button kind="quiet" onClick={() => void plan.refetch()}>
+                Try again
+              </Button>
+            </div>
+          )}
 
           <span className="ui-sr" role="status">
             {previewing ? 'Previewing' : building || stopped || ready ? state : ''}

@@ -123,6 +123,7 @@ test('H2 M4 a set finished early can be made whole, and the images show', async 
   await make(page).click();
   await expect(made(page)).toHaveCount(3, { timeout: LONG });
   await button(page, 'Pause').click();
+  await expect(line(page)).toContainText('Paused', { timeout: LONG });
   real.mend();
   await button(page, 'Finish with 3').click();
   await expect(line(page)).toContainText('Ready', { timeout: LONG });
@@ -287,11 +288,14 @@ test('a press shows at once; a fraction is refused; the status says states only'
 }) => {
   await setsOf(page, real, 'low', ['cars']);
   await go(page, real, 'low', 'cars');
+  const written: string[] = [];
+  page.on('request', (r) => r.method() === 'PATCH' && written.push(r.url()));
   await count(page).fill('2.5');
   await count(page).press('Enter');
   await expect(page.getByText('Whole numbers only')).toBeVisible();
   await expect(count(page)).toHaveValue('8');
   expect((await stored(page, real, 'low')).count).toBe(8);
+  expect(written).toEqual([]);
   real.fault('hold', '1');
   await slow(page, /\/jobs$/, 'POST', 1500);
   await make(page).click();

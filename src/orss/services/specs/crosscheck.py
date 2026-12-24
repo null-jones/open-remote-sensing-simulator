@@ -69,7 +69,6 @@ from orss.scene.spec.models import (
     slot_maps,
 )
 from orss.scene.spec.water import LOWEST_WAVELENGTH_NM as WATER_FROM_NM
-from orss.scene.terrain import scatter_heights
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -779,6 +778,9 @@ def _expand(
     tables, wrong = read_tables(scene, base_dir, scene_dir)
     if issues or wrong:
         return None, [*issues, *wrong]
+    # Imported here: it loads numpy, which opening a document without scatter does not need.
+    from orss.scene.terrain import scatter_heights
+
     try:
         heights = scatter_heights(scene, base_dir / scene_dir)
     except OrssError as exc:

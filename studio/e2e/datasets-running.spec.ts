@@ -101,6 +101,7 @@ test('WP-2.4g6.2 finish early keeps the images made, as a set', async ({ page, r
   await button(page, 'Make 8 images').click();
   await expect(made(page)).toHaveCount(2, { timeout: LONG });
   await button(page, 'Pause').click();
+  await expect(line(page)).toContainText('Paused', { timeout: LONG });
   real.mend();
   await button(page, 'Finish with 2').click();
   await expect(line(page)).toContainText('Ready', { timeout: LONG });
@@ -112,10 +113,11 @@ test('WP-2.4g6.2 finish early keeps the images made, as a set', async ({ page, r
 test('WP-2.4g6.3 a full disk is said, and Resume goes on once there is room', async ({
   page,
   real,
-}) => {
+}, info) => {
+  const slug = `full${info.repeatEachIndex}`;
   const problems = watch(page);
-  await setsOf(page, real, 'full', ['cars']);
-  await go(page, real, 'full', 'cars');
+  await setsOf(page, real, slug, ['cars']);
+  await go(page, real, slug, 'cars');
   real.fault('hold', '2');
   await button(page, 'Make 8 images').click();
   await expect(made(page)).toHaveCount(2, { timeout: LONG });
@@ -131,9 +133,14 @@ test('WP-2.4g6.3 a full disk is said, and Resume goes on once there is room', as
   );
   await page.keyboard.press('Escape');
   await pictures(page, 'disk-full');
-  // still full: the same words, and what was made stays
+  // still full: the same words, and what was made stays. The page said "Disk full" already
+  // before the press, so the resumed build itself is waited for, to have tried and failed
+  const answer = page.waitForResponse((r) => r.url().endsWith('/dataset/resume'));
   await button(page, 'Resume').click();
-  await expect(button(page, 'Resume')).toBeEnabled({ timeout: LONG });
+  const resumed = (await (await answer).json()).job_id;
+  const tried = async () =>
+    (await (await page.request.get(`${real.url}${api}/jobs/${resumed}`)).json()).state;
+  await expect.poll(tried, { timeout: LONG }).toBe('failed');
   await expect(line(page)).toContainText('Disk full', { timeout: LONG });
   await expect(made(page)).toHaveCount(2);
   real.mend();
