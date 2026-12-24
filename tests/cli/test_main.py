@@ -20,6 +20,7 @@ from rich.console import Console
 from typer.testing import CliRunner, Result
 
 import orss
+from orss import rust_core
 from orss.cli.main import app, build_app, main, render_report
 from orss.services import environment
 from orss.services.environment import ComponentStatus, EnvironmentReport, HostInfo
@@ -215,6 +216,7 @@ def test_default_app_doctor_uses_the_default_collector(monkeypatch: pytest.Monke
     """
     monkeypatch.setattr(environment, "module_is_findable", lambda name: False)
     monkeypatch.setattr(environment.shutil, "which", lambda name: None)
+    monkeypatch.setattr(rust_core, "_load", lambda: (None, "is not installed"))
     result = invoke(["doctor", "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
@@ -226,13 +228,14 @@ def test_default_app_doctor_uses_the_default_collector(monkeypatch: pytest.Monke
         "CUDA device",
         "h5py (measured sun)",
         "Renderer",
+        "Rust core",
         # what `orss serve` would find; here the variables turn that off
         "Material spectra",
         "Asset library",
         "Measured sun",
         "Gas table",
     ]
-    assert [c["available"] for c in data["components"]] == [True] + [False] * 9
+    assert [c["available"] for c in data["components"]] == [True] + [False] * 10
 
 
 # --------------------------------------------------------------------------- entry points
