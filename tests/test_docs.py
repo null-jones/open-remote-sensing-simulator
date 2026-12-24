@@ -165,9 +165,7 @@ def test_the_readme_is_short_and_puts_the_downloads_first() -> None:
 
 
 #: Button names that the Studio puts together from parts, as its source writes them.
-COMPOSED = dict.fromkeys(
-    ("Get data", "Get models", "Get data and models"), "['Get', nameOf("
-)
+COMPOSED = dict.fromkeys(("Get data", "Get models", "Get data and models"), "nameOf(data.items")
 
 
 def test_every_name_in_the_first_image_is_in_the_studio() -> None:

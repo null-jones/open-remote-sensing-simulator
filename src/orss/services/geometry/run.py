@@ -22,7 +22,7 @@ from orss.services.geometry.models import GeometryReport, Qualities, QualityChec
 from orss.services.geometry.plan import draw_plan, ground_shapes, plan_relief, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
-from orss.services.material_classes import class_catalog
+from orss.services.material_classes import class_catalog, with_configured_pack
 from orss.services.run.water import clarity_sentence
 from orss.services.specs.acquisition import effective_acquisition
 from orss.services.specs.crosscheck import (
@@ -180,7 +180,7 @@ def check_run(
         said = (*geometry.notes, water_sentence(water), clear)
         geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
-    warnings = (*bundle.warnings, *_sharpness(bundle))
+    warnings = (*with_configured_pack(bundle.warnings, bundle.scene), *_sharpness(bundle))
     return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)
 
 

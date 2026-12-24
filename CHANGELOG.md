@@ -27,6 +27,11 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - In the Studio a button that fetches is named for what it fetches: **Get data**, **Get data and models**, **Get spectra**. **Car park example** is first.
 - `orss studio` says at most one line about data at start; `orss data list` and `orss doctor` have the details.
 - `car_park_demo` (cars as boxes, for the release smoke test) is no longer listed as an example.
+- A server that has a material pack no longer says that a scene's spectrum ids "cannot be checked without" one.
+- Roofs that a recipe laid on building models no longer warn that they streak on steep faces.
+- `orss serve` on a taken port says so and names `--port`.
+- The `air:` line of `orss check` is short; `--verbose` adds what the profile does.
+- `orss check` refuses a run whose scene names models that are not there, as `orss run` does.
 
 ### Added
 

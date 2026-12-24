@@ -21,4 +21,9 @@ describe('WP-2.17f: what a button that fetches is called', () => {
     expect(nameOf(all, [sun], true)).toBe('sun and models');
     expect(nameOf(all, [], true)).toBe('models');
   });
+  it('names nothing for a set that nothing needs: its title stands beside the button', () => {
+    const extra = { ...item('all-spectra', 'spectra'), needed: false };
+    expect(nameOf(all, [extra], false)).toBe('');
+    expect(nameOf([], [extra], false)).toBe('');
+  });
 });

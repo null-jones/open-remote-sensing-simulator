@@ -280,6 +280,9 @@ def build_app(
         as_json: Annotated[
             bool, typer.Option("--json", help="Print the result as JSON for machines.")
         ] = False,
+        verbose: Annotated[
+            bool, typer.Option("--verbose", "-v", help="Also what is behind the figures.")
+        ] = False,
     ) -> None:
         """Say what a run will see and warn about layout mistakes, without rendering.
 
@@ -304,7 +307,7 @@ def build_app(
         if as_json:
             typer.echo(json.dumps(result.to_dict(), indent=2))
         else:
-            _print_plain(console, render_check(result))
+            _print_plain(console, render_check(result, verbose=verbose))
         if plan is not None:
             try:
                 plan.write_bytes(result.plan_png())
@@ -601,7 +604,15 @@ def build_app(
         from orss.services.material_library import warm_material_library
         from orss.services.operations import register_user_operations
         from orss.services.renderer_state import start_renderer_check
+        from orss.services.studio import port_in_use
 
+        if port_in_use(host, port):
+            typer.echo(
+                f"error: port {port} on {host} is already in use, perhaps by an ORSS that is "
+                "still running; stop that program, or give another port with --port",
+                err=True,
+            )
+            raise typer.Exit(code=2)
         token = None
         if host not in LOOPBACK_HOSTS:
             token = secrets.token_urlsafe(32)

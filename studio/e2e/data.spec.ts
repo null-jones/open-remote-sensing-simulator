@@ -142,8 +142,17 @@ base('what is missing has the button where it is missing', async ({ page }) => {
     await expect(view.getByText('Colours missing')).toBeVisible({ timeout: 60_000 });
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
-      await expect(getData(page).filter({ visible: true })).toHaveCount(1);
+      await expect(
+        page.getByRole('button', { name: /^Get (data|spectra) · / }).filter({ visible: true }),
+      ).toHaveCount(1);
       await expect(view.getByRole('button', { name: 'About the missing colours' })).toBeVisible();
+    }
+    // WP-2.17f: with their longer names both buttons stay inside the panel.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const box = (await spectraNote(page).boundingBox())!;
+    for (const button of await spectraNote(page).locator('button').all()) {
+      const at = (await button.boundingBox())!;
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
     }
     await looks(page, 'd2-setup');
     await spectraNote(page).getByRole('button', { name: 'About Data' }).click();

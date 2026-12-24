@@ -24,10 +24,11 @@ const WORDS: Record<Provides, string> = { spectra: 'spectra', sun: 'sun', gas: '
 export function nameOf(items: readonly Item[], chosen: readonly Item[], models: boolean) {
   const all = wanted(items);
   const names = chosen.map((i) => i.name);
+  const parts = chosen.filter((i) => i.needed);
   const data =
-    all.length > 0 && all.every((i) => names.includes(i.name))
+    parts.length > 0 && all.every((i) => names.includes(i.name))
       ? 'data'
-      : ALL.filter((kind) => chosen.some((i) => i.provides === kind))
+      : ALL.filter((kind) => parts.some((i) => i.provides === kind))
           .map((kind) => WORDS[kind])
           .join(' and ');
   return [data, models && 'models'].filter(Boolean).join(' and ');

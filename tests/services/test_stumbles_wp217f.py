@@ -3,6 +3,7 @@
 # ruff: noqa: F811 - the fixtures of test_models are imported, then named as parameters
 
 import shutil
+import socket
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +31,10 @@ from orss.cli.main import build_app
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services import catalog
 from orss.services.find_data import use_found_data
+from orss.services.projects import Workspace, create_project, save_document
+from orss.services.recipes import recipe_document
+from orss.services.run import plan as run_plan
+from orss.services.specs.documents import check_text
 
 SENSOR = Path(__file__).parents[2] / "examples" / "sensors" / "aerial_rgbn.yaml"
 RUN = (
@@ -146,17 +151,17 @@ def test_wp217f_orss_studio_asks_for_the_one_line(
     """Point 5: the launcher behind ``orss studio``."""
     asked: list[object] = []
 
-    class Stop(Exception):
+    class StopError(Exception):
         pass
 
     def look(_: object, **options: object) -> None:
         asked.append(options)
-        raise Stop
+        raise StopError
 
     monkeypatch.setattr(launcher, "use_found_data", look)
     monkeypatch.setattr(launcher, "register_user_operations", lambda: None)
     sock = SimpleNamespace(getsockname=lambda: ("127.0.0.1", 1))
-    with pytest.raises(Stop):
+    with pytest.raises(StopError):
         launcher._serve(
             SimpleNamespace(),  # type: ignore[arg-type]
             tmp_path,
@@ -179,3 +184,80 @@ def test_wp217f_the_scene_with_boxes_for_cars_is_no_example() -> None:
     for kind in ("run", "scene"):
         assert "boxes" in catalog.get_example(kind, "car_park_demo").text.split("\nkind:")[0]
         assert "cars as boxes" in catalog.get_example(kind, "car_park_demo").text
+
+
+LAWN = (
+    "kind: scene\nschema_version: 0\nmetadata: {name: s}\n"
+    "sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}\n"
+    "ground: {material: flat, semantic_class: ground}\n"
+    "materials: {flat: {reflectance: {type: library, spectrum_ids: ['%s']}}}\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("spectrum", "warned"), [("lib:held", []), ("lib:absent", ["not in the material pack"])]
+)
+def test_wp217f_saving_over_a_server_with_a_pack_settles_the_spectrum_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spectrum: str, warned: list[str]
+) -> None:
+    """Point 7: the server has the pack, so it does not say the ids cannot be checked."""
+    Workspace(tmp_path / "ws", create=True)
+    root = tmp_path / "ws" / "p"
+    create_project(root, "p")
+    pack = SimpleNamespace(ids=("lib:held",), classes=())
+    monkeypatch.setattr(run_plan, "pack_to_hand", lambda: pack)
+    saved = save_document(root, "scene", "s", LAWN % spectrum, author="t")
+    assert saved.valid, saved.issues
+    said = [w.message for w in saved.warnings if w.code == "unverified_reference"]
+    assert not any("cannot be checked" in m for m in said)
+    assert [m[:24] for m in said] == [w[:24] for w in warned]
+    run = (
+        "kind: run\nschema_version: 0\nscene: {path: scenes/s.yaml}\n"
+        "sensor: {preset: sentinel2a_msi}\n"
+        "atmosphere: {preset: midlatitude_summer_clear}\nseed: 1\n"
+    )
+    saved = save_document(root, "run", "r", run, author="t")
+    assert saved.valid, saved.issues
+    assert not any("cannot be checked" in w.message for w in saved.warnings)
+
+
+def test_wp217f_a_recipe_s_roofs_do_not_warn_of_streaks(published: AssetLibrary) -> None:
+    """Point 8: the warning is for those who chose a layered material for a steep shape."""
+    scene = (
+        "kind: scene\nschema_version: 0\nmetadata: {name: s}\n"
+        "sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}\n"
+        "ground: {material: flat, semantic_class: ground}\n"
+        "materials:\n  flat: {reflectance: 0.3}\n"
+        "  %(name)s:\n    type: layered\n    base: {material: flat}\n"
+        "    layers: []\n"
+        "objects:\n  house:\n"
+        "    geometry: {type: mesh, path: meshes/house.obj}\n"
+        "    slots: {roof: %(name)s}\n    semantic_class: building\n    instance_id: 1\n"
+    )
+    for name, warned in (("membrane_roof_surface", False), ("my_paint", True)):
+        result = check_text(scene % {"name": name}, kind="scene")
+        assert result.spec is not None, result.issues
+        assert any("streaks" in i.message for i in result.issues) is warned
+    for seed in (3, 4, 5):  # seeds with a building model of the test library
+        built = recipe_document("car_park", {"seed": seed}, published)
+        assert not [i for i in built.issues if "streaks" in i.message]
+
+
+def test_wp217f_serve_on_a_taken_port_says_so(tmp_path: Path) -> None:
+    """Point 9."""
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        said = orss("serve", "--workspace", str(tmp_path / "ws"), "--port", str(port), code=2)
+    assert f"port {port} on 127.0.0.1 is already in use" in said
+    assert "--port" in said
+    assert "Errno" not in said
+
+
+def test_wp217f_the_air_line_is_short_unless_asked(tmp_path: Path) -> None:
+    """Point 10."""
+    example = str(SENSOR.parents[1] / "vehicles_uav.run.yaml")
+    (short,) = [x for x in orss("check", example).splitlines() if x.startswith("  air:")]
+    assert len(short) < 130, short
+    (long,) = [x for x in orss("check", "-v", example).splitlines() if x.startswith("  air:")]
+    assert "nothing without one" in long
+    assert "nothing without one" not in short

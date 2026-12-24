@@ -578,12 +578,18 @@ def surface_errors(scene: "SceneSpec") -> list[Problem]:
     return [p for p in _surface_problems(scene) if p.severity is Severity.ERROR]
 
 
+ROOF_SURFACES = frozenset({"membrane_roof_surface", "metal_roof_surface"})
+"""The layered materials the recipes make for the roofs of building models."""
+
+
 def surface_warnings(scene: "SceneSpec") -> list[Problem]:
     """What is probably not meant."""
     found = [p for p in _surface_problems(scene) if p.severity is Severity.WARNING]
     layered = {name for name, _ in surfaces_of(scene)}
     for key, obj in scene.objects.items():
-        used = {obj.material, *(obj.slots or {}).values()}
+        # a recipe lays these on the roof slots of a mesh only, over faces it has measured
+        on_slots = set((obj.slots or {}).values()) - ROOF_SURFACES
+        used = {obj.material, *on_slots}
         flat_topped = ("plane", "box", "extruded_polygon")
         if used & layered and obj.geometry.type not in flat_topped:
             found.append(
