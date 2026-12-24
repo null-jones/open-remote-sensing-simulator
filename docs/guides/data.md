@@ -1,5 +1,7 @@
 # Get the data
 
+**At the end:** you have everything a scene needs: measured spectra, the sun, the gas table and 3D models.
+
 ## What comes with ORSS
 
 A download of ORSS brings the data a run uses, so it needs no network:
@@ -38,7 +40,18 @@ Extras are fetched only by name:
 
 Add `--json` for machines.
 
-## A gas table of your own
+## 3D models
+
+Cars, trees and buildings in scenes are [published 3D models](recipes.md#published-models). ORSS fetches the ones a scene needs, when you ask. In the Studio press **Get data**. On the command line:
+
+```bash
+orss data get models --scene scene.yaml
+```
+
+It lists them with their size, authors and licences, and asks. Without a network, `ORSS_PUBLISHED_MODELS=off` uses simple shapes instead.
+
+<details>
+<summary>A gas table of your own</summary>
 
 You do not need one: ORSS brings its table. To build one anyway you need the `gas-table` extra and your own HITRAN account: register (free) at <https://hitran.org>, copy the key from your profile page into `~/.config/orss/hitran_api_key`, and `chmod 600` that file (or set `HITRAN_API_KEY`). Then:
 
@@ -48,9 +61,11 @@ orss data get gas-table --build
 
 It fetches the ozone file and the line lists (about 140 MB), builds for about 30 minutes, checks the table and puts it in `hitran/` in the data folder, where it is used before the one ORSS brings. Interrupted, it goes on from where it was. The key is sent to hitran.org only. What a table is derived from is in [gas-table-build.md](../science/physics/gas-table-build.md).
 
+</details>
+
 ## Which data a run uses
 
-`orss run`, `check`, `serve` and `mcp` look in the same order, and say which sun and gas table they took: the variable (`ORSS_SOLAR_SPECTRUM`, `ORSS_GAS_TABLE`, `ORSS_MATERIAL_PACK`, `ORSS_OPENSPECLIB_DIR`), a checkout's `data/`, the data folder, then what came with ORSS. In the data folder a file you put there yourself (`solar/`, `hitran/`, `packs/`) comes before what `orss data get` fetched (`data-v1/`). A gas table that cannot be used is passed over, and the line says so. An empty variable means none. **If you had a measured sun or a gas table in place but no variable set, `run` and `check` now use it, so their results differ from before.**
+ORSS finds what you fetched by itself, and says which sun and gas table it took. The order it looks in, and how to choose another file, are in [Running a simulation](running.md#data-orss-finds-by-itself). An empty variable, such as `ORSS_GAS_TABLE=`, means none.
 
 ## Good to know
 
@@ -60,3 +75,5 @@ It fetches the ozone file and the line lists (about 140 MB), builds for about 30
 - **Terms differ** by data set and file, and `get` shows them; citations are in `orss data list --json`. In `ecosis.parquet` a third of the datasets state no licence and some are share-alike or non-commercial; the default material pack holds none of those.
 
 The data folder is in [running.md](running.md#an-installed-orss).
+
+**Next:** [Fix a problem](troubleshooting.md)

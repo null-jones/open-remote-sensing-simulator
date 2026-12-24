@@ -55,7 +55,9 @@ orss dataset build dataset.yaml --out three
 orss dataset check three
 ```
 
-Three chips take some minutes. `check` says whether the set is complete and fit to release. Open `three/README.md`: it describes the set and its limits.
+Three chips take 10 to 20 minutes on a busy laptop. `check` says whether the set is complete and fit to release. Open `three/README.md`: it describes the set and its limits.
+
+`check` may say `not for release: the renderer's noise is above …`. It means that some chip is grainier than the camera's own noise would make it, here the vehicles of a car park. Such chips are fine to try out. For a set you will rely on, [more samples per pixel](datasets.md#noise-and-samples) lower the noise and make the build several times longer.
 
 Each chip is a folder of files, among them:
 

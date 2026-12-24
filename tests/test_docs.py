@@ -24,13 +24,7 @@ INDEXES = {"documentation.md", "guides/README.md"}
 
 #: Pages that do not have the shape yet, and the package that gives it to them. A package is done
 #: when its pages are gone from here; a page that has the shape must not be listed.
-PENDING = {
-    "guides/studio.md": "WP-2.17b",
-    "guides/water.md": "WP-2.17b",
-    "guides/osm.md": "WP-2.17b",
-    "guides/terrain.md": "WP-2.17b",
-    "guides/data.md": "WP-2.17b",
-}
+PENDING: dict[str, str] = {}
 
 #: Addresses that people, the program's messages and other sites already link to.
 ADDRESSES = (

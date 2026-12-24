@@ -73,7 +73,7 @@ orss check mywork/run.yaml
 orss run mywork/run.yaml --preview -o mywork/out
 ```
 
-`check` renders nothing. It says where each object is, how big it is, and warns if one floats, is buried or is out of view. Then open `mywork/out/quicklook.png`.
+`check` renders nothing. It says how many objects are in view and how far they reach, and warns if one floats, is buried or is out of view. Then open `mywork/out/quicklook.png`.
 
 A mesh file must lie in the scene's folder or below it.
 

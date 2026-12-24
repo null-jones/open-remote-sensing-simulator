@@ -1,6 +1,8 @@
 # Water: what it can do today
 
-A scene may hold one body of level, clear water. This page says what that is and what it is not.
+**At the end:** you have a pool or a pond in a scene, and you know what the water cannot do yet.
+
+A scene may hold one body of level, clear water.
 
 ```bash
 orss scene new pool --out pool.yaml
@@ -54,6 +56,9 @@ Dark strips beside the pool's edges and at steps in a picture are no fault: they
 shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
 without a wall.
 
+<details>
+<summary>How far to trust the values</summary>
+
 ## How far to trust it
 
 The water is solved as level layers without end, so:
@@ -70,6 +75,11 @@ The water is solved as level layers without end, so:
 
 [The physics notes](../science/physics/water.md) give the figures.
 
+</details>
+
+<details>
+<summary>A pool has no walls yet</summary>
+
 ## A pool has no walls yet
 
 Nothing stands between the water and the ground beside it. A slanted view looks under the far
@@ -78,6 +88,8 @@ as `depth × tan(refracted angle)` (0.33 m at 1 m deep seen 25 degrees from stra
 for deeper water and flatter views), which gets **no direct sunlight** unless the sun slants in
 under the edge from the water's side. It keeps the light of the sky, as open water. So the band
 is darker than the bottom beside it, and it is not what a wall would look like. Walls come later.
+
+</details>
 
 ## What is not there yet
 
@@ -106,6 +118,9 @@ it is there. No walls are
 drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material. In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
 
+<details>
+<summary>The true values a run can write</summary>
+
 ## Truth
 
 With water in the scene a run can write `water_depth` (depth in metres where the ray from the
@@ -115,3 +130,7 @@ over its water. Under a slanted view
 they differ beside a step. Water pixels have the class `water` in `class_mask`; their height is
 the water's level and they have no `surface_reflectance`. `shadow_fraction` on water is the
 shadow on the **water's surface**, not on the bottom seen through it.
+
+</details>
+
+**Next:** [A real place from OpenStreetMap](osm.md)
