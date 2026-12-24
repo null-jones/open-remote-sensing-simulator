@@ -8,15 +8,15 @@ A **[chip](../learn/glossary.md#chip)** is one small image with its labels. A **
 
 | For 1,000 chips | |
 |---|---|
-| Time | about **40 hours** on a busy 8-core laptop. This is an estimate |
+| Time | about **40 hours** on a busy 8-core laptop. This is an estimate: `plan` says 29 to 84 hours |
 | Disk | about 12 GB: 6 GB for the set and as much again for its cache |
 | Downloads | 22 MB of data, and 3D models of about 230 MB |
 | Use | `ATTRIBUTION.md` in the set lists what each source used asks for |
 
 To make it shorter:
 
-- **Smaller chips.** `sensor: {chip_px: 128}` gives 128 pixels a side, not 256: about 15 hours.
-- **Fewer chips.** The time grows with the number. 200 chips take about a fifth.
+- **Smaller chips.** `sensor: {chip_px: 128}` gives 128 pixels a side, not 256: 10 to 29 hours.
+- **Fewer chips.** The time grows with the number: 200 chips take 6 to 17 hours.
 
 You can stop with Ctrl and C and start again: finished chips are kept.
 

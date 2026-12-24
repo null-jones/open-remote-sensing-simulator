@@ -39,18 +39,20 @@ Save this as `look.py` and run it with `python look.py`:
 <!-- run -->
 ```python
 import json
+from pathlib import Path
 
 from orss.io import read_zarr
 
 cube = read_zarr("out/myrun/product.zarr")
 print(cube.names[:3], cube["radiance"].shape)
 
-row, column = 105, 190   # a pixel on a car
+row, column = 105, 190  # a pixel on a car
 truth = cube["surface_reflectance"]
 for wavelength_nm, value in zip(truth.bands.centre_nm, truth[row, column]):
     print(f"{wavelength_nm:.0f} nm  {value:.3f}")
 
-names = json.load(open("out/myrun/summary.json"))["labels"]["class_mask"]
+summary = json.loads(Path("out/myrun/summary.json").read_text())
+names = summary["labels"]["class_mask"]
 print("class:", names[str(cube["class_mask"][row, column])])
 ```
 

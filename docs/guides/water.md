@@ -63,7 +63,7 @@ water:
 | `cyanobacteria_bloom` | fresh | 5 | | 100 | 1 | 0.38 | 4.0 |
 | `bog_lake` | fresh | 1 | 3 | | 8 | 1.4 | 3.7 |
 
-<details>
+<details markdown="1">
 <summary>Where the presets come from, and all fields</summary>
 
 The amounts are chosen by ORSS as typical of such waters; no preset is one measured water. The
@@ -119,7 +119,7 @@ Dark strips beside the pool's edges and at steps in a picture are no fault: they
 shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
 without a wall.
 
-<details>
+<details markdown="1">
 <summary>How far to trust the values</summary>
 
 ## How far to trust it
@@ -140,7 +140,7 @@ The water is solved as level layers without end, so:
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>A pool has no walls yet</summary>
 
 ## A pool has no walls yet
@@ -175,7 +175,7 @@ illustrative, in its notes and its `ATTRIBUTION.md`. Beyond 900 nm water absorbs
 everything: pigments are taken as 0 beyond 800 nm, and the laws of particles and dissolved matter
 are carried on.
 
-<details>
+<details markdown="1">
 <summary>How it compares with measured water</summary>
 
 ### How it compares with measured water
@@ -204,7 +204,7 @@ it is there. No walls are
 drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material; what is in the water is set in the scene document. In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
 
-<details>
+<details markdown="1">
 <summary>The true values a run can write</summary>
 
 ## Truth

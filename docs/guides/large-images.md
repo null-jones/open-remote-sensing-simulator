@@ -43,7 +43,7 @@ Try these, in this order:
 
 `ORSS_MEMORY_BUDGET_GB=16` changes the memory limit, if you know the computer can take it.
 
-<details>
+<details markdown="1">
 <summary>What is different in a very large run</summary>
 
 A large run is lit by a first, smaller pass over the image, unless the run states its `surroundings`. Its values then differ a little from those of a run that fits in memory, mostly by a few parts in 10 000 and more with very few samples. `summary.json` says how much, and `"streamed": true`. Details are in [Running a simulation](running.md#time-memory-and-disk).

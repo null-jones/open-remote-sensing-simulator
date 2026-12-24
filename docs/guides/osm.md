@@ -132,7 +132,7 @@ A car, stem or hedge does not stand on a building, water, a road, a path or a pa
 
 **Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then all the assumed trees at once, the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
 
-<details>
+<details markdown="1">
 <summary>Reading extracts</summary>
 
 ## Reading extracts

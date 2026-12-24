@@ -50,7 +50,7 @@ orss data get models --scene scene.yaml       # or --dataset dataset.yaml
 
 It lists them with their size, authors and licences, and asks. Without a network, `ORSS_PUBLISHED_MODELS=off` uses simple shapes instead.
 
-<details>
+<details markdown="1">
 <summary>A gas table of your own</summary>
 
 You do not need one: ORSS brings its table. To build one anyway you need the `gas-table` extra and your own HITRAN account: register (free) at <https://hitran.org>, copy the key from your profile page into `~/.config/orss/hitran_api_key`, and `chmod 600` that file (or set `HITRAN_API_KEY`). Then:

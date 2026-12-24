@@ -62,7 +62,7 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 
 Everything you chose is kept in text files, the *documents*. **Documents** opens them in an editor. Beside a run document you see what the run will record, its layout problems (a click goes to the line) and a plan seen from above. The plan is also reachable from the keyboard: `+`, `-` and `0` zoom it.
 
-<details>
+<details markdown="1">
 <summary>Files changed by hand</summary>
 
 The documents are also files under `documents/` in the project folder. If another program changes one, the Studio shows a banner and does nothing until you decide. **Review** shows the difference:
@@ -72,7 +72,7 @@ The documents are also files under `documents/` in the project folder. If anothe
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>More about the first screen, the car park and the server</summary>
 
 - The stages have addresses: `/p/<project>/view3d`, `/runs`, `/images` and `/documents`. The half-filled circle, top right, changes between light and dark.
