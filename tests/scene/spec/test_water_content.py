@@ -119,9 +119,7 @@ def test_errors_name_the_field_and_what_is_valid(
 )
 def test_beyond_the_fits_is_warned_of(content: dict[str, Any], path: str) -> None:
     found = issues({"content": content})
-    assert [(s, c, p) for s, c, p, _ in found] == [
-        ("warning", IssueCode.APPROXIMATED.value, path)
-    ]
+    assert [(s, c, p) for s, c, p, _ in found] == [("warning", IssueCode.APPROXIMATED.value, path)]
 
 
 def test_within_the_fits_is_not_warned_of() -> None:
@@ -131,5 +129,6 @@ def test_within_the_fits_is_not_warned_of() -> None:
 def test_the_pool_takes_every_preset_and_is_pure_by_default() -> None:
     assert pool() == pool(water="pure_water")
     for preset in WATER_PRESETS:
-        scene = SceneSpec.model_validate(recipe_document("pool", water=preset))
-        assert scene.water is not None and scene.water.preset == preset
+        scene = SceneSpec.model_validate(recipe_document("pool", {"water": preset}).document)
+        assert scene.water is not None
+        assert scene.water.preset == preset

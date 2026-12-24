@@ -9,7 +9,6 @@ from a study.
 """
 
 from collections.abc import Mapping
-
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,8 +33,7 @@ _CLASSES = {
 
 
 _WATERS = {
-    "pure_water": "The water is pure: it absorbs light and scatters it a little, with no "
-    "particles",
+    "pure_water": "The water is pure: it absorbs light and scatters it a little, with no particles",
     "clear_sea": "The water is that of a clear sea",
     "coastal": "The water is coastal, with a little sediment and algae",
     "river_mouth": "The water is brown with sediment, as at a river mouth",
@@ -64,9 +62,7 @@ class PoolParams(BaseModel):
         "green_lake",
         "cyanobacteria_bloom",
         "bog_lake",
-    ] = Field(
-        default="pure_water", description="What is in the water (a preset of water.preset)."
-    )
+    ] = Field(default="pure_water", description="What is in the water (a preset of water.preset).")
 
 
 def _square(half: float) -> list[list[float]]:

@@ -38,10 +38,10 @@ __all__ = [
     "algae_backscatter_fraction",
     "algae_scattering",
     "constituent_optics",
-    "cyanobacteria_absorption",
-    "cyanobacteria_scattering",
     "culture_phycocyanin_ratio",
+    "cyanobacteria_absorption",
     "cyanobacteria_packaging",
+    "cyanobacteria_scattering",
     "dissolved_absorption",
     "illustrative_values",
     "minerals_absorption",
@@ -265,8 +265,8 @@ def cyanobacteria_absorption(
         g = exp(-ln 2 ((wavelength - 625) / 25)^2)
 
     ``C`` chlorophyll-a and ``P`` phycocyanin, mg/m^3; ``k``
-    :func:`cyanobacteria_packaging`, ``r`` :func:`culture_phycocyanin_ratio`. ``a*_culture`` is *Synechococcus* CS-94 of
-    :func:`phytoplankton_table`, with its phycocyanin peak at 624 nm: without
+    :func:`cyanobacteria_packaging`, ``r`` :func:`culture_phycocyanin_ratio`. ``a*_culture`` is
+    *Synechococcus* CS-94 of :func:`phytoplankton_table`, phycocyanin peak at 624 nm: without
     ``phycocyanin_mg_m3`` (None) the water has the culture's own pigments, ``P = r C``. Changing
     ``P`` adds or takes away a bell at 625 nm (Yacobi et al., 2015; the shape is illustrative).
     """
@@ -363,9 +363,7 @@ def constituent_optics(
     if content.chlorophyll_mg_m3 > 0:
         fraction = algae_backscatter_fraction(content.chlorophyll_mg_m3)
         scatterers.append(
-            Scatterer(
-                algae_scattering(grid, content.chlorophyll_mg_m3), particle_phase(fraction)
-            )
+            Scatterer(algae_scattering(grid, content.chlorophyll_mg_m3), particle_phase(fraction))
         )
     if content.cyanobacteria_chlorophyll_mg_m3 > 0:
         scatterers.append(

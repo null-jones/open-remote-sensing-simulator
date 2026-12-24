@@ -17,13 +17,13 @@ from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.terrain import load_terrain
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
-from orss.services.run.water import clarity_sentence
 from orss.services.geometry.instances import instances_of
 from orss.services.geometry.models import GeometryReport, Qualities, QualityCheck, RunSummary
 from orss.services.geometry.plan import draw_plan, ground_shapes, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.material_classes import class_catalog
+from orss.services.run.water import clarity_sentence
 from orss.services.specs.acquisition import effective_acquisition
 from orss.services.specs.crosscheck import (
     RunBundle,

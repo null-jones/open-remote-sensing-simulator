@@ -156,8 +156,8 @@ measured lake, river and coast spectra, with its flagged records left out:
 
 | | ORSS | GLORIA |
 |---|---|---|
-| Rrs(705)/Rrs(665) at 5, 20, 50, 100 mg/m³ of cyanobacteria chlorophyll | 0.65, 0.91, 1.37, 1.93 | medians 0.73, 0.99, 1.38, 1.84; 80 % between 0.61–0.90, 0.83–1.25, 1.06–1.90, 1.38–2.62 |
-| Rrs(865) at 1, 10, 50 mg/L of minerals, 1/sr | 0.00006, 0.0006, 0.0032 | medians 0.0001, 0.0008, 0.0044 |
+| Rrs(705)/Rrs(665) at 5, 20, 50, 100 mg/m³ of cyanobacteria chlorophyll | 0.65, 0.92, 1.37, 1.89 | medians 0.71, 0.99, 1.39, 1.87; 80 % between 0.59–0.84, 0.84–1.23, 1.09–1.91, 1.37–2.61 |
+| Rrs(865) at 1, 10, 50 mg/L of minerals, 1/sr | 0.00006, 0.0006, 0.0032 | medians 0.00007, 0.0008, 0.0044 |
 
 The first row is not an independent test: the strength of the cyanobacteria's absorption was
 chosen with the comparison in view (see the physics notes).

@@ -37,9 +37,9 @@ def _rows(path: Path) -> list[dict[int, str]]:
     with zipfile.ZipFile(path) as book:
         shared = [
             "".join(t.text or "" for t in item.iter(f"{_NS}t"))
-            for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(f"{_NS}si")
+            for item in ET.fromstring(book.read("xl/sharedStrings.xml")).iter(f"{_NS}si")  # noqa: S314
         ]
-        sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))
+        sheet = ET.fromstring(book.read("xl/worksheets/sheet1.xml"))  # noqa: S314 - SHA-256 checked
     rows = []
     for row in sheet.iter(f"{_NS}row"):
         cells: dict[int, str] = {}

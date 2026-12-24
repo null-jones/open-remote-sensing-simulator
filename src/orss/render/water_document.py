@@ -9,8 +9,8 @@ import numpy as np
 from orss.errors import RenderError
 from orss.render.geometry import TriangleMesh
 from orss.render.water import BottomZone, Water
-from orss.render.water_constituents import Constituents, constituent_optics, illustrative_values
 from orss.render.water_column import WaterOptics
+from orss.render.water_constituents import Constituents, constituent_optics, illustrative_values
 from orss.scene.spec.models import ExtrudedPolygon, SceneObject, SceneSpec
 from orss.scene.spec.water import WaterBody
 from orss.scene.spec.water_checks import areas_overlap
@@ -20,11 +20,11 @@ from orss.specs.issues import json_pointer
 __all__ = [
     "OPTICS_NOTE",
     "bottom_materials",
+    "check_above_water",
+    "compile_water",
     "constituents",
     "document_optics",
     "optics_note",
-    "check_above_water",
-    "compile_water",
     "over_water",
 ]
 

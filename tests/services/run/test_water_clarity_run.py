@@ -32,15 +32,19 @@ def test_the_run_and_the_check_say_secchi_depth_and_kd(
     assert record["preset"] == "green_lake"
     assert record["content"]["minerals_mg_l"] == 8.0  # stated
     assert record["content"]["chlorophyll_mg_m3"] == 25.0  # the preset's
-    assert 0.3 < record["secchi_m"] < 4 and 0.5 < record["kd_490_per_m"] < 3
-    assert "Ed(0)/Ed(z)" in record["clarity_method"] and "Lee et al." in record["clarity_method"]
+    assert 0.3 < record["secchi_m"] < 4
+    assert 0.5 < record["kd_490_per_m"] < 3
+    assert "Ed(0)/Ed(z)" in record["clarity_method"]
+    assert "Lee et al." in record["clarity_method"]
     brief = " ".join(done.brief)
-    assert "Secchi depth" in brief and "Kd(490)" in brief
+    assert "Secchi depth" in brief
+    assert "Kd(490)" in brief
     assert "no fluorescence is simulated" in (tmp_path / "out" / "summary.json").read_text("utf-8")
     assert "Clementson" in (tmp_path / "out" / "ATTRIBUTION.md").read_text("utf-8")
 
     notes = " ".join(check_run_file(path).geometry.notes)
-    assert "Secchi depth" in notes and "Kd(490)" in notes
+    assert "Secchi depth" in notes
+    assert "Kd(490)" in notes
 
 
 def test_the_3d_view_shows_the_waters_clarity_and_colour() -> None:

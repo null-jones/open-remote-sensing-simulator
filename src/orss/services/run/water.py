@@ -89,6 +89,7 @@ def fluorescence_note(water: WaterBody, bands_nm: Sequence[float]) -> str | None
         f"real water has is missing ({len(near)} bands from 640 to 700 nm)."
     )
 
+
 _SAID_BY_THE_BRIEF = (
     "water: flat",
     "water: its absorption below 700 nm",

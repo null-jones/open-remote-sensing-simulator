@@ -40,9 +40,10 @@ def gloria() -> dict[str, np.ndarray]:
                 return np.nan
 
         flagged = {r["GLORIA_ID"] for r in rows("GLORIA_qc_flags") if r["Flagged"] == "1"}
-        meta = {r["GLORIA_ID"]: (number(r["Chla"]), number(r["TSS"])) for r in rows(
-            "GLORIA_meta_and_lab"
-        )}
+        meta = {
+            r["GLORIA_ID"]: (number(r["Chla"]), number(r["TSS"]))
+            for r in rows("GLORIA_meta_and_lab")
+        }
         found = [
             (*meta[r["GLORIA_ID"]], *(number(r[f"Rrs_{w}"]) for w in (665, 705, 865)))
             for r in rows("GLORIA_Rrs")
@@ -67,8 +68,10 @@ def test_the_red_edge_ratio_of_a_bloom_is_among_the_measured(
     chlorophyll: float, suspended: float
 ) -> None:
     data = gloria()
-    alike = near(data["chl"], chlorophyll) & (data["tss"] > suspended / 3) & (
-        data["tss"] < suspended * 3
+    alike = (
+        near(data["chl"], chlorophyll)
+        & (data["tss"] > suspended / 3)
+        & (data["tss"] < suspended * 3)
     )
     measured = data["r705"][alike] / data["r665"][alike]
     measured = measured[np.isfinite(measured)]
@@ -82,7 +85,9 @@ def test_the_red_edge_ratio_of_a_bloom_is_among_the_measured(
         dissolved_440_per_m=0.8,
     )
     red, edge = reflectance(water, np.array([665.0, 705.0]))
-    print(f"C={chlorophyll}: {edge / red:.2f}; GLORIA 10-90 % {low:.2f}-{high:.2f}, n={measured.size}")
+    print(  # noqa: T201
+        f"C={chlorophyll}: {edge / red:.2f}; GLORIA 10-90 % {low:.2f}-{high:.2f}, n={measured.size}"
+    )
     assert low < edge / red < high
 
 
@@ -96,5 +101,7 @@ def test_the_near_infrared_of_muddy_water_is_within_twice_the_measured_median(
     assert measured.size > 90
     median = float(np.median(measured))
     ours = float(reflectance(optics(minerals_mg_l=minerals), np.array([865.0]))[0])
-    print(f"{minerals} mg/L: {ours:.2e}; GLORIA median {median:.2e}, n={measured.size}")
+    print(  # noqa: T201
+        f"{minerals} mg/L: {ours:.2e}; GLORIA median {median:.2e}, n={measured.size}"
+    )
     assert median / 2 < ours < median * 2

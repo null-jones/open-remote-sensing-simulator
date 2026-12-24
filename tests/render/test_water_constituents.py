@@ -31,7 +31,9 @@ PURE = {
 WL = np.arange(400.0, 901.0, 10.0)
 
 
-def reflectance(optics: WaterOptics, wavelength_nm: np.ndarray, sun_deg: float = 30.0) -> np.ndarray:
+def reflectance(
+    optics: WaterOptics, wavelength_nm: np.ndarray, sun_deg: float = 30.0
+) -> np.ndarray:
     """Remote sensing reflectance, sr^-1: water-leaving radiance straight up over the
     irradiance on the surface, endlessly deep water, sun alone."""
     _, _, lu = underwater_fields(optics, wavelength_nm, sun_deg, 0.0, 400.0, 0.0, COARSE)
@@ -69,7 +71,9 @@ def test_absorption_and_scattering_add_up() -> None:
     a = together.evaluate(grid)[0] - water_a
     b = together.scattering(grid).sum(axis=0) - water_b
     alone = [optics(**{name: value}) for name, value in parts.items()]
-    assert a == pytest.approx(sum(o.evaluate(grid)[0] - water_a for o in alone), abs=1e-12)
+    # 1e-9: the water's own absorption, up to 10^4 m^-1 in the infrared, is taken away, which
+    # leaves rounding of about 10^-12
+    assert a == pytest.approx(sum(o.evaluate(grid)[0] - water_a for o in alone), abs=1e-9)
     assert b == pytest.approx(
         sum(o.scattering(grid).sum(axis=0) - water_b for o in alone), rel=1e-12, abs=1e-15
     )
@@ -113,7 +117,9 @@ def test_backscattering_fractions_are_those_published() -> None:
 def test_cyanobacteria_backscatter_within_matthews_and_bernard() -> None:
     water = optics(cyanobacteria_chlorophyll_mg_m3=60.0)
     particle = water.scatterers[-1]
-    bb = particle.phase.backscatter_fraction() * np.interp(510.0, water.wavelength_nm, particle.b_per_m)  # type: ignore[union-attr]
+    bb = particle.phase.backscatter_fraction() * np.interp(
+        510.0, water.wavelength_nm, particle.b_per_m
+    )  # type: ignore[union-attr]
     # 0.0039 to 0.0072 m^2 per mg chlorophyll-a at 510 nm (Biogeosciences 10, 8139, 2013)
     assert 0.0039 * 60 <= bb <= 0.0072 * 60
 
@@ -166,13 +172,13 @@ def test_a_bloom_has_the_trough_of_phycocyanin_and_the_peak_in_the_red_edge(
     wavelength = np.arange(580.0, 741.0, 2.0)
     spectrum = reflectance(optics(cyanobacteria_chlorophyll_mg_m3=chlorophyll), wavelength)
     troughs = wavelength[1:-1][(np.diff(spectrum)[:-1] < 0) & (np.diff(spectrum)[1:] > 0)]
-    assert any(615 <= w <= 635 for w in troughs), troughs
+    assert any(620 <= w <= 630 for w in troughs), troughs
     window = (wavelength >= 686) & (wavelength <= 730)
     assert 696 <= wavelength[window][spectrum[window].argmax()] <= 712
-    # algae alone have no phycocyanin: no trough there
+    # algae alone have no phycocyanin: no trough there (chlorophyll c leaves one near 634)
     plain = reflectance(optics(chlorophyll_mg_m3=chlorophyll), wavelength)
     troughs = wavelength[1:-1][(np.diff(plain)[:-1] < 0) & (np.diff(plain)[1:] > 0)]
-    assert not any(615 <= w <= 635 for w in troughs), troughs
+    assert not any(620 <= w <= 630 for w in troughs), troughs
 
 
 def test_the_red_edge_ratio_rises_with_the_bloom() -> None:
@@ -222,9 +228,7 @@ def test_secchi_depth_follows_the_rule_of_poole_and_atkins(content: dict[str, fl
     wavelength = np.arange(400.0, 701.0, 10.0)
 
     def light(depth: float) -> float:
-        ed, _, _ = underwater_fields(
-            water, wavelength, 30.0, depth, 20 * secchi, 0.0, COARSE
-        )
+        ed, _, _ = underwater_fields(water, wavelength, 30.0, depth, 20 * secchi, 0.0, COARSE)
         return float(ed.sum())
 
     k = math.log(light(0.0) / light(secchi)) / secchi

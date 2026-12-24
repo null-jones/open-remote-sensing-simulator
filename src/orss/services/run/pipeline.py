@@ -144,8 +144,8 @@ from orss.services.run.tiles import (
 from orss.services.run.views import FrameViews, frame_views
 from orss.services.run.water import (
     black_bands_note,
-    other_renderer_notes,
     fluorescence_note,
+    other_renderer_notes,
     water_brief,
     water_credit,
     water_record,
@@ -1655,9 +1655,11 @@ def _provenance(
         **(
             {}
             if plan.bundle.scene.water is None
-            else {"water_body": water_record(
+            else {
+                "water_body": water_record(
                     plan.bundle.scene.water, plan.atmosphere.geometry.solar_zenith_deg
-                )}
+                )
+            }
         ),
         **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],

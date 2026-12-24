@@ -218,7 +218,7 @@ Fournier and Forand's function (backscattering 0.0183), the particle that ORSS s
 
 | Check | Result |
 |---|---|
-| `Kd(490)` of sea water with 0.1, 0.5, 1 mg/m³ against Morel and Maritorena (2001), `0.0166 + 0.07242 C^0.68955` (dissolved matter `a(440)` = 0.2 of the algae's) | 0.031, 0.047, 0.061 against 0.031, 0.062, 0.089 (within 35 %) |
+| `Kd(490)` of sea water with 0.1, 0.5, 1 mg/m³ against Morel and Maritorena (2001), `0.0166 + 0.07242 C^0.68955` (dissolved matter `a(440)` = 0.2 of the algae's) | 0.031, 0.046, 0.062 against 0.031, 0.062, 0.089 (within 35 %) |
 | `Z · K`, `K` of broad light from the surface to `Z`, against Poole and Atkins (1929), 1.7 | 1.2 to 2.2 over pure to muddy water (tolerance 1.1 to 2.3) |
 
 Pure water's `Kd(490)` is 0.026 m⁻¹ where Morel's is 0.0166: the illustrative absorption below 700 nm.

@@ -16,9 +16,8 @@ from orss.specs.codes import IssueCode, Severity
 if TYPE_CHECKING:
     import numpy as np
 
-    from orss.scene.spec.water import WaterBody
-
     from orss.scene.spec.models import SceneSpec
+    from orss.scene.spec.water import WaterBody
     from orss.scene.surface.areas import InsideAreas
 
 __all__ = ["areas_overlap", "water_errors", "water_warnings"]
