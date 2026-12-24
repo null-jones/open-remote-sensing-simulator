@@ -63,19 +63,50 @@ Every other term is closer (below 0.03 % at 16 for clear, turbid and albedo-0.99
 - *Tilted bottoms* use `B_z` and `B_x` once the tracer has them (WP-8.9). `P` of a tilted bottom is that of the level depth.
 - No layers in depth, no waves, no Raman scattering, no fluorescence.
 
+## Walls and sloping bottoms (WP-8.9a)
+
+`orss.render.water_bed` holds the bed as one function `D(x, y)`, the depth below the level, m:
+0 beside the water, a zone's depth in a zone, else the rest, level or the plane
+`D = depth_m + tan s ((x, y) - at) . (sin az, cos az)`. All below it is solid. The refracted
+ray, `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth, stops at the first place as deep
+as `D`: on the bed, or on the upright wall where it crosses into a part whose bed is higher. The
+ray to the sun in the water is tested the same way. `water_depth` is the depth there;
+`water_depth_below` is `D` under the point where the view ray meets the surface.
+
+**Light on a surface of unit normal `m`** out of the solid, `m_x` its part towards the sun, from
+the column's level layers at that depth:
+
+    sun:  (m_z B_z + m_x B_x) rho / (1 - s rho),  dark if the sun in the water is behind it
+    sky:  [m_z + (1 - m_z)(1 + rho)/2] B_z(sky) rho / (1 - s rho)
+
+The sun's line is the ADR's (1.4). The sky's `B_x` is 0, so `m.B` alone would leave a wall black
+under the sky, though half the sky's side of it and half the bed light it: the second line gives
+a wall half of a level bed's light and half what a bed of its own reflectance sends up. It is
+exact for a level bed, keeps the white furnace exact at any tilt, and at 20 degrees differs from
+`m_z B_z` by at most 3 % of the light. **Approximate** on walls; a run says so.
+
+**Error against Monte Carlo** (tests, `tests/render/bed_mc.py`): sun only, straight down, bottom
+0.4, 5 m deep, tilted 10° and 20° towards and away from the sun at 30° and 60°, clear and
+coastal water: within 3 % and the noise (standard error below 1 %). Level layers are more than
+15 % off the same bed tilted 20° away from the sun at 30°.
+
+**Left out:** walls do not hide the sky from the bed, nor the bed from walls; light mirrored or
+scattered sideways off walls; the sunlight that the bed reflects onto a wall turned from the sun
+(such a wall has the sky's light only). Water shallower than the slope's corners allow is not
+there.
+
 ## Flat water in the tracer (WP-8.2)
 
-`orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more level `BottomZone(depth_m, material, areas)`; the last has no areas and is the deepest. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
+`orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more `BottomZone(depth_m, material, areas)`; the last has no areas and is the rest, which may slope. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
 
 - The ground plane is the water surface inside the outline. A camera ray writes the reflection (the mirrored sky at both angle nodes, with no noise on open water, or a path onward where an object is mirrored) and the light from below for every depth node, direction node and bottom spectrum, summed by pixel. After a bounce a path takes one of the two parts, and below the surface one node and one bottom spectrum. The sun's disc seen through mirrors is written for every such path, without that choice.
 - The bounces between bottom and surface are exact: a history of light from the bottom holds the symbol of `B` at a depth and direction node and the symbol of `ρ/(1 − sρ)` for that depth node and bottom spectrum.
-- The refracted ray (index 1.34) reaches the bottom at `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth. A step is taken where the ray reaches its depth inside its area; upright step faces are not there.
-- The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the up-sun ray must cross the surface inside it. The sky on the bottom is that of endless water.
-- Beyond the outline (under the bank) the bottom goes on as at the nearest point of the outline: same depth, same material (`orss.render.water_bank`). The view ray and the depth truth both use it. There are no walls.
+- The refracted ray (index 1.34) travels `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth and stops on the bed or a wall (above).
+- The sun reaches a bottom point up the refracted ray to the surface, then in air: walls, steps and objects block the first stretch, objects the second. The sky on the bottom is that of endless water.
 - The truth's `shadow_fraction` over water is that of the water's **surface**, not of the bottom: a bottom in a shadow under a sunlit surface counts as lit.
 - Objects below the surface are not seen through it (a note says so).
 - Water that scatters also writes the path light `P`: it needs no bottom spectrum and is there over any depth. Under the sun it is on the full grid of directions, whose symbols (60 × 435) come after the bounces; under the sky it has nodes of `|u|`.
-- Not in yet: waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
+- Not in yet: waves, whitecaps, shadows at depth nodes, gridded depths, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
 - The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.
 - **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it; `estimate_render` and the number of tiles traced at once add it. Water that scatters adds up to 80 pairs a pixel (`scatters=True`) and 26 100 rows of spectra (29 784 water rows in all for one bottom spectrum, of 65 535 symbols; about 100 MB of table for a tile at 421 wavelengths, and about 60 MB for each cached column). Measured (128 × 128, 64 samples, 421 wavelengths, one sky basis, two runs): peak 1.2 to 1.6 GB for pure water and 1.3 GB for turbid, against 0.91 to 0.97 GB without scattering and 0.72 to 0.75 GB dry. Trace 12 to 19 s against 6 to 8 s. The first tile shaded waits 9 to 17 s for the solver and its table, later ones 0.4 to 1.1 s. The machine was loaded (load average 30 to 50), so times are upper figures.
 
@@ -94,7 +125,7 @@ Errors of the renderer against a Monte Carlo of the scientific review, sun 40° 
 | Ship above the water, sun 30° | within 0.2 % | | +2 to +16 % beside the hull | close under the hull up to twice the truth, or light where the truth is black |
 | Under a bridge 4 m up | within 0.2 % | | +5 to +13 % | at one point light where the truth is black |
 
-The causes: the walls do not light or hide the bottom (only the sun is tested there), the sky on the bottom is endless water's, and sunlight mirrored by the surface onto a wall or hull is left out (of the direct light on a wall facing the sun, the share `F` of the sun's zenith angle is missing: 2.2 % at 30°, 2.8 % at 45°, 6 % at 60°, 13 % at 70°, 35 % at 80°).
+These figures were taken before walls were traced (WP-8.9a), with the wall's own light left out of the bottom's. The causes: the walls do not light or hide the bottom (only the sun is tested there), the sky on the bottom is endless water's, and sunlight mirrored by the surface onto a wall or hull is left out (of the direct light on a wall facing the sun, the share `F` of the sun's zenith angle is missing: 2.2 % at 30°, 2.8 % at 45°, 6 % at 60°, 13 % at 70°, 35 % at 80°).
 
 **Polarisation** is ignored. The reflected sky is wrong by the product of the sky's polarisation and the difference of the two Fresnel reflectances. Estimate for a single Rayleigh sky of maximum polarisation 0.8 (0.5 in brackets), over the azimuths, error of the reflected sky:
 

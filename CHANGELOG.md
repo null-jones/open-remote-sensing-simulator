@@ -17,10 +17,12 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- Water has walls: at its outline and at every step between bottom zones. A slanted view stops on them where before it passed under a step to the deepest bottom, or under the bank, so pixels near steps and edges, their `water_depth` and their radiance, and the shadows on the bottom beside steps, differ. A level pool away from its edges and steps gives the same bytes; a scene document's hash is unchanged.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere with 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change. `us_standard_1976`, runs without a gas table and the surface pressure are unchanged.
 
 ### Added
 
+- A sloping bottom of water: `bottom.depth: {type: slope, depth_m, at_m, slope_deg, down_toward_deg}`, and `bottom.wall_material` for the walls.
 - `detector.pattern_seed` in a sensor document: which specimen of the sensor, so which fixed pattern.
