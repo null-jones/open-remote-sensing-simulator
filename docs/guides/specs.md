@@ -414,7 +414,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
 | `seed` | Seed for random surfaces and per-object draws, default 0 |
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
-| `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
+| `objects` | By object id, at most 5000; 250 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
 | `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
 | `water` | A level body of water over a bottom, pure or with things in it ([water](water.md)). Without it there is no water |
@@ -810,7 +810,7 @@ scatter:
 
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
-Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 250 000 objects and copies (above 99 999 copies the numbers in the names grow a digit, and a scatter id of 58 characters is refused). A run of so many is limited by the renderer and by planning, which still make an object for every copy: 200 000 spheres took 41 s and 2.2 GB for an image of 128 x 96 pixels.
 
 #### Trees on grass, not on paths and roofs
 

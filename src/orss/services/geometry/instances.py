@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from numpy.typing import NDArray
 
+from orss.scene.copies import Expansion
 from orss.scene.footprints import Rings, to_world
 from orss.scene.placement import Placement
 from orss.scene.polygon import make_polygon
@@ -19,6 +20,7 @@ from orss.scene.spec.models import (
     Box,
     Cylinder,
     ExtrudedPolygon,
+    Geometry,
     Mesh,
     Plane,
     SceneSpec,
@@ -132,31 +134,43 @@ def seated(items: Instances, seats: Mapping[str, Placement]) -> Instances:
     )
 
 
-def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instances:
+def _solid(
+    g: Geometry, mesh_bounds: Mapping[str, Bounds]
+) -> tuple[int, tuple[float, float, float], tuple[float, float, float]] | None:
+    """Kind, half sides and centre offset of a shape that is not an extruded polygon, before
+    scaling; ``None`` for a mesh without bounds."""
+    offset = (0.0, 0.0, 0.0)
+    if isinstance(g, Box):
+        kind, half = BOX, (g.size_m[0] / 2, g.size_m[1] / 2, g.size_m[2] / 2)
+    elif isinstance(g, Plane):
+        kind, half = PLANE, (g.size_m[0] / 2, g.size_m[1] / 2, 0.0)
+    elif isinstance(g, Sphere):
+        kind, half = SPHERE, (g.radius_m, g.radius_m, g.radius_m)
+    elif isinstance(g, Cylinder):
+        kind, half = CYLINDER, (g.radius_m, g.radius_m, g.height_m / 2)
+    elif isinstance(g, Mesh) and g.path in mesh_bounds:
+        low, high = mesh_bounds[g.path]
+        kind = MESH
+        half = ((high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2)
+        offset = ((high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2)
+    else:
+        return None
+    return kind, half, offset
+
+
+def instances_of(scene: SceneSpec | Expansion, mesh_bounds: Mapping[str, Bounds]) -> Instances:
     """The objects of an expanded scene. Meshes without bounds are left out."""
-    names: list[str] = []
-    things: list[str] = []
-    classes: list[str] = []
-    kinds: list[int] = []
-    rows: list[tuple[float, ...]] = []
-    local_outlines: dict[int, Rings] = {}
-    for name, obj in scene.objects.items():
+    expansion = scene if isinstance(scene, Expansion) else Expansion.of(scene)
+    total = len(expansion)
+    # by the expansion's index; put in the order of the objects at the end
+    kinds = np.full(total, -1, dtype=np.int8)
+    every = np.zeros((total, 15))
+    classes = np.empty(total, dtype=object)
+    things = np.empty(total, dtype=object)
+    outlined: dict[int, Rings] = {}
+    for index, (name, obj) in enumerate(expansion.written.objects.items()):
         g, t = obj.geometry, obj.transform
-        offset = (0.0, 0.0, 0.0)
-        if isinstance(g, Box):
-            kind, half = BOX, (g.size_m[0] / 2, g.size_m[1] / 2, g.size_m[2] / 2)
-        elif isinstance(g, Plane):
-            kind, half = PLANE, (g.size_m[0] / 2, g.size_m[1] / 2, 0.0)
-        elif isinstance(g, Sphere):
-            kind, half = SPHERE, (g.radius_m, g.radius_m, g.radius_m)
-        elif isinstance(g, Cylinder):
-            kind, half = CYLINDER, (g.radius_m, g.radius_m, g.height_m / 2)
-        elif isinstance(g, Mesh) and g.path in mesh_bounds:
-            low, high = mesh_bounds[g.path]
-            kind = MESH
-            half = ((high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2)
-            offset = ((high[0] + low[0]) / 2, (high[1] + low[1]) / 2, (high[2] + low[2]) / 2)
-        elif isinstance(g, ExtrudedPolygon):
+        if isinstance(g, ExtrudedPolygon):
             shape = make_polygon(g.outer_m, g.holes_m)
             west, south = shape.ring(0).min(axis=0).tolist()
             east, north = shape.ring(0).max(axis=0).tolist()
@@ -166,20 +180,49 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
                 (west, south, _), (east, north, top) = g.extent_m
             half = ((east - west) / 2, (north - south) / 2, (top - g.base_m) / 2)
             offset = ((east + west) / 2, (north + south) / 2, (top + g.base_m) / 2)
-            local_outlines[len(names)] = Rings.of(*(shape.ring(k) for k in range(shape.rings)))
+            outlined[index] = Rings.of(*(shape.ring(k) for k in range(shape.rings)))
+        elif (solid := _solid(g, mesh_bounds)) is not None:
+            kind, half, offset = solid
         else:
             continue
-        names.append(name)
-        things.append(obj.group or name)
-        classes.append(obj.semantic_class)
-        kinds.append(kind)
-        rows.append((*t.translation_m, *t.rotation_deg, *t.scale, *half, *offset))
-    data = np.array(rows, dtype=np.float64).reshape(len(rows), 15)
+        kinds[index] = kind
+        every[index] = (*t.translation_m, *t.rotation_deg, *t.scale, *half, *offset)
+        classes[index] = obj.semantic_class
+        things[index] = obj.group or name
+    first = len(expansion.written.objects)
+    names = expansion.index_names
+    for entry in expansion.entries:
+        for number, choice in enumerate(entry.choices):
+            chosen = np.flatnonzero(entry.choice == number)
+            if not len(chosen) or (solid := _solid(choice.geometry, mesh_bounds)) is None:
+                continue
+            kind, half, offset = solid
+            at = first + chosen
+            kinds[at] = kind
+            every[at, 0] = entry.x_m[chosen]
+            every[at, 1] = entry.y_m[chosen]
+            every[at, 2] = entry.z_m[chosen]
+            every[at, 5] = entry.heading_deg[chosen]
+            every[at, 6:9] = entry.scale[chosen, None]
+            every[at, 9:12] = half
+            every[at, 12:15] = offset
+            classes[at] = choice.semantic_class
+            for k in at.tolist():
+                things[k] = names[k]
+        first += len(entry)
+
+    order = np.array(expansion.order, dtype=np.intp)
+    order = order[kinds[order] >= 0]
+    data = every[order]
+    kind_array = kinds[order]
+    local_outlines = {
+        k: outlined[index] for k, index in enumerate(order.tolist()) if index in outlined
+    }
+    kept = tuple(names[index] for index in order.tolist())
     translation, turns, scale = data[:, 0:3], data[:, 3:6], data[:, 6:9]
     half_array = data[:, 9:12] * scale
     rotation = _rotations(turns)
     center = translation + np.einsum("nij,nj->ni", rotation, data[:, 12:15] * scale)
-    kind_array = np.array(kinds, dtype=np.int8)
 
     extent = np.einsum("nij,nj->ni", np.abs(rotation), half_array)
     squared = (rotation * half_array[:, None, :]) ** 2
@@ -192,7 +235,7 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
 
     even = np.isclose(half_array[:, 0], half_array[:, 1])
     upright = np.abs(rotation[:, 2, 2]) > 1 - 1e-9
-    radius = np.full(len(names), np.nan)
+    radius = np.full(len(kept), np.nan)
     is_round = (cylinder & upright & even) | (
         sphere & even & np.isclose(half_array[:, 0], half_array[:, 2])
     )
@@ -206,15 +249,15 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
         if upright[k]
     }
     return Instances(
-        tuple(names),
-        tuple(classes),
+        kept,
+        tuple(classes[order].tolist()),
         kind_array,
         center,
         rotation,
         half_array,
         extent,
         radius,
-        tuple(things),
+        tuple(things[order].tolist()),
         translation,
         outlines,
     )

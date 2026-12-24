@@ -12,6 +12,7 @@ No version has been released yet. This is what ORSS does so far.
 - On terrain, ground cover can follow wetness, slope or height from the elevation file: lusher hollows, barer ridges, scree on steep faces, and scattered trees can keep to such layers. Level water is left out of the ranking.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
 - A first comparison with a satellite: at one flat desert site on one day, ORSS was 0 to 4 % brighter than Sentinel-2B in the ten bands that were judged ([how, and what it does not show](docs/science/trust.md#one-real-place-seen-by-a-satellite)).
+- Scenes with up to 250,000 scattered copies (20,000 before); checking them takes less than half the time and memory.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
