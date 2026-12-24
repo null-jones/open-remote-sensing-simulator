@@ -22,8 +22,10 @@ box on the ground). Planes, and meshes flatter than 1 cm, are painted patches
 and not obstacles. They are found through :mod:`orss.scene.obstacle_index`.
 
 ``on`` and ``not_on`` name hard-edged layers of the ground's material
-(:mod:`orss.scene.scatter_ground`): a copy stands only where its whole footprint is on allowed
-ground. With ``density_per_ha`` the places are drawn over the whole region and those off the
+(:mod:`orss.scene.scatter_ground`): a copy stands only where what of it touches the ground
+(:mod:`orss.scene.contact`) is on allowed ground. Spacing and keeping clear of objects use the
+whole footprint. With ``density_per_ha`` the places are drawn over the whole region and those off
+the
 allowed ground are dropped, so the density on that ground is the one asked for; with ``count``
 and in rows other places are tried instead.
 
@@ -37,8 +39,8 @@ Entries are placed in id order. Positions, angles and scales are rounded to
 entry where they were (in both layouts).
 
 Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
-:data:`MAX_CHECKS` distance comparisons per scene (looking at the ground counts as
-comparisons too).
+:data:`MAX_CHECKS` distance comparisons per scene. Looking at the ground has a budget of its own,
+:data:`MAX_GROUND_CHECKS`: it costs far more than a comparison and grows with the copies.
 """
 
 import dataclasses
@@ -49,6 +51,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from orss.errors import SpecValidationError
+from orss.scene.contact import CONTACT_HEIGHT_M
 from orss.scene.obstacle_index import ObstacleIndex
 from orss.scene.spec.common import polygon_area_m2
 from orss.scene.spec.models import (
@@ -98,6 +101,9 @@ MAX_ATTEMPTS = 600_000
 """Most placement attempts for one scene."""
 MAX_CHECKS = 20_000_000
 """Most distance comparisons for one scene (a few seconds of work)."""
+MAX_GROUND_CHECKS = 80_000_000
+"""Most looking at the ground for one scene, in :mod:`orss.scene.scatter_ground`'s units:
+about four times what 20 000 copies on soft ground need (about a minute at worst)."""
 _ATTEMPTS_PER_COPY = 200
 _ATTEMPTS_FLOOR = 5_000
 _MAX_DISC_PACKING = math.pi / math.sqrt(12)
@@ -181,6 +187,29 @@ class _Shape:
             min(bare_b.distance(x, y) for x, y in a), min(bare_a.distance(x, y) for x, y in b)
         )
         return gap < reach
+
+
+def _contact_shape(
+    geometry: Geometry,
+    meshes: MeshBounds,
+    x: float,
+    y: float,
+    heading_deg: float,
+    scale: float,
+) -> "_Shape | None":
+    """What of a copy stands on the ground (:mod:`orss.scene.contact`); ``None`` for a mesh
+    whose extent is not known."""
+    if isinstance(geometry, Sphere):
+        radius, height = geometry.radius_m * scale, CONTACT_HEIGHT_M
+        if radius > height:  # its widest cross-section below that height
+            radius = math.sqrt(height * (2 * radius - height))
+        return _Shape(x, y, 0.0, 0.0, radius)
+    if isinstance(geometry, Mesh):
+        contact = getattr(meshes.get(geometry.path), "contact", None)
+        if contact is not None:
+            low, high = ([v * scale for v in corner] for corner in contact.box(scale))
+            return _placed_shape(low, high, x, y, heading_deg)
+    return _copy_shape(geometry, meshes, x, y, heading_deg, scale)
 
 
 def _placed_shape(
@@ -394,7 +423,13 @@ class _Placer:
     obstacles: list[_Shape]
     checks: int = 0
     """Distance comparisons left to make, counted down from :data:`MAX_CHECKS`."""
+    ground_checks: int = dataclasses.field(default_factory=lambda: MAX_GROUND_CHECKS)
+    """Looking at the ground left, counted down from :data:`MAX_GROUND_CHECKS`."""
     index: ObstacleIndex = dataclasses.field(init=False)
+
+    def spent(self) -> bool:
+        """Whether either budget is used up."""
+        return self.checks <= 0 or self.ground_checks <= 0
 
     def __post_init__(self) -> None:
         boxes = [(o.x, o.y, _reach(o)) for o in self.obstacles]
@@ -603,17 +638,17 @@ class _Job:
         scale: float,
         placer: "_Placer",
     ) -> bool:
-        """Whether a copy's footprint is all on ground where the entry allows copies. A mesh
-        of unknown size (checking a document alone) is judged at its origin only."""
+        """Whether what of a copy stands on the ground is all where the entry allows copies.
+        A mesh of unknown size (checking a document alone) is judged at its origin only."""
         if self.ground is None:
             return True
-        shape = _copy_shape(geometry, self.meshes, x, y, heading, scale)
+        shape = _contact_shape(geometry, self.meshes, x, y, heading, scale)
         if shape is None:
             shape = _Shape(x, y, 0.0, 0.0, 0.0)
         allowed, cost = self.ground.allows(
             shape.x, shape.y, shape.half_x, shape.half_y, shape.radius, shape.cos, shape.sin
         )
-        placer.checks -= cost
+        placer.ground_checks -= cost
         return allowed
 
 
@@ -646,7 +681,7 @@ def _random(
         # When thinning, the first place in the region decides by its ground alone whether the
         # copy exists; spacing and obstacles only move it about the allowed ground.
         first, drop = thin, False
-        while point is None and attempts > 0 and placer.checks > 0:
+        while point is None and attempts > 0 and not placer.spent():
             attempts -= 1
             candidate = job.area.point(float(rng.random()), float(rng.random()))
             if candidate is None:
@@ -714,7 +749,7 @@ def _rows(
     taken: list[tuple[float, float]] = []
     weights = [c.weight for c in job.entry.choices]
     for px, py in places:
-        if len(copies) >= limit or placer.checks <= 0:
+        if len(copies) >= limit or placer.spent():
             break
         # Every place draws the same numbers, so changing one setting moves nothing else.
         empty, which, turn, size, jx, jy, jr = (float(u) for u in job.rng.random(7))
@@ -882,9 +917,13 @@ def _place(
         if isinstance(layout, RowsLayout):
             wanted = entry.count
             copies = _rows(job, layout, row_places[name], placer, wanted or room + 1)
-            if placer.checks <= 0 or len(copies) < (wanted or 1):
+            if placer.spent() or len(copies) < (wanted or 1):
                 problems.append(
-                    _rows_full(name, len(copies), wanted, len(row_places[name]), placer, job.ground)
+                    _ground_spent(name)
+                    if placer.ground_checks <= 0
+                    else _rows_full(
+                        name, len(copies), wanted, len(row_places[name]), placer, job.ground
+                    )
                 )
                 return {}, problems
             if len(copies) > room:
@@ -897,7 +936,9 @@ def _place(
             budget += left  # unused attempts go to later entries
             if len(copies) + dropped < counts[name]:
                 problems.append(
-                    _too_full(
+                    _ground_spent(name)
+                    if placer.ground_checks <= 0
+                    else _too_full(
                         name, len(copies), counts[name], areas[name], spacings[name], job.ground
                     )
                 )
@@ -941,6 +982,15 @@ def _none_on_ground(name: str, entry: Scatter, wanted: int) -> Problem:
         f"places no copy: none of {wanted} drawn places had the whole footprint on allowed "
         "ground; check that the region reaches that ground and that it is wider than a copy",
         severity=Severity.WARNING,
+    )
+
+
+def _ground_spent(name: str) -> Problem:
+    return Problem(
+        ("scatter", name),
+        IssueCode.TOO_MANY,
+        "looking at the ground for this many copies is too much work; use fewer copies, a "
+        "smaller region or fewer layers in on/not_on",
     )
 
 

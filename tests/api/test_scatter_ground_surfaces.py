@@ -32,9 +32,9 @@ def park() -> str:
 
 BROKEN = {
     "unknown layer": ("on: [lawn]", "on: [meadow]"),
-    "soft layer": (
+    "faint layer": (
         "masks: [{type: inside_areas, lines:",
-        "coverage: 0.5\n        masks: [{type: inside_areas, lines:",
+        "coverage: 0.4\n        masks: [{type: inside_areas, lines:",
     ),
     "too full": ("density_per_ha: 150", "count: 9000"),
 }

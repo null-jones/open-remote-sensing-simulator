@@ -1,7 +1,7 @@
 """WP-2.11c criterion 3: ``on`` and ``not_on`` name layers of the ground.
 
 The oracle is geometry written out here: the lawn and the path are rectangles, so where a
-round copy of radius r stands wholly on allowed ground is the lawn eroded by r less the path
+round foot of radius r stands wholly on allowed ground is the lawn eroded by r less the path
 grown by r.
 """
 
@@ -58,7 +58,7 @@ def scene(
     entry: dict[str, Any], layers: list[dict[str, Any]] | None = None, seed: int = 0, **extra: Any
 ) -> dict[str, Any]:
     tree = {
-        "geometry": {"type": "sphere", "radius_m": R},
+        "geometry": {"type": "cylinder", "radius_m": R, "height_m": 2.0},
         "material": "grass",
         "semantic_class": "tree",
     }
@@ -195,7 +195,7 @@ def test_wp_2_11c_3_the_footprint_not_the_origin_is_judged() -> None:
         assert on_lawn_not_path(corners, 0.0, 1e-6).all()
 
 
-def test_wp_2_11c_3_a_hard_layer_above_hides_the_one_below_but_paint_and_stains_do_not() -> None:
+def test_wp_2_11c_3_an_area_layer_above_hides_the_one_below_but_paint_and_stains_do_not() -> None:
     hedge = blend(
         "bed", "soil", {"type": "inside_polygon", "polygon_m": rectangle(-30, -20, 0, 20)}
     )
@@ -205,7 +205,13 @@ def test_wp_2_11c_3_a_hard_layer_above_hides_the_one_below_but_paint_and_stains_
         "material": "gravel",
         "strokes": [{"type": "segment", "start_m": [5, -20], "end_m": [5, 20], "width_m": 0.5}],
     }
-    stains = {"type": "noise", "name": "stains", "material": "soil", "coverage": 0.4}
+    stains = {
+        "type": "spots",
+        "name": "stains",
+        "material": "soil",
+        "density_per_m2": 0.2,
+        "diameter_m": [0.5, 2.0],
+    }
     found = centres(scene({"count": 80, "on": ["lawn"]}, [LAYERS[0], hedge, lines, stains]))
     assert (found[:, 0] >= R - TOLERANCE_M).all()  # not under the bed
     assert (np.abs(found[:, 0] - 5) < 0.25 + R).any()  # across the painted line
@@ -271,30 +277,55 @@ def test_wp_2_11c_3_every_hard_kind_of_layer_can_be_named(kind: str) -> None:
 
 
 SOFT = {
-    "noise": ({"type": "noise", "material": "soil", "coverage": 0.3}, "layers.2.softness"),
-    "noise spread": (
-        {"type": "noise", "material": "soil", "coverage": 0.3, "spread": 1.0},
-        "layers.2.spread",
-    ),
-    "blend": ({**blend("x", "soil", None), "coverage": 0.5}, "layers.2.coverage"),
-    "patches": (
-        {"type": "patches", "material": "soil", "coverage": 0.2, "edge_m": 0.1},
-        "layers.2.edge_m",
-    ),
-    "markings": ({**HARD["markings"], "wear": 0.3}, "layers.2.wear"),
-    "paths": ({**HARD["paths"], "softness_m": 0.3}, "layers.2.softness_m"),
-    "spots": ({**HARD["spots"], "core": 0.3}, "layers.2.core"),
-    "fading mask": (
-        blend(
+    "noise": {"type": "noise", "material": "soil", "coverage": 0.3},
+    "noise spread": {"type": "noise", "material": "soil", "coverage": 0.3, "spread": 1.0},
+    "blend": {
+        **blend(
             "x",
             "soil",
-            {"type": "near_polyline", "polylines_m": [[[0, 0], [1, 0]]], "distance_m": 2.0},
+            {"type": "inside_polygon", "polygon_m": [[0, 0], [5, 0], [5, 5]]},
         ),
-        "layers.2.masks.0.fade_m",
+        "coverage": 0.5,
+    },
+    "patches": {"type": "patches", "material": "soil", "coverage": 0.2, "edge_m": 0.1},
+    "markings": {**HARD["markings"], "wear": 0.6},
+    "paths": {**HARD["paths"], "softness_m": 0.3, "strength": 0.5},
+    "spots": {**HARD["spots"], "core": 0.3, "softness": 0.6},
+    "fading mask": blend(
+        "x",
+        "soil",
+        {"type": "near_polyline", "polylines_m": [[[-20, 10], [20, 10]]], "distance_m": 2.0},
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", SOFT)
+def test_wp_2_11c_3_soft_layers_can_be_named(kind: str) -> None:
+    layers = [*LAYERS, {**SOFT[kind], "name": "named"}]
+    result = expand_scatter(spec(scene({"count": 3, "not_on": ["named"]}, layers)))
+    assert len(result.objects) == 3
+
+
+NEVER = {
+    "noise strength": (
+        {"type": "noise", "material": "soil", "coverage": 0.3, "strength": 0.4},
+        "layers.2.strength",
+    ),
+    "noise spread": (
+        {"type": "noise", "material": "soil", "coverage": 0.01, "spread": 10.0},
+        "layers.2.spread",
+    ),
+    "noise empty": ({"type": "noise", "material": "soil", "coverage": 0.0}, "layers.2.coverage"),
+    "blend": ({**blend("x", "soil", None), "coverage": 0.45}, "layers.2.coverage"),
+    "paths": ({**HARD["paths"], "strength": 0.45}, "layers.2.strength"),
+    "spots": ({**HARD["spots"], "strength": [0.1, 0.4]}, "layers.2.strength"),
+    "patches": (
+        {"type": "patches", "material": "soil", "coverage": 0.2, "strength": [0.3, 0.45]},
+        "layers.2.strength",
     ),
     "its own copies": (
         blend("x", "soil", {"type": "near_objects", "semantic_classes": ["tree"]}),
-        "layers.2.masks.0.semantic_classes",
+        "layers.2.masks.0",
     ),
 }
 
@@ -306,14 +337,15 @@ def problems_of(document: dict[str, Any]) -> list[tuple[str, str, str]]:
     ]
 
 
-@pytest.mark.parametrize("kind", SOFT)
-def test_wp_2_11c_3_soft_layers_are_refused_with_path_and_what_would_be_valid(kind: str) -> None:
-    layer, field = SOFT[kind]
+@pytest.mark.parametrize("kind", NEVER)
+def test_wp_2_11c_3_layers_that_cannot_hold_copies_are_refused_with_field_and_reason(
+    kind: str,
+) -> None:
+    layer, field = NEVER[kind]
     document = scene({"count": 3, "not_on": ["named"]}, [*LAYERS, {**layer, "name": "named"}])
     [(path, code, message)] = problems_of(document)
     assert (path, code) == ("scatter.trees.not_on.0", "invalid_value")
     assert f"materials.yard.{field}" in message
-    assert "hard" in message
     with pytest.raises(SpecValidationError):
         expand_scatter(spec(document))
 

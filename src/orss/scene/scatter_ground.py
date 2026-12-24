@@ -1,13 +1,13 @@
 """Where the ground's layers let scattered copies stand (``on`` and ``not_on``).
 
-``on`` and ``not_on`` name layers of the ground's material. A named layer must have hard
-edges, so that every point of the ground either has it or not. A layer *shows* at a point where
-it covers it and no higher hard area layer (``blend``, ``noise``, ``patches``, ``paths``) does.
-Cracks, markings and spots are drawn on the ground and hide nothing, nor do soft layers (wear,
-stains, tints): they do not change what ground it is. Where no layer shows, the base does; it
-has no name, so it is allowed unless ``on`` is given.
+``on`` and ``not_on`` name layers of the ground's material. A layer *shows* at a point where
+its coverage (strength, softness and fades included) is at least :data:`SHOWS_AT` and no higher
+area layer (``blend``, ``noise``, ``patches``, ``paths``) covers as much. Cracks, markings and
+spots are drawn on the ground and hide nothing: they do not change what ground it is. Where no
+layer shows, the base does; it has no name, so it is allowed unless ``on`` is given.
 
-A copy is allowed only if its **whole footprint** is allowed. The footprint is looked at in
+A copy is allowed only if **what of it stands on the ground** (:mod:`orss.scene.contact`) is
+all allowed. That outline is looked at in
 points at most :data:`SAMPLE_M` apart (farther only for footprints above
 ``MAX_SAMPLES * SAMPLE_M**2``), its edge included; a strip of other ground narrower than that
 can pass between them.
@@ -30,10 +30,7 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     MarkingsLayer,
     Mask,
-    NearEdgeMask,
-    NearFootprintsMask,
     NearObjectsMask,
-    NearPolylineMask,
     NoiseLayer,
     OfLayerMask,
     PatchesLayer,
@@ -41,10 +38,21 @@ from orss.scene.spec.surfaces import (
     SpotsLayer,
 )
 from orss.scene.surface import CoverageField
+from orss.scene.surface.fields import spread_peak
 from orss.specs.base import Problem
 from orss.specs.codes import IssueCode
 
-__all__ = ["MAX_SAMPLES", "SAMPLE_M", "GroundRule", "footprint_points", "ground_rules"]
+__all__ = [
+    "MAX_SAMPLES",
+    "SAMPLE_M",
+    "SHOWS_AT",
+    "GroundRule",
+    "footprint_points",
+    "ground_rules",
+]
+
+SHOWS_AT = 0.5
+"""A layer is at a point where its coverage is at least this."""
 
 SAMPLE_M = 0.25
 """The footprint of a copy is looked at in points no farther apart than this, metres."""
@@ -54,72 +62,62 @@ _CALL_COST = 200
 """What one evaluation of a layer costs, in distance comparisons, beside its points."""
 
 
-def _soft(layer: Layer) -> list[tuple[str, str]]:
-    """Why a layer's own coverage is not only 0 or 1: ``(field, what it must be)``."""
-    found: list[tuple[str, str]] = []
+def _never(layer: Layer) -> list[tuple[str, str]]:
+    """Why a layer's coverage can never reach :data:`SHOWS_AT`: ``(field, reason)``; empty if
+    it can, or if only its pattern could tell."""
+    half = SHOWS_AT
 
-    def need(field: str, ok: bool, wanted: str) -> None:
-        if not ok:
-            found.append((field, wanted))
+    def below(field: str, value: object) -> list[tuple[str, str]]:
+        return [(field, f"is {value}, so it never covers {half}; give at least {half}")]
+
+    def none(field: str) -> list[tuple[str, str]]:
+        return [(field, "is 0, so the layer is nowhere")]
 
     if isinstance(layer, BlendLayer):
-        need("coverage", layer.coverage in (0.0, 1.0), "1")
-    elif isinstance(layer, NoiseLayer):
-        need("strength", layer.strength == 1.0, "1")
-        if layer.coverage not in (0.0, 1.0):
-            need("softness", layer.softness == 0.0 or layer.spread > 0.0, "0")
-            need("spread", layer.spread == 0.0, "0")
-    elif isinstance(layer, PatchesLayer):
-        need("strength", layer.strength == (1.0, 1.0), "[1, 1]")
-        need("edge_m", layer.edge_m == 0.0, "0")
-    elif isinstance(layer, MarkingsLayer):
-        need("wear", not layer.wear, "0")
-        need("paint_left", layer.paint_left in (None, 1.0), "1, or left out")
-    elif isinstance(layer, PathsLayer):
-        need("softness_m", layer.softness_m == 0.0, "0")
-        need("strength", layer.strength == 1.0, "1")
-        need("patchiness", layer.patchiness == 0.0, "0")
-        need("fade_m", layer.fade_m == 0.0, "0")
-        need("vary", layer.vary == 0.0, "0")
-    elif isinstance(layer, SpotsLayer):
-        need("softness", layer.softness == 0.0, "0")
-        need("strength", layer.strength == (1.0, 1.0), "[1, 1]")
-        need("core", layer.core == 0.0, "0")
-        need("edge_m", layer.edge_m == 0.0, "0")
-        need("droplets", layer.droplets == 0, "0")
-    else:
-        assert isinstance(layer, CracksLayer)  # noqa: S101 - cracks are always hard
-    return found
+        return below("coverage", layer.coverage) if layer.coverage < half else []
+    if isinstance(layer, NoiseLayer):
+        if layer.coverage == 0.0:
+            return none("coverage")
+        if layer.strength < half:
+            return below("strength", layer.strength)
+        if layer.spread > 0.0 and layer.cluster is None and layer.modulation is None:
+            most = layer.strength * spread_peak(layer.coverage, layer.spread)
+            if most < half:
+                return [
+                    (
+                        "spread",
+                        f"is {layer.spread} at coverage {layer.coverage} and strength "
+                        f"{layer.strength}, so it never covers more than {most:.2g}; lower spread "
+                        "or raise coverage",
+                    )
+                ]
+        return []
+    if isinstance(layer, PathsLayer):
+        return below("strength", layer.strength) if layer.strength < half else []
+    if isinstance(layer, PatchesLayer | SpotsLayer):
+        if layer.strength[1] < half:
+            return below("strength", list(layer.strength))
+        if layer.density_per_m2 == 0.0:
+            return none("density_per_m2")
+        if isinstance(layer, PatchesLayer):
+            return none("coverage") if layer.coverage == 0.0 else []
+        return none("share") if layer.share == 0.0 else []
+    if isinstance(layer, CracksLayer):
+        return none("area_fraction") if layer.area_fraction == 0.0 else []
+    return []  # markings keep some paint however worn
 
 
-def _mask_faults(
-    mask: Mask, surface: LayeredMaterial, scattered: frozenset[str]
-) -> list[tuple[str, str]]:
-    """Why a mask cannot bound a named layer: ``(field, what is wrong)``."""
+def _circular(mask: Mask, surface: LayeredMaterial, scattered: frozenset[str]) -> list[str]:
+    """The classes of scatter entries that a mask selects: the layer would depend on the
+    copies it is to bound."""
     if isinstance(mask, OfLayerMask):
         return [
-            ("layer", f"{mask.layer!r} has a mask that {why.removeprefix('must ')}")
-            if why.startswith("must ")
-            else ("layer", why)
+            name
             for inner in surface.layer_masks(mask.layer)
-            for _, why in _mask_faults(inner, surface, scattered)
+            for name in _circular(inner, surface, scattered)
         ]
-    if isinstance(mask, NearEdgeMask | NearPolylineMask):
-        return [] if mask.fade_m == 0.0 else [("fade_m", "must be 0 (a hard edge)")]
-    if isinstance(mask, NearFootprintsMask | NearObjectsMask):
-        found = []
-        if not (mask.fade_m == 0.0 or (mask.fade_m is None and mask.distance_m == 0.0)):
-            found.append(("fade_m", "must be 0 (a hard edge)"))
-        if isinstance(mask, NearObjectsMask) and scattered & set(mask.semantic_classes):
-            names = sorted(scattered & set(mask.semantic_classes))
-            found.append(
-                (
-                    "semantic_classes",
-                    f"names {names}, which scatter entries place: the layer would depend on "
-                    "its own copies; use classes of listed objects only",
-                )
-            )
-        return found
+    if isinstance(mask, NearObjectsMask):
+        return sorted(scattered & set(mask.semantic_classes))
     return []
 
 
@@ -183,7 +181,7 @@ class GroundRule:
         cost = 0
         for field, allowed in self.layers:
             cost += _CALL_COST + len(points) // 2
-            covered = field.evaluate(points) > 0.5
+            covered = field.evaluate(points) >= SHOWS_AT
             if not allowed and covered.any():
                 return False, cost
             points = points[~covered]
@@ -203,15 +201,17 @@ def ground_rules(scene: SceneSpec) -> tuple[dict[str, GroundRule], list[Problem]
     fields: dict[int, CoverageField | list[str]] = {}
 
     def build(index: int) -> CoverageField | list[str]:
-        """The field of a layer, or why it has no hard-edged one."""
+        """The field of a layer, or why it cannot bound copies."""
         if index not in fields:
             assert isinstance(surface, LayeredMaterial)  # noqa: S101 - it has named layers
             layer = surface.layers[index]
             where = f"materials.{material}.layers.{index}"
-            faults = [f"{where}.{field} must be {wanted}" for field, wanted in _soft(layer)] + [
-                f"{where}.masks.{k}.{field} {why}"
+            faults = [f"{where}.{field} {why}" for field, why in _never(layer)]
+            faults += [
+                f"{where}.masks.{k} selects {names}, which scatter entries place: the layer "
+                "would depend on its own copies; use classes of listed objects only"
                 for k, mask in enumerate(layer.masks)
-                for field, why in _mask_faults(mask, surface, scattered)
+                if (names := _circular(mask, surface, scattered))
             ]
             if faults:
                 fields[index] = faults
@@ -253,8 +253,8 @@ def ground_rules(scene: SceneSpec) -> tuple[dict[str, GroundRule], list[Problem]
                         Problem(
                             path,
                             IssueCode.INVALID_VALUE,
-                            f"the layer {layer!r} has soft edges or cannot be used here; only "
-                            f"hard-edged layers can: {'; '.join(found)}",
+                            f"the layer {layer!r} cannot say where copies stand: "
+                            f"{'; '.join(found)}",
                             layer,
                         )
                     )
@@ -280,7 +280,7 @@ def _rule(
         if index not in wanted and not hides:
             continue
         field = build(index)
-        if isinstance(field, list):  # soft: it tints the ground and hides nothing
+        if isinstance(field, list):  # never covers, or depends on the copies
             continue
         found.append((field, wanted.get(index, not only_on)))
     return GroundRule(tuple(found), not only_on)
