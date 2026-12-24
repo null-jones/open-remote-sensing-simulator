@@ -18,6 +18,7 @@ from types import ModuleType
 import numpy as np
 import pytest
 
+from orss.atmosphere import _sky_fit
 from orss.atmosphere import discrete_ordinates as do
 from orss.atmosphere.gas import (
     GasTable,
@@ -37,6 +38,7 @@ from orss.atmosphere.points import (
     ANCHOR_SCALE_HEIGHTS_M,
     ANCHOR_WAVELENGTHS_NM,
     SKY_SHAPE_ANCHORS,
+    SKY_SHAPES_WITHOUT_GASES,
 )
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.core import SpectralGrid
@@ -111,6 +113,36 @@ def solved_sky(
     )
     values = np.reshape(values, (zenith_deg.size, azimuth_deg.size))
     return np.asarray(values[np.arange(zenith_deg.size), np.arange(zenith_deg.size)])
+
+
+def binned_truth(
+    backend: do.DiscreteOrdinatesBackend,
+    air: AtmosphereState,
+    sun: SunViewGeometry,
+    grid: SpectralGrid,
+) -> np.ndarray:
+    """``(bins, grid)`` the sky averaged over the 13 by 19 folded bins that light matt
+    surfaces, every point of the table solved."""
+    assert backend.gas_table is not None
+    plain = replace(backend, gas_table=None)
+    profile, altitude = plain._case(air, sun)
+    solver = do._Solver(plain, air, sun, profile, altitude, None)
+    optical = gas_optical_depth(backend, air, sun, grid)
+    table = covering(backend.gas_table, grid)
+    centres = 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
+    solar = cell_solar_irradiance(table, backend.solar_1au)[optical.point_cell]
+    points = np.array(
+        [
+            solver.solve(float(centre), depth).sky_bins.ravel()
+            for centre, depth in zip(
+                centres[optical.point_cell], optical.optical_depth.T, strict=True
+            )
+        ]
+    )
+    means = cell_mean(optical, (solar[:, None] * points).T)
+    full = np.zeros((means.shape[0], table.n_cells))
+    full[:, np.unique(optical.point_cell)] = means
+    return np.asarray(cells_to_grid(table, full, grid))
 
 
 def mirrored(
@@ -230,15 +262,14 @@ def test_wp14o_sky_with_a_made_up_gas_table_matches_an_independent_solve(
 
 
 @pytest.mark.parametrize("wavelength", [450.0, 1640.0])
-def test_wp14o_where_every_point_absorbs_alike_the_error_stays_within_20_percent(
+def test_wp14o_where_every_point_absorbs_alike_the_error_stays_within_13_percent(
     wavelength: float,
 ) -> None:
-    """The hardest case for eight shapes: about half the light absorbed, at every point to a
-    like degree, which no band of a real table does. The shapes themselves cannot express such
-    a sky better than 15 to 18 % (stated in docs/science/physics/atmosphere.md)."""
+    """A hard case: about half the light absorbed, at every point to a like degree, which no
+    band of a real table does. Measured: 11 % at 450 nm, 6 % at 1640."""
     error, through = _made_up_errors(wavelength, 6.0)
     assert through < 0.6
-    assert error < 0.2
+    assert error < 0.13
 
 
 @pytest.mark.external
@@ -263,14 +294,14 @@ def test_wp14o_sky_with_the_real_gas_table_matches_an_independent_solve(
     assert max(worst.values()) < 0.03, worst
 
 
-#: wavelengths that had no say in the choice of the shapes, nm, and the bound at each to 60
-#: degrees: 4.5 %, 15 % in the water vapour band at 1130 nm
+#: The first cases that had no say in the choice of the eight shapes, nm. The two shapes of
+#: deep absorption were added after them, so they count as seen.
 HELD_OUT_NM = (412.0, 490.0, 610.0, 740.0, 762.0, 780.0, 940.0, 1020.0, 1130.0)
 HELD_OUT_INFRARED_NM = (1300.0, 1550.0, 1700.0, 2100.0, 2350.0)
 
 
 @pytest.mark.parametrize(("sza", "aod"), [(45.0, 0.3), (70.0, 0.02)])
-def test_wp14o_held_out_wavelengths_without_a_gas_table(sza: float, aod: float) -> None:
+def test_wp14o_seen_wavelengths_without_a_gas_table(sza: float, aod: float) -> None:
     """Measured: at most 3.0 %."""
     held = HELD_OUT_NM + HELD_OUT_INFRARED_NM
     grid = SpectralGrid(np.arange(400.0, 2401.0, 2.0))
@@ -290,7 +321,7 @@ def test_wp14o_held_out_wavelengths_without_a_gas_table(sza: float, aod: float) 
 @pytest.mark.external
 @pytest.mark.skipif(not REAL_TABLE.is_file(), reason="no gas table built here")
 @pytest.mark.parametrize(("sza", "aod"), [(0.0, 0.02), (45.0, 0.3), (70.0, 0.3)])
-def test_wp14o_held_out_wavelengths_and_the_1130_nm_band_with_the_real_table(
+def test_wp14o_seen_wavelengths_and_the_1130_nm_band_with_the_real_table(
     sza: float, aod: float
 ) -> None:
     """Measured to 60 degrees: at most 4.5 %, and 14 % at 1130 nm, where the gases pass a
@@ -309,6 +340,136 @@ def test_wp14o_held_out_wavelengths_and_the_1130_nm_band_with_the_real_table(
         assert through[1] > 0.05
     assert worst.pop(1130.0) < 0.15
     assert max(worst.values()) < 0.045, worst
+
+
+# -- cases drawn before they were run ----------------------------------------------------------
+#
+# 18 states and 21 wavelengths drawn from SeedSequence(2026122401), written down, then run once
+# against 64 streams; these are four of the states. They count as seen from that run on. Each
+# error below is pinned on both sides, to 15 % of itself, so that a change of the list or of the
+# fit that moves it, either way, is seen; the margin is for other linear algebra libraries.
+
+#: name: (sun zenith, AOD, Angstrom, albedo, asymmetry, hPa, sensor m, water cm, ozone DU,
+#: gas profile)
+DRAWN = {
+    "clear": (46.4, 0.030, 0.3, 0.99, 0.706, 937.0, None, 4.18, 322.0, "us_standard_1976"),
+    "hazy": (48.5, 0.640, 0.3, 0.99, 0.750, 996.9, None, 4.13, 341.0, "midlatitude_summer"),
+    "peaked": (7.6, 0.678, 0.3, 0.99, 0.850, 800.7, 2164.0, 2.79, 386.0, "tropical"),
+    "desert": (50.7, 0.117, 0.2, 0.945, 0.850, 1020.6, 2568.0, 3.74, 393.0, "tropical"),
+}
+
+
+#: (state, wavelength in nm): the worst error to 60 degrees, a fraction
+MEASURED_WITHOUT_GAS = {
+    ("clear", 666.0): 0.0133,
+    ("peaked", 2213.0): 0.0411,
+}
+#: the same with the real gas table, which also passes 1453 nm, the hole
+MEASURED_WITH_GAS = {
+    ("hazy", 951.0): 0.0508,
+    ("desert", 951.0): 0.0626,
+    ("clear", 1453.0): 0.282,
+    ("desert", 1453.0): 0.461,
+    ("hazy", 1453.0): 0.225,
+}
+
+
+def drawn(
+    name: str, gas: GasTable | None = None
+) -> tuple[do.DiscreteOrdinatesBackend, AtmosphereState, SunViewGeometry]:
+    sza, aod, angstrom, albedo, asymmetry, pressure, altitude, water, ozone, profile = DRAWN[name]
+    backend = BACKEND
+    if gas is not None:
+        backend = replace(
+            backend, gas_table=gas, water_vapour_cm=water, ozone_du=ozone, gas_profile=profile
+        )
+    air = AtmosphereState(
+        surface_pressure_hpa=pressure,
+        aod_550nm=aod,
+        angstrom_exponent=angstrom,
+        aerosol_single_scattering_albedo=albedo,
+        aerosol_asymmetry=asymmetry,
+    )
+    sun = replace(view(sza), sensor_altitude_m=altitude)
+    return backend, air, sun
+
+
+def test_wp14o_the_list_and_the_fit_are_those_the_bounds_were_measured_with() -> None:
+    assert SKY_SHAPE_ANCHORS[:10] == (
+        (11, 0, 0),
+        (4, 0, 0),
+        (6, 0, 0),
+        (3, 0, 0),
+        (12, 0, 0),
+        (7, 3, 2),
+        (8, 0, 0),
+        (12, 3, 0),
+        (7, 5, 2),
+        (12, 5, 0),
+    )
+    assert (BACKEND.sky_shapes, SKY_SHAPES_WITHOUT_GASES) == (10, 8)
+    assert np.array_equal(_sky_fit.FIT_ZENITH, (1, 4, 7, 10, 13, 16, 19, 22, 25))
+    assert np.array_equal(_sky_fit.FIT_AZIMUTH, tuple(range(0, 57, 4)))
+
+
+def drawn_error(name: str, wavelength: float) -> float:
+    """The worst error to 60 degrees without a gas table."""
+    backend, air, sun = drawn(name)
+    grid = SpectralGrid([wavelength - 1.0, wavelength, wavelength + 1.0])
+    tables = backend.compute(air, sun, grid)
+    zenith, azimuth = directions()
+    truth = solved_sky(backend, air, sun, wavelength, None, zenith, azimuth)
+    found = mirrored(tables, 1, zenith, azimuth) / tables.solar_irradiance_toa_w_m2_nm[1]
+    return float(np.abs(found / truth - 1.0).max())
+
+
+@pytest.mark.parametrize(("name", "wavelength"), sorted(MEASURED_WITHOUT_GAS))
+def test_wp14o_drawn_cases_without_a_gas_table(name: str, wavelength: float) -> None:
+    measured = MEASURED_WITHOUT_GAS[name, wavelength]
+    assert drawn_error(name, wavelength) == pytest.approx(measured, rel=0.15, abs=0)
+
+
+def drawn_gas_errors(name: str, wavelength: float, table: GasTable) -> tuple[float, float, float]:
+    """With the gas table: the worst error of the sky to 60 degrees, the worst error of the
+    light on walls and canyons as a share of all they receive, and the gases' transmittance."""
+    backend, air, sun = drawn(name, table)
+    grid = SpectralGrid([wavelength - 1.0, wavelength, wavelength + 1.0])
+    tables = backend.compute(air, sun, grid)
+    zenith, azimuth = directions()
+    truth, through = gas_truth(backend, air, sun, grid, zenith, azimuth)
+    error = float(np.abs(mirrored(tables, 1, zenith, azimuth) / truth[:, 1] - 1.0).max())
+    receivers = _sky_fit._receivers()
+    bins = binned_truth(backend, air, sun, grid)[:, 1]
+    fitted = tables.sky_radiance_coeff_w_m2_sr_nm[:, 1] @ np.stack(
+        [
+            np.broadcast_to(getattr(b, "table", 1.0), (13, 36))[:, :19].ravel()
+            for b in tables.sky_bases
+        ]
+    )
+    mu = math.cos(math.radians(sun.solar_zenith_deg))
+    total = receivers @ bins + mu * tables.direct_irradiance_normal_w_m2_nm[1]
+    wall = float(np.abs(receivers @ (fitted - bins) / total).max())
+    return error, wall, float(through[1])
+
+
+#: The 1.4 um water vapour band, where the gases pass an eighth of the light and the sky is
+#: 1 to 2 % of its near-infrared brightness: no shape of the list follows it.
+HOLE_NM = 1453.0
+
+
+@pytest.mark.external
+@pytest.mark.skipif(not REAL_TABLE.is_file(), reason="no gas table built here")
+@pytest.mark.parametrize(("name", "wavelength"), sorted(MEASURED_WITH_GAS))
+def test_wp14o_drawn_cases_with_the_real_table_and_the_hole_at_1453_nm(
+    name: str, wavelength: float
+) -> None:
+    measured, wall_bound = MEASURED_WITH_GAS[name, wavelength], 0.006
+    error, wall, through = drawn_gas_errors(name, wavelength, load_gas_table(REAL_TABLE))
+    if wavelength == HOLE_NM:
+        assert through < 0.2
+        wall_bound = 0.022  # measured: at most 1.8 %
+    assert error == pytest.approx(measured, rel=0.15, abs=0)
+    assert wall < wall_bound
 
 
 # -- nothing depends on what is asked for --------------------------------------------------------
