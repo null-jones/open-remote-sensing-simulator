@@ -565,10 +565,9 @@ def build_app(
         )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
-        from orss.services.dataset_jobs import register_dataset_operation
         from orss.services.material_library import warm_material_library
+        from orss.services.operations import register_user_operations
         from orss.services.renderer_state import start_renderer_check
-        from orss.services.run.job import register_run_operation
 
         token = None
         if host not in LOOPBACK_HOSTS:
@@ -588,8 +587,7 @@ def build_app(
             test_operations=test_operations,
             token=token,
         )
-        register_run_operation()
-        register_dataset_operation()
+        register_user_operations()
         # Only here: what a source checkout has beside it, unless the environment says.
         use_found_data(lambda line: typer.echo(line, err=True))
         try:

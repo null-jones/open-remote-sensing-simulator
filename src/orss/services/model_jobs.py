@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
-import threading
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -29,6 +28,7 @@ from orss.errors import (
     UnknownModelError,
 )
 from orss.services.data import DataProgress
+from orss.services.data_jobs import FETCH_LOCK, GET_DATA_OPERATION
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import CostEstimate, JobInput, JobStatus, OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
@@ -189,13 +189,13 @@ _SPEC = OperationSpec(
     admit="orss.services.model_jobs:admit_model_fetch",
 )
 
-_starting = threading.Lock()
-
 
 def running_model_fetch(runner: JobRunner) -> JobStatus | None:
     """The fetch of models that is queued or running, if there is one."""
     listed = runner.list_jobs(states=["queued", "starting", "running"], limit=1000)
-    return next((j for j in listed.jobs if j.operation == MODELS_OPERATION), None)
+    return next(
+        (j for j in listed.jobs if j.operation in (MODELS_OPERATION, GET_DATA_OPERATION)), None
+    )
 
 
 def start_model_fetch(
@@ -221,7 +221,7 @@ def start_model_fetch(
             raise InvalidJobRequestError("a scene needs its project")
         head = get_document(root, "scene", parameters.scene).revision
         inputs = [JobInput(kind="scene", name=head.name, revision_id=head.revision_id)]
-    with _starting:
+    with FETCH_LOCK:
         if running_model_fetch(runner) is not None:
             raise DataBusyError("models are being fetched already; wait for it or cancel it")
         return runner.submit(

@@ -460,8 +460,66 @@ path, and cannot link chips to the cache.
 | report and contact sheet | `GET /jobs/{id}/dataset`, `.../contact-sheet.png` | `get_dataset_report` |
 | chips | `.../chips`, `.../chips/{chip}/overlay.png` | `view_dataset_chip` |
 
+**Sets** (what the Studio's Datasets page is made of). `GET /dataset-kinds` gives the kinds (car
+parks, lawns) with their sensors, controls (a JSON Pointer of the document each), label layers and
+classes. `GET /projects/{slug}/datasets` lists the sets with their state; `POST` it with
+`{"kind": "car-parks"}` or `{"copy_of": "<name>"}` (and optionally `name`) for a new one: the
+service picks a free name and a seed above the highest in the project, so two sets never show the
+same images. `DELETE .../datasets/{name}` removes a set, its builds and the images kept for it
+alone; a set being built is not removed.
+
 A build estimated over 24 hours, or needing more than half of the free disk, is refused until
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
-those of the first 2000 scenes, scaled. Two builds of one dataset
-at the same time share the cache: one renders a chip while the other waits for it. A cancelled or failed build is submitted
-again: finished chips are not rendered again.
+those of the first 2000 scenes, scaled.
+
+**The plan.** `GET .../datasets/{name}/plan` also gives `made` (images a build would reuse: they
+were made from this document with the data there is now; if the data changed, a warning says how
+many are made again), `time` `{low_s, high_s, measured_here}` for the images left, `needs`
+(missing data and published models, with size, licence and whether the build refuses without
+them) and `waits_for` (a build that runs or waits ahead). `POST .../get-data` gets everything in
+`needs` as one job (`dataset.get_data`).
+
+**Time.** Every image a build or preview renders is noted, for the computer, in
+`chip-timings.jsonl` in the ORSS cache folder (`ORSS_TIMINGS` names another file, or `off`). The
+estimate has a fixed part and one that grows with pixels times samples; both are fitted when the
+timed images differ in their shares. `measured_here` is false, and the range wider, while only
+previews at fewer samples have been timed. The plan, the warning above 24 hours and the check at
+submission use the same figure.
+
+`GET .../datasets/{name}/objects` gives the expected objects and images per class and split. The
+scenes are drawn, not rendered, and a vehicle counts when its middle is in the image: in trials
+of 12 images this was within 1 of the labelled vehicles at least half inside the frame. Objects
+cut by the edge are left out; the finished set has the real counts. Each kind has one main class
+(`vehicle` for car parks, `container` for terminals, none for lawns): it is marked `few` for
+`test` below 100 expected test objects (the standard error of a rate from n objects is at most
+0.5/sqrt(n)), and `images_needed` is the smallest multiple of 20, up to 1000, that passes. Other
+classes with boxes are only counted. Classes without boxes are marked below 20 training or test
+images (a chosen figure). The finished set's report uses the same rule.
+
+**A preview.** The job `dataset.preview` `{"dataset": "<name>", "images": 4}` (1 to 8) renders
+the first images of the set at 16 samples per pixel, or the set's own if fewer, into its own
+output folder. They are the same scenes as those of the full set, so their boxes are the same to
+a pixel; they are noisier. The `.../dataset/chips` addresses answer for the preview job as for a
+build, while it runs too. A preview that succeeds removes the files of the set's earlier ones;
+the set's `preview_job_id` names the latest one with images.
+
+**A build one can see into.** The list, the report and the pictures answer while the build runs,
+after it was cancelled or failed, and after the server was restarted. The build writes a line per
+image to `outputs/<job>/chips.jsonl`; a line that is not finished is not read, and only images
+whose files are complete are listed.
+
+| HTTP (under `/api/v1/jobs/{id}/dataset`) | |
+|---|---|
+| `GET .../chips?split=&class=&state=&after=&limit=` | the images made: split, objects per class, `made` or `reused`, seconds, noise over the rule; `state=failed` for those that failed |
+| `GET .../chips/{chip}` | its boxes, what was drawn for it, its noise and its files |
+| `GET .../chips/{chip}/picture.png?layer=&size=` | layer `none`, `objects`, `classes`, `materials` or `shadow`, 16 to 2048 px; with an ETag |
+| `GET` (the report itself) | also `made`, `finishable`, `left_s` (after two images) and counts per class |
+| `POST .../resume` `{"made_only": false}` | a new job for the same document revision, whatever the document says by now; images made are not rendered again |
+
+With `made_only` nothing is rendered: the set is finished from the images of the first scenes that
+have all theirs (`finishable` says how many), its `count` set to match, and `orss dataset check`
+passes it. Same document and seed give the same images however the build got there.
+
+One build of a dataset runs at a time, over all projects of the workspace; the next one waits
+(queued) while simulations go on. The computer is kept from sleeping while a build runs (macOS
+and Windows).
