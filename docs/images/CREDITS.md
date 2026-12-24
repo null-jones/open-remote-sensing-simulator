@@ -23,17 +23,25 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 - Four-door saloon car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - ISO 20-foot shipping container: sc8di, CC-BY-4.0, https://sketchfab.com/3d-models/cargo-container-short-1a9e20846e9a49c191ac821e1949992a
 - ISO 40-foot shipping container: sc8di, CC-BY-4.0, https://sketchfab.com/3d-models/cargo-container-long-e17bf317c0a449af9f0dbdb803e07488
+- Large estate car, 1980s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/fairheaven-sw-84-low-poly-model-aa0becb6e854422596cac6b21bf79787
 - Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Large panel van: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465
 - Mobile harbour crane with container spreader: MisterH, CC-BY-4.0, https://sketchfab.com/3d-models/harbor-crane-d4d582ebd707426f93f1f5a9cdd0ce03
+- Narrow-leaved shrub: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/shrub_02
+- Rural house on stilts: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
+- Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02
+- Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01
 - Street lamp column with two lanterns: Sebastian ramirez muñoz, CC-BY-4.0, https://sketchfab.com/3d-models/medellin-street-lamp-6cfedb57645b42b4a11d6c06411014b6
 - Utility truck with service body, 1990s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lightbody-90-md-utility-low-poly-model-d3aca50a8f2b4917bb9f4ce2bf1ccfe5
 
 ## Which picture shows which
 
+- `car-park-street.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, hatchback_compact, hatchback_supermini, mpv_large, pickup_extended_cab, rural_stilt_house, shrub_willowleaf, suv_large, van_panel_large
 - `terminal-aerial.webp`: forklift_counterbalance, harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax, street_lamp_two_arm, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed, truck_utility_service_body
 - `terminal-classes.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
 - `terminal-hero.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
 - `terminal-legion.webp`: forklift_counterbalance, harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax, street_lamp_two_arm, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed, truck_utility_service_body
 - `terminal-nir.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
 - `terminal-sentinel2.webp`: harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax
+- `village.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, hatchback_city, hatchback_compact, mpv_large, saloon_compact, saloon_midsize, suv_compact, suv_large

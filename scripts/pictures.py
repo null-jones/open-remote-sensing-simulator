@@ -142,10 +142,10 @@ RUNS: dict[str, Run | Example | Dataset] = {
     "dataset": Dataset(),
     "village": Run(
         "village",
-        Frame(1024, 768, 7.0, 3.75, 260.0),
+        Frame(1024, 768, 9.5, 3.75, 260.0),
         sun=(55.0, 240.0),
-        view=(38.0, 180.0),
-        centre_m=(-15.0, 10.0),
+        view=(16.0, 180.0),
+        centre_m=(-12.0, 14.0),
         samples=16,
     ),
     "foothills": Run(
@@ -161,6 +161,7 @@ RUNS: dict[str, Run | Example | Dataset] = {
         Frame(1024, 768, 6.0, 3.75, 74.0),
         sun=(45.0, 215.0),
         centre_m=(0.0, 12.0),
+        samples=16,
     ),
     "roadside": Run(
         "roadside",
@@ -350,7 +351,8 @@ def _made_from(out: Path, *documents: str) -> bool:
     """Whether ``out`` already holds what these documents give; notes them when it does not."""
     stamp = out.with_name(out.name + ".inputs")
     text = "\n".join(documents)
-    if (out / "summary.json").is_file() and stamp.is_file() and stamp.read_text("utf-8") == text:
+    made = (out / "product.zarr").is_dir() and (out / "summary.json").is_file()
+    if made and stamp.is_file() and stamp.read_text("utf-8") == text:
         return True
     out.parent.mkdir(parents=True, exist_ok=True)
     stamp.write_text(text, "utf-8")
@@ -757,7 +759,7 @@ def make(picture: Picture, work: Path, target: Path) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("names", nargs="*", help="pictures to make; all if none")
-    parser.add_argument("--work", type=Path, help="keep scenes and products here and reuse them")
+    parser.add_argument("--work", type=Path, help="keep the scenes here and reuse them")
     parser.add_argument("--check", action="store_true", help="compare with the files, write none")
     args = parser.parse_args()
     if os.environ.get("ORSS_ASSET_LIBRARY"):
@@ -798,6 +800,9 @@ def main() -> int:
             write_record(record)
     if not args.work:
         shutil.rmtree(work, ignore_errors=True)
+    else:  # the scenes are kept; the cubes are large and their pictures are made
+        for cube in work.glob("out/*/product.zarr"):
+            shutil.rmtree(cube, ignore_errors=True)
     if differing:
         print(f"differ from docs/images: {differing}")  # noqa: T201
     return 1 if differing else 0

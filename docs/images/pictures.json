@@ -1,4 +1,63 @@
 {
+  "car-park-street.webp": {
+    "shows": "a street with parking and houses",
+    "size": [
+      1024,
+      768
+    ],
+    "scene": "orss scene new car-park --bays 30 --seed 5 --condition 0.25 --set layout=roadside --set pixel_m=0.1 --out scene.yaml",
+    "sensor": {
+      "columns": 1024,
+      "rows": 768,
+      "focal_mm": 12.0,
+      "pitch_um": 3.75,
+      "altitude_m": 150.0
+    },
+    "sun_zenith_azimuth_deg": [
+      65.0,
+      250.0
+    ],
+    "view_zenith_azimuth_deg": [
+      45.0,
+      135.0
+    ],
+    "centre_m": [
+      6.0,
+      6.0
+    ],
+    "samples": 48,
+    "seed": 3,
+    "display": "true_colour",
+    "stand_ins": 0,
+    "crop": null,
+    "models": [
+      "broadleaf_tree_island",
+      "broadleaf_tree_small",
+      "estate_large_1980s",
+      "hatchback_compact",
+      "hatchback_supermini",
+      "mpv_large",
+      "pickup_extended_cab",
+      "rural_stilt_house",
+      "shrub_willowleaf",
+      "suv_large",
+      "van_panel_large"
+    ],
+    "credits": [
+      "Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01",
+      "Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02",
+      "Large estate car, 1980s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/fairheaven-sw-84-low-poly-model-aa0becb6e854422596cac6b21bf79787",
+      "Compact five-door hatchback: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Five-door supermini hatchback: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd",
+      "Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Extended-cab pickup: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Rural house on stilts: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf",
+      "Narrow-leaved shrub: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/shrub_02",
+      "Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Large panel van: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465"
+    ],
+    "data": []
+  },
   "terminal-aerial.webp": {
     "shows": "from above, 25 cm pixels",
     "size": [
@@ -59,8 +118,8 @@
   "terminal-classes.webp": {
     "shows": "the class label of each pixel",
     "size": [
-      1280,
-      720
+      1920,
+      1080
     ],
     "scene": "orss scene new container-terminal --seed 1 --set pixel_m=0.15 --set surroundings_m=250 --set sea_m=300 --out scene.yaml",
     "sensor": {
@@ -82,7 +141,7 @@
       -40.0,
       -95.0
     ],
-    "samples": 48,
+    "samples": 32,
     "seed": 3,
     "display": "classes",
     "stand_ins": 0,
@@ -136,8 +195,8 @@
   "terminal-hero.webp": {
     "shows": "a container terminal at a slant in low sun",
     "size": [
-      1280,
-      720
+      1920,
+      1080
     ],
     "scene": "orss scene new container-terminal --seed 1 --set pixel_m=0.15 --set surroundings_m=250 --set sea_m=300 --out scene.yaml",
     "sensor": {
@@ -159,7 +218,7 @@
       -40.0,
       -95.0
     ],
-    "samples": 48,
+    "samples": 32,
     "seed": 3,
     "display": "true_colour",
     "stand_ins": 0,
@@ -267,8 +326,8 @@
   "terminal-nir.webp": {
     "shows": "the same in near infrared false colour",
     "size": [
-      1280,
-      720
+      1920,
+      1080
     ],
     "scene": "orss scene new container-terminal --seed 1 --set pixel_m=0.15 --set surroundings_m=250 --set sea_m=300 --out scene.yaml",
     "sensor": {
@@ -290,7 +349,7 @@
       -40.0,
       -95.0
     ],
-    "samples": 48,
+    "samples": 32,
     "seed": 3,
     "display": "nir",
     "stand_ins": 0,
@@ -378,6 +437,63 @@
       "ISO 20-foot shipping container: sc8di, CC-BY-4.0, https://sketchfab.com/3d-models/cargo-container-short-1a9e20846e9a49c191ac821e1949992a",
       "ISO 40-foot shipping container: sc8di, CC-BY-4.0, https://sketchfab.com/3d-models/cargo-container-long-e17bf317c0a449af9f0dbdb803e07488",
       "Container ship, Panamax beam, without deck cargo: RM02, CC-BY-4.0, https://sketchfab.com/3d-models/container-ship-aaa41cca946b4a08bc08cf692b7757be"
+    ],
+    "data": []
+  },
+  "village.webp": {
+    "shows": "a made-up village from a file in OpenStreetMap's format",
+    "size": [
+      1024,
+      768
+    ],
+    "scene": "orss scene new osm area.osm --bbox 44.999100,-30.001906,45.000900,-29.998094 --seed 7 -o scene.yaml",
+    "sensor": {
+      "columns": 1024,
+      "rows": 768,
+      "focal_mm": 7.0,
+      "pitch_um": 3.75,
+      "altitude_m": 260.0
+    },
+    "sun_zenith_azimuth_deg": [
+      55.0,
+      240.0
+    ],
+    "view_zenith_azimuth_deg": [
+      38.0,
+      180.0
+    ],
+    "centre_m": [
+      -15.0,
+      10.0
+    ],
+    "samples": 16,
+    "seed": 3,
+    "display": "true_colour",
+    "stand_ins": 0,
+    "crop": null,
+    "models": [
+      "broadleaf_tree_island",
+      "broadleaf_tree_small",
+      "estate_large_1980s",
+      "hatchback_city",
+      "hatchback_compact",
+      "mpv_large",
+      "saloon_compact",
+      "saloon_midsize",
+      "suv_compact",
+      "suv_large"
+    ],
+    "credits": [
+      "Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01",
+      "Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02",
+      "Large estate car, 1980s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/fairheaven-sw-84-low-poly-model-aa0becb6e854422596cac6b21bf79787",
+      "City car, five-door: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Compact five-door hatchback: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Compact four-door saloon car: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6",
+      "Four-door saloon car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Compact five-door sport utility vehicle: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d",
+      "Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5"
     ],
     "data": []
   }
