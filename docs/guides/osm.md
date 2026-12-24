@@ -102,7 +102,7 @@ over a map of the same place.
 
 ## The scene of a place, in a project
 
-From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run in that project. There is no Studio button or command for it yet. Nothing is downloaded and no network is used.
+From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run. No network is used.
 
 <!-- run -->
 ```python
@@ -118,13 +118,13 @@ result = make_place_scene("town", PlaceParameters(map=kept.name, box=box, seed=7
 print(result.objects, f"{result.heights_guessed} of {result.buildings} heights guessed")
 ```
 
-- **The box** is given by its corners (`south_deg`, `west_deg`, `north_deg`, `east_deg`) or its centre with `width_m` and `height_m`. It is 300 m a side unless said, 100 m at least and 600 m at most. `box.shrunk()` is 0.7 of each side round the same middle, for a box that is too full.
-- **The summary** counts what the box holds, how many building heights the map does not give, the outlines, and how long building may take, without building a scene.
-- **Time** is a range. The summary works it out from what the box holds: a 300 m box of a town took 5 to 6 s and a full 600 m box 34 to 43 s on a busy laptop. Submitting a job never reads the map, so its estimate comes from the box's area and the file's size only, and is wider. When an upper end passes a minute, the warning names a box that would take under 30 s. The job reads the map first, and refuses a box or a file that asks too much (`orss.osm.limits`).
-- **The same scene.** The scene records the map file's SHA-256, the box, seed, options and the ORSS version (`provenance.build`). The same input gives the same bytes.
-- **All or nothing.** If the job fails or is cancelled, the project is left as it was. If its process is killed, what it had written is taken back at the next attempt, or when the project is opened or checked; what anyone else saved meanwhile is left. A scene or run of the same name is not overwritten; `replace: true` adds a revision of both.
-- **The run** looks straight down on 21 June (21 December south of the equator) at 10:30 local solar time, with the drone camera `uav_multispectral`. Of all the places it could look at, it takes the one whose picture holds the most mapped buildings, then the most other mapped things, then the most road and water; the nearest to the middle where several are equal. Assumed grass and trees do not count. The camera is high enough for the picture to be at least 150 m across, or half the box's longer side, and to clear the tallest building. `sensor_altitude_m` sets another height. `result.camera` says what was chosen, `result.simplified` what was given up to fit the limits of a scene, and `result.warnings` what saving warned of.
-- **3D models** not fetched yet are counted in the result (`models_missing`). With none to choose from, no cars are placed, trees and street lamps are simple shapes, and `result.models_note` and the scene's description say so; `orss data get models` gets them.
+- **The box:** four corners (`south_deg` and so on) or a centre with `width_m` and `height_m`; 300 m a side unless said, 100 to 600 m. `box.shrunk()` makes a smaller one.
+- **The summary** counts what the box holds and says how long building may take, without building.
+- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one. Submitting a job does not read the map, so its range is wider. Past a minute it names a quicker box.
+- **The same scene:** the same input gives the same bytes; `provenance.build` records it.
+- **All or nothing:** a job that fails or is cancelled leaves nothing; a killed one is undone when the project is next opened or checked. A name that is taken needs `replace: true`, which adds a revision.
+- **The run** looks down at 10:30 on 21 June (December in the south) with a drone camera, at the part with the most mapped buildings, then other mapped things, then roads and water. It is at least 150 m across; `sensor_altitude_m` changes the height. See `result.camera`, `simplified` and `warnings`.
+- **3D models** not fetched are counted in `models_missing`. With none, there are no cars and trees are simple shapes (`orss data get models`).
 
 As a job: `start_place_scene(runner, PlaceParameters(...), project=slug)`, with progress and cancel.
 
