@@ -2,6 +2,84 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/atmosphere.schema.json",
   "$defs": {
+    "AerosolAlbedoAt": {
+      "additionalProperties": false,
+      "description": "The aerosol's single-scattering albedo at one wavelength, as an inversion reports it.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelength, nm.",
+          "maximum": 2600,
+          "minimum": 250,
+          "title": "Wavelength (nm)",
+          "type": "number"
+        },
+        "value": {
+          "description": "Single-scattering albedo there, a fraction from 0 to 1.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "value"
+      ],
+      "title": "AerosolAlbedoAt",
+      "type": "object"
+    },
+    "AerosolAsymmetryAt": {
+      "additionalProperties": false,
+      "description": "The aerosol's asymmetry parameter at one wavelength, as an inversion reports it.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelength, nm.",
+          "maximum": 2600,
+          "minimum": 250,
+          "title": "Wavelength (nm)",
+          "type": "number"
+        },
+        "value": {
+          "description": "Asymmetry parameter g there, dimensionless.",
+          "maximum": 0.95,
+          "minimum": -0.95,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "value"
+      ],
+      "title": "AerosolAsymmetryAt",
+      "type": "object"
+    },
+    "AerosolOpticalDepthAt": {
+      "additionalProperties": false,
+      "description": "One measurement of the aerosol optical depth, as a sun photometer reports it.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelength of the measurement, nm.",
+          "maximum": 2600,
+          "minimum": 250,
+          "title": "Wavelength (nm)",
+          "type": "number"
+        },
+        "aod": {
+          "description": "Aerosol optical depth of the vertical column above the surface at that wavelength, dimensionless.",
+          "maximum": 5,
+          "minimum": 0,
+          "title": "AOD",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "aod"
+      ],
+      "title": "AerosolOpticalDepthAt",
+      "type": "object"
+    },
     "Metadata": {
       "additionalProperties": false,
       "description": "Human-facing description of a document. Has no effect on the simulation.",
@@ -86,7 +164,7 @@
           "type": "string"
         },
         "profile": {
-          "description": "Standard atmosphere (Anderson et al. 1986). With a gas table it sets the temperature and pressure of the gases against height, how water vapour and ozone are spread over height, and their columns when none are given; without one it changes nothing. Carbon dioxide and other well-mixed gases are the same for every profile, and surface pressure and molecular scattering follow the US Standard 1976 atmosphere.",
+          "description": "Standard atmosphere (Anderson et al. 1986). It sets the surface pressure where none is given. With a gas table it also sets the temperature and pressure of the gases against height, how water vapour and ozone are spread over height, and their columns when none are given. Carbon dioxide and other well-mixed gases have the same mole fraction in every profile, and the spread of molecular scattering over height follows the US Standard 1976 atmosphere.",
           "enum": [
             "tropical",
             "midlatitude_summer",
@@ -133,6 +211,91 @@
           "description": "Height over which the aerosol falls to 1/e, in metres above the ground. It changes little for a sensor in space, but up to 14 % of the radiance at a sensor below about 3000 m when aod_550nm is above 0.3. Omitted, 2000 m is assumed.",
           "title": "Aerosol scale height (m)"
         },
+        "aod_measured": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AerosolOpticalDepthAt"
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Measured aerosol optical depth, instead of aod_550nm: at one wavelength (with angstrom_exponent) or at several, in increasing wavelength (AERONET reports 340 to 1640 nm). Between measurements the logarithm of the depth is linear in the logarithm of wavelength; outside them the depth continues from the nearest end with the Angstrom exponent fitted to all of them.",
+          "title": "AOD measured"
+        },
+        "angstrom_exponent": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": -0.5,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Angstrom exponent alpha of the aerosol optical depth, tau proportional to wavelength^-alpha, dimensionless. Instead of the preset's; needs single_scattering_albedo and asymmetry_parameter too.",
+          "title": "Angstrom exponent"
+        },
+        "single_scattering_albedo": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/AerosolAlbedoAt"
+                  },
+                  "maxItems": 32,
+                  "type": "array"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Single-scattering albedo of the aerosol: one number for every wavelength, or a list of {wavelength_nm, value} as AERONET's inversions give it (440, 675, 870 and 1020 nm), linear in wavelength between them and held at the nearest one outside. Instead of the preset's; needs the other measured optics too.",
+          "title": "Single scattering albedo"
+        },
+        "asymmetry_parameter": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "maximum": 0.95,
+                  "minimum": -0.95,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/AerosolAsymmetryAt"
+                  },
+                  "maxItems": 32,
+                  "type": "array"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Asymmetry parameter g of the aerosol (Henyey-Greenstein phase function): one number, or a list of {wavelength_nm, value}, taken as single_scattering_albedo is. Instead of the preset's; needs the other measured optics too. Above 0.85 a view over terrain or a wide field is refused.",
+          "title": "Asymmetry parameter"
+        },
         "water_vapour_cm": {
           "anyOf": [
             {
@@ -145,7 +308,7 @@
             }
           ],
           "default": null,
-          "description": "Total column water vapour above the surface, as precipitable water in cm (equal to g cm^-2). Defaults to the profile's column above the surface (at sea level 4.11 tropical, 2.92 and 0.85 mid-latitude summer and winter, 2.08 and 0.42 subarctic summer and winter; 1.42 us_standard_1976 at any height).",
+          "description": "Total column water vapour above the surface, as precipitable water in cm (equal to g cm^-2). Defaults to the profile's column above the surface, less over high ground (at sea level 4.11 tropical, 2.92 and 0.85 mid-latitude summer and winter, 2.08 and 0.42 subarctic summer and winter, 1.42 us_standard_1976).",
           "title": "Water vapour (cm)"
         },
         "ozone_du": {
@@ -160,7 +323,7 @@
             }
           ],
           "default": null,
-          "description": "Total column ozone above the surface in Dobson units. Defaults to the profile's column (at sea level 277 tropical, 332 and 377 mid-latitude summer and winter, 345 and 376 subarctic summer and winter; 344 us_standard_1976 at any height).",
+          "description": "Total column ozone above the surface in Dobson units. Defaults to the profile's column above the surface (at sea level 277 tropical, 332 and 377 mid-latitude summer and winter, 345 and 376 subarctic summer and winter, 344 us_standard_1976).",
           "title": "Ozone (DU)"
         },
         "surface_pressure_hpa": {
@@ -190,7 +353,7 @@
             }
           ],
           "default": null,
-          "description": "Ground height above mean sea level in metres; the pressure follows from the US Standard 1976 atmosphere, whatever the profile. Give this or surface_pressure_hpa, not both. If neither is given it defaults to the scene origin's height when a scene is present, else to sea level.",
+          "description": "Ground height above mean sea level in metres; the pressure there is the profile's. Give this or surface_pressure_hpa, not both. If neither is given it defaults to the scene origin's height when a scene is present, else to sea level.",
           "title": "Surface elevation (m)"
         }
       },

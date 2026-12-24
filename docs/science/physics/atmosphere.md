@@ -746,6 +746,20 @@ taken from the site upwards: `h0` with `p(h0)` equal to the surface pressure (0 
 about 3 km with `aod_550nm` above 0.3 the scale height can change at-sensor radiance by up to
 14 % (a run is warned).
 
+**Measured aerosol.** A document may give the optical depth at several wavelengths
+(`aod_measured`) with a single-scattering albedo and an asymmetry parameter. Between
+measurements `l_i <= lambda <= l_(i+1)`, `ln tau` is linear in `ln lambda`. Outside them
+`tau = tau_end (lambda / l_end)^-alpha`, with `alpha` the least-squares slope of `-ln tau`
+against `ln lambda` over all the measurements (not of the last pair, which a small error moves
+a great deal). With one measurement the document's Ångström exponent gives the whole law. The
+albedo and `g` are each one number, or values at several wavelengths, linear in wavelength
+between them and held at the nearest outside (`spectral_value`); each solve takes the value at
+its own wavelength. Without a gas table the solves are at 32 nodes and interpolated, which across
+a kink at a listed wavelength is off by up to 0.3 % (dust example of the specs guide). The
+single-scattering preview takes one number only.
+The phase function is Henyey-Greenstein, without the coarse particles' backscatter peak. Past
+the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation.
+
 **Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:
 
 1. The sun on a black surface gives `L_path` (upward radiance at the sensor's height), the
@@ -921,7 +935,7 @@ smooth in wavelength).
 
 Ozone enters only through the gas table: the Rayleigh depth is molecular scattering and the
 aerosol depth is the document's particle depth, so neither holds it. With no `ozone_du` the
-profile's column is used (344 DU for US Standard) (300 DU gives an optical depth of 0.0415 at 603 nm with
+profile's column is used (344 DU for US Standard at sea level; 300 DU gives an optical depth of 0.0415 at 603 nm with
 the HITRAN-based table). What the table says it does not hold (`absent`) is in the run's
 warnings, key notes and provenance.
 
