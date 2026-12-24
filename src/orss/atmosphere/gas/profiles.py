@@ -30,6 +30,8 @@ __all__ = [
     "layer_columns",
     "profile_atmosphere",
     "profile_columns",
+    "profile_pressure_hpa",
+    "profile_sea_level_pressure_hpa",
     "standard_profile",
 ]
 
@@ -367,67 +369,151 @@ def standard_profile(
     return profile.scaled(water_vapour_cm=water_vapour_cm, ozone_du=ozone_du)
 
 
-def _afgl_above(name: str, ground_m: float) -> AtmosphereProfile:
-    """The AFGL atmosphere ``name`` from ``ground_m`` above sea level upwards, with its own
-    pressures and amounts of water vapour and ozone. ``ln p`` is linear in height between the
-    tabulated levels and temperature and mole fractions linear in pressure; below sea level
-    pressure and temperature continue the lowest layer and the mole fractions are those of
-    sea level."""
-    height = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
-    pressure, temperature, water, ozone = afgl_table(name)
-    log_p = np.log(pressure)
+def _above(
+    height_m: FloatArray,
+    pressure_hpa: FloatArray,
+    temperature_k: FloatArray,
+    mole_fraction: Mapping[str, FloatArray],
+    ground_m: float,
+) -> AtmosphereProfile:
+    """The atmosphere tabulated at ``height_m`` above sea level, from ``ground_m`` upwards.
+    ``ln p`` is linear in height between the levels and temperature and mole fractions linear
+    in pressure; below sea level pressure and temperature continue the lowest layer and the
+    mole fractions are those of sea level."""
+    log_p = np.log(pressure_hpa)
+    others = [temperature_k, *mole_fraction.values()]
     if ground_m >= 0:
-        ground_p = float(np.exp(np.interp(ground_m, height, log_p)))
-        ground_t, ground_w, ground_o = (
-            float(np.interp(ground_p, pressure[::-1], v[::-1])) for v in (temperature, water, ozone)
-        )
+        ground_p = float(np.exp(np.interp(ground_m, height_m, log_p)))
+        ground = [float(np.interp(ground_p, pressure_hpa[::-1], v[::-1])) for v in others]
     else:
-        share = ground_m / (height[1] - height[0])
+        share = ground_m / (height_m[1] - height_m[0])
         ground_p = float(np.exp(log_p[0] + share * (log_p[1] - log_p[0])))
-        ground_t = float(temperature[0] + share * (temperature[1] - temperature[0]))
-        ground_w, ground_o = float(water[0]), float(ozone[0])
-    above = height > ground_m + 1.0  # no layer thinner than 1 m
+        ground = [float(v[0]) for v in others]
+        ground[0] += float(share * (temperature_k[1] - temperature_k[0]))
+    above = height_m > ground_m + 1.0  # no layer thinner than 1 m
 
     def cut(at_ground: float, values: FloatArray) -> FloatArray:
         return np.concatenate([[at_ground], values[above]])
 
-    levels = cut(0.0, height - ground_m)
-    fractions = {gas: np.full(levels.size, value) for gas, value in _WELL_MIXED.items()}
-    fractions["H2O"] = cut(ground_w, water) * 1e-6
-    fractions["O3"] = cut(ground_o, ozone) * 1e-6
+    fractions = {
+        gas: cut(value, values)
+        for (gas, values), value in zip(mole_fraction.items(), ground[1:], strict=True)
+    }
     return AtmosphereProfile(
-        levels, cut(ground_p, pressure), cut(ground_t, temperature), fractions, ground_m
+        cut(0.0, height_m - ground_m),
+        cut(ground_p, pressure_hpa),
+        cut(ground[0], temperature_k),
+        fractions,
+        ground_m,
     )
 
 
-def _ground_m(name: str, surface_pressure_hpa: float) -> float:
+def _afgl_above(name: str, ground_m: float) -> AtmosphereProfile:
+    """The AFGL atmosphere ``name`` from ``ground_m`` above sea level upwards (:func:`_above`),
+    with its own pressures and amounts of water vapour and ozone."""
+    height = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
+    pressure, temperature, water, ozone = afgl_table(name)
+    fractions = {gas: np.full(height.size, value) for gas, value in _WELL_MIXED.items()}
+    fractions["H2O"] = water * 1e-6
+    fractions["O3"] = ozone * 1e-6
+    return _above(height, pressure, temperature, fractions, ground_m)
+
+
+def profile_sea_level_pressure_hpa(name: str) -> float:
+    """Sea-level pressure of the profile ``name``, hPa: that of the AFGL table (Anderson et al.
+    1986), and 1013.25 for ``us_standard_1976``.
+
+    Raises:
+        InvalidGasProfileError: unknown name.
+    """
+    _require_profile(name)
+    if name not in AFGL_PROFILES:
+        return _USSA_P0_HPA
+    return float(afgl_table(name)[0][0])
+
+
+def profile_pressure_hpa(name: str, elevation_m: float) -> float:
+    """Pressure of the profile ``name`` at ``elevation_m`` above sea level, hPa.
+
+    For the five AFGL atmospheres ``ln p`` is linear in height between the levels of the table
+    (1 km apart near the ground), which is the hydrostatic pressure of the profile's own
+    temperatures to within the change of temperature over a level; below sea level the lowest
+    layer is continued. ``us_standard_1976`` is the standard's closed form.
+
+    Args:
+        name: a profile of :data:`PROFILE_COLUMNS`.
+        elevation_m: height above sea level, m, in [-500, 9000].
+
+    Raises:
+        InvalidGasProfileError: unknown name, or a height outside the range.
+
+    Reference: Anderson et al. (1986), AFGL-TR-86-0110; U.S. Standard Atmosphere, 1976.
+    """
+    _require_profile(name)
+    if not (math.isfinite(elevation_m) and -500.0 <= elevation_m <= 9000.0):
+        raise InvalidGasProfileError("elevation_m must be in [-500, 9000]")
+    if name not in AFGL_PROFILES:
+        # H = r z / (r + z), troposphere
+        height = _EARTH_RADIUS_M * elevation_m / (_EARTH_RADIUS_M + elevation_m)
+        return float(_standard_pt(height)[0])
+    return float(_afgl_above(name, elevation_m).pressure_hpa[0])
+
+
+def _require_profile(name: str) -> None:
     if name not in PROFILE_COLUMNS:
         raise InvalidGasProfileError(
             f"unknown profile {name!r}; valid: {', '.join(PROFILE_COLUMNS)}"
         )
+
+
+def _ground_m(name: str, surface_pressure_hpa: float) -> float:
+    """The height above sea level, m, at which the profile ``name`` has the pressure."""
+    _require_profile(name)
     if not (math.isfinite(surface_pressure_hpa) and 300 <= surface_pressure_hpa <= 1100):
         raise InvalidGasProfileError("surface_pressure_hpa must be in [300, 1100]")
-    return _geopotential_of_pressure(surface_pressure_hpa)
+    if name not in AFGL_PROFILES:
+        return _geopotential_of_pressure(surface_pressure_hpa)
+    height = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
+    log_p = np.log(afgl_table(name)[0])
+    target = math.log(surface_pressure_hpa)
+    if target >= log_p[0]:  # below sea level: the lowest layer continued
+        return float((target - log_p[0]) / (log_p[1] - log_p[0]) * (height[1] - height[0]))
+    return float(np.interp(target, log_p[::-1], height[::-1]))
 
 
-def profile_columns(
-    name: str, *, surface_pressure_hpa: float = _USSA_P0_HPA
-) -> tuple[float, float]:
+def _us_share(ground_m: float) -> tuple[float, float]:
+    """The shares of the water vapour and ozone columns of :func:`standard_profile` over sea
+    level that lie above ``ground_m``."""
+    sea = standard_profile()
+    cut = _above(sea.altitude_m, sea.pressure_hpa, sea.temperature_k, sea.mole_fraction, ground_m)
+    return (
+        cut.column_per_cm2("H2O") / sea.column_per_cm2("H2O"),
+        cut.column_per_cm2("O3") / sea.column_per_cm2("O3"),
+    )
+
+
+def profile_columns(name: str, *, surface_pressure_hpa: float | None = None) -> tuple[float, float]:
     """Water vapour (cm) and ozone (Dobson units) above the surface that the profile ``name``
     brings when none are asked for.
 
-    At 1013.25 hPa these are :data:`PROFILE_COLUMNS`. Over higher or lower ground, for the five
-    AFGL atmospheres, each is multiplied by the share of the AFGL column that lies above the
-    ground (the height the US Standard 1976 atmosphere gives the surface pressure). The US
-    Standard profile keeps 1.42 cm and 344 DU at every height.
+    At the profile's own sea-level pressure (the default) these are :data:`PROFILE_COLUMNS`.
+    Over higher or lower ground each is multiplied by the share of the profile's column that
+    lies above the ground, at the height where the profile has ``surface_pressure_hpa``: the
+    AFGL tables for the five atmospheres of Anderson et al. (1986), and the gas shapes of
+    :func:`standard_profile` over sea level for ``us_standard_1976``.
 
     Raises:
         InvalidGasProfileError: unknown name, or surface pressure outside [300, 1100] hPa.
     """
-    ground = _ground_m(name, surface_pressure_hpa)
+    sea_level = profile_sea_level_pressure_hpa(name)
+    pressure = sea_level if surface_pressure_hpa is None else surface_pressure_hpa
+    ground = _ground_m(name, pressure)
     water, ozone = PROFILE_COLUMNS[name]
-    if name not in AFGL_PROFILES:
+    if pressure == sea_level:
         return water, ozone
+    if name not in AFGL_PROFILES:
+        water_share, ozone_share = _us_share(ground)
+        return water * water_share, ozone * ozone_share
     here, sea = _afgl_above(name, ground), _afgl_above(name, 0.0)
     return (
         water * here.column_per_cm2("H2O") / sea.column_per_cm2("H2O"),
@@ -438,18 +524,18 @@ def profile_columns(
 def profile_atmosphere(
     name: str,
     *,
-    surface_pressure_hpa: float = _USSA_P0_HPA,
+    surface_pressure_hpa: float | None = None,
     water_vapour_cm: float | None = None,
     ozone_du: float | None = None,
 ) -> AtmosphereProfile:
     """The atmosphere a run's gas absorption uses for the profile ``name``.
 
-    ``us_standard_1976`` is :func:`standard_profile`. The others are the AFGL atmosphere from
-    the ground upwards (the ground at the height the US Standard 1976 atmosphere gives
-    ``surface_pressure_hpa``), with all pressures multiplied by one factor so that the surface
-    has exactly that pressure, and the other gases well mixed as in :func:`standard_profile`.
-    Water vapour (cm of precipitable water) and ozone (Dobson units) are then scaled to the
-    columns given, else to those of :func:`profile_columns`.
+    The ground is at the height where the profile has ``surface_pressure_hpa`` (default: its
+    sea-level pressure, :func:`profile_sea_level_pressure_hpa`). ``us_standard_1976`` is
+    :func:`standard_profile`; the others are the AFGL atmosphere from the ground upwards, with
+    the other gases well mixed as in :func:`standard_profile`. Water vapour (cm of
+    precipitable water) and ozone (Dobson units) are scaled to the columns given, else to those
+    of :func:`profile_columns`.
 
     Raises:
         InvalidGasProfileError: unknown name, surface pressure outside [300, 1100] hPa, or a
@@ -457,23 +543,23 @@ def profile_atmosphere(
 
     Reference: Anderson et al. (1986), AFGL-TR-86-0110.
     """
+    if surface_pressure_hpa is None:
+        surface_pressure_hpa = profile_sea_level_pressure_hpa(name)
     ground = _ground_m(name, surface_pressure_hpa)
-    if name not in AFGL_PROFILES:
-        given = {"water_vapour_cm": water_vapour_cm, "ozone_du": ozone_du}
-        return standard_profile(
-            surface_pressure_hpa=surface_pressure_hpa,
-            **{key: value for key, value in given.items() if value is not None},
-        )
     water, ozone = profile_columns(name, surface_pressure_hpa=surface_pressure_hpa)
+    water = water if water_vapour_cm is None else water_vapour_cm
+    ozone = ozone if ozone_du is None else ozone_du
+    if name not in AFGL_PROFILES:
+        return standard_profile(
+            surface_pressure_hpa=surface_pressure_hpa, water_vapour_cm=water, ozone_du=ozone
+        )
     profile = _afgl_above(name, ground)
     scaled = AtmosphereProfile(
         profile.altitude_m,
+        # the same but for rounding; the surface gets exactly the pressure asked for
         profile.pressure_hpa * (surface_pressure_hpa / profile.pressure_hpa[0]),
         profile.temperature_k,
         profile.mole_fraction,
         ground,
     )
-    return scaled.scaled(
-        water_vapour_cm=water if water_vapour_cm is None else water_vapour_cm,
-        ozone_du=ozone if ozone_du is None else ozone_du,
-    )
+    return scaled.scaled(water_vapour_cm=water, ozone_du=ozone)

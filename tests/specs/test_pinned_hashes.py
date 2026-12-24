@@ -7,6 +7,9 @@ only when a change of meaning is intended (an example edited, a recipe that writ
 scene), with::
 
     python tests/specs/test_pinned_hashes.py
+
+WP-1.4n changed the input hashes of the runs and recipes with a midlatitude_summer atmosphere:
+their surface pressure is now that profile's 1013 hPa, not 1013.25, which changes the image.
 """
 
 import json

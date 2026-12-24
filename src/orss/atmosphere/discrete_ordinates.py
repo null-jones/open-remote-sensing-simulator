@@ -35,8 +35,8 @@ from orss.atmosphere._sky_fit import SkyFit, bin_sky, sample_points
 from orss.atmosphere.analytic import (
     MAX_ZENITH_DEG,
     RAYLEIGH_SECOND_MOMENT,
-    aerosol_optical_depth,
     rayleigh_optical_depth,
+    state_aerosol_optical_depth,
 )
 from orss.atmosphere.gas import PROFILE_COLUMNS
 from orss.atmosphere.gas.table import GasTable
@@ -396,7 +396,7 @@ class DiscreteOrdinatesBackend:
         )
         return (
             f"{base}+gas{self.gas_table.content_sha256[:16]}"
-            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}{profile}"
+            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}{profile}+g2"
         )
 
     def _approximation(self, sensor_altitude_m: float | None, asymmetry: float) -> str:
@@ -547,7 +547,7 @@ class DiscreteOrdinatesBackend:
             nodes,
         )
         tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
-        tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
+        tau_a = state_aerosol_optical_depth(wavelength, state)
         down = np.exp(-(tau_r + tau_a + gas.sum(axis=1)) / geometry.cos_solar_zenith)
         below = tau_r * fine.below_r + tau_a * fine.below_a + gas @ fine.below_share
         up = (
@@ -652,7 +652,7 @@ class DiscreteOrdinatesBackend:
         toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
 
         tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
-        tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
+        tau_a = state_aerosol_optical_depth(wavelength, state)
         tau = tau_r + tau_a
         if altitude is None:
             tau_below = tau
@@ -789,7 +789,7 @@ class _Solver:
         state = self.state
         at = np.array([wavelength_nm])
         tau_r = float(rayleigh_optical_depth(at, state.surface_pressure_hpa)[0])
-        tau_a = float(aerosol_optical_depth(at, state.aod_550nm, state.angstrom_exponent)[0])
+        tau_a = float(state_aerosol_optical_depth(at, state)[0])
         gas = np.zeros_like(self.share_r) if absorption is None else absorption
         layer_r = tau_r * self.share_r
         layer_a = tau_a * self.share_a

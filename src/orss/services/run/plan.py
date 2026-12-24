@@ -202,6 +202,7 @@ def _input_hash(
     samples_per_pixel: int,
     gas_sha256: str | None,
     solar: SolarSpectrum,
+    surface_pressure_hpa: float = 1013.25,
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
@@ -211,13 +212,24 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    model = bundle.atmosphere.model
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
-        # The gases took the US Standard atmosphere whatever the profile, until the profile
-        # took effect: the same documents now give another image.
-        model = bundle.atmosphere.model
-        if isinstance(model, StandardProfileAtmosphere) and model.profile != "us_standard_1976":
-            digest.update(b"|gas-profile:1")
+    if isinstance(model, StandardProfileAtmosphere):
+        # The marks of what changed the image of unchanged documents. The gases took the US
+        # Standard atmosphere whatever the profile, and so did the surface pressure, until the
+        # profile took effect; us_standard_1976 kept its sea-level columns over high ground.
+        if model.profile != "us_standard_1976":
+            if model.surface_pressure_hpa is None:
+                digest.update(b"|surface-pressure:profile")
+            if gas_sha256 is not None:
+                digest.update(b"|gas-profile:2")
+        elif (
+            gas_sha256 is not None
+            and surface_pressure_hpa != 1013.25
+            and (model.water_vapour_cm is None or model.ozone_du is None)
+        ):
+            digest.update(b"|us-columns:height")
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
@@ -831,7 +843,14 @@ def plan_run(
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
         _input_hash(
-            bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256, solar_1au
+            bundle,
+            compiled.files,
+            shas,
+            preview,
+            samples,
+            atmosphere.gas_table_sha256,
+            solar_1au,
+            atmosphere.state.surface_pressure_hpa,
         ),
         estimate,
         solar_1au,

@@ -8,6 +8,8 @@ Acquisition.solar_zenith_deg
 Acquisition.time_utc
 Acquisition.view_azimuth_deg
 Acquisition.view_zenith_deg
+AerosolOpticalDepthAt.aod
+AerosolOpticalDepthAt.wavelength_nm
 ArcStroke.center_m
 ArcStroke.radius_m
 ArcStroke.start_deg

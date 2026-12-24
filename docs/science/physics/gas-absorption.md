@@ -68,7 +68,7 @@ Errors are absolute transmittance. The fit controls transmittance only; scatteri
 ## Profiles
 
 The atmosphere document's `profile` sets what the gases of a run with a gas table see
-(`profile_atmosphere`). Without a table it changes nothing.
+(`profile_atmosphere`). Without a table only the surface pressure below follows it.
 
 | `profile` | Temperature, pressure, H2O and O3 against height | Water vapour, cm | Ozone, DU |
 |---|---|---|---|
@@ -93,17 +93,21 @@ web search, in atm-cm; water converted by 18.015 / 22414). Integrating the AFGL 
 *Remote Sensing* 7, 4268, doi:10.3390/rs70404268, give 4.11, 2.92 and 0.85 g cm-2 for the
 tropical and mid-latitude atmospheres.
 
-**Ground height.** The ground is at the height the US Standard 1976 atmosphere gives the run's
-surface pressure. The AFGL atmosphere is cut there, its pressures are multiplied by one factor
-(within a few percent of 1) so that the surface has exactly that pressure, and the default
-columns are the tabulated ones times the share of the AFGL column above the ground: at 3000 m
-tropical has 0.77 cm of water vapour left over 701 hPa. `us_standard_1976` keeps 1.42 cm and
-344 DU at every height, as it always has.
+**Surface pressure and ground height.** Unless the document gives `surface_pressure_hpa`, the
+pressure is that of the profile at the ground's height: for the AFGL atmospheres `ln p` linear in
+height between the tabulated levels (1 km apart near the ground), so that sea level has the
+table's value (1013, 1013, 1018, 1010 and 1013 hPa for tables 1a to 1e); for `us_standard_1976`
+the standard's formula (1013.25 hPa at sea level). A given pressure puts the ground where the
+profile has it. The AFGL atmosphere is cut at the ground, and the default columns are the
+tabulated ones times the share of the profile's column above it: at 3000 m tropical has 0.77 cm
+of water vapour left. `us_standard_1976` does the same with the shapes of `standard_profile`
+over sea level (water exponential with a 2 km scale height, so about 0.87 cm at 1000 m and
+0.52 cm at 2000 m; these are ORSS's shapes, not measurements).
 
-**What does not follow the profile.** The surface pressure made from a ground height, the
-vertical distribution of molecules and aerosol for scattering (US Standard 1976), and CO2 420,
-CH4 1.9, N2O 0.335, CO 0.1 ppm and O2 20.946 %, constant with height. CH4, N2O and CO in reality
-fall with height in the stratosphere, so their columns are a few percent high.
+**What does not follow the profile.** The vertical distribution of molecules and aerosol for
+scattering (US Standard 1976, from the site the surface pressure gives), and CO2 420, CH4 1.9,
+N2O 0.335, CO 0.1 ppm and O2 20.946 %, constant with height. CH4, N2O and CO in reality fall
+with height in the stratosphere, so their columns are a few percent high.
 
 **The table's axes.** With their own columns all profiles over ground from 0 to 3000 m lie inside
 the shipped table (170 to 340 K, water mole fraction up to 0.08, up to 1100 hPa). A column that

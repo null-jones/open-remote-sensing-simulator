@@ -65,7 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
-  air: profile midlatitude_summer sets the gas temperatures, pressures, gas heights and default columns of a run with a gas table, and nothing without one; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
+  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
@@ -264,6 +264,43 @@ model:
 ```
 
 Presets: `midlatitude_summer_clear`, `midlatitude_summer_hazy`, `midlatitude_winter_clear`, `tropical_maritime`, `us_standard_clear` and `none`. `model: {type: none}` means no atmosphere at all.
+
+### Air that was measured
+
+A sun photometer of the AERONET network reports the aerosol optical depth at several wavelengths, and from its inversions the single-scattering albedo and asymmetry. Give those numbers instead of a preset. [`examples/atmospheres/measured_aerosol.yaml`](../../examples/atmospheres/measured_aerosol.yaml) (its numbers are invented):
+
+```yaml
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Measured aerosol (invented numbers)
+model:
+  type: standard_profile
+  profile: midlatitude_summer
+  aod_measured:                        # instead of aod_550nm
+    - {wavelength_nm: 440, aod: 0.21}
+    - {wavelength_nm: 500, aod: 0.18}
+    - {wavelength_nm: 675, aod: 0.12}
+    - {wavelength_nm: 870, aod: 0.085}
+    - {wavelength_nm: 1020, aod: 0.071}
+  single_scattering_albedo: 0.93       # one value for all wavelengths
+  asymmetry_parameter: 0.68            # likewise
+  water_vapour_cm: 1.8                 # AERONET "Precipitable_Water(cm)"
+  ozone_du: 310                        # AERONET "Ozone(Dobson)"
+```
+
+With one measurement, add the Ångström exponent AERONET gives with it:
+
+```yaml
+  aod_measured:
+    - {wavelength_nm: 500, aod: 0.18}
+  angstrom_exponent: 1.3
+```
+
+- **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
+- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation.
+- **Albedo and asymmetry** are one number each for every wavelength, although inversions report them at 440, 675, 870 and 1020 nm. Choose the value of the bands that matter to you.
+- **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
 
 ## Run
 
@@ -786,15 +823,18 @@ Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoi
 
 | Field of `model` (`standard_profile`) | Meaning |
 |---|---|
-| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). With a gas table: the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. Without one it changes nothing |
+| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). The surface pressure where none is given. With a gas table also the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given |
 | `aerosol_type` | `continental` (default), `maritime`, `urban`, `desert` |
 | `aod_550nm` | 0 to 5, default 0.1 |
+| `aod_measured` | 1 to 32 of `{wavelength_nm, aod}`, wavelengths increasing, 250 to 2600 nm; instead of `aod_550nm` ([measured air](#air-that-was-measured)) |
+| `angstrom_exponent` | -0.5 to 3; with one measurement or with `aod_550nm` |
+| `single_scattering_albedo`, `asymmetry_parameter` | 0 to 1 and -0.95 to 0.95; with `angstrom_exponent` or several measurements |
 | `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
-| `water_vapour_cm` | 0 to 10, above the surface; default the profile's: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`, at any height) |
+| `water_vapour_cm` | 0 to 10, above the surface; default the profile's, less over high ground: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`) |
 | `ozone_du` | 0 to 1000; default the profile's: 277, 332, 377, 345, 376 and 344 in the same order |
 | `surface_elevation_m` | -500 to 9000, above mean sea level; or `surface_pressure_hpa` (300 to 1100), not both |
 
-With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases are the same for every profile, and the surface pressure of a ground height and the scattering by molecules follow the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
+With neither, the surface is at the scene origin's height, else sea level, and its pressure is the profile's at that height. Carbon dioxide and other well-mixed gases have the same mole fraction in every profile, and the way scattering by molecules is spread over height (which matters to a sensor inside the atmosphere) follows the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
 
 ### Run fields
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import itertools
 import json
 import math
 import struct
@@ -42,6 +43,7 @@ from orss.atmosphere._common import (
     update_array,
     update_text,
 )
+from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.sun import SolarPosition, direction_vector
 from orss.core import SpectralGrid
@@ -207,6 +209,12 @@ class AtmosphereState:
             (lambda / 550 nm)^-alpha``, dimensionless, in [-0.5, 3].
         aerosol_single_scattering_albedo: aerosol single-scattering albedo, in [0, 1].
         aerosol_asymmetry: Henyey-Greenstein asymmetry parameter ``g``, strictly in (-1, 1).
+        aod_measured: ``None``, or the aerosol optical depth measured at two or more
+            wavelengths, ``((wavelength_nm, optical_depth), ...)`` with wavelengths strictly
+            increasing in [250, 2600] and depths in (0, 5]. The optical depth at every
+            wavelength then comes from these (:mod:`orss.atmosphere.aerosol`), and
+            ``aod_550nm`` and ``angstrom_exponent`` must be its value at 550 nm and its fitted
+            exponent.
 
     Every value must be a finite real scalar (Python or NumPy ``int`` or ``float``); bools,
     strings, complex numbers, ``None``, arrays, integers too large for a float and NaN or
@@ -224,6 +232,7 @@ class AtmosphereState:
     angstrom_exponent: float
     aerosol_single_scattering_albedo: float
     aerosol_asymmetry: float
+    aod_measured: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         for name, lo, hi, lo_inc, hi_inc in (
@@ -243,12 +252,44 @@ class AtmosphereState:
                 error=InvalidAtmosphereStateError,
             )
             object.__setattr__(self, name, value)
+        if self.aod_measured is not None:
+            self._check_measured()
+
+    def _check_measured(self) -> None:
+        try:
+            measured = tuple((float(w), float(t)) for w, t in self.aod_measured or ())
+        except (TypeError, ValueError) as exc:
+            raise InvalidAtmosphereStateError(
+                f"aod_measured must be pairs of numbers: {exc}"
+            ) from exc
+        wavelengths = [w for w, _ in measured]
+        if len(measured) < 2 or not all(a < b for a, b in itertools.pairwise(wavelengths)):
+            raise InvalidAtmosphereStateError(
+                "aod_measured needs two or more wavelengths, strictly increasing"
+            )
+        if not all(250.0 <= w <= 2600.0 and 0.0 < t <= 5.0 for w, t in measured):
+            raise InvalidAtmosphereStateError(
+                "aod_measured needs wavelengths in [250, 2600] nm and depths in (0, 5]"
+            )
+        object.__setattr__(self, "aod_measured", measured)
+        at_550 = float(measured_optical_depth(550.0, measured))
+        if not (
+            math.isclose(self.aod_550nm, at_550, rel_tol=1e-9)
+            and math.isclose(self.angstrom_exponent, angstrom_fit(measured), abs_tol=1e-9)
+        ):
+            raise InvalidAtmosphereStateError(
+                "aod_550nm and angstrom_exponent must be those of aod_measured: "
+                f"{at_550!r} and {angstrom_fit(measured)!r}"
+            )
 
     def canonical_bytes(self) -> bytes:
-        """The five fields in declaration order, each a little-endian float64 (``-0.0`` as
-        ``0.0``): the encoding used by :meth:`AtmosphereTables.content_hash` and the cache
-        key."""
-        return pack_floats(*(getattr(self, f.name) for f in fields(self)))
+        """The five numbers in declaration order, each a little-endian float64 (``-0.0`` as
+        ``0.0``), then those of ``aod_measured`` if it is given: the encoding used by
+        :meth:`AtmosphereTables.content_hash` and the cache key."""
+        numbers = [getattr(self, f.name) for f in fields(self) if f.name != "aod_measured"]
+        for pair in self.aod_measured or ():
+            numbers.extend(pair)
+        return pack_floats(*numbers)
 
     def __reduce__(self) -> tuple[Callable[[dict[str, Any]], AtmosphereState], tuple[Any, ...]]:
         """Pickle through the constructor, so that unpickling validates. A subclass is refused

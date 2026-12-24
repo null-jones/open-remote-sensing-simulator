@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from tests.services.test_atmosphere_runs import FLAT, MU0, MUV, acquisition, resolve, spec
 
+from orss.atmosphere.analytic import rayleigh_optical_depth
 from orss.atmosphere.discrete_ordinates import default_backend
 from orss.atmosphere.gas import GasTable, load_gas_table, profile_columns
 from orss.core import SpectralGrid
@@ -64,19 +65,26 @@ def water_table(temperature_k: tuple[float, ...] = (170, 200, 230, 260, 295, 340
 @pytest.mark.parametrize("name", PROFILES[:-1])
 def test_wp14m_ac1_water_bands_follow_beer_lambert_for_the_column(name: str) -> None:
     table = water_table()
-    runs = {
-        profile: resolve(spec(profile=profile), GRID, gas_table=table).compute_tables()
-        for profile in ("us_standard_1976", name)
-    }
-    standard, other = runs["us_standard_1976"], runs[name]
+    setups = [resolve(spec(profile=p), GRID, gas_table=table) for p in ("us_standard_1976", name)]
+    standard, other = (s.compute_tables() for s in setups)
     # molecules of water per cm2 in w cm of precipitable water: w g/cm2 / (18.015 g/mol) * N_A
     molecules = (WATER_CM[name] - WATER_CM["us_standard_1976"]) * 6.02214076e23 / 18.01528
     cross_section = table.cross_section_cm2["H2O"][0, 0, 0, WET]
-    ratio = np.exp(-cross_section * molecules * (1 / MU0 + 1 / MUV))
+    # the profiles also have their own sea-level pressure, which moves molecular scattering
+    pressures = [s.state.surface_pressure_hpa for s in setups]
+    low, high = (rayleigh_optical_depth(CENTRES_NM[WET], p) for p in pressures)
+    ratio = np.exp(-(cross_section * molecules + high - low) * (1 / MU0 + 1 / MUV))
     assert abs(math.log(ratio[0])) > 0.02  # the columns do differ
     measured = other.two_way_direct_w_m2_nm[WET] / standard.two_way_direct_w_m2_nm[WET]
     # 1e-4: splitting the layers at the solver's levels moves the water column by a few 1e-5
     assert measured == pytest.approx(ratio, rel=1e-4, abs=0)
+    # outside the band, at one surface pressure, nothing but rounding and layering differs
+    standard, other = (
+        resolve(
+            spec(profile=p, surface_pressure_hpa=1013.25), GRID, gas_table=table
+        ).compute_tables()
+        for p in ("us_standard_1976", name)
+    )
     for field in (
         "path_radiance_w_m2_sr_nm",
         "direct_irradiance_normal_w_m2_nm",
@@ -101,7 +109,11 @@ def test_wp14m_ac3_a_column_in_the_document_wins_and_us_standard_is_unchanged() 
     for field in ("path_radiance_w_m2_sr_nm", "two_way_direct_w_m2_nm"):
         assert np.array_equal(getattr(old, field), getattr(new, field))
     # the same column in another profile absorbs the same (constant cross-section)
-    tropical = resolve(spec(profile="tropical", water_vapour_cm=2.5), GRID, gas_table=table)
+    tropical = resolve(
+        spec(profile="tropical", water_vapour_cm=2.5, surface_pressure_hpa=1013.25),
+        GRID,
+        gas_table=table,
+    )
     assert tropical.compute_tables().two_way_direct_w_m2_nm == pytest.approx(
         new.two_way_direct_w_m2_nm, rel=1e-4, abs=0
     )
@@ -110,14 +122,14 @@ def test_wp14m_ac3_a_column_in_the_document_wins_and_us_standard_is_unchanged() 
 def test_wp14m_ac3_without_a_gas_table_every_profile_is_identical() -> None:
     reference = None
     for name in PROFILES:
-        setup = resolve(spec(profile=name), GRID)
+        setup = resolve(spec(profile=name, surface_pressure_hpa=1013.25), GRID)
         tables = setup.compute_tables()
         if reference is None:
             reference = tables
         for field in ("path_radiance_w_m2_sr_nm", "direct_irradiance_normal_w_m2_nm"):
             assert np.array_equal(getattr(tables, field), getattr(reference, field))
         (warning,) = [w for w in setup.warnings if w.path == "/model/profile"]
-        assert "the profile's gases and temperatures are ignored" in warning.message
+        assert "of the profile only the surface pressure is used" in warning.message
         assert warning.code.value == "not_honoured"
 
 
@@ -196,7 +208,7 @@ def test_wp14m_ac4_provenance_and_warnings_state_the_profile_and_columns() -> No
 
 def test_wp14m_ac4_the_air_line_of_a_check() -> None:
     model = spec(profile="midlatitude_winter").model
-    line = describe_air(model, 1013.25)
+    line = describe_air(model, 1018.0)
     assert "profile midlatitude_winter" in line
     assert "water vapour 0.85 cm (of the profile)" in line
     assert "ozone 377 DU (of the profile)" in line
@@ -209,7 +221,9 @@ def test_wp14m_ac4_the_schema_says_what_the_profile_does() -> None:
     from orss.atmosphere.spec.models import StandardProfileAtmosphere
 
     fields = StandardProfileAtmosphere.model_fields
-    assert "without one it changes nothing" in (fields["profile"].description or "")
+    assert "It sets the surface pressure where none is given" in (
+        fields["profile"].description or ""
+    )
     assert "4.11 tropical" in (fields["water_vapour_cm"].description or "")
     assert "277 tropical" in (fields["ozone_du"].description or "")
 

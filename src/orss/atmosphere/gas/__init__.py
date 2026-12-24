@@ -27,6 +27,8 @@ from orss.atmosphere.gas.profiles import (
     layer_columns,
     profile_atmosphere,
     profile_columns,
+    profile_pressure_hpa,
+    profile_sea_level_pressure_hpa,
     standard_profile,
 )
 from orss.atmosphere.gas.table import GasTable, load_gas_table, save_gas_table
@@ -54,6 +56,8 @@ __all__ = [
     "points_in_intervals",
     "profile_atmosphere",
     "profile_columns",
+    "profile_pressure_hpa",
+    "profile_sea_level_pressure_hpa",
     "save_gas_table",
     "standard_profile",
 ]

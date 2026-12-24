@@ -25,6 +25,10 @@ DIMENSIONLESS = {
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
+    "aod",  # optical depth
+    "angstrom_exponent",
+    "single_scattering_albedo",  # fraction 0-1
+    "asymmetry_parameter",
     "scale",  # ratio
     "max_change",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
