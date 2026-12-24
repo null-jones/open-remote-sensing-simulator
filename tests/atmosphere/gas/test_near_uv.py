@@ -103,7 +103,7 @@ def test_the_band_at_400_nm_draws_no_warning_and_one_below_the_limit_does() -> N
 
 def test_the_provenance_states_the_assumption_only_when_it_is_used() -> None:
     table = _table()
-    backend = SimpleNamespace(water_vapour_cm=None, ozone_du=None)
+    backend = SimpleNamespace(water_vapour_cm=None, ozone_du=None, gas_profile="us_standard_1976")
     used = describe(table, backend, SpectralGrid(np.arange(385.0, 402.0)))  # type: ignore[arg-type]
     unused = describe(table, backend, SpectralGrid(np.arange(401.0, 403.0)))  # type: ignore[arg-type]
     assert "384.5 to 399.5 nm taken as clear apart from ozone" in used

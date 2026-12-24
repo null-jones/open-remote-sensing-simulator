@@ -29,7 +29,9 @@ import numpy.typing as npt
 
 from orss.osm import parse_osm
 from orss.scene.layered import compile_scene
+from orss.scene.recipes._common import Materials, RecipeParams
 from orss.scene.recipes.car_park import car_park
+from orss.scene.recipes.ground import Kind, open_ground
 from orss.scene.recipes.lawn import lawn
 from orss.scene.recipes.terminal import container_terminal
 from orss.scene.spec.models import SceneSpec
@@ -113,8 +115,22 @@ def synthetic() -> dict[str, Document]:
         {"center_m": p, "size_m": [4.5, 1.9], "rotation_deg": 30.0} for p in _points(rng, 2000)
     ]
     squares = [{"outer_m": _square(x, y, 1.0)} for x, y in _points(rng, 5000)]
+    stops = [{"material": "m", "share": 0.125} for _ in range(8)]
+    bright = [{**stop, "brightness": {"cv": 0.1}} for stop in stops]
     found: dict[str, Document] = {
         "plain_base": surface(),
+        "ramp_2": surface(base={"type": "ramp", "stops": [{"material": "m", "share": 0.5}] * 2}),
+        "ramp_8_bright": surface(base={"type": "ramp", "stops": bright}),
+        "ramp_areas": surface(
+            {
+                "type": "ramp",
+                "stops": stops,
+                "areas": [
+                    {"outer_m": _square(x, y, 8.0), "from": 0.0, "to": 0.5}
+                    for x, y in _points(rng, 200)
+                ],
+            }
+        ),
         "base_blend8": surface(
             base={"blend": blend_parts(8, brightness={"cv": 0.1})},
         ),
@@ -251,6 +267,19 @@ def synthetic() -> dict[str, Document]:
     return {name: scene_of(ground) for name, ground in found.items()}
 
 
+def open_grounds() -> dict[str, tuple[Document, str]]:
+    """The ramp and leaves of each kind of ``open_ground``, over 100 m."""
+    found = {}
+    kinds: tuple[Kind, ...] = ("lawn", "meadow", "verge")
+    for kind in kinds:
+        use = Materials(RecipeParams(seed=1))
+        ground = open_ground(use, kind, 0.5, seed=1)
+        document = scene_of(surface(ground.grain("leaves"), base=ground.ramp))
+        document["materials"].update(use.table)
+        found[f"open_{kind}"] = (document, "ground")
+    return found
+
+
 def recipes() -> dict[str, tuple[Document, str]]:
     """The real grounds: ``(scene document, id of the layered material)``."""
     hamlet = scene_from_extract(
@@ -269,7 +298,8 @@ def recipes() -> dict[str, tuple[Document, str]]:
 
 
 def grounds() -> dict[str, tuple[Document, str]]:
-    return {**{n: (d, "ground") for n, d in synthetic().items()}, **recipes()}
+    plain = {n: (d, "ground") for n, d in synthetic().items()}
+    return {**plain, **open_grounds(), **recipes()}
 
 
 def _extent(material: LayeredMaterial) -> Box:

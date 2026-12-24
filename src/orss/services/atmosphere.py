@@ -25,8 +25,14 @@ from orss.atmosphere.analytic import (
     rayleigh_optical_depth,
 )
 from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, default_backend
-from orss.atmosphere.gas import GasTable, load_gas_table
-from orss.atmosphere.gas_tables import gas_optical_depth
+from orss.atmosphere.gas import (
+    GasTable,
+    layer_columns,
+    load_gas_table,
+    profile_atmosphere,
+    profile_columns,
+)
+from orss.atmosphere.gas_tables import covering, gas_optical_depth
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -61,8 +67,10 @@ __all__ = [
     "WORKERS_VARIABLE",
     "AerosolOptics",
     "AtmosphereSetup",
+    "describe_air",
     "pressure_from_elevation_hpa",
     "resolve_atmosphere",
+    "surface_pressure_of",
 ]
 
 #: Sensors at or above this height, metres, are treated as above the whole atmosphere.
@@ -207,7 +215,7 @@ def _warning(document: str, path: str, code: IssueCode, message: str, value: obj
     return Issue(document, path, code, message, scalar, severity=Severity.WARNING)
 
 
-def _refuse(document: str, path: str, message: str, value: float) -> SpecValidationError:
+def _refuse(document: str, path: str, message: str, value: float | str) -> SpecValidationError:
     """A refusal as one structured error issue."""
     return SpecValidationError(
         [Issue(document, path, IssueCode.UNSUPPORTED_BY_BACKEND, message, value)]
@@ -459,17 +467,6 @@ def _no_gas_warnings(model: StandardProfileAtmosphere, grid: SpectralGrid) -> li
 def _gas_warnings(model: StandardProfileAtmosphere, table: GasTable) -> list[Issue]:
     """What the gas table does not honour of the document."""
     warnings = []
-    if model.profile != "us_standard_1976":
-        warnings.append(
-            _warning(
-                "atmosphere",
-                "/model/profile",
-                IssueCode.APPROXIMATED,
-                f"gas absorption uses the temperatures, pressures and vertical gas distribution "
-                f"of the US Standard 1976 atmosphere, not of {model.profile}",
-                model.profile,
-            )
-        )
     if "O3" not in table.cross_section_cm2 and model.ozone_du is not None:
         warnings.append(
             _warning(
@@ -491,6 +488,73 @@ def _gas_warnings(model: StandardProfileAtmosphere, table: GasTable) -> list[Iss
             )
         )
     return warnings
+
+
+def _column_text(label: str, unit: str, given: float | None, own: float) -> str:
+    origin = "from the document" if given is not None else "of the profile"
+    return f"{label} {own if given is None else given:.3g} {unit} ({origin})"
+
+
+def describe_air(model: StandardProfileAtmosphere, surface_pressure_hpa: float | None) -> str:
+    """One line saying what the profile of an atmosphere document does, and the columns of
+    water vapour and ozone a run with a gas table uses.
+
+    ``surface_pressure_hpa`` is that of the run; ``None`` where it is not known yet (terrain),
+    and the profile's columns are then those above sea level, less over high ground.
+    """
+    pressure = _SEA_LEVEL_PRESSURE_HPA if surface_pressure_hpa is None else surface_pressure_hpa
+    water, ozone = profile_columns(model.profile, surface_pressure_hpa=pressure)
+    where = " above sea level, less over high ground" if surface_pressure_hpa is None else ""
+    if model.profile == "us_standard_1976":
+        where = ""
+    return (
+        f"air: profile {model.profile} sets the gas temperatures, pressures, gas heights and "
+        "default columns of a run with a gas table, and nothing without one; "
+        f"{_column_text('water vapour', 'cm', model.water_vapour_cm, water)}, "
+        f"{_column_text('ozone', 'DU', model.ozone_du, ozone)}{where}"
+    )
+
+
+def surface_pressure_of(
+    model: StandardProfileAtmosphere, acquisition: EffectiveAcquisition
+) -> float | None:
+    """The surface pressure a run takes, hPa; ``None`` for a height outside the valid range."""
+    try:
+        return _pressure(model, acquisition, [])
+    except SpecValidationError:
+        return None
+
+
+def _water_limit(
+    model: StandardProfileAtmosphere, table: GasTable, pressure_hpa: float
+) -> SpecValidationError | None:
+    """The refusal of a water vapour column that takes the profile's mole fraction above the
+    table's, naming the field and the largest column that fits."""
+    given = model.water_vapour_cm
+    nodes = table.water_mole_fraction
+    if given is None or given <= 0 or nodes.size < 2:
+        return None
+    try:
+        profile = profile_atmosphere(
+            model.profile,
+            surface_pressure_hpa=pressure_hpa,
+            water_vapour_cm=min(given, 0.01),
+        )
+    except GasError:
+        return None
+    # the mole fraction is all but proportional to the column: look at a small one
+    largest = float(layer_columns(profile).mole_fraction["H2O"].max())
+    limit = math.floor(100.0 * min(given, 0.01) * float(nodes[-1]) / largest * 0.99) / 100.0
+    if given <= limit:
+        return None
+    return _refuse(
+        "atmosphere",
+        "/model/water_vapour_cm",
+        f"the gas table holds water vapour up to a mole fraction of {nodes[-1]:g}: with "
+        f"profile {model.profile} at {pressure_hpa:.0f} hPa the valid range is 0 to {limit:g} cm, "
+        f"got {given:g}",
+        given,
+    )
 
 
 def resolve_atmosphere(
@@ -571,6 +635,7 @@ def resolve_atmosphere(
                 gas_table=table,
                 water_vapour_cm=model.water_vapour_cm,
                 ozone_du=model.ozone_du,
+                gas_profile=model.profile,
                 workers=1 if table is None else _workers(),
             )
         )
@@ -604,9 +669,22 @@ def resolve_atmosphere(
         elif table is not None:
             assert isinstance(backend, DiscreteOrdinatesBackend)  # noqa: S101
             try:
-                gas_optical_depth(backend, state, geometry, grid)
+                covering(table, grid)
             except GasError as exc:
                 raise _gas_refusal(f"the gas table cannot serve this run: {exc}") from None
+            try:
+                gas_optical_depth(backend, state, geometry, grid)
+            except GasError as exc:
+                if refusal := _water_limit(model, table, state.surface_pressure_hpa):
+                    raise refusal from None
+                # the message names the quantity of the air, its value and the table's range
+                raise _refuse(
+                    "atmosphere",
+                    "/model/profile",
+                    f"the gas table cannot serve profile {model.profile} at "
+                    f"{state.surface_pressure_hpa:.0f} hPa: {exc}",
+                    model.profile,
+                ) from None
     if solar_1au.is_synthetic:
         warnings.append(
             _warning(

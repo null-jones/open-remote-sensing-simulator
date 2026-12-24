@@ -24,6 +24,7 @@ from orss.api.context import Context
 from orss.api.errors import ApiError, install_error_handlers
 from orss.api.security import MAX_BODY_BYTES, SecurityMiddleware
 from orss.services.data_jobs import register_data_operation
+from orss.services.dataset_data import register_get_data_operation
 from orss.services.errors_info import ServiceErrorInfo
 from orss.services.jobs import DEFAULT_REGISTRY, JobRunner, OperationRegistry
 from orss.services.model_jobs import register_models_operation
@@ -117,6 +118,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         options["registry"] = OperationRegistry.with_builtins()
     register_data_operation(options.get("registry", DEFAULT_REGISTRY))
     register_models_operation(options.get("registry", DEFAULT_REGISTRY))
+    register_get_data_operation(options.get("registry", DEFAULT_REGISTRY))
     runner = JobRunner.for_workspace(
         workspace, max_concurrent=settings.max_concurrent_jobs, **options
     )

@@ -25,6 +25,8 @@ from orss.scene.spec.surfaces import (
     LayeredMaterial,
     NoiseLayer,
     OfLayerMask,
+    RampBase,
+    RampLayer,
 )
 from orss.scene.spec.water import WaterBody
 from orss.services.geometry.camera import Camera
@@ -179,6 +181,12 @@ def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
     if not isinstance(material, LayeredMaterial):
         return ()
     found: list[GroundShapes] = []
+    ramps: list[RampBase | RampLayer] = []
+    if isinstance(material.base, RampBase):
+        ramps.append(material.base)
+    ramps += [layer for layer in material.layers if isinstance(layer, RampLayer)]
+    for ramp in ramps:  # where one stop lies cannot be drawn: listed as not drawn
+        found += [GroundShapes(s.semantic_class, None) for s in ramp.stops if s.semantic_class]
     for layer in material.layers:
         if layer.semantic_class is None:
             continue
@@ -190,7 +198,7 @@ def ground_shapes(scene: SceneSpec) -> tuple[GroundShapes, ...]:
                 written.append(mask)  # an inverted region is not a product of drawn masks
         masks = tuple(m for m in written if isinstance(m, InsideAreasMask | InsidePolygonMask))
         drawable = (
-            isinstance(layer, NoiseLayer | BlendLayer)
+            isinstance(layer, NoiseLayer | BlendLayer | RampLayer)
             and (layer.coverage is None or layer.coverage >= _DRAWN_COVERAGE)
             and len(masks) == len(written)
         )

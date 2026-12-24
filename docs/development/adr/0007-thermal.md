@@ -216,8 +216,9 @@ layer. It is closed form, about 50 lines, and later the oracle for step two. It 
 transmittance to the sensor's height on ADR-0005's view lattice (no azimuth dependence, so one dimension less),
 and downwelling radiance by zenith angle.
 
-The temperature profile becomes an input: today it is the US Standard profile with 288.15 K at the surface and
-cannot be set. First version: six standard profiles, plus an air temperature at the surface that fades into the
+The temperature profile becomes an input: when this was written it was the US Standard profile with 288.15 K at the
+surface (since WP-1.4m the gases take the temperatures of the document's `profile`; the surface temperature still
+cannot be set). First version: six standard profiles, plus an air temperature at the surface that fades into the
 profile over the lowest 2 km. The layers stay but the lowest 2 km need finer ones; the package measures how many
 keep the error below 0.05 K.
 

@@ -765,7 +765,11 @@ class JobRunner:
         fingerprint = hashlib.sha256(
             json.dumps(
                 {
-                    "operation": op.spec.model_dump(mode="json"),
+                    # left out when unset, so that requests made before it existed still match
+                    "operation": op.spec.model_dump(
+                        mode="json",
+                        exclude=None if op.spec.one_at_a_time else {"one_at_a_time"},
+                    ),
                     "parameters": data,
                     "inputs": [i.model_dump() for i in job_inputs],
                     "project_root": root,
@@ -1230,6 +1234,16 @@ class JobRunner:
         except ProductError:  # missing, or not a file this could have written
             return None
         return state.decode("utf-8", errors="replace"), image
+
+    @_guarded
+    def parameters(self, job_id: str) -> Mapping[str, JsonValue]:
+        """The parameters the job was submitted with, as validated.
+
+        Raises:
+            UnknownJobError: no such job.
+        """
+        _check_text(job_id, "job_id")
+        return dict(self._store.read_record(job_id).parameters)
 
     @_guarded
     def read_log(self, job_id: str, offset: int = 0) -> JobLog:
