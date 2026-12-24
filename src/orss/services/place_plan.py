@@ -289,6 +289,7 @@ class MapReader:
                 # A map that was refused is not read again to be refused again.
                 if len(self._refused) >= 16:
                     del self._refused[next(iter(self._refused))]
+                exc.__context__ = exc.__cause__ = None  # their frames hold the parsed file
                 self._refused[key] = exc.with_traceback(None)
                 raise
             return self._last

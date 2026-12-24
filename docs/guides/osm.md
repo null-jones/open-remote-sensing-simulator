@@ -137,7 +137,7 @@ print(result.objects, f"{result.heights_guessed} of {result.buildings} heights g
 
 - **The box:** four corners (`south_deg` and so on) or a centre with `width_m` and `height_m`; 300 m a side unless said, 100 to 600 m. `box.shrunk()` makes a smaller one.
 - **The summary** counts what the box holds and says how long building may take, without building.
-- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one. Submitting a job does not read the map, so the figure it gives is by the box's area and the file's size alone ("at most about"). Past a minute the summary names a quicker box.
+- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one, plus a large map's reading. Submitting a job does not read the map, so the figure it gives is by the box's area and the file's size alone ("at most about"). Past a minute the summary names a quicker box.
 - **The same scene:** the same input gives the same bytes; `provenance.build` records it.
 - **All or nothing:** a job that fails or is cancelled leaves nothing; a killed one is undone when the project is next opened or checked. A name that is taken needs `replace: true`, which adds a revision.
 - **The run** looks down at 10:30 on 21 June (December in the south) with a drone camera, at the part with the most mapped buildings, then other mapped things, then roads and water, avoiding one that a single building fills. It is at least 150 m across; `sensor_altitude_m` changes the height. See `result.camera`, `simplified` and `warnings`.
