@@ -163,8 +163,8 @@ def pool(library: object = None, **parameters: object) -> Document:
             f"{'Clear water' if p.water == 'pure_water' else 'Water'} over sand, 1 m, "
             f"{middle_m:g} m and {p.deep_m:g} m deep from west to east, "
             "in a 12 m square with a deck round it. "
-            f"{_WATERS[p.water]}, "
-            f"{'waves or walls' if p.water == 'pure_water' else 'with no waves or walls'}.",
+            f"{_WATERS[p.water]}"
+            f"{' or waves' if p.water == 'pure_water' else ', with no waves'}.",
             objects,
             None,
         ),

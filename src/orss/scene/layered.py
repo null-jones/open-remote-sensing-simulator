@@ -844,7 +844,7 @@ def _bottom(scene: SceneSpec) -> tuple[str, ...]:
     if scene.water is None:
         return ()
     bottom = scene.water.bottom
-    named = [bottom.material, *(z.material for z in bottom.zones)]
+    named = [bottom.material, *(z.material for z in bottom.zones), bottom.wall_material]
     return tuple(n for n in named if n is not None)
 
 

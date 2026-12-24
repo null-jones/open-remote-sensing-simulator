@@ -481,6 +481,11 @@ SensorSpec.metadata
 SensorSpec.optics
 SensorSpec.platform
 SensorSpec.schema_version
+SlopeDepth.at_m
+SlopeDepth.depth_m
+SlopeDepth.down_toward_deg
+SlopeDepth.slope_deg
+SlopeDepth.type
 SlotDetail.brightness
 SlotDetail.mix
 Sphere.radius_m

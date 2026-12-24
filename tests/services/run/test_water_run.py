@@ -144,7 +144,8 @@ def test_seen_at_an_angle_the_two_depths_differ_beside_a_step(
     # which is 0.40 / (0.1 / cos 30) = 3.5 pixels of the tilted view.
     moved = np.tan(np.arcsin(np.sin(np.radians(30.0)) / INDEX))
     expected = moved / (0.1 / np.cos(np.radians(30.0)))
-    split = (np.abs(depth - 1.0) < 0.5) & (np.abs(below - 10.0) < 0.5)
+    # to the millimetre: further east the ray stops on the wall of the step, a little deeper
+    split = (np.abs(depth - 1.0) < 1e-3) & (np.abs(below - 10.0) < 0.5)
     assert abs(int(split.sum()) - expected) <= 1.5
 
 

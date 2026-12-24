@@ -1,7 +1,11 @@
 /** The water of a scene document, as Set up shows and changes it. */
 import type { Schema } from '../api/client';
 
-export type Depth = number | { type: 'constant'; depth_m: number };
+export type Depth =
+  | number
+  | { type: 'constant'; depth_m: number }
+  // a sloping bottom: its depth at one place; Set up changes only that
+  | { type: 'slope'; depth_m: number };
 
 export type Preset = Schema<'WaterKind'>['preset'];
 export type Content = Record<string, unknown>;
@@ -30,7 +34,12 @@ export function bottomMaterial({ bottom }: Water, ground: string): string {
 /** The merge patch for one depth: `zone` undefined is the rest of the bottom. A patch replaces a
  * list whole, so the zones are all written. */
 export function depthPatch(water: Water, zone: number | undefined, depth_m: number) {
-  if (zone === undefined) return { water: { bottom: { depth: { type: 'constant', depth_m } } } };
+  if (zone === undefined) {
+    // a patch merges, so a slope keeps its other fields only if it stays a slope
+    const depth = water.bottom.depth;
+    const type = typeof depth === 'object' && depth.type === 'slope' ? 'slope' : 'constant';
+    return { water: { bottom: { depth: { type, depth_m } } } };
+  }
   const zones = water.bottom.zones!.map((z, i) => (i === zone ? { ...z, depth_m } : z));
   return { water: { bottom: { zones } } };
 }
