@@ -1,6 +1,7 @@
 """Images of many tiles: everything in its place, repeatable, and independent between tiles."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -152,7 +153,9 @@ def test_the_budget_sets_the_tiles_in_flight_and_the_estimate_grows_with_wavelen
     few = estimate_render(renderer.scene, renderer.camera, ample, 2, 20)
     many = estimate_render(renderer.scene, renderer.camera, ample, 2, 4000)
     assert few.tiles_in_flight == 4  # the image has four tiles
-    assert many.peak_bytes > few.peak_bytes > 0
+    alone = estimate_render(renderer.scene, renderer.camera, replace(ample, workers=1), 2, 20)
+    assert many.tiles_in_flight == 1
+    assert many.peak_bytes > alone.peak_bytes > 0
     assert many.seconds > 0
 
 

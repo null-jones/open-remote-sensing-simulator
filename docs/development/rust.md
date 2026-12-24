@@ -71,6 +71,9 @@ layers Python has no memory is an error: the machine's memory never changes the 
 The core's own copy of the geometry and the texture images is held for the whole run and is not
 part of a tile: `rust_loop.scene_copy_bytes` gives its size.
 
+Between two answers Python counts the table as it may be after the next one in the budget all
+tiles share, and waits there; the core itself never waits.
+
 ## Setting up
 
 `mise run setup` builds and installs `orss-core` when it finds a toolchain of the pinned version

@@ -166,27 +166,36 @@ fewest used.
 
 ## Memory
 
-`settings.memory_budget_bytes` (default: a quarter of the machine's memory, at most 2 GiB) limits
-the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's path histories depend on
-the scene far more than on anything known beforehand, so the tracer counts them as it goes: the
-bytes of its merged table, from the numbers of (pixel, history) pairs and histories, the same on
-every machine. Past `HISTORY_LIMIT_BYTES` over 8 (for the working copies of merging and shading)
-the block stops and is traced as four quarters, each under the same rule, down to one pixel; a
-pixel alone over the limit is traced whole and `renderer.issues` says so. The limit is a constant
-(in the provenance, `history_limit_bytes`), so which tiles are split depends on the scene, the
-view, the seed and the settings alone, never on the machine, the workers or the order of tiles.
-A tile's highest memory is then known before anything is traced: the limit, the records waiting
-to be merged and the other fixed parts
-(`tile_bytes`, `scene_water_bytes`), and the tiles in flight follow from it. Each tile
-then counts for more than 1 GiB, so under the default budget one tile is traced at a time, and a
-live preview is not refined while tiles are.
+A tile's memory has two parts. The fixed part follows from the settings (`tile_bytes`,
+`scene_water_bytes`): `settings.memory_budget_bytes` (default: a quarter of the machine's memory,
+at most 2 GiB) limits it, and with the processors it gives the tiles in flight
+(`renderer.tiles_in_flight`). The path histories depend on the scene, so they are counted as they
+grow: the bytes of the merged table, from the numbers of (pixel, history) pairs and histories,
+and of the records waiting to be merged.
+
+**One tile.** A table past `TABLE_LIMIT_BYTES` (288 MiB) stops the block, which is traced as four
+quarters under the same rule, down to one pixel; a pixel alone over the limit is traced whole and
+`renderer.issues` says so. The limit is a constant (in the provenance, `table_limit_bytes`), so
+which tiles are split depends on the scene, the view, the seed and the settings alone.
+
+**All tiles.** The histories of the tiles in flight share a budget B
+(`settings.history_budget_bytes`, default a sixth of the machine's memory, 2 to 4 GiB; a quarter
+on a machine of less than 8 GiB). Before a tile's histories grow it counts them
+(`orss.render.ledger`). The tile longest in work may always take L, the most one tile may; any
+other only while the sum stays at or below B - L, and waits otherwise, looking for cancellation
+between bounces. So the sum stays at or below B (or L), one tile can always go on, and waiting
+changes only the time. Histories that a caller keeps (`trace_tile` without wavelengths) are no
+longer counted.
+
+The planned figure is the fixed parts and, at most, B; less for a small run, by its samples
+(`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
+all of an image (macOS arm64; not checked on Linux).
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
 (1.2e-7 relative seen) and the noise estimate within 2e-5, since a history's spectra are
 multiplied in the order of the first path that met them. The Python tracer and the Rust loop
-count the same table, but each decides on its own tables. `scripts/tile_memory.py` measures the
-peak of one tile against the planned figure (macOS arm64; not checked on Linux).
+count the same table, but each decides on its own tables.
 
 `estimate_render` gives the peak and the tiles in flight; `orss run` and `orss check` add the
 run's own arrays, and with the Rust loop its copy of the scene (`rust_loop.scene_copy_bytes`).

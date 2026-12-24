@@ -31,7 +31,9 @@ def test_the_estimate_counts_the_history_budget_of_the_machine(
 ) -> None:
     """The histories of the tiles in flight get a sixth of the machine's memory, 2 to 4 GiB:
     a run of many tiles is told more on a larger machine, a run of one tile is not."""
-    large = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=600)))
+    large = load_run_bundle(
+        write_run(plate_scene(), sensor_document(pixels=600), samples_per_pixel=256)
+    )
     small = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=16)))
     found, one = {}, {}
     for gib in (8, 12, 24):
