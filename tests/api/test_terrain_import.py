@@ -88,6 +88,8 @@ def test_c2_http_reads_only_plain_files_of_the_project(
     assert response.json()["code"] == code, response.text
     message = response.json()["message"]
     assert message.startswith("source")
+    if "link" in source and "hard" not in source:
+        assert "symbolic link" in message
     assert str(tmp_path) not in message
     assert client.get(f"/projects/{project}/documents/scene/hill").status_code == 404
 

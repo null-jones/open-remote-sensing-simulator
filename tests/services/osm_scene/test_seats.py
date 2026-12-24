@@ -74,3 +74,13 @@ def test_h3_all_parts_of_one_building_share_one_seat_height_on_a_slope() -> None
     assert with_them.instances
     for one, other in zip(with_them.instances, without.instances, strict=True):
         np.testing.assert_array_equal(one.matrix, other.matrix)
+
+
+def test_c1_what_does_not_stand_on_the_ground_gets_no_plinth() -> None:
+    made = Map()
+    made.box(0, 0, 20, 10, building="yes", height="9", min_height="4")  # over a passage
+    made.box(30, 0, 40, 10, building="roof", height="3")  # an open roof
+    objects = made.build().document["objects"]
+    found = [e for n, e in objects.items() if n.startswith("building_")]
+    assert len(found) == 2
+    assert not [e for e in found if "seat" in e]

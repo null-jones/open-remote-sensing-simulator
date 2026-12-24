@@ -284,10 +284,17 @@ def test_a_file_that_changes_between_the_reads_is_refused(
     source = write_ramp(tmp_path)
     read = terrain_import.read_elevation
 
+    reads: list[int] = []
+    first = source.read_bytes()
+
     def then_change(path: Path, **options: Any) -> Any:
-        grid = read(path, **options)
-        write_ramp(tmp_path, values=ramp() + 1)
-        return grid
+        # changed for the second read alone, so that only its own check can tell
+        reads.append(1)
+        if len(reads) == 2:
+            write_ramp(tmp_path, values=ramp() + 1)
+        elif len(reads) > 2:
+            source.write_bytes(first)
+        return read(path, **options)
 
     monkeypatch.setattr(terrain_import, "read_elevation", then_change)
     with pytest.raises(ElevationHashError, match="changed while it was read"):
@@ -326,7 +333,7 @@ def test_the_margin_and_the_objects_are_kept_in_the_terrain_file(tmp_path: Path)
 
 def test_the_slope_is_of_the_area_alone(tmp_path: Path) -> None:
     values = ramp()
-    values[:, 150:] += 80.0  # a cliff some 390 m east of the middle, outside the area
+    values[:, 115:] += 80.0  # a cliff 120 m east of the middle: read, but outside the area
     source = write_ramp(tmp_path, values=values)
     report, _ = cut_of(tmp_path, source, size_m=[200, 200])
     assert report.steepest_slope_deg == pytest.approx(math.degrees(math.atan(GRADE)), abs=0.3)
@@ -358,8 +365,9 @@ def test_more_posts_than_an_import_holds_are_refused_before_they_are_decoded(
 
 def test_h1_the_number_pattern_of_envi_headers_is_linear_too() -> None:
     small, large = "1" * 5000 + "x", "1" * 20000 + "x"
-    assert fastest(lambda: envi._INT_TEXT.fullmatch(large)) < 10 * fastest(
-        lambda: envi._INT_TEXT.fullmatch(small)
-    ) + 2e-3
+    assert (
+        fastest(lambda: envi._INT_TEXT.fullmatch(large))
+        < 10 * fastest(lambda: envi._INT_TEXT.fullmatch(small)) + 2e-3
+    )
     for good in ("0", "-12", "1.", "1.5", ".5", "+2.0e-3"):
         assert envi._INT_TEXT.fullmatch(good), good
