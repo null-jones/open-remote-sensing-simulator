@@ -165,7 +165,7 @@ def test_a_large_file_is_averaged_down() -> None:
     grid, frame = utm_grid(400, 200, 1.0, 1.0, lambda x, y: 0.5 * x)
     found = regular_heights(grid, frame, max_cells=2500)
     assert found.elevation_m.size <= 2500
-    assert found.cell_m == pytest.approx(6.0, rel=0.02) or found.cell_m >= 5.0
+    assert found.cell_m == pytest.approx(math.sqrt(400 * 200 / 2500), rel=0.05)
     points = np.array([[0.0, 0.0], [50.0, 20.0]])
     assert TerrainFields(found).quantity("height").at(points) == pytest.approx([0, 25], abs=0.05)
 

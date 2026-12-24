@@ -68,8 +68,8 @@ def regular_heights(
 
     The cell is the geometric mean of the posts' spacings at the middle of the grid. The grid
     holds the frame's box round all posts; cells more than half a post outside the file are
-    NaN (missing). Files that would give more than ``max_cells`` cells are averaged over blocks
-    of posts first.
+    NaN (missing). Where that would be more than ``max_cells`` cells, the cells are made larger,
+    and blocks of posts are averaged first where a cell holds two or more of them each way.
 
     Args:
         grid: from :func:`~orss.geo.read_elevation`.
@@ -100,19 +100,19 @@ def regular_heights(
     post_y = math.hypot(e[2] - e[0], n[2] - n[0])
     cell = math.sqrt(post_x * post_y)
 
-    def count(k: int) -> tuple[int, int]:
-        d = cell * k
+    def count(d: float) -> tuple[int, int]:
         return (
             math.floor((high_y - low_y) / d + 0.5) + 1,
             math.floor((high_x - low_x) / d + 0.5) + 1,
         )
 
-    k = 1
-    while math.prod(count(k)) > max_cells:
-        k = max(k + 1, math.ceil(k * math.sqrt(math.prod(count(k)) / max_cells)))
-    out_rows, out_cols = count(k)
+    d = cell
+    while math.prod(count(d)) > max_cells:
+        d *= 1.001 * math.sqrt(math.prod(count(d)) / max_cells)
+    out_rows, out_cols = count(d)
+    # average whole blocks of posts first where cells are twice the posts' spacing or more
+    k = max(1, int(d / cell))
     averaged = _block_means(values, k)
-    d = cell * k
     y0 = low_y
     out = np.empty((out_rows, out_cols))
     per = max(1, _CHUNK // out_cols)
