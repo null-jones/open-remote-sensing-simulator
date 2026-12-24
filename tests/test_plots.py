@@ -269,15 +269,16 @@ def test_the_cameras_noise_is_what_counting_statistics_give() -> None:
 
 
 def test_the_noise_of_the_simulator_falls_as_one_over_the_root_of_the_samples() -> None:
-    """The law of a Monte Carlo mean: four times the samples, half the noise. A factor of 1.3
-    either way at each step: the noise is measured over one shadow, and paths are not the only
-    random thing in a pixel."""
+    """Bounds from sampling theory. Random paths give a noise of 1 / sqrt(N): four times the
+    samples, half the noise. ORSS draws them from scrambled Sobol sequences, which can do better
+    but not beyond 1 / N here (Owen 1997, a factor 4 a step). 1.7 and 4.0 leave room for the
+    scatter of a noise measured over one shadow."""
     data = _numbers("samples")
     assert data["samples"] == [8, 32, 128, 512]
     noise = data["noise"]
     for more, fewer in zip(noise[1:], noise, strict=False):
-        assert 2 / 1.3 < fewer / more < 2 * 1.3
-    assert noise[0] / noise[-1] == pytest.approx(8.0, rel=0.3)
+        assert 1.7 < fewer / more < 4.0
+    assert noise[0] / noise[-1] > 8 * 0.9  # never slower than the square-root law
 
 
 def test_the_cars_of_the_labels_cover_what_cars_of_their_size_cover() -> None:
