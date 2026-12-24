@@ -1983,8 +1983,8 @@ class SceneSpec(SpecModel):
     )
     water: Annotated[WaterBody | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
-        description="A level body of clear water over a bottom (ADR-0009). Without it there "
-        "is no water.",
+        description="A level body of water over a bottom, pure or with things in it (ADR-0009). "
+        "Without it there is no water.",
     )
     materials: dict[Id, AnyMaterial] = Field(
         min_length=1,
