@@ -774,6 +774,11 @@ def _build(
             except Exception as exc:
                 if cancelled or _ends_the_build(exc):
                     raise
+                if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
+                    # not the image's fault: what met a full disk says so in its own words
+                    stopped = f"under {need / 1e6:.0f} MB of disk was free"
+                    tell(index, f"{stopped}; stopping")
+                    break
                 failures.append(
                     {**draw_facts(spec, draw), "error": f"{type(exc).__name__}: {exc}"[:2000]}
                 )

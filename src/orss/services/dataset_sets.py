@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -28,7 +29,13 @@ from orss.errors import (
     RevisionConflictError,
 )
 from orss.services.dataset_kinds import dataset_document, kind_of
-from orss.services.dataset_view import JOURNAL, open_view, read_journal, time_left_s
+from orss.services.dataset_view import (
+    JOURNAL,
+    BuildView,
+    open_view,
+    read_journal,
+    time_left_s,
+)
 from orss.services.file_lock import held
 from orss.services.jobs.models import ACTIVE_STATES, JobStatus
 from orss.services.projects import (
@@ -46,6 +53,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DatasetList",
+    "DatasetProblem",
     "DatasetSummary",
     "DeletedDataset",
     "create_dataset",
@@ -62,6 +70,14 @@ _AUTHOR = "datasets"
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DatasetProblem(_Model):
+    """Why a set's build ended before every image was made."""
+
+    cause: Literal["disk_full", "images_failed", "other"]
+    detail: str = Field(description="One line: the most frequent cause, or what was said.")
+    failed: int = 0
 
 
 class DatasetSummary(_Model):
@@ -86,6 +102,11 @@ class DatasetSummary(_Model):
     left_s: float | None = None
     bytes: int = 0
     cover: tuple[str, ...] = ()
+    finishable: int = Field(
+        default=0,
+        description="The images a set finished now would have: those made from the first on.",
+    )
+    problem: DatasetProblem | None = None
     updated_utc: datetime
 
 
@@ -166,6 +187,36 @@ def _state(job: JobStatus, complete: bool) -> SetState:
     return "ready" if complete else "failed"
 
 
+_MOST_DETAIL = 120
+
+
+def _stopped(folder: Path) -> str:
+    """Why a build that wrote its set stopped early, as its marker says."""
+    try:
+        return str(json.loads((folder / "dataset.json").read_text("utf-8")).get("stopped", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _problem(job: JobStatus, view: BuildView) -> DatasetProblem:
+    """What ended the failed build ``job``."""
+    failed = len(view.failed)
+    stopped = _stopped(view.folder)
+    said = job.error.message if job.error is not None else stopped
+    if (job.error is not None and job.error.code == "disk_full") or "disk was free" in stopped:
+        cause: Literal["disk_full", "images_failed", "other"] = "disk_full"
+    elif job.error is None and view.failed:
+        cause = "images_failed"
+        said = Counter(view.failed.values()).most_common(1)[0][0]
+        said = re.sub(r"^[A-Za-z]*(Error|Exception): ", "", said)
+    else:
+        cause = "other"
+    line = " ".join(said.split())
+    if len(line) > _MOST_DETAIL:
+        line = line[: _MOST_DETAIL - 1] + "…"
+    return DatasetProblem(cause=cause, detail=line, failed=failed)
+
+
 def _preview_of(runner: JobRunner, previews: list[JobStatus]) -> str | None:
     """The preview to show: a running one, else the newest with an image, else the newest."""
     for job in previews:
@@ -223,6 +274,8 @@ def _summary(
         left_s=time_left_s(view) if view else None,
         bytes=size,
         cover=made[:_COVER],
+        finishable=view.finishable if view else 0,
+        problem=_problem(latest, view) if state == "failed" and latest and view else None,
         updated_utc=updated,
     )
 
