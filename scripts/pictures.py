@@ -709,7 +709,8 @@ def _chips(picture: Picture, run: Dataset, work: Path, target: Path) -> dict[str
         size = list(image.size)
     used: set[str] = set()
     for found in out.glob("**/attributions.json"):
-        used |= {str(a["id"]) for a in json.loads(found.read_text("utf-8"))["assets"]}
+        assets = json.loads(found.read_text("utf-8"))["assets"]
+        used |= {Path(a["path"]).name.split(".")[0] for a in assets}
     models = sorted(used)
     entry: dict[str, Any] = {
         "shows": picture.shows,

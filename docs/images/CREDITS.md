@@ -8,6 +8,7 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 
 ## 3D models
 
+- Brick apartment block with flat roof: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/downtown-buildings-set-low-poly-model-7378e7fb9c914c39880d9913a6f4e1d6
 - Cab-over light truck with box body and roof air deflector: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lct-3000-07-low-poly-model-3be03b6a43aa41898c9ca806b8787052
 - Cab-over light truck with box body, 1990s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa
 - Chain-link fence panel, 2 m, with posts: James Ray Cock, Amal Kumar, CC0-1.0, https://polyhaven.com/a/modular_chainlink_fence
@@ -31,6 +32,7 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 - Large panel van: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465
 - Mid-engined two-seat sports car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Mobile harbour crane with container spreader: MisterH, CC-BY-4.0, https://sketchfab.com/3d-models/harbor-crane-d4d582ebd707426f93f1f5a9cdd0ce03
+- Mobile home with metal gable roof: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
 - Narrow-leaved shrub: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/shrub_02
 - Rural bungalow with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
 - Rural house on stilts: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
@@ -39,14 +41,18 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 - Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02
 - Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01
 - Street lamp column with two lanterns: Sebastian ramirez muñoz, CC-BY-4.0, https://sketchfab.com/3d-models/medellin-street-lamp-6cfedb57645b42b4a11d6c06411014b6
+- Three-door fastback coupe, 1990s style: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Timber hall with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
 - Two-storey rural house with shopfront: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
 - Utility truck with service body, 1990s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lightbody-90-md-utility-low-poly-model-d3aca50a8f2b4917bb9f4ce2bf1ccfe5
+- Warehouse with corrugated roof: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/industrial-buildings-set-low-poly-models-e0b0d0342be24e6c923319991a2a4d3d
+- Young fir: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/fir_sapling_medium
 
 ## Which picture shows which
 
 - `car-park-classes.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, estate_midsize, hatchback_city, hatchback_compact, hatchback_supermini, mpv_large, offroad_short, rural_bungalow, saloon_compact, saloon_midsize, shrub_searsia, shrub_willowleaf, sports_car_mid_engine, street_lamp_two_arm, suv_compact, suv_large, van_panel_large
 - `car-park-street.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, hatchback_compact, hatchback_supermini, mpv_large, pickup_extended_cab, rural_stilt_house, shrub_willowleaf, suv_large, van_panel_large
+- `dataset-chips.webp`: brick_apartment_block, broadleaf_tree_island, broadleaf_tree_small, conifer_fir_young, coupe_fastback, estate_midsize, farmhouse_american, hatchback_city, hatchback_compact, mobile_home_gable, mpv_large, pickup_extended_cab, rural_bungalow, rural_two_storey_house, saloon_midsize, shrub_searsia, shrub_willowleaf, street_lamp_two_arm, suv_compact, suv_large, van_panel_large, warehouse_metal_roof
 - `foothills.webp`: farmhouse_american, hatchback_compact, pickup_extended_cab, rural_bungalow, rural_two_storey_house, suv_compact, suv_large, wooden_hall_porch
 - `terminal-aerial.webp`: forklift_counterbalance, harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax, street_lamp_two_arm, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed, truck_utility_service_body
 - `terminal-classes.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
