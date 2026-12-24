@@ -1110,7 +1110,7 @@ def _id_too_long(name: str, count: int) -> Problem:
         IssueCode.INVALID_ID,
         f"has {count} copies, whose names '{name[:64]}-<number>' would be longer than the "
         f"{ID_MAX_LENGTH} characters of an id; use a scatter id of at most "
-        f"{ID_MAX_LENGTH - 1 - len(str(count))} characters, or at most {most} copies",
+        f"{ID_MAX_LENGTH - 1 - len(f'{count:04d}')} characters, or at most {most} copies",
     )
 
 
