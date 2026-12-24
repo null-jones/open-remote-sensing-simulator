@@ -120,6 +120,9 @@ class BuiltScene:
     """``report`` in a few lines."""
     object_sources: Mapping[str, Source]
     layer_sources: Mapping[str, list[Source]]
+    given_up: tuple[str, ...] = ()
+    """What was left out or simplified so that the scene is within its limits, a line each;
+    empty for a scene built in full."""
 
 
 def element_id(source: Source) -> str:
@@ -375,7 +378,10 @@ def build_scene(
         if not errors:
             left_out = ("; ".join(given_up),) if given_up else ()
             return dataclasses.replace(
-                built, report=(*built.report, *given_up), summary=(*built.summary, *left_out)
+                built,
+                report=(*built.report, *given_up),
+                summary=(*built.summary, *left_out),
+                given_up=tuple(given_up),
             )
         other = next((i for i in errors if i.code not in _SIZE_CODES), None)
         if other is not None:
@@ -463,24 +469,28 @@ _CATEGORIES = (
 )  # fmt: skip
 
 
-def scene_from_extract(
+@dataclass(frozen=True)
+class Selection:
+    """The part of an extract that a box takes, in the metres of the box's centre."""
+
+    features: Features
+    rect_m: tuple[float, float, float, float]
+    notes: tuple[str, ...]
+    """What the box asks for that the extract does not give."""
+
+
+def select_features(
     extract: OsmExtract,
     bbox: tuple[float, float, float, float],
-    seed: int,
     options: BuilderOptions | None = None,
-    library: AssetLibrary | None = None,
-) -> BuiltScene:
-    """The scene of the part of ``extract`` in ``bbox`` ``(south, west, north, east)``, degrees.
-
-    The origin is the centre of the box; every feature that touches it is kept, whole.
+) -> Selection:
+    """What :func:`scene_from_extract` builds from: every feature that touches ``bbox``, whole.
 
     Raises:
-        InvalidGeoValueError: a box or seed that is not one, or a box over 50 km.
+        InvalidGeoValueError: a box that is not one, or a box over 50 km.
         SceneEmptyError: nothing is mapped in the box (``allow_empty`` gives bare ground).
-        SceneTooLargeError, SceneBuildError: as :func:`build_scene`.
     """
     _check_bbox(bbox)
-    _check_seed(seed)
     options = options or BuilderOptions()
     south, west, north, east = bbox
     frame = LocalFrame((south + north) / 2, (west + east) / 2)
@@ -513,9 +523,33 @@ def scene_from_extract(
             "the bbox reaches past the extract's data, "
             f"{data[0]:.5f} {data[1]:.5f} {data[2]:.5f} {data[3]:.5f} (south west north east)"
         )
+    return Selection(features, rect, tuple(notes))
+
+
+def scene_from_extract(
+    extract: OsmExtract,
+    bbox: tuple[float, float, float, float],
+    seed: int,
+    options: BuilderOptions | None = None,
+    library: AssetLibrary | None = None,
+) -> BuiltScene:
+    """The scene of the part of ``extract`` in ``bbox`` ``(south, west, north, east)``, degrees.
+
+    The origin is the centre of the box; every feature that touches it is kept, whole.
+
+    Raises:
+        InvalidGeoValueError: a box or seed that is not one, or a box over 50 km.
+        SceneEmptyError: nothing is mapped in the box (``allow_empty`` gives bare ground).
+        SceneTooLargeError, SceneBuildError: as :func:`build_scene`.
+    """
+    _check_bbox(bbox)
+    _check_seed(seed)
+    options = options or BuilderOptions()
+    chosen = select_features(extract, bbox, options)
     built = build_scene(
-        features, rect, seed, options, library, terraces_of(extract), rows_of(extract)
-    )
+        chosen.features, chosen.rect_m, seed, options, library, terraces_of(extract),
+        rows_of(extract),
+    )  # fmt: skip
     return dataclasses.replace(
-        built, report=(*notes, *built.report), summary=(*notes, *built.summary)
+        built, report=(*chosen.notes, *built.report), summary=(*chosen.notes, *built.summary)
     )
