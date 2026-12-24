@@ -659,10 +659,12 @@ def test_wp89a_a_wall_material_of_its_own_leaves_the_zones_theirs() -> None:
 
 @pytest.mark.parametrize("east", [-0.9, 0.9])
 def test_wp89a_shadows_on_a_slope_are_those_of_a_fine_march(east: float) -> None:
-    """``blocked`` on a sloping bed with walls at the outline, against steps of 1/4000 of the
-    depth along each ray; rays that only graze an edge (under 2 cm) are left out."""
+    """``blocked`` on a sloping bed with walls at the outline and round a 7 m hole in it, against
+    steps of 1/4000 of the depth along each ray; rays that only graze an edge (under 2 cm) are
+    left out. The shadow of the slope's edge on the floor of the hole depends on the sign."""
     slope = Slope((0.0, 0.0), 20.0, 90.0)
-    water = Water((BottomZone(4.0, 0),), outline=rectangle(-6, -6, 6, 6), slope=slope)
+    hole = BottomZone(7.0, 0, rectangle(-2, -2, 2, 2))
+    water = Water((hole, BottomZone(4.0, 0)), outline=rectangle(-6, -6, 6, 6), slope=slope)
     rng = np.random.default_rng(892)
     xy = rng.uniform(-5.999, 5.999, (4000, 2))
     depth = water.bed.vertical(xy).depth_m
@@ -671,7 +673,9 @@ def test_wp89a_shadows_on_a_slope_are_those_of_a_fine_march(east: float) -> None
     up = np.linspace(0.0, 1.0, 4001)[None, :] * depth[:, None]
     x = xy[:, :1] + step[0] * up
     y = xy[:, 1:] + step[1] * up
-    bed = np.where((np.abs(x) <= 6) & (np.abs(y) <= 6), 4.0 + math.tan(math.radians(20.0)) * x, 0.0)
+    plane = 4.0 + math.tan(math.radians(20.0)) * x
+    bed = np.where((np.abs(x) <= 2) & (np.abs(y) <= 2), 7.0, plane)
+    bed = np.where((np.abs(x) <= 6) & (np.abs(y) <= 6), bed, 0.0)
     under = (depth[:, None] - up - bed).max(axis=1)  # how far into the solid the ray goes
     ends = xy + step * depth[:, None]  # a ray that leaves the outline just below the surface
     clear = (under > 0.02) | ((under < 1e-6) & (np.abs(ends).max(axis=1) < 5.99))
