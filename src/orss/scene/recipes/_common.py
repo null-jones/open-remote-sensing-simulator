@@ -366,6 +366,17 @@ class Materials:
     def measured(self) -> bool:
         return self._measured
 
+    @property
+    def drawn(self) -> bool:
+        """Whether the person asked for the hand-drawn spectra."""
+        return self._drawn
+
+    def bind(self, role: str, spectrum_id: str) -> str:
+        """The material of ``role`` becomes one measured spectrum of the pack, also for whoever
+        asks for the role later."""
+        self._ids[role] = role
+        return self.listed(role, spectrum_id)
+
     def named(self, role: str) -> bool:
         """Whether the person named a class for the role."""
         return role in self._classes

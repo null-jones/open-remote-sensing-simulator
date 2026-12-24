@@ -61,6 +61,7 @@ LOOP_CHOICES: tuple[str, ...] = ("rust",)
 #: what the loop does not do yet (WP-1.16d3): a scene with any of these is traced by the
 #: Python tracer, whole
 UNSUPPORTED_FEATURES = (
+    "ramp covers",
     "terrain",
     "gloss",
     "glass or bare metal",
@@ -77,6 +78,7 @@ def unsupported_features(
     """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
     table = scene.materials
     needed = (
+        any(e.surface.has_ramp for e in getattr(scene.layered, "entries", ())),
         scene.terrain is not None,
         bool((table.kind == GLOSS).any()),
         table.has_specular,

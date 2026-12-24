@@ -65,6 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
+  air: profile midlatitude_summer sets the gas temperatures, pressures, gas heights and default columns of a run with a gas table, and nothing without one; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
@@ -528,12 +529,13 @@ materials:
 
 Each layer covers a fraction of every point and hides that much of what lies below. The fractions add to 1 and are the `abundance` truth. Positions are metres (east, north). Unlike the sun, `rotation_deg`, `start_deg` and `sweep_deg` turn counter-clockwise from **east**.
 
-`base` is one `material` or `class`, or a `blend` of 2 to 8, each with a `share`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
+`base` is one `material` or `class`, a `blend` of 2 to 8, each with a `share`, or a `ramp`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
 
 | Layer `type` | Main fields | For |
 |---|---|---|
 | `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
+| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `areas` | Materials in an order: grass, thin, dry, soil |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
 | `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
@@ -541,6 +543,25 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share`, `factor` | Oil, litter, weeds |
 
 `factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
+
+A **ramp** orders 2 to 8 `stops` (`material` or `class`, `share`, optionally `brightness` and `semantic_class`), so that soil lies inside dry grass and dry inside thin:
+
+```yaml
+base:
+  type: ramp
+  stops:                     # in order; the shares add to 1
+    - {material: lush, share: 0.55}
+    - {material: thin, share: 0.33}
+    - {material: dry, share: 0.11}
+    - {material: soil, share: 0.01, semantic_class: soil}
+  scales_m: [48, 16, 5, 1.6, 0.5]   # lattice spacings of the noise, not patch sizes
+  mix: 0.35                  # 0.02 sharp patches, 1 the same mixture everywhere
+  stretch: 2                 # patches longer along direction_deg
+  direction_deg: 25
+  areas: []                  # outlines, each with its own part of the ramp: from and to, 0 to 1
+```
+
+The shares hold over ground several times the largest of `scales_m`; on a smaller surface one seed can differ much from them, so give a small place smaller scales. The default levels off at about 20 m; on large ground use a largest scale of 100 m or more.
 
 Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 
@@ -785,15 +806,15 @@ Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoi
 
 | Field of `model` (`standard_profile`) | Meaning |
 |---|---|
-| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110) |
+| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). With a gas table: the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. Without one it changes nothing |
 | `aerosol_type` | `continental` (default), `maritime`, `urban`, `desert` |
 | `aod_550nm` | 0 to 5, default 0.1 |
 | `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
-| `water_vapour_cm` | 0 to 10, above the surface; default the profile's |
-| `ozone_du` | 0 to 1000; default the profile's |
+| `water_vapour_cm` | 0 to 10, above the surface; default the profile's: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`, at any height) |
+| `ozone_du` | 0 to 1000; default the profile's: 277, 332, 377, 345, 376 and 344 in the same order |
 | `surface_elevation_m` | -500 to 9000, above mean sea level; or `surface_pressure_hpa` (300 to 1100), not both |
 
-With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases take the profile's values. Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
+With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases are the same for every profile, and the surface pressure of a ground height and the scattering by molecules follow the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
 
 ### Run fields
 

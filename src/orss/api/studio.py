@@ -19,8 +19,8 @@ from orss.api import server
 from orss.api.app import ServerSettings, create_app
 from orss.services.find_data import use_found_data
 from orss.services.material_library import warm_material_library
+from orss.services.operations import register_user_operations
 from orss.services.renderer_state import start_renderer_check
-from orss.services.run.job import register_run_operation
 from orss.services.studio import (
     HOST,
     PREFERRED_PORT,
@@ -137,7 +137,7 @@ def _serve(
     record = Record(sock.getsockname()[1], secrets.token_urlsafe(32), orss.__version__)
     session = StudioSession(record)
     session.on_redeemed = lambda nonce: instance.sweep(used=nonce)
-    register_run_operation()
+    register_user_operations()
     use_found_data(say)
     application = create_app(
         ServerSettings(

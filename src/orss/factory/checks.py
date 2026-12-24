@@ -53,7 +53,7 @@ _COARSE = 4
 _ALIKE_LEVELS = 2.0  # mean difference of 8-bit levels between two thumbnails; chosen
 _TIFFS = ("image", "radiance", "surface_reflectance", "shadow")
 _PNGS = ("mask_class", "mask_surface", "mask_instance", "rgb")
-_GREEN = ("grass_lush", "grass_thin")
+_GREEN = ("grass_lush", "grass_thin", "grass_leaf")
 _DRY = ("grass_dry", "thatch")
 _IDS_PER_IMAGE = 65536
 #: what a damaged or edited file can raise while it is read and used

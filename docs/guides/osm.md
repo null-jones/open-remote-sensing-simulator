@@ -85,7 +85,7 @@ Document warnings (6):
 
 These warnings go away when the spectra are there.
 
-6. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+6. Render a small picture. The materials are measured spectra, so get them first with `orss data get` ([data](data.md)):
 
 ```bash
 orss run run.yaml --preview -o out

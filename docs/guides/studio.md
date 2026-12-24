@@ -17,7 +17,7 @@ download is built for.
 
 ## Start it
 
-[Getting started](getting-started.md#1-install) installs ORSS and the Studio. Then, in the checkout:
+[Install ORSS](install.md) installs ORSS and the Studio. Then, in the checkout:
 
 ```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace
@@ -29,8 +29,8 @@ if it is not there; it holds your projects. After a `git pull`, run `mise run se
 `mise run studio-build` and reload. Port 8000 taken? Add `--port 8010`.
 
 The **Car park example** needs measured spectra, which are not in the repository.
-[Get them](getting-started.md#2-get-the-spectra) into `data/openspeclib/v0.3.0/` before you start
-the server. It finds them there by itself and says so.
+Press **Get data** in the Studio, or run `orss data get` ([data](data.md)). A copy of OpenSpecLib
+in `data/openspeclib/v0.3.0/` is found by itself too.
 
 Already have the checkout? `git pull`, then the last three commands. If the browser says the
 Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add

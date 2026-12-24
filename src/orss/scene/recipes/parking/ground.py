@@ -300,7 +300,7 @@ def off_paving(params: CarParkParams, site: Site) -> list[Document]:
 def verge_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """Grass off the lot, the roads, the footways and the drives."""
     edges = [[xy(*p) for p in (*site.outline, site.outline[0])]]
-    return surroundings(off_paving(params, site), edges, params.condition, use)
+    return surroundings(off_paving(params, site), edges, params.condition, use, params.seed)
 
 
 _MOST_LEAVES = 4000

@@ -38,6 +38,7 @@ from orss.atmosphere.analytic import (
     aerosol_optical_depth,
     rayleigh_optical_depth,
 )
+from orss.atmosphere.gas import PROFILE_COLUMNS
 from orss.atmosphere.gas.table import GasTable
 from orss.atmosphere.gas_tables import compute_views_with_gas, compute_with_gas
 from orss.atmosphere.model import (
@@ -167,6 +168,7 @@ def default_backend(
     gas_table: GasTable | None = None,
     water_vapour_cm: float | None = None,
     ozone_du: float | None = None,
+    gas_profile: str = "us_standard_1976",
     workers: int = 1,
 ) -> DiscreteOrdinatesBackend:
     """The atmosphere backend to use unless a preview is asked for: multiple scattering.
@@ -182,6 +184,7 @@ def default_backend(
         gas_table=gas_table,
         water_vapour_cm=water_vapour_cm,
         ozone_du=ozone_du,
+        gas_profile=gas_profile,
         workers=workers,
     )
 
@@ -302,9 +305,12 @@ class DiscreteOrdinatesBackend:
         gas_table: absorption data; ``None`` leaves gas absorption out. With a table, the
             tables hold the means of products formed at its points
             (:mod:`orss.atmosphere.gas_tables`), ``two_way_resolved`` and ``line_products``.
-        water_vapour_cm: precipitable water, cm, for the gases; ``None`` takes the standard
-            profile's. Ignored without a table.
+        water_vapour_cm: precipitable water, cm, for the gases; ``None`` takes that of
+            ``gas_profile``. Ignored without a table.
         ozone_du: ozone column, Dobson units, likewise.
+        gas_profile: the atmosphere whose temperatures, pressures and gas heights the gases
+            take, a name of :data:`~orss.atmosphere.gas.PROFILE_COLUMNS`. Ignored without a
+            table.
         workers: processes used to solve gas points, in [1, 8]; it does not change the result.
 
     Raises:
@@ -319,6 +325,7 @@ class DiscreteOrdinatesBackend:
     gas_table: GasTable | None = None
     water_vapour_cm: float | None = None
     ozone_du: float | None = None
+    gas_profile: str = "us_standard_1976"
     workers: int = 1
 
     def __post_init__(self) -> None:
@@ -359,6 +366,10 @@ class DiscreteOrdinatesBackend:
                 error=InvalidAnalyticArgumentError,
             )
             object.__setattr__(self, name, checked)
+        if self.gas_profile not in PROFILE_COLUMNS:
+            raise InvalidAnalyticArgumentError(
+                f"gas_profile must be one of {', '.join(PROFILE_COLUMNS)}, got {self.gas_profile!r}"
+            )
         if self.streams % 2:
             raise InvalidAnalyticArgumentError(f"streams must be even, got {self.streams}")
 
@@ -378,9 +389,14 @@ class DiscreteOrdinatesBackend:
         )
         if self.gas_table is None:
             return base
+        profile = (
+            ""  # as before profiles took effect, so that those tables stay valid
+            if self.gas_profile == "us_standard_1976"
+            else f"+p{self.gas_profile}"
+        )
         return (
             f"{base}+gas{self.gas_table.content_sha256[:16]}"
-            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}"
+            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}{profile}"
         )
 
     def _approximation(self, sensor_altitude_m: float | None, asymmetry: float) -> str:

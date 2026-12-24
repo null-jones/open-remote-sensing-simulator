@@ -66,6 +66,7 @@ from orss.scene.surface.noise import (
     uniform_noise,
     warp_points,
 )
+from orss.scene.surface.ramp import Ramp, ramp_mean_weights, ramp_weights
 from orss.scene.surface.weights import blend_weights, layer_weights
 
 __all__ = [
@@ -92,6 +93,7 @@ __all__ = [
     "Polyline",
     "PolylineDistance",
     "Product",
+    "Ramp",
     "RectangleOutline",
     "Scale",
     "Segment",
@@ -106,6 +108,8 @@ __all__ = [
     "fractal_noise",
     "layer_weights",
     "paint_left",
+    "ramp_mean_weights",
+    "ramp_weights",
     "seed_from",
     "uniform_noise",
     "warp_points",
