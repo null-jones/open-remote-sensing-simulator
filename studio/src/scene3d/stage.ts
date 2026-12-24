@@ -51,6 +51,17 @@ import {
 
 export type Mode = 'natural' | 'class' | 'material';
 export type View = 'orbit' | 'top' | 'sensor';
+/** The class and material of the water's surfaces, as in the truth layers. */
+export const WATER = 'water';
+
+/** The names the class or material colours are a key of. */
+export function legendNames(info: Info, mode: 'class' | 'material'): string[] {
+  const names =
+    mode === 'class'
+      ? [...info.objects.map((o) => o.semantic_class), info.ground.semantic_class]
+      : [...info.objects.map((o) => o.material), info.ground.material];
+  return info.water ? [...names, WATER] : names;
+}
 
 interface Extras {
   id: string;
@@ -58,6 +69,9 @@ interface Extras {
   material: string;
   instance_id: number;
   ground?: boolean;
+  /** A surface of the scene's water, and the depth under it. */
+  water?: boolean;
+  depth_m?: number;
   placeholder?: boolean;
 }
 
@@ -250,6 +264,11 @@ export class Stage {
       if (copy.extras.ground) {
         copy.mesh.castShadow = false;
         behind(copy.mesh.material as Material);
+      } else if (copy.extras.water) {
+        // One colour per part of the bottom: a straight shadow in air would not be the one
+        // in water.
+        copy.mesh.castShadow = false;
+        copy.mesh.receiveShadow = false;
       }
     this.light();
     this.drawSurround();
@@ -282,7 +301,7 @@ export class Stage {
 
   private solidBoxes(): Box3[] {
     const boxes = this.copies
-      .filter((c) => !c.extras.ground)
+      .filter((c) => !c.extras.ground && !c.extras.water)
       .map(({ mesh, index }) => {
         mesh.geometry.computeBoundingBox();
         const matrix = new Matrix4();
@@ -330,6 +349,8 @@ export class Stage {
     const info = this.info!;
     const [w, s, e, n] = info.ground.extent_m;
     const reach = SKIRT * Math.max(e - w, n - s);
+    // Water with no outline goes on to the horizon at its own level.
+    const level = info.water && !info.water.outline ? info.water.level_m : 0;
     // Spokes from the ground's edge outwards, turning round each corner, so that the ground
     // fades with the distance from it and no seam shows where two sides meet.
     const corners = [
@@ -348,7 +369,7 @@ export class Stage {
       }),
     );
     const points = spokes.flatMap((spoke) =>
-      spoke.map(([east, north]) => toWorld([east, north, 0], info.origin_m)),
+      spoke.map(([east, north]) => toWorld([east, north, level], info.origin_m)),
     );
     const index: number[] = [];
     for (let i = 0; i < spokes.length; i += 1) {
@@ -384,16 +405,13 @@ export class Stage {
 
   private colourSurround() {
     const info = this.info!;
-    const ground = info.ground;
-    let colour = ground.colour ?? '#c000c0';
-    if (this.mode === 'class')
-      colour = legend([...info.objects.map((o) => o.semantic_class), ground.semantic_class]).get(
-        ground.semantic_class,
-      )!;
+    // Water with no outline covers the ground to the horizon.
+    const sea = info.water && !info.water.outline ? info.water.zones[0] : undefined;
+    const under = sea ? WATER : info.ground.semantic_class;
+    let colour = (sea ? sea.colour : info.ground.colour) ?? '#c000c0';
+    if (this.mode === 'class') colour = this.legendOf('class').get(under)!;
     if (this.mode === 'material')
-      colour = legend([...info.objects.map((o) => o.material), ground.material]).get(
-        ground.material,
-      )!;
+      colour = this.legendOf('material').get(sea ? WATER : info.ground.material)!;
     for (const child of this.surround.children)
       ((child as Mesh).material as MeshLambertMaterial).color.set(colour);
   }
@@ -604,11 +622,15 @@ export class Stage {
     this.selection.children.forEach((c) => (c as LineSegments).geometry.dispose());
     this.selection.clear();
     for (const copy of this.copies)
-      if (copy.extras.id === id && !copy.extras.ground)
+      if (copy.extras.id === id && !copy.extras.ground && !copy.extras.water)
         this.selection.add(this.outline(copy, SELECT));
     const pinned = this.info?.objects.find((o) => o.id === id && !o.drawn);
     if (pinned) this.selection.add(this.pin(pinned.center_m[0], pinned.center_m[1], SELECT).lines);
     this.render();
+  }
+
+  private legendOf(mode: 'class' | 'material') {
+    return legend(legendNames(this.info!, mode));
   }
 
   setMode(mode: Mode) {
@@ -616,12 +638,7 @@ export class Stage {
     this.expose();
     if (!this.info) return;
     this.colourSurround();
-    const info = this.info;
-    const names =
-      mode === 'class'
-        ? [...info.objects.map((o) => o.semantic_class), info.ground.semantic_class]
-        : [...info.objects.map((o) => o.material), info.ground.material];
-    const colours = legend(names);
+    const colours = mode === 'natural' ? new Map<string, string>() : this.legendOf(mode);
     const done = new Set<Mesh>();
     for (const { mesh, index, extras } of this.copies) {
       const natural = this.originals.get(mesh) as MeshLambertMaterial;
@@ -876,7 +893,8 @@ export class Stage {
     const [w, s, e, n] = info.ground.extent_m;
     const reach = SKIRT * Math.max(e - w, n - s);
     const [west, south, east, north] = [w - reach, s - reach, e + reach, n + reach];
-    const bottom = Math.min(info.bounds_min_m[2], 0);
+    const deepest = info.water ? info.water.level_m - info.water.zones[0]!.depth_m : 0;
+    const bottom = Math.min(info.bounds_min_m[2], deepest, 0);
     const top = Math.max(info.bounds_max_m[2], 0);
     const forward = camera.getWorldDirection(new Vector3());
     let nearest = Infinity;
@@ -1003,8 +1021,18 @@ export class Stage {
     if (pinned) return pinned.object.userData['pin'] as string;
     const hit = ray.intersectObject(this.content, true)[0];
     if (!hit) return undefined;
-    return this.copies.find((c) => c.mesh === hit.object && (hit.instanceId ?? 0) === c.index)
-      ?.extras.id;
+    const found = this.copies.find(
+      (c) => c.mesh === hit.object && (hit.instanceId ?? 0) === c.index,
+    )?.extras;
+    if (!found?.water) return found?.id;
+    // The depth is that of the bottom straight under the point clicked.
+    ray.set(hit.point, new Vector3(0, -1, 0));
+    const under = ray.intersectObject(this.content, true).find((h) => {
+      const extras = this.copies.find((c) => c.mesh === h.object)?.extras;
+      return extras?.depth_m !== undefined;
+    });
+    const depth = this.copies.find((c) => c.mesh === (under ?? hit).object)?.extras.depth_m;
+    return depth === undefined ? undefined : `${WATER}:${depth}`;
   }
 
   // Keyboard moves.

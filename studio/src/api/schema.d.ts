@@ -3519,6 +3519,8 @@ export interface components {
              * @description Triangles drawn, every copy counted.
              */
             triangles: number;
+            /** @description The scene's water, if it has any. */
+            water: components["schemas"]["ViewWater"] | null;
         };
         /** SchemaList */
         SchemaList: {
@@ -3912,6 +3914,41 @@ export interface components {
             texel_cm: number;
             /** Width */
             width: number;
+        };
+        /** ViewWater */
+        ViewWater: {
+            /** Level M */
+            level_m: number;
+            /**
+             * Outline
+             * @description False: the water covers everything.
+             */
+            outline: boolean;
+            /**
+             * Zones
+             * @description The bottom everywhere no zone says otherwise first, then each zone.
+             */
+            zones: components["schemas"]["ViewWaterZone"][];
+        };
+        /** ViewWaterZone */
+        ViewWaterZone: {
+            /**
+             * Colour
+             * @description The colour of the water as seen over this bottom, #rrggbb (sRGB): an estimate for looking at, not the simulation.
+             */
+            colour: string | null;
+            /** Depth M */
+            depth_m: number;
+            /**
+             * Material
+             * @description The bottom's material.
+             */
+            material: string;
+            /**
+             * No Colour
+             * @description Why there is no colour, or a placeholder grey.
+             */
+            no_colour: string | null;
         };
     };
     responses: never;
