@@ -183,3 +183,139 @@ def test_every_name_in_the_first_image_is_in_the_studio() -> None:
         if not re.search(rf"\b{re.escape(COMPOSED.get(n, n))}", source) and n != "≈"
     ]
     assert missing == []
+
+
+#: WP-2.17c: the words the design asks the glossary to have at least.
+GLOSSARY_WORDS = [
+    "abundance",
+    "aerosol optical depth",
+    "albedo",
+    "aperture",
+    "at-sensor",
+    "band",
+    "chip",
+    "digital number",
+    "FWHM",
+    "GSD",
+    "instance mask",
+    "irradiance",
+    "job",
+    "layer",
+    "MCP",
+    "mixed pixel",
+    "MTF",
+    "nadir",
+    "off-nadir",
+    "panchromatic",
+    "path radiance",
+    "preset",
+    "project",
+    "quick and full",
+    "radiance",
+    "reflectance",
+    "render",
+    "run",
+    "samples per pixel",
+    "scene",
+    "seed",
+    "semantic class",
+    "SNR",
+    "spectrum",
+    "SWIR",
+    "TOA reflectance",
+    "transmittance",
+    "VNIR",
+    "workspace",
+    "zenith angle",
+]
+
+#: Other ways a page writes a glossary word.
+ALSO = {
+    "gsd": ("ground sample distance",),
+    "swir": ("short-wave infrared",),
+    "toa-reflectance": ("at-sensor reflectance",),
+    "aerosol-optical-depth": ("aerosol",),
+    "spectrum": ("spectra",),
+}
+
+#: Words a page may use before it links them: ordinary English in the sense a reader knows.
+PLAIN = ("job", "layer", "project", "render", "run", "scene")
+
+
+def _slug(heading: str) -> str:
+    return re.sub(r"[^\w\s-]", "", heading.lower()).strip().replace(" ", "-")
+
+
+def _glossary() -> dict[str, str]:
+    text = (DOCS / "learn" / "glossary.md").read_text("utf-8")
+    headings = re.findall(r"^## (.+)$", text, flags=re.M)
+    return {_slug(h): h for h in headings if h != "Try it"}
+
+
+def _prose(text: str) -> str:
+    """What is read as running text: no code, HTML, headings, first or last line of the shape."""
+    text = re.sub(r"```.*?```|<picture>.*?</picture>|<sub>.*?</sub>", "", text, flags=re.S)
+    return "\n".join(line for line in text.splitlines() if not line.startswith(("#", FIRST, LAST)))
+
+
+def first_uses(text: str, words_of: dict[str, tuple[str, ...]]) -> dict[str, bool]:
+    """For each glossary word used in ``text``: whether its first use is linked to its entry."""
+    pattern = sorted(((w, a) for a, ws in words_of.items() for w in ws), key=lambda p: -len(p[0]))
+    anchors = {w.lower(): a for w, a in pattern}
+    either = "|".join(re.escape(w) for w, _ in pattern)
+    found: dict[str, bool] = {}
+    link = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
+    token = re.compile(rf"(?<![\w-])({either})s?(?![\w-])", re.I)
+    position = 0
+    pieces: list[tuple[str, str]] = []
+    for match in link.finditer(text):
+        pieces += [(text[position : match.start()], ""), (match[1], match[2])]
+        position = match.end()
+    pieces.append((text[position:], ""))
+    for piece, target in pieces:
+        if target.startswith("glossary.md#"):
+            found.setdefault(target.split("#")[1], True)
+        for match in token.finditer(piece):
+            found.setdefault(anchors[match[1].lower()], False)
+    return found
+
+
+def test_the_glossary_is_sorted_and_has_the_words() -> None:
+    entries = _glossary()
+    assert list(entries.values()) == sorted(entries.values(), key=str.lower)
+    assert [w for w in GLOSSARY_WORDS if _slug(w) not in entries] == []
+
+
+def test_every_link_to_the_glossary_has_its_entry() -> None:
+    entries = _glossary()
+    for page in sorted((DOCS / "learn").glob("*.md")):
+        for anchor in re.findall(r"glossary\.md#([\w-]+)", page.read_text("utf-8")):
+            assert anchor in entries, f"{page.name}: {anchor}"
+
+
+def test_no_learn_page_uses_a_word_before_it_is_linked() -> None:
+    entries = _glossary()
+    words_of = {
+        anchor: (heading, *ALSO.get(anchor, ()))
+        for anchor, heading in entries.items()
+        if heading.lower() not in PLAIN and anchor != "at-sensor-reflectance"
+    }
+    linked: set[str] = set()
+    unlinked = []
+    for name in _reader_pages():
+        if not name.startswith("learn/") or name.endswith("glossary.md"):
+            continue
+        for anchor, is_linked in first_uses(
+            _prose((DOCS / name).read_text("utf-8")), words_of
+        ).items():
+            if is_linked:
+                linked.add(anchor)
+            elif anchor not in linked:
+                unlinked.append(f"{name}: {anchor}")
+    assert unlinked == []
+
+
+def test_the_first_use_of_a_word_is_found() -> None:
+    words_of = {"radiance": ("Radiance",), "path-radiance": ("Path radiance",)}
+    text = "The path radiance. [Radiance](glossary.md#radiance) and radiance."
+    assert first_uses(text, words_of) == {"path-radiance": False, "radiance": True}
