@@ -140,10 +140,18 @@ FETCH_LOCK = threading.Lock()
 
 def running_fetch(runner: JobRunner) -> JobStatus | None:
     """The fetch that is queued or running, if there is one."""
-    listed = runner.list_jobs(states=["queued", "starting", "running"], limit=1000)
-    return next(
-        (j for j in listed.jobs if j.operation in (DATA_OPERATION, GET_DATA_OPERATION)), None
-    )
+    return first_unfinished(runner, (DATA_OPERATION, GET_DATA_OPERATION))
+
+
+def first_unfinished(runner: JobRunner, operations: Sequence[str]) -> JobStatus | None:
+    """The newest queued or running job of one of ``operations``, looked for in every page."""
+    cursor = None
+    while True:
+        page = runner.list_jobs(states=["queued", "starting", "running"], limit=1000, cursor=cursor)
+        found = next((j for j in page.jobs if j.operation in operations), None)
+        cursor = page.next_cursor
+        if found is not None or cursor is None:
+            return found
 
 
 def start_fetch(runner: JobRunner, names: Sequence[str]) -> JobStatus:

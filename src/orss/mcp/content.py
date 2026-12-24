@@ -131,19 +131,38 @@ semantic_class on a layer (road_marking on paint) gives that share of a pixel it
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
 ## Water
-A scene may hold one level body of water, pure or not: water: {outline: {areas: [...]}, bottom:
-{depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It mirrors, absorbs and
-scatters as pure water: no turbidity, algae or waves (asking is refused). Upright walls stand
-at the outline and at every step (wall_material: optional). depth may slope (needs an outline):
-{type: slope, depth_m: 2, at_m: [0, 0], slope_deg: 5, down_toward_deg: 90}. Not with
-terrain; bottoms are matt; nothing may lie wholly under water. Truth outputs: water_depth,
-water_depth_below. new_scene recipe="pool" writes an example.
+A scene may hold one level body of water, pure or with things in it. It names a preset
+(pure_water, clear_sea, coastal, river_mouth, green_lake, cyanobacteria_bloom, bog_lake) or
+gives what is in it as content (minerals_mg_l, chlorophyll_mg_m3, cyanobacteria,
+dissolved_440_per_m); a given value replaces the preset's. A river in sediment, an algal lake,
+a bloom and brown bog water can all be asked for. A scene with a bloom over a 4 m bottom:
+
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
+ground: {material: bank}
+materials: {bank: {reflectance: 0.3}}
+water:
+  preset: cyanobacteria_bloom
+  outline: {areas: [{outer_m: [[-20, -20], [20, -20], [20, 20], [-20, 20]]}]}
+  bottom: {depth: 4, material: bank}
+```
+
+How clear the water is follows from what is in it: a run of water states its Secchi depth (how
+deep a white disk stays visible) and Kd(490) in its notes. Neither can be given. Refused: waves,
+layers in depth, surface scum and a turbidity in NTU. Upright walls stand at the outline and at
+every step (wall_material: optional). depth may slope (needs an outline): {type: slope, depth_m: 2,
+at_m: [0, 0], slope_deg: 5, down_toward_deg: 90}. Not with terrain; bottoms are matt; nothing may
+lie wholly under water. Truth outputs: water_depth, water_depth_below.
+new_scene recipe=pool writes an example.
 
 ## Terrain
-ground: {type: terrain, material: m, elevation: {path, sha256, vertical_datum, unit, credit}}
-follows an elevation file (GeoTIFF) and needs origin; object heights are then above the ground.
-ORSS downloads no terrain and you cannot upload one: a person puts the file beside the scene
-(the project's documents/scenes/ folder) and gives you its SHA-256 and credit.
+A scene's ground can follow an elevation file. ORSS downloads no elevation data and you cannot
+upload a file: ask the user to copy an elevation GeoTIFF into the project folder, then
+import_terrain (place and size in metres). It writes ground: {type: terrain, ...} and origin;
+object heights are then above the ground. Read its summary back to the user, credit line
+included. view_plan shows the relief with contour lines and says it in words.
 
 ## 3D geometry and models
 Geometry is box, plane, sphere, cylinder or {type: mesh, path: ...} (.obj, .ply, .gltf, .glb,
@@ -183,11 +202,6 @@ from an extract they saved. Its credit to OpenStreetMap must stay with what is p
 - One thing made of several primitives (a boat of hull, bow and cabin; a crane): give each
   object the same group (a name, such as boat_1), instance_id and semantic_class. Parts of a
   group may overlap without a warning, and are counted, named and labelled as one.
-
-## Real terrain
-Ask the user to copy an elevation GeoTIFF into the project folder, then import_terrain (place
-and size in metres). Read its summary back to the user, credit line included. ORSS downloads no
-elevation data. view_plan shows the relief with contour lines and says it in words.
 
 ## Making images
 start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and

@@ -197,20 +197,30 @@ def _state(job: JobStatus, complete: bool) -> SetState:
 _MOST_DETAIL = 120
 
 
-def _stopped(folder: Path) -> str:
-    """Why a build that wrote its set stopped early, as its marker says."""
+def _stopped(folder: Path) -> tuple[str, str]:
+    """Why a build that wrote its set stopped early, as its marker says: in words and as a
+    code. Sets written before there was a code are told by their words."""
+    from orss.services.datasets import STOPPED_DISK_FULL
+
     try:
-        return str(json.loads((folder / "dataset.json").read_text("utf-8")).get("stopped", ""))
+        marker = json.loads((folder / "dataset.json").read_text("utf-8"))
+        said = str(marker.get("stopped", ""))
+        code = marker.get("stopped_code")
     except (OSError, ValueError, AttributeError):
-        return ""
+        return "", ""
+    if code is None and "disk was free" in said:
+        code = STOPPED_DISK_FULL
+    return said, str(code or "")
 
 
 def _problem(job: JobStatus, view: BuildView) -> DatasetProblem:
     """What ended the failed build ``job``."""
+    from orss.services.datasets import STOPPED_DISK_FULL
+
     failed = len(view.failed)
-    stopped = _stopped(view.folder)
+    stopped, code = _stopped(view.folder)
     said = job.error.message if job.error is not None else stopped
-    if (job.error is not None and job.error.code == "disk_full") or "disk was free" in stopped:
+    if (job.error is not None and job.error.code == "disk_full") or code == STOPPED_DISK_FULL:
         cause: Literal["disk_full", "images_failed", "other"] = "disk_full"
     elif job.error is None and view.failed:
         cause = "images_failed"

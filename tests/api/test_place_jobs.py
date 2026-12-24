@@ -12,6 +12,7 @@ from apihelpers import Server
 from tests.osm.test_pbf import data_block, num, pbf, raw, zig
 from tests.services.place.small_map import ORIGIN, hamlet
 
+from orss.services import place_map
 from orss.services.operations import register_user_operations
 from orss.services.place_map import keep_map
 
@@ -94,7 +95,11 @@ def test_wp210c2_the_result_and_status_hold_no_path_of_the_server(
 
 
 def test_wp210c2_many_submits_of_a_costly_map_leave_the_server_answering(
-    client: httpx.Client, server: Server, project: str, tmp_path: Path
+    client: httpx.Client,
+    server: Server,
+    project: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # a few kilobytes that ask the reader for nine million fields
     node = raw(1, num(1, zig(1)) + num(8, zig(520000000)) + num(9, zig(50000000)))
@@ -116,15 +121,25 @@ def test_wp210c2_many_submits_of_a_costly_map_leave_the_server_answering(
         if response.status_code == 202:
             jobs_made.append(response.json()["job_id"])
 
+    # wp217i: what made the server slow was reading the map at submit, so the reads in the
+    # server's process are counted, which a busy computer does not change (jobs run apart)
+    reads: list[object] = []
+
+    def counted(real: Callable[..., object]) -> Callable[..., object]:
+        def read(*args: object, **kwargs: object) -> object:
+            reads.append(args[0])
+            return real(*args, **kwargs)
+
+        return read
+
+    for reader in ("_file_bytes", "parse_osm"):
+        monkeypatch.setattr(place_map, reader, counted(getattr(place_map, reader)))
     threads = [threading.Thread(target=ask) for _ in range(44)]
     try:
         for thread in threads:
             thread.start()
-        slowest = 0.0
         while any(thread.is_alive() for thread in threads):
-            started = time.monotonic()
             assert client.get("/projects/survey").status_code == 200
-            slowest = max(slowest, time.monotonic() - started)
             time.sleep(0.05)
         for thread in threads:
             thread.join(60)
@@ -133,4 +148,4 @@ def test_wp210c2_many_submits_of_a_costly_map_leave_the_server_answering(
             client.post(f"/jobs/{job}/cancel")
     assert set(codes) <= {202, 429}, codes
     assert 202 in codes
-    assert slowest < 1.0
+    assert reads == []

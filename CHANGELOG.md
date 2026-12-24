@@ -22,6 +22,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 ### Results change
 
 - Water has walls: at its outline and at every step between bottom zones. A slanted view stops on them where before it passed under a step to the deepest bottom, or under the bank, so pixels near steps and edges, their `water_depth` and their radiance, and the shadows on the bottom beside steps, differ. A level pool away from its edges and steps gives the same bytes; a scene document's hash is unchanged. The light on walls is approximate: against Monte Carlo, walls to 20 m, the mean error is 15 % under a clear sky (from 97 % too dark to 69 % too bright) and 11 % under an overcast one (79 % too dark to 34 % too bright).
+- `acquisition.map_grid` with a tilted view now puts each pixel's ground exactly on its grid square. Before, pixels were off by an amount that grew with the tilt and the image (at 10 degrees off nadir, 0.23 pixel at the corners of a 420 m image of 10 m pixels and 1.4 pixels for 2.5 km). Those runs give other images, have new input hashes, so old cached results are not reused, and now get a map transform whatever the tilt. Runs at nadir, and runs without `map_grid`, are unchanged bit for bit.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere, and, where the document gave no column, 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change.
@@ -55,6 +56,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - `orss serve` on a taken port says so and names `--port`.
 - The `air:` line of `orss check` is short; `--verbose` adds what the profile does.
 - `orss check` refuses a run whose scene names models that are not there, as `orss run` does.
+- A run with a seed above 2⁵³ - 1 (the run's, a scene's build seed) is written. It failed after rendering. Such a number is a string in the product's `extra`, so that nothing is lost.
+- Cached dataset images are made again once: the cache now notices a corrected data table inside ORSS, which it did not before.
 
 ### Added
 
