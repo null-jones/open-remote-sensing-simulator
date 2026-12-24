@@ -250,6 +250,12 @@ model reaches the surface compiler.
 - Faults: wet and dry reversed; rows and columns of the grid swapped (use a model that is not square); flow to the single
   steepest neighbour (fails on the cone); rank not mapped back, so shares drift.
 
+As built: flow is shared in proportion to slope alone, without contour-length weights. A closed
+hollow counts as wettest; level ground has the floor on the slope. The grid comes from the file's
+posts (4 million cells at most) and a `terrain` wetness mask takes ranks, not index values. Wetness
+on 4 million cells takes about 4 s (the estimate above was 1.3 s on 2 million), a lookup 0.5 to
+0.7 µs per point (estimate 0.02). See [cover that follows terrain](../../science/physics/terrain-cover.md).
+
 **1.13p-4 Rows, fields and the terminal's surroundings.** Depends on p-1 and p-2, and on WP-2.13f being merged. **This package
 brings the container terminal's surroundings over to the common parts.** The `rows` layer; six field layers replaced by one ramp
 and one or two `rows` layers with a shared field lookup; worn, dirty edges and tyre marks on yards, paid for by the layers

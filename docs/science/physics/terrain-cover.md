@@ -1,0 +1,63 @@
+# Cover that follows terrain
+
+`follow` draws a ramp's pattern towards the shape of the ground: wet hollows greener, steep or high ground barer. A `terrain` mask puts a layer where the ground is steep, high or wet. Both work on a `terrain` ground only, from the posts of its elevation file.
+
+```yaml
+materials:
+  hillside:
+    type: layered
+    base:
+      type: ramp
+      stops:                       # greenest first
+        - {material: lush, share: 0.5}
+        - {material: thin, share: 0.3}
+        - {material: dry,  share: 0.2}
+      follow: {type: terrain, quantity: wetness, strength: 0.45}
+    layers:
+      - type: noise                # scree on the steep faces
+        material: rock
+        coverage: 1
+        masks: [{type: terrain, quantity: slope, from_deg: 30, to_deg: 40}]
+ground: {type: terrain, material: hillside, elevation: {path: dem.tif, sha256: "..."}}
+```
+
+## The grid
+
+The elevation file (or `elevation.extent_m` of it, with 30 m round it) is resampled bilinearly onto square cells of the scene's frame, as large as the geometric mean of the post spacings. Where that would be more than 4 million cells they are made larger (blocks of posts are averaged first from twice the spacing on). The grid does not depend on the camera or the pixel, so the cover stays where it is from run to run. Graded areas are not seen: what is levelled is painted by the layers above.
+
+| Quantity | On each cell |
+|---|---|
+| `slope` | `atan(hypot(dz/dx, dz/dy))`, degrees, central differences |
+| `height` | metres above the file's vertical datum |
+| `wetness` | `ln(a / tan beta)` |
+
+**Wetness index** (Beven and Kirkby, Hydrological Sciences Bulletin 24, 43-69, 1979, [doi:10.1080/02626667909491834](https://doi.org/10.1080/02626667909491834); seen as a bibliographic record and summary). `a` is the area draining through a unit length of contour, `tan beta` the slope above, at least 0.001. Each cell passes its area to all lower neighbours in proportion to `drop / distance`: the multiple flow direction of Quinn, Beven, Chevallier and Planchon (Hydrological Processes 5, 59-79, 1991) and of Freeman (Computers & Geosciences 17, 413-422, 1991) with exponent 1, as [RichDEM describes them](https://richdem.readthedocs.io/en/stable/flow_metrics.html). Quinn's paper is also cited for a weighting by contour length, which ORSS leaves out. The cells are solved from the highest down as one sparse triangular system, so the work grows with the number of cells.
+
+Checked: exact on a plane that falls along an axis; on a cone `a` is within 20 % of `r / 2` from 15 cells off the apex (3 to 15 % high, falling with distance). Flow to the single steepest neighbour fails the cone.
+
+## Pits, level ground, missing posts, edges
+
+- A **closed hollow** (every neighbour higher) holds its water and takes the largest index of the grid. Hollows are not filled and flow is not led out of them.
+- **Level ground** passes nothing between its cells; its index follows from its area and the floor on the slope.
+- A **missing post** passes and receives nothing; slopes beside it are one-sided. Within a cell of it `follow` leaves the noise as it was and a mask is 0 (1 when inverted).
+- Water from **beyond the model** is not known: `a` is too small downhill of an edge. Give a file that reaches the ridges above what you look at. Outside the grid, the value at its nearest edge counts.
+- A model on which the quantity is the same everywhere (level ground, or one plane for `slope`) is an error that says so.
+
+## Mixing with the noise
+
+`r` is the rank of the point's value: the fraction of the ground (of the grid) below it, turned round for wetness, so that 0 is greenest. `u` is the ramp's noise, uniform on [0, 1] and independent of the terrain. Where much ground has one value, its ranks are shared out by a second noise. With `w = t r + (1 - t) u`, the place on the ramp is `F(w)`, `F` the (trapezoidal) distribution function of `w`, so it is uniform again and **each stop keeps its share over the whole grid**. A scene that shows part of the grid shows that part's share.
+
+`strength` is the Pearson correlation of `F(w)` with `r`. With `L = min(t, 1-t) / max(t, 1-t)`:
+
+- `t <= 1/2`: `strength = L - 3 L^2 / 10`;
+- `t > 1/2`: `strength = 1 - L^2 / 2 + L^3 / 5`.
+
+Both follow from `corr = 12 E[F(w) (r - 1/2)] = 6 E[r (1 - r) dG/dr]`, `G(r)` the mean of `F(w)` over `u`. They meet at `strength` 0.7, `t` 1/2. The default, 0.45, is near what terrain indices explain of soil moisture in dry periods (22 %, Western et al. 1999), 0.8 near wet ones.
+
+`areas` take their parts after the mixing, so terrain moves cover only within a field's part.
+
+## Cost
+
+Measured on one core of a busy laptop, a model of 4 million cells: the wetness grid takes about 4 s and slope or height under 0.2 s, once per compile; ranking adds 0.7 s; a lookup 0.5 to 0.7 microseconds per point. The wetness grid needs about 1.5 GB while it is worked out; reading and resampling a 2000 x 2000 GeoTIFF and its wetness together peaked at 1.75 GB.
+
+The Rust tracing loop traces neither ramps nor terrain yet, so these scenes are traced by the Python tracer.
