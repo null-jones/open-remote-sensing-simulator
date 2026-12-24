@@ -113,9 +113,9 @@ Scatter choices can draw materials: [{material, weight}] and dirt: {material, am
 ## Water
 A scene may hold one level body of clear water: water: {outline: {areas: [...]}, bottom:
 {depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It mirrors, absorbs and
-scatters as pure water: no turbidity, algae, waves or sloping bottoms (asking is refused).
-Pool walls
-are not drawn: a slanted view sees bottom under the far bank, without direct sun. Not with
+scatters as pure water: no turbidity, algae or waves (asking is refused). Upright walls stand
+at the outline and at every step (wall_material: optional). depth may slope (needs an outline):
+{type: slope, depth_m: 2, at_m: [0, 0], slope_deg: 5, down_toward_deg: 90}. Not with
 terrain; bottoms are matt; nothing may lie wholly under water. Truth outputs: water_depth,
 water_depth_below. new_scene recipe="pool" writes an example.
 

@@ -1,5 +1,6 @@
 """WP-8.3b: the water in the 3D view."""
 
+import math
 from typing import Any
 
 import numpy as np
@@ -103,7 +104,11 @@ def test_a_faint_surface_at_the_level_lies_over_bottoms_at_their_depths() -> Non
     for triangles, material in surface:
         np.testing.assert_allclose(triangles[:, :, 2], 0.0, atol=1e-5)
         assert material["alphaMode"] == "BLEND"
-    lowest = {e["depth_m"]: t[:, :, 2].mean(axis=1) for e, t, _ in wet if "depth_m" in e}
+    lowest = {
+        e["depth_m"]: t[:, :, 2].mean(axis=1)
+        for e, t, _ in wet
+        if "depth_m" in e and not e.get("wall")
+    }
     assert set(lowest) == {1.0, 10.0}
     # the 1 m step, and the deepest floor
     assert np.isclose(lowest[1.0], -1.0, atol=1e-5).any()
@@ -111,27 +116,45 @@ def test_a_faint_surface_at_the_level_lies_over_bottoms_at_their_depths() -> Non
     assert all(e["class"] == "water" for e, _, _ in wet)
 
 
-def test_no_wall_is_drawn_and_the_bottom_goes_on_under_the_bank() -> None:
-    """Walls are not simulated: every bottom is level, and beside the water it lies as at the
-    nearest point of the outline."""
-    wet = [(e, t) for e, t, _ in parts(Glb(draw(water()).glb)) if e.get("water")]
-    for _, triangles in wet:
-        np.testing.assert_allclose(np.ptp(triangles[:, :, 2], axis=1), 0.0, atol=1e-5)
+def test_wp89a_walls_are_drawn_at_the_outline_and_the_step() -> None:
+    """The western strip is 1 m deep from x = -6 to -2, the rest 10 m, the outline 12 m square."""
+    drawn = parts(Glb(draw(water()).glb))
+    walls = [t for e, t, _ in drawn if e.get("wall")]
+    assert walls
+    spans = set()
+    for triangles in walls:
+        points = triangles.reshape(-1, 3)
+        x, y = points[:, 0], points[:, 1]
+        upright = np.ptp(x) < 1e-4 or np.ptp(y) < 1e-4
+        assert upright
+        where = "step" if np.allclose(x, -2.0, atol=1e-4) else "edge"
+        spans.add((where, round(float(points[:, 2].min())), round(float(points[:, 2].max()))))
+    # the outline beside the strip goes down to 1 m, elsewhere to 10 m; the step is between
+    assert spans == {("edge", -1, 0), ("edge", -10, 0), ("step", -10, -1)}
+    # the zone is drawn inside the outline only
+    for extras, triangles, _ in drawn:
+        if extras.get("depth_m") == 1.0 and not extras.get("wall"):
+            assert np.abs(triangles[:, :, :2]).max() <= 6.0 + 1e-4
 
-    def depths_at(x: float, y: float) -> set[float]:
-        found = set()
-        for extras, triangles in wet:
-            if "depth_m" in extras:
-                low, high = triangles[:, :, :2].min(axis=1), triangles[:, :, :2].max(axis=1)
-                if np.any(np.all((low <= (x, y)) & ((x, y) <= high), axis=1)):
-                    found.add(extras["depth_m"])
-        return found
 
-    # the western strip is 1 m deep from x = -6 to -2: so is the bank beside it
-    assert depths_at(-4.0, 0.3) == depths_at(-8.0, 0.3) == depths_at(-4.0, 8.0) == {1.0, 10.0}
-    assert depths_at(3.0, 0.3) == depths_at(8.0, 0.3) == depths_at(3.0, -8.0) == {10.0}
-    # and the deepest reaches far enough that a flat look does not pass it by
-    assert depths_at(50.0, 0.3) == depths_at(0.0, 50.0) == {10.0}
+def test_wp89a_a_sloping_bottom_is_drawn_tilted() -> None:
+    body = water()
+    bed = body["bottom"]
+    bed["depth"] = {
+        "type": "slope",
+        "depth_m": 4.0,
+        "at_m": [0.0, 0.0],
+        "slope_deg": 10.0,
+        "down_toward_deg": 90.0,
+    }
+    bed["zones"] = []
+    drawn = parts(Glb(draw(body).glb))
+    bottom = [t for e, t, _ in drawn if "depth_m" in e and not e.get("wall")]
+    points = np.concatenate(bottom).reshape(-1, 3)
+    np.testing.assert_allclose(
+        points[:, 2], -(4.0 + math.tan(math.radians(10.0)) * points[:, 0]), atol=1e-4
+    )
+    assert any("sloping" in n for n in draw(body).info.notes)
 
 
 def test_surface_and_bottom_blend_to_the_colour_told() -> None:
