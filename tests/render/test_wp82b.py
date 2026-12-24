@@ -7,6 +7,7 @@ function, so that every lookup tells which of the two it used.
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -27,7 +28,8 @@ from orss.atmosphere.model import AtmosphereState, IsotropicSky, SunViewGeometry
 from orss.atmosphere.sky import MIRROR_AZIMUTH_DEG, MIRROR_ZENITH_DEG, TabulatedSky
 from orss.atmosphere.solar_irradiance import synthetic_solar_irradiance
 from orss.core import SpectralGrid
-from orss.render import rust_loop
+from orss.render import assembly, rust_loop, specular
+from orss.render import tracer as tracer_module
 from orss.render.camera import Camera
 from orss.render.fresnel import node_weights
 from orss.render.materials import (
@@ -50,9 +52,10 @@ FLAT = np.ones((13, 36))
 
 
 def of_sky(zenith: np.ndarray, from_sun: np.ndarray) -> np.ndarray:
-    """The samples' sky: 0.5 + zenith / 90 + azimuth from the sun / 180 (bilinear, so
-    interpolation is exact below the last row)."""
-    return 0.5 + zenith / 90.0 + from_sun / 180.0
+    """The samples' sky: zenith / 90 + azimuth from the sun / 180 (bilinear, so interpolation
+    is exact below the last row). It lights a level surface as a sky of 1 does, as the basis
+    requires of samples and bins."""
+    return zenith / 90.0 + from_sun / 180.0
 
 
 def sampled(azimuth: float = SUN_AZIMUTH) -> TabulatedSky:
@@ -78,7 +81,7 @@ def seen(
     view: float,
     sky: tuple,
     *,
-    azimuth: float = 90.0,
+    azimuth: float = 30.0,
     count: int = 1,
     entropy: int = 82,
     **kw,
@@ -113,7 +116,7 @@ def mirrored_sky(view: float, azimuth: float) -> float:
 def test_wp82b_a_smooth_mirror_shows_the_sky_in_its_own_direction(view: float) -> None:
     out = seen(floor(mirror_of("m", 0.0)), view, (IsotropicSky(), sampled()))[0]
     # the ratio of the two bases is the sky's value: 2e-3 for the float32 rays and samples
-    assert out[1] / out[0] == pytest.approx(mirrored_sky(view, 90.0), rel=2e-3, abs=0)
+    assert out[1] / out[0] == pytest.approx(mirrored_sky(view, 30.0), rel=2e-3, abs=0)
 
 
 @pytest.mark.parametrize("azimuth", [10.0, 130.0, 200.0, 310.0])
@@ -139,7 +142,7 @@ def test_wp82b_a_narrow_lobe_uses_the_samples_with_and_without_next_event_estima
         samples_per_pixel=1024,
     )
     ratio = out[:, 1] / out[:, 0]
-    assert ratio.mean(0) == pytest.approx(mirrored_sky(40.0, 90.0), rel=0.03, abs=0)
+    assert ratio.mean(0) == pytest.approx(mirrored_sky(40.0, 30.0), rel=0.03, abs=0)
 
 
 def test_wp82b_next_event_estimation_of_a_narrow_lobe_is_consistent() -> None:
@@ -191,7 +194,7 @@ def test_wp82b_a_panes_lobe_uses_the_samples_and_its_interior_the_bins(
     r = nodes[low[0]] * (1 - t[0]) + nodes[low[0] + 1] * t[0]
     added = (out[:, 1] - out[:, 0]).mean(0)
     # the lobe of roughness 0.01 averages the sky about its direction; the interior's noise
-    assert added == pytest.approx(r * (mirrored_sky(40.0, 90.0) - 1.0), rel=0.05, abs=0)
+    assert added == pytest.approx(r * (mirrored_sky(40.0, 30.0) - 1.0), rel=0.05, abs=0)
 
 
 @pytest.mark.parametrize(("alpha", "uses_samples"), [(0.03, True), (0.3, False)])
@@ -204,7 +207,7 @@ def test_wp82b_gloss_looks_up_as_bare_metal_does(alpha: float, uses_samples: boo
         floor(paint), 40.0, (IsotropicSky(), binned()), count=6, samples_per_pixel=1024
     ).mean(0)
     if uses_samples:
-        assert out[1] / out[0] == pytest.approx(mirrored_sky(40.0, 90.0), rel=0.05, abs=0)
+        assert out[1] / out[0] == pytest.approx(mirrored_sky(40.0, 30.0), rel=0.05, abs=0)
         assert plain[1] == pytest.approx(plain[0], rel=1e-5, abs=0)
     else:
         assert out.tobytes() == plain.tobytes()
@@ -220,7 +223,7 @@ def test_wp82b_water_reflects_the_samples() -> None:
     )
     for view in (9.9, 10.1, 33.0, 59.0):
         out = seen(scene, view, (IsotropicSky(), sampled()))[0]
-        assert out[1] / out[0] == pytest.approx(mirrored_sky(view, 90.0), rel=2e-3, abs=0)
+        assert out[1] / out[0] == pytest.approx(mirrored_sky(view, 30.0), rel=2e-3, abs=0)
 
 
 def test_wp82b_a_path_mirrored_by_water_keeps_the_mirrors_lookup() -> None:
@@ -408,3 +411,115 @@ def test_wp82b_the_rust_loop_leaves_every_mirror_to_python() -> None:
     )
     assert needs == ["glass or bare metal"]
     assert rust_loop.sky_rows((sampled(),)) == rust_loop.sky_rows((binned(),))
+
+
+# -- which light each term of a surface gets -------------------------------------------------------
+
+
+def _records_of_next_event_estimation(
+    monkeypatch: pytest.MonkeyPatch, material: Specular | Gloss, lobe_light: float
+) -> list[float]:
+    """The weight of each record written for one lit vertex, seen and lit at 40 degrees,
+    when the light is 1 and the light for the lobes is ``lobe_light``."""
+    scene = floor(material)
+    tracer = tracer_module._Tracer(scene, np.array([0.0, 0.0, 1.0]), (IsotropicSky(),), settings())
+    index = int(np.flatnonzero(tracer.scene.materials.alpha > 0)[0])
+    direction = np.array([[0.0, math.sin(math.radians(40.0)), math.cos(math.radians(40.0))]])
+    paths = SimpleNamespace(
+        pixel=np.zeros(1, np.int64),
+        key=np.zeros(1, np.uint64),
+        symbols=np.zeros((1, 4), np.uint16),
+        length=np.zeros(1, np.int32),
+        split=None,
+    )
+    paths.take = lambda rows: paths
+    one = np.zeros(1, np.int64)
+    vertex = SimpleNamespace(
+        material=np.full(1, index),
+        kind=tracer.scene.materials.kind[[index]],
+        shading=np.array([[0.0, 0.0, 1.0]]),
+        wo=direction * np.array([1.0, -1.0, 1.0]),
+        cos_o=direction[:, 2],
+        weight=np.ones(1),
+        mix=np.zeros(1),
+        tint=np.ones(1),
+        symbol_1=one,
+        symbol_2=one,
+        paths=paths,
+    )
+    weights: list[float] = []
+    histories = SimpleNamespace(
+        add=lambda pixel, key, symbols, length, channel, weight, split=None: weights.append(
+            float(weight[0, 0])
+        )
+    )
+    monkeypatch.setattr(tracer_module, "_append", lambda s, n, k, new, keys: (s, n, k))
+    tracer_module._light_records(
+        tracer,
+        histories,
+        vertex,
+        np.arange(1),
+        direction,
+        0,
+        np.ones((1, 1), np.float32),
+        np.full((1, 1), lobe_light, np.float32),
+    )
+    return weights
+
+
+def _scaled_records(monkeypatch: pytest.MonkeyPatch, material: Specular | Gloss) -> list[float]:
+    """How many times each record grows when the lobes' light grows 1000 times."""
+    once = _records_of_next_event_estimation(monkeypatch, material, 1.0)
+    scaled = _records_of_next_event_estimation(monkeypatch, material, 1000.0)
+    return [b / a for a, b in zip(once, scaled, strict=True)]
+
+
+def test_wp82b_next_event_estimation_gives_metals_energy_lobe_the_bins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first two terms are the lobe's (one per angle node), the third the energy a rough
+    microfacet surface would lose, which a path samples as matt light and so sees in bins."""
+    metal = mirror_of("energy", 0.09)
+    assert specular.LOBE_TERMS == 2
+    assert _scaled_records(monkeypatch, metal) == pytest.approx([1000.0, 1000.0, 1.0], rel=1e-4)
+
+
+def test_wp82b_next_event_estimation_gives_the_gloss_the_samples_and_the_paint_the_bins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paint = Gloss(constant_curve(0.5), constant_curve(0.04), 0.09)
+    assert _scaled_records(monkeypatch, paint) == pytest.approx([1.0, 1000.0, 1000.0], rel=1e-4)
+
+
+def test_wp82b_the_paint_under_a_narrow_gloss_keeps_the_bins() -> None:
+    """A plate tilted 45 degrees to face north, away from the sun. What the samples add to
+    the bins is the gloss's alone, so it is the same with paint under the gloss as without:
+    paint that looked up the samples would add the sky of the north, a quarter more than 1."""
+
+    def added(diffuse: float) -> np.ndarray:
+        paint = Gloss(constant_curve(diffuse), constant_curve(0.04), 0.03)
+        scene = parts_scene([(*plane(5.0, 1.0, rotation=(-45.0, 0.0, 0.0)), [0])], [paint])
+        sky = [
+            seen(scene, 10.0, (IsotropicSky(), basis), azimuth=0.0, samples_per_pixel=4096)[0]
+            for basis in (sampled(), binned())
+        ]
+        return sky[0][1] - sky[1][1]
+
+    bare, painted = added(0.0), added(0.5)
+    assert np.abs(bare).min() > 0.01
+    assert painted == pytest.approx(bare, rel=0.25, abs=0)
+
+
+# -- what a record holds -----------------------------------------------------------------------
+
+
+def test_wp82b_the_records_of_a_run_hold_hashes_not_samples(tables) -> None:
+    sky = assembly._provenance(tables, "none", ()).sky
+    camera = small_camera(2, 2, gsd=0.01)
+    renderer = Renderer(
+        floor(mirror_of("m", 0.0)), camera, 35.0, SUN_AZIMUTH, tables.sky_bases, settings()
+    )
+    for specs in ([spec for _, spec in sky], [b["spec"] for b in renderer.provenance()["sky"]]):
+        shaped = [spec for spec in specs if "mirror_samples" in spec]
+        assert shaped
+        assert all(spec["mirror_samples"].startswith("sha256:") for spec in shaped)

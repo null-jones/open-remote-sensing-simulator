@@ -31,8 +31,9 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import itertools
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -113,6 +114,43 @@ def _interval(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64],
     return low, part
 
 
+def _node_weights(
+    nodes: FloatArray, top: float, weight: Callable[[FloatArray], FloatArray]
+) -> FloatArray:
+    """The integral of ``weight`` times each node's share of the interpolation, from 0 to
+    ``top`` (radians) with the value held beyond the last nodes."""
+    edges = np.concatenate([[0.0], nodes[(nodes > 0.0) & (nodes < top)], [top]])
+    total = np.zeros(nodes.size)
+    for low, high in itertools.pairwise(edges):
+        x, w = _gauss(low, high, 4)
+        i, u = _interval(nodes, x)
+        np.add.at(total, i, w * weight(x) * (1.0 - u))
+        np.add.at(total, i + 1, w * weight(x) * u)
+    return total
+
+
+#: ``zenith @ samples @ azimuth`` is the horizontal irradiance of samples read as a sky, sr
+_ZENITH_IRRADIANCE = _node_weights(
+    np.radians(_ZENITH_NODES), math.pi / 2.0, lambda z: np.cos(z) * np.sin(z)
+)
+_AZIMUTH_IRRADIANCE = 2.0 * _node_weights(np.radians(_AZIMUTH_NODES), math.pi, np.ones_like)
+#: How far the irradiance of a basis's samples may lie from that of its bins, as a share of the
+#: latter. Solved skies agree to about 1 % and to 18 % at the sharpest forward peak the solver
+#: takes (asymmetry 0.95, sun overhead); samples of another scale are off by far more.
+IRRADIANCE_TOLERANCE = 0.5
+
+
+def _check_irradiance(samples: NDArray[np.float32], factor: float) -> None:
+    table = samples.reshape(_MIRROR_SHAPE)
+    implied = float(_ZENITH_IRRADIANCE @ table @ _AZIMUTH_IRRADIANCE)
+    if abs(implied - factor) > IRRADIANCE_TOLERANCE * factor:
+        raise InvalidSkyBasisSpecError(
+            f"mirror_samples carry a horizontal irradiance factor of {implied:.4g} sr and the "
+            f"radiance bins {factor:.4g} sr: they must agree within "
+            f"{IRRADIANCE_TOLERANCE:.0%}, so scale the samples as the bins are"
+        )
+
+
 def sky_bin_indices(
     zenith_deg: ArrayLike, azimuth_deg: ArrayLike, solar_azimuth_deg: float
 ) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
@@ -189,6 +227,7 @@ class TabulatedSky:
         object.__setattr__(self, "radiance", tuple(tuple(row) for row in table.tolist()))
         if self.mirror_samples is not None:
             object.__setattr__(self, "mirror_samples", _sample_bytes(self.mirror_samples))
+            _check_irradiance(self._mirror_table(), self.horizontal_irradiance_factor)
 
     @property
     def name(self) -> str:
@@ -302,10 +341,10 @@ class MirrorLookup:
 
 def provenance_spec(basis: SkyBasis) -> dict[str, Any]:
     """``basis.to_spec()`` with its mirror samples, tens of kilobytes a shape, replaced by their
-    SHA-256, for a run's record."""
+    SHA-256 (of the float32 bytes, not of their base64 text), for a run's record."""
     spec = basis.to_spec()
     if "mirror_samples" in spec:
-        digest = hashlib.sha256(spec["mirror_samples"].encode("ascii")).hexdigest()
+        digest = hashlib.sha256(base64.b64decode(spec["mirror_samples"])).hexdigest()
         spec["mirror_samples"] = f"sha256:{digest}"
     return spec
 
@@ -321,6 +360,8 @@ def _sample_bytes(samples: object) -> bytes:
         if isinstance(samples, bytes):
             values = np.frombuffer(samples, dtype="<f4")
         else:
+            if np.iscomplexobj(np.asarray(samples)):
+                raise InvalidSkyBasisSpecError(message)
             table = np.asarray(samples, dtype=np.float64)
             if table.shape != _MIRROR_SHAPE:
                 raise InvalidSkyBasisSpecError(message)

@@ -135,8 +135,11 @@ water: it is solved as level layers without end, so:
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
-- **The sky's reflection** is within about 3 % of the sky it mirrors down to 60° from straight
-  up, and 6 % nearer the horizon.
+- **The sky's reflection** can be well off the sky it mirrors in some colours. With a gas
+  table, which a run uses unless told otherwise, the error to 60° from straight up is about 2 to
+  10 % from 450 to 900 nm and 25 to 50 % from 1240 to 2200 nm, where the sky is faint (measured
+  with the sun 35° from straight up in clear air). Without a gas table it is within about 3 %
+  for a sun up to 65°, but it was 20 % at 450 nm with the sun at 70°.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
   none. In truth a narrow shadow dims turbid water less.
 

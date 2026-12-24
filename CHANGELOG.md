@@ -38,6 +38,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
   Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
 
+  How near the reflected sky now is to the solved sky, to 60 degrees from the zenith: within 3.2 % for tables without a gas table, asymmetry 0.70 and a sun up to 65 degrees. With a gas table (the default) it is not: with the sun at 35 degrees and clear air, 10 % at 450 nm, 2.7 % at 560, 5.7 % at 670, 1.9 % at 865, 27 % at 1240, 42 % at 1640 and 48 % at 2200 nm, because the sky's shapes are taken at 518 and 896 nm only. Without a gas table and the sun at 70 degrees, 19.5 % at 450 nm (a shape is passed over), and with asymmetry 0.85, 6.2 %. At roughness 0.1, where glass and metal change from one lookup to the other, the reflected sky steps by -3.4 to +1.9 %.
+
 ### Small things that stopped a new user
 
 - A scene whose 3D models are fetched but not copied beside it is said to be that (it was "0.0 MB to download"), with the command that copies them. Only scenes a recipe or `scene new osm` wrote are told to be written again without a network.
