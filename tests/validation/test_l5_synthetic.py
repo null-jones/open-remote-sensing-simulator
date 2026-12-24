@@ -7,6 +7,7 @@ where a thing lies is pyproj (PROJ), which shares no code with ``orss.geo``.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -457,6 +458,52 @@ def test_wp216c_a_killed_run_goes_on_tile_by_tile(tmp_path: Path) -> None:
     assert (made, remade, len(calls)) == (True, False, 1)
     assert again["a"] == pytest.approx(first["a"])
     assert s.cached(path, "other settings", make)[1]
+
+
+@pytest.mark.slow
+@pytest.mark.external
+def test_wp216c_the_whole_run_on_a_made_up_study(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every step of the program on a made-up map, 2 x 2 tiles of 8 pixels: the surroundings
+    come from the first pass, the pictures and numbers are written, and a second run renders
+    nothing again. External: the map's materials are spectra of the OpenSpecLib release."""
+    data, out = tmp_path / "data", tmp_path / "out"
+    (data / "osm").mkdir(parents=True)
+    (data / "osm" / "utrecht_20250612.osm").write_bytes(made_up_extract((0.0, 0.0)))
+    angles = {
+        "solar_zenith_deg": 31.0,
+        "solar_azimuth_deg": 156.0,
+        "earth_sun_distance_au": 1.015,
+        "view_zenith_deg": ZENITH,
+        "view_azimuth_deg": AZIMUTH,
+    }
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    # the tests' conftest says "no release"; this one is to find it, and ``main`` sets variables
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    del os.environ["ORSS_OPENSPECLIB_DIR"], os.environ["ORSS_MATERIAL_PACK"]
+    monkeypatch.setattr(s, "view_and_sun", lambda folder, point_m: angles)
+    monkeypatch.setattr(s, "study_layout", lambda margin: layout(2, 8, margin))
+    monkeypatch.setattr(s, "STORED", tmp_path)
+    monkeypatch.setattr(s, "SPP_FIRST", 9)
+    monkeypatch.setattr(s, "SPP_MAIN", 144)  # 16 per fine pixel: enough for a noise estimate
+    common = ["--out", str(out), "--data", str(data)]
+    with pytest.raises(SystemExit, match="first pass"):
+        s.main([*common, "main"])
+    for step in ("build", "first", "main", "join"):
+        assert s.main([*common, step]) == 0
+    assert s.main([*common, "--tiles", "0,0", "probe"]) == 0
+    found = json.loads((tmp_path / "utrecht_synthetic.json").read_text("utf-8"))
+    assert found["credit"].startswith(s.CREDIT)
+    assert set(found["toa_reflectance"]) == set(s.BANDS)
+    assert sum(found["land_cover_share"].values()) == pytest.approx(1.0, abs=0.02)
+    assert found["land_cover_share"]["trees"] > 0.0
+    assert set(found["noise_median_relative_before_blur"]) == {"560", "840"}
+    assert np.load(out / "synthetic_utrecht.npz")["toa_reflectance"].shape == (16, 16, len(s.BANDS))
+    assert (out / "synthetic_utrecht_true_colour.png").is_file()
+    capsys.readouterr()
+    assert s.main([*common, "main"]) == 0
+    assert "rendered" not in capsys.readouterr().out
 
 
 def test_wp216c_numbers_of_a_made_up_picture() -> None:

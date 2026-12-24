@@ -588,8 +588,8 @@ class Study:
         scene = desert.read("utrecht_scene.json")
         self.bands = measured_bands(scene)
         self.blur = Blur(sensor_spec(self.bands))
-        self.layout = study_layout(self.blur.margin(TILES * TILE_PX))
-        half = self.layout.size_px * PIXEL_M / 2
+        self.layout = study_layout(self.blur.margin(study_layout(0).size_px))
+        half = TILES * TILE_PX * PIXEL_M / 2
         self.angles = view_and_sun(data / "utrecht", (WEST_M + half, NORTH_M - half))
         folder = out / "scenes"
         sensor = sensor_document(
