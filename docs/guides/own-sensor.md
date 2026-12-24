@@ -9,7 +9,7 @@
 
 Each dot is what one band records. Your bands decide which of these details you see. Grass spectrum: P. E. Dennison and M. E. Gardner (EcoSIS), ODC-By 1.0.
 
-A **sensor** is the camera. A **band** is one slice of light that it records. You give each band its centre and its width in nanometres (nm). The **pixel size** is how much ground one pixel covers.
+A **sensor** is the camera. A **[band](../learn/glossary.md#band)** is one slice of light that it records. You give each band its centre and its width in nanometres (nm). The **pixel size** is how much ground one pixel covers.
 
 ## Before you start
 
@@ -40,7 +40,7 @@ camera: {type: gsd, gsd_m: 0.5, swath_m: 100}
 platform: {altitude_m: 500}
 ```
 
-`fwhm_nm` is the width of a band, measured at half its height.
+`fwhm_nm` ([FWHM](../learn/glossary.md#fwhm)) is the width of a band, measured at half its height.
 
 A scene to point it at, as `scene.yaml`:
 

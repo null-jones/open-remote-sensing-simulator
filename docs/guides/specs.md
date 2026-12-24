@@ -463,7 +463,7 @@ In a run:
 - The atmosphere is computed for the mean ground height in view. An explicit `surface_elevation_m` must be within 200 m of it. The summary names bands that are off by more than 1 % elsewhere ([rendering](../science/physics/rendering.md)).
 - The `height` output is above the ground under each point, with a `ground_elevation` layer.
 - Ground towards the sun is read as far as it can shade the image, at most 5 km.
-- `summary.json` has `terrain` and `georeference`. The image is not orthorectified.
+- `summary.json` has `terrain` and `georeference`. The image is not orthorectified; over gentle relief it has a map transform, else corners only ([QGIS](products.md#open-the-image-in-qgis)).
 - The 3D view refuses terrain (`terrain_unsupported`).
 
 Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
@@ -859,6 +859,8 @@ acquisition:
   sensor_altitude_m: 180
   scene_centre_offset_m: [20, -5]      # [east, north]
 ```
+
+`map_grid` puts the image on a given UTM grid instead (see [products](products.md#put-the-image-on-a-map-grid)).
 
 `earth_sun_distance_au` may be given with solar angles. Errors: a time with angles or a distance; one angle without the other; a time with no place anywhere; a distance when the scene's sun is a time; `place.height_m` more than 200 m from the atmosphere's `surface_elevation_m`. When the run's sun differs from the scene's, `orss run` warns with both.
 

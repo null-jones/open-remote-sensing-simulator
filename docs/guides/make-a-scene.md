@@ -56,7 +56,7 @@ Copy a sensor (the camera) next to your scene:
 cp examples/sensors/uav_multispectral.yaml mywork/sensor.yaml
 ```
 
-Save this as `mywork/run.yaml`. A **run** names the scene, the sensor, the air and a number that fixes the randomness:
+Save this as `mywork/run.yaml`. A **[run](../learn/glossary.md#run)** names the scene, the sensor, the air and a number that fixes the randomness:
 
 ```yaml
 kind: run

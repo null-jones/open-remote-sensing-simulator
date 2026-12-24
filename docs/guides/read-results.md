@@ -4,7 +4,7 @@
 
 ![Spectra of grass, concrete, asphalt and a blue car from 450 to 900 nm; the grass rises steeply near 700 nm](../images/car-park-spectra.svg)
 
-A run writes a **product**: `product.zarr`, a folder that holds **layers**. A layer is an image: one value, or one for each band, in every pixel.
+A run writes a **product**: `product.zarr`, a folder that holds **layers**. A [layer](../learn/glossary.md#layer) is an image: one value, or one for each band, in every pixel.
 
 ## Make a product
 
@@ -65,7 +65,7 @@ print("class:", names[str(cube["class_mask"][row, column])])
 class: vehicle
 ```
 
-`(240, 320, 5)` is rows, columns and bands. Row 0 is the top. `surface_reflectance` is the truth about the ground: the share of light the material sends back, without sun, shadow or air.
+`(240, 320, 5)` is rows, columns and bands. Row 0 is the top. `surface_reflectance` is the truth about the ground: the [reflectance](../learn/glossary.md#reflectance), the share of light the material sends back, without sun, shadow or air.
 
 For what the camera sees, use `cube["radiance"]` in the same way. Its unit is W m⁻² sr⁻¹ nm⁻¹. It depends on the sun and the air.
 

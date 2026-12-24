@@ -92,6 +92,9 @@ No geometry problems.
 orss run run.yaml --preview -o out
 ```
 
+The image knows where it is: `out/quicklook.tif` [opens in QGIS](products.md#open-the-image-in-qgis).
+Over relief that moves a pixel's ground by more than half a pixel it has corner points instead of a transform.
+
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
 ## Credit the elevation data

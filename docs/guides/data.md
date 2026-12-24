@@ -45,7 +45,7 @@ Add `--json` for machines.
 Cars, trees and buildings in scenes are [published 3D models](recipes.md#published-models). ORSS fetches the ones a scene needs, when you ask. In the Studio press **Get data**. On the command line:
 
 ```bash
-orss data get models --scene scene.yaml
+orss data get models --scene scene.yaml       # or --dataset dataset.yaml
 ```
 
 It lists them with their size, authors and licences, and asks. Without a network, `ORSS_PUBLISHED_MODELS=off` uses simple shapes instead.

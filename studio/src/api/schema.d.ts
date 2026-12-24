@@ -4570,6 +4570,11 @@ export interface components {
         };
         /** ViewWater */
         ViewWater: {
+            /**
+             * Kd 490 Per M
+             * @description Diffuse attenuation coefficient of the light going down, at 490 nm, 1/m.
+             */
+            kd_490_per_m: number;
             /** Level M */
             level_m: number;
             /**
@@ -4577,6 +4582,16 @@ export interface components {
              * @description False: the water covers everything.
              */
             outline: boolean;
+            /**
+             * Preset
+             * @description Which water the scene document names.
+             */
+            preset: string;
+            /**
+             * Secchi M
+             * @description Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for 50 m or more.
+             */
+            secchi_m: number;
             /**
              * Zones
              * @description The bottom everywhere no zone says otherwise first, then each zone.

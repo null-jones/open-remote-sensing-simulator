@@ -1,14 +1,24 @@
-# 200 cars parked in rows, each with its own paint drawn from the automotive paint classes.
+# 200 vehicles of the 3D model library parked in rows. The models are fetched once, after asking:
+# `orss data get models --scene examples/scenes/car_park.yaml` (a few MB, beside this file).
+# The paints and fittings are illustrative spectra, as in the car park recipe: not measurements.
 kind: scene
 schema_version: 0
 metadata:
-  name: Car park with 200 cars
+  name: Car park with 200 vehicles
 sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
 ground: {material: asphalt, semantic_class: road}
 materials:
   asphalt: {reflectance: 0.08}
-  car_paint:
-    reflectance: {type: class, class: "paint.automotive.*", draw: per_instance}
+  glass: {reflectance: 0.07}
+  rubber: {reflectance: 0.04}
+  black: {reflectance: 0.04}
+  plastic: {reflectance: 0.22}
+  alloy: {reflectance: 0.55}
+  paint_white: {reflectance: {type: tabulated, wavelength_nm: [350, 450, 550, 650, 850, 1650, 2200, 2500], values: [0.58, 0.58, 0.63, 0.64, 0.63, 0.4, 0.2, 0.2]}}
+  paint_silver: {reflectance: {type: tabulated, wavelength_nm: [350, 450, 550, 650, 850, 1650, 2200, 2500], values: [0.45, 0.45, 0.47, 0.47, 0.46, 0.38, 0.22, 0.22]}}
+  paint_blue: {reflectance: {type: tabulated, wavelength_nm: [350, 450, 550, 650, 850, 1650, 2200, 2500], values: [0.2, 0.2, 0.09, 0.035, 0.12, 0.1, 0.08, 0.08]}}
+  paint_red: {reflectance: {type: tabulated, wavelength_nm: [350, 450, 550, 650, 850, 1650, 2200, 2500], values: [0.04, 0.04, 0.035, 0.28, 0.4, 0.3, 0.15, 0.15]}}
+  paint_grey: {reflectance: {type: tabulated, wavelength_nm: [350, 450, 550, 650, 850, 1650, 2200, 2500], values: [0.17, 0.17, 0.18, 0.18, 0.2, 0.18, 0.12, 0.12]}}
 scatter:
   cars:
     count: 200
@@ -25,10 +35,29 @@ scatter:
       empty_fraction: 0.12
     seed: 7
     choices:
-      - geometry: {type: box, size_m: [4.5, 1.8, 1.5]}
-        material: car_paint
+      - geometry: {type: mesh, path: assets/vehicles/hatchback_compact.34843e43e2/l1.glb}
+        slots: {body: paint_white, windscreen: glass, windows: glass, lamps: plastic, rims: alloy, tyres: rubber,
+                trim: black, brightwork: alloy}
         semantic_class: vehicle
-        weight: 4
-      - geometry: {type: box, size_m: [5.2, 2.0, 2.1]}
-        material: car_paint
+        weight: 2
+      - geometry: {type: mesh, path: assets/vehicles/saloon_midsize.2a8c9b860d/l1.glb}
+        slots: {body: paint_blue, windscreen: glass, windows: glass, lamps: plastic, rims: alloy, tyres: rubber,
+                trim: black, brightwork: alloy}
+        semantic_class: vehicle
+      - geometry: {type: mesh, path: assets/vehicles/estate_midsize.1174b8e8ba/l1.glb}
+        slots: {body: paint_silver, windscreen: glass, windows: glass, lamps: plastic, rims: alloy, tyres: rubber,
+                trim: black, brightwork: alloy}
+        semantic_class: vehicle
+      - geometry: {type: mesh, path: assets/vehicles/suv_compact.df3e0a6ec0/l1.glb}
+        slots: {body: paint_grey, windscreen: glass, windows: glass, lamps: plastic, rims: alloy, tyres: rubber,
+                lamp_covers: plastic, interior: black, underside: black}
+        semantic_class: vehicle
+      - geometry: {type: mesh, path: assets/vehicles/hatchback_supermini.c63184da18/l1.glb}
+        slots: {body: paint_red, windscreen: glass, windows: glass, lamps: plastic, rims: alloy, tyres: rubber,
+                lamp_covers: plastic, interior: black, underside: black}
+        semantic_class: vehicle
+      - geometry: {type: mesh, path: assets/vehicles/van_panel_large.036bf47be9/l1.glb}
+        slots: {body: paint_white, windscreen: glass, windows: glass, lamps: plastic, rims: alloy, tyres: rubber,
+                trim: black, trim_light: paint_grey}
         semantic_class: van
+        weight: 0.6

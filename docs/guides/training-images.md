@@ -2,7 +2,7 @@
 
 **At the end:** you have a few labelled images, and you know what 1,000 cost.
 
-A **chip** is one small image with its labels. A **dataset** is a set of chips, each a different scene: car parks and lawns, with another sun, air and camera angle each time.
+A **[chip](../learn/glossary.md#chip)** is one small image with its labels. A **dataset** is a set of chips, each a different scene: car parks and lawns, with another sun, air and camera angle each time.
 
 ## Before you start: time, disk, use
 
@@ -46,7 +46,13 @@ count: 3
 orss dataset plan dataset.yaml
 ```
 
-`plan` renders nothing. It says how many chips, how much disk, and which 3D models are missing, with the command that fetches them. Copy that command (it starts with `orss data get models`) and run it.
+`plan` renders nothing. It says how many chips, how long they take, how much disk, and whether 3D models are missing. If they are, fetch them:
+
+```bash
+orss data get models --dataset dataset.yaml
+```
+
+It lists them with their authors and licences, and asks.
 
 ## 3. Build and check
 
@@ -74,7 +80,7 @@ All files are listed in [Datasets](datasets.md#one-chip).
 
 ## 4. Make the whole set
 
-Change `count: 3` to `count: 1000`, run `plan` again (fetch any new models it names), and build into a new folder:
+Change `count: 3` to `count: 1000`, run `plan` again, fetch the models (the same command as above), and build into a new folder:
 
 ```bash
 orss dataset build dataset.yaml --out set
