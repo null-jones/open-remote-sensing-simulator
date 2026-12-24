@@ -29,6 +29,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
+from orss.atmosphere.sky import MirrorLookup
 from orss.render import glint, specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
@@ -334,6 +335,7 @@ class _Tracer:
         self.keys = symbol_keys(max(scene.materials.n_symbols + n_water, 1))
         self.sky_importance = SkyImportance(sky) if sky and settings.sky_sampling else None
         self.edge_rays = np.zeros((2, 2), np.int64)
+        self.mirrored = MirrorLookup(sky)
         every = np.arange(len(scene.materials.kind))
         #: whether any surface can ask the sky for its unbinned radiance
         self.mirrors = scene.water is not None or bool(_narrow_lobes(scene.materials, every).any())
@@ -437,16 +439,16 @@ class _Tracer:
             zenith = np.degrees(np.arctan2(np.hypot(z[:, 0], z[:, 1]), z[:, 2]))
             zenith = np.minimum(zenith, 90.0)
             azimuth = np.degrees(np.arctan2(z[:, 0], z[:, 1])) % 360.0
-            sharp = None if mirror is None else mirror[up]
+            sharp = None if mirror is None or not self.mirrored.columns else mirror[up]
             for j, basis in enumerate(self.sky):
-                unbinned = getattr(basis, "evaluate_mirror", None)
-                if sharp is None or unbinned is None:
+                if sharp is None or j not in self.mirrored.columns:
                     out[up, j] = basis.evaluate(zenith, azimuth)
-                    continue
-                values = np.empty(len(z))
-                values[sharp] = unbinned(zenith[sharp], azimuth[sharp])
-                values[~sharp] = basis.evaluate(zenith[~sharp], azimuth[~sharp])
-                out[up, j] = values
+                elif not sharp.all():
+                    rest = np.flatnonzero(up)[~sharp]
+                    out[rest, j] = basis.evaluate(zenith[~sharp], azimuth[~sharp])
+            if sharp is not None:
+                rows = np.flatnonzero(up)[sharp]
+                self.mirrored.fill(out, rows, zenith[sharp], azimuth[sharp])
         return out
 
 

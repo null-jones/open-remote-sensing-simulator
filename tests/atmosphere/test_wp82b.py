@@ -14,10 +14,16 @@ import pytest
 from orss.atmosphere import _sky_fit
 from orss.atmosphere import discrete_ordinates as do
 from orss.atmosphere.cache import TableCache
-from orss.atmosphere.model import AtmosphereState, SunViewGeometry, sky_basis_from_spec
+from orss.atmosphere.model import (
+    AtmosphereState,
+    IsotropicSky,
+    SunViewGeometry,
+    sky_basis_from_spec,
+)
 from orss.atmosphere.sky import (
     MIRROR_AZIMUTH_DEG,
     MIRROR_ZENITH_DEG,
+    MirrorLookup,
     TabulatedSky,
     provenance_spec,
 )
@@ -250,3 +256,25 @@ def test_wp82b_old_cached_tables_are_not_served(tables, tmp_path) -> None:
     assert again is not None
     assert again.sky_bases == tables.sky_bases
     assert all(b.mirror_samples for b in tables.sky_bases[1:])
+
+
+def test_wp82b_several_bases_looked_up_at_once_give_what_each_gives_alone() -> None:
+    rng = np.random.default_rng(np.random.SeedSequence(82))
+    shape = (len(MIRROR_ZENITH_DEG), len(MIRROR_AZIMUTH_DEG))
+    radiance = np.ones((13, 36)).tolist()
+    bases = [TabulatedSky(azimuth, radiance, rng.random(shape)) for azimuth in (180.0, 30.0, 180.0)]
+    every = [IsotropicSky(), *bases, TabulatedSky(180.0, radiance)]
+    lookup = MirrorLookup(every)
+    zenith, azimuth = rng.random(40) * 90.0, rng.random(40) * 360.0
+    out = np.full((50, len(every)), -1.0, np.float32)
+    rows = np.arange(40) + 5
+
+    lookup.fill(out, rows, zenith, azimuth)
+
+    assert sorted(lookup.columns) == [1, 2, 3]
+    for j in lookup.columns:
+        alone = every[j].evaluate_mirror(zenith, azimuth)
+        assert out[rows, j] == pytest.approx(alone, rel=1e-6, abs=0)
+    assert np.all(out[:, [0, 4]] == -1.0)
+    assert np.all(out[:5] == -1.0)
+    assert np.all(out[45:] == -1.0)

@@ -32,6 +32,7 @@ import base64
 import binascii
 import hashlib
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,6 +49,7 @@ __all__ = [
     "MIRROR_ZENITH_DEG",
     "SKY_AZIMUTH_BINS",
     "SKY_ZENITH_EDGES_DEG",
+    "MirrorLookup",
     "TabulatedSky",
     "provenance_spec",
     "sky_bin_indices",
@@ -97,6 +99,10 @@ MIRROR_ZENITH_DEG: tuple[float, ...] = tuple(float(v) for v in _ZENITH_NODES)
 #: Azimuths from the sun of the columns of ``mirror_samples``, degrees, increasing, in [0, 180].
 MIRROR_AZIMUTH_DEG: tuple[float, ...] = tuple(float(v) for v in _AZIMUTH_NODES)
 _MIRROR_SHAPE = (len(MIRROR_ZENITH_DEG), len(MIRROR_AZIMUTH_DEG))
+
+
+#: steps from the lower node of a cell of mirror samples to its four corners
+_CORNERS = (0, 1, _AZIMUTH_NODES.size, _AZIMUTH_NODES.size + 1)
 
 
 def _interval(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64], FloatArray]:
@@ -230,23 +236,68 @@ class TabulatedSky:
         """
         if self.mirror_samples is None:
             return self.evaluate(zenith_deg, azimuth_deg)
-        zenith = np.asarray(zenith_deg, dtype=np.float64)
-        azimuth = np.asarray(azimuth_deg, dtype=np.float64)
-        if not (np.isfinite(zenith).all() and np.isfinite(azimuth).all()):
-            raise InvalidGeometryError("zenith_deg and azimuth_deg must be finite")
-        if ((zenith < 0.0) | (zenith > 90.0)).any():
-            raise InvalidGeometryError(
-                "zenith_deg must be in [0, 90] for an upper-hemisphere basis"
-            )
-        zenith, azimuth = np.broadcast_arrays(zenith, azimuth)
-        from_sun = np.abs(np.mod(azimuth - self.solar_azimuth_deg + 180.0, 360.0) - 180.0)
-        i, u = _interval(_ZENITH_NODES, zenith)
-        k, v = _interval(_AZIMUTH_NODES, from_sun)
+        base, weights = _mirror_corners(zenith_deg, azimuth_deg, self.solar_azimuth_deg)
+        table = self._mirror_table()
+        values = sum(table[base + step] * w for step, w in zip(_CORNERS, weights, strict=True))
+        return np.asarray(values, dtype=np.float64)
+
+    def _mirror_table(self) -> NDArray[np.float32]:
+        """The mirror samples, zenith by azimuth, as one row."""
         assert isinstance(self.mirror_samples, bytes)  # noqa: S101 - __post_init__
-        table = np.frombuffer(self.mirror_samples, dtype="<f4").reshape(_MIRROR_SHAPE)
-        low = table[i, k] * (1.0 - v) + table[i, k + 1] * v
-        high = table[i + 1, k] * (1.0 - v) + table[i + 1, k + 1] * v
-        return np.asarray(low * (1.0 - u) + high * u, dtype=np.float64)
+        return np.frombuffer(self.mirror_samples, dtype="<f4")
+
+
+def _mirror_corners(
+    zenith_deg: ArrayLike, azimuth_deg: ArrayLike, solar_azimuth_deg: float
+) -> tuple[NDArray[np.int64], tuple[FloatArray, ...]]:
+    """Where each direction lies among the mirror samples: the flat index of the node below it
+    in zenith and azimuth, and the weight of that node and of the three at :data:`_CORNERS`."""
+    zenith = np.asarray(zenith_deg, dtype=np.float64)
+    azimuth = np.asarray(azimuth_deg, dtype=np.float64)
+    if not (np.isfinite(zenith).all() and np.isfinite(azimuth).all()):
+        raise InvalidGeometryError("zenith_deg and azimuth_deg must be finite")
+    if ((zenith < 0.0) | (zenith > 90.0)).any():
+        raise InvalidGeometryError("zenith_deg must be in [0, 90] for an upper-hemisphere basis")
+    zenith, azimuth = np.broadcast_arrays(zenith, azimuth)
+    from_sun = np.abs(np.mod(azimuth - solar_azimuth_deg + 180.0, 360.0) - 180.0)
+    i, u = _interval(_ZENITH_NODES, zenith)
+    k, v = _interval(_AZIMUTH_NODES, from_sun)
+    weights = ((1.0 - u) * (1.0 - v), (1.0 - u) * v, u * (1.0 - v), u * v)
+    return i * _AZIMUTH_NODES.size + k, weights
+
+
+class MirrorLookup:
+    """:meth:`TabulatedSky.evaluate_mirror` of several bases at once: a direction is found
+    among the samples once for all of them, which a render does for every reflected ray."""
+
+    def __init__(self, bases: Sequence[SkyBasis]) -> None:
+        sampled: dict[float, list[tuple[int, TabulatedSky]]] = {}
+        for j, basis in enumerate(bases):
+            if isinstance(basis, TabulatedSky) and basis.mirror_samples is not None:
+                sampled.setdefault(basis.solar_azimuth_deg, []).append((j, basis))
+        #: the numbers of the bases that have samples; the others answer with ``evaluate``
+        self.columns: tuple[int, ...] = tuple(j for group in sampled.values() for j, _ in group)
+        self._groups = [
+            (azimuth, [j for j, _ in group], np.stack([b._mirror_table() for _, b in group], 1))
+            for azimuth, group in sampled.items()
+        ]
+
+    def fill(
+        self,
+        out: NDArray[np.float32],
+        rows: NDArray[np.int64],
+        zenith_deg: FloatArray,
+        azimuth_deg: FloatArray,
+    ) -> None:
+        """Write into ``out[rows]`` the columns :attr:`columns` for the directions of those
+        rows (arguments and units as :meth:`TabulatedSky.evaluate_mirror`)."""
+        for solar_azimuth_deg, columns, table in self._groups:
+            base, weights = _mirror_corners(zenith_deg, azimuth_deg, solar_azimuth_deg)
+            values = sum(
+                table.take(base + step, axis=0) * w[:, None]
+                for step, w in zip(_CORNERS, weights, strict=True)
+            )
+            out[rows[:, None], columns] = values
 
 
 def provenance_spec(basis: SkyBasis) -> dict[str, Any]:
