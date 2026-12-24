@@ -16,7 +16,7 @@ from orss.factory.checks import _shared_ground
 from orss.factory.documents import scene_documents
 from orss.factory.draws import draw_scene
 from orss.factory.labels import SURFACES, surface_abundance
-from orss.factory.site import lay_blocks, overlaps, seen_offsets
+from orss.factory.site import chip_radius_m, lay_blocks, overlaps, seen_offsets
 from orss.factory.spec import DatasetSpec
 from orss.render.camera import Camera
 from orss.services.dataset_site import open_site
@@ -272,6 +272,21 @@ def test_criterion_2_the_buffer_is_between_splits_also_at_corners() -> None:
                 if one != two:
                     apart = math.hypot(max(w2 - e, w - e2, 0), max(s2 - n, s - n2, 0))
                     assert apart >= 20.0 - 1e-9
+
+
+def test_criterion_2_a_whole_chip_fits_into_every_block_beside_the_buffer() -> None:
+    spec = site_spec(site={"buffer_m": 20.0})
+    chip_m = 2 * chip_radius_m(spec, 0.0, 1.0)
+    laid = 0
+    for size in range(40, 400, 7):  # refused below some size, then tight, then ample
+        try:
+            blocks = lay_blocks(spec, (0.0, 0.0, size, size), 0.0, 1.0)
+        except SpecValidationError:
+            assert not laid, size
+            continue
+        laid += 1
+        assert all(min(e - w, n - s) >= chip_m for _, (w, s, e, n) in blocks), size
+    assert 10 < laid < 50
 
 
 def test_criterion_6_the_refusal_names_a_chip_that_fits(tmp_path: Path) -> None:

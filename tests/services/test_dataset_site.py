@@ -370,6 +370,20 @@ def test_criterion_3_a_mesh_changed_during_a_build_poisons_nothing(tmp_path: Pat
     assert len(rendered) == 3  # it stopped there
     assert len(list((tmp_path / "cache").glob("*/*/chip.json"))) == 2
     mesh.write_text(corners + faces, encoding="utf-8")  # restored
+    rendered.clear()
+
+    def breaking(documents: Any, work: Path, **kwargs: Any) -> Any:
+        rendered.append(1)
+        mesh.write_text("half a file", encoding="utf-8")
+        raise ValueError("the mesh cannot be read")
+
+    # a picture that fails since the file changed is not a failed picture: the build stops
+    with pytest.raises(datasets.OrssError, match=r"rock\.obj changed while"):
+        build_dataset(
+            spec, tmp_path / "out", cache=tmp_path / "cache", render=breaking, folder=folder
+        )
+    assert len(rendered) == 1
+    mesh.write_text(corners + faces, encoding="utf-8")  # restored
     again = build_dataset(
         spec, tmp_path / "out", cache=tmp_path / "cache", render=fake_render, folder=folder
     )
