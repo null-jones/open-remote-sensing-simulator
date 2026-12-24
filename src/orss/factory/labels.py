@@ -175,18 +175,29 @@ def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]
 
 
 def surface_abundance(
-    abundance: NDArray[Any], materials: list[str], ground: NDArray[np.bool_]
+    abundance: NDArray[Any],
+    materials: list[str],
+    ground: NDArray[np.bool_],
+    *,
+    others: bool = False,
 ) -> NDArray[np.float32]:
     """``(rows, columns, len(SURFACES))``: the run's abundances ``(rows, columns, materials)``
     summed by surface group (fractions of the pixel). Grime counts as asphalt in ``ground``
-    pixels and as ``other`` on objects."""
+    pixels and as ``other`` on objects. With ``others`` a material without a group is
+    ``other`` (a saved scene names its materials as it likes); else it is refused."""
     out = np.zeros((*abundance.shape[:2], len(SURFACES)), np.float32)
     for i, material in enumerate(materials):
         if material.removeprefix("illustrative_") == "grime":
             out[:, :, SURFACES.index("asphalt")] += np.where(ground, abundance[:, :, i], 0)
             out[:, :, SURFACES.index("other")] += np.where(ground, 0, abundance[:, :, i])
         else:
-            out[:, :, surface_index(material)] += abundance[:, :, i]
+            try:
+                group = surface_index(material)
+            except OrssError:
+                if not others:
+                    raise
+                group = SURFACES.index("other")
+            out[:, :, group] += abundance[:, :, i]
     return out
 
 

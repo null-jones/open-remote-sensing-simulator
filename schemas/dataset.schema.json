@@ -887,6 +887,79 @@
       "title": "Samples",
       "type": "object"
     },
+    "SitePlan": {
+      "additionalProperties": false,
+      "description": "Chips of one saved scene (recipe 'site'). Of each chip the camera's place, the turn of\nthe picture and the view are drawn (``view``), and what is switched on here. Objects the\nscene places by hand or by table stay where they are.",
+      "properties": {
+        "scene": {
+          "description": "The saved scene, a path from the folder of the dataset document; in a project 'scenes/<name>.yaml'.",
+          "maxLength": 1024,
+          "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?(?:/[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_-])?)*$",
+          "title": "Scene",
+          "type": "string"
+        },
+        "area_m": {
+          "anyOf": [
+            {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The site's ground [west, south, east, north] in scene metres. Default: the bounds of what the scene places (objects and scatter regions). No chip sees ground beyond it.",
+          "title": "Area (m)"
+        },
+        "vary_sun": {
+          "default": true,
+          "description": "Draw date and hour (sun) at the scene's latitude; without an origin the latitude too. false: the scene's own sun for every chip.",
+          "title": "Vary sun",
+          "type": "boolean"
+        },
+        "vary_scatter": {
+          "default": true,
+          "description": "Draw a new seed for each scatter entry that is not a table, so that its copies stand elsewhere in every chip.",
+          "title": "Vary scatter",
+          "type": "boolean"
+        },
+        "vary_air": {
+          "default": false,
+          "description": "Draw the atmosphere (air). false: the same for every chip, the median aerosol and the middle of the summer's water vapour.",
+          "title": "Vary air",
+          "type": "boolean"
+        },
+        "samples_per_pixel": {
+          "default": 64,
+          "description": "Render samples of a chip.",
+          "maximum": 4096,
+          "minimum": 4,
+          "title": "Samples per pixel",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scene"
+      ],
+      "title": "SitePlan",
+      "type": "object"
+    },
     "SplitCounts": {
       "additionalProperties": false,
       "description": "Scenes of each split in every block of consecutive scene numbers. The block is their sum;\nwhich of its numbers is which split is shuffled with the seed, so a split's share is exact\nfor a whole number of blocks and adding scenes moves none.",
@@ -1102,6 +1175,33 @@
       "minimum": 0,
       "title": "Seed",
       "type": "integer"
+    },
+    "recipe": {
+      "anyOf": [
+        {
+          "const": "site",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "'site': chips of one saved scene, described by 'site' (splits then default to 14 : 2 : 2 with no test_assets). Without it, scenes are generated.",
+      "title": "Recipe"
+    },
+    "site": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SitePlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The saved scene and what varies; with recipe 'site'.",
+      "title": "Site"
     },
     "count": {
       "default": 100,

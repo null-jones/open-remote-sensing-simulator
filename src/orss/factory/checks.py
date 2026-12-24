@@ -25,6 +25,7 @@ from PIL import Image
 from orss.factory.chip import value_digest
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, NO_LABEL, SURFACES
 from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
+from orss.factory.site import overlaps
 from orss.factory.spec import DatasetSpec, bay_sites
 
 __all__ = [
@@ -380,6 +381,7 @@ def _read_chip(folder: Path) -> dict[str, Any]:
     image = tifffile.imread(folder / "image.tif")
     return {
         "id": chip["id"],
+        "seen_m": chip["parameters"].get("seen_m"),
         "image_id": chip["image_id"],
         "split": str(chip["split"]),
         "recipe": str(chip["recipe"]),
@@ -404,6 +406,25 @@ def _read_chip(folder: Path) -> dict[str, Any]:
         },
         "thumbnail": thumbnail(folder),
     }
+
+
+def _shared_ground(chips: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Site chips of different splits that see the same ground."""
+    seen = sorted(
+        (min(p[0] for p in c["seen_m"]), max(p[0] for p in c["seen_m"]), key, c)
+        for key, c in chips.items()
+        if c.get("seen_m")
+    )
+    fails = []
+    for i, (_, east, key, chip) in enumerate(seen):
+        for west, _, other, found in seen[i + 1 :]:
+            if west >= east:
+                break
+            if chip["split"] != found["split"] and overlaps(chip["seen_m"], found["seen_m"]):
+                fails.append(
+                    f"{key} ({chip['split']}) and {other} ({found['split']}) see the same ground"
+                )
+    return fails
 
 
 def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -454,7 +475,7 @@ def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -
         if len(found) > 1
     ]
     fails += [f"{', '.join(keys)} are the same scene" for keys in scenes.values() if len(keys) > 1]
-    return fails
+    return fails + _shared_ground(chips)
 
 
 def is_for_release(report: Mapping[str, Any]) -> bool:
@@ -481,7 +502,8 @@ def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:
         except _DAMAGE as exc:
             fails.append(f"{key}: left out of the statistics: {type(exc).__name__}: {exc}")
     fails += _split_problems(spec, read)
-    pictures = _same_pictures({k: c["thumbnail"] for k, c in read.items()})
+    # chips of one site may look alike (plain ground): their ground is checked instead
+    pictures = _same_pictures({k: c["thumbnail"] for k, c in read.items() if c["recipe"] != "site"})
     fails += [f"{a} and {b} are the same picture" for a, b in pictures]
     noise = {k: c["noise"] for k, c in read.items()}
     judged = {band for n in noise.values() for band in n.judged}

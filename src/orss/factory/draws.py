@@ -17,6 +17,7 @@ import numpy as np
 
 from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
+from orss.factory.site import GAP_M, SiteFacts, seen_offsets
 from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
 from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 
@@ -28,11 +29,13 @@ __all__ = [
     "describe",
     "draw_facts",
     "draw_scene",
+    "split_and_recipe",
     "split_of",
 ]
 
 _SCENE, _SPLIT = 0, 1
 _LAYOUT, _NUMBERS, _SUN, _AIR, _VIEW, _RECIPE_SEED, _RENDER_SEED, _RECIPE, _EMPTY, _SITE = range(10)
+_PLACE, _SCATTER = 10, 11
 _SUMMER = range(4, 10)  # north of the equator; the other months south of it
 _TROPIC_DEG = 23.44
 _SEASONS = ("winter", "spring", "summer", "autumn")
@@ -271,10 +274,138 @@ def _view(spec: DatasetSpec, index: int) -> ViewDraw:
     )
 
 
-def draw_scene(spec: DatasetSpec, index: int) -> SceneDraw:
-    """Scene ``index`` (from 0) of the dataset; ``spec.count`` does not matter to it."""
+def _fixed_air(spec: DatasetSpec, latitude_deg: float) -> AirDraw:
+    """The one atmosphere of a site whose air does not vary."""
+    air = spec.air
+    shares = {
+        "continental": air.continental_share,
+        "urban": air.urban_share,
+        "maritime": air.maritime_share,
+    }
+    water = air.water_vapour_summer_cm
+    return AirDraw(
+        "tropical" if abs(latitude_deg) <= _TROPIC_DEG else "midlatitude_summer",
+        max(shares, key=lambda kind: shares[kind]),
+        air.aod_550nm_median,
+        round((water.min + water.max) / 2, 4),
+    )
+
+
+def _site_sun(spec: DatasetSpec, index: int, facts: SiteFacts) -> SunDraw:
+    """The sun at the site: its own, or a time drawn at its latitude. ``hour_utc`` is mean
+    solar time, so the UTC time is the drawn one less the longitude's hours."""
+    assert spec.site is not None  # noqa: S101 - a site draw
+    latitude, longitude = facts.origin if facts.origin is not None else (None, 0.0)
+    if not spec.site.vary_sun:
+        time, zenith, azimuth = facts.written_sun
+        return SunDraw(time, latitude or 0.0, zenith, azimuth)
+    if latitude is None:
+        return _sun(spec, index)
+    rng, sun = _stream(spec, index, _SUN), spec.sun
+    days = 366 if calendar.isleap(sun.year) else 365
+    start = datetime(sun.year, 1, 1, tzinfo=UTC)
+    for _ in range(_SUN_TRIES):
+        day = int(rng.integers(days))
+        hour = float(rng.uniform(sun.hour_utc.min, sun.hour_utc.max)) - longitude / 15.0
+        when = start + timedelta(days=day, seconds=round(hour * 3600))
+        found = solar_position(when, latitude, longitude, 0.0)
+        zenith = round(float(found.solar_zenith_deg), 4)
+        if zenith <= sun.max_zenith_deg:
+            return SunDraw(
+                when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                latitude,
+                zenith,
+                round(float(found.solar_azimuth_deg), 4),
+            )
+    raise OrssError(
+        f"sun: at the site's latitude {latitude:g} no time is within max_zenith_deg "
+        f"{sun.max_zenith_deg:g} in {_SUN_TRIES} draws; raise it, or widen sun.hour_utc"
+    )
+
+
+def _inside(rng: np.random.Generator, low: float, high: float) -> float:
+    """A place from ``low`` to ``high``, to 1 mm, never outside them."""
+    drawn = round(float(rng.uniform(low, high)), 3)
+    return min(max(drawn, math.ceil(low * 1000) / 1000), math.floor(high * 1000) / 1000)
+
+
+def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
+    plan = spec.site
+    assert plan is not None  # noqa: S101 - a site draw
+    split = split_of(spec, index)
+    view = _view(spec, index)
+    view = replace(view, offset_share=(0.0, 0.0))
+    seen = seen_offsets(
+        spec.sensor.chip_px,
+        view.gsd_m,
+        spec.sensor.altitude_m,
+        view.off_nadir_deg,
+        view.view_azimuth_deg,
+        view.image_top_azimuth_deg,
+        facts.top_m,
+    )
+    rng = _stream(spec, index, _PLACE)
+    blocks = [rect for name, rect in facts.blocks if name == split]
+    west, south, east, north = blocks[int(rng.integers(len(blocks)))]
+    centre = (
+        _inside(rng, west + GAP_M - seen[:, 0].min(), east - GAP_M - seen[:, 0].max()),
+        _inside(rng, south + GAP_M - seen[:, 1].min(), north - GAP_M - seen[:, 1].max()),
+    )
+    seeds = {}
+    if plan.vary_scatter:
+        entries = _stream(spec, index, _SCATTER)
+        seeds = {name: int(entries.integers(2**53)) for name in facts.scatter_ids}
+    sun = _site_sun(spec, index, facts)
+    time = sun.time_utc or "2000-07-01T12:00:00Z"
+    return SceneDraw(
+        index,
+        split,
+        "site",
+        _season(time, sun.latitude_deg),
+        {
+            "centre_m": list(centre),
+            "seen_m": [[round(float(x), 3), round(float(y), 3)] for x, y in seen + centre],
+            "scatter_seeds": seeds,
+            "drawn": [
+                name
+                for name, on in (
+                    ("place", True),
+                    ("view", True),
+                    ("sun", plan.vary_sun),
+                    ("scatter", bool(seeds)),
+                    ("air", plan.vary_air),
+                )
+                if on
+            ],
+            "seed": _seed(spec, index, _RECIPE_SEED),
+        },
+        sun,
+        _air(spec, index, time, sun.latitude_deg)
+        if plan.vary_air
+        else _fixed_air(spec, sun.latitude_deg),
+        view,
+        plan.samples_per_pixel,
+        _seed(spec, index, _RENDER_SEED),
+    )
+
+
+def split_and_recipe(spec: DatasetSpec, index: int) -> tuple[str, str]:
+    """The split and recipe of scene ``index``, without the site's scene."""
+    if spec.recipe == "site":
+        return split_of(spec, index), "site"
+    draw = draw_scene(spec, index)
+    return draw.split, draw.recipe
+
+
+def draw_scene(spec: DatasetSpec, index: int, site: SiteFacts | None = None) -> SceneDraw:
+    """Scene ``index`` (from 0) of the dataset; ``spec.count`` does not matter to it. A
+    ``site`` dataset needs what is known of its site."""
     if index < 0:
         raise OrssError(f"a scene's number is 0 or more; got {index}")
+    if spec.recipe == "site":
+        if site is None:
+            raise OrssError("a site dataset is drawn with its saved scene; give its folder")
+        return _site_scene(spec, index, site)
     split = split_of(spec, index)
     recipe = "car_park"
     if split != "test_assets":
@@ -314,7 +445,9 @@ def draw_facts(spec: DatasetSpec, draw: SceneDraw) -> dict[str, object]:
 
 def describe(draw: SceneDraw) -> str:
     """One scene in a few lines of text."""
-    numbers = ", ".join(f"{k} {v}" for k, v in draw.parameters.items() if k != "seed")
+    numbers = ", ".join(
+        f"{k} {v}" for k, v in draw.parameters.items() if k not in ("seed", "seen_m")
+    )
     sun, air, view = draw.sun, draw.air, draw.view
     return "\n".join(
         [

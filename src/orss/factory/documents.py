@@ -4,20 +4,30 @@ import importlib
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 
 from orss.errors import AssetLibraryError
 from orss.factory.draws import SceneDraw
+from orss.factory.site import SiteModel
 from orss.factory.spec import DatasetSpec
 from orss.render.camera import Camera
 from orss.scene.recipes import CarParkParams, car_park, container_terminal, lawn
 from orss.scene.recipes._place import road_label
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.terminal_plan import terminal_plan
+from orss.scene.spec.models import GeodeticOrigin, SceneSpec, SunFromTime
 
-__all__ = ["Bounds", "SceneDocuments", "check_held_out", "library_for", "scene_documents"]
+__all__ = [
+    "Bounds",
+    "SceneDocuments",
+    "SiteScene",
+    "check_held_out",
+    "library_for",
+    "scene_documents",
+]
 
 Bounds = tuple[float, float, float, float]
 """West, south, east and north in metres."""
@@ -41,6 +51,17 @@ OUTPUTS = (
 
 
 @dataclass(frozen=True)
+class SiteScene:
+    """A chip's scene of a saved site, already validated: no scene file is written."""
+
+    scene: SceneSpec
+    """With this chip's seeds and sun, its scatter not expanded."""
+    expanded: SceneSpec
+    folder: Path
+    """Where the scene's meshes and tables are."""
+
+
+@dataclass(frozen=True)
 class SceneDocuments:
     """Plain data of each document; the run refers to the others as ``scene.yaml``,
     ``sensor.yaml`` and ``atmosphere.yaml`` beside it."""
@@ -52,6 +73,8 @@ class SceneDocuments:
     extent: tuple[Bounds, ...] | None = None
     """The ground the scene describes (:func:`~orss.scene.recipes.terminal.scene_bounds`);
     ground seen outside is no part of it and carries no label. ``None``: all of it."""
+    site: SiteScene | None = None
+    """For a site dataset; ``scene`` is then empty."""
 
 
 def check_held_out(spec: DatasetSpec, library: AssetLibrary) -> None:
@@ -220,8 +243,70 @@ def _sensor(spec: DatasetSpec, draw: SceneDraw) -> dict[str, Any]:
     }
 
 
+def _atmosphere(draw: SceneDraw) -> dict[str, Any]:
+    air = draw.air
+    return {
+        "kind": "atmosphere",
+        "schema_version": 0,
+        "model": {
+            "type": "standard_profile",
+            "profile": air.profile,
+            "aerosol_type": air.aerosol_type,
+            "aod_550nm": air.aod_550nm,
+            "water_vapour_cm": air.water_vapour_cm,
+            "surface_elevation_m": 0.0,
+        },
+    }
+
+
+def _run(draw: SceneDraw, centre: tuple[float, float]) -> dict[str, Any]:
+    return {
+        "kind": "run",
+        "schema_version": 0,
+        "scene": {"path": "scene.yaml"},
+        "sensor": {"path": "sensor.yaml"},
+        "atmosphere": {"path": "atmosphere.yaml"},
+        "seed": draw.render_seed,
+        "noise_independent": True,  # the noise layers then measure, for the release rule
+        "samples_per_pixel": draw.samples_per_pixel,
+        "acquisition": {
+            "view_zenith_deg": draw.view.off_nadir_deg,
+            "view_azimuth_deg": draw.view.view_azimuth_deg,
+            "image_top_azimuth_deg": draw.view.image_top_azimuth_deg,
+            "scene_centre_offset_m": list(centre),
+        },
+        "outputs": list(OUTPUTS),
+    }
+
+
+def _site_documents(spec: DatasetSpec, draw: SceneDraw, site: SiteModel) -> SceneDocuments:
+    plan = spec.site
+    assert plan is not None  # noqa: S101 - a site draw
+    seeds: Mapping[str, int] = draw.parameters["scatter_seeds"]  # type: ignore[assignment]
+    scene, expanded = site.with_seeds(seeds)
+    if plan.vary_sun:
+        # in the scene, not as the run's override, which the run would warn of
+        origin = scene.origin or GeodeticOrigin(
+            latitude_deg=draw.sun.latitude_deg, longitude_deg=0.0
+        )
+        sun = SunFromTime.model_validate({"type": "time", "time_utc": draw.sun.time_utc})
+        scene = scene.model_copy(update={"origin": origin, "sun": sun})
+        expanded = expanded.model_copy(update={"origin": origin, "sun": sun})
+    x, y = cast("tuple[float, float]", draw.parameters["centre_m"])
+    return SceneDocuments(
+        scene={},
+        sensor=_sensor(spec, draw),
+        atmosphere=_atmosphere(draw),
+        run=_run(draw, (x, y)),
+        site=SiteScene(scene, expanded, site.folder),
+    )
+
+
 def scene_documents(
-    spec: DatasetSpec, draw: SceneDraw, library: AssetLibrary | None = None
+    spec: DatasetSpec,
+    draw: SceneDraw,
+    library: AssetLibrary | None = None,
+    site: SiteModel | None = None,
 ) -> SceneDocuments:
     """The documents of one drawn scene. Without a library, vehicles and trees are simple
     shapes (and ``test_assets`` means nothing).
@@ -230,6 +315,9 @@ def scene_documents(
         AssetLibraryError: ``held_out_assets`` does not fit the library
             (:func:`check_held_out`).
     """
+    if spec.recipe == "site":
+        assert site is not None  # noqa: S101 - a site draw needs its site
+        return _site_documents(spec, draw, site)
     if library is not None:
         check_held_out(spec, library)
     centre = _centre(spec, draw, library)
@@ -240,38 +328,10 @@ def scene_documents(
             parameters["sea_m"] = more
         model = _TERMINAL.ContainerTerminalParams.model_validate(parameters)
         extent = tuple(_TERMINAL.scene_bounds(model))
-    air = draw.air
     return SceneDocuments(
         extent=extent,
         scene=_scene(spec, draw, library, parameters),
         sensor=_sensor(spec, draw),
-        atmosphere={
-            "kind": "atmosphere",
-            "schema_version": 0,
-            "model": {
-                "type": "standard_profile",
-                "profile": air.profile,
-                "aerosol_type": air.aerosol_type,
-                "aod_550nm": air.aod_550nm,
-                "water_vapour_cm": air.water_vapour_cm,
-                "surface_elevation_m": 0.0,
-            },
-        },
-        run={
-            "kind": "run",
-            "schema_version": 0,
-            "scene": {"path": "scene.yaml"},
-            "sensor": {"path": "sensor.yaml"},
-            "atmosphere": {"path": "atmosphere.yaml"},
-            "seed": draw.render_seed,
-            "noise_independent": True,  # the noise layers then measure, for the release rule
-            "samples_per_pixel": draw.samples_per_pixel,
-            "acquisition": {
-                "view_zenith_deg": draw.view.off_nadir_deg,
-                "view_azimuth_deg": draw.view.view_azimuth_deg,
-                "image_top_azimuth_deg": draw.view.image_top_azimuth_deg,
-                "scene_centre_offset_m": list(centre),
-            },
-            "outputs": list(OUTPUTS),
-        },
+        atmosphere=_atmosphere(draw),
+        run=_run(draw, centre),
     )
