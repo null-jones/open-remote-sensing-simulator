@@ -21,7 +21,7 @@ from pathlib import Path
 from orss import _os
 from orss._folders import cache_dir
 from orss._fsutil import atomic_write
-from orss.factory.draws import draw_scene
+from orss.factory.draws import split_and_recipe
 from orss.factory.spec import DatasetSpec
 
 __all__ = [
@@ -157,7 +157,7 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
     and a range around it. ``timed`` are the computer's images, the newest last."""
     numbers = list(missing)
     looked = numbers[:_RECIPE_SCENES]
-    recipes = Counter(draw_scene(spec, i).recipe for i in looked)
+    recipes = Counter(split_and_recipe(spec, i)[1] for i in looked)
     scale = len(numbers) / len(looked) if looked else 0.0
     builds = [t for t in timed if not t.preview]
     # once the builds have been timed, previews (at fewer samples) only blur the figure
@@ -167,7 +167,7 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
     spread: list[float] = []
     stand_in = extrapolated = False
     for recipe, count in recipes.items():
-        spp = getattr(spec.samples_per_pixel, recipe)
+        spp = spec.samples_of(recipe)
         model = CHIP_FIXED_S + _work_s(px, spp)
         if len(pool) < _MIN_TIMED:
             total += count * model

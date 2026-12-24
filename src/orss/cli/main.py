@@ -898,12 +898,14 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
             library = asset_library(assets)
-            found = plan_dataset(spec, library)
+            found = plan_dataset(spec, library, folder=document.parent)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
-            typer.echo(describe_build_time(*forecast_build(spec, library), spec.count))
+            forecast = forecast_build(spec, library, document.parent)
+            typer.echo(describe_build_time(*forecast, spec.count))
             typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
-            typer.echo("held out: " + ", ".join(found.held_out_assets))
+            if spec.recipe != "site":
+                typer.echo("held out: " + ", ".join(found.held_out_assets))
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
@@ -989,6 +991,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 cache=cache,
                 link=link,
                 progress=progress,
+                folder=document.parent,
             )
             typer.echo(
                 f"{report.chips} chips in {report.out} ({report.reused} from the cache, "
@@ -1070,6 +1073,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 out,
                 library=asset_library(assets),
                 pack=open_materials(pack),
+                folder=document.parent,
             )
             typer.echo(f"wrote {written}")
             return True

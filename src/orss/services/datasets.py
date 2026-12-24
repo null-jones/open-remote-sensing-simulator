@@ -48,8 +48,9 @@ from orss.factory.checks import (
 )
 from orss.factory.chip import export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
-from orss.factory.draws import SceneDraw, draw_facts, draw_scene
+from orss.factory.draws import SceneDraw, draw_facts, draw_scene, split_and_recipe
 from orss.factory.noise import HELD, SAMPLES_NEEDED, region_name
+from orss.factory.site import SiteModel
 from orss.factory.spec import DatasetSpec
 from orss.instrument.spec.models import SensorSpec
 from orss.materials.pack import MaterialPack
@@ -120,6 +121,8 @@ class Rendered:
     input_hash: str
     warnings: tuple[str, ...] = ()
     """What the run said limits its picture."""
+    assets_dir: Path | None = None
+    """Where the scene's mesh files are; the work folder if ``None``."""
 
 
 Renderer = Callable[..., Rendered]
@@ -134,9 +137,14 @@ def render_scene(
     check_cancelled: Callable[[], None] | None = None,
     leaves: MaterialPack | None = None,
 ) -> Rendered:
-    """Write the documents (and their meshes) into ``work`` and run them."""
+    """Write the documents (and their meshes) into ``work`` and run them. A site chip's scene
+    is already validated: no document of it is written or read."""
     from orss.services.run import execute_run, load_run, plan_run
 
+    if documents.site is not None:
+        return _render_site(
+            documents, work, pack=pack, check_cancelled=check_cancelled, leaves=leaves
+        )
     for name in ("scene", "sensor", "atmosphere", "run"):
         (work / f"{name}.yaml").write_text(dump_yaml(getattr(documents, name)), encoding="utf-8")
     if library is not None:
@@ -146,6 +154,32 @@ def render_scene(
     execute_run(plan, work / "run", check_cancelled=check_cancelled)
     said = tuple(dict.fromkeys(i.message.replace(str(work), ".") for i in plan.warnings))
     return Rendered(work / "run", bundle.scene, bundle.sensor, plan.input_hash, said)
+
+
+def _render_site(
+    documents: SceneDocuments,
+    work: Path,
+    *,
+    pack: MaterialPack | None,
+    check_cancelled: Callable[[], None] | None,
+    leaves: MaterialPack | None,
+) -> Rendered:
+    from orss.services.dataset_site import site_bundle
+    from orss.services.run import execute_run, plan_run
+
+    assert documents.site is not None  # noqa: S101 - a site chip
+    folder = documents.site.folder
+    bundle = site_bundle(documents)
+    plan = plan_run(bundle, folder, pack=pack, leaves=leaves)
+    execute_run(plan, work / "run", check_cancelled=check_cancelled)
+    said = tuple(
+        dict.fromkeys(
+            i.message.replace(str(work), ".").replace(str(folder), ".") for i in plan.warnings
+        )
+    )
+    return Rendered(
+        work / "run", bundle.expanded_scene, bundle.sensor, plan.input_hash, said, folder
+    )
 
 
 def _chip_id(index: int) -> str:
@@ -189,6 +223,11 @@ def noise_outlook(recipe: str, samples: int) -> str:
     """Which regions of chips of ``recipe`` at ``samples`` per pixel were noisier than the rule
     allows in trial scenes (:mod:`orss.factory.noise`): a hint, not a forecast. The terminal's
     figures were measured with the default blur, the others without."""
+    if recipe == "site":
+        return (
+            f"site: {samples} samples per pixel; how noisy your scene comes out is not measured "
+            "beforehand, check.json says after a build"
+        )
     needed = SAMPLES_NEEDED[recipe]
     above = [
         f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
@@ -226,37 +265,52 @@ _PLAN_SCENES = 500
 
 
 def plan_dataset(
-    spec: DatasetSpec, library: AssetLibrary | None = None, *, scenes: int = _PLAN_SCENES
+    spec: DatasetSpec,
+    library: AssetLibrary | None = None,
+    *,
+    scenes: int = _PLAN_SCENES,
+    folder: str | os.PathLike[str] | None = None,
+    scene_text: str | None = None,
 ) -> DatasetPlan:
     """The chips of ``spec`` by split and recipe, what they will weigh, and whether their
     samples are likely to meet the noise rule. Above 2000 chips the counts by split and recipe
     are those of the first 2000 scenes, scaled.
 
+    With ``folder``, a site dataset's scene is read and checked too
+    (:func:`~orss.services.dataset_site.open_site`).
+
     Raises:
         AssetLibraryError: ``held_out_assets`` does not fit the library.
+        OrssError, SpecValidationError: a site that cannot be used.
     """
+    if spec.recipe == "site":
+        library = None  # the scene's own objects
+        if folder is not None:
+            from orss.services.dataset_site import open_site
+
+            open_site(spec, folder, scene_text=scene_text)
     if library is not None:
         check_held_out(spec, library)
     # a very large set is judged by its first scenes: drawing them all takes minutes
     drawn = min(spec.count, _PLAN_DRAWS)
-    draws = [draw_scene(spec, i) for i in range(drawn)]
+    draws = [split_and_recipe(spec, i) for i in range(drawn)]
     scale = spec.count / drawn
 
     def counts(names: list[str]) -> dict[str, int]:
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
-    recipes = counts([d.recipe for d in draws])
+    recipes = counts([recipe for _, recipe in draws])
     from orss.services.models import dataset_requests, needed_models
 
     requests = dataset_requests(spec, library, scenes=scenes)
     missing = needed_models(requests).models if requests else ()
     return DatasetPlan(
         spec.count,
-        counts([d.split for d in draws]),
+        counts([split for split, _ in draws]),
         recipes,
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
-        tuple(noise_outlook(r, getattr(spec.samples_per_pixel, r)) for r in recipes),
+        tuple(noise_outlook(r, spec.samples_of(r)) for r in recipes),
         missing,
         min(spec.count, scenes),
     )
@@ -348,18 +402,29 @@ def _sources(pack: MaterialPack | None, leaves: MaterialPack | None) -> dict[str
     }
 
 
+def _plain(spec: DatasetSpec, **dump: Any) -> dict[str, Any]:
+    """The document as data; ``recipe`` and ``site`` only where it has them, so that others
+    are written as before there were any."""
+    data = spec.model_dump(mode="json", **dump)
+    if spec.recipe is None:
+        data.pop("recipe", None)
+        data.pop("site", None)
+    return data
+
+
 def _build_key(
     spec: DatasetSpec,
     library: AssetLibrary | None,
     pack: MaterialPack | None,
     leaves: MaterialPack | None = None,
+    site: SiteModel | None = None,
 ) -> str:
     """Of everything a chip depends on besides its number. Not of ``count`` or ``metadata``:
     adding scenes keeps the chips already made."""
     from orss.services.solar import open_solar
 
     parts = [
-        json.dumps(spec.model_dump(mode="json", exclude={"count", "metadata"}), sort_keys=True),
+        json.dumps(_plain(spec, exclude={"count", "metadata"}), sort_keys=True),
         _code_fingerprint(),
         _package_versions(),
         json.dumps(rust_core.core_in_use(), sort_keys=True),  # the last bits may differ
@@ -374,18 +439,35 @@ def _build_key(
             + (f":{asset.plays}:{asset.kind}" if asset.plays else "")
             for name, asset in sorted(library.assets.items())
         ]
+    if site is not None:
+        parts.append(site.digest)
     if gas := os.environ.get("ORSS_GAS_TABLE"):
         parts.append(_file_sha256(gas))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
 
 
-def current_build_key(spec: DatasetSpec, library: AssetLibrary | None) -> str | None:
+def current_build_key(
+    spec: DatasetSpec,
+    library: AssetLibrary | None,
+    *,
+    folder: str | os.PathLike[str] | None = None,
+    scene_text: str | None = None,
+) -> str | None:
     """The folder of the cache a build of ``spec`` started now would use; None if its inputs
     cannot be opened (the build would refuse)."""
     from orss.services.run.plan import open_leaves, open_materials
 
     try:
-        return _build_key(spec, library, open_materials(None), open_leaves(None))
+        pack, leaves = open_materials(None), open_leaves(None)
+        site = None
+        if spec.recipe == "site":
+            from orss.services.dataset_site import open_site
+
+            if folder is None:
+                return None
+            library = None
+            site = open_site(spec, folder, scene_text=scene_text, pack=pack)
+        return _build_key(spec, library, pack, leaves, site)
     except (OrssError, OSError):
         return None
 
@@ -424,10 +506,11 @@ def _make_chip(
     check_cancelled: Callable[[], None] | None,
     record: bool,
     sources: Mapping[str, str],
+    site: SiteModel | None = None,
 ) -> None:
     """Make the chip's folder ``out``, whole or not at all; with ``record`` also the hashes of
     its files beside it (:func:`~orss.factory.checks.hash_record`)."""
-    documents = scene_documents(spec, draw, library)
+    documents = scene_documents(spec, draw, library, site)
     work = Path(tempfile.mkdtemp(prefix=f".work-{os.getpid()}-", dir=out.parent))
     try:
         made = render(documents, work, library=library, pack=pack, check_cancelled=check_cancelled)
@@ -436,14 +519,18 @@ def _make_chip(
             made.run_dir,
             made.scene,
             made.sensor,
-            work,
+            made.assets_dir or work,
             chip,
             _chip_id(draw.index),
-            {**draw_facts(spec, draw), "warnings": list(made.warnings)},
+            {
+                **draw_facts(spec, draw),
+                "warnings": [*made.warnings, *(() if site is None else site.warnings)],
+            },
             image_id=draw.index,
             input_hash=made.input_hash,
             sources=sources,
             extent=documents.extent,
+            other_surfaces=site is not None,
         )
         if record:
             written = work / "hashes.json"
@@ -463,8 +550,10 @@ def dataset_chip(
     library: AssetLibrary | None = None,
     pack: MaterialPack | None = None,
     render: Renderer | None = None,
+    folder: str | os.PathLike[str] | None = None,
 ) -> Path:
-    """Render chip ``index`` of the dataset alone, into the new folder ``out``."""
+    """Render chip ``index`` of the dataset alone, into the new folder ``out``. ``folder``: a
+    site dataset's (:func:`build_dataset`)."""
     target = Path(out)
     if target.exists():
         raise OrssError(f"{target} already exists; choose a new folder")
@@ -472,9 +561,12 @@ def dataset_chip(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     pack, leaves = open_materials(pack), open_leaves(None)
+    site = _open_site(spec, folder, None, pack)
+    if site is not None:
+        library = None
     _make_chip(
         spec,
-        draw_scene(spec, index),
+        draw_scene(spec, index, None if site is None else site.facts),
         target,
         library=library,
         pack=pack,
@@ -482,6 +574,7 @@ def dataset_chip(
         check_cancelled=None,
         record=False,
         sources=_sources(pack, leaves),
+        site=site,
     )
     return target
 
@@ -569,6 +662,21 @@ def _ends_the_build(exc: BaseException | None) -> bool:
     return False
 
 
+def _open_site(
+    spec: DatasetSpec,
+    folder: str | os.PathLike[str] | None,
+    scene_text: str | None,
+    pack: MaterialPack | None,
+) -> SiteModel | None:
+    if spec.recipe != "site":
+        return None
+    from orss.services.dataset_site import open_site
+
+    if folder is None:
+        raise OrssError("a site dataset needs the folder its site.scene starts at")
+    return open_site(spec, folder, scene_text=scene_text, pack=pack)
+
+
 def build_dataset(
     spec: DatasetSpec,
     out: str | os.PathLike[str],
@@ -583,6 +691,8 @@ def build_dataset(
     check_cancelled: Callable[[], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
     journal: Journal | None = None,
+    folder: str | os.PathLike[str] | None = None,
+    scene_text: str | None = None,
 ) -> BuildReport:
     """Render the chips of ``spec``, one at a time, and write the dataset into ``out``.
 
@@ -608,6 +718,8 @@ def build_dataset(
         journal: told ``{"start": {...}}`` (the cache key, the count and the inputs) and then
             ``{"chip": {...}}`` for each chip as it is made, reused or failed, so that the
             build can be seen while it runs.
+        folder: for a site dataset, where ``site.scene`` starts: the dataset document's folder.
+        scene_text: a site's scene, if not the file's.
 
     Raises:
         OrssError: ``out`` will not do or another build is writing it, or the disk is too
@@ -618,6 +730,8 @@ def build_dataset(
 
     root = Path(cache) if cache is not None else default_cache()
     target = _destination(out, root)
+    if spec.recipe == "site":
+        library = None  # the scene's own objects
     if library is not None:
         check_held_out(spec, library)
         _refuse_unfetched(spec, library, progress, check_cancelled)
@@ -629,6 +743,7 @@ def build_dataset(
     with held(target.parent / f".{target.name}.orss-lock", another, remove=True):
         _destination(out, root)  # it may have been written while the lock was taken
         pack, leaves = open_materials(pack), open_leaves(leaves)
+        site = _open_site(spec, folder, scene_text, pack)
         return _build(
             spec,
             target,
@@ -642,6 +757,7 @@ def build_dataset(
             check_cancelled=check_cancelled,
             clock=clock,
             journal=journal or (lambda _: None),
+            site=site,
         )
 
 
@@ -684,8 +800,9 @@ def _build(
     check_cancelled: Callable[[], None] | None,
     clock: Callable[[], float],
     journal: Journal,
+    site: SiteModel | None,
 ) -> BuildReport:
-    folder = root / _build_key(spec, library, pack, leaves)
+    folder = root / _build_key(spec, library, pack, leaves, site)
     _check_disk(spec, folder, target, link)
 
     cancelled = False
@@ -728,7 +845,7 @@ def _build(
     for index in range(spec.count):
         stop()
         chip = folder / _chip_id(index)
-        draw = draw_scene(spec, index)
+        draw = draw_scene(spec, index, None if site is None else site.facts)
         line = {"id": chip.name, "split": draw.split, "recipe": draw.recipe}
         waited = False
 
@@ -770,6 +887,7 @@ def _build(
                     check_cancelled=stop,
                     record=True,
                     sources=sources,
+                    site=site,
                 )
             except Exception as exc:
                 if cancelled or _ends_the_build(exc):
@@ -846,7 +964,7 @@ def _write_set(
             stopped=stopped,
         )
         (staging / "dataset.yaml").write_text(
-            dump_yaml(spec.model_dump(mode="json", exclude_defaults=False)), encoding="utf-8"
+            dump_yaml(_plain(spec, exclude_defaults=False)), encoding="utf-8"
         )
         (staging / _MARKER).write_text(
             json.dumps(
@@ -935,8 +1053,8 @@ def finish_dataset(
         }
     )
     for index, key in enumerate(chips):
-        draw = draw_scene(spec, index)
-        tell({"chip": {"id": key, "split": draw.split, "recipe": draw.recipe, "state": "reused"}})
+        split, recipe = split_and_recipe(spec, index)
+        tell({"chip": {"id": key, "split": split, "recipe": recipe, "state": "reused"}})
     target.parent.mkdir(parents=True, exist_ok=True)
     report, written = _write_set(
         spec,

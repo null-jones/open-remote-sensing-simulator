@@ -95,6 +95,7 @@ __all__ = [
     "plan_project_dataset",
     "register_dataset_operation",
     "resume_dataset",
+    "site_scene_input",
 ]
 
 OPERATION = "dataset.build"
@@ -279,7 +280,7 @@ class DatasetReport(_Model):
 
 def chip_seconds(spec: DatasetSpec, recipe: str) -> float:
     """The estimated seconds to make one image of ``recipe``."""
-    spp = getattr(spec.samples_per_pixel, recipe)
+    spp = spec.samples_of(recipe)
     return float(CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp)
 
 
@@ -294,18 +295,48 @@ def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dic
     return seconds, 2 * plan.bytes, plan.splits, plan.recipes
 
 
+def _site_args(
+    root: str | Path, spec: DatasetSpec, inputs: Sequence[JobInput] = ()
+) -> dict[str, Any]:
+    """Where a site dataset's scene is in the project, and its text: the revision the job
+    pinned, else the current one. Empty for another dataset."""
+    if spec.recipe != "site":
+        return {}
+    from orss.services.dataset_site import project_scene_text
+
+    pinned = next((i.revision_id for i in inputs if i.kind == "scene"), None)
+    folder, text = project_scene_text(root, spec, pinned)
+    return {"folder": folder, "scene_text": text}
+
+
+def site_scene_input(root: str | Path, name: str) -> tuple[JobInput, ...]:
+    """The pinned input of the scene that the site dataset ``name`` names, at its current
+    revision; empty for another dataset, or one that names no saved scene."""
+    try:
+        spec = _document(str(root), name)
+        if spec.site is None:
+            return ()
+        scene = spec.site.scene.removeprefix("scenes/").removesuffix(".yaml")
+        head = get_document(str(root), "scene", scene).revision
+    except OrssError:
+        return ()  # the job says what is wrong
+    return (JobInput(kind="scene", name=scene, revision_id=head.revision_id),)
+
+
 def _made(root: str | Path, spec: DatasetSpec) -> set[str]:
     """The images of this document that a build started now would reuse."""
     from orss.services.recipes import asset_library
 
-    return _made_in(Path(root) / "cache" / "datasets", spec, asset_library(None))
+    return _made_in(
+        Path(root) / "cache" / "datasets", spec, asset_library(None), **_site_args(root, spec)
+    )
 
 
-def _made_in(cache: Path, spec: DatasetSpec, library: AssetLibrary | None) -> set[str]:
+def _made_in(cache: Path, spec: DatasetSpec, library: AssetLibrary | None, **site: Any) -> set[str]:
     """The images of this document that ``cache`` holds for a build started now."""
     from orss.services.datasets import current_build_key
 
-    key = current_build_key(spec, library)
+    key = current_build_key(spec, library, **site)
     if key is None:
         return set()
     folder = cache / key
@@ -325,12 +356,15 @@ def _cost(root: str | Path, spec: DatasetSpec) -> tuple[Estimate, int, set[str]]
     return estimate_time(spec, missing, read_timings()), disk, made
 
 
-def forecast_build(spec: DatasetSpec, library: AssetLibrary | None) -> tuple[Estimate, int]:
+def forecast_build(
+    spec: DatasetSpec, library: AssetLibrary | None, folder: Path | None = None
+) -> tuple[Estimate, int]:
     """For a build outside a project (``orss dataset build``): the time of the images its
     default cache does not hold yet, and how many it holds."""
     from orss.services.datasets import default_cache
 
-    made = _made_in(default_cache(), spec, library)
+    site = {} if folder is None else {"folder": folder}
+    made = _made_in(default_cache(), spec, library, **site)
     missing = [i for i in range(spec.count) if f"{i:05d}" not in made]
     return estimate_time(spec, missing, read_timings()), len(made)
 
@@ -498,7 +532,7 @@ def plan_project_dataset(
 
     spec = _document(root, name)
     library = asset_library(None)
-    planned = plan_dataset(spec, library, scenes=_REQUEST_SCENES)
+    planned = plan_dataset(spec, library, scenes=_REQUEST_SCENES, **_site_args(root, spec))
     _, _, splits, recipes = estimate_of_spec(spec)
     time, disk, made = _cost(root, spec)
     again = (
@@ -580,7 +614,7 @@ def _journal_of(
         chip = value.get("chip", {})
         if chip.get("state") == "made" and chip.get("seconds", 0) > 0:
             recipe = str(chip["recipe"])
-            spp = getattr(spec.samples_per_pixel, recipe)
+            spp = spec.samples_of(recipe)
             note_timing(Timing(recipe, spec.sensor.chip_px, spp, chip["seconds"], preview))
         append_line(context.output_path(JOURNAL), value)
 
@@ -641,6 +675,7 @@ def build_project_dataset(
                 progress=progress,
                 check_cancelled=context.cancel.raise_if_cancelled,
                 journal=journal,
+                **_site_args(root, spec, context.inputs),
             )
     return BuildDatasetResult(
         complete=report.complete,
@@ -658,12 +693,14 @@ def _preview_spec(spec: DatasetSpec, images: int) -> DatasetSpec:
         name: min(getattr(spec.samples_per_pixel, name), _PREVIEW_SAMPLES)
         for name in type(spec.samples_per_pixel).model_fields
     }
-    return spec.model_copy(
-        update={
-            "count": min(images, spec.count),
-            "samples_per_pixel": spec.samples_per_pixel.model_copy(update=few),
-        }
-    )
+    update: dict[str, Any] = {
+        "count": min(images, spec.count),
+        "samples_per_pixel": spec.samples_per_pixel.model_copy(update=few),
+    }
+    if spec.site is not None:
+        samples = min(spec.site.samples_per_pixel, _PREVIEW_SAMPLES)
+        update["site"] = spec.site.model_copy(update={"samples_per_pixel": samples})
+    return spec.model_copy(update=update)
 
 
 def estimate_preview_dataset(
@@ -737,6 +774,7 @@ def preview_project_dataset(
             progress=progress,
             check_cancelled=context.cancel.raise_if_cancelled,
             journal=_journal_of(context, item, spec, preview=True),
+            **_site_args(output.parent.parent, spec, context.inputs),
         )
     _remove_earlier_previews(output, item.name)
     return PreviewResult(chips=report.chips, failed=report.failed, output=_OUTPUT)
@@ -824,7 +862,8 @@ def resume_dataset(runner: JobRunner, job_id: str, *, made_only: bool = False) -
                 "confirm_long": True,  # agreed to when the set was started
             },
             project=status.project,
-            inputs=[item],
+            # a site's scene too, at the revision the set was started with
+            inputs=[i for i in status.inputs if i.kind in ("dataset", "scene")],
         )
 
 

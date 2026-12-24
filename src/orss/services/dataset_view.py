@@ -378,10 +378,9 @@ def _summary(view: BuildView, key: str) -> ChipSummary | None:
         )
     split, recipe = line.get("split"), line.get("recipe")
     if (split is None or recipe is None) and view.spec is not None:
-        from orss.factory.draws import draw_scene
+        from orss.factory.draws import split_and_recipe
 
-        draw = draw_scene(view.spec, int(key))
-        split, recipe = draw.split, draw.recipe
+        split, recipe = split_and_recipe(view.spec, int(key))
     return ChipSummary(
         id=key,
         split=str(split or ""),
@@ -512,7 +511,7 @@ def split_counts(view: BuildView, ids: Iterable[str]) -> tuple[tuple[str, int, i
 def time_left_s(view: BuildView) -> float | None:
     """Seconds this build still needs, from the images it made itself, by kind of scene; None
     until it has timed two."""
-    from orss.factory.draws import draw_scene
+    from orss.factory.draws import split_and_recipe
     from orss.services.dataset_jobs import chip_seconds
 
     if view.status.state != "running" or view.spec is None:
@@ -532,7 +531,7 @@ def time_left_s(view: BuildView) -> float | None:
         for i in range(view.count)
         if f"{i:05d}" not in view.made and f"{i:05d}" not in view.failed
     ]
-    drawn = [draw_scene(spec, i).recipe for i in todo[:_DRAWN]]
+    drawn = [split_and_recipe(spec, i)[1] for i in todo[:_DRAWN]]
     if not drawn:
         return 0.0
     total = math.fsum(means.get(r, ratio * chip_seconds(spec, r)) for r in drawn)
