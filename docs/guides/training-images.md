@@ -90,6 +90,29 @@ The first three chips are not made again.
 
 Before you train and score a model, read [how the splits are drawn](datasets.md#splits). All car parks share one layout, so test scores are not scores on unseen layouts.
 
+## Chips of one scene of your own
+
+A dataset can also draw many chips from one scene that you saved, such as a yard or a farm you [made](make-a-scene.md). Save the scene as `scenes/yard.yaml` beside this `dataset.yaml`:
+
+```yaml
+kind: dataset
+schema_version: 0
+seed: 2027
+count: 20
+recipe: site
+site:
+  scene: scenes/yard.yaml
+sensor: {chip_px: 128}
+```
+
+`plan`, `build` and `check` are the commands above. In a project, or with a language model, the scene is the saved scene of that name.
+
+Of each chip the camera's place, turn and tilt are drawn (`view`), the date and hour of the sun, and new places for the scene's `scatter` entries. Objects you placed by hand or by table stay where they are. `site: {vary_air: true}` draws the air too; `vary_sun` and `vary_scatter` set to `false` keep the scene's own. `manifest.jsonl` says what each chip drew.
+
+**The splits.** The site's ground is cut into blocks and each block belongs to train, val or test. A chip sees ground of one block only, so no two splits share ground. They are still the same place: a test score says nothing about other places.
+
+**Size.** No chip sees beyond the site's ground: the bounds of the objects and scatter regions, or `site: {area_m: [west, south, east, north]}`. A site that is too small is refused, with the size it needs. With the chips above (128 pixels of 10 to 15 cm) a chip needs about 35 m a side, and train, val and test need three such blocks. The ground must be flat (not terrain).
+
 ## Ask a language model instead
 
 With [the MCP server connected](language-model.md), type:

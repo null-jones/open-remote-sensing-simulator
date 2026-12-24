@@ -53,6 +53,7 @@ car park near condition 0.9 is not checked against photographs.
   appear. Compare its scores with those of the US car parks in `test`, not with all of `test`.
   Trucks are never on UK bays in any split.
 * Spectra, building and tree models are shared between splits.
+* Chips of [one scene of your own](training-images.md#chips-of-one-scene-of-your-own) (`recipe: site`) are split by ground instead: the site is cut into blocks, one split each.
 
 ## What the chips do not show
 
