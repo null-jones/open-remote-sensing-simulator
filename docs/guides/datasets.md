@@ -21,7 +21,7 @@ or wrong field is refused with its path and what would be valid.
 | Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1 |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
 | Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
-| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 4 cm or 0.4 to 1.4 cm; continental, urban, maritime |
+| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 3.8 cm or 0.4 to 1.1 cm; continental, urban, maritime |
 | View | ground pixel 0.10 to 0.15 m, up to 20° off nadir from any azimuth, any image heading, centre moved by up to a quarter of the paved area |
 | Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2 |
 

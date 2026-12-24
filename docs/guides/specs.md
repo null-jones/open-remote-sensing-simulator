@@ -298,7 +298,7 @@ With one measurement, add the Ångström exponent AERONET gives with it:
 ```
 
 - **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
-- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation.
+- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation. At 1610 and 2200 nm it can be 30 to 50 % too low with coarse particles (dust, sea salt) and too high with purely fine ones. This matters over dark ground: at a reflectance of 0.02 the result is 6 to 9 % too dark, at 0.1 less than 2 %.
 - **Albedo and asymmetry** are one number for every wavelength, or a list of values as AERONET's inversions give them (below).
 - **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
 
@@ -317,12 +317,12 @@ With one measurement, add the Ångström exponent AERONET gives with it:
     - {wavelength_nm: 1020, value: 0.69}
 ```
 
-Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers and an optical depth of about 0.4, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
+Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers, an optical depth of 0.4 at 550 nm and an Ångström exponent of 0.3, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
 
 | Wavelength, nm | 440 | 490 | 560 | 665 | 865 | 1610 | 2200 |
 |---|---|---|---|---|---|---|---|
-| Ground of reflectance 0.1 | +3.2 % | +2.0 % | -0.3 % | -4.0 % | -5.6 % | -4.9 % | -4.3 % |
-| Ground of reflectance 0.4 | +3.2 % | +1.7 % | -0.3 % | -2.9 % | -3.7 % | -3.3 % | -2.9 % |
+| Ground of reflectance 0.1 | +3.1 % | +1.9 % | -0.3 % | -3.9 % | -5.6 % | -5.1 % | -4.6 % |
+| Ground of reflectance 0.4 | +3.0 % | +1.6 % | -0.3 % | -2.8 % | -3.7 % | -3.4 % | -3.1 % |
 
 The light of the air alone, which matters over dark ground, is off by up to 21 %. Past 1020 nm the held values are a choice, not a measurement.
 
