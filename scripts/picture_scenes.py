@@ -423,6 +423,7 @@ def marina(folder: Path, seed: int = 6) -> None:
     ]
     shore += [[60.0, 21.0], [60.0, 60.0], [-60.0, 60.0]]
     slab("land", shore, -0.2, 0.25, "meadow", "ground")
+    place.objects["land"]["slots"] = {"walls": "pile"}  # walls cannot be layered
     slab("path", rect(-30, 34, 30, 40), 0.25, 0.28, "paving", "road")
 
     # depth contours round the shore, close together so that the bed reads as a slope

@@ -2,7 +2,7 @@
 
 **At the end:** you have the roads and buildings of a real place as a scene, with the credit the map asks for.
 
-![A village seen nearly from above: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
+![A village seen at a slant: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
 
 *A made-up village (not a real place) in OpenStreetMap's format, simulated: 10 cm pixels ([credits](../images/CREDITS.md)).*
 

@@ -3,16 +3,16 @@
     "shows": "the class label of each pixel",
     "size": [
       980,
-      700
+      708
     ],
     "scene": "the Studio's car park example (orss.services.car_park_example)",
     "time_utc": "2024-06-21T10:30:00Z",
-    "samples": 32,
+    "samples": 8,
     "display": "classes",
     "stand_ins": 0,
     "crop": [
       170,
-      170,
+      194,
       1150,
       870
     ],
@@ -26,7 +26,6 @@
       "hatchback_supermini",
       "mpv_large",
       "offroad_short",
-      "rural_bungalow",
       "saloon_compact",
       "saloon_midsize",
       "shrub_searsia",
@@ -47,7 +46,6 @@
       "Five-door supermini hatchback: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd",
       "Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
       "Short-wheelbase two-door off-road vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
-      "Rural bungalow with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf",
       "Compact four-door saloon car: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6",
       "Four-door saloon car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
       "Dense evergreen shrub: James Ray Cock, Jenelle van Heerden, CC0-1.0, https://polyhaven.com/a/searsia_lucida",
@@ -695,8 +693,8 @@
       240.0
     ],
     "view_zenith_azimuth_deg": [
-      16.0,
-      180.0
+      35.0,
+      160.0
     ],
     "centre_m": [
       -12.0,

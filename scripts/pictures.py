@@ -73,11 +73,21 @@ CLASS_COLOURS: dict[str, tuple[int, int, int]] = {
     "building": (110, 75, 45),
     "kerb": (235, 235, 235),
     "marking": (255, 255, 255),
+    "island": (222, 205, 160),
+    "pole": (0, 0, 0),
+    "lamp": (0, 0, 0),
 }
 #: every other class (lamp posts and the like)
 OTHER_CLASS = (0, 0, 0)
 #: the legend's words, where they are not the class name
-CLASS_WORDS = {"truck": "vehicle"}
+CLASS_WORDS = {
+    "truck": "vehicle",
+    "tree": "tree or shrub",
+    "shrub": "tree or shrub",
+    "island": "planting island",
+    "pole": "lamp post",
+    "lamp": "lamp post",
+}
 
 #: the car park in the example's 1280 x 960 frame, so that it fills most of the picture
 CAR_PARK_CROP = (170, 194, 1150, 870)
