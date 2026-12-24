@@ -260,7 +260,8 @@ def resolve_input_file(root: str | os.PathLike[str], relative: str) -> Path:
         except OSError:
             raise InvalidArgumentError(
                 f"source: the project has no file {_shown(relative)}; copy the elevation file "
-                "into the project folder"
+                "into the project folder (the one that holds its project.yaml) and give its "
+                "path from there"
             ) from None
         last = index == len(parts) - 1
         if _os.is_link(info):

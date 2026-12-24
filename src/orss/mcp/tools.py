@@ -1078,6 +1078,7 @@ def _import_terrain(context: Context, args: ImportTerrain) -> types.CallToolResu
             "saved": made.revision is not None,
             "revision": made.revision,
             "summary": list(made.summary),
+            "note": made.note,
             "report": made.report.model_dump(mode="json"),
             **results.issues(made.issues),
         }

@@ -1148,6 +1148,30 @@ def _numbers(text: str, field: str, counts: tuple[int, ...], words: str) -> list
     return found
 
 
+#: the flags and argument of ``orss scene new terrain`` that set each field of its request
+_TERRAIN_FLAGS = {
+    "source": "ELEVATION",
+    "centre": "--centre",
+    "size_m": "--size-m",
+    "box": "--box",
+    "unit": "--unit",
+    "vertical_datum": "--vertical-datum",
+    "nodata": "--nodata",
+    "fill_holes_m": "--fill-holes-m",
+    "margin_m": "--margin-m",
+    "credit": "--credit",
+    "ground_class": "--ground-class",
+    "overwrite": "--overwrite",
+    "out": "-o",
+    "into": "--into",
+}
+
+
+def _terrain_flag(field: str, value: str | None = None) -> str:
+    flag = _TERRAIN_FLAGS.get(field, field)
+    return flag if value is None else f"{flag} {value}"
+
+
 def _add_terrain_command(new_app: typer.Typer) -> None:
     @new_app.command("terrain")
     def terrain_command(
@@ -1229,7 +1253,7 @@ def _add_terrain_command(new_app: typer.Typer) -> None:
                 "credit": credit,
             }
             values |= {key: value for key, value in given.items() if value is not None}
-            request = request_from(values, "flags")
+            request = request_from(values, _terrain_flag, elevation)
             report = write_terrain_scene(
                 elevation,
                 request,
@@ -1237,7 +1261,7 @@ def _add_terrain_command(new_app: typer.Typer) -> None:
                 into=into,
                 ground_class=ground_class,
                 overwrite=overwrite,
-                names="flags",
+                say=_terrain_flag,
             )
         except SpecValidationError as exc:
             for found in exc.issues:

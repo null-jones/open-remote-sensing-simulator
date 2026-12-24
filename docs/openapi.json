@@ -5469,6 +5469,11 @@
             "title": "Issues",
             "type": "array"
           },
+          "note": {
+            "description": "How to take the text that comes out of files.",
+            "title": "Note",
+            "type": "string"
+          },
           "report": {
             "$ref": "#/components/schemas/TerrainReport"
           },
@@ -5502,6 +5507,7 @@
           "valid",
           "revision",
           "report",
+          "note",
           "summary"
         ],
         "title": "ProjectTerrain",
@@ -7063,6 +7069,11 @@
             "title": "Lowest M",
             "type": "number"
           },
+          "mostly_steep": {
+            "default": false,
+            "title": "Mostly Steep",
+            "type": "boolean"
+          },
           "post_spacing_m": {
             "maxItems": 2,
             "minItems": 2,
@@ -7088,6 +7099,18 @@
           "steepest_slope_deg": {
             "title": "Steepest Slope Deg",
             "type": "number"
+          },
+          "suggested_altitude_m": {
+            "default": 0.0,
+            "description": "Sensor altitude at which the example camera sees the area.",
+            "title": "Suggested Altitude M",
+            "type": "number"
+          },
+          "thinned_step": {
+            "default": 1,
+            "description": "The ground keeps every Nth post.",
+            "title": "Thinned Step",
+            "type": "integer"
           },
           "vertical_datum": {
             "title": "Vertical Datum",

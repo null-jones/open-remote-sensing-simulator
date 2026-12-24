@@ -3789,6 +3789,11 @@ export interface components {
              * @default []
              */
             issues: components["schemas"]["IssueInfo"][];
+            /**
+             * Note
+             * @description How to take the text that comes out of files.
+             */
+            note: string;
             report: components["schemas"]["TerrainReport"];
             /**
              * Revision
@@ -4465,6 +4470,11 @@ export interface components {
             longitude_deg: number;
             /** Lowest M */
             lowest_m: number;
+            /**
+             * Mostly Steep
+             * @default false
+             */
+            mostly_steep: boolean;
             /** Post Spacing M */
             post_spacing_m: [
                 number,
@@ -4476,6 +4486,18 @@ export interface components {
             source_name: string;
             /** Steepest Slope Deg */
             steepest_slope_deg: number;
+            /**
+             * Suggested Altitude M
+             * @description Sensor altitude at which the example camera sees the area.
+             * @default 0
+             */
+            suggested_altitude_m: number;
+            /**
+             * Thinned Step
+             * @description The ground keeps every Nth post.
+             * @default 1
+             */
+            thinned_step: number;
             /** Vertical Datum */
             vertical_datum: string;
         };
