@@ -85,7 +85,7 @@ def test_wp24g1_1_the_kinds_say_what_a_page_draws() -> None:
                 dataset_document(kind.id, 1).model_dump(mode="json"), sensor.patch
             )
             assert DatasetSpec.model_validate(merged) == dataset_document(kind.id, 1)
-    assert [c.boxes for c in kinds[0].classes].count(True) == 1
+    assert [c.id for c in kinds[0].classes if c.boxes] == ["vehicle", "truck"]
     assert not any(c.boxes for c in kinds[1].classes)
 
 
