@@ -285,6 +285,7 @@ def test_wp27_p3_a_chip_holds_these_files(chip: tuple[Path, dict[str, Any]]) -> 
         "attributions.json",
         "chip.json",
         "image.tif",
+        "instances.csv",
         "mask_class.png",
         "mask_instance.png",
         "mask_surface.png",
@@ -586,10 +587,13 @@ def test_wp27_p3_a_failed_write_leaves_nothing(
     assert list((tmp_path / "chips").iterdir()) == []
 
 
-def test_wp27_p3_an_instance_id_that_does_not_fit_16_bits_is_refused(tmp_path: Path) -> None:
-    run = _run(tmp_path / "run", instance_value=70_000, labels={"instance_mask": {"70000": "car"}})
-    with pytest.raises(OrssError, match="above 65535"):
-        export_chip(run, _scene(instance_id=70_000), SENSOR, tmp_path, tmp_path / "out", "0")
+def test_wp27_p3_more_instances_than_16_bits_number_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chip_module, "_MAX_INSTANCE", 0)  # no 40 x 40 image shows 65536
+    run = _run(tmp_path / "run")
+    with pytest.raises(OrssError, match="shows 1 instances"):
+        export_chip(run, SCENE, SENSOR, tmp_path, tmp_path / "out", "0")
 
 
 def test_wp27_p3_the_camera_is_the_run_s(chip: tuple[Path, dict[str, Any]]) -> None:

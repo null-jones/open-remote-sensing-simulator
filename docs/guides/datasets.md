@@ -92,7 +92,8 @@ and `json` read them.
 | `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing (and ground outside a terminal's scene) |
 | `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other, 8 water, 9 container (the paint of a container's shell); 255 nothing |
 | `abundance.npy` | float32 `(rows, columns, 10)`: the share of each surface |
-| `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
+| `mask_instance.png` | uint16: the object in each pixel, numbered from 1 among those the chip shows; 0 the ground or nothing |
+| `instances.csv` | `number` (as in the mask), `instance_id` (the scene's), `name`, `class`, `pixels`: every instance the chip shows |
 | `shadow.tif` | float32: the shaded share of each pixel |
 | `annotations.json` | COCO: `images`, `annotations`, `categories` (`vehicle`, `container`, `ship`, `crane`, `truck`) |
 | `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, the camera's blur (`blur`, null for none), saturated share, the run's input hash, seed, versions, core, pack hashes and assets, and a SHA-256 of the values in each image |
@@ -118,7 +119,13 @@ a car park `vehicle`; they stay valid and still pass `orss dataset check`, but d
 old and new car parks together without renaming. The same sets have eight surface layers (water
 was among `other`, and containers' paint among `other` too).
 
-**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
+**Instance numbers.** `chip.json` says `format_version: 2`. In chips made before (no such field,
+no `instances.csv`) `mask_instance.png` holds the scene's instance ids; they still pass
+`orss dataset check`. In both, an annotation's `instance_id` is the value of its pixels in the
+mask; since version 2 `scene_instance_id` is the object's id in the scene.
+
+**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`: it depends on
+the chip alone, so it does not change when a set grows), `image_id`,
 `category_id` (1 vehicle, 2 container, 3 ship, 4 crane, 5 truck), the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
 RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
