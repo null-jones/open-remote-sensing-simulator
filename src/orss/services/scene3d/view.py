@@ -1689,10 +1689,9 @@ def _water_walls(writer: _Writer, water: WaterBody, materials: Sequence[int]) ->
         water, [0] * (len(water.bottom.zones) + 1 + (water.bottom.wall_material is not None))
     )
     zones = [zone.depth_m for zone in water.bottom.zones]
-    for number, (ends, top, bottom, shallower, deeper) in enumerate(compiled.bed.walls()):
-        part = shallower if shallower >= 0 else deeper
-        last = part == len(zones)  # the bed numbers the rest last, the view first
-        index = 0 if last else part + 1
+    # one mesh for each pair of parts with a wall between them
+    between: dict[tuple[int, int], list[FloatArray]] = {}
+    for ends, top, bottom, shallower, deeper in compiled.bed.walls():
         corners = np.array(
             [
                 (*ends[0], water.level_m - top[0]),
@@ -1701,10 +1700,16 @@ def _water_walls(writer: _Writer, water: WaterBody, materials: Sequence[int]) ->
                 (*ends[0], water.level_m - bottom[0]),
             ]
         )
-        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        between.setdefault((shallower, deeper), []).append(corners)
+    for number, ((shallower, deeper), quads) in enumerate(sorted(between.items())):
+        part = shallower if shallower >= 0 else deeper
+        last = part == len(zones)  # the bed numbers the rest last, the view first
+        index = 0 if last else part + 1
+        first = 4 * np.arange(len(quads))[:, None, None]
+        faces = (first + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
         front = water.bottom.depth.depth_m if deeper == len(zones) else zones[deeper]
-        _water_node(writer, f"water-wall-{number}", corners, faces, materials[index], front,
-                    wall=True)  # fmt: skip
+        _water_node(writer, f"water-wall-{number}", np.concatenate(quads), faces,
+                    materials[index], front, wall=True)  # fmt: skip
 
 
 def _rectangles(

@@ -1,6 +1,7 @@
 """WP-8.3b: the water in the 3D view."""
 
 import math
+import time
 from typing import Any
 
 import numpy as np
@@ -122,13 +123,11 @@ def test_wp89a_walls_are_drawn_at_the_outline_and_the_step() -> None:
     walls = [t for e, t, _ in drawn if e.get("wall")]
     assert walls
     spans = set()
-    for triangles in walls:
-        points = triangles.reshape(-1, 3)
-        x, y = points[:, 0], points[:, 1]
-        upright = np.ptp(x) < 1e-4 or np.ptp(y) < 1e-4
-        assert upright
+    for quad in (t for triangles in walls for t in triangles.reshape(-1, 6, 3)):
+        x, y = quad[:, 0], quad[:, 1]
+        assert np.ptp(x) < 1e-4 or np.ptp(y) < 1e-4  # upright
         where = "step" if np.allclose(x, -2.0, atol=1e-4) else "edge"
-        spans.add((where, round(float(points[:, 2].min())), round(float(points[:, 2].max()))))
+        spans.add((where, round(float(quad[:, 2].min())), round(float(quad[:, 2].max()))))
     # the outline beside the strip goes down to 1 m, elsewhere to 10 m; the step is between
     assert spans == {("edge", -1, 0), ("edge", -10, 0), ("step", -10, -1)}
     # the zone is drawn inside the outline only
@@ -202,3 +201,25 @@ def test_a_scene_without_water_has_none() -> None:
 def test_the_notes_say_the_water() -> None:
     notes = draw(water()).info.notes
     assert any(n.startswith("water, level at 0 m inside its outline, 1 and 10 m") for n in notes)
+
+
+def test_wp89a_many_corners_make_one_wall_mesh_for_each_pair_of_parts() -> None:
+    """A round pool of 1,000 corners with a step: three pairs of parts (bank and each part,
+    and the two parts), so three meshes and not one for each piece of each edge."""
+    turn = np.linspace(0.0, 2.0 * math.pi, 1000, endpoint=False)
+    ring = [[float(20 * math.cos(t)), float(20 * math.sin(t))] for t in turn]
+    body = water()
+    body["outline"] = {"areas": [{"outer_m": ring}]}
+    body["bottom"]["zones"] = [
+        {"depth_m": 1.0, "areas": [{"outer_m": [[-30, -30], [0, -30], [0, 30], [-30, 30]]}]}
+    ]
+    start = time.perf_counter()
+    data = draw(body).glb
+    seconds = time.perf_counter() - start
+    glb = Glb(data)
+    walls = [triangles for extras, triangles, _ in parts(glb) if extras.get("wall")]
+    assert len(walls) == 3
+    # 4 corners and 2 triangles for a stretch: 1,000 edges are 1,000 stretches and two more
+    assert sum(len(t) for t in walls) <= 2 * 1100
+    assert len(data) < 500_000  # 49 MB with a mesh for each of 64 pieces of each edge
+    assert seconds < 20.0  # 28 s before; a second or two now

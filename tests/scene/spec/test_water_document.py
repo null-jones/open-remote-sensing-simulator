@@ -301,3 +301,29 @@ def test_wp89a_an_old_document_keeps_its_hash() -> None:
     form = hashed_form(SceneSpec.model_validate(old), INPUT_HASH)
     digest = hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()
     assert digest == "5c06da8ae3b294ab06e5c6d8cbbefdb4d3aa8a3e708f4f116f34f9020eea7f4f"
+
+
+def test_wp89a_a_slope_of_zero_is_a_constant_depth_to_the_check_too() -> None:
+    """Deeper zones are for sloping bottoms: with 0 degrees it is refused as with a number."""
+    for slope_deg, refused in ((0.0, True), (5.0, False)):
+        scene = sloped(slope_deg)
+        scene["water"]["bottom"]["zones"] = [zone(3.0, 0, 5)]
+        bad = errors(scene)
+        assert [p for _, p in bad] == (["/water/bottom/zones/0/depth_m"] if refused else [])
+
+
+@pytest.mark.parametrize("kind", ["ramp", ["slope"], 3])
+def test_wp89a_a_wrong_kind_of_depth_is_told_every_kind_there_is(kind: Any) -> None:
+    scene = document({"bottom": {"depth": {"type": kind, "depth_m": 2.0}}})
+    (only,) = [f for f in found(scene) if f[0] == "error"]
+    assert "'constant'" in only[2]
+    assert "'slope'" in only[2]
+
+
+def test_wp89a_a_wall_material_without_walls_is_warned_of() -> None:
+    warned = found(document({"bottom": {"depth": 4, "wall_material": "m"}}))
+    assert any("no walls" in message for severity, _, message in warned if severity == "warning")
+    walled = document(
+        {"outline": {"areas": [{"outer_m": SQUARE}]}, "bottom": {"depth": 4, "wall_material": "m"}}
+    )
+    assert not any("no walls" in message for _, _, message in found(walled))

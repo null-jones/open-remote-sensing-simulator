@@ -284,6 +284,18 @@ def water_warnings(scene: "SceneSpec") -> list[Problem]:
                 severity=Severity.WARNING,
             )
         )
+    bottom = water.bottom
+    # without them there is no edge for a wall to stand on (a sloping bottom has an outline)
+    if bottom.wall_material is not None and water.outline is None and not bottom.zones:
+        steep.append(
+            Problem(
+                ("water", "bottom", "wall_material"),
+                IssueCode.CONFLICTING_FIELDS,
+                "water without an outline and without zones has no walls, so this material "
+                "shows nowhere: give water.outline or bottom.zones, or remove it",
+                severity=Severity.WARNING,
+            )
+        )
     return (
         steep
         + [

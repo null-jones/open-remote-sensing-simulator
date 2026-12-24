@@ -171,6 +171,17 @@ class ConstantDepth(SpecModel):
                     )
                 ]
             )
+        if isinstance(data, Mapping) and data.get("type", "constant") != "constant":
+            raise_problems(
+                [
+                    Problem(
+                        ("type",),
+                        IssueCode.INVALID_CHOICE,
+                        "not a kind of depth: give 'constant' (or a number), or 'slope'",
+                        data["type"],
+                    )
+                ]
+            )
         return data
 
 
@@ -301,7 +312,9 @@ class WaterBottom(SpecModel):
                 zone.depth_m,
             )
             for i, zone in enumerate(self.zones)
-            if zone.depth_m > self.depth.depth_m and self.depth.type == "constant"
+            if zone.depth_m > self.depth.depth_m
+            # a slope of 0 degrees is a constant depth
+            and (self.depth.type == "constant" or self.depth.slope_deg == 0)
         ]
         if sum(_corners(z.areas) for z in self.zones) > MAX_MASK_CORNERS:
             problems.append(
