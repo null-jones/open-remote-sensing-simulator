@@ -205,7 +205,7 @@ def _on_painted_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
         return out
     middles = items.center[:, :2]
     for layer in surface.layers:
-        masks = getattr(layer, "masks", ())
+        masks: Sequence[object] = getattr(layer, "masks", ())
         if getattr(layer, "coverage", None) != 1.0 or len(masks) != 1:
             continue
         mask = masks[0]
