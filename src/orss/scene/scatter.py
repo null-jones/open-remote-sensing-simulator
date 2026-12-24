@@ -46,6 +46,8 @@ Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
 import dataclasses
 import hashlib
 import math
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -82,6 +84,7 @@ from orss.specs.issues import issues_from_problems
 
 if TYPE_CHECKING:  # numpy is imported when something is placed: the document checks stay light
     import numpy as np
+    from numpy.typing import NDArray
 
     from orss.scene.footprints import Rings
     from orss.scene.scatter_ground import GroundRule
@@ -101,9 +104,12 @@ MAX_ATTEMPTS = 600_000
 """Most placement attempts for one scene."""
 MAX_CHECKS = 20_000_000
 """Most distance comparisons for one scene (a few seconds of work)."""
-MAX_GROUND_CHECKS = 80_000_000
-"""Most looking at the ground for one scene, in :mod:`orss.scene.scatter_ground`'s units:
-about four times what 20 000 copies on soft ground need (about a minute at worst)."""
+MAX_GROUND_CHECKS = 100_000_000
+"""Most points of footprints looked at on the ground for one scene: many times what 20 000
+trees need (well under a minute of work at worst)."""
+GROUND_BLOCK = 1024
+"""Copies whose first places are looked at together. It changes speed only, never results."""
+_PLACEMENTS_KEPT = 2
 _ATTEMPTS_PER_COPY = 200
 _ATTEMPTS_FLOOR = 5_000
 _MAX_DISC_PACKING = math.pi / math.sqrt(12)
@@ -391,6 +397,31 @@ class _Area:
                 inside = not inside
         return inside
 
+    def points(
+        self, uniform: "NDArray[np.float64]"
+    ) -> "tuple[NDArray[np.float64], NDArray[np.bool_]]":
+        """:meth:`point` of many pairs of uniform numbers: the points ``(n, 2)``, and which of
+        them are in the region."""
+        import numpy as np
+
+        u, v = uniform[:, 0], uniform[:, 1]
+        region = self.region
+        if isinstance(region, RectangleRegion):
+            angle = math.radians(region.rotation_deg)
+            cos, sin = math.cos(angle), math.sin(angle)
+            a, b = (u - 0.5) * region.size_m[0], (v - 0.5) * region.size_m[1]
+            x = region.center_m[0] + a * cos - b * sin
+            y = region.center_m[1] + a * sin + b * cos
+            return np.column_stack([x, y]).round(6), np.ones(len(u), dtype=np.bool_)
+        x = (self.low[0] + u * self.size[0]).round(6)
+        y = (self.low[1] + v * self.size[1]).round(6)
+        inside = np.zeros(len(u), dtype=np.bool_)
+        vertices = region.vertices_m
+        for (ax, ay), (bx, by) in zip(vertices, (*vertices[1:], vertices[0]), strict=True):
+            if ay != by:
+                inside ^= ((ay > y) != (by > y)) & (x < ax + (y - ay) / (by - ay) * (bx - ax))
+        return np.column_stack([x, y]), inside
+
     def point(self, u: float, v: float) -> tuple[float, float] | None:
         """The point for two uniform numbers, or ``None`` if it falls outside a polygon."""
         region = self.region
@@ -629,27 +660,23 @@ class _Job:
     scene_seed: int
     ground: "GroundRule | None" = None
 
-    def on_ground(
-        self,
-        geometry: Geometry,
-        x: float,
-        y: float,
-        heading: float,
-        scale: float,
-        placer: "_Placer",
-    ) -> bool:
-        """Whether what of a copy stands on the ground is all where the entry allows copies.
-        A mesh of unknown size (checking a document alone) is judged at its origin only."""
-        if self.ground is None:
-            return True
-        shape = _contact_shape(geometry, self.meshes, x, y, heading, scale)
+    def foot(self, geometry: Geometry, heading: float, scale: float) -> tuple[float, ...]:
+        """What of a copy at the origin stands on the ground: centre, half sides, radius,
+        cosine and sine. A mesh of unknown size (checking a document alone) is its origin."""
+        shape = _contact_shape(geometry, self.meshes, 0.0, 0.0, heading, scale)
         if shape is None:
-            shape = _Shape(x, y, 0.0, 0.0, 0.0)
-        allowed, cost = self.ground.allows(
-            shape.x, shape.y, shape.half_x, shape.half_y, shape.radius, shape.cos, shape.sin
-        )
-        placer.ground_checks -= cost
-        return allowed
+            return (0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+        return (shape.x, shape.y, shape.half_x, shape.half_y, shape.radius, shape.cos, shape.sin)
+
+    def clearance(self, choice: ScatterChoice, scale: float) -> float:
+        """How far a copy's centre stays from objects."""
+        half = _footprint_diameter_m(choice.geometry)
+        clearance = max(self.spacing, (half or 0.0) * scale) / 2
+        if isinstance(choice.geometry, Mesh) and choice.geometry.path in self.meshes:
+            low, high = self.meshes[choice.geometry.path]
+            radius = math.hypot(max(-low[0], high[0]), max(-low[1], high[1]))
+            clearance = max(clearance, radius * scale)
+        return clearance
 
 
 def _numbered(job: _Job, choice: ScatterChoice, number: int, copy: SceneObject) -> SceneObject:
@@ -661,8 +688,8 @@ def _random(
 ) -> tuple[list[SceneObject], int, int]:
     """Up to ``count`` copies at random points, the number dropped because their ground does
     not allow them (with ``density_per_ha``), and the attempts left over."""
-    thin = job.ground is not None and job.entry.density_per_ha is not None
-    dropped = 0
+    if job.ground is not None:
+        return _random_on_ground(job, job.ground, placer, count, attempts)
     copies: list[SceneObject] = []
     weights = [c.weight for c in job.entry.choices]
     headings = job.entry.rotation_deg or (0.0, 360.0)
@@ -671,43 +698,185 @@ def _random(
         choice = _choose(job.entry.choices, weights, float(rng.random()))
         heading = _between(headings, float(rng.random()))
         scale = _between(job.entry.scale, float(rng.random()))
-        half = _footprint_diameter_m(choice.geometry)
-        clearance = max(job.spacing, (half or 0.0) * scale) / 2
-        if isinstance(choice.geometry, Mesh) and choice.geometry.path in job.meshes:
-            low, high = job.meshes[choice.geometry.path]
-            radius = math.hypot(max(-low[0], high[0]), max(-low[1], high[1]))
-            clearance = max(clearance, radius * scale)
+        clearance = job.clearance(choice, scale)
         point = None
-        # When thinning, the first place in the region decides by its ground alone whether the
-        # copy exists; spacing and obstacles only move it about the allowed ground.
-        first, drop = thin, False
         while point is None and attempts > 0 and not placer.spent():
             attempts -= 1
             candidate = job.area.point(float(rng.random()), float(rng.random()))
-            if candidate is None:
-                continue
-            if first:
-                first = False
-                if not job.on_ground(choice.geometry, *candidate, heading, scale, placer):
-                    drop = True
-                    break
-                allowed = True
-            else:
-                allowed = False
             if (
-                placer.apart(*candidate, job.spacing)
+                candidate is not None
+                and placer.apart(*candidate, job.spacing)
                 and placer.outside(*candidate, clearance)
-                and (allowed or job.on_ground(choice.geometry, *candidate, heading, scale, placer))
             ):
                 point = candidate
-        if drop:
-            dropped += 1
-            continue
         if point is None:
             break
         placer.add(*point, job.spacing)
         copy = _copy(choice, *point, heading, scale, 1)
         copies.append(_numbered(job, choice, len(copies) + 1, copy))
+    return copies, 0, attempts
+
+
+type _Place = tuple[float, float, bool, int] | None
+"""A place drawn for a copy: ``x``, ``y``, whether the ground allows the copy there and what
+looking cost (both unset where its spacing already rules it out), or ``None`` outside a
+polygon region."""
+_VIABLE = 2
+"""Places found for each copy of a block before any copy of the block is placed."""
+_ROUNDS = 32
+"""Most places drawn for each copy of a block at once, and for one copy afterwards."""
+
+
+class _Proposals:
+    """The places drawn for the copies of one entry, looked at on the ground many at once.
+
+    Place ``r`` of copy ``k`` is made from numbers ``2k`` and ``2k + 1`` of part ``r`` of one
+    stream, so it does not depend on which other places are drawn or looked at, or when. A
+    place that keeps no distance from the copies placed so far never will, so it is not looked
+    at: speculation changes neither results nor what is charged.
+    """
+
+    def __init__(self, job: _Job, ground: "GroundRule", placer: _Placer, thin: bool) -> None:
+        import numpy as np
+
+        self.job, self.ground, self.placer, self.thin = job, ground, placer, thin
+        key = [job.entry.seed, *job.name.encode("ascii"), 256]
+        self.attributes = np.random.default_rng(np.random.SeedSequence([*key, 0]))
+        self.bits = np.random.PCG64(np.random.SeedSequence([*key, 1]))
+        self.origin = self.bits.state
+        self.rng = np.random.Generator(self.bits)
+
+    def uniform(self, round_: int, first: int, count: int) -> "NDArray[np.float64]":
+        self.bits.state = self.origin
+        self.bits.advance((round_ << 40) + 2 * first)
+        return self.rng.random((count, 2))
+
+    def block(self, start: int, size: int) -> None:
+        """Draw the attributes of copies ``start`` to ``start + size`` and their first places."""
+        import numpy as np
+
+        entry = self.job.entry
+        weights = [c.weight for c in entry.choices]
+        headings = entry.rotation_deg or (0.0, 360.0)
+        self.start = start
+        self.drawn: list[tuple[ScatterChoice, float, float]] = []
+        for u in self.attributes.random((size, 3)).tolist():
+            choice = _choose(entry.choices, weights, u[0])
+            self.drawn.append((choice, _between(headings, u[1]), _between(entry.scale, u[2])))
+        self.feet = np.array([self.job.foot(c.geometry, h, s) for c, h, s in self.drawn])
+        self.clearances = [self.job.clearance(c, s) for c, _, s in self.drawn]
+        self.places: list[list[_Place]] = [[] for _ in range(size)]
+        self.seen = [False] * size  # a place inside the region has been drawn
+        self.gone = [False] * size  # thinned away: its first place is off the ground
+        viable = [0] * size
+        need = list(range(size))
+        for round_ in range(_ROUNDS):
+            if not need or (round_ and len(need) <= 16):
+                break
+            points, inside = self.job.area.points(self.uniform(round_, start, size))
+            found = self.look([(k, points[k], bool(inside[k])) for k in need])
+            for k, ok in zip(need, found, strict=True):
+                viable[k] += ok
+            need = [k for k in need if viable[k] < _VIABLE and not self.gone[k]]
+
+    def more(self, k: int) -> None:
+        """Draw further places for one copy of the block."""
+        done = len(self.places[k])
+        rows = []
+        # more at a time the longer a copy has looked
+        for round_ in range(done, done + min(max(done, _ROUNDS), 16 * _ROUNDS)):
+            points, inside = self.job.area.points(self.uniform(round_, self.start + k, 1))
+            rows.append((k, points[0], bool(inside[0])))
+        self.look(rows)
+
+    def look(self, rows: "list[tuple[int, NDArray[np.float64], bool]]") -> list[bool]:
+        """Add a place to the copy of each row, and return which of them would do now."""
+        import numpy as np
+
+        looked: list[tuple[int, int, int, float, float, bool]] = []
+        firsts: list[bool] = []
+        for row, (k, point, inside) in enumerate(rows):
+            if not inside:
+                self.places[k].append(None)
+                continue
+            x, y = float(point[0]), float(point[1])
+            # a thinned copy's first place decides by its ground, wherever the others are
+            first, self.seen[k] = self.thin and not self.seen[k], True
+            free = self.free(x, y, self.clearances[k])
+            if free or first:
+                looked.append((row, k, len(self.places[k]), x, y, free))
+                firsts.append(first)
+            self.places[k].append((x, y, False, 0))
+        would = [False] * len(rows)
+        if looked:
+            feet = self.feet[[one[1] for one in looked]].copy()
+            feet[:, :2] += np.array([one[3:5] for one in looked])
+            ok, cost = self.ground.allows(feet)
+            for (row, k, at, x, y, free), allowed, spent, first in zip(
+                looked, ok.tolist(), cost.tolist(), firsts, strict=True
+            ):
+                self.gone[k] |= first and not allowed
+                self.places[k][at] = (x, y, allowed, spent)
+                would[row] = free and allowed
+        return would
+
+    def free(self, x: float, y: float, clearance: float) -> bool:
+        """Spacing and objects, not charged: the look ahead."""
+        checks = self.placer.checks
+        free = self.placer.apart(x, y, self.job.spacing) and self.placer.outside(x, y, clearance)
+        self.placer.checks = checks
+        return free
+
+
+def _random_on_ground(
+    job: _Job, ground: "GroundRule", placer: _Placer, count: int, attempts: int
+) -> tuple[list[SceneObject], int, int]:
+    """:func:`_random` for an entry with ``on`` or ``not_on``, looking at the ground for many
+    places at once. Each copy's choice, heading and scale, and each of its places, come from
+    streams of their own, so that results do not depend on how many are looked at together."""
+    thin = job.entry.density_per_ha is not None
+    proposals = _Proposals(job, ground, placer, thin)
+    copies: list[SceneObject] = []
+    dropped = 0
+    for start in range(0, count, GROUND_BLOCK):
+        if attempts <= 0 or placer.spent():
+            break
+        size = min(GROUND_BLOCK, count - start)
+        proposals.block(start, size)
+        for k, (choice, heading, scale) in enumerate(proposals.drawn):
+            places, clearance = proposals.places[k], proposals.clearances[k]
+            # When thinning, the first place in the region decides by its ground alone whether
+            # the copy exists; spacing and obstacles only move it about the allowed ground.
+            first, drop, point, tried = thin, False, None, 0
+            while point is None and not drop:
+                if attempts <= 0 or placer.spent():
+                    return copies, dropped, attempts
+                if tried == len(places):
+                    proposals.more(k)
+                attempts -= 1
+                place = places[tried]
+                tried += 1
+                if place is None:
+                    continue
+                x, y, allowed, cost = place
+                decides, first = first, False
+                if decides:
+                    placer.ground_checks -= cost
+                    drop = not allowed
+                    if drop:
+                        continue
+                if placer.apart(x, y, job.spacing) and placer.outside(x, y, clearance):
+                    if not decides:
+                        placer.ground_checks -= cost
+                    if allowed:
+                        point = (x, y)
+            if drop:
+                dropped += 1
+                continue
+            assert point is not None  # noqa: S101 - the loop ends with a place or a drop
+            placer.add(*point, job.spacing)
+            copy = _copy(choice, *point, heading, scale, 1)
+            copies.append(_numbered(job, choice, len(copies) + 1, copy))
     return copies, dropped, attempts
 
 
@@ -748,43 +917,74 @@ def _rows(
     copies: list[SceneObject] = []
     taken: list[tuple[float, float]] = []
     weights = [c.weight for c in job.entry.choices]
-    for px, py in places:
+    for start in range(0, len(places), GROUND_BLOCK):
         if len(copies) >= limit or placer.spent():
             break
+        block = places[start : start + GROUND_BLOCK]
         # Every place draws the same numbers, so changing one setting moves nothing else.
-        empty, which, turn, size, jx, jy, jr = (float(u) for u in job.rng.random(7))
-        if empty < rows.empty_fraction:
-            continue
-        choice = _choose(job.entry.choices, weights, which)
-        base = rows.headings_deg[
-            min(int(turn * len(rows.headings_deg)), len(rows.headings_deg) - 1)
-        ]
-        heading = round((rows.direction_deg + base + (2 * jr - 1) * rows.jitter_deg) % 360, 6)
-        scale = _between(job.entry.scale, size)
-        x = round(px + (2 * jx - 1) * rows.jitter_m, 6)
-        y = round(py + (2 * jy - 1) * rows.jitter_m, 6)
-        shape = _copy_shape(choice.geometry, job.meshes, x, y, heading, scale)
-        if shape is None:  # a mesh of unknown size: keep its place in the row clear
-            shape = _placed_shape(
-                (-rows.spacing_along_m / 2, -rows.spacing_between_m / 2),
-                (rows.spacing_along_m / 2, rows.spacing_between_m / 2),
-                x,
-                y,
-                rows.direction_deg,
-            )
-        if not (
-            placer.apart(x, y, job.spacing)
-            and placer.clear(shape)
-            and job.on_ground(choice.geometry, x, y, heading, scale, placer)
-        ):
-            continue
-        taken.append((x, y))
-        copy = _copy(choice, x, y, heading, scale, 1)
-        copies.append(_numbered(job, choice, len(copies) + 1, copy))
+        drawn: list[tuple[ScatterChoice, float, float, float, float] | None] = []
+        for (px, py), u in zip(block, job.rng.random((len(block), 7)).tolist(), strict=True):
+            empty, which, turn, size, jx, jy, jr = u
+            if empty < rows.empty_fraction:
+                drawn.append(None)
+                continue
+            choice = _choose(job.entry.choices, weights, which)
+            base = rows.headings_deg[
+                min(int(turn * len(rows.headings_deg)), len(rows.headings_deg) - 1)
+            ]
+            heading = round((rows.direction_deg + base + (2 * jr - 1) * rows.jitter_deg) % 360, 6)
+            scale = _between(job.entry.scale, size)
+            x = round(px + (2 * jx - 1) * rows.jitter_m, 6)
+            y = round(py + (2 * jy - 1) * rows.jitter_m, 6)
+            drawn.append((choice, heading, scale, x, y))
+        allowed, cost = _rows_on_ground(job, drawn)
+        for k, one in enumerate(drawn):
+            if len(copies) >= limit or placer.spent():
+                break
+            if one is None:
+                continue
+            choice, heading, scale, x, y = one
+            shape = _copy_shape(choice.geometry, job.meshes, x, y, heading, scale)
+            if shape is None:  # a mesh of unknown size: keep its place in the row clear
+                shape = _placed_shape(
+                    (-rows.spacing_along_m / 2, -rows.spacing_between_m / 2),
+                    (rows.spacing_along_m / 2, rows.spacing_between_m / 2),
+                    x,
+                    y,
+                    rows.direction_deg,
+                )
+            if not (placer.apart(x, y, job.spacing) and placer.clear(shape)):
+                continue
+            placer.ground_checks -= cost[k]
+            if not allowed[k]:
+                continue
+            taken.append((x, y))
+            copy = _copy(choice, x, y, heading, scale, 1)
+            copies.append(_numbered(job, choice, len(copies) + 1, copy))
     # Added afterwards: within one entry the rows themselves set the spacing.
     for x, y in taken:
         placer.add(x, y, job.spacing)
     return copies
+
+
+def _rows_on_ground(
+    job: _Job, drawn: Sequence[tuple[ScatterChoice, float, float, float, float] | None]
+) -> tuple[list[bool], list[int]]:
+    """Whether the ground allows each drawn copy of a row, and what looking cost."""
+    allowed, cost = [True] * len(drawn), [0] * len(drawn)
+    if job.ground is None:
+        return allowed, cost
+    import numpy as np
+
+    used = [(k, one) for k, one in enumerate(drawn) if one is not None]
+    if not used:
+        return allowed, cost
+    feet = np.array([job.foot(c.geometry, h, size) for _, (c, h, size, _, _) in used])
+    feet[:, :2] += [(x, y) for _, (_, _, _, x, y) in used]
+    ok, looked = job.ground.allows(feet)
+    for (k, _), a, b in zip(used, ok.tolist(), looked.tolist(), strict=True):
+        allowed[k], cost[k] = a, b
+    return allowed, cost
 
 
 def _over_limit(total: int) -> Problem:
@@ -813,7 +1013,45 @@ def _from_tables(scene: SceneSpec, tables: Tables) -> dict[str, list[SceneObject
     return found
 
 
+_PLACEMENTS: "OrderedDict[str, tuple[dict[str, SceneObject], list[Problem]]]" = OrderedDict()
+_PLACEMENTS_LOCK = threading.Lock()
+
+
+def _placement_key(scene: SceneSpec, meshes: MeshBounds, tables: Tables | None) -> str:
+    """A hash of everything a placement depends on."""
+    from_tables = any(isinstance(e.layout, TableLayout) for e in scene.scatter.values())
+    outlines = [
+        (path, tuple(box), getattr(getattr(box, "contact", None), "digest", None))
+        for path, box in sorted(meshes.items())
+    ]
+    rows = None
+    if from_tables and tables is not None:
+        rows = sorted((name, repr(list(found))) for name, found in tables.items())
+    limits = (MAX_ATTEMPTS, MAX_CHECKS, MAX_GROUND_CHECKS, GROUND_BLOCK)
+    text = scene.model_dump_json(exclude={"sun"}) + repr((outlines, rows, limits))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def _place(
+    scene: SceneSpec, meshes: MeshBounds, tables: Tables | None
+) -> tuple[dict[str, SceneObject], list[Problem]]:
+    """:func:`_placement`, kept for scenes with ``on`` or ``not_on``: checking a scene and then
+    expanding it places it once."""
+    if all(e.on is None and e.not_on is None for e in scene.scatter.values()):
+        return _placement(scene, meshes, tables)
+    key = _placement_key(scene, meshes, tables)
+    with _PLACEMENTS_LOCK:
+        found = _PLACEMENTS.get(key)
+    if found is None:
+        found = _placement(scene, meshes, tables)
+        with _PLACEMENTS_LOCK:
+            _PLACEMENTS[key] = found
+            while len(_PLACEMENTS) > _PLACEMENTS_KEPT:
+                _PLACEMENTS.popitem(last=False)
+    return dict(found[0]), list(found[1])
+
+
+def _placement(
     scene: SceneSpec, meshes: MeshBounds, tables: Tables | None
 ) -> tuple[dict[str, SceneObject], list[Problem]]:
     """The copies of every entry. With ``tables`` of ``None`` (checking a document alone, which

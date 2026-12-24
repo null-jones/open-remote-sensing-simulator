@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from orss.errors import SpecValidationError
+from orss.scene import scatter
 from orss.scene.contact import Contact
 from orss.scene.layered import layer_field
 from orss.scene.recipes import lawn
@@ -17,6 +18,7 @@ from orss.scene.scatter import expand_scatter, scatter_problems
 from orss.scene.scatter_ground import SHOWS_AT
 from orss.scene.spec.models import SceneSpec
 from orss.services.specs.crosscheck import expand_scene
+from orss.specs.codes import Severity
 
 PATH_HALF = 1.5
 
@@ -283,3 +285,92 @@ def test_wp_2_11c_3_looking_at_the_ground_has_a_budget_of_its_own(
     monkeypatch.setattr("orss.scene.scatter.MAX_GROUND_CHECKS", 1000)
     with pytest.raises(SpecValidationError, match="looking at the ground"):
         expand_scatter(spec)
+
+
+def mixed_scene(layout: str) -> SceneSpec:
+    """Two entries with soft ground, objects, turned and scaled copies and a polygon region."""
+    blotches = {
+        "type": "noise",
+        "name": "blotches",
+        "material": "m",
+        "coverage": 0.45,
+        "scales_m": [7.0, 2.0],
+        "softness": 0.8,
+    }
+    choices = [
+        {
+            "geometry": {"type": "box", "size_m": [3, 1.5, 1]},
+            "material": "m",
+            "semantic_class": "a",
+        },
+        {"geometry": {"type": "sphere", "radius_m": 1.2}, "material": "m", "semantic_class": "b"},
+    ]
+    entry: dict[str, Any] = {"not_on": ["blotches"], "scale": [0.6, 1.4], "choices": choices}
+    if layout == "count":
+        entry |= {"count": 35, "min_spacing_m": 4.0}
+    elif layout == "density":
+        entry |= {"density_per_ha": 350.0, "min_spacing_m": 3.5}
+    elif layout == "rows":
+        entry |= {"layout": {"type": "rows", "spacing_along_m": 5, "spacing_between_m": 5}}
+    if layout == "polygon":
+        region = {"type": "polygon", "vertices_m": [[-30, -20], [30, -20], [0, 20]]}
+        entry |= {"count": 14, "min_spacing_m": 3.5, "region": region}
+    spec = document(entry, [blotches], seed=4)
+    house = {
+        "geometry": {"type": "box", "size_m": [10, 8, 6]},
+        "transform": {"translation_m": [5, 5, 3]},  # in the way of both entries
+        "material": "m",
+        "semantic_class": "building",
+        "instance_id": 1,
+    }
+    data = spec.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    data["objects"] = {"house": house}
+    second = {**data["scatter"]["e"], "seed": 9}
+    if "center_m" in second["region"]:
+        second["region"] = {**second["region"], "center_m": [70, 0]}
+    else:
+        second["region"] = {"type": "polygon", "vertices_m": [[40, -20], [100, -20], [70, 20]]}
+    data["scatter"]["f"] = second
+    return SceneSpec.model_validate_json(json.dumps(data))
+
+
+@pytest.mark.parametrize("layout", ["count", "density", "rows", "polygon"])
+def test_wp_2_11c_3_results_do_not_depend_on_how_many_places_are_looked_at_together(
+    layout: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = mixed_scene(layout)
+    found = []
+    for block, rounds, viable in ((1024, 32, 2), (1, 32, 2), (7, 3, 1), (64, 1, 5)):
+        monkeypatch.setattr("orss.scene.scatter.GROUND_BLOCK", block)
+        monkeypatch.setattr("orss.scene.scatter._ROUNDS", rounds)
+        monkeypatch.setattr("orss.scene.scatter._VIABLE", viable)
+        monkeypatch.setattr("orss.scene.scatter._PLACEMENTS_KEPT", 0)
+        found.append(expand_scatter(spec).model_dump_json())
+    assert len(json.loads(found[0])["objects"]) > 10
+    assert found[1:] == found[:1] * 3
+
+
+def test_wp_2_11c_3_checking_and_then_expanding_places_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+    real = scatter._placement
+    monkeypatch.setattr("orss.scene.scatter._placement", lambda *a: calls.append(1) or real(*a))
+    spec = mixed_scene("count")
+    scatter._PLACEMENTS.clear()
+    assert all(p.severity is Severity.WARNING for p in scatter_problems(spec))
+    first = expand_scatter(spec)
+    sun = {"type": "angles", "solar_zenith_deg": 50, "solar_azimuth_deg": 10}
+    data = {**spec.model_dump(mode="json", by_alias=True, exclude_unset=True), "sun": sun}
+    moved = expand_scatter(SceneSpec.model_validate_json(json.dumps(data)))
+    assert len(calls) == 1  # the sun places nothing
+    assert moved.objects == first.objects
+    other = data | {"seed": 5}
+    expand_scatter(SceneSpec.model_validate_json(json.dumps(other)))
+    assert len(calls) == 2
+
+
+def test_wp_2_11c_3_a_changed_mesh_is_placed_again(tmp_path: Path) -> None:
+    narrow = placed(TREE, tmp_path)
+    wide = placed(TREE.replace("0.2", "1.2"), tmp_path)
+    assert narrow != wide

@@ -4,6 +4,7 @@
 may not. This module imports nothing heavy until a mesh's vertices are given.
 """
 
+import hashlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -32,6 +33,7 @@ class Contact:
         self._heights = points[:, 2] - points[0, 2]
         self._low = np.minimum.accumulate(points[:, :2], axis=0)
         self._high = np.maximum.accumulate(points[:, :2], axis=0)
+        self.digest = hashlib.sha256(points.astype(np.float64).tobytes()).hexdigest()
 
     def box(self, scale: float) -> tuple[tuple[float, float], tuple[float, float]]:
         """Lowest and highest corner, in the mesh's own unscaled frame, of the vertices less
