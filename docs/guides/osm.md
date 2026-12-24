@@ -104,7 +104,7 @@ over a map of the same place.
 
 ## In the Studio
 
-Choose **A place** (start page, or [Set up](studio.md)).
+**A place**, on the start page or in [Set up](studio.md):
 
 1. Choose or drop a map file (OSM XML, PBF or Overpass JSON, up to 256 MB).
 2. Find the place by a street's name, or zoom and drag the plan.
@@ -113,15 +113,13 @@ Choose **A place** (start page, or [Set up](studio.md)).
 
 ## The scene of a place, in a project
 
-A map file of a project becomes a scene and a run. No network is used. Not every step is in every interface:
+A map file of a project becomes a scene and a run, without the network:
 
 | Step | Python | HTTP API | Studio | Command line, MCP |
 |---|---|---|---|---|
 | Put a map file into the project | `keep_map` | the upload routes | yes | no |
 | Preview a box before building | `summarise_place` | the box route | yes | no |
 | Build the scene and run | `make_place_scene`, or `start_place_scene` as a job | the job `scene.from_map` | yes | no |
-
-(`orss scene new osm`, above, writes a scene file from an extract; it is not this.)
 
 <!-- run -->
 ```python
@@ -179,7 +177,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- An MCP tool or a command for the scene of a place: the command writes a scene file; Python, the job and the Studio build one in a project.
+- An MCP tool or a command for the scene of a place in a project.
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 
