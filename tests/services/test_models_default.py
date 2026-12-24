@@ -29,8 +29,10 @@ from mcp import Client
 from orss.cli.main import build_app
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services import datasets, models
+from orss.services.geometry import check_run_file
+from orss.services.geometry.run import missing_models_of
 from orss.services.projects import Workspace, create_project
-from orss.services.recipes import asset_library
+from orss.services.recipes import asset_library, recipe_document
 
 REPO = Path(__file__).parents[2]
 BBOX = "44.9993,-30.0012,45.0007,-29.9988"
@@ -200,3 +202,20 @@ def test_chips_do_not_depend_on_when_the_models_were_fetched(
 
     fetched = chips("fetched", asset_library())
     assert fetched == chips("local", AssetLibrary.open([release / "library"]))
+
+
+@pytest.mark.parametrize("recipe", ["car_park", "lawn", "container_terminal"])
+def test_simple_shapes_are_the_documents_of_before(
+    fresh: Path, recipe: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point 5: with the switch off a recipe writes what it wrote without any library, which was
+    the default before."""
+    monkeypatch.setenv("ORSS_PUBLISHED_MODELS", "off")
+    assert asset_library() is None
+    assert "type: mesh" not in recipe_document(recipe, {}, asset_library()).text
+
+
+@pytest.mark.parametrize("run", sorted(REPO.glob("examples/*.run.yaml")), ids=lambda p: p.name)
+def test_the_shipped_examples_need_no_download(fresh: Path, run: Path) -> None:
+    """Point 5: the pinned examples name no published model."""
+    assert missing_models_of(check_run_file(run)) == ()

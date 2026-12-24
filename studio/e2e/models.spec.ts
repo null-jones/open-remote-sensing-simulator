@@ -136,6 +136,7 @@ base('3D models alone: one notice, one button, one bar, then it simulates', asyn
   });
 });
 
+/** WP-2.14p, point 2. */
 base('3D models without a network: simple shapes, with Undo', async ({ page }) => {
   base.skip(!CAN_RENDER || !HAS_DATA_V1, 'needs Mitsuba and the data-v1 files');
   base.setTimeout(600_000);
