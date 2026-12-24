@@ -264,7 +264,7 @@ def test_serve_says_how_to_build_the_studio(
     (tmp_path / "none" / "index.html").write_text("<!doctype html>")
     built = CliRunner().invoke(cli, arguments)
     assert "has not been built" not in built.output
-    assert "Web Studio: http://127.0.0.1:8000/" in built.output
+    assert "Web Studio: http://127.0.0.1:0/" in built.output
 
 
 def test_copies_and_groups_are_found_where_they_are_written() -> None:

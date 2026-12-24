@@ -12,14 +12,14 @@ The page changes to **Set up**. After a short wait you see the car park in 3D. T
 
 ## 2. Get the data
 
-Above the **Simulate** button it says **This scene needs data.** Press **Get data and models**. The button also shows the size, about 143 MB. You need this once. The data are the measured colours of the materials, the sunlight, the air and the 3D models of the cars and trees.
+Above the **Simulate** button is a button **Get data and models**, with a warning mark beside it. Press the button. The button also shows the size, about 143 MB. You need this once. The data are the measured colours of the materials, the sunlight, the air and the 3D models of the cars and trees.
 
 Wait until the note has gone and **Simulate** turns green.
 
 <details markdown="1">
 <summary>The note says something else</summary>
 
-If you pressed **Get data** on the first page, the note says **Some 3D models are not here** and the button says **Get models**. Press that.
+If you pressed **Get data** on the first page, the button says **Get models**. Press that.
 
 If the download fails, press it again: it goes on where it stopped. **Use simple shapes** appears if the models cannot be reached; it draws cars as boxes and leaves out the trees.
 
