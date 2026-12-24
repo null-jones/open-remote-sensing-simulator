@@ -25,6 +25,7 @@ from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
+from orss.render.water_truth import water_depths
 from orss.scene.spec import SceneSpec
 from orss.services.geometry.camera import Camera
 
@@ -67,7 +68,8 @@ class RenderTile:
     """Transfer and truth of one window; truth arrays are ``(rows, columns[, k])``.
 
     Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int, -1 for nothing seen),
-    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (above the ground,
+    ``abundance`` (per material name), ``shadow_fraction`` (over water, of the water's surface,
+    not the bottom), ``height_m`` (above the ground,
     NaN where nothing is seen), on terrain ``ground_elevation_m``, and, if asked for,
     ``surface_reflectance`` on the transfer grid.
     """
@@ -102,6 +104,8 @@ class RenderRequest:
     shadow_splits: int = 4
     #: the noise groups are independent renders (run document ``noise_independent``)
     noise_independent: bool = False
+    #: the depth of the water under each pixel is wanted (scenes with water)
+    water_depth: bool = False
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -176,7 +180,7 @@ class RenderBackend(Protocol):
         ...
 
 
-def _tile_px(samples_per_pixel: int) -> int:
+def tile_px(samples_per_pixel: int) -> int:
     """Side of a tile; it depends on the run alone, never on the machine."""
     return max(16, min(TILE_PX, math.isqrt(_TILE_SAMPLES // samples_per_pixel)))
 
@@ -258,7 +262,7 @@ def _settings(
         noise_wavelength_nm=noise_wavelength_nm,
         samples_per_pixel=samples_per_pixel,
         seed=seed,
-        tile_size=_tile_px(samples_per_pixel),
+        tile_size=tile_px(samples_per_pixel),
     )
 
 
@@ -300,6 +304,7 @@ class _PathHistories:
             wavelength_nm=wavelength_nm,
             surface_reflectance=False,
             noise_wavelength_nm=(),
+            water_depth=False,
         )
         other.camera = render_camera(camera)
         other.renderer = copy.copy(self.renderer)
@@ -334,6 +339,12 @@ class _PathHistories:
             truth["ground_elevation_m"] = t.ground_elevation_m
         if self.request.surface_reflectance:
             truth["surface_reflectance"] = tile.surface_reflectance(self.request.wavelength_nm)
+        if self.request.water_depth and tile.on_water is not None:
+            depth, below = water_depths(
+                self.renderer, (window.row, window.column, window.rows, window.columns)
+            )
+            truth["water_depth_m"] = np.where(tile.on_water, depth, np.nan).astype(np.float32)
+            truth["water_depth_below_m"] = np.where(tile.on_water, below, np.nan).astype(np.float32)
         return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)
 
 

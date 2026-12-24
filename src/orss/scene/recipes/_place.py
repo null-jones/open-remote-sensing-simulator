@@ -1,12 +1,12 @@
 """Placing a library's assets in a recipe's scene."""
 
-import hashlib
 from collections.abc import Mapping
 from typing import Any, Literal
 
 import numpy as np
 
-from orss.errors import InvalidRecipeParameterError, RenderError
+from orss.errors import InvalidRecipeParameterError, ModelsMissingError, RenderError
+from orss.scene.recipes import roof_input
 from orss.scene.recipes._common import FOLIAGE, Document, Materials, mm, stream
 from orss.scene.recipes._roofs import roof_areas, roof_surface
 from orss.scene.recipes.assets import Asset, AssetLibrary, MapFile, used_assets
@@ -72,8 +72,6 @@ def roof_materials(
     """Procedural surfaces for an asset's roof slots that have no map, placed for an object at
     ``position`` with no turn: ``{material id: (slot names, surface)}``. A mesh that cannot be
     read, or a roof with no area large enough, keeps its plain material."""
-    from orss.render.meshio import load_mesh  # imports NumPy and the renderer's types
-
     wanted: dict[Literal["membrane", "metal"], list[str]] = {}
     for slot in asset.slots:
         kind = _ROOF_CLASSES.get(slot.material_class)
@@ -81,22 +79,29 @@ def roof_materials(
             wanted.setdefault(kind, []).append(slot.name)
     if not wanted:
         return {}
-    path = asset.levels[asset.level_for(pixel_m)].path
-    try:
-        mesh = load_mesh(path.read_bytes(), path.name)
-    except (OSError, RenderError):
-        return {}
-    face_slot = mesh.face_slot
-    if face_slot is None:
-        return {}
+    level = asset.level_for(pixel_m)
+    path = asset.levels[level].path
+    if asset.published and not path.is_file():
+        if level not in asset.roofs:  # too large for the index to carry
+            raise ModelsMissingError([asset.id], "to write this scene (its roof is read)")
+        mesh = roof_input.decode(asset.roofs[level])
+    else:
+        try:
+            read = roof_input.from_mesh(path.read_bytes(), path.name)
+        except (OSError, RenderError):
+            return {}
+        if read is None:
+            return {}
+        mesh = read
     out = {}
     for kind, names in wanted.items():
         index = [i for i, name in enumerate(mesh.slots) if name in names]
-        chosen = np.isin(face_slot, index)
+        chosen = np.isin(mesh.face_slot, index)
         areas = roof_areas(mesh.vertices, mesh.faces[chosen], position, sloped=kind == "metal")
         if not areas:
             continue
-        others = mesh.vertices[mesh.faces[~chosen]].mean(axis=1) + np.asarray(position)
+        centres = mesh.vertices[mesh.faces[~chosen]].mean(axis=1)
+        others = np.concatenate([centres, mesh.above]) + np.asarray(position)
         high = others[others[:, 2] > min(a.height_m for a in areas) + 0.4]
         units = sorted({(round(x / 3) * 3.0, round(y / 3) * 3.0) for x, y, _ in high})
         picked = stream(seed, "roof.units").permutation(len(units))[:8]
@@ -123,7 +128,7 @@ def mesh_object(
     slots = {}
     for slot in asset.slots:
         painted = paint is not None and PAINT_VARIANTS in slot.variants
-        role = paint if painted and paint else role_of(slot.material_class, asset.category)
+        role = paint if painted and paint else role_of(slot.material_class, asset.draws_as)
         slots[slot.name] = use.foliage(role) if role in FOLIAGE else use(role)
     transform: Document = {
         "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
@@ -157,8 +162,8 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
         return use.details[asset.id]
 
     def _named_map(chosen: MapFile) -> Document:
-        data, path = asset.map_bytes(chosen, use.map_max_side)
-        return {"path": path, "sha256": hashlib.sha256(data).hexdigest()}
+        digest, path = asset.map_reference(chosen, use.map_max_side)
+        return {"path": path, "sha256": digest}
 
     found: Document = {}
     for slot in asset.slots:
@@ -166,7 +171,7 @@ def _maps_of(asset: Asset, use: Materials) -> Document:
             continue
         maps = slot.maps
         item: Document = {}
-        if use.glazed(role_of(slot.material_class, asset.category)):
+        if use.glazed(role_of(slot.material_class, asset.draws_as)):
             continue  # glass reflects by its optical constants: nothing to map
         if maps.mix is not None:
             material = use.matte(role_of(maps.mix_class))
@@ -194,8 +199,8 @@ def matching(
     return [
         asset
         for asset_id, asset in sorted(library.assets.items())
-        if asset.category == category
-        and any(_named(asset_id, n) for n in names)
+        if asset.draws_as == category
+        and (asset.kind in names if asset.plays else any(_named(asset_id, n) for n in names))
         and asset.suits(pixel_m)
     ]
 
@@ -247,3 +252,9 @@ def references(objects: Mapping[str, Mapping[str, Any]], library: AssetLibrary) 
     if len(lines) > 50:  # the document holds 50 references
         lines = [*lines[:49], f"and {len(lines) - 49} more: see assets/*/*/ATTRIBUTION.md"]
     return lines
+
+
+def road_label(asset: str) -> str:
+    """The semantic class of a road or yard vehicle by its asset id: trucks and trailers apart
+    from cars, vans, pickups and fork-lifts."""
+    return "truck" if asset.startswith(("truck_", "trailer_")) else "vehicle"

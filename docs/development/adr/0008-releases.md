@@ -60,7 +60,8 @@ Python 3.12.16 (the relocatable build mise installs), the packages of `uv.lock` 
   into a signed application.
 - The flat site preview ran from the moved folder in 22 s of CPU, with an empty atmosphere cache.
 - The same folder as a macOS disk image with LZMA came to 187 MB, more than the plain archive. Unexplained; WP-2.14g
-  compares the formats and takes the smallest.
+  compares the formats and takes the smallest. (It did: the volume's format was the cause,
+  [releases.md](../releases.md#the-macos-application).)
 - pyarrow is 126 MB of the total. WP-2.14c leaves out its Flight and S3 parts, each a library that only its own binding
   links. Its Substrait part stays: pyarrow's core links it, and without it pyarrow does not import.
 - **Built by WP-2.14c** (macOS arm64): 386 MB unpacked, 121 MB as tar.gz. The build fails above 135 MB compressed or
@@ -81,7 +82,8 @@ A new command, `orss studio`, is what the icon runs. It:
 - keeps running until **Quit ORSS** in the Studio, which says so if a job is still running.
 
 On macOS the application has no Dock icon, and refuses to run from the disk image or a translocated path, asking to be
-moved to Applications first: the running jobs need a path that stays.
+moved to Applications first: the running jobs need a path that stays. (Built in WP-2.14g, unsigned:
+[releases.md](../releases.md#the-macos-application).)
 
 The server finds the Studio's pages only in a checkout (`app.py:68`). The pages (1.5 MB) go into the `orss` wheel as
 `orss/studio_dist`, so PyPI users get them too.
@@ -270,6 +272,9 @@ Studio's packages, and GitHub's immutable releases, so that a published file can
 
 `.github/workflows/release.yml` runs **only when a tag `v*` is pushed**. No schedule. All actions are pinned to a
 commit, as in `ci.yml`.
+
+**Changed by WP-2.14f:** the workflow is started by hand, with a version and a dry-run switch, and no tag starts it.
+What it does in fact is in [releases.md](../releases.md#the-release-workflow).
 
 | Step | Machines | Minutes (Guess) |
 |---|---|---|

@@ -19,7 +19,7 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
 from orss.services.geometry.models import GeometryReport, Qualities, QualityCheck, RunSummary
-from orss.services.geometry.plan import draw_plan, ground_shapes
+from orss.services.geometry.plan import draw_plan, ground_shapes, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.material_classes import class_catalog
@@ -70,7 +70,8 @@ class RunCheck:
         ground = self.bundle.scene.ground.semantic_class
         note = None if self.terrain is None else "terrain not drawn; shadows as if flat"
         layers = ground_shapes(self.bundle.scene)
-        return draw_plan(items, camera, sun, self.geometry, ground, layers, note)
+        water = self.bundle.scene.water
+        return draw_plan(items, camera, sun, self.geometry, ground, layers, note, water)
 
     def brief(self) -> dict[str, object]:
         """The few facts of the summary that say whether the picture is the intended one,
@@ -152,6 +153,9 @@ def check_run(
         scatter_ids=tuple(bundle.scene.scatter),
         terrain=terrain,
     )
+    if (water := bundle.scene.water) is not None:
+        said = (*geometry.notes, water_sentence(water))
+        geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
     warnings = (*bundle.warnings, *_sharpness(bundle))
     return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)
@@ -233,6 +237,18 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     return with_disk_warning(check, default_output_dir(run_path))
 
 
+def _missing_models(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]:
+    # Imported here: the services of the models are not needed to read a run.
+    from orss.services.models import missing_model_issues
+
+    return missing_model_issues(scene, scene_dir)
+
+
+def missing_models_of(check: RunCheck) -> tuple[Issue, ...]:
+    """The ``missing_models`` issue of a checked run, or nothing."""
+    return _missing_models(check.bundle.scene, check.scene_dir)
+
+
 def with_disk_warning(check: RunCheck, output: str | os.PathLike[str]) -> RunCheck:
     """``check`` with a warning if ``output``'s disk is too full for the full run."""
     # Imported here: the run services load the renderer's modules.
@@ -274,11 +290,14 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     from orss.services.run.product import PREVIEW_POSSIBLE, product_issues
 
     materials = materials_needed_problem(check)
+    models = " ".join(i.message for i in missing_models_of(check))
 
     def quality(preview: bool) -> QualityCheck:
         refused = product_issues(check.bundle, preview=preview)
         if refused:
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
+        if models:
+            return QualityCheck(can_run=False, reason=models)
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
         if spectra := spectra_issues(check.bundle, preview=preview):
@@ -355,6 +374,10 @@ def check_project_run(
     base_dir = Path(root) / "documents"
     bounds, unreadable = read_mesh_extents(scene, base_dir, "scenes")
     tables, wrong = read_tables(scene, base_dir, "scenes")
+    if unreadable and scene.scatter:
+        missing = _missing_models(scene, base_dir / "scenes")
+        if missing:
+            raise SpecValidationError(list(missing))
     if wrong or (unreadable and scene.scatter):
         raise SpecValidationError([*unreadable, *wrong])
     bundle = RunBundle(

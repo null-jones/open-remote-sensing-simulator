@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { POLL } from '../lib/poll';
 import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
-import { GetData } from '../getdata/GetData';
+import { DataInfo, GetData } from '../getdata/GetData';
+import { useNeeded, useRunScene } from '../getdata/models';
 import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
@@ -22,7 +23,7 @@ import {
 } from './geometry';
 import { PATCH_M } from './patch';
 import { Simulated } from './Simulated';
-import { Stage, type Mode, type Overlay, type View } from './stage';
+import { legendNames, Stage, WATER, type Mode, type Overlay, type View } from './stage';
 import './view3d.css';
 
 type Source = { kind: 'scene' | 'run'; name: string };
@@ -303,6 +304,8 @@ function Scene3D({
   });
 
   const data = info.data;
+  const ofRun = useRunScene(slug, source.kind === 'run' ? source.name : undefined);
+  const { lacking } = useNeeded(slug, source.kind === 'run' ? ofRun : source.name);
   const boxes = data?.objects.filter((o) => o.simplified).length ?? 0;
   const error = broken ?? info.error ?? model.error;
   const loading = !noWebGL && !error && (!data || drawn?.split(' ')[0] !== data.revision);
@@ -377,6 +380,14 @@ function Scene3D({
             </About>
           </span>
         )}
+        {lacking && (
+          <span className="view3d-mark warning">
+            Models missing
+            <span className="ui">
+              <DataInfo kinds={[]} lacking={lacking} />
+            </span>
+          </span>
+        )}
         {data?.material_notice && (
           <>
             <span className="view3d-mark warning">
@@ -385,10 +396,12 @@ function Scene3D({
                 <p>{data.material_notice}</p>
               </About>
             </span>
-            <span className="ui view3d-get">
-              <GetData kinds={['spectra']} />
-            </span>
           </>
+        )}
+        {(data?.material_notice || lacking) && (
+          <span className="ui view3d-get">
+            <GetData kinds={data?.material_notice ? ['spectra'] : []} lacking={lacking} />
+          </span>
         )}
         {flagged > 0 && !open && (
           <button type="button" className="view3d-mark warning" onClick={() => setWanted(true)}>
@@ -488,7 +501,7 @@ function Scene3D({
             data-detail={drawn?.endsWith('coarse') ? 'first' : drawn && 'full'}
             tabIndex={0}
             role="application"
-            aria-label={`3D view of ${kindLabel} ${label}. Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. Details lists what is there.`}
+            aria-label={`3D view of ${kindLabel} ${label}.${waterSentence(info.data)} Arrows turn, Shift with arrows moves, plus and minus zoom, R resets, T looks from above, S looks from the sensor, brackets step through the objects. Details lists what is there.`}
             onKeyDown={keys}
           />
           {overlay && data && !error && !noWebGL && <Compass overlay={overlay} view={view} />}
@@ -630,6 +643,24 @@ function Details(props: {
   const scene = info.scene;
   const open = (object: string) =>
     `${projectHref(slug, 'documents', 'scene', scene)}?object=${encodeURIComponent(object)}`;
+  if (selected.startsWith(`${WATER}:`) && info.water) {
+    const depth = Number(selected.slice(WATER.length + 1));
+    const zone = info.water.zones.find((z) => z.depth_m === depth) ?? info.water.zones[0]!;
+    return (
+      <section aria-label="Selected" className="view3d-selected">
+        <h2>Water, {depth} m deep</h2>
+        <dl>
+          <dt>Bottom</dt>
+          <dd>{zone.material}</dd>
+          <dt>Colour</dt>
+          <dd>
+            <Swatch colour={zone.colour} reason={zone.no_colour} />
+          </dd>
+        </dl>
+        <Link to={projectHref(slug, 'documents', 'scene', scene)}>Show in document</Link>
+      </section>
+    );
+  }
   if (selected === 'ground')
     return (
       <section aria-label="Selected" className="view3d-selected">
@@ -721,6 +752,14 @@ function texel(t: Info['textures'][number]) {
 }
 
 /** What the preview button tells about this scene, beyond what it is. */
+/** The water, for those who cannot see it. */
+function waterSentence(info: Info | undefined): string {
+  if (!info?.water) return '';
+  const depths = [...new Set(info.water.zones.map((z) => z.depth_m))].sort((a, b) => a - b);
+  const where = info.water.outline ? 'inside its outline' : 'everywhere';
+  return ` Water ${where}, ${depths.join(', ')} m deep.`;
+}
+
 function AboutScene({ info }: { info: Info }) {
   const { sun, ground } = info;
   return (
@@ -805,14 +844,7 @@ function Side(props: {
   const matches = objects.filter((o) =>
     `${o.id} ${o.semantic_class} ${o.material}`.toLowerCase().includes(wanted),
   );
-  const colours =
-    info && mode !== 'natural'
-      ? legend(
-          mode === 'class'
-            ? [...objects.map((o) => o.semantic_class), info.ground.semantic_class]
-            : [...objects.map((o) => o.material), info.ground.material],
-        )
-      : undefined;
+  const colours = info && mode !== 'natural' ? legend(legendNames(info, mode)) : undefined;
   const flagged = objects.filter((o) => o.problems.length).length;
   return (
     <aside className="view3d-side" aria-label="What is in the scene">

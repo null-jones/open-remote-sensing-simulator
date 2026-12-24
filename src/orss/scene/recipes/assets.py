@@ -2,7 +2,11 @@
 
 A library is one or more directories laid out as ``<category>/<id>/asset.yaml`` (the Open
 Remote Sensing Assets repository). The user configures it; it is never named by a document or
-by a client of the server. A scene document refers to a mesh by a relative path beside itself,
+by a client of the server. Several may be named, for example private ones; an id that two of
+them give to different models is refused. The published models
+(:mod:`orss.scene.recipes.published`) come last: the user's own model of an id wins.
+
+A scene document refers to a mesh by a relative path beside itself,
 so the recipes write ``assets/<category>/<id>/<level>.glb`` and :func:`install_assets` copies
 those files there, each checked against the SHA-256 of its manifest, with the asset's
 attribution.
@@ -20,14 +24,15 @@ import re
 import secrets
 import stat
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Protocol
 
 import yaml
 
 from orss import _os
-from orss.errors import AssetLibraryError
+from orss.errors import AssetLibraryError, DuplicateModelError, ModelsMissingError
+from orss.scene.recipes.library_roles import read_roles
 
 CATEGORIES = ("vehicles", "vegetation", "infrastructure", "buildings", "containers", "ships")
 MAX_MANIFEST_BYTES = 256 * 1024
@@ -66,6 +71,8 @@ class MapFile:
 
     path: Path
     sha256: str
+    side: int = 0
+    """The longer side in pixels where it is known without the file, else 0."""
 
 
 @dataclass(frozen=True)
@@ -92,6 +99,8 @@ class Level:
     sha256: str
     triangles: int = 0
     """The manifest's ``triangle_count``; 0 if it gives none."""
+    bytes: int = 0
+    """Size of the file."""
 
 
 @dataclass(frozen=True)
@@ -115,6 +124,19 @@ class Asset:
     """The finest pixel when drawn with its maps, if the manifest says."""
     missing_maps: tuple[str, ...] = ()
     """Map files the manifest names that are not in the library."""
+    published: bool = field(default=False, compare=False)
+    """From the published index: its files may still have to be fetched."""
+    roofs: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    """A published model's roof input by level (:class:`~.model_index.RoofInput`)."""
+    plays: str = ""
+    """The built-in category it stands in for, if its library marks its own category."""
+    kind: str = ""
+    """With ``plays``: which of those it is (:class:`~.library_roles.Role`)."""
+
+    @property
+    def draws_as(self) -> str:
+        """The built-in category the recipes treat it as."""
+        return self.plays or self.category
 
     def level_for(self, pixel_m: float) -> str:
         """``L1`` for airborne pixels, ``L0`` for coarse ones, whichever of them exists;
@@ -123,7 +145,7 @@ class Asset:
         # it covers more: on a grove, 6 % more pixels of tree, 2 to 4 % more shadow and red
         # 2 to 4 % darker than L1. It is in the means, so no pixel size averages it away
         # (docs/guides/recipes.md). L1 costs about a sixth more CPU time there.
-        fine = self.category == "vegetation" or pixel_m <= AIRBORNE_PIXEL_M
+        fine = self.draws_as == "vegetation" or pixel_m <= AIRBORNE_PIXEL_M
         order = ("L1", "L0") if fine else ("L0", "L1")
         return next(name for name in order if name in self.levels)
 
@@ -154,7 +176,7 @@ class Asset:
         if max_side is None:
             return False
         return any(
-            _png_side(chosen.path) > max_side
+            (chosen.side or _png_side(chosen.path)) > max_side
             for slot in self.slots
             if slot.maps
             for chosen in (slot.maps.mix, slot.maps.brightness)
@@ -194,6 +216,21 @@ class Asset:
             data, name = _scaled(data, name, max_side)
         return data, f"{self.folder()}/maps/{name}"
 
+    def map_reference(self, chosen: MapFile, max_side: int | None) -> tuple[str, str]:
+        """``(SHA-256, document path)`` of a map. A published map that is not here yet is named
+        by the index, unless it has to be scaled down.
+
+        Raises:
+            ModelsMissingError: it has to be scaled and is not here.
+            AssetLibraryError: as :meth:`map_bytes`.
+        """
+        if self.published and not chosen.path.is_file():
+            if max_side is None or chosen.side <= max_side:
+                return chosen.sha256, f"{self.folder()}/maps/{chosen.path.name}"
+            raise ModelsMissingError([self.id], "to scale its maps down (map_max_side)")
+        data, path = self.map_bytes(chosen, max_side)
+        return hashlib.sha256(data).hexdigest(), path
+
     def reference(self) -> str:
         """The attribution as one line of a document's references."""
         who = self.author or "made for Open Remote Sensing Assets"
@@ -203,32 +240,49 @@ class Asset:
 
 @dataclass(frozen=True)
 class AssetLibrary:
-    """The usable assets of the configured directories; the first that has an id wins."""
+    """The usable assets of the configured directories."""
 
     assets: Mapping[str, Asset]
+    shadowed: Mapping[str, Asset] = field(default_factory=dict)
+    """Published models under an id the user's own library has for another: no recipe draws
+    them, but a scene written without that library still names their meshes."""
 
     @classmethod
-    def open(cls, directories: Iterable[str | os.PathLike[str]]) -> "AssetLibrary":
+    def open(
+        cls, directories: Iterable[str | os.PathLike[str]], *, required: bool = True
+    ) -> "AssetLibrary":
         """Read the manifests under each directory.
+
+        ``required``: whether having no asset at all is an error.
 
         Raises:
             AssetLibraryError: a directory that does not exist, a manifest that cannot be read,
                 or no asset with geometry anywhere.
+            DuplicateModelError: two folders, or two categories, give one id to different
+                models (the same manifest and attribution twice is one model).
         """
         found: dict[str, Asset] = {}
+        where: dict[str, Path] = {}
         roots = [Path(d) for d in directories]
         for root in roots:
             if not root.is_dir():
                 raise AssetLibraryError(f"the asset library {root} is not a directory")
             root = root.resolve()
-            for category in CATEGORIES:
+            roles = read_roles(root, CATEGORIES)
+            for category in (*CATEGORIES, *sorted(roles)):
                 for manifest in sorted((root / category).glob("*/asset.yaml")):
                     asset = _read(root, manifest)
-                    if asset is not None and asset.id not in found:
-                        found[asset.id] = asset
+                    if asset is None:
+                        continue
+                    if role := roles.get(category):
+                        asset = replace(asset, plays=role.plays, kind=role.kind)
+                    if asset.id not in found:
+                        found[asset.id], where[asset.id] = asset, manifest.parent
                         if len(found) > MAX_ASSETS:
                             raise AssetLibraryError(f"more than {MAX_ASSETS} assets")
-        if not found:
+                    elif asset.tag != found[asset.id].tag:
+                        raise DuplicateModelError(asset.id, where[asset.id], manifest.parent)
+        if not found and required:
             names = ", ".join(str(r) for r in roots)
             raise AssetLibraryError(
                 f"no asset with its geometry under {names}; give the 'assets' directory of the "
@@ -236,19 +290,28 @@ class AssetLibrary:
             )
         return cls(found)
 
+    def over(self, published: "AssetLibrary") -> "AssetLibrary":
+        """These assets, and those of ``published`` whose id they lack."""
+        both = self.assets.keys() & published.assets.keys()
+        return AssetLibrary(
+            {**published.assets, **self.assets},
+            {i: published.assets[i] for i in sorted(both)},
+        )
+
     def drawn(self, maps: bool, map_max_side: int | None = None) -> "AssetLibrary":
         """The library for a scene drawn with the assets' maps or without them: with maps,
         an asset's ``finest_pixel_maps_m`` is the finest pixel it is judged by, unless
         ``map_max_side`` scales its maps down, which was not rated."""
         if not maps:
             return self
-        return AssetLibrary(
-            {
+        return replace(
+            self,
+            assets={
                 asset_id: replace(a, finest_pixel_m=a.finest_pixel_maps_m)
                 if a.finest_pixel_maps_m is not None and not a.shrinks_maps(map_max_side)
                 else a
                 for asset_id, a in self.assets.items()
-            }
+            },
         )
 
     def get(self, asset_id: str, pixel_m: float) -> Asset | None:
@@ -356,8 +419,39 @@ def _scaled(data: bytes, name: str, side: int) -> tuple[bytes, str]:
     return out.getvalue(), f"{name.removesuffix('.png')}.{side}.png"
 
 
+class _Files(Protocol):
+    """Where the files of an asset are looked up: on disk, or in the published index."""
+
+    def has(self, path: Path) -> bool: ...
+
+    def size(self, path: Path) -> int: ...
+
+    def side(self, path: Path) -> int: ...
+
+    def attribution(self, path: Path) -> bytes | None: ...
+
+
+@dataclass(frozen=True)
+class _Disk:
+    root: Path
+
+    def has(self, path: Path) -> bool:
+        return _plain_file(self.root, path)
+
+    def size(self, path: Path) -> int:
+        return path.stat().st_size
+
+    def side(self, path: Path) -> int:
+        return 0
+
+    def attribution(self, path: Path) -> bytes | None:
+        if not self.has(path) or self.size(path) > MAX_MANIFEST_BYTES:
+            return None
+        return path.read_bytes()
+
+
 def _map_file(
-    root: Path, directory: Path, value: object, field: str, missing: list[str]
+    files: _Files, directory: Path, value: object, field: str, missing: list[str]
 ) -> MapFile | None:
     """The one map of a ``maps`` list; ``None`` if it is not one map or its file is not there."""
     if not isinstance(value, list):
@@ -372,8 +466,8 @@ def _map_file(
     if relative.is_absolute() or _MAP_NAME.fullmatch(relative.name) is None:
         raise _FieldError(f"{field}.0.file", "must be a relative path to a .png")
     path = directory.joinpath(*relative.parts)
-    if _plain_file(root, path):
-        return MapFile(path, digest)
+    if files.has(path):
+        return MapFile(path, digest, files.side(path))
     missing.append(relative.as_posix())
     return None
 
@@ -385,17 +479,17 @@ def _limit(value: object, field: str) -> float:
 
 
 def _slot_maps(
-    root: Path, directory: Path, value: object, where: str, missing: list[str]
+    files: _Files, directory: Path, value: object, where: str, missing: list[str]
 ) -> SlotMaps | None:
     detail = _mapping(value, where)
     kind = detail.get("kind")
     if kind == "brightness":
-        found = _map_file(root, directory, detail.get("maps"), f"{where}.maps", missing)
+        found = _map_file(files, directory, detail.get("maps"), f"{where}.maps", missing)
         limit = _limit(detail.get("limit"), f"{where}.limit")
         return None if found is None else SlotMaps(brightness=found, limit=limit)
     if kind != "mix":
         raise _FieldError(f"{where}.kind", "must be 'brightness' or 'mix'")
-    mix = _map_file(root, directory, detail.get("maps"), f"{where}.maps", missing)
+    mix = _map_file(files, directory, detail.get("maps"), f"{where}.maps", missing)
     if mix is None:
         return None
     mix_class = str(detail.get("mix_class", ""))
@@ -403,12 +497,12 @@ def _slot_maps(
     if extra is None:
         return SlotMaps(mix=mix, mix_class=mix_class)
     second = _mapping(extra, f"{where}.brightness")
-    shade = _map_file(root, directory, second.get("maps"), f"{where}.brightness.maps", missing)
+    shade = _map_file(files, directory, second.get("maps"), f"{where}.brightness.maps", missing)
     limit = _limit(second.get("limit"), f"{where}.brightness.limit")
     return SlotMaps(mix, mix_class, shade, 0.0 if shade is None else limit)
 
 
-def _slot(value: object, number: int, root: Path, directory: Path, missing: list[str]) -> Slot:
+def _slot(value: object, number: int, files: _Files, directory: Path, missing: list[str]) -> Slot:
     where = f"slots.{number}"
     entry = _mapping(value, where)
     name, material = str(entry.get("name", "")), str(entry.get("material_class", ""))
@@ -427,11 +521,11 @@ def _slot(value: object, number: int, root: Path, directory: Path, missing: list
     detail = entry.get("detail")
     maps = None
     if detail is not None and not material.startswith(LEAF_CLASSES):
-        maps = _slot_maps(root, directory, detail, f"{where}.detail", missing)
+        maps = _slot_maps(files, directory, detail, f"{where}.detail", missing)
     return Slot(name, material, tuple(map(str, variants)), maps)
 
 
-def _levels(root: Path, directory: Path, value: object) -> dict[str, Level]:
+def _levels(files: _Files, directory: Path, value: object) -> dict[str, Level]:
     """The levels whose geometry is there."""
     out = {}
     for name, entry in _mapping(value, "levels").items():
@@ -441,13 +535,15 @@ def _levels(root: Path, directory: Path, value: object) -> dict[str, Level]:
         if _SHA256.fullmatch(digest) is None:
             raise _FieldError(f"levels.{name}.sha256", "must be 64 hexadecimal digits")
         path = directory.joinpath(*relative.parts)
-        if name in ("L0", "L1") and not relative.is_absolute() and _plain_file(root, path):
+        if name in ("L0", "L1") and not relative.is_absolute() and files.has(path):
             count = level.get("triangle_count", 0)
-            out[name] = Level(path, digest, count if type(count) is int and count > 0 else 0)
+            out[name] = Level(
+                path, digest, count if type(count) is int and count > 0 else 0, files.size(path)
+            )
     return out
 
 
-def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
+def _asset(files: _Files, directory: Path, data: bytes) -> Asset | None:
     loaded = _mapping(load_manifest(data), "the manifest")
     version = loaded.get("schema_version")
     if type(version) is not int or version != MANIFEST_VERSION:
@@ -457,7 +553,7 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         raise _FieldError("id", "must be the directory's name, of a-z, 0-9 and '_'")
     if category != directory.parent.name:
         raise _FieldError("category", "must be the name of the directory above the asset's")
-    levels = _levels(root, directory, loaded.get("levels"))
+    levels = _levels(files, directory, loaded.get("levels"))
     if not levels:
         return None
     size = _mapping(loaded.get("dimensions_m"), "dimensions_m")
@@ -483,8 +579,8 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
             "is needed for a model from elsewhere; only kind 'generated' without a "
             "source_url may leave it empty",
         )
-    attribution = directory / "ATTRIBUTION.md"
-    if not _plain_file(root, attribution) or attribution.stat().st_size > MAX_MANIFEST_BYTES:
+    attribution = files.attribution(directory / "ATTRIBUTION.md")
+    if attribution is None:
         raise _FieldError(
             "ATTRIBUTION.md",
             f"must be a file (not a link) of at most {MAX_MANIFEST_BYTES} bytes beside asset.yaml",
@@ -497,9 +593,9 @@ def _asset(root: Path, directory: Path, data: bytes) -> Asset | None:
         height_m=_size(size.get("height_m"), "dimensions_m.height_m"),
         finest_pixel_m=None if finest is None else _size(finest, "finest_pixel_m"),
         finest_pixel_maps_m=None if fine is None else _size(fine, "finest_pixel_maps_m"),
-        slots=tuple(_slot(entry, n, root, directory, missing) for n, entry in enumerate(slots)),
+        slots=tuple(_slot(entry, n, files, directory, missing) for n, entry in enumerate(slots)),
         levels=levels,
-        attribution=attribution.read_bytes(),
+        attribution=attribution,
         manifest=data,
         missing_maps=tuple(missing),
         author=author,
@@ -514,7 +610,7 @@ def _read(root: Path, manifest: Path) -> Asset | None:
     try:
         if not _plain_file(root, manifest) or manifest.stat().st_size > MAX_MANIFEST_BYTES:
             raise _FieldError("asset.yaml", f"is a link or larger than {MAX_MANIFEST_BYTES} bytes")
-        return _asset(root, manifest.parent, manifest.read_bytes())
+        return _asset(_Disk(root), manifest.parent, manifest.read_bytes())
     except _FieldError as exc:
         raise AssetLibraryError(f"{name}: {exc}") from None
     except OSError as exc:
@@ -532,10 +628,22 @@ def used_assets(document: Mapping[str, Any], library: AssetLibrary) -> dict[str,
         parts = path.split("/")
         if geometry.get("type") != "mesh" or len(parts) != 4 or parts[0] != PREFIX:
             continue
-        asset = library.assets.get(parts[2].partition(".")[0])
-        if asset is not None and path in (asset.mesh_path(n) for n in asset.levels):
-            out[path] = asset
+        model_id = parts[2].partition(".")[0]
+        for asset in (library.assets.get(model_id), library.shadowed.get(model_id)):
+            if asset is not None and path in (asset.mesh_path(n) for n in asset.levels):
+                out[path] = asset
+                break
     return dict(sorted(out.items()))
+
+
+def is_beside(document: Mapping[str, Any], directory: Path, relative: str, asset: Asset) -> bool:
+    """Whether the mesh ``relative`` of ``asset``, its manifest, its credit and the maps the
+    document names of it are all under ``directory``. A model counts as there only then, so
+    that no picture is made of one without its credit."""
+    folder = PurePosixPath(relative).parent
+    paths = [relative, str(folder / "asset.yaml"), str(folder / "ATTRIBUTION.md")]
+    paths += [p for p in _map_paths(document) if p.startswith(f"{asset.folder()}/maps/")]
+    return all((directory / p).is_file() for p in paths)
 
 
 def _map_paths(document: Mapping[str, Any]) -> list[str]:
@@ -603,8 +711,29 @@ def _put(target: Path, data: bytes, name: str) -> bool:
         _os.remove_file(part, missing_ok=True)
 
 
+def _sources(asset: Asset, level: str, paths: list[str]) -> list[Path] | None:
+    """The files ``level`` and the maps at ``paths`` are read from, if any is not there."""
+    needed = [asset.levels[level].path]
+    for path in paths:
+        name = path.rsplit("/", 1)[1]
+        scaled = _SCALED.fullmatch(name)
+        base = f"{scaled[1]}.png" if scaled else name
+        needed += [
+            chosen.path
+            for slot in asset.slots
+            if slot.maps
+            for chosen in (slot.maps.mix, slot.maps.brightness)
+            if chosen is not None and chosen.path.name == base
+        ]
+    return needed if any(not p.is_file() for p in needed) else None
+
+
 def install_assets(
-    document: Mapping[str, Any], library: AssetLibrary, directory: str | os.PathLike[str]
+    document: Mapping[str, Any],
+    library: AssetLibrary,
+    directory: str | os.PathLike[str],
+    *,
+    skip_missing: bool = False,
 ) -> list[str]:
     """Copy the meshes ``document`` names, their manifests and attributions, beside it.
 
@@ -612,24 +741,34 @@ def install_assets(
     looked at before anything is written; a file that is there and differs, or a link on the
     way, is refused. Each file appears whole or not at all, so two runs may do this at once.
 
+    A published model that has not been fetched is left out with ``skip_missing``, whole; a
+    model whose files are all beside the document already needs none.
+
     Returns:
         The relative paths written (files already there with the same bytes are left alone).
 
     Raises:
+        ModelsMissingError: a model has not been fetched and ``skip_missing`` is false.
         AssetLibraryError: see above, a source that does not match its manifest, or a target
             that cannot be written.
     """
     base = Path(directory)
     wanted: dict[str, bytes] = {}
+    missing: list[str] = []
     for relative, asset in used_assets(document, library).items():
         level = PurePosixPath(relative).stem.upper()
         folder = PurePosixPath(relative).parent
+        paths = [p for p in _map_paths(document) if p.startswith(f"{asset.folder()}/maps/")]
+        if asset.published and _sources(asset, level, paths) is not None:
+            if not is_beside(document, base, relative, asset):
+                missing.append(asset.id)
+            continue
         wanted[relative] = _source(asset, level)
         # a run reads title, author, licence and source from the manifest beside the mesh
         wanted[str(folder / "asset.yaml")] = asset.manifest
         wanted[str(folder / "ATTRIBUTION.md")] = asset.attribution
-        for path in _map_paths(document):
-            if path.startswith(f"{asset.folder()}/maps/") and path not in wanted:
+        for path in paths:
+            if path not in wanted:
                 found = asset.map_file(path.rsplit("/", 1)[1])
                 if found is not None and found[1] == path:
                     wanted[path] = found[0]
@@ -640,10 +779,13 @@ def install_assets(
                             "pixels (box filter) from the asset library's by Open Remote "
                             "Sensing Simulator.\n"
                         ).encode()
+    if missing and not skip_missing:
+        raise ModelsMissingError(missing, "for this scene")
     written = []
     try:
         to_write = []
-        for relative, data in wanted.items():
+        # the meshes last: when one appears, everything it is drawn with is there
+        for relative, data in sorted(wanted.items(), key=lambda w: w[0].endswith(".glb")):
             current = base
             for part in relative.split("/"):
                 current = current / part

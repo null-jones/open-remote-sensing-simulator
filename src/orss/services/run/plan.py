@@ -51,7 +51,6 @@ from orss.services.run.estimate import (
     PreviewSettings,
     RunEstimate,
     estimate_run,
-    memory_beside_renderer,
     run_blur,
     run_camera,
     traced_camera,
@@ -178,8 +177,10 @@ class RunPlan:
     @property
     def diffuse_limit(self) -> float | None:
         """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
-        glass or metal, so that other scenes keep the same bytes (ADR-0004)."""
-        return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
+        glass, metal or water, which mirror the sun, so that other scenes keep the same bytes
+        (ADR-0004, ADR-0009)."""
+        mirrors = self.scene.materials.has_specular or self.scene.water is not None
+        return DIFFUSE_LIMIT_SR if mirrors else None
 
 
 def _without_seating(scene: dict[str, Any]) -> None:
@@ -712,6 +713,10 @@ def plan_run(
         raise SpecValidationError(thermal)
     scene = bundle.expanded_scene
     scene_dir = run.scene.path.rpartition("/")[0]
+    from orss.services.models import missing_model_issues
+
+    if missing := missing_model_issues(bundle.scene, base / scene_dir):
+        raise SpecValidationError(list(missing))
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()
     warnings: list[Issue] = list(bundle.warnings)
@@ -793,7 +798,7 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + memory_beside_renderer(traced_image.rows * traced_image.columns),
+        memory_bytes=traced + estimate.beside_bytes,
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

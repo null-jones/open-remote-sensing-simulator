@@ -67,6 +67,9 @@ BlendPart.brightness
 BlendPart.class_id
 BlendPart.material
 BlendPart.share
+BottomZoneSpec.areas
+BottomZoneSpec.depth_m
+BottomZoneSpec.material
 Box.size_m
 Box.type
 Brightness.cv
@@ -78,6 +81,8 @@ ClassSpectrum.draw
 ClassSpectrum.type
 Cluster.contrast
 Cluster.scale_m
+ConstantDepth.depth_m
+ConstantDepth.type
 ConstantSpectrum.type
 ConstantSpectrum.value
 CracksLayer.area_fraction
@@ -488,6 +493,14 @@ Transform.scale
 Transform.translation_m
 WarpSpec.amplitude_m
 WarpSpec.scale_m
+WaterBody.bottom
+WaterBody.level_m
+WaterBody.outline
+WaterBody.preset
+WaterBottom.depth
+WaterBottom.material
+WaterBottom.zones
+WaterOutline.areas
 WeightedMaterial.material
 WeightedMaterial.weight
 WidthLine.points_m

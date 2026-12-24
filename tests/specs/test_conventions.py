@@ -35,6 +35,7 @@ DIMENSIONLESS = {
     "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
+    "pattern_seed",  # which specimen of a sensor (WP-2.15d)
     "columns",
     "rows",
     "instance_id",
@@ -84,12 +85,15 @@ DIMENSIONLESS = {
     "maritime_share",
     "empty_share",
     "uk_share",
+    "ship_share",
+    "quay_share",
     "offset_share",
     "f_number",
     "min",
     "max",
     "car_park",
     "lawn",
+    "terminal",
     "train",
     "val",
     "test",

@@ -1,6 +1,83 @@
 # Large pictures without a scratch file for the whole image (WP-1.17): plan
 
-Status: proposal, 2026-12-22, against main 3e5207f. No production code yet.
+Status: proposal, 2026-12-22, against main 3e5207f. Steps 1 to 6 are built.
+
+**What changed while building steps 2 to 4** (against main 1092a831; sections below are as
+proposed):
+
+- **Which runs stream**: only those above 8 GB of scratch *and* with stated `surroundings`, no
+  blur, and `radiance` among the outputs (the picture is read back from it). The plan's "or
+  `surroundings` is given" would have changed the bytes of small runs.
+- **Blocks** are a tile's rows by 256 columns, the detector's column group, not full-width strips.
+- **Per-pixel views** (WP-1.14d): the view assembler and the view layers work block by block
+  (`pixel_geometry` takes the columns too). No change to the design.
+- **Keyed noise groups** (WP-1.10h): the noise estimate is made per block from the tile's groups.
+- **Still held for every pixel**: the accumulator's two masks, which pixels are in shadow and
+  the 8-bit picture, 8 bytes in all.
+- **The plan's memory** counts the blocks in work, the pixels' 8 bytes and the chunks a block
+  leaves unfinished: a row of them for each layer whose chunk side does not divide the block's
+  rows (for every layer of a blurred run, whose rows are written in runs of any length).
+- **Reading back** (picture, noise figures, glints, first-pass error) follows the chunks, so
+  each is decoded once a pass.
+- **Peak memory, measured** (step 4; 2048 columns, 3 bands, 8 samples, macOS footprint):
+  1.85 GB at 1024 rows, 2.0 GB at 4096 rows. A block is assembled a few rows at a time, as a
+  strip is; a whole block at once peaked near 3.7 GB.
+- **Step 5**: the environment must exist before the first block, because the view assembler and
+  the noise factors are made from it. The first pass returns a named set of means (ADR-0007).
+  It covers the frame only, and `surroundings` is no longer needed to stream.
+
+**The frozen first pass, checked before building** (384 x 384 pixels, run at 16 samples; largest
+`|dL/L|` over every third pixel each way and 3 bands against today's assembly; one first pass
+each; scenes: a dark ground with a bright slab and an elevation file ending inside the frame, so
+that 38 % of the pixels are missing; glass on 150 patches of 0.6 m and on 12 of 4 m, sun
+overhead):
+
+| First pass | missing pixels | small glass | large glass |
+|---|---|---|---|
+| 48 px x 16 (37 k samples) | 3.9e-5 | 6.6e-3 | 4.0e-3 |
+| 112 px x 16 (201 k) | 3.0e-6 | 2.9e-3 | 1.2e-3 |
+| full frame x 4 (590 k) | 1.3e-5 | 1.5e-4 | 2.0e-5 |
+
+Missing pixels do no harm (and a run refuses a frame that reaches past its elevation file, so
+they are rare). Glass does: `K_dir` is clipped at 1/pi pixel by pixel, and a coarse pixel that
+holds some glass is clipped more than the fine pixels it stands for, so less is removed. So a
+scene with glass or metal gets its **first pass at full size and 4 samples** (small glass
+against a 64-sample run: 1.7e-4), every other scene the reduced pass of section 3. The bound
+of section 3 was never below what was observed; on those scenes it was 3 to 4 times that, but
+this is not a margin to count on (below).
+
+**The reported bound** is the larger of the differences at `K_iso = 0` and `K_iso = k`, where
+`k` is the largest isotropic-sky transfer of any pixel (at least 1), taken wavelength by
+wavelength before the band mean, at the corners and centre of a frame with per-pixel views. It
+is in `summary.json` (`surroundings_first_pass`) and the provenance, as a share of the band's
+mean radiance and of a dark pixel (the 1st percentile of the band, from a regular sample of at
+most 65 536 pixels), and becomes a warning above 1e-3 of the dark pixel: relative to its own
+value a dark pixel, such as dark water, may be that far off, more than the picture's average.
+The margin of the bound is nearly zero for a pixel with `K_iso = k`: over 6 frames with
+per-pixel views the largest observed over bound was 1.0000, and in real runs it was 0.50 to
+0.998. The worst pixel's relative error was more than 5 times the bound's share of the band mean.
+
+It bounds the radiance before the noise. **Digital numbers are not bounded by it.** The Poisson
+sampler takes a number of random values that depends on its mean, so a tiny change of radiance
+gives a new noise pattern for the rest of that row's column group: the same statistics, not the
+same numbers. In the cases measured, up to 45 % of the digital numbers differed, by up to 46.
+The run's record says so (`digital_numbers`).
+
+**Step 6.** View layers and glint counts came with steps 4 and 5. A blurred run keeps **rows of
+tiles of band and photon radiance at the full traced width**, not tiles of a column group: each
+traced tile is assembled as it arrives, and frame rows are blurred, detected and written once
+every traced row they are made from is there. `apply_blur` is a direct sum, so radiance,
+digital numbers and noise layers are those of the whole image bit for bit. A blur's weights are
+positive and sum to one, so the first pass's bound holds after it.
+
+**Peak memory with several hundred nodes** (2048 x 1024, 5 bands 450 to 2200 nm, 363 nodes, 4
+samples, image-mean surroundings, macOS footprint): 2.6 GB, and 2.5 GB with a blur; `orss check`
+said at most 3.8 and 3.2 GB.
+
+**The live picture** is the same code for both paths. Its refinement and the number of pictures
+follow the clock (`live.py`: `due` and the publishing intervals); with the clock injected, the
+last picture's pixels are the same at any clock and on either path. A byte comparison failed
+once because the PNG holds its version number.
 
 ## 1. Today
 

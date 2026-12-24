@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from orss import _os
-from orss.errors import OrssError
+from orss.errors import AssetLibraryError, DataError, OrssError
 from orss.services._common import escape_text
 from orss.services.errors_info import FieldError, ServiceErrorInfo, error_info
 
@@ -69,6 +69,7 @@ _INVALID = (
     "invalid_surface_parameter",
     "invalid_recipe_parameter",
     "asset_library_error",
+    "duplicate_model",
     "osm_error",
     "osm_format",
     "osm_limit",
@@ -108,6 +109,8 @@ _STORED_DATA = (
 STATUS_BY_CODE: dict[str, int] = {
     **dict.fromkeys(_NOT_FOUND, 404),
     "unknown_data": 404,
+    "unknown_model": 404,
+    "models_missing": 409,
     "data_busy": 409,
     **dict.fromkeys(_CONFLICT, 409),
     **dict.fromkeys((*_INVALID, *_STORED_DATA), 422),
@@ -143,6 +146,7 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "data_verification",
         "data_space",
         "data_cancelled",
+        "model_archive_refused",
         "job_error",
         "invalid_operation_registration",
         "invalid_progress",
@@ -269,6 +273,11 @@ def install_error_handlers(app: FastAPI, workspace_root: Path) -> None:
 
     async def orss_error(_: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, OrssError)  # noqa: S101 - registered for OrssError only
+        if isinstance(exc, AssetLibraryError | DataError):  # they name folders
+            # imported here: the recipes need numpy, which opening the server does not
+            from orss.services.recipes import path_free
+
+            exc = path_free(exc)
         info = error_info(exc)
         status = STATUS_BY_CODE.get(info.code, 500)
         if status >= 500:

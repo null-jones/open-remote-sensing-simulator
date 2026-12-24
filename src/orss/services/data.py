@@ -73,6 +73,8 @@ __all__ = [
     "ManualData",
     "Removal",
     "data_root",
+    "download_file",
+    "file_sha256",
     "get_data",
     "import_data",
     "list_data",
@@ -81,6 +83,8 @@ __all__ = [
     "plan_install",
     "plan_removal",
     "remove_data",
+    "stop_if_cancelled",
+    "write_failed",
 ]
 
 _PIECE_BYTES = 1 << 16
@@ -631,25 +635,25 @@ def _check_space(dataset: DataSet, folder: Path, needed: int) -> None:
         )
 
 
-def _stop_if(cancelled: Cancelled | None) -> None:
+def stop_if_cancelled(cancelled: Cancelled | None) -> None:
     if cancelled is not None and cancelled():
         raise DataCancelledError("stopped; what was downloaded is kept, run again to go on")
 
 
-def _sha256(path: Path, cancelled: Cancelled | None) -> str:
+def file_sha256(path: Path, cancelled: Cancelled | None) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         while piece := handle.read(_PIECE_BYTES):
-            _stop_if(cancelled)
+            stop_if_cancelled(cancelled)
             digest.update(piece)
     return digest.hexdigest()
 
 
 def _is_right(path: Path, file: DataFile, cancelled: Cancelled | None) -> bool:
-    return _size(path) == file.bytes and _sha256(path, cancelled) == file.sha256
+    return _size(path) == file.bytes and file_sha256(path, cancelled) == file.sha256
 
 
-def _write_failed(exc: OSError, path: Path) -> DataError:
+def write_failed(exc: OSError, path: Path) -> DataError:
     if exc.errno in (errno.ENOSPC, errno.EDQUOT):
         return DataSpaceError(
             f"the disk is full while writing {path}; free some space and run again to go on"
@@ -723,7 +727,12 @@ def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
                     raise DataDownloadError(bad) from None
                 continue
             raise DataDownloadError(
-                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); try again later"
+                f"{host} answered with error {exc.code} ({str(exc.reason)!r}); "
+                + (
+                    "the file is not there: update ORSS"
+                    if exc.code in (404, 410)
+                    else "try again later"
+                )
             ) from None
         except urllib.error.URLError as exc:
             raise _unreachable(host, exc.reason) from None
@@ -785,7 +794,7 @@ def _ask_unless_cancelled(
                 for late in box:
                     if not isinstance(late, BaseException):
                         late[0].close()
-            _stop_if(cancelled)
+            stop_if_cancelled(cancelled)
     result = box[0]
     if isinstance(result, BaseException):
         raise result
@@ -816,7 +825,7 @@ def _starts_at(response: Any, start: int, file: DataFile) -> int:
     return start
 
 
-def _download(
+def download_file(
     catalogue: Catalogue,
     file: DataFile,
     part: Path,
@@ -842,10 +851,10 @@ def _download(
         try:
             out = os.fdopen(os.open(part, flags, 0o644), "ab" if have else "wb")
         except OSError as exc:
-            raise _write_failed(exc, part) from None
+            raise write_failed(exc, part) from None
         try:
             while True:
-                _stop_if(cancelled)
+                stop_if_cancelled(cancelled)
                 try:
                     piece = response.read1(_PIECE_BYTES)
                 except (OSError, http.client.HTTPException):
@@ -865,13 +874,13 @@ def _download(
                 try:
                     out.write(piece)
                 except OSError as exc:
-                    raise _write_failed(exc, part) from None
+                    raise write_failed(exc, part) from None
                 report(have)
         finally:
             try:
                 out.close()
             except OSError as exc:
-                raise _write_failed(exc, part) from None
+                raise write_failed(exc, part) from None
     if have < file.bytes:
         raise DataDownloadError(
             cut.format(file.file, have / 1e6, file.bytes / 1e6), reason="interrupted"
@@ -928,7 +937,7 @@ def _install(
                 _check_space(dataset, folder, max(sum(f.bytes for f in missing) - kept, 0))
                 staged.mkdir(exist_ok=True)
             for file in missing:
-                _stop_if(cancelled)
+                stop_if_cancelled(cancelled)
 
                 def report(have: int, name: str = file.file, before: int = done) -> None:
                     if progress is not None:
@@ -945,7 +954,7 @@ def _install(
                 with contextlib.suppress(OSError):
                     staged.rmdir()  # empty, left by a process that was killed
     except OSError as exc:
-        raise _write_failed(exc, folder) from None
+        raise write_failed(exc, folder) from None
     return _status(dataset, root)
 
 
@@ -1025,10 +1034,10 @@ def get_data(
         part = staged / f"{file.file}.part"
         while True:
             resumed = bool(_size(part))
-            _download(
+            download_file(
                 catalogue, file, part, report=report, cancelled=cancelled, timeout_s=timeout_s
             )
-            if _sha256(part, cancelled) == file.sha256:
+            if file_sha256(part, cancelled) == file.sha256:
                 break
             _os.remove_file(part)
             if resumed:  # what was kept from before may be what is wrong
@@ -1110,7 +1119,7 @@ def import_data(
                             raise DataError(unreadable % (exc.strerror or exc)) from None
                         if not piece:
                             break
-                        _stop_if(cancelled)
+                        stop_if_cancelled(cancelled)
                         digest.update(piece)
                         out.write(piece)
                         have += len(piece)
@@ -1166,7 +1175,7 @@ def _built_for_removal(built: BuiltData, folder: Path) -> tuple[list[Path], list
             path = folder / name
             mode = _mode(path)
             if mode is not None:
-                ours = stat.S_ISREG(mode) and _sha256(path, None) == entry.get("sha256")
+                ours = stat.S_ISREG(mode) and file_sha256(path, None) == entry.get("sha256")
                 (delete if ours else keep).append(path)
             for extra in (f"{name}.part", f"{name}.extension", f"{Path(name).stem}.header"):
                 if (extra != f"{Path(name).stem}.header" or name.endswith(".data")) and _mode(

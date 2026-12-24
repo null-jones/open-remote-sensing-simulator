@@ -15,7 +15,7 @@ import json
 import math
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,7 @@ from orss.core import SpectralGrid
 from orss.errors import OrssError
 from orss.factory.labels import (
     CLASSES,
+    INSTANCE_CLASSES,
     NO_LABEL,
     SURFACES,
     VehicleLabel,
@@ -44,6 +45,7 @@ from orss.instrument import (
     band_set_from_spec,
     calibration,
     detector_parameters_from_spec,
+    pattern_record,
     radiance_from_dn,
 )
 from orss.instrument.spec.models import FramingCamera, SensorSpec
@@ -57,7 +59,8 @@ __all__ = ["RGB_WHITE", "draw_overlay", "export_chip", "value_digest"]
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 _MAX_INSTANCE = np.iinfo(np.uint16).max
 _ANNOTATION_IDS = _MAX_INSTANCE + 1  # per image
-_VEHICLE = 1  # the one COCO category
+_CATEGORIES = [{"id": i, "name": n} for i, n in enumerate(INSTANCE_CLASSES, 1)]
+_VEHICLES = ("vehicle", "truck")
 _ATTRIBUTION = "ATTRIBUTION.md"
 _CITED_SOURCES = ("Sun spectrum", "Gas absorption table")
 
@@ -94,6 +97,20 @@ def _load(
         assert bands is not None  # noqa: S101 - a radiance layer always has bands
         centres = [float(c) for c in bands.centre_nm]
     return layers, extra, centres, made
+
+
+def _beyond(
+    camera: Camera, extent: Sequence[tuple[float, float, float, float]]
+) -> NDArray[np.bool_]:
+    """Pixels whose centre sees ground outside every rectangle ``(west, south, east, north)``."""
+    columns, rows = np.meshgrid(np.arange(camera.cols) + 0.5, np.arange(camera.rows) + 0.5)
+    origin, direction = camera.rays(columns, rows)
+    ground = origin - direction * (origin[..., 2] / direction[..., 2])[..., None]
+    x, y = ground[..., 0], ground[..., 1]
+    inside = np.zeros(x.shape, bool)
+    for west, south, east, north in extent:
+        inside |= (x >= west) & (x <= east) & (y >= south) & (y <= north)
+    return ~inside
 
 
 def _camera(extra: Mapping[str, Any]) -> Camera:
@@ -172,14 +189,16 @@ def _noise(
     shadow = layers["shadow_fraction"]
     instance = layers["instance_mask"]
     ground, vehicle = instance == 0, np.isin(instance, vehicle_ids)
+    container = (classes == CLASSES.index("container")) & ~ground & ~vehicle
     # a region of their own: far noisier than roofs and kerbs, which would hide them
     plants = np.isin(classes, [CLASSES.index("tree"), CLASSES.index("shrub")]) & ~ground
     where = {
         "sunlit_ground": ground & (shadow <= _SUNLIT),
         "shadowed_ground": ground & (shadow >= _SHADOWED),
         "vehicles": vehicle,
+        "containers": container,
         "trees_and_shrubs": plants & ~vehicle,
-        "other_objects": (instance > 0) & ~vehicle & ~plants,
+        "other_objects": (instance > 0) & ~vehicle & ~plants & ~container,
     }
     out: dict[str, Any] = {}
     for name in REGIONS:
@@ -307,6 +326,7 @@ def export_chip(
     image_id: int = 0,
     input_hash: str | None = None,
     sources: Mapping[str, str] | None = None,
+    extent: Sequence[tuple[float, float, float, float]] | None = None,
 ) -> dict[str, Any]:
     """Write the chip of the run in ``run_dir`` into the new folder ``out``.
 
@@ -327,6 +347,9 @@ def export_chip(
             ``chip.json`` says ``view_and_sun_verified: false``.
 
         sources: what cites the sun and the gas table, added to ``ATTRIBUTION.md``.
+        extent: the ground the scene describes, as rectangles (west, south, east, north),
+            metres; ground seen outside them has no class and no surface
+            (:data:`~orss.factory.labels.NO_LABEL`, zero abundance).
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
@@ -377,10 +400,16 @@ def export_chip(
         class_map(layers["class_mask"], labels["class_mask"]), surfaces, ground
     )
     instance = np.maximum(layers["instance_mask"], 0).astype(np.uint16)
-    vehicles = [
+    if extent is not None:
+        beyond = ground & _beyond(camera, extent)
+        classes[beyond] = NO_LABEL
+        surfaces[beyond] = NO_LABEL
+        grouped[beyond] = 0.0
+    annotated = [
         _annotation(v, image_id, *_vehicle(v.name, scene))
         for v in vehicle_labels(instance, scene, assets_dir, camera)
     ]
+    vehicles = [a for a in annotated if INSTANCE_CLASSES[a["category_id"] - 1] in _VEHICLES]
     rgb = _rgb(image, centres)
 
     names = [b.name or b.id for b in table]
@@ -426,13 +455,20 @@ def export_chip(
         ),
         # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
         "blur": _blur(sensor),
+        # only for a detector with a fixed pattern, so that other chips are as before. The
+        # pattern is the camera's: every chip of a set has the same one
+        **_fixed_pattern(params),
         "vehicles": len(vehicles),
+        "instances": len(annotated),
         # pixels of a vehicle in mask_instance where mask_class says something else
-        "vehicle_pixels_of_another_class": int(
-            (
-                np.isin(instance, [v["instance_id"] for v in vehicles])
-                & (classes != CLASSES.index("vehicle"))
-            ).sum()
+        "vehicle_pixels_of_another_class": sum(
+            int(
+                (
+                    (instance == v["instance_id"])
+                    & (classes != CLASSES.index(INSTANCE_CLASSES[v["category_id"] - 1]))
+                ).sum()
+            )
+            for v in vehicles
         ),
         "material_share": {
             name: round(float(np.mean(layers["abundance"][:, :, i])), 6)
@@ -459,8 +495,8 @@ def export_chip(
         "images": [
             {"id": image_id, "file_name": "rgb.png", "width": camera.cols, "height": camera.rows}
         ],
-        "annotations": vehicles,
-        "categories": [{"id": _VEHICLE, "name": "vehicle"}],
+        "annotations": annotated,
+        "categories": _CATEGORIES,
     }
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -491,6 +527,23 @@ def export_chip(
     return chip
 
 
+def _fixed_pattern(params: Any) -> dict[str, Any]:
+    """Which of a chip's files and figures hold the camera's fixed pattern."""
+    record = pattern_record(params)
+    if not record:
+        return {}
+    # image.tif and rgb.png are calibrated digital numbers, with no flat-field correction
+    return {
+        "fixed_pattern": {
+            **record,
+            "in_image": True,
+            "in_radiance": False,
+            "in_surface_reflectance": False,
+            "in_noise_sensor": False,
+        }
+    }
+
+
 def _blur(sensor: SensorSpec) -> dict[str, Any] | None:
     blur = None if sensor.optics is None else sensor.optics.blur
     return None if blur is None else blur.model_dump(mode="json", exclude_defaults=True)
@@ -508,7 +561,7 @@ def _annotation(
     return {
         "id": image_id * _ANNOTATION_IDS + label.instance_id,
         "image_id": image_id,
-        "category_id": _VEHICLE,
+        "category_id": INSTANCE_CLASSES.index(label.category) + 1,
         "asset_id": asset_id,
         "kind": kind,
         "instance_id": label.instance_id,

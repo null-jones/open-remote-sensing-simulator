@@ -4,6 +4,7 @@ overwritten, older revisions."""
 import copy
 import hashlib
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -331,6 +332,7 @@ def test_an_import_takes_only_names_as_choices_and_prints_no_control_characters(
     assert not (tmp_path / "tables").exists()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows allows no such file name")
 def test_an_import_error_shows_a_hostile_file_name_escaped(tmp_path: Path) -> None:
     source = tmp_path / "a\x1b[2Jb.csv"
     source.write_text("nothing\n", encoding="utf-8")
@@ -363,7 +365,7 @@ def test_rules_and_tables_together_stay_within_the_total(tmp_path: Path) -> None
 
 def test_an_import_writes_a_new_file_and_never_over_one(tmp_path: Path) -> None:
     source = tmp_path / "my places (1).CSV"
-    source.write_text(PLACES, encoding="utf-8")
+    source.write_bytes(PLACES.encode())
     folder = tmp_path / "scenes"
     folder.mkdir()
     digest = hashlib.sha256(PLACES.encode()).hexdigest()

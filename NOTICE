@@ -13,9 +13,9 @@ Font
   renamed Latin subset of Source Sans 3, Copyright 2023 Adobe, under the SIL Open Font
   License 1.1. Its text is in studio/src/ui/fonts/OFL.txt.
 
-Optical constants of glass and metals
+Optical constants of glass, metals and water
   The files in src/orss/render/optical_data/ (soda-lime glass, aluminium, chromium, iron,
-  stainless steel) are unchanged copies of entries of the refractiveindex.info database
+  stainless steel, liquid water) are unchanged copies of entries of the refractiveindex.info database
   (M. N. Polyanskiy, Sci. Data 11, 94, 2024), under CC0 1.0. The licence text is beside them,
   and each file cites the measurements it holds.
 
@@ -54,3 +54,9 @@ Data that comes with a download of ORSS
   Material spectra, the TSIS-1 HSRS solar spectrum and a gas absorption table. They are not in
   this repository and not under its licence: each has a notice, in
   src/orss/services/notices/, which a download also shows in THIRD-PARTY-NOTICES.txt.
+
+3D models
+  src/orss/scene/recipes/models_index.json.gz lists third-party 3D models under CC BY 4.0 and
+  CC0, each with its author, source, licence and changes (the "attribution" and "manifest" of
+  its entry). Of their geometry it holds only the roof triangles of buildings and the positions
+  of parts above them, taken from those models and changed in that way.

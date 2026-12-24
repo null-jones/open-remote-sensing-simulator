@@ -8,7 +8,7 @@ export type Listing = Schema<'DataListing'>;
 export type Provides = NonNullable<Item['provides']>;
 /** Why a set of a `data.fetch` result failed. */
 export type Reason =
-  'unreachable' | 'interrupted' | 'disk_full' | 'wrong_content' | 'cancelled' | 'other';
+  'unreachable' | 'interrupted' | 'disk_full' | 'wrong_content' | 'cancelled' | 'busy' | 'other';
 
 const ALL: readonly Provides[] = ['spectra', 'sun', 'gas'];
 
@@ -24,6 +24,7 @@ export const total = (items: readonly Item[]) => items.reduce((sum, i) => sum + 
 
 export const megabytes = (bytes: number) => {
   const mb = bytes / 1e6;
+  if (bytes > 0 && mb < 0.05) return '< 0.1 MB';
   return `${mb < 9.95 ? mb.toFixed(1) : Math.round(mb)} MB`;
 };
 
@@ -40,6 +41,7 @@ const SENTENCES: Record<Reason, string> = {
   disk_full: 'The disk is full.',
   wrong_content: 'The site did not send the right data.',
   cancelled: 'The download was stopped.',
+  busy: 'Another download is running.',
   other: 'The download did not work.',
 };
 export const sentence = (reason: Reason | null | undefined) => SENTENCES[reason ?? 'other'];

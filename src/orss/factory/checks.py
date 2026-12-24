@@ -23,7 +23,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from orss.factory.chip import value_digest
-from orss.factory.labels import CLASSES, NO_LABEL, SURFACES
+from orss.factory.labels import CLASSES, INSTANCE_CLASSES, NO_LABEL, SURFACES
 from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
 from orss.factory.spec import DatasetSpec, bay_sites
 
@@ -216,15 +216,17 @@ def _label_problems(
         ):
             problems.append(f"annotation {name}: its ids are wrong")
     if len(set(annotated)) != len(annotated):
-        problems.append("a vehicle is annotated twice")
-    if chip["vehicles"] != len(annotated):
-        problems.append(f"{len(annotated)} annotations for {chip['vehicles']} vehicles")
-    vehicle = classes == CLASSES.index("vehicle")
-    for number in sorted(set(np.unique(instance[vehicle]).tolist()) - {0, *annotated}):
-        # a pixel may be a vehicle's in class and another object's in instance; an object
-        # that is mostly vehicle is a vehicle
-        if vehicle[instance == number].mean() > 0.5:
-            problems.append(f"the vehicle of instance {number} has no annotation")
+        problems.append("an object is annotated twice")
+    listed = chip.get("instances", chip["vehicles"])  # chips of before had vehicles only
+    if listed != len(annotated):
+        problems.append(f"{len(annotated)} annotations for {listed} objects")
+    for name in INSTANCE_CLASSES:
+        own = classes == CLASSES.index(name)
+        for number in sorted(set(np.unique(instance[own]).tolist()) - {0, *annotated}):
+            # a pixel may be one object's in class and another's in instance; an object that
+            # is mostly of the class is of it
+            if own[instance == number].mean() > 0.5:
+                problems.append(f"the {name} of instance {number} has no annotation")
     return problems
 
 
@@ -250,7 +252,8 @@ def chip_noise(chip: Mapping[str, Any]) -> ChipNoise:
     lines: list[str] = []
     judged: set[str] = set()
     for region in REGIONS:
-        record = chip["noise"][region]
+        if (record := chip["noise"].get(region)) is None:
+            continue  # a chip of an earlier version, without this region
         least = 1 if region == "sunlit_ground" else MIN_PIXELS
         if record["pixels"] < least:
             continue
@@ -359,11 +362,13 @@ def chips_of(lines: Sequence[str]) -> int:
 def _read_chip(folder: Path) -> dict[str, Any]:
     """What the set's checks and statistics need of one chip."""
     chip = read_json(folder / "chip.json")
-    annotated = {
-        a["asset_id"]
-        for a in read_json(folder / "annotations.json")["annotations"]
-        if a["asset_id"] is not None
-    }
+    annotations = read_json(folder / "annotations.json")["annotations"]
+    annotated = {a["asset_id"] for a in annotations if a["asset_id"] is not None}
+    instances = Counter(
+        INSTANCE_CLASSES[a["category_id"] - 1]
+        for a in annotations
+        if 0 < a["category_id"] <= len(INSTANCE_CLASSES)
+    )
     # every model of the scene, also one that no pixel shows
     placed = {
         str(a.get("path", "")).split("/")[-1].rsplit(".", 1)[0] for a in chip["run"]["assets"] or ()
@@ -382,6 +387,7 @@ def _read_chip(folder: Path) -> dict[str, Any]:
         "seed": chip["parameters"]["seed"],
         "bays": chip["parameters"].get("bays"),
         "annotated": annotated,
+        "instances": instances,
         "placed": placed,
         "noise": chip_noise(chip),
         "vehicles": int(chip["vehicles"]),
@@ -409,6 +415,7 @@ def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -
         for n in site
     }
     sites: dict[int, set[str]] = {}
+    yards: dict[int, set[str]] = {}
     seeds: dict[tuple[str, int], set[str]] = {}
     scenes: dict[str, list[str]] = {}
     for key, chip in chips.items():
@@ -419,6 +426,9 @@ def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -
             fails.append(f"{key}: its image id is not its number")
         if recipe == "car_park" and chip["bays"] in site_of:
             sites.setdefault(site_of[chip["bays"]], set()).add(split)
+        # a terminal's block grid; chips of before have none
+        if recipe == "terminal" and "site" in chip["parameters"]:
+            yards.setdefault(chip["parameters"]["site"], set()).add(split)
         seeds.setdefault((recipe, chip["seed"]), set()).add(split)
         scene = json.dumps([recipe, chip["parameters"]], sort_keys=True)
         scenes.setdefault(scene, []).append(key)
@@ -431,6 +441,11 @@ def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -
     fails += [
         f"site {site} is in the splits {', '.join(sorted(found))}"
         for site, found in sorted(sites.items())
+        if len(found) > 1
+    ]
+    fails += [
+        f"terminal site {site} is in the splits {', '.join(sorted(found))}"
+        for site, found in sorted(yards.items())
         if len(found) > 1
     ]
     fails += [
@@ -504,6 +519,9 @@ def _statistics(chips: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
                 if name in grass:
                     grass[name] += share
         total = sum(classes.values()) or 1
+        instances: Counter[str] = Counter()
+        for chip in here:
+            instances.update(chip["instances"])
         all_grass = sum(grass.values())
         values = [c["values"] for c in here]
         bands = {v.shape[1] for v in values}
@@ -511,6 +529,7 @@ def _statistics(chips: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
             "chips": len(here),
             "vehicles": sum(c["vehicles"] for c in here),
             "chips_without_vehicles": sum(c["vehicles"] == 0 for c in here),
+            "instances": {n: instances[n] for n in INSTANCE_CLASSES},
             "class_share": {
                 CLASSES[i]: round(n / total, 5)
                 for i, n in sorted(classes.items())

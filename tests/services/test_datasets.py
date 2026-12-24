@@ -129,7 +129,8 @@ def test_wp27_p4_the_annotations_load_with_a_plain_json_reader(
     annotations: list[int] = []
     for split in ("train", "val", "test", "test_assets"):
         coco = json.loads((out / "annotations" / f"{split}.json").read_text())
-        assert coco["categories"] == [{"id": 1, "name": "vehicle"}]
+        names = ["vehicle", "container", "ship", "crane", "truck"]
+        assert coco["categories"] == [{"id": i, "name": n} for i, n in enumerate(names, 1)]
         here = {i["id"] for i in coco["images"]}
         assert here == {int(m["id"]) for m in manifest if m["split"] == split}
         for image in coco["images"]:

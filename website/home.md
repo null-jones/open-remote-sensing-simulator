@@ -21,7 +21,9 @@ description into labelled imagery, for sensor design and machine-learning traini
 [Download for Linux](https://github.com/null-jones/open-remote-sensing-simulator/releases){ .md-button .md-button--primary }
 </div>
 
-<p class="home-note">The first release is being prepared, so there is nothing to download yet.
+<p class="home-note">The first release is being prepared, so there is nothing to download yet (the
+releases page holds only data files, which ORSS fetches itself). The Mac download will not be signed or
+notarised at first: [how to open it](https://github.com/null-jones/open-remote-sensing-simulator#opening-orss-on-a-mac).
 Today ORSS runs from source: it is developed on macOS and tested on Ubuntu, not yet on Windows.</p>
 
 [Run from source](getting-started.md){ .md-button }

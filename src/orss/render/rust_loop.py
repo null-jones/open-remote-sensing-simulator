@@ -68,6 +68,7 @@ UNSUPPORTED_FEATURES = (
     "a sky basis other than the isotropic and tabulated ones",
     "more than 65,536 samples per pixel",
     "a kind of surface unknown to the loop",
+    "water",
 )
 
 
@@ -85,6 +86,7 @@ def unsupported_features(
         settings.samples_per_pixel > 1 << 16,
         # what is not named here or above is left to the Python tracer
         bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
+        scene.water is not None,
     )
     return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
 

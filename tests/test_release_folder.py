@@ -114,8 +114,27 @@ def _build(out: Path) -> Path:
     done = subprocess.run(command, capture_output=True, text=True, timeout=1800, check=False)
     sys.stdout.write(done.stdout)
     assert done.returncode == 0, done.stderr
-    (archive,) = out.glob("ORSS-*.tar.gz")
+    (archive,) = out.glob("ORSS-*.dmg" if sys.platform == "darwin" else "ORSS-*.tar.gz")
     return archive
+
+
+def _unpack(archive: Path, target: Path) -> Path:
+    """The folder ``orss``: out of the archive, or out of ``ORSS.app`` in the disk image."""
+    if archive.suffix != ".dmg":
+        with tarfile.open(archive) as tar:
+            tar.extractall(target, filter="tar")
+        return target / "orss"
+    mount = target / "image"
+    mount.mkdir(parents=True)
+    attach = ["hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint"]
+    subprocess.run([*attach, str(mount), str(archive)], check=True, capture_output=True)
+    try:
+        app = target / "ORSS.app"
+        subprocess.run(["ditto", str(mount / "ORSS.app"), str(app)], check=True)
+    finally:
+        subprocess.run(["hdiutil", "detach", "-force", str(mount)], check=False)
+    mount.rmdir()
+    return app / "Contents" / "Resources" / "orss"
 
 
 @pytest.fixture(scope="module")
@@ -128,10 +147,8 @@ def moved(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     given = os.environ.get(_ARCHIVE)
     archive = Path(given) if given else _build(out)
     target = base / "moved hêre"
-    with tarfile.open(archive) as tar:
-        tar.extractall(target, filter="tar")
+    folder = _unpack(archive, target)
     shutil.rmtree(out, ignore_errors=True)
-    folder = target / "orss"
     _set_writable(folder, False)
     try:
         yield folder

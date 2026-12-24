@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements of the hardened runtime, used only when the application is signed with a
+  Developer ID (ORSS_SIGN_IDENTITY). Library validation stays on: every library is signed with
+  the same identity. Not yet tried with a real identity.
+-->
+<plist version="1.0">
+<dict>
+    <!-- ctypes makes callbacks in memory it writes and then runs -->
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+</dict>
+</plist>

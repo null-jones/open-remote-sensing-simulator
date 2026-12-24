@@ -290,10 +290,19 @@ def _build(
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 160.0},
         "seed": seed,
         "ground": {"material": "ground_surface", "semantic_class": "ground"},
+        **_details(recipe, objects),
         "objects": objects,
         "materials": {**use.table, "ground_surface": ground},
     }
     return BuiltScene(document, report.lines(), report.summary(), object_sources, layer_sources)
+
+
+def _details(recipe: RecipeMaterials, objects: Mapping[str, Any]) -> dict[str, Any]:
+    """The sets of surface maps the placed models name, as the recipes write them; a set whose
+    only car was left out is not written."""
+    named = {entry.get("detail") for entry in objects.values()}
+    found = {key: value for key, value in recipe.details.items() if key in named}
+    return {"details": found} if found else {}
 
 
 def _culprit(issue: Issue, built: BuiltScene) -> str:

@@ -6,7 +6,6 @@ Commands only parse arguments, call a service function and format its result.
 import json
 import os
 import secrets
-import shlex
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -31,7 +30,10 @@ from orss.services.find_data import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from orss.services.data import Catalogue
+    from orss.services.models import SceneModels
     from orss.services.run.estimate import RunEstimate
 
 __all__ = ["app", "build_app", "main", "render_report"]
@@ -149,6 +151,49 @@ def _spectra_hint(exc: Exception) -> None:
         )
 
 
+def _run_models_hint(exc: Exception, run_path: Path) -> None:
+    """How this command line gets the published models the run's scene is without."""
+    from orss.services.models import scene_of_run
+    from orss.specs.codes import IssueCode
+
+    if not any(i.code is IssueCode.MISSING_MODELS for i in getattr(exc, "issues", ())):
+        return
+    if (scene := scene_of_run(run_path)) is not None:
+        typer.echo(
+            f"`orss data get models --scene {_os.command_line([str(scene)])}` gets them", err=True
+        )
+        typer.echo(_NO_NETWORK, err=True)
+
+
+def _models_command(ids: "Sequence[str]", fine: bool) -> str:
+    return f"orss data get models {' '.join(ids)}" + (" --fine" if fine else "")
+
+
+_NO_NETWORK = (
+    "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene or build "
+    "the dataset again with it"
+)
+
+
+def _missing_models_line(found: "SceneModels", scene: Path) -> str:
+    """One line: what a written scene lacks, how large, and the command that gets it."""
+    from orss.services.models import missing_sentence
+
+    return (
+        f"note: {missing_sentence(found)}; `orss data get models --scene "
+        f"{_os.command_line([str(scene)])}` gets them"
+    )
+
+
+def _models_hint(exc: Exception) -> None:
+    """How this command line gets the published models something is without."""
+    from orss.errors import ModelsMissingError
+
+    if isinstance(exc, ModelsMissingError):
+        typer.echo(f"`{_models_command(exc.models, exc.fine)}` fetches them", err=True)
+        typer.echo(_NO_NETWORK, err=True)
+
+
 def build_app(
     collect: ReportCollector = doctor_report, catalogue: "Catalogue | None" = None
 ) -> typer.Typer:
@@ -243,6 +288,7 @@ def build_app(
         except SpecError as exc:
             typer.echo(f"error: {exc}", err=True)
             _spectra_hint(exc)
+            _run_models_hint(exc, run)
             raise typer.Exit(code=1) from None
         except (OrssError, OSError) as exc:
             typer.echo(f"error: {exc}", err=True)
@@ -347,6 +393,7 @@ def build_app(
             line.clear()
             typer.echo(f"error: {exc}", err=True)
             _spectra_hint(exc)
+            _run_models_hint(exc, run_file_path)
             raise typer.Exit(code=1) from None
         except RunResourceError as exc:
             line.clear()
@@ -378,7 +425,7 @@ def build_app(
     app.add_typer(scene_app)
     new_app = typer.Typer(
         name="new",
-        help="Write a new scene: a car park, a lawn or a place from OpenStreetMap.",
+        help="Write a new scene: a car park, a lawn, a pool or a place from OpenStreetMap.",
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
@@ -494,6 +541,14 @@ def build_app(
         test_operations: Annotated[
             bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
         ] = False,
+        replace_question: Annotated[
+            bool,
+            typer.Option(
+                "--replace-question",
+                hidden=True,
+                help="For the macOS application: ask it about another running version.",
+            ),
+        ] = False,
     ) -> None:
         """Serve the HTTP API and the Web Studio for one workspace."""
         if workspace is None:
@@ -581,6 +636,14 @@ def build_app(
         test_operations: Annotated[
             bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
         ] = False,
+        replace_question: Annotated[
+            bool,
+            typer.Option(
+                "--replace-question",
+                hidden=True,
+                help="For the macOS application: ask it about another running version.",
+            ),
+        ] = False,
     ) -> None:
         """Open the Web Studio, starting ORSS on this machine if it is not running."""
         if workspace is None:
@@ -597,6 +660,7 @@ def build_app(
                 workspace,
                 say=lambda line: typer.echo(line, err=True),
                 ask=_ask if _os.person_to_ask() else None,
+                confirm_replace=_ask_the_application if replace_question else None,
                 port=port,
                 browse=browser,
                 print_address=print_address,
@@ -730,6 +794,7 @@ def _dataset_errors(work: Callable[[], bool]) -> None:
     except OrssError as exc:
         typer.echo(f"error: {exc}", err=True)
         _spectra_hint(exc)
+        _models_hint(exc)
         raise typer.Exit(code=1) from None
     except (OSError, MemoryError) as exc:
         typer.echo(f"error: {exc or type(exc).__name__}", err=True)
@@ -759,7 +824,7 @@ def _supervise(command: list[str], again: list[str]) -> int:
     typer.echo(
         f"error: the build process was ended by {name} (a crash in the renderer, too little "
         "memory, or a kill); the finished chips are kept. Resume with:\n  orss "
-        + shlex.join(again),
+        + _os.command_line(again),
         err=True,
     )
     return 2
@@ -794,6 +859,17 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
+            if found.missing_models:
+                total = sum(m.download_bytes for m in found.missing_models)
+                typer.echo(f"models to fetch before the build ({total / 1e6:.1f} MB):")
+                for m in found.missing_models:
+                    typer.echo(f"  {m.id}  {m.download_bytes / 1e6:.1f} MB")
+                fine = any(m.fine for m in found.missing_models)
+                ids = [m.id for m in found.missing_models]
+                typer.echo(f"`{_models_command(ids, fine)}` fetches them")
+                typer.echo(_NO_NETWORK)
+                if found.scenes_looked_at < found.count:
+                    typer.echo(f"(from {found.scenes_looked_at} scenes; later ones may need more)")
             for kind, state, warning in input_gaps():
                 typer.echo(f"warning: {warning}; {_data_hint(kind, state)}", err=True)
             return True
@@ -1020,6 +1096,8 @@ def _add_osm_command(new_app: typer.Typer) -> None:
         if not verbose and made.brief != made.report:
             _print_plain(console, f"-v lists all {len(made.report)} lines")
         _print_plain(console, made.credit)
+        if made.unfetched.models:
+            _print_plain(console, _missing_models_line(made.unfetched, made.path))
         typer.echo(f"wrote {made.path}", err=True)
 
 
@@ -1071,6 +1149,23 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
             "container_terminal", values, settings, out, project, name, base_revision, assets
         )
 
+    @new_app.command("pool")
+    def pool_command(
+        deep_m: Annotated[
+            float | None, typer.Option(help="Depth of the deepest third, m; default 10.")
+        ] = None,
+        deck_m: Annotated[float | None, typer.Option(help="Deck width, m; default 2.")] = None,
+        seed: Annotated[int | None, _SEED] = None,
+        settings: Annotated[list[str] | None, _SET] = None,
+        out: Annotated[Path | None, _OUT] = None,
+        project: Annotated[Path | None, _PROJECT] = None,
+        name: Annotated[str, _NAME] = "main",
+        base_revision: Annotated[int | None, _BASE] = None,
+    ) -> None:
+        """A pool over sand: clear water 1, 3 and 10 m deep, a deck and a few things."""
+        values = {"deep_m": deep_m, "deck_m": deck_m, "seed": seed}
+        _new_scene("pool", values, settings, out, project, name, base_revision, None)
+
     @new_app.command("lawn")
     def lawn_command(
         width_m: Annotated[float | None, typer.Option(help="East to west; default 40.")] = None,
@@ -1106,12 +1201,14 @@ def _new_scene(
 
     from orss.errors import InvalidRecipeParameterError, OrssError
     from orss.scene.recipes.assets import install_assets
+    from orss.services.models import missing_in_scene, missing_sentence, unfetched
     from orss.services.recipes import (
         SPECTRA_NOTE,
         asset_library,
         recipe_document,
         save_recipe,
     )
+    from orss.specs.codes import IssueCode
 
     parameters = {key: value for key, value in values.items() if value is not None}
     try:
@@ -1137,6 +1234,8 @@ def _new_scene(
                 library=library,
             )
             for issue in saved.issues or saved.warnings:
+                if issue.code == IssueCode.MISSING_MODELS.value:
+                    continue  # said below, with the size and the command
                 typer.echo(f"{issue.path}: {issue.message}", err=True)
             if not saved.valid:
                 raise typer.Exit(code=1)
@@ -1144,6 +1243,9 @@ def _new_scene(
             typer.echo(f"saved scene {name}{number}")
             if SPECTRA_NOTE in saved.message:
                 typer.echo(f"note: {SPECTRA_NOTE}", err=True)
+            if (found := missing_in_scene(project, name)).models:
+                scene = project / "documents" / "scenes" / f"{name}.yaml"
+                typer.echo(_missing_models_line(found, scene), err=True)
             return
         built = recipe_document(recipe, parameters, library)
         for issue in built.issues:
@@ -1157,6 +1259,13 @@ def _new_scene(
             typer.echo(built.text, nl=False)
             if library is not None:
                 typer.echo("note: mesh files are copied only with --out or --project", err=True)
+            absent = unfetched(built.document, library, Path(os.devnull))
+            if absent.models:
+                typer.echo(
+                    f"note: {missing_sentence(absent)}; write it with --out FILE, then "
+                    "`orss data get models --scene FILE` gets them",
+                    err=True,
+                )
             return
         taken = f"error: {out} exists; choose another --out"
         if out.exists():
@@ -1164,7 +1273,7 @@ def _new_scene(
             raise typer.Exit(code=1)
         out.parent.mkdir(parents=True, exist_ok=True)
         if library is not None:
-            install_assets(built.document, library, out.parent)
+            install_assets(built.document, library, out.parent, skip_missing=True)
         try:
             with out.open("x", encoding="utf-8", newline="\n") as stream:
                 stream.write(built.text)
@@ -1172,6 +1281,9 @@ def _new_scene(
             typer.echo(taken, err=True)
             raise typer.Exit(code=1) from None
         typer.echo(f"wrote {out}", err=True)
+        absent = unfetched(built.document, library, out.parent)
+        if absent.models:
+            typer.echo(_missing_models_line(absent, out), err=True)
     except InvalidRecipeParameterError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
@@ -1181,6 +1293,16 @@ def _new_scene(
 
 
 app = build_app()
+
+
+#: The same as ``QUESTION`` of packaging/macos/launch.py (a test holds the two together).
+_APPLICATION_QUESTION = "ORSS asks: "
+
+
+def _ask_the_application(sentence: str) -> bool:
+    """Ask the macOS application (packaging/macos/launch.py): one line out, the answer in."""
+    typer.echo(f"{_APPLICATION_QUESTION}{sentence}", err=True)
+    return sys.stdin.readline().strip() == "yes"
 
 
 def _ask(question: str) -> bool:

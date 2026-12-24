@@ -97,6 +97,7 @@ _INCLUDED_NOTE = "included with the application"
 #: changed in the data folder whenever ORSS installs or removes data
 CHANGE_MARK = ".changed"
 _FOUND = "ORSS_FOUND"  # the variables ORSS set itself, comma separated
+_NOTHING = ","  # not empty: Windows gives a job no empty variable, and it would not look again
 _FOUND_MARK = "ORSS_FOUND_MARK"  # CHANGE_MARK's content at the last look
 #: Whether a good gas table is used unasked. On (WP-2.0g): whoever has one built it, or was
 #: given it, to have its bands in the image, and the cost is paid once per atmosphere and sensor.
@@ -300,7 +301,7 @@ def use_found_data(
     findings = find_data(_theirs(environ), package_file, load=False)
     if findings is None:
         return None
-    environ.setdefault(_FOUND, "")
+    environ.setdefault(_FOUND, _NOTHING)
     later = [f for f in (findings.sun, findings.gas) if f.path is not None]
     for name, _, finding in findings.named():
         if finding not in later:
@@ -413,7 +414,7 @@ def refresh_data(
                 environ[finding.variable] = str(finding.path)
             for variable in _owned(environ) - {f.variable for f in found}:
                 environ.pop(variable, None)
-            environ[_FOUND] = ",".join(sorted(f.variable for f in found))
+            environ[_FOUND] = ",".join(sorted(f.variable for f in found)) or _NOTHING
         environ[_FOUND_MARK] = mark
     return True
 
@@ -438,7 +439,7 @@ def use_data(
     if findings is None:
         return tuple(lines)
     if mark:
-        environ.setdefault(_FOUND, "")
+        environ.setdefault(_FOUND, _NOTHING)
     for name, finding in (("measured sun", findings.sun), ("gas table", findings.gas)):
         if finding.given:  # the environment says which: name that
             value = environ.get(finding.variable, "")
@@ -717,7 +718,7 @@ def use_spectra(
     if findings is None:
         return ()
     if mark:
-        environ.setdefault(_FOUND, "")
+        environ.setdefault(_FOUND, _NOTHING)
     lines = []
     for name, finding in (
         ("material pack", findings.pack),

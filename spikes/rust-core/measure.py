@@ -29,7 +29,7 @@ def peak_rss() -> int:
 
 
 def run_documents(args: argparse.Namespace, probe: Probe) -> dict[str, float]:
-    import orss.services.run.pipeline as pipeline
+    import orss.services.run.execute as execute
     import orss.services.run.plan as plan
 
     path = scenes.run_file(
@@ -42,7 +42,7 @@ def run_documents(args: argparse.Namespace, probe: Probe) -> dict[str, float]:
     start = time.process_time()
     probe.seconds.clear()
     made = plan.plan_run(bundle, path.parent, pack=pack, leaves=leaves)
-    pipeline.execute_run(made, out)
+    execute.execute_run(made, out)
     total = time.process_time() - start
     scratch = made.estimate.scratch_bytes
     shutil.rmtree(out)

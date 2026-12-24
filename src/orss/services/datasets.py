@@ -23,13 +23,19 @@ from dataclasses import dataclass
 from functools import lru_cache, partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
 from orss import _os, rust_core
 from orss._folders import cache_dir
-from orss.errors import GasError, OrssError, SpecValidationError
+from orss.errors import (
+    AssetLibraryError,
+    GasError,
+    ModelsMissingError,
+    OrssError,
+    SpecValidationError,
+)
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
 from orss.factory.checks import (
     damaged_files,
@@ -52,6 +58,9 @@ from orss.services.data_files import gas_record, sun_record
 from orss.services.file_lock import held
 from orss.services.specs.serialization import dump_yaml, parse_yaml
 from orss.specs.issues import issues_from_validation_error
+
+if TYPE_CHECKING:
+    from orss.services.models import NeededModel
 
 __all__ = [
     "BuildReport",
@@ -174,7 +183,8 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
 
 def noise_outlook(recipe: str, samples: int) -> str:
     """Which regions of chips of ``recipe`` at ``samples`` per pixel were noisier than the rule
-    allows in trial scenes without blur (:mod:`orss.factory.noise`): a hint, not a forecast."""
+    allows in trial scenes (:mod:`orss.factory.noise`): a hint, not a forecast. The terminal's
+    figures were measured with the default blur, the others without."""
     needed = SAMPLES_NEEDED[recipe]
     above = [
         f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
@@ -182,10 +192,12 @@ def noise_outlook(recipe: str, samples: int) -> str:
         if samples < n
     ]
     found = f"noisier than the rule allows: {', '.join(above)}" if above else "no region noisier"
-    return (
-        f"{recipe}: {samples} samples per pixel; in trial scenes without blur, {found} "
-        "(blur lowers noise, and these figures have not been measured with it)"
-    )
+    if recipe == "terminal":
+        how, note = "with the default blur", "a few chips only"
+    else:
+        how = "without blur"
+        note = "blur lowers noise, and these figures have not been measured with it"
+    return f"{recipe}: {samples} samples per pixel; in trial scenes {how}, {found} ({note})"
 
 
 @dataclass(frozen=True)
@@ -199,6 +211,14 @@ class DatasetPlan:
     """One copy of the chips; a build needs as much again for its cache."""
     held_out_assets: tuple[str, ...]
     noise: tuple[str, ...] = ()
+    missing_models: "tuple[NeededModel, ...]" = ()
+    """Published models its scenes name that have not been fetched."""
+    scenes_looked_at: int = 0
+    """For ``missing_models``; below ``count``, later scenes may name more."""
+
+
+_PLAN_SCENES = 500
+"""Most scenes a plan writes to find missing models; a build writes all."""
 
 
 def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> DatasetPlan:
@@ -220,14 +240,19 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
     recipes = counts([d.recipe for d in draws])
-    samples = {"car_park": spec.samples_per_pixel.car_park, "lawn": spec.samples_per_pixel.lawn}
+    from orss.services.models import dataset_requests, needed_models
+
+    requests = dataset_requests(spec, library, scenes=_PLAN_SCENES)
+    missing = needed_models(requests).models if requests else ()
     return DatasetPlan(
         spec.count,
         counts([d.split for d in draws]),
         recipes,
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
-        tuple(noise_outlook(recipe, samples[recipe]) for recipe in recipes),
+        tuple(noise_outlook(r, getattr(spec.samples_per_pixel, r)) for r in recipes),
+        missing,
+        min(spec.count, _PLAN_SCENES),
     )
 
 
@@ -340,6 +365,7 @@ def _build_key(
         parts += [
             f"{name}:{hashlib.sha256(asset.manifest).hexdigest()}:"
             f"{hashlib.sha256(asset.attribution).hexdigest()}"
+            + (f":{asset.plays}:{asset.kind}" if asset.plays else "")
             for name, asset in sorted(library.assets.items())
         ]
     if gas := os.environ.get("ORSS_GAS_TABLE"):
@@ -400,6 +426,7 @@ def _make_chip(
             image_id=draw.index,
             input_hash=made.input_hash,
             sources=sources,
+            extent=documents.extent,
         )
         if record:
             written = work / "hashes.json"
@@ -507,10 +534,11 @@ def _move_into_place(staging: Path, target: Path) -> Path:
 
 
 def _ends_the_build(exc: BaseException | None) -> bool:
-    """A full disk, too little memory or a place that may not be written: not a fault of the
-    chip that met it."""
+    """A full disk, too little memory, a place that may not be written or a model that cannot
+    be used: not a fault of the chip that met it."""
     while exc is not None:
-        if isinstance(exc, MemoryError):
+        # a model that is missing or damaged: dropping its chips would bias the dataset
+        if isinstance(exc, (MemoryError, AssetLibraryError)):
             return True
         if isinstance(exc, OSError) and exc.errno in (
             errno.ENOSPC,
@@ -571,6 +599,7 @@ def build_dataset(
     target = _destination(out, root)
     if library is not None:
         check_held_out(spec, library)
+        _refuse_unfetched(spec, library, progress, check_cancelled)
 
     def another(owner: str) -> None:
         raise OrssError(f"another build (process {owner}) is writing {target}")
@@ -592,6 +621,31 @@ def build_dataset(
             check_cancelled=check_cancelled,
             clock=clock,
         )
+
+
+def _refuse_unfetched(
+    spec: DatasetSpec,
+    library: AssetLibrary,
+    progress: Progress | None,
+    check_cancelled: Callable[[], None] | None,
+) -> None:
+    """Refuse, before anything is written or rendered, a build some scene of which names a
+    published model that has not been fetched."""
+    from orss.services.models import dataset_requests, needed_models
+
+    if not any(a.published for a in library.assets.values()):
+        return
+    if progress is not None:
+        progress(0.0, "looking for models that have to be fetched")
+    requests = dataset_requests(spec, library, check_cancelled=check_cancelled)
+    if not requests:
+        return
+    size = needed_models(requests).total_bytes
+    raise ModelsMissingError(
+        list(requests),
+        f"to build this dataset ({size / 1e6:.1f} MB to download)",
+        fine=any(requests.values()),
+    )
 
 
 def _build(
@@ -839,5 +893,20 @@ def _split_file_problems(folder: Path, chips: dict[str, Path]) -> list[str]:
     return [
         f"annotations/{split}.json is not what the chips give"
         for split in sorted(wanted.keys() | found.keys())
-        if wanted.get(split) != found.get(split)
+        if not _same_annotations(found.get(split), wanted.get(split))
     ]
+
+
+def _same_annotations(found: Any, wanted: dict[str, Any] | None) -> bool:
+    """Whether a split's file holds the chips' images and annotations. Its categories may be
+    the first of today's, as a set made before a category was added has."""
+    if wanted is None or not isinstance(found, dict):
+        return False
+    categories = found.get("categories")
+    return bool(
+        set(found) == set(wanted)
+        and all(found[k] == wanted[k] for k in ("images", "annotations"))
+        and isinstance(categories, list)
+        and bool(categories)
+        and categories == wanted["categories"][: len(categories)]
+    )
