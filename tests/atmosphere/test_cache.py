@@ -309,13 +309,22 @@ def one_ulp_up(value: float) -> float:
     return float(np.nextafter(value, np.inf))
 
 
-# aod_measured is a tuple of pairs, not a number; it has tests of its own
-STATE_NUMBERS = [f.name for f in dataclasses.fields(AtmosphereState) if f.name != "aod_measured"]
+# the fields of pairs are not numbers; they have tests of their own
+STATE_NUMBERS = [
+    f.name
+    for f in dataclasses.fields(AtmosphereState)
+    if not f.name.endswith(("_measured", "_spectrum"))
+]
 
 
 class TestKeySensitivity:
     @pytest.mark.parametrize(
-        "field", [f.name for f in dataclasses.fields(AtmosphereState) if f.name != "aod_measured"]
+        "field",
+        [
+            f.name
+            for f in dataclasses.fields(AtmosphereState)
+            if not f.name.endswith(("_measured", "_spectrum"))
+        ],
     )
     def test_each_state_field(self, field: str) -> None:
         """WP-1.4 AC9: one ulp in any state field changes the key."""

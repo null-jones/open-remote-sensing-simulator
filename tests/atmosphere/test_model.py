@@ -97,8 +97,10 @@ def state(**overrides: object) -> AtmosphereState:
     return AtmosphereState(**values)  # type: ignore[arg-type]
 
 
-# aod_measured is a tuple of pairs, not a number; it has tests of its own
-STATE_NUMBERS = [f for f in dataclasses.asdict(state()) if f != "aod_measured"]
+# the fields of pairs are not numbers; they have tests of their own
+STATE_NUMBERS = [
+    f for f in dataclasses.asdict(state()) if not f.endswith(("_measured", "_spectrum"))
+]
 
 
 class TestAtmosphereState:
@@ -140,7 +142,8 @@ class TestAtmosphereState:
                 state(**{field: value})
 
     @pytest.mark.parametrize(
-        "field", [f for f in dataclasses.asdict(state()) if f != "aod_measured"]
+        "field",
+        [f for f in dataclasses.asdict(state()) if not f.endswith(("_measured", "_spectrum"))],
     )
     @pytest.mark.parametrize("bad", NOT_REAL_SCALARS)
     def test_non_finite_and_non_numeric(self, field: str, bad: object) -> None:
