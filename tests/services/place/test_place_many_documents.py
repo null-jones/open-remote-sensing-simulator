@@ -125,3 +125,12 @@ def test_wp217i_what_was_saved_over_the_jobs_revision_is_left_and_said(
     (said,) = journal.undo(project)
     assert "was saved again" in said
     assert _revisions(project, "run", "town") == 2
+
+
+def test_wp217i_an_id_that_was_announced_but_never_written_removes_nothing(
+    project: Path, town: str
+) -> None:
+    """A job killed just before writing, and someone else's revision of the same number."""
+    _record(project, [["run", "town", None, "0" * 64]])
+    assert journal.undo(project) == ()
+    assert _revisions(project, "run", "town") == 1
