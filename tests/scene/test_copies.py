@@ -319,11 +319,11 @@ def test_wp_2_11f_20000_copies_are_checked_without_an_object_for_any(
     assert made == []
     assert reports[0].counts.total == 20_000
     # against the objects the adapter makes of the same copies: the checks on arrays need less
-    # than their making alone (measured 0.4 of it)
+    # than their making alone (measured 0.56 of it)
     objects = peak_bytes(lambda: expand_scatter(scene, meshes))
     assert made
     assert arrays < 0.75 * objects
-    assert arrays < 20_000 * 4_000  # 4 kB a copy, a third of which is measured
+    assert arrays < 20_000 * 4_000  # 4 kB a copy; measured 1.3 kB
 
 
 @pytest.mark.slow
