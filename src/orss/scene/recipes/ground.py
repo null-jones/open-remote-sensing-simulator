@@ -185,7 +185,7 @@ _DRY_SEASON: Mapping[str, float] = MappingProxyType(
 )
 _MOST_DRY = 0.75
 _BRIGHT_SCALES_M = [1.2, 0.3, 0.1]
-_GREY = (0.2, 0.22, 0.07)
+_GREY = (0.18, 0.2, 0.07)
 """The variation of brightness of the greenest grass at condition 0.5, 1 and 0."""
 _LEAF_SPREAD = 0.3
 _LEAF_SCALES_M = [0.4, 0.12]

@@ -29,8 +29,8 @@
   "input": "sha256:3ec8c47bdde35c63f892d17b2fc412691b5757872a841296f719294e34615fd9"
  },
  "recipe:car_park-default": {
-  "content": "f79d15720d37f8ca39a499b2e587019a2a0bee94bc37d11058dcbea83e9aa62b",
-  "input": "sha256:d6d476768d5c36d9deb261ef339b84883130078278b55e694d0430a5b278059d",
+  "content": "041cf5c6944e47f0fdd9b445588c57a6b9fc1e3c4649491405a8acc964830126",
+  "input": "sha256:bf8ec5567bf21d958b477a98807d02a89b03334750876db39557198f79a6b4d5",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -197,8 +197,8 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "0113d99a5626fc6f91dbe46f817b74783c59e2ba149fc7c5919dae1c7018fe10",
-  "input": "sha256:fe9eaed6f8b57f7a97a123e4a103b45f85afb2d7567f6ad36e8428647912c25a",
+  "content": "ebaee85e4e725d90f638c88a37fd82376d5cefd229e4e3ca533b0383d1471530",
+  "input": "sha256:12ee422b5377409d8e1e18e88a353ea76f70bd7ae09c08d8ffbdd39d8d11049d",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -365,8 +365,8 @@
   }
  },
  "recipe:lawn-default": {
-  "content": "af2094a112f0d8fd0d2c3d27d49c5fc39651a06006caacf21385897cf17865c2",
-  "input": "sha256:63d965ab595bfc3985612129f580a31df4bc2679880655d60042368b1b6feaef",
+  "content": "930717c25debec6131a39e5aebdd1b7faa0d67d5d691c8cd8b2b3503a3fce6d6",
+  "input": "sha256:4d297819ad082a2816a4b83d33947195902f8799862dd733266387ad41fb13ce",
   "layers": {
    "lawn": [
     "name:leaves",
@@ -384,8 +384,8 @@
   }
  },
  "recipe:lawn-other": {
-  "content": "187e7d26a5146f0d8a8d6b22bf4d9e3308e2fa6d1f8e7e167751d65dfb33247f",
-  "input": "sha256:a0edbf2927e3b8d45ba8e63a242dcfbb9d8773b47bde79bfb0ecc9b03d0a3f38",
+  "content": "f33da64f625f54d0ef6397617bfadfeaf084556f3e354d5015d8baa55c6e6959",
+  "input": "sha256:304bf9a1bb866adf1654ae354487e9b9c75c2f0dbd35127e5a60074ec03e89f2",
   "layers": {
    "lawn": [
     "name:leaves",

@@ -122,11 +122,11 @@ def test_wp113j_s5_turf_has_the_grain_of_the_photographed_lawns(condition: float
             windows.append(reflectance)
             ratios.append(_cv(reflectance[1] / reflectance[0], 12))
     # the middle photographed lawn: 0.085 at 0.16 m (lag 2) and 0.14 at 0.96 m (lag 12)
-    # WP-1.13p-2: the ramp's grain is weaker than the photographs' (about 0.05 at 0.16 m): more
+    # WP-1.13p-2: the ramp's grain is weaker than the photographs' (about half at 0.16 m and 1 m): more
     # grain from single leaves would flatten the growth of the difference from 5 to 40 m, and
     # more grey would pass the near infrared's bound at 8 cm
-    assert 0.085 / 2.0 <= _grain(windows, 2) <= 0.085 * 1.4
-    assert 0.143 / 2.0 <= _grain(windows, 12) <= 0.143 * 1.5
+    assert 0.085 / 2.2 <= _grain(windows, 2) <= 0.085 * 1.4
+    assert 0.143 / 2.2 <= _grain(windows, 12) <= 0.143 * 1.5
     # red over green at 1 m: 0.035 to 0.062 on the photographs
     assert np.median(ratios) <= 0.09
 

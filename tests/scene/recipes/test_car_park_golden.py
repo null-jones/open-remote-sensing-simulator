@@ -30,11 +30,11 @@ CASES: dict[str, tuple[dict[str, object], bool]] = {
 }
 
 GOLDEN: dict[str, str] = {
-    "default": "a2161ffd3db7235b58ccb878ccfc39cdeeaa9cf8e61d8305d6d8edb510096b68",
+    "default": "73a762a5a3d02087de9a8de9fb44a7f9cc19e1424133d152d2adc5f16f2fd4d0",
     "small_new": "d21061098ad237d343f05a58a9c40da8d01d5e80df76c3f36d935404f443d869",
-    "us": "f358279502ba34a4ada8dd0a529182ea0a5eceb9774de42660aa236de3b1b7bf",
-    "measured": "b8710b536460c9135d83f5e2a54fc86fd7b043c0d76e08065217dc9c5741ebe0",
-    "assets": "b06ac946485ebcdd2b60d62fe15c0f23ac7d2110822fc6fb50cb5e0bbb1a42f7",
+    "us": "305b4b15cd48586d2aaa30d24394b3067caae664562d883a8d19571e8d2fcfc2",
+    "measured": "f04949e1f59690eba87bd0de0e2cb28020f4c71da73a4c65a4947c19127f3609",
+    "assets": "56225e191586242c666b88ad5984d504c91f50df1eb172823f1d37320b6be8b3",
 }
 
 

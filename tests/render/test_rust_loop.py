@@ -609,9 +609,7 @@ def test_every_unsupported_feature_is_named(feature: str) -> None:
         samples_per_pixel=70_000 if feature.startswith("more than") else 4
     )
     found = rust_loop.unsupported_features(unsupported_scene(feature), sky, values)
-    # a ramp is only in a layered surface, so it is named beside it (WP-1.13p-1): it stays
-    # unsupported when the loop learns layers
-    assert found == (["layered surfaces", feature] if feature == "ramp covers" else [feature])
+    assert found == [feature]
     plain = unsupported_scene("nothing")
     assert rust_loop.unsupported_features(plain, [IsotropicSky()], tracer.TraceSettings()) == []
 
