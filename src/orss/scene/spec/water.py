@@ -37,6 +37,17 @@ __all__ = [
     "WaterBottom",
     "WaterContent",
     "WaterOutline",
+    "WaterPreset",
+]
+
+WaterPreset = Literal[
+    "pure_water",
+    "clear_sea",
+    "coastal",
+    "river_mouth",
+    "green_lake",
+    "cyanobacteria_bloom",
+    "bog_lake",
 ]
 
 PRESET_CONTENT: dict[str, dict[str, Any]] = {
@@ -352,15 +363,7 @@ class WaterBody(SpecModel):
     """A level body of water (ADR-0009): pure, or with minerals, algae, cyanobacteria and
     dissolved matter in it, the same at every depth. No waves or walls."""
 
-    preset: Literal[
-        "pure_water",
-        "clear_sea",
-        "coastal",
-        "river_mouth",
-        "green_lake",
-        "cyanobacteria_bloom",
-        "bog_lake",
-    ] = Field(
+    preset: WaterPreset = Field(
         default="pure_water",
         description="Which water. A preset fills salinity and content where the document "
         "leaves them out; a value that is given stays. 'pure_water': real, pure water, which "
