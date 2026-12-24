@@ -76,6 +76,13 @@ Brightness.cv
 Brightness.scales_m
 BrightnessDetail.map
 BrightnessDetail.max_change
+BuildRecord.bbox_deg
+BuildRecord.builder
+BuildRecord.map_file
+BuildRecord.map_sha256
+BuildRecord.models
+BuildRecord.options
+BuildRecord.seed
 ClassSpectrum.class_id
 ClassSpectrum.draw
 ClassSpectrum.type

@@ -215,7 +215,7 @@ class BuildRecord(SpecModel):
     map_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = Field(
         description="SHA-256 of that file."
     )
-    bbox: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+    bbox_deg: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] = Field(
         description="South, west, north and east edge of the box, degrees."
     )
     seed: StrictInt = Field(ge=0, le=MAX_SEED, description="Seed of the build.")
@@ -258,7 +258,7 @@ class SceneProvenance(SpecModel):
     layers: dict[Id, ProvenanceEntry] = Field(
         default_factory=dict, description="By the name of a ground layer."
     )
-    build: BuildRecord | None = Field(
+    build: Annotated[BuildRecord | None, NOT_IN_IMAGE] = Field(
         default=None, description="What it was built from, for a scene made from a map file."
     )
 

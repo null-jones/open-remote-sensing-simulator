@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 import yaml
 from pydantic import ValidationError
+from tests.scene.recipes import fake_library
 from tests.scene.recipes.fake_library import make_library
 from tests.services.place.small_map import ORIGIN, Map, hamlet
 
@@ -282,7 +283,7 @@ def test_wp210c2_ac2_the_scene_records_what_it_was_built_from(project: Path, tow
     data = hamlet().xml()
     assert record["map_sha256"] == hashlib.sha256(data).hexdigest() == result.map_sha256
     assert (project / "documents" / "scenes" / record["map_file"]).read_bytes() == data
-    assert record["bbox"] == list(BOX.bbox())
+    assert record["bbox_deg"] == list(BOX.bbox())
     assert record["seed"] == 3
     assert record["options"] == {"occupancy": 0.25, "road_width_m": {"residential": 6.0}}
     assert record["builder"].startswith("orss ")
@@ -528,6 +529,18 @@ def test_wp210c2_model_files_that_are_here_are_copied_beside_the_scene(
     assert meshes
     assert scene_of(project)["provenance"]["build"]["models"] == "the user's own"
     assert result.models_missing == 0
+
+
+def test_wp210c2_a_library_without_vehicles_gives_no_cars_rather_than_boxes(
+    project: Path, town: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(fake_library, "VEHICLES", {})
+    _with_models(monkeypatch, tmp_path)
+    result = make_place_scene(project, parameters(town))
+    document = scene_of(project)
+    assert not [o for o in document["objects"].values() if o["semantic_class"] == "vehicle"]
+    assert "cars" not in result.objects
+    assert document["provenance"]["build"]["options"] == {"occupancy": 0.0}
 
 
 # ---------------------------------------------------- cancel and failure leave nothing

@@ -795,7 +795,7 @@
           "title": "Map sha256",
           "type": "string"
         },
-        "bbox": {
+        "bbox_deg": {
           "description": "South, west, north and east edge of the box, degrees.",
           "maxItems": 4,
           "minItems": 4,
@@ -813,7 +813,7 @@
               "type": "number"
             }
           ],
-          "title": "Bbox",
+          "title": "Bbox (degrees)",
           "type": "array"
         },
         "seed": {
@@ -872,7 +872,7 @@
       "required": [
         "map_file",
         "map_sha256",
-        "bbox",
+        "bbox_deg",
         "seed",
         "builder",
         "models"

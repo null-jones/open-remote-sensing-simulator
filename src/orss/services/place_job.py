@@ -138,7 +138,7 @@ class PlaceResult(BaseModel):
     map: str = Field(description="The kept map file, under documents/scenes/maps.")
     map_sha256: str
     map_time: str | None
-    bbox: tuple[float, float, float, float] = Field(description="South, west, north, east.")
+    bbox_deg: tuple[float, float, float, float] = Field(description="South, west, north, east.")
     width_m: float
     height_m: float
     seed: int
@@ -410,7 +410,7 @@ def make_place_scene(
     document["provenance"]["build"] = {
         "map_file": f"{MAPS_FOLDER}/{kept}",
         "map_sha256": loaded.kept.sha256,
-        "bbox": [south, west, north, east],
+        "bbox_deg": [south, west, north, east],
         "seed": parameters.seed,
         "options": options.model_dump(mode="json", exclude_defaults=True),
         "builder": f"orss {orss.__version__}",
@@ -450,7 +450,7 @@ def make_place_scene(
         map=kept,
         map_sha256=loaded.kept.sha256,
         map_time=loaded.kept.map_time,
-        bbox=(south, west, north, east),
+        bbox_deg=(south, west, north, east),
         width_m=round(width, 1),
         height_m=round(height, 1),
         seed=parameters.seed,

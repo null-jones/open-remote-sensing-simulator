@@ -425,7 +425,7 @@ class PlaceSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    bbox: tuple[float, float, float, float] = Field(description="South, west, north, east.")
+    bbox_deg: tuple[float, float, float, float] = Field(description="South, west, north, east.")
     width_m: float
     height_m: float
     map_time: str | None
@@ -506,7 +506,7 @@ def summarise_extract(
     south, west, north, east = box.bbox()
     width, height = box.size_m()
     return PlaceSummary(
-        bbox=(south, west, north, east),
+        bbox_deg=(south, west, north, east),
         width_m=round(width, 1),
         height_m=round(height, 1),
         map_time=map_time,
