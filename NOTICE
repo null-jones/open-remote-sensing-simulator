@@ -90,7 +90,7 @@ Concept figures
   (https://creativecommons.org/licenses/by/4.0/); and models of Poly Haven, CC0.
   sun-height.json, samples.json, labels.json and quick-full.json in the same folder and their
   pictures show models of these authors too, changed, under the same licences.
-  docs/images/learn/numbers/light-path.json, radiance-reflectance.json and spectra.json and the
+  docs/images/learn/numbers/light-path.json, radiance-reflectance.json, spectra.json and water-depth.json and the
   pictures drawn from them use spectra of the USGS Spectral Library Version 7 (Kokaly et al. 2017,
   doi:10.3133/ds1035), public domain, thinned to 5 nm steps where they are kept: a lawn grass
   (GDS91), an old black road asphalt (GDS376), a green plastic tarpaulin (GDS339) and Ottawa

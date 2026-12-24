@@ -54,4 +54,4 @@ The camera's noise is real: a sharper simulation keeps it. The simulator's noise
 
 In the Studio, simulate a scene at **Quick**, then at **Full**. Zoom into a shadow each time.
 
-**Next:** [Labels](labels.md)
+**Next:** [Water depth and colour](water-colour.md)

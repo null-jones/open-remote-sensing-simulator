@@ -365,3 +365,18 @@ def test_the_numbers_of_every_figure_are_in_git() -> None:
     if listed.returncode:
         pytest.skip("not a git checkout")
     assert {Path(p).stem for p in listed.stdout.split()} == set(FIGURES)
+
+
+def test_red_light_is_lost_in_water_as_the_published_absorption_says() -> None:
+    """Beer-Lambert with pure water's measured absorption at 700 nm, 0.624 per metre (Pope and
+    Fry 1997, Appl. Opt. 36, 8710), over the path of a sun 30 degrees from the zenith and a view
+    straight down, the water's index 1.34. 15 % is for the 5 % between published absorptions
+    over 8 m of path and the little light that crosses the water twice more."""
+    data = _numbers("water-depth")
+    at = data["wavelength_nm"].index(700)
+    one, three, ten = (data["clear"][data["depth_m"].index(d)][at] for d in (1, 3, 10))
+    per_metre = 1 / math.cos(math.asin(math.sin(math.radians(30)) / 1.34)) + 1
+    assert three / one == pytest.approx(math.exp(-0.624 * per_metre * 2), rel=0.15, abs=0)
+    assert ten < 0.05 * three  # what is left is the glow of the water itself
+    blue = data["wavelength_nm"].index(450)
+    assert data["clear"][-1][blue] > 100 * data["clear"][-1][at]  # red goes first
