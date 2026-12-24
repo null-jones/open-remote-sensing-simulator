@@ -48,11 +48,12 @@ from orss.scene.recipes.assets import (
     AssetLibrary,
     install_assets,
     is_beside,
+    placed_entries,
     used_assets,
 )
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
-from orss.scene.spec.models import Mesh, SceneSpec
+from orss.scene.spec.models import Mesh, ScatterChoice, SceneObject, SceneSpec
 from orss.services import data
 from orss.services.data import (
     Cancelled,
@@ -245,10 +246,9 @@ def _unknown(
 ) -> tuple[str, ...]:
     """The mesh paths under ``assets/`` that are not there and that no library has."""
     known = used_assets(document, library)
-    objects = document.get("objects")
     found = set()
-    for entry in objects.values() if isinstance(objects, Mapping) else ():
-        geometry = entry.get("geometry") if isinstance(entry, Mapping) else None
+    for entry in placed_entries(document):
+        geometry = entry.get("geometry")
         if not isinstance(geometry, Mapping) or geometry.get("type") != "mesh":
             continue
         path = str(geometry.get("path", ""))
@@ -374,9 +374,12 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
     """The issue ``missing_models`` if ``scene`` names published models that are not whole
     under ``scene_dir`` (mesh, manifest, credit and maps), with their ids and what fetching
     them downloads; else empty. Costs a few looks at the disk for a scene that has them."""
+    placed: dict[str, SceneObject | ScatterChoice] = dict(scene.objects)
+    for name, scatter in scene.scatter.items():
+        placed.update({f"{name}/{i}": choice for i, choice in enumerate(scatter.choices)})
     meshes = {
         name: o
-        for name, o in scene.objects.items()
+        for name, o in placed.items()
         if isinstance(o.geometry, Mesh) and o.geometry.path.startswith(f"{PREFIX}/")
     }
     library = published_assets() if meshes else None

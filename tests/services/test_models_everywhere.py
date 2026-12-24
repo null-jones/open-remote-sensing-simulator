@@ -10,6 +10,7 @@ from typing import Any
 
 import anyio
 import pytest
+import yaml
 from mcp_types import CallToolResult
 from tests.factory.test_draws import dataset
 from tests.services import models_job
@@ -31,11 +32,14 @@ from orss.mcp import content
 from orss.mcp.server import build_server
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.model_index import ModelIndex
+from orss.scene.spec.models import SceneSpec
 from orss.services import datasets, model_jobs, models
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.models import OperationSpec
 from orss.services.projects import Workspace
 from orss.services.recipes import asset_library, recipe_document
+from orss.services.specs.documents import load_text
+from orss.specs.codes import IssueCode
 
 ROOT = Path(__file__).parents[2]
 
@@ -247,7 +251,9 @@ def test_the_plan_is_short_and_one_command_fetches_the_models(
     document.write_text(json.dumps(spec.model_dump(mode="json", exclude_unset=True)))
     ids = [m.id for m in datasets.plan_dataset(spec, asset_library()).missing_models]
     short = _cli_app("dataset", "plan", str(document))
-    assert re.search(r"about \d+(\.\d)? (min|h) to make them", short)
+    assert re.search(
+        r"\d (min|h) to \d+(\.\d)? (min|h) to make them \(a guess: not measured", short
+    )
     (line,) = [x for x in short.splitlines() if "to fetch before the build" in x]
     assert line.startswith(f"{len(ids)} model")
     assert f"`orss data get models --dataset {document}` fetches them" in line
@@ -273,3 +279,49 @@ def test_a_library_of_the_users_own_needs_no_search(
     local = AssetLibrary.open([release / "library"])
     assert models.dataset_requests(dataset(count=10_000), local) == {}
     assert models.dataset_requests(dataset(), None) == {}
+
+
+def test_models_a_scatter_places_are_found_and_fetched(
+    tmp_path: Path, online: Script, release: Path, cache: Path
+) -> None:
+    """WP-2.17e: a scene whose scatter places library models says so and can get them."""
+    library = asset_library(published=True)
+    assert library is not None
+    built = recipe_document("car_park", {"seed": 3, "bays": 8}, library).document
+    car = next(
+        o for o in built["objects"].values() if str(o["geometry"].get("path", "")).endswith(".glb")
+    )
+    paint = {"reflectance": 0.3}
+    scene = {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 40, "solar_azimuth_deg": 150},
+        "ground": {"material": "paint", "semantic_class": "road"},
+        "materials": {"paint": paint},
+        "scatter": {
+            "cars": {
+                "count": 3,
+                "region": {"type": "rectangle", "size_m": [20, 8]},
+                "layout": {"type": "rows", "spacing_along_m": 3, "spacing_between_m": 7},
+                "choices": [
+                    {
+                        "geometry": car["geometry"],
+                        "slots": dict.fromkeys(car["slots"], "paint"),
+                        "semantic_class": "vehicle",
+                    }
+                ],
+            }
+        },
+    }
+    document = tmp_path / "scene.yaml"
+    document.write_text(yaml.safe_dump(scene), encoding="utf-8")
+    loaded = load_text(document.read_text(encoding="utf-8"), kind="scene")
+    assert isinstance(loaded, SceneSpec)
+    (issue,) = models.missing_model_issues(loaded, tmp_path)
+    assert issue.code is IssueCode.MISSING_MODELS
+    requests = models.file_requests(document, library)
+    assert len(requests) == 1
+    models.fetch_models(requests)
+    assert models.install_beside(document, library)
+    assert (tmp_path / car["geometry"]["path"]).is_file()
+    assert models.missing_model_issues(loaded, tmp_path) == ()
