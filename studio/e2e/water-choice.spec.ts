@@ -198,7 +198,7 @@ test('WP-8.5b wp85b: screenshots, closed and adjusted', async ({ page, wet }) =>
           ? page.getByRole('textbox', { name: 'Algae' })
           : kind(page, 'Coastal')
       ).evaluate(
-        (e, block) => e.scrollIntoView({ block }),
+        (e, block: ScrollLogicalPosition) => e.scrollIntoView({ block }),
         state === 'closed' ? 'start' : 'center',
       );
       await page.waitForTimeout(600);
