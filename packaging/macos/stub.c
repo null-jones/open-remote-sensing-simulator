@@ -3,6 +3,7 @@
  * start does is in launch.py. */
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,13 +16,18 @@ extern char **environ;
 
 /* launch.py's exit status when it has shown its own dialog */
 #define TOLD 3
+/* Python's exit status when it cannot open the script */
+#define NO_SCRIPT 2
+/* run() could not run the program */
+#define NOT_RUN -1000
 
+/* The exit status, or minus the signal that ended it, or NOT_RUN. */
 static int run(char *const argv[]) {
     pid_t child;
     int status;
-    if (posix_spawn(&child, argv[0], NULL, NULL, argv, environ) != 0) return -1;
-    if (waitpid(child, &status, 0) != child) return -1;
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (posix_spawn(&child, argv[0], NULL, NULL, argv, environ) != 0) return NOT_RUN;
+    if (waitpid(child, &status, 0) != child) return NOT_RUN;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
 }
 
 static void tell(const char *sentence) {
@@ -67,10 +73,15 @@ int main(int argc, char **argv) {
     command[n++] = script;
     for (int i = 1; i < argc; i++) command[n++] = argv[i];
     int status = run(command);
-    if (status != 0 && status != TOLD) {
+    if (status == NOT_RUN || status == NO_SCRIPT) {
         tell("ORSS cannot start: a part of the application is missing or damaged. "
              "Download it again and drag it to Applications. "
              "The log, if one was written, is in Library/Logs/ORSS in your home folder.");
+    } else if (status != 0 && status != TOLD && status != -SIGTERM && status != -SIGINT &&
+               status != -SIGKILL) { /* those end it on purpose: logout, Activity Monitor */
+        tell("ORSS stopped with an error while starting. Open it again; if that happens again, "
+             "download it again and drag it to Applications. "
+             "Details, if any were written, are in Library/Logs/ORSS in your home folder.");
     }
     return status == 0 ? 0 : 1;
 }
