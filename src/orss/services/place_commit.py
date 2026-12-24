@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from orss.errors import SpecValidationError, UnsafePathError
+from orss.errors import OrssError, SpecValidationError, UnsafePathError
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.place_map import keep_bytes, maps_directory, write_credit
 from orss.services.place_request import AUTHOR, MESSAGE, SENSOR, check_free, head, left_over
@@ -78,6 +78,11 @@ def _remove(files: list[Path], scenes: Path) -> None:
             folder_path.rmdir()
 
 
+def _announce(root: str, kind: str, name: str) -> Callable[[str], None]:
+    """Records the id of a revision in the journal before it is written."""
+    return lambda revision_id: journal.made(root, kind, name, revision_id)
+
+
 def commit(
     root: str,
     name: str,
@@ -95,7 +100,7 @@ def commit(
     scenes = Path(root) / "documents" / "scenes"
     with journal.locked(root, check), _uninterrupted():
         check()
-        journal.undo(root)  # of a job that was killed
+        warnings = list(journal.undo(root))  # of a job that was killed
         check_free(root, name, replace)  # another job may have taken the name meanwhile
         maps = maps_directory(root, create=True)
         for part in (scenes, scenes / "assets"):
@@ -111,7 +116,6 @@ def commit(
         journal.start(root, planned, author=AUTHOR, message=MESSAGE)
         files: list[Path] = []
         models: list[str] = []
-        warnings: list[str] = []
         try:
             if keep_bytes(maps, kept_name, data):
                 files.append(maps / kept_name)
@@ -122,25 +126,30 @@ def commit(
                 install_assets(document, library, scenes, skip_missing=True, written=models)
             check()
             if new_sensor:
-                save_document(root, "sensor", SENSOR, sensor, author=AUTHOR, message=MESSAGE)
+                save_document(
+                    root, "sensor", SENSOR, sensor, author=AUTHOR, message=MESSAGE,
+                    announce=_announce(root, "sensor", SENSOR),
+                )  # fmt: skip
             for kind, content in (("run", run), ("scene", document)):  # the scene last
                 if kind == "run":
                     result = save_run_before_scene(
                         root, name, content, name, document, base_revision=previous[kind],
-                        author=AUTHOR, message=MESSAGE,
+                        author=AUTHOR, message=MESSAGE, announce=_announce(root, kind, name),
                     )  # fmt: skip
                 else:
                     result = save_document(
                         root, kind, name, content, base_revision=previous[kind], author=AUTHOR,
-                        message=MESSAGE,
+                        message=MESSAGE, announce=_announce(root, kind, name),
                     )  # fmt: skip
                 if not result.valid:
                     raise SpecValidationError(list(result.issues))  # type: ignore[arg-type]
                 warnings += _said(kind, result.warnings)
             journal.finish(root)  # last: from here on nothing is undone
-        except BaseException:
-            journal.undo(root)
+        except BaseException as exc:
+            left = journal.undo(root)
             _remove(files + [scenes.joinpath(*m.split("/")) for m in models], scenes)
+            if left and isinstance(exc, OrssError):
+                exc.args = (" ".join([f"{exc}.", *left]), *exc.args[1:])
             raise
     replaced = previous["scene"] is not None or (previous["run"] is not None and not leftover)
     return Committed(replaced, tuple(warnings))

@@ -213,20 +213,30 @@ def _state(job: JobStatus, complete: bool) -> SetState:
 _MOST_DETAIL = 120
 
 
-def _stopped(folder: Path) -> str:
-    """Why a build that wrote its set stopped early, as its marker says."""
+def _stopped(folder: Path) -> tuple[str, str]:
+    """Why a build that wrote its set stopped early, as its marker says: in words and as a
+    code. Sets written before there was a code are told by their words."""
+    from orss.services.datasets import STOPPED_DISK_FULL
+
     try:
-        return str(json.loads((folder / "dataset.json").read_text("utf-8")).get("stopped", ""))
+        marker = json.loads((folder / "dataset.json").read_text("utf-8"))
+        said = str(marker.get("stopped", ""))
+        code = marker.get("stopped_code")
     except (OSError, ValueError, AttributeError):
-        return ""
+        return "", ""
+    if code is None and "disk was free" in said:
+        code = STOPPED_DISK_FULL
+    return said, str(code or "")
 
 
 def _problem(job: JobStatus, view: BuildView) -> DatasetProblem:
     """What ended the failed build ``job``."""
+    from orss.services.datasets import STOPPED_DISK_FULL
+
     failed = len(view.failed)
-    stopped = _stopped(view.folder)
+    stopped, code = _stopped(view.folder)
     said = job.error.message if job.error is not None else stopped
-    if (job.error is not None and job.error.code == "disk_full") or "disk was free" in stopped:
+    if (job.error is not None and job.error.code == "disk_full") or code == STOPPED_DISK_FULL:
         cause: Literal["disk_full", "images_failed", "other"] = "disk_full"
     elif job.error is None and view.failed:
         cause = "images_failed"
@@ -280,6 +290,19 @@ def _preview_left(runner: JobRunner, root: str, name: str, job: JobStatus | None
     return max(0.0, total - elapsed)
 
 
+def _scene_changed(root: str, job: JobStatus) -> bool:
+    """Whether a site's scene has changed since the build of ``job`` was started."""
+    for item in job.inputs:
+        if item.kind == "scene":
+            try:
+                head = get_document(root, "scene", item.name).revision
+                built = get_document(root, "scene", item.name, item.revision_id).revision
+            except OrssError:
+                return True  # deleted
+            return built.content_hash != head.content_hash
+    return False
+
+
 def _summary(
     runner: JobRunner,
     root: str,
@@ -298,7 +321,7 @@ def _summary(
     if latest is not None:
         pinned = next(i for i in latest.inputs if i.kind == "dataset")
         built = get_document(root, "dataset", name, pinned.revision_id).revision
-        changed = built.content_hash != head.content_hash
+        changed = built.content_hash != head.content_hash or _scene_changed(root, latest)
         shown_spec = _spec(root, name, pinned.revision_id)
         updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
     state: SetState = "draft"

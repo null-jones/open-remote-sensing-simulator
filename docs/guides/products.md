@@ -309,7 +309,7 @@ Every data writer (`write_zarr`, `write_envi`) refuses a product without it (`Mi
 | `input_documents_hash` | `sha256:` and 64 hex digits, given by the caller. A run's covers the documents and the files and settings that change the image |
 | `seed` | 0 to 2¹²⁸ - 1, written in JSON as a **string** |
 | `spectra` | Library spectra used: `id`, `license` (SPDX), `citation` |
-| `extra` | Any JSON: strings up to 1 048 576 characters, integers within ±(2⁵³ - 1), 32 levels |
+| `extra` | Any JSON: strings up to 1 048 576 characters, integers within ±(2⁵³ - 1), 32 levels. A run writes a larger whole number (a seed may be up to 2⁶³ - 1) as a string of its digits |
 
 Every string is printable text (no control characters or direction overrides), because provenance may come from a file you do not trust. To name class ids, put `{"class_names": {"<layer>": {"<id>": "<name>"}}}` in `extra`.
 

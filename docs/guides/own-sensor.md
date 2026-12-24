@@ -97,7 +97,6 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   air: profile midlatitude_summer; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
-  size: 64 samples per pixel, 2.56e+06 camera rays (no cost estimate yet)
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east -6 to 6, north -4 to 4, up 0 to 5 m
 No geometry problems.

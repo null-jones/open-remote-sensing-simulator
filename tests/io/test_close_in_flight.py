@@ -82,14 +82,14 @@ def test_close_waits_for_the_read_in_flight_to_release_the_handle(tmp_path: Path
     store = write_zarr(_constant_product(1.0), tmp_path, "x.zarr", chunk_side=16)
     opened = read_zarr(store)
     guard = opened.layers[0]._guard
-    before = open_fd_count()
+    before = open_fd_count(store)
     with guard.hold():
         opened.close()
         assert opened.closed
-        assert open_fd_count() == before  # still open: a read is using it
+        assert open_fd_count(store) == before  # still open: a read is using it
         with pytest.raises(ProductClosedError):
             opened["radiance"][...]  # a new read is refused at once
-    assert open_fd_count() == before - 1  # last read done: released
+    assert open_fd_count(store) == before - 1  # last read done: released
     opened.close()  # idempotent
     with pytest.raises(ProductClosedError):
         opened["radiance"][0:1, 0:1]
@@ -121,7 +121,7 @@ def test_a_failed_read_does_not_leave_tasks_that_log(
 def test_failed_opens_release_the_descriptor_while_the_exceptions_live(tmp_path: Path) -> None:
     """WP-1.7i item 7: 300 failed read_zarr calls (limit exceeded after the handle is open, a
     corrupt layer, a symlink inside) whose exceptions are all kept alive hold no descriptor:
-    the count after is the count before, within 2."""
+    none is open afterwards."""
     good = write_zarr(make_product(), tmp_path, "good.zarr")
     tiny = ReadLimits(max_layer_bytes=16)
     corrupt = write_zarr(make_product(), tmp_path, "corrupt.zarr")
@@ -129,7 +129,7 @@ def test_failed_opens_release_the_descriptor_while_the_exceptions_live(tmp_path:
     linked = write_zarr(make_product(), tmp_path, "linked.zarr")
     (linked / "labels" / "c" / "0" / "0").unlink()
     (linked / "labels" / "c" / "0" / "0").symlink_to(good / "labels" / "c" / "0" / "0")
-    before = open_fd_count()
+    before = open_fd_count(tmp_path)
     kept: list[BaseException] = []
     for index in range(300):
         try:
@@ -143,4 +143,4 @@ def test_failed_opens_release_the_descriptor_while_the_exceptions_live(tmp_path:
             kept.append(exc)
     assert len(kept) == 300
     assert {type(e) for e in kept} >= {LimitExceededError, CorruptProductError, UnsafePathError}
-    assert open_fd_count() <= before + 2, (before, open_fd_count())
+    assert open_fd_count(tmp_path) == before == 0

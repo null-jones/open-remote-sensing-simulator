@@ -227,15 +227,15 @@ test('Get data says the size of everything the click downloads', async ({ page, 
   await page.route(/\/dataset-kinds\/[\w-]+\/needs$/, (route) => route.fulfill({ json: needs }));
   await page.request.post(`${real.url}${api}/projects`, { data: { slug: 'get', name: 'get' } });
   await page.goto(`${real.url}/p/get/datasets?new`);
-  await expect(button(page, /^Get data/)).toHaveText('Get data · 57 MB');
+  await expect(button(page, /^Get /)).toHaveText(/^Get .*models · 57 MB$/);
   // models alone missing: they are counted
   needs.splice(0, 2);
   await page.reload();
-  await expect(button(page, /^Get data/)).toHaveText('Get data · 40 MB');
+  await expect(button(page, /^Get /)).toHaveText(/^Get models · 40 MB$/);
   // only the gas table missing: nothing keeps a set from being made, and no button asks
   needs.splice(0, 1, need('data', 'Gas table', 12_000_000, false));
   await page.reload();
   await expect(button(page, 'Preview')).toBeVisible();
   await expect(button(page, /^Make/)).toBeEnabled();
-  await expect(button(page, /^Get data/)).toHaveCount(0);
+  await expect(button(page, /^Get /)).toHaveCount(0);
 });

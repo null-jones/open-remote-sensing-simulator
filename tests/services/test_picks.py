@@ -230,3 +230,14 @@ def test_the_no_data_value_of_a_mask_is_not_a_surface(tmp_path: Path) -> None:
     )
     picks = pick_pixels(tmp_path, "job-1~product.zarr").picks
     assert sorted(p.value for p in picks if p.value is not None) == [0, 1, 2]
+
+
+def test_wp217g_a_new_class_comes_before_a_second_surface_of_one_taken() -> None:
+    """The first spectrum chart showed two car paints and no ground."""
+    labels, spectra = _scene()
+    classes = np.where(np.isin(labels, (1, 3)), 7, labels)  # surfaces 1 and 3 are one class
+    picked = [value for _, _, value in choose_pixels(labels, spectra, classes=classes)]
+    assert picked[:2] == [0, 1]
+    assert picked[2] not in (0, 1, 3)
+    one = np.zeros_like(labels)  # no other class to take: as without classes
+    assert choose_pixels(labels, spectra, classes=one) == choose_pixels(labels, spectra)

@@ -22,7 +22,7 @@ In the folder of ORSS, run `mise run studio-build`, then reload the page. Do thi
 
 An error at start. Another program, perhaps an older ORSS, uses the port. `orss studio` picks another one by itself. For `orss serve`, add `--port 8010`.
 
-## "This scene needs data."
+## A warning mark beside **Get data** or **Get spectra**
 
 The scene uses measured spectra that are not on your computer. Press the button beside the message (**Get data and models** or **Get spectra**), or run `orss data get`.
 

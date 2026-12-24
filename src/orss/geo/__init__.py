@@ -29,6 +29,7 @@ from orss.geo.frames import (
     utm_projection,
     utm_zone,
 )
+from orss.geo.heights import HeightGrid, regular_heights
 from orss.geo.projection import (
     GRS80,
     MAX_EASTING_OFFSET_M,
@@ -59,6 +60,7 @@ __all__ = [
     "Ellipsoid",
     "GeographicBox",
     "GridCrs",
+    "HeightGrid",
     "LocalFrame",
     "ShadowMargin",
     "TerrainSurface",
@@ -70,6 +72,7 @@ __all__ = [
     "mesh_spacing_m",
     "read_elevation",
     "refine_terrain",
+    "regular_heights",
     "shadow_margin_m",
     "to_utm",
     "utm_projection",

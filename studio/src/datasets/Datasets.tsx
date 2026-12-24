@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiFailure, Unreachable, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, projectHref } from '../components/ui';
 import { useData } from '../getdata/DataContext';
-import { dataQuery, megabytes } from '../getdata/data';
+import { dataQuery, megabytes, nameOf, wanted } from '../getdata/data';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
 import {
@@ -426,7 +426,11 @@ function Page(props: {
     ) : (
       <div className="datasets-buttons">
         <Button kind="main" wide disabled={getData.isPending} onClick={() => getData.mutate()}>
-          Get data · {megabytes(needBytes)}
+          {`Get ${nameOf(
+            data.items,
+            wanted(data.items),
+            wantedNow.some((n) => n.what === 'models'),
+          )} · ${megabytes(needBytes)}`}
         </Button>
         <Info title="Data">
           {wantedNow.map((n) => (
@@ -648,7 +652,7 @@ function Page(props: {
             <Info title="Quality">
               <p>
                 Full has the samples per pixel at which the images meet the noise rule for a
-                release, in most cases. Quick is noisier and about four times as fast to render: for
+                release, in most cases. Quick is noisier and several times as fast to render: for
                 trying. A preview is always quick.
               </p>
               {name && !quality && !!document && (

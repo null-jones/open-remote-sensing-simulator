@@ -58,9 +58,14 @@ def _advice() -> str:
     """What being without the core costs (docs/development/rust.md, "Speed": the worn car park,
     with the core doing the noise) and what adds it."""
     cost = "layered surfaces take about 1.5 times as long, a whole run about 1.2 times"
-    if (Path(__file__).resolve().parents[2] / "rust" / "Cargo.toml").is_file():
+    if _from_source():
         return f"{cost}. `mise run rust-install`, then `mise run setup`, adds it"
-    return f"{cost}. A download of ORSS holds it: install ORSS from one"
+    return cost
+
+
+def _from_source() -> bool:
+    """Whether ORSS runs from a source checkout, where a person can build the core."""
+    return (Path(__file__).resolve().parents[2] / "rust" / "Cargo.toml").is_file()
 
 
 def state() -> tuple[str | None, str]:
@@ -125,7 +130,8 @@ def module() -> ModuleType | None:
     if core is None:
         if wanted == "rust":
             raise RenderError(f"{CHOICE_VARIABLE}=rust, but the Rust core (orss-core) {reason}")
-        _say_once(reason)
+        if _from_source():  # an installed ORSS has nothing its user can do about it
+            _say_once(reason)
     return core
 
 

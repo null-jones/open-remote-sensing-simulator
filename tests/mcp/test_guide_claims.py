@@ -7,6 +7,7 @@ preset or limit cannot be added without the guide saying so.
 import re
 from typing import get_args
 
+import yaml
 from typer.main import get_command
 
 from orss.atmosphere.spec.models import AerosolType, ProfileName
@@ -15,9 +16,11 @@ from orss.mcp.content import GUIDE
 from orss.mcp.tools import MAX_WAIT_S, TOOLS, NewScene
 from orss.scene.spec.models import MESH_EXTENSIONS
 from orss.scene.spec.surfaces import Layer
+from orss.scene.spec.water import WATER_PRESETS, WaterContent
 from orss.services.catalog import list_all_presets
 from orss.services.dataset_jobs import CONFIRM_ABOVE_S, CONFIRM_DISK_SHARE
 from orss.services.recipes import RECIPES
+from orss.services.specs.documents import check_data
 
 FLAT = " ".join(GUIDE.split())
 
@@ -69,10 +72,34 @@ def test_layers_mesh_files_and_build_limits_are_the_codes() -> None:
 def test_water_terrain_maps_and_layered_surfaces_are_described_as_they_are() -> None:
     assert "cannot be rendered" not in FLAT
     assert "type: terrain" in FLAT
-    assert "water: {outline:" in FLAT
+    assert "water: preset: cyanobacteria_bloom outline: {areas:" in FLAT
     assert "type: mesh" in FLAT
     osm = get_command(app).commands["scene"].commands["new"].commands["osm"]  # type: ignore[attr-defined]
     for option in ("--bbox", "--out"):
         assert any(option in p.opts for p in osm.params)
         assert option in FLAT
     assert "orss scene new osm" in FLAT
+
+
+def test_wp217i_every_water_preset_and_content_is_named_and_no_water_is_denied() -> None:
+    water = GUIDE[GUIDE.index("## Water") : GUIDE.index("## Terrain")]
+    for word in (*WATER_PRESETS, *WaterContent.model_fields):
+        if word != "minerals_backscatter_fraction":  # a detail for get_schema
+            assert re.search(rf"(?<![a-z0-9_]){word}(?![a-z0-9_])", water), word
+    assert "Secchi depth" in water
+    assert "no turbidity, algae" not in FLAT
+
+
+def test_wp217i_there_is_one_way_to_terrain() -> None:
+    headings = [line for line in GUIDE.splitlines() if line.startswith("## ")]
+    assert [h for h in headings if "errain" in h] == ["## Terrain"]
+    assert "SHA-256" not in GUIDE[GUIDE.index("## Terrain") :]
+
+
+def test_wp217i_every_document_example_of_the_guide_is_valid() -> None:
+    examples = re.findall(r"^```yaml\n(.*?)^```$", GUIDE, re.S | re.M)
+    assert examples
+    for text in examples:
+        data = yaml.safe_load(text)
+        result = check_data(data, data["kind"])
+        assert result.ok, result.issues

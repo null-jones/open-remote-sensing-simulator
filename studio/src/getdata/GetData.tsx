@@ -14,8 +14,10 @@ export function GetData(props: {
   items?: readonly Item[];
   lacking?: Lacking;
   kind?: 'main' | 'plain';
+  /** The id of the sentence that says why, for the button's accessible description. */
+  why?: string;
 }) {
-  const { kinds, kind, lacking } = props;
+  const { kinds, kind, lacking, why } = props;
   const data = useData();
   const chosen = props.items ?? wanted(data.items, kinds);
   if (chosen.length === 0 && !lacking) return null;
@@ -27,6 +29,7 @@ export function GetData(props: {
       disabled={data.starting}
       onClick={() => data.start(chosen, lacking?.fetch)}
       className="data-get"
+      aria-describedby={why}
     >
       {['Get', nameOf(data.items, chosen, !!lacking)].filter(Boolean).join(' ')}
       {bytes > 0 && ` · ${megabytes(bytes)}`}
@@ -93,8 +96,10 @@ function Models({ lacking }: { lacking: Lacking }) {
   );
 }
 
-/** The mark beside a button: what would be fetched, and what cannot be. */
-export function DataInfo({ kinds, lacking }: { kinds?: readonly Provides[]; lacking?: Lacking }) {
+/** The mark beside a button: what would be fetched, and what cannot be. With `why`, a warning
+ * mark that says first what is missing. */
+export function DataInfo(props: { kinds?: readonly Provides[]; lacking?: Lacking; why?: string }) {
+  const { kinds, lacking, why } = props;
   const data = useData();
   const chosen = wanted(data.items, kinds);
   const blocked = data.items.filter(
@@ -103,7 +108,8 @@ export function DataInfo({ kinds, lacking }: { kinds?: readonly Provides[]; lack
   const sets = chosen.length + blocked.length;
   if (sets === 0 && !lacking) return null;
   return (
-    <Info title={sets ? 'Data' : '3D models'}>
+    <Info title={sets ? 'Data' : '3D models'} severity={why ? 'caution' : 'note'}>
+      {why && <p>{why}</p>}
       <Sources items={[...chosen, ...blocked]} />
       {lacking && (
         <>

@@ -46,6 +46,7 @@ from orss.render.view_geometry import slant_range_m
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.models import TerrainGround
+from orss.scene.terrain import follow_memory_bytes
 from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
@@ -885,7 +886,10 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + estimate.beside_bytes,
+        memory_bytes=traced
+        + estimate.beside_bytes
+        + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
+        follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None
