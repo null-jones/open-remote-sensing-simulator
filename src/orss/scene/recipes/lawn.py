@@ -225,14 +225,17 @@ def _wear(params: LawnParams, use: Materials) -> list[Document]:
             }
         ]
 
-    layer = _grass.noise("wear", use("thatch"), cover, [7.0, 2.2, 0.7, 0.22], masks=near(radius))
-    found = [layer | {"spread": 2.0, "strength": round(curve(c, 0.85, 0.95), 4)}]
+    # continuous cover (a wide spread) with little between the broad and the finest: no grain
+    # of a metre or two, which reads as worms in a picture of 1 m pixels
+    layer = _grass.noise("wear", use("thatch"), cover, [14.0, 0.7, 0.22], masks=near(radius))
+    found = [layer | {"spread": 4.0, "strength": round(curve(c, 0.85, 0.95), 4)}]
     earth = round(curve(c, 0.3, 0.7), 4)  # trodden to the earth in its middle
     if earth > 0:
         layer = _grass.noise(
-            "wear_soil", use("soil"), earth, [3.0, 0.9, 0.3], masks=near(0.5 * radius)
+            "wear_soil", use("soil"), earth, [9.0, 0.6, 0.2], masks=near(0.5 * radius)
         )
-        found.append(layer | {"spread": 1.5, "semantic_class": "soil"})
+        # some green stays in it: the bare earth alone looks pink beside trodden turf
+        found.append(layer | {"spread": 4.0, "strength": 0.45, "semantic_class": "soil"})
     return found
 
 

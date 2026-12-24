@@ -173,7 +173,7 @@ def _brightened(part: object) -> float:
 def base_charge(surface: LayeredMaterial) -> float:
     """What the base costs at every point."""
     if isinstance(surface.base, RampBase):
-        return _ramp(surface.base)
+        return _ramp(surface.base) + _brightened(surface.base)
     parts = surface.base.blend or ()
     seconds = PER_SPECTRUM * len(parts) + _brightened(surface.base)
     return seconds + sum(_brightened(part) for part in parts)

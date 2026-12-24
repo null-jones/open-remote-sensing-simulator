@@ -35,6 +35,8 @@ from orss.scene.recipes.ground import (
 from orss.scene.scatter import expand_scatter
 from orss.scene.surface import Ramp
 from orss.services.recipes import recipe_document
+from orss.services.specs.documents import check_text
+from orss.services.specs.serialization import dump_yaml
 
 FloatArray = np.ndarray[Any, np.dtype[np.float64]]
 
@@ -278,7 +280,10 @@ def test_wp113p2_dry_places_fade_in_and_the_ground_is_not_two_tones(condition: f
 @pytest.mark.parametrize("kind", ["meadow", "verge"])
 def test_wp113p2_meadow_and_verge_vary_the_same_way(kind: Kind) -> None:
     found = _statistics(kind)
-    assert found["red"] >= 2.0 * found["nir"]
+    # rough grass in the photographs varies 1.3 to 1.7 times as much in red as in near infrared
+    # over metres (validated by eye on the Dutch aerial cut-outs, not a test input): much of it is
+    # light and shade, which moves both. Measured here 1.3 to 1.5
+    assert found["red"] >= 1.25 * found["nir"]
     assert 0.04 <= found["ndvi"] <= 0.16
     assert found["correlation"] <= -0.3
     assert found["semivariance"] >= 1.5
@@ -411,8 +416,6 @@ def test_wp113p2b_the_lawn_takes_half_the_time_it_did() -> None:
 
 
 def _checked(text: str) -> Any:
-    from orss.services.specs.documents import check_text
-
     result = check_text(text, kind="scene")
     assert not result.errors
     return result.spec
@@ -494,16 +497,17 @@ def test_wp113p2_nir_contrast_at_8_cm() -> None:
 
 @pytest.mark.parametrize("kind", ["meadow", "verge"])
 def test_wp113p2b_rough_grass_has_structure_at_three_scales(kind: Kind) -> None:
-    """The layers of tussocks, streaks, stems and other mixes add to what the ramp and the leaves
-    give, within 1 m, 4 m and 16 m (spread within squares of an eighth of the window over the
-    mean): at least 1.5 times as much at the two fine scales (measured 1.6 to 1.9) and 1.2 at
-    16 m (measured 1.3 to 1.5)."""
+    """The ramp's light and shade and the layers of drifts, tussocks, streaks, stems and other
+    mixes add to what the ramp's patches and the leaves give, within 1 m, 4 m and 16 m (spread
+    within squares of an eighth of the window over the mean): at least 1.5 times as much at the
+    two fine scales (measured 2.1 to 6) and 1.2 at 16 m (measured 1.25 to 1.55)."""
     for seed in seeds(ROOT, 3):
         document = _document(kind, seed, 0.5)
         layers = document["materials"]["g"]["layers"]
         assert len(layers) >= 4
         rough = Ground(document)
         document["materials"]["g"]["layers"] = layers[-1:]
+        document["materials"]["g"]["base"].pop("brightness")
         smooth = Ground(document)
         for size_m, more in ((8.0, 1.5), (32.0, 1.5), (128.0, 1.2)):
             spread = []
@@ -540,9 +544,10 @@ def _surroundings_document(seed: int) -> dict[str, Any]:
 
 @pytest.mark.parametrize("kind", ["meadow", "verge", "surroundings"])
 def test_wp113p2b_no_repetition_and_no_common_direction_over_300_m(kind: str) -> None:
-    """Red at 1 m over 320 m. No secondary peak of the autocorrelation at 40 to 200 m above 0.12
-    (measured at most 0.10; a repeat of period p would give a peak of nearly 1 at p; negative
-    values at long range are those of the few broadest patches in the window).
+    """Red at 1 m over 320 m. No secondary peak of the autocorrelation at 40 to 200 m above 0.15
+    (measured at most 0.13; a repeat of period p would give a peak of nearly 1 at p; the soft
+    broad bands, tens of metres apart, give the small peaks, and negative values at long range
+    are those of the few broadest patches in the window).
     Spectral power of 4 to 60 m in twelve directions: the strongest at most 1.7 times the mean
     (measured at most 1.45; ground of one stretch of 4 gives 3)."""
     for seed in seeds(ROOT, 3):
@@ -557,7 +562,7 @@ def test_wp113p2b_no_repetition_and_no_common_direction_over_300_m(kind: str) ->
         lag = np.fft.fftfreq(640, 1 / 640.0)
         distance = np.hypot(*np.meshgrid(lag, lag))
         far = (distance > 40.0) & (distance < 200.0) & (pairs > 8000.0)
-        assert (power[far] / pairs[far] / picture.var()).max() < 0.12
+        assert (power[far] / pairs[far] / picture.var()).max() < 0.15
 
         window = np.outer(np.hanning(320), np.hanning(320))
         spectrum = np.abs(np.fft.fft2(picture * window)) ** 2
@@ -626,3 +631,46 @@ def test_wp113p2b_mowing_lines_wander_differ_and_stop() -> None:
         along = (p[:, 0] - p[0, 0]) / (p[-1, 0] - p[0, 0])
         off.append(np.abs(p[:, 1] - (p[0, 1] + along * (p[-1, 1] - p[0, 1]))).max())
     assert np.quantile(off, 0.75) > 0.03
+
+
+@pytest.mark.parametrize("kind", ["meadow", "verge"])
+def test_wp113p2b_fine_texture_is_light_and_shade_of_one_hue(kind: Kind) -> None:
+    """Red and near infrared between 0.2 and 0.8 m rise and fall together, as in the rough
+    grass of the photographs (correlation 0.87 there, compared by eye and by a script outside
+    the repository); at least 0.6 here (measured 0.8 to 0.9). Without the ramp's brightness
+    the two go against each other."""
+    for seed in seeds(ROOT, 3):
+        _, red, nir = Ground(_document(kind, seed, 0.5)).image(32.0, 320, 1)
+        found = []
+        for picture in (red, nir):
+            sigma = [size / 2.355 / 0.1 for size in (0.2, 0.8)]
+            found.append(
+                ndimage.gaussian_filter(picture, sigma[0])
+                - ndimage.gaussian_filter(picture, sigma[1])
+            )
+        assert np.corrcoef(found[0].ravel(), found[1].ravel())[0, 1] >= 0.6
+
+
+def test_wp113p2b_a_ramp_s_brightness_is_one_shade_for_all_its_stops() -> None:
+    document = _document("meadow", 3, 0.5)
+    surface = document["materials"]["g"]
+    surface["layers"] = []
+    shaded = Ground(document)
+    brightness = surface["base"].pop("brightness")
+    plain = Ground(document)
+    points = np.random.default_rng(1).uniform(-20.0, 20.0, (20_000, 2))
+    # one factor at each point, on every stop: the ratio of red to near infrared is unchanged
+    lit = shaded.values[1:] @ shaded.weights(points)
+    flat = plain.values[1:] @ plain.weights(points)
+    np.testing.assert_allclose(lit[0] / lit[1], flat[0] / flat[1], rtol=1e-9)
+    factor = lit[0] / flat[0]
+    spread = np.sqrt(3.0) * brightness["cv"]
+    assert factor.min() >= 1.0 - spread - 1e-9
+    assert factor.max() <= 1.0 + spread + 1e-9
+    assert factor.std() == pytest.approx(brightness["cv"], rel=0.05, abs=0)  # uniform noise
+    assert factor.mean() == pytest.approx(1.0, abs=0.01)  # the mean reflectance stays
+
+    surface["base"]["brightness"] = brightness
+    surface["base"]["stops"][0]["brightness"] = brightness
+    result = check_text(dump_yaml(document), kind="scene")
+    assert any("not both" in issue.message for issue in result.issues)

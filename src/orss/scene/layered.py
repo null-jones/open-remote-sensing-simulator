@@ -166,13 +166,16 @@ class _Paint:
                 points, len(self.split), self.seed, self.scales_m, self.shares, self.sharpness
             )
         row = 0
+        found: dict[_Split, FloatArray] = {}  # the stops of a ramp may share one
         for number, split in enumerate(self.split):
             part = cover if shares is None else cover * shares[:, number]
             if split is None:
                 out[self.rows[row]] += part
                 row += 1
                 continue
-            lighter = uniform_noise(points, split.seed, split.scales_m)
+            if split not in found:
+                found[split] = split.lighter(points)
+            lighter = found[split]
             out[self.rows[row]] += part * (1.0 - lighter)
             out[self.rows[row + 1]] += part * lighter
             row += 2
@@ -182,6 +185,13 @@ class _Paint:
 class _Split:
     seed: int
     scales_m: tuple[float, ...]
+    ramp: Ramp | None = None
+    """Read the noise where this ramp reads its own, stretched and bent with its patches."""
+
+    def lighter(self, points: FloatArray) -> FloatArray:
+        """The lighter share at the points."""
+        at = points if self.ramp is None else self.ramp.positions(points)
+        return uniform_noise(at, self.seed, self.scales_m)
 
 
 def _is_seam_of(field: CoverageField, below: CoverageField) -> bool:
@@ -436,7 +446,12 @@ class _Surface:
             ),
             (Warp(cover.warp.amplitude_m, cover.warp.scale_m),) if cover.warp else (),
         )
-        return replace(self.paint(cover.stops, seed, label=label), ramp=ramp)
+        if cover.brightness is None:
+            return replace(self.paint(cover.stops, seed, label=label), ramp=ramp)
+        stops = [s.model_copy(update={"brightness": cover.brightness}) for s in cover.stops]
+        paint = self.paint(stops, seed, label=label)
+        shared = _Split(derive_seed(seed, 599), cover.brightness.scales_m, ramp)
+        return replace(paint, ramp=ramp, split=(shared,) * len(stops))
 
     def paint(
         self,
@@ -752,6 +767,9 @@ def brightness_use(
             continue
         for path, part in _parts(surface):
             brightness: Brightness | None = getattr(part, "brightness", None)
+            if brightness is None and isinstance(part, RampStop):
+                of = surface.base if path[0] == "base" else surface.layers[int(path[1])]
+                brightness = getattr(of, "brightness", None)
             own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
             if brightness is None or own != material_id:
                 continue

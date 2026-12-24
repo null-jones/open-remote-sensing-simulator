@@ -44,7 +44,12 @@ def surroundings(
         ground.layer("verge", outside),
         # no streaks: seen from far off, one direction over the whole surroundings reads as a
         # repeating pattern
-        *(ground.details("verge_", outside, only=("drifts",)) if structure else []),
+        # their stretch is less than a verge's: one direction all round reads as a pattern too
+        *(
+            [{**d, "stretch": 1.6} for d in ground.details("verge_", outside, only=("drifts",))]
+            if structure
+            else []
+        ),
         ground.grain("verge_leaves", outside),
     ]
 

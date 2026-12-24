@@ -453,6 +453,12 @@ class _Ramp(SpecModel):
         description="Bend the patches: positions are moved before they are turned and "
         "stretched, so that the direction of the patches drifts over the ground.",
     )
+    brightness: Annotated[Brightness | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Light and shade over all the stops alike, so that the hue stays: one "
+        "variation, stretched and drifting with the patches. Instead of the stops' own "
+        "'brightness'.",
+    )
     areas: Annotated[tuple[RampArea, ...], Field(max_length=MAX_AREAS)] = Field(
         default=(),
         description="Outlines (fields), each with its own part of the ramp. Where several "
@@ -462,6 +468,14 @@ class _Ramp(SpecModel):
     @model_validator(mode="after")
     def _check_ramp(self) -> Self:
         problems = []
+        if self.brightness is not None and any(s.brightness is not None for s in self.stops):
+            problems.append(
+                _problem(
+                    "brightness",
+                    "give 'brightness' on the ramp or on its stops, not both",
+                    IssueCode.CONFLICTING_FIELDS,
+                )
+            )
         total = sum(stop.share for stop in self.stops)
         if abs(total - 1.0) > 1e-6:
             problems.append(_problem("stops", f"the shares must add to 1; they add to {total:.6g}"))

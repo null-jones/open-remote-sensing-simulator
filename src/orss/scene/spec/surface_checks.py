@@ -30,6 +30,7 @@ from orss.scene.spec.surfaces import (
     RampArea,
     RampBase,
     RampLayer,
+    RampStop,
     RectangleStroke,
     SegmentStroke,
     SpotsLayer,
@@ -295,6 +296,7 @@ def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
     if isinstance(base, RampBase):
         seconds = _ramp_seconds(base)
         seconds += 0.2 * sum(stop.brightness is not None for stop in base.stops)
+        seconds += 0.2 * (base.brightness is not None)
     else:
         seconds = 0.3 * len(base.blend or ())
         seconds += 0.2 * (base.brightness is not None)
@@ -501,6 +503,9 @@ def _brightness_problems(
             parts.append((("layers", i, "seam"), layer.seam))
     for path, part in parts:
         brightness = getattr(part, "brightness", None)
+        if brightness is None and isinstance(part, RampStop):  # the ramp's, for all its stops
+            of = base if path[0] == "base" else surface.layers[int(path[1])]
+            brightness = getattr(of, "brightness", None)
         used = scene.materials.get(getattr(part, "material", None) or "")
         if brightness is not None and isinstance(used, GlassMaterial | MetalMaterial):
             yield Problem(

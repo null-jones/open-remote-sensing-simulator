@@ -146,12 +146,18 @@ class Ramp:
     def _outlines(self) -> InsideAreas:
         return InsideAreas(tuple(area for area, _, _ in self.areas))
 
+    def positions(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Where the noise is read for these points: bent, turned and shortened along the
+        direction, so that features are long there."""
+        points = as_points(points_m)
+        return turned_points(
+            warp_points(points, self.seed, self.warps), self.direction_deg, self.stretch
+        )
+
     def places(self, points_m: npt.ArrayLike) -> FloatArray:
         """Where on the ramp each point lies, shape ``(n,)``, from 0 to 1."""
         points = as_points(points_m)
-        turned = turned_points(
-            warp_points(points, self.seed, self.warps), self.direction_deg, self.stretch
-        )
+        turned = self.positions(points)
         u = np.clip(uniform_noise(turned, self.seed, self.scales_m), 0.0, 1.0)
         if self.areas:
             found = self._outlines.last_area(points)

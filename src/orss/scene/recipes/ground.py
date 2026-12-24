@@ -17,6 +17,7 @@ The shares, scales and the sets are the author's choice, fitted to nothing: the 
 keep are the design note's.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -169,13 +170,13 @@ SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
 
 _SCALES_M: Mapping[str, list[float]] = MappingProxyType(
     {
-        "lawn": [48.0, 16.0, 5.0, 1.6, 0.5],
+        "lawn": [48.0, 16.0, 0.5],
         "meadow": [64.0, 20.0, 6.0, 2.0, 0.6],
         "verge": [44.0, 13.0, 1.0, 0.3],
     }
 )
 _STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 4.0, "meadow": 2.5, "none": 1.2})
-_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.12, "meadow": 0.3, "none": 0.3})
+_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.07, "meadow": 0.3, "none": 0.3})
 _MOWING: Mapping[str, Mowing] = MappingProxyType(
     {"lawn": "lawn", "meadow": "meadow", "verge": "meadow"}
 )
@@ -184,7 +185,15 @@ _DRY_SEASON: Mapping[str, float] = MappingProxyType(
     {"spring": 0.4, "summer": 1.0, "drought": 2.2, "autumn": 1.3}
 )
 _MOST_DRY = 0.75
-_BRIGHT_SCALES_M = [41.0, 13.0, 4.3, 1.5]
+# the light and shade of the whole ground, one hue (the ramp's brightness): a lawn has broad,
+# even tone; rough grass shade between tufts, from a hand's breadth to some metres
+_SHADE_SCALES_M: Mapping[str, list[float]] = MappingProxyType(
+    {
+        "lawn": [41.0, 13.0, 0.7],
+        "meadow": [0.9, 0.45, 0.2, 0.15],
+        "verge": [0.9, 0.45, 0.2, 0.15],
+    }
+)
 # The shares at condition 0.5, 1 and 0 of dry grass, thatch, bare soil and thin grass (in the
 # green). A lawn is kept: at 0.5 it looks tired, as aerial photographs of pitches do. A meadow and
 # a verge are grazed or cut ground, with the spread between pixels of pasture.
@@ -218,38 +227,45 @@ _DRIFT: Mapping[str, tuple[float, float]] = MappingProxyType(
 # 0.1 m shows. Tussocks come as a shaded side and, moved towards the sun, a lit top (see
 # _details)
 _Rough = tuple[str, str, float | None, float, tuple[float, ...], float, float, float]
+# tussocks, stems and streaks are mostly light and shade (the ramp's brightness); what they
+# change of the mix is little
 _TUSSOCKS: tuple[_Rough, ...] = (
-    ("tussock_shade", "grass_lush", 0.65, 0.14, (1.9, 0.9, 0.42), 1.0, 0.7, 0.0),
-    ("tussocks", "grass_thin", None, 0.14, (1.9, 0.9, 0.42), 1.0, 0.55, 0.0),
-    ("stems", "thatch", None, 0.03, (0.3, 0.14), 4.0, 0.6, 0.0),
+    ("tussock_shade", "grass_lush", 0.65, 0.1, (0.8, 0.4, 0.18), 1.0, 0.35, 1.5),
+    ("tussocks", "grass_thin", None, 0.1, (0.8, 0.4, 0.18), 1.0, 0.25, 1.5),
+    ("stems", "thatch", None, 0.03, (0.45, 0.2), 4.0, 0.3, 1.5),
 )
 _DRIFTS: tuple[_Rough, ...] = (
-    ("drifts", "grass_dry", None, 0.3, (80.0, 31.0, 12.0), 1.6, 0.95, 1.2),
-    ("drifts_pale", "thatch", None, 0.08, (61.0, 23.0), 1.6, 0.95, 1.2),
+    ("drifts", "grass_dry", None, 0.4, (44.0, 17.0), 3.0, 1.0, 0.4),
+    ("drifts_soft", "grass_dry", None, 0.4, (44.0, 17.0), 3.0, 0.5, 2.0),
+    ("drifts_pale", "thatch", None, 0.08, (61.0, 23.0), 1.6, 0.8, 1.2),
 )
 _ROUGH: Mapping[str, tuple[_Rough, ...]] = MappingProxyType(
     {
         "meadow": (
             *_DRIFTS,
-            ("herbs", "grass_herb", None, 0.25, (53.0, 21.0, 8.0), 1.0, 0.9, 2.0),
-            ("swathes", "thatch", None, 0.18, (4.0, 1.4), 9.0, 0.6, 1.5),
-            ("streaks", "grass_lush", 0.72, 0.2, (1.1, 0.45), 7.0, 0.6, 0.0),
+            ("herbs", "grass_herb", None, 0.4, (55.0, 22.0), 2.5, 0.7, 2.0),
+            ("swathes", "thatch", None, 0.18, (4.0, 1.4), 5.0, 0.3, 1.5),
+            ("streaks", "grass_lush", 0.72, 0.2, (1.1, 0.45), 7.0, 0.3, 1.5),
             *_TUSSOCKS,
         ),
         "verge": (
             *_DRIFTS,
-            ("herbs", "grass_herb", 0.85, 0.18, (47.0, 18.0, 7.0), 1.0, 0.9, 2.0),
-            ("swathes", "thatch", None, 0.14, (4.0, 1.4), 6.0, 0.6, 1.5),
+            ("herbs", "grass_herb", 0.85, 0.3, (55.0, 22.0), 2.5, 0.7, 2.0),
+            ("swathes", "thatch", None, 0.14, (4.0, 1.4), 6.0, 0.35, 1.5),
             *_TUSSOCKS,
         ),
     }
 )
+_BAND_SOFT_M = 5.0
+_DENSITY_VARIES = ("herbs",)
+_DENSITY_SCALE_M = 40.0
 _SHADE_OFFSET_M = (-0.18, 0.32)
 """Where the shaded side of a tussock lies from its top: away from a southern sun."""
 _GREY = (0.16, 0.2, 0.11)
-_GREY_PASTURE = (0.1, 0.15, 0.06)
-"""The variation of brightness of the greenest grass at condition 0.5, 1 and 0."""
+_GREY_PASTURE = (0.23, 0.26, 0.18)
+"""The variation of brightness (cv) at condition 0.5, 1 and 0."""
 _LEAF_SPREAD = 0.7
+_ROUGH_LEAF_SHARE = 0.06
 _LEAF_SCALES_M = [0.53, 0.23, 0.1]
 _ROLES = ("grass_lush", "grass_thin", "grass_dry", "thatch", "soil")
 
@@ -388,6 +404,12 @@ def _bind(use: Materials, role: str, spectrum_id: str) -> str:
     return use.bind(role, spectrum_id)
 
 
+def _grey(kind: Kind, condition: float) -> float:
+    """The variation of brightness (cv) of a ground."""
+    at_half, at_one, new = _GREY if kind == "lawn" else _GREY_PASTURE
+    return curve(condition, at_half, at_one, new=new)
+
+
 def _details(
     use: Materials,
     kind: Kind,
@@ -421,10 +443,31 @@ def _details(
             layer["spread"] = spread
         if factor is not None:
             layer["factor"] = factor
+        if max(scales) > 2.0:  # it lies over the ramp: the same light and shade on it
+            layer["brightness"] = {
+                "cv": round(_grey(kind, condition), 4),
+                "scales_m": _SHADE_SCALES_M[kind],
+            }
+            # the broad patches of another mix also differ in how dense they stand, which
+            # moves near infrared with red over tens of metres, as in the photographs
+            if name in _DENSITY_VARIES:
+                layer["brightness"] = {
+                    "cv": round(_grey(kind, condition) * 0.8, 4),
+                    "scales_m": [_DENSITY_SCALE_M, *_SHADE_SCALES_M[kind]],
+                }
         if stretch > 1.0:
             layer["stretch"] = stretch
             layer["direction_deg"] = round(direction_deg, 2)
             layer["warp"] = {"amplitude_m": drift_m, "scale_m": drift_scale_m}
+        if name.startswith("drifts") and name != "drifts_pale":
+            # one band, and a fainter, wider copy moved aside: soft on one side
+            layer["seed"] = shared + 1
+            if name == "drifts_soft":
+                across = math.radians(direction_deg + 90.0)
+                layer["offset_m"] = [
+                    round(_BAND_SOFT_M * math.cos(across), 2),
+                    round(_BAND_SOFT_M * math.sin(across), 2),
+                ]
         if name.startswith("tussock"):
             layer["seed"] = shared
             if name == "tussock_shade":
@@ -497,14 +540,10 @@ def open_ground(
     if len(used) < 2:  # a ramp has two stops or more
         used, shares = ["grass_lush", "grass_thin"], {"grass_lush": 0.5, "grass_thin": 0.5}
     parts = _rounded([shares[role] for role in used])
-    at_half, at_one, new = _GREY if kind == "lawn" else _GREY_PASTURE
-    grey = curve(condition, at_half, at_one, new=new)
+    grey = _grey(kind, condition)
     stops: list[Document] = []
     for role, share in zip(used, parts, strict=True):
         stop: Document = {"material": materials[role], "share": share}
-        # one noise a stop costs as much as a layer: only the greenest, which covers most
-        if role == "grass_lush":
-            stop["brightness"] = {"cv": round(grey, 4), "scales_m": _BRIGHT_SCALES_M}
         if role == "soil" and soil_class:
             stop["semantic_class"] = soil_class
         stops.append(stop)
@@ -520,6 +559,7 @@ def open_ground(
         "mix": round(curve(condition, *_MIX[kind][:2], new=_MIX[kind][2]), 4),
         "stretch": _STRETCH[cut],
         "direction_deg": round(direction, 2),
+        "brightness": {"cv": round(grey, 4), "scales_m": _SHADE_SCALES_M[kind]},
     }
     drift_m, drift_scale_m = _DRIFT[kind]
     ramp["warp"] = {"amplitude_m": drift_m, "scale_m": drift_scale_m}
@@ -531,7 +571,9 @@ def open_ground(
         "type": "noise",
         "name": "leaves",
         "material": leaf,
-        "coverage": _LEAF_SHARE[cut],
+        # rough grass has its grain from the ramp's light and shade: many green dots would set
+        # near infrared against red
+        "coverage": _LEAF_SHARE[cut] if kind == "lawn" else _ROUGH_LEAF_SHARE,
         "scales_m": _LEAF_SCALES_M,
         "spread": _LEAF_SPREAD,
     }
