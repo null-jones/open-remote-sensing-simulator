@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from tests.example_models import needs_models
 
 from orss.scene import obstacle_index, scatter
 from orss.scene.obstacle_index import ObstacleIndex
@@ -143,9 +144,18 @@ RECIPES = {
 }
 
 
-@pytest.mark.parametrize(
-    "name", [p.name for p in sorted((REPO / "examples" / "scenes").glob("*.yaml"))] + [*RECIPES]
+# the examples that need no fetched models, and the car park of boxes kept for tests
+SCENES = {
+    p.name: p
+    for p in sorted((REPO / "examples" / "scenes").glob("*.yaml"))
+    if not needs_models(p.stem)
+}
+SCENES["boxes/car_park.yaml"] = (
+    REPO / "tests" / "fixtures" / "car_park" / "scenes" / "car_park.yaml"
 )
+
+
+@pytest.mark.parametrize("name", [*SCENES, *RECIPES])
 def test_wp_2_11c_1_every_example_and_recipe_output_expands_to_the_same_bytes(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -153,7 +163,7 @@ def test_wp_2_11c_1_every_example_and_recipe_output_expands_to_the_same_bytes(
         if name in RECIPES:
             spec = SceneSpec.model_validate_json(json.dumps(RECIPES[name]()))
             return expand_scatter(spec).model_dump_json()
-        path = REPO / "examples" / "scenes" / name
+        path = SCENES[name]
         return expand_scene(load_file(path), path.parent).model_dump_json()
 
     indexed = expanded()
