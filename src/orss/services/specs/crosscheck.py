@@ -41,7 +41,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.errors import RenderError, SpecError, SpecLoadError, SpecValidationError
+from orss.errors import OrssError, RenderError, SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
@@ -69,6 +69,7 @@ from orss.scene.spec.models import (
     slot_maps,
 )
 from orss.scene.spec.water import LOWEST_WAVELENGTH_NM as WATER_FROM_NM
+from orss.scene.terrain import scatter_heights
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -777,7 +778,12 @@ def _expand(
     if issues or wrong:
         return None, [*issues, *wrong]
     try:
-        return expand_scatter(scene, bounds, tables), []
+        heights = scatter_heights(scene, base_dir / scene_dir)
+    except OrssError as exc:
+        pointer = "/ground/elevation"
+        return None, [Issue("scene", pointer, IssueCode.INVALID_VALUE, str(exc), None)]
+    try:
+        return expand_scatter(scene, bounds, tables, heights), []
     except SpecValidationError as exc:
         return None, list(exc.issues)
 

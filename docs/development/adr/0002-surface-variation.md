@@ -187,3 +187,19 @@ doi:10.1016/j.rse.2005.05.023, seen only as a search summary). ORSS does not mod
 ground charge (amendment 2) counts 0.13 per scale, 0.1 per stop, the brightness of stops, and areas by
 edge tests, dearer above 24 of them. The Rust tracing
 loop does not trace ramps yet (`ramp covers` in its list of what it does not do).
+
+## Amendment 4: cover follows terrain (WP-1.13p-3)
+
+**Format.** `follow: {type: terrain, quantity: wetness | slope | height, strength: 0 to 0.8}` on a
+ramp (base or layer), and the mask `{type: terrain, quantity, from_*, to_*}` (`from_deg`/`to_deg`
+for slope, `from_m`/`to_m` for height, `from_rank`/`to_rank` for wetness, ranks being the only
+form of the index that does not depend on the cell size). Both need `ground.type: terrain` and a
+surface only the ground wears.
+
+**The grid** comes from the elevation file's posts, not from the mesh, so it does not depend on
+the camera or the pixel (`orss.geo.heights`); it is attached to the loaded terrain. Details,
+formulas and limits: [cover that follows terrain](../../science/physics/terrain-cover.md).
+
+`follow` is not part of a layer's identity: adding it keeps the layer's noise, so that the two
+pictures of one slope differ by the terrain alone.
+

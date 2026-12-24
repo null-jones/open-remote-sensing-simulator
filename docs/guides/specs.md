@@ -628,6 +628,8 @@ base:
 
 The shares hold over ground several times the largest of `scales_m`; on a smaller surface one seed can differ much from them, so give a small place smaller scales. The default levels off at about 20 m; on large ground use a largest scale of 100 m or more.
 
+On a `terrain` ground, `follow: {type: terrain, quantity: wetness, strength: 0.45}` draws the pattern towards the shape of the ground: `wetness` makes hollows greener, `slope` and `height` make steep and high ground barer. The shares you ask for are those of the whole elevation file (or `elevation.extent_m`), not of the part in the picture. See [cover that follows terrain](../science/physics/terrain-cover.md).
+
 Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 
 **Masks** limit where a layer may be. A layer may have up to 8, all of which must hold; `invert` flips one.
@@ -637,6 +639,7 @@ Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 | `inside_polygon` | Inside `polygon_m` |
 | `near_edge`, `near_polyline` | Within `distance_m` of a polygon's edge or of lines |
 | `near_footprints`, `near_objects` | Around rectangles, or around objects of `semantic_classes` (not meshes or extruded polygons) |
+| `terrain` | Where the scene's terrain is steep, high or wet (`quantity`, and `from_deg`/`to_deg`, `from_m`/`to_m` or `from_rank`/`to_rank`); terrain ground only |
 | `inside_areas` | Many outlines (`areas`, with holes) and lines with a width (`lines`); at most 20 000 points |
 | `of_layer` | The same region as an earlier layer's masks (`layer`), which may not use `of_layer` |
 

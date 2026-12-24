@@ -784,7 +784,8 @@ def test_an_object_without_maps_adds_nothing_to_the_input_hash(tmp_path, monkeyp
         del data["objects"]["face"]["detail"]
         spec = SceneSpec.model_validate(data)
     sensor = SimpleNamespace(model_dump=lambda **_: {"optics": {"blur": None}, "bands": {}})
-    bundle = SimpleNamespace(run=spec, scene=spec, sensor=sensor, atmosphere=spec)
+    air = SimpleNamespace(model_dump=lambda **_: {}, model=None)
+    bundle = SimpleNamespace(run=spec, scene=spec, sensor=sensor, atmosphere=air)
     monkeypatch.setattr(plan.hashlib, "sha256", Recorder)
     solar = SimpleNamespace(is_synthetic=True)
     plan._input_hash(bundle, {}, (), False, 4, None, solar)
