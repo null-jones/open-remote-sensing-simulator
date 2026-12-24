@@ -159,7 +159,8 @@ once, and whether a run is refused, goes by the machine's total memory; what oth
 is not looked at. A run that is split this way differs in the last bit from the same run whole.
 
 The command first prints what to expect. The time is a range, measured on an eight-core machine
-with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
+with Embree; treat it as rough. The memory figure is a guard, "at most about", and allows about 1 GB more for each tile in flight
+than the peaks here, which were measured before it did: the car park demo
 (1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
 (expected at most 2.7 GB) at 1.3 GB (macOS peak memory footprint; the resident size some tools
 show is higher, as it counts pages of the scratch files, which the system can drop). On that

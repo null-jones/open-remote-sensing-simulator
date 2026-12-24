@@ -181,6 +181,9 @@ _NET_BUILD_BYTES = 70
 _VALUE_BYTES = 20
 #: what is kept per camera sample to find each pixel's most frequent instance, bytes
 _SEEN_BYTES = 24
+#: a record of a path while it waits to be merged, and the copies merging makes of it (measured
+#: on the Python tracer at 1024 samples, where the buffer is full)
+_RECORD_BYTES = 160
 #: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
 #: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
 _SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
@@ -204,11 +207,11 @@ _SUBMERGED_M = 0.01
 #: a tile whose path histories take more than this, by the tracers' counts, is traced as four
 #: quarters. A constant, never the machine's memory, so that the tiles and with them the bytes
 #: of a run are the same everywhere
-HISTORY_LIMIT_BYTES = 768 * 2**20
+HISTORY_LIMIT_BYTES = 2**30
 #: what the histories take while merged and shaded, as a multiple of the merged table itself
-#: (5.5 to 5.8 was measured with the Python tracer). The table limit is then 128 MiB, above what
-#: tiles of 128 px at 64 samples of the example scenes were seen to need (97 MiB)
-_HISTORY_COPIES = 6
+#: (up to 5.8 was measured with the Python tracer, and more with 1024 samples in the Rust loop).
+#: The table limit is then 128 MiB
+_HISTORY_COPIES = 8
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -330,7 +333,14 @@ def tile_bytes(
     noise = 2 * 8 * NOISE_GROUPS * channels * len(settings.noise_wavelength_nm)
     seen = _SEEN_BYTES * settings.samples_per_pixel
     each = pixels * (trace + sampler + split + values + noise + seen)
-    return each + HISTORY_LIMIT_BYTES
+    return each + HISTORY_LIMIT_BYTES + _buffer_bytes(settings, pixels)
+
+
+def _buffer_bytes(settings: RenderSettings, pixels: int) -> int:
+    """Records waiting to be merged, which the count of the table does not see."""
+    # a sample makes about eight records: a few bounces, each with its sun and sky rays
+    records = pixels * settings.samples_per_pixel * 8
+    return _RECORD_BYTES * min(settings.buffer_limit, records)
 
 
 @dataclass(frozen=True)

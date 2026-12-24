@@ -170,12 +170,13 @@ fewest used.
 the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's path histories depend on
 the scene far more than on anything known beforehand, so the tracer counts them as it goes: the
 bytes of its merged table, from the numbers of (pixel, history) pairs and histories, the same on
-every machine. Past `HISTORY_LIMIT_BYTES` over 6 (for the working copies of merging and shading)
+every machine. Past `HISTORY_LIMIT_BYTES` over 8 (for the working copies of merging and shading)
 the block stops and is traced as four quarters, each under the same rule, down to one pixel; a
 pixel alone over the limit is traced whole and `renderer.issues` says so. The limit is a constant
 (in the provenance, `history_limit_bytes`), so which tiles are split depends on the scene, the
 view, the seed and the settings alone, never on the machine, the workers or the order of tiles.
-A tile's highest memory is then known before anything is traced: the limit and the fixed parts
+A tile's highest memory is then known before anything is traced: the limit, the records waiting
+to be merged and the other fixed parts
 (`tile_bytes`, `scene_water_bytes`), and the tiles in flight follow from it.
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
