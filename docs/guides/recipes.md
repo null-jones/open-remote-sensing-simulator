@@ -299,9 +299,9 @@ Turf by distance, green band, the same measure:
 | Lawn, condition 0.3 | 0.036 | 0.056 | 0.070 | 0.076 | 0.091 | 0.110 | 0.114 |
 | Lawn, condition 0.5 | 0.040 | 0.062 | 0.074 | 0.080 | 0.093 | 0.111 | 0.116 |
 | Lawn, condition 0.9 (unverified) | 0.043 | 0.067 | 0.081 | 0.092 | 0.102 | 0.114 | 0.129 |
-| Verge, condition 0.3 | 0.055 | 0.090 | 0.118 | 0.116 | 0.119 | 0.122 | 0.124 |
-| Verge, condition 0.5 | 0.046 | 0.076 | 0.103 | 0.103 | 0.107 | 0.112 | 0.113 |
-| Verge, condition 0.9 (unverified) | 0.033 | 0.053 | 0.081 | 0.085 | 0.096 | 0.107 | 0.110 |
+| Verge, condition 0.3 | 0.044 | 0.073 | 0.097 | 0.096 | 0.099 | 0.104 | 0.107 |
+| Verge, condition 0.5 | 0.038 | 0.062 | 0.086 | 0.086 | 0.090 | 0.099 | 0.103 |
+| Verge, condition 0.9 (unverified) | 0.029 | 0.047 | 0.073 | 0.075 | 0.081 | 0.097 | 0.105 |
 
 These come from the documents' weights, so they hold no sampling noise; a render at few samples
 per pixel adds grain of its own.
