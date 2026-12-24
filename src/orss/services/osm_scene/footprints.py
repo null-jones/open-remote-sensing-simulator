@@ -7,8 +7,9 @@ ground's masks paint: every point within half the width of a segment.
 
 import itertools
 import math
-from collections.abc import Sequence, Set
+from collections.abc import Iterator, Sequence, Set
 from dataclasses import dataclass
+from typing import Any
 
 from orss.services.osm_scene import geometry
 
@@ -22,34 +23,88 @@ HEDGE_RAGGED_M = 0.1
 Ring = Sequence[Sequence[float]]
 
 
-@dataclass(frozen=True)
+_MARGIN_M = 1e-6
+"""Kept round every box an edge is looked up with, so that rounding leaves none out."""
+
+
 class _Area:
-    kind: str
-    outer: Ring
-    holes: tuple[Ring, ...]
+    """An outline with holes. A large one has thousands of edges and a query concerns a few
+    metres of them, so the edges are kept in bands from south to north: a query reads only the
+    bands it reaches, and answers as a loop over every edge would."""
+
+    def __init__(self, kind: str, outer: Ring, holes: tuple[Ring, ...]) -> None:
+        self.kind, self.outer, self.holes = kind, outer, holes
+        rings = (outer, *holes)
+        count = sum(map(len, rings))
+        self._south = min(p[1] for ring in rings for p in ring)
+        north = max(p[1] for ring in rings for p in ring)
+        self._bands = min(max(count // 4, 1), 256)
+        self._per_m = self._bands / max(north - self._south, _MARGIN_M)
+        # per band: (min x, min y, max x, max y, the edge as geometry.edges gives it)
+        self._edges: list[list[tuple[float, float, float, float, Any, Any]]] = [
+            [] for _ in range(self._bands)
+        ]
+        # per ring and band: the edges as geometry.inside takes them, in the ring's order
+        self._sides: list[list[list[tuple[float, float, float, float]]]] = []
+        for ring in rings:
+            for a, b in geometry.edges(ring):
+                box = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+                for k in self._span(box[1], box[3]):
+                    self._edges[k].append((*box, a, b))
+            sides: list[list[tuple[float, float, float, float]]] = [[] for _ in self._edges]
+            for p, q in zip(ring, [*ring[1:], ring[0]], strict=True):
+                side = (p[0], p[1], q[0], q[1])
+                for k in self._span(min(p[1], q[1]), max(p[1], q[1])):
+                    sides[k].append(side)
+            self._sides.append(sides)
+
+    def _band(self, y: float) -> int:
+        return min(max(int((y - self._south) * self._per_m), 0), self._bands - 1)
+
+    def _span(self, y0: float, y1: float) -> range:
+        return range(self._band(y0), self._band(y1) + 1)
+
+    def _near(self, x0: float, y0: float, x1: float, y1: float) -> Iterator[tuple[Any, Any]]:
+        """The edges whose box meets the box given, some of them more than once."""
+        for k in self._span(y0, y1):
+            for west, south, east, north, a, b in self._edges[k]:
+                if west <= x1 and east >= x0 and south <= y1 and north >= y0:
+                    yield a, b
+
+    def _inside(self, ring: int, x: float, y: float) -> bool:
+        """:func:`geometry.inside` of one ring."""
+        found = False
+        for ax, ay, bx, by in self._sides[ring][self._band(y)]:
+            if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+                found = not found
+        return found
 
     def covers(self, p: Sequence[float], radius: float) -> bool:
-        if geometry.inside((p[0], p[1]), self.outer) and not any(
-            geometry.inside((p[0], p[1]), h) for h in self.holes
+        x, y = p[0], p[1]
+        if self._inside(0, x, y) and not any(
+            self._inside(n, x, y) for n in range(1, len(self._sides))
         ):
             return True
+        reach = radius + _MARGIN_M
         return radius > 0 and any(
             geometry.distance_to_segment(p, a, b) < radius
-            for ring in (self.outer, *self.holes)
-            for a, b in geometry.edges(ring)
+            for a, b in self._near(x - reach, y - reach, x + reach, y + reach)
         )
 
     def overlaps(self, shape: Ring) -> bool:
-        rings = (self.outer, *self.holes)
+        x0, y0, x1, y1 = geometry.bounds(shape)
+        x0, y0, x1, y1 = x0 - _MARGIN_M, y0 - _MARGIN_M, x1 + _MARGIN_M, y1 + _MARGIN_M
         if any(
             _cross(a, b, c, d)
             for a, b in geometry.edges(shape)
-            for ring in rings
-            for c, d in geometry.edges(ring)
+            for c, d in self._near(x0, y0, x1, y1)
         ):
             return True
+        # a corner of the outline inside the shape is an end of an edge near it
         return self.covers(geometry.interior_point(shape), 0.0) or any(
-            geometry.inside((p[0], p[1]), shape) for p in self.outer
+            geometry.inside((p[0], p[1]), shape)
+            for p in self.outer
+            if x0 <= p[0] <= x1 and y0 <= p[1] <= y1
         )
 
 
