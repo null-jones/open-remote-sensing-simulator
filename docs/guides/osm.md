@@ -100,6 +100,14 @@ Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
 over a map of the same place.
 
+## In the Studio
+
+Choose **A place** (on the start page, or among the scene cards of [Set up](studio.md)).
+
+1. Choose or drop a map file (OSM XML, PBF or Overpass JSON, up to 256 MB).
+2. The plan shows what is mapped. Move and size the box (100 to 600 m) with the mouse, the arrow keys and + and −, or the number fields; beside it stand the buildings, roads and trees in it, how many heights are guessed (≈) and the time to build.
+3. **Make scene** builds it, with progress and **Stop**, and opens Set up on the new scene and run. **Simulate** makes the picture; 3D models the scene lacks are offered there with their size.
+
 ## The scene of a place, in a project
 
 From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run. No network is used.
@@ -154,7 +162,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- A Studio button, an MCP tool, or a command for the scene of a place: the command writes a scene file, and Python and the job build one in a project.
+- An MCP tool or a command for the scene of a place: the command writes a scene file; Python, the job and the Studio build one in a project.
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 
