@@ -506,6 +506,54 @@ def test_wp216c_the_whole_run_on_a_made_up_study(
     assert "rendered" not in capsys.readouterr().out
 
 
+@pytest.mark.slow
+@pytest.mark.external
+def test_wp216c_grass_is_the_same_grass_in_every_tile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A map of one meadow, two tiles rendered by the program itself: their mean reflectance
+    agrees to 1 %. ORSS draws a material's spectrum from the run's seed, so tiles with seeds of
+    their own each had their own grass, in square blocks. External: needs the release."""
+    data, out = tmp_path / "data", tmp_path / "out"
+    (data / "osm").mkdir(parents=True)
+    west, north = WEST - 100.0, NORTH + 100.0
+    east, south = WEST + 260.0, NORTH - 180.0
+    corners = [(west, south), (east, south), (east, north), (west, north)]
+    nodes = "".join(
+        f'<node id="{i + 1}" lat="{lat:.8f}" lon="{lon:.8f}"/>'
+        for i, (lon, lat) in enumerate(
+            pyproj.Transformer.from_crs("EPSG:32631", LONLAT, always_xy=True).transform(*c)
+            for c in corners
+        )
+    )
+    refs = "".join(f'<nd ref="{i}"/>' for i in (1, 2, 3, 4, 1))
+    (data / "osm" / "utrecht_20250612.osm").write_text(
+        f'<?xml version="1.0"?><osm version="0.6">{nodes}'
+        f'<way id="1">{refs}<tag k="landuse" v="grass"/></way></osm>',
+        "utf-8",
+    )
+    angles = {
+        "solar_zenith_deg": 31.0,
+        "solar_azimuth_deg": 156.0,
+        "earth_sun_distance_au": 1.015,
+        "view_zenith_deg": ZENITH,
+        "view_azimuth_deg": AZIMUTH,
+    }
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    del os.environ["ORSS_OPENSPECLIB_DIR"], os.environ["ORSS_MATERIAL_PACK"]
+    monkeypatch.setattr(s, "view_and_sun", lambda folder, point_m: angles)
+    monkeypatch.setattr(s, "study_layout", lambda margin: layout(2, 8, margin))
+    monkeypatch.setattr(s, "SPP_FIRST", 72)
+    common = ["--out", str(out), "--data", str(data), "--tiles", "0,0;0,1"]
+    assert s.main([*common, "first"]) == 0
+    means = []
+    for column in (0, 1):
+        with np.load(out / "first" / f"tile_0_{column}.npz") as found:
+            means.append(found["surface_reflectance"].mean(axis=(0, 1)))
+    assert means[1] == pytest.approx(means[0], rel=0.01, abs=0)
+
+
 def test_wp216c_numbers_of_a_made_up_picture() -> None:
     picture = np.zeros((10, 10, len(s.BANDS)))
     picture[5:] = 1.0
@@ -528,5 +576,5 @@ def test_wp216c_the_committed_numbers_of_utrecht() -> None:
         assert set(values) == {"mean", "std", "p05", "p95"}
         assert 0.0 <= values["p05"] <= values["mean"] <= values["p95"] < 1.0
     assert sum(result["land_cover_share"].values()) == pytest.approx(1.0, abs=0.02)
-    assert len(result["render_seeds"]) == 36
+    assert result["render_seed"] == s.seed_for(2)
     assert "© OpenStreetMap" in (s.STORED / "utrecht_choices.md").read_text("utf-8")

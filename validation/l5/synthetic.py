@@ -680,7 +680,7 @@ class Study:
                 row,
                 column,
                 spp=SPP_FIRST // FINE**2,
-                seed=seed_for(1, row, column),
+                seed=seed_for(1),
                 outputs=("surface_reflectance",),
                 noise=False,
                 surroundings=None,
@@ -724,7 +724,7 @@ class Study:
                 row,
                 column,
                 spp=SPP_MAIN // FINE**2,
-                seed=seed_for(2, row, column),
+                seed=seed_for(2),
                 outputs=("radiance", "toa_reflectance", "surface_reflectance", "abundance"),
                 noise=True,
                 surroundings=self.surroundings(),
@@ -803,7 +803,8 @@ class Study:
             "scene_seed": SEED,
             "samples_per_pixel": SPP_MAIN,
             "fine_pixels_per_pixel": FINE**2,
-            "render_seeds": {f"{r},{c}": seed_for(2, r, c) for r, c in self.layout.names()},
+            # one for all tiles: ORSS draws each material's spectrum from the run's seed
+            "render_seed": seed_for(2),
             "noise_median_relative_before_blur": {
                 str(k): float(f"{np.median(v):.3g}") for k, v in noise.items() if v
             },
