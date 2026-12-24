@@ -37,6 +37,7 @@ from orss.scene.placement import footprint
 from orss.scene.scatter import MeshBounds, expand_scatter, tallest_m
 from orss.scene.spec.models import (
     Mesh,
+    PolygonRegion,
     RectangleRegion,
     SceneSpec,
     SunAngles,
@@ -205,8 +206,11 @@ def _region_points(region: object) -> np.ndarray | None:
         rotation = np.array([[math.cos(turn), -math.sin(turn)], [math.sin(turn), math.cos(turn)]])
         half = np.array(region.size_m) / 2
         corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * half
-        return corners @ rotation.T + np.array(region.center_m)
-    return np.asarray(region.vertices_m, np.float64)  # type: ignore[attr-defined]
+        turned: np.ndarray = corners @ rotation.T + np.array(region.center_m)
+        return turned
+    assert isinstance(region, PolygonRegion)  # noqa: S101 - the other shape
+    vertices: np.ndarray = np.asarray(region.vertices_m, np.float64)
+    return vertices
 
 
 def _placed(

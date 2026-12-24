@@ -233,20 +233,22 @@ def lay_blocks(spec: DatasetSpec, area: Rect, top_m: float, margin_px: float) ->
     splits = [name for name, c in zip(SPLITS, counts, strict=True) if c]
     grid = _grid(spec, width, depth, side)
     if grid is None:
-        other = "lower view.off_nadir_deg or site.buffer_m, or make the site larger (site.area_m)"
+        otherwise = (
+            "lower view.off_nadir_deg or site.buffer_m, or make the site larger (site.area_m)"
+        )
         fits = _what_fits(spec, width, depth, top_m, margin_px)
         if width < side or depth < side:
             raise _too_small(
                 f"the site's ground is smaller than one chip: it is {size}, and one chip of "
                 f"this plan needs {needed:.1f} x {needed:.1f} m (turned and tilted as drawn). "
-                f"{fits}; or {other}"
+                f"{fits}; or {otherwise}"
             )
         held = max(1, int(width // side)) * max(1, int(depth // side))
         raise _too_small(
             f"the site is too small for the splits {', '.join(splits)}: chips of different "
             f"splits may not share ground, so it needs {len(splits)} blocks of {needed:.1f} x "
             f"{needed:.1f} m and holds {held} ({size}). {fits}; or set val or test to 0 in "
-            f"splits, or {other}"
+            f"splits, or {otherwise}"
         )
     columns, rows = grid
     labels = [
